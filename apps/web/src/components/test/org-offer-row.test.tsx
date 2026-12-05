@@ -176,6 +176,12 @@ describe("the audience line", () => {
   });
 });
 
+/** The opening tag of the element carrying `testId`. */
+function tagOf(html: string, testId: string): string {
+  const at = html.indexOf(`data-testid="${testId}"`);
+  return html.slice(html.lastIndexOf("<", at), html.indexOf(">", at) + 1);
+}
+
 describe("the personal spaces' audience", () => {
   it("offers the three audiences and says where the chosen one runs", () => {
     const html = render(<AudiencePersonalSpaces value="admins" onValueChange={() => {}} />);
@@ -198,8 +204,25 @@ describe("the personal spaces' audience", () => {
       />,
     );
     expect(html).toContain(reason);
-    const none = html.slice(html.lastIndexOf("<button", html.indexOf("audience-personal-none")));
-    expect(none.slice(0, none.indexOf(">"))).toContain("disabled");
+    const none = tagOf(html, "audience-personal-none");
+    expect(none).toContain("disabled");
+    // The reason describes the choice it disables.
+    const reasonId = /aria-describedby="([^"]+)"/.exec(none)?.[1];
+    expect(html).toContain(`id="${reasonId}"`);
+    expect(html.slice(html.indexOf(`id="${reasonId}"`))).toContain(reason);
+  });
+
+  it("reads as one choice: a radio group described by the chosen audience's line", () => {
+    const html = render(<AudiencePersonalSpaces value="admins" onValueChange={() => {}} />);
+    const group = /<[^>]*role="radiogroup"[^>]*>/.exec(html)?.[0] ?? "";
+    const helpId = /aria-describedby="([^"]+)"/.exec(group)?.[1];
+    expect(html.slice(html.indexOf(`id="${helpId}"`))).toContain(
+      settingsFr["audience.personal.admins.help"],
+    );
+    expect(tagOf(html, "audience-personal-admins")).toContain('aria-checked="true"');
+    expect(tagOf(html, "audience-personal-all")).toContain('aria-checked="false"');
+    expect(tagOf(html, "audience-personal-all")).toContain('role="radio"');
+    expect(html).not.toContain("aria-pressed");
   });
 
   it("states plainly, on each axis, that spaces stop and their schedules are disabled", () => {

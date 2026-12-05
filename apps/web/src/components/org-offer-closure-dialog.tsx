@@ -3,7 +3,8 @@
 /**
  * Offering an agent to the organization names the integrations it declares that the
  * organization does not offer: a personal space cannot switch them on, so the agent would be
- * offered and unable to use them. Offer them too, with the agent's offer, or later.
+ * offered and unable to use them. Offer them too, each reaching at least where the agent does
+ * (`widenOffer`: its own offer is replaced, so never narrowed on either axis), or later.
  */
 
 import { PendingButton } from "@/components/app-ui/pending-button";
@@ -13,6 +14,7 @@ import { Modal } from "./modal";
 import { ClosureList } from "./closure-list";
 import { useCatalogueLibrary, useOfferOrgClosure, type OrgOffer } from "../hooks/use-library";
 import { offerClosureEntries, type OfferWarning } from "../lib/org-offer-closure";
+import { widenOffer } from "../lib/org-offer-change";
 
 export function OrgOfferClosureDialog({
   warnings,
@@ -43,7 +45,10 @@ export function OrgOfferClosureDialog({
             pending={offerAll.isPending}
             onClick={() =>
               offerAll.mutate(
-                entries.map((entry) => ({ packageId: entry.id, offer })),
+                entries.map((entry) => ({
+                  packageId: entry.id,
+                  offer: widenOffer(entry.offer, offer),
+                })),
                 { onSuccess: onClose },
               )
             }

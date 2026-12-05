@@ -877,7 +877,7 @@ export function useConnectionShare(
 }
 
 /** Explicit policy, atomically saved with current team-space shares by the server. */
-export function useConnectionShareAllSpaces(packageId?: string, doorSpaceId?: string) {
+export function useConnectionShareAllTeamSpaces(packageId?: string, doorSpaceId?: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ connectionId, enabled }: { connectionId: string; enabled: boolean }) => {

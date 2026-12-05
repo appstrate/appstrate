@@ -59,8 +59,8 @@ import {
   audienceSpaceRows,
   narrowingWarnings,
   offerOnly,
-  offerRunningTeamSpaces,
   saveSteps,
+  ticksAfterNarrowingTeams,
   type AudienceSpace,
 } from "../../lib/audience-spaces";
 import { initialAudience, NO_OFFER } from "../../lib/org-offer-change";
@@ -220,7 +220,8 @@ export function PackageAudienceDialog({
           await removal.removeAsync({ packageId: pkg.id, target: spaceId });
         }
       }
-      if (plan.rows.find((entry) => entry.id === activation?.spaceId)?.active) {
+      const working = plan.rows.find((entry) => entry.id === activation?.spaceId);
+      if (working?.active && !working.keptOff) {
         activation?.onActivated?.();
       }
       if (offered) setClosure(offered);
@@ -336,14 +337,9 @@ export function PackageAudienceDialog({
                     ? (all) => {
                         setError(null);
                         setChoice({ ...chosen, all_team_spaces: all });
-                        // Unticked: the spaces the offer runs it in become ticks, kept at save.
+                        // Unticked: the spaces the offer placed it in become ticks, kept at save.
                         if (!all) {
-                          setOverrides((prev) => ({
-                            ...prev,
-                            ...Object.fromEntries(
-                              offerRunningTeamSpaces(row, spaces).map((id) => [id, true]),
-                            ),
-                          }));
+                          setOverrides((prev) => ticksAfterNarrowingTeams(row, spaces, prev));
                         }
                       }
                     : undefined

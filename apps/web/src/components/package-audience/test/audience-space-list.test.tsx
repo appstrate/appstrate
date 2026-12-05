@@ -31,6 +31,7 @@ function space(id: string, overrides: Partial<AudienceSpaceRow> = {}): AudienceS
     member: true,
     projected: false,
     active: false,
+    keptOff: false,
     verb: "activate",
     refusal: null,
     viaOffer: false,
@@ -51,6 +52,7 @@ const ROWS = [
   space("spc_off", { placed: true, removable: true }),
   space("spc_marked", { placed: true, removable: true, removing: true }),
   space("spc_kept", { active: true, verb: "keep" }),
+  space("spc_kept_off", { active: true, verb: "keep", keptOff: true }),
 ];
 
 type Props = Parameters<typeof AudienceSpaceList>[0];
@@ -128,9 +130,29 @@ describe("AudienceSpaceList", () => {
   });
 
   it("reads a space kept through a narrowed offer as active, not awaiting its members", () => {
-    const html = render(<AudienceSpaceList {...props({ rows: [ROWS[ROWS.length - 1]!] })} />);
+    const html = render(<AudienceSpaceList {...props({ rows: [ROWS[ROWS.length - 2]!] })} />);
     expect(html).toContain(settingsFr["catalogue.filter.active"]);
     expect(html).not.toContain(settingsFr["audience.space.awaitingMembers"]);
+  });
+
+  it("reads a space kept switched off as switched off, with no hint", () => {
+    const html = render(
+      <AudienceSpaceList
+        {...props({ rows: [ROWS[ROWS.length - 1]!], hint: () => "hint-for-kept" })}
+      />,
+    );
+    expect(html).toContain(`>${settingsFr["catalogue.filter.inactive"]}<`);
+    expect(html).not.toContain("hint-for-kept");
+  });
+
+  it("names the space on « Retirer » and on « Annuler » alike", () => {
+    const found = controls();
+    expect(found.get("audience-remove-spc_off")?.["aria-label"]).toBe(
+      settingsFr["catalogue.revokeFrom"].replace("{{space}}", "spc_off"),
+    );
+    expect(found.get("audience-remove-spc_marked")?.["aria-label"]).toBe(
+      settingsFr["audience.space.undoRemoval"].replace("{{space}}", "spc_marked"),
+    );
   });
 
   it("stands the summary for the list while every team space is reached, and reports unticking it", () => {

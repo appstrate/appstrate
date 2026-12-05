@@ -1757,7 +1757,8 @@
   "audience.teams.count_one": "{{count}} espace d'équipe",
   "audience.teams.count_other": "{{count}} espaces d'équipe",
   "audience.space.awaitingMembers": "Placé, à activer par ses membres",
-  "audience.needsVersion": "Ce package n'a aucune version publiée. Hors de son espace d'origine, il s'exécute toujours à sa dernière version publiée : publiez-en une pour l'y rendre disponible.",
+  "audience.space.undoRemoval": "Annuler le retrait de {{space}}",
+  "audience.needsVersion": "Ce package n'a aucune version publiée. Ailleurs que chez son propriétaire, il s'exécute toujours à sa dernière version publiée : publiez-en une pour l'y rendre disponible.",
   "audience.needsVersionNoWrite": "Vous n'avez pas la permission de publier ce package. Demandez à son auteur d'en publier une version.",
   "audience.publishAndRetry": "Publier puis réessayer",
   "audience.published": "Version {{version}} publiée."

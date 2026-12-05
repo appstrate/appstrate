@@ -71,7 +71,13 @@ function render(
     <PackageOverview
       packageId="@acme/rapprochement"
       type="skill"
-      availability={AVAILABILITY}
+      // The detail's availability and the library entry carry the same offer, as the server answers both.
+      availability={{
+        ...AVAILABILITY,
+        org_offer: entry.org_offer,
+        org_offerable: entry.org_offerable,
+        active_by_default: entry.active_by_default,
+      }}
       content="Vérifiez les pièces sources."
       historical={false}
       agentCount={2}

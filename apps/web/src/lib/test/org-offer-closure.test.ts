@@ -2,7 +2,7 @@
 
 /**
  * The dialog an offered agent raises: the integrations its warnings name, shown by the library's
- * display name when the caller sees the package.
+ * display name, with their own offer, when the caller sees the package.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -15,11 +15,22 @@ describe("offerClosureEntries", () => {
         { field: "integrations.@acme/slack", required: true },
         { field: "integrations.@acme/gmail", required: false },
       ],
-      [{ id: "@acme/slack", name: "Slack" }],
+      [
+        {
+          id: "@acme/slack",
+          name: "Slack",
+          org_offer: { personal_spaces: "none", all_team_spaces: true },
+        },
+      ],
     );
     expect(entries).toEqual([
-      { id: "@acme/slack", name: "Slack", required: true },
-      { id: "@acme/gmail", name: "@acme/gmail", required: false },
+      {
+        id: "@acme/slack",
+        name: "Slack",
+        required: true,
+        offer: { personal_spaces: "none", all_team_spaces: true },
+      },
+      { id: "@acme/gmail", name: "@acme/gmail", required: false, offer: null },
     ]);
   });
 });

@@ -9,6 +9,7 @@ import {
   offerToWrite,
   placedTeamSpaces,
   sameOffer,
+  widenOffer,
 } from "../org-offer-change.ts";
 
 const ADMINS: OrgOffer = { personal_spaces: "admins", all_team_spaces: false };
@@ -26,6 +27,30 @@ describe("offerToWrite", () => {
     expect(sameOffer(EVERYONE, { personal_spaces: "all", all_team_spaces: true })).toBe(true);
     expect(sameOffer(EVERYONE, { ...EVERYONE, all_team_spaces: false })).toBe(false);
     expect(sameOffer(EVERYONE, { ...EVERYONE, personal_spaces: "admins" })).toBe(false);
+  });
+});
+
+describe("widenOffer", () => {
+  it("offers a package not offered yet exactly as the agent is", () => {
+    expect(widenOffer(null, ADMINS)).toEqual(ADMINS);
+  });
+
+  it("keeps every space the integration already reaches, axis by axis", () => {
+    // Every team space, no personal one, widened by an agent reaching every member only.
+    expect(widenOffer(TEAMS, { personal_spaces: "all", all_team_spaces: false })).toEqual(EVERYONE);
+    expect(widenOffer(EVERYONE, ADMINS)).toEqual(EVERYONE);
+    expect(widenOffer(ADMINS, TEAMS)).toEqual({ personal_spaces: "admins", all_team_spaces: true });
+  });
+
+  it("never narrows the integration on either axis", () => {
+    const offers = [NO_OFFER, ADMINS, TEAMS, EVERYONE];
+    for (const own of offers) {
+      for (const agent of offers) {
+        const widened = widenOffer(own, agent);
+        expect(offerNarrows(own, widened)).toEqual({ personal: false, teams: false });
+        expect(offerNarrows(agent, widened)).toEqual({ personal: false, teams: false });
+      }
+    }
   });
 });
 

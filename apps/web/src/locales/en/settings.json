@@ -1757,7 +1757,8 @@
   "audience.teams.count_one": "{{count}} team space",
   "audience.teams.count_other": "{{count}} team spaces",
   "audience.space.awaitingMembers": "Placed, for its members to activate",
-  "audience.needsVersion": "This package has no published version. Outside its home space it always runs its latest published version, so publish one to make it available there.",
+  "audience.space.undoRemoval": "Undo removal from {{space}}",
+  "audience.needsVersion": "This package has no published version. Anywhere but with its owner, it always runs its latest published version, so publish one to make it available there.",
   "audience.needsVersionNoWrite": "You do not have permission to publish this package. Ask its author to publish a version.",
   "audience.publishAndRetry": "Publish, then retry",
   "audience.published": "Version {{version}} published."

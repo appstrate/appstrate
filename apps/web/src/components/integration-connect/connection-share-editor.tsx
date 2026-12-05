@@ -27,9 +27,9 @@ export function ConnectionShareEditor({
   lockHint,
   pending,
   onShare,
-  canShareAllSpaces,
+  canShareAllTeamSpaces,
   allTeamSpaces,
-  onShareAllSpacesChange,
+  onShareAllTeamSpacesChange,
   onUnshare,
   spaceNameOf,
 }: {
@@ -51,9 +51,9 @@ export function ConnectionShareEditor({
   lockHint: string | null;
   pending: boolean;
   onShare: (spaceId: string) => void;
-  canShareAllSpaces: boolean;
+  canShareAllTeamSpaces: boolean;
   allTeamSpaces: boolean;
-  onShareAllSpacesChange: (enabled: boolean) => void;
+  onShareAllTeamSpacesChange: (enabled: boolean) => void;
   onUnshare: (spaceId: string) => void;
   /** In « Tous les espaces », where « cet espace » is no space on screen: the spaces are named. */
   spaceNameOf?: (spaceId: string | null) => string | undefined;
@@ -131,7 +131,7 @@ export function ConnectionShareEditor({
             rows={targets.map((space) => ({ space, checked: sharedSpaceIds.includes(space.id) }))}
             onToggle={(spaceId, checked) => (checked ? onShare(spaceId) : onUnshare(spaceId))}
             all={allTeamSpaces}
-            onAllChange={canShareAllSpaces ? onShareAllSpacesChange : undefined}
+            onAllChange={canShareAllTeamSpaces ? onShareAllTeamSpacesChange : undefined}
             allSummary={t("integration.connection.share.allSummary")}
             disabled={pending}
             testId={`share-target-${connectionId}`}

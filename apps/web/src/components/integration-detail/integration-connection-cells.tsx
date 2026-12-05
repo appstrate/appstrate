@@ -30,7 +30,7 @@ import { connectionLockHintKey } from "../integration-connect/connection-ownersh
 import {
   useRenameIntegrationConnection,
   useConnectionShare,
-  useConnectionShareAllSpaces,
+  useConnectionShareAllTeamSpaces,
   useAgentsConsumingIntegration,
   useIntegrationPins,
   useIntegrationClients,
@@ -179,7 +179,7 @@ export function SharingCell({
 }) {
   const { spaceId, canShare, canUnshareHere, lockKey } = useRowGrants(connection, isAdmin);
   const shareConnection = useConnectionShare("share", packageId, spaceId);
-  const allSpacesSharing = useConnectionShareAllSpaces(packageId, spaceId);
+  const allTeamSpacesSharing = useConnectionShareAllTeamSpaces(packageId, spaceId);
   const unshareConnection = useConnectionShare("unshare", packageId, spaceId);
   const orgId = useCurrentOrgId();
   const { text: lockText } = useLockText(connection, packageId, isAdmin, lockKey);
@@ -213,15 +213,17 @@ export function SharingCell({
         canUnshareHere={canUnshareHere}
         lockHint={lockText}
         pending={
-          shareConnection.isPending || unshareConnection.isPending || allSpacesSharing.isPending
+          shareConnection.isPending || unshareConnection.isPending || allTeamSpacesSharing.isPending
         }
         onShare={(targetSpaceId) =>
           shareConnection.mutate({ connectionId: connection.id, spaceId: targetSpaceId })
         }
-        canShareAllSpaces={connection.allowed_actions?.includes("share_all_team_spaces") ?? false}
+        canShareAllTeamSpaces={
+          connection.allowed_actions?.includes("share_all_team_spaces") ?? false
+        }
         allTeamSpaces={connection.all_team_spaces ?? false}
-        onShareAllSpacesChange={(enabled) =>
-          allSpacesSharing.mutate({ connectionId: connection.id, enabled })
+        onShareAllTeamSpacesChange={(enabled) =>
+          allTeamSpacesSharing.mutate({ connectionId: connection.id, enabled })
         }
         onUnshare={(targetSpaceId) =>
           unshareConnection.mutate({ connectionId: connection.id, spaceId: targetSpaceId })

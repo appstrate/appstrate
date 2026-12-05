@@ -271,11 +271,15 @@ export function usePackageActivation(
   // A team space not holding the package lacks it from its library: the org-wide library's
   // per-space `activation` verdict answers then. A personal space holds only what it creates
   // and what the organization offers to it, so the package's absence there is the refusal. The
-  // org-wide row also says whether the reader may choose the package's audience, and whether
-  // any space runs it yet.
+  // org-wide row also says, for a reader who may still choose the package's audience (the space
+  // row says so when there is one), whether any space runs it yet (`audienceAsked`): read only
+  // then, never for a package running here.
   const activeHere = placementIn(spaceRow ?? { placements: [] }, spaceId)?.state === "active";
+  const audienceOpen =
+    !spaceRow ||
+    (spaceRow.org_offerable && spaceRow.org_offer === null && !spaceRow.active_by_default);
   const { data: orgLibrary, isLoading: orgLoading } = useCatalogueLibrary({
-    enabled: enabled && !!library && !activeHere,
+    enabled: enabled && !!library && !activeHere && audienceOpen,
   });
   const orgRow = libraryRow(orgLibrary, packageId);
   const row = spaceRow ?? (personal ? undefined : orgRow);

@@ -3,7 +3,9 @@
 /**
  * « Dans les espaces personnels »: which personal spaces the offer reaches, nobody, the
  * organization's owners and admins, or every member, and one line saying where the chosen one
- * runs. Personal spaces are never listed one by one: only the offer reaches them.
+ * runs. Personal spaces are never listed one by one: only the offer reaches them. Drawn as a
+ * segmented `ToggleGroup`, announced as the one choice it is: a radio group (the toggles' own
+ * `aria-pressed` would read as three independent switches).
  */
 
 import { useId } from "react";
@@ -29,6 +31,8 @@ export function AudiencePersonalSpaces({
 }) {
   const { t } = useTranslation("settings");
   const labelId = useId();
+  const helpId = useId();
+  const reasonId = useId();
   return (
     <section className="flex flex-col gap-2">
       <h3 id={labelId} className="text-sm font-medium">
@@ -36,7 +40,9 @@ export function AudiencePersonalSpaces({
       </h3>
       <ToggleGroup<PersonalSpacesChoice>
         variant="outline"
+        role="radiogroup"
         aria-labelledby={labelId}
+        aria-describedby={helpId}
         className="grid grid-cols-3"
         value={[value]}
         onValueChange={([next]) => next && onValueChange(next)}
@@ -46,15 +52,25 @@ export function AudiencePersonalSpaces({
           <ToggleGroupItem
             key={choice}
             value={choice}
+            role="radio"
+            aria-checked={choice === value}
+            aria-pressed={undefined}
             disabled={unavailable?.choice === choice}
+            aria-describedby={unavailable?.choice === choice ? reasonId : undefined}
             data-testid={`audience-personal-${choice}`}
           >
             {t(PERSONAL_SPACES_KEYS[choice].label)}
           </ToggleGroupItem>
         ))}
       </ToggleGroup>
-      <p className="text-muted-foreground text-xs">{t(PERSONAL_SPACES_KEYS[value].help)}</p>
-      {unavailable && <p className="text-muted-foreground text-xs">{unavailable.reason}</p>}
+      <p id={helpId} className="text-muted-foreground text-xs">
+        {t(PERSONAL_SPACES_KEYS[value].help)}
+      </p>
+      {unavailable && (
+        <p id={reasonId} className="text-muted-foreground text-xs">
+          {unavailable.reason}
+        </p>
+      )}
     </section>
   );
 }

@@ -88,7 +88,10 @@ function renderOverview(
     overview?: boolean;
     spaceIds?: string[];
     detail?: IntegrationDetailWire;
-    /** Overrides of the integration's organization library entry, which the audience row reads. */
+    /**
+     * Overrides of the integration's organization library entry, which the audience row reads;
+     * the detail's availability carries the same offer fields, as the server answers both.
+     */
     entry?: Record<string, unknown>;
   } = {},
 ): string {
@@ -130,7 +133,10 @@ function renderOverview(
   return renderInSpace(
     <IntegrationOverview
       packageId="@acme/gmail"
-      detail={detail}
+      detail={{
+        ...detail,
+        availability: detail.availability && { ...detail.availability, ...offerFieldsOf(entry) },
+      }}
       spaceIds={spaceIds}
       dependentIds={dependentIds}
       onOpenConnections={() => {}}
@@ -142,6 +148,15 @@ function renderOverview(
       queryClient,
       initialEntries: ["/integrations/@acme/gmail?other=1"],
     },
+  );
+}
+
+/** The offer fields of a library entry override, which the availability repeats. */
+function offerFieldsOf(entry: Record<string, unknown>) {
+  return Object.fromEntries(
+    Object.entries(entry).filter(([key]) =>
+      ["org_offer", "org_offerable", "active_by_default"].includes(key),
+    ),
   );
 }
 

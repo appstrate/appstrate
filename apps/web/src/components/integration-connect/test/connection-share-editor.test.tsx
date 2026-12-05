@@ -41,9 +41,9 @@ const base: Props = {
   lockHint: null,
   pending: false,
   onShare: () => {},
-  canShareAllSpaces: true,
+  canShareAllTeamSpaces: true,
   allTeamSpaces: false,
-  onShareAllSpacesChange: () => {},
+  onShareAllTeamSpacesChange: () => {},
   onUnshare: () => {},
 };
 
@@ -143,7 +143,7 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
           ...base,
           targets: [],
           allTeamSpaces: enabled,
-          onShareAllSpacesChange: (value) => changes.push(value),
+          onShareAllTeamSpacesChange: (value) => changes.push(value),
         }),
       )!;
       expect(picker.disabled).toBe(false);
@@ -154,7 +154,9 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
   });
 
   it("only offers organization consent when the server allows it", () => {
-    expect(pickerOf(treeOf({ ...base, canShareAllSpaces: false }))?.onAllChange).toBeUndefined();
+    expect(
+      pickerOf(treeOf({ ...base, canShareAllTeamSpaces: false }))?.onAllChange,
+    ).toBeUndefined();
     expect(pickerOf(treeOf({ ...base, pending: true }))?.disabled).toBe(true);
   });
 

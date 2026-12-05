@@ -35,6 +35,23 @@ export function offerToWrite(offer: OrgOffer): OrgOffer | null {
 }
 
 /**
+ * The offer reaching every space either one reaches, axis by axis: the wider personal audience,
+ * and every team space when either does. Offering an agent's integration widens its own offer
+ * this way, since an offer is replaced, not added to, and reaching less on one axis would
+ * retract it from spaces. `null` (not offered) adds nothing.
+ */
+export function widenOffer(own: OrgOffer | null, agent: OrgOffer): OrgOffer {
+  if (!own) return agent;
+  return {
+    personal_spaces:
+      PERSONAL_SPACES.indexOf(own.personal_spaces) > PERSONAL_SPACES.indexOf(agent.personal_spaces)
+        ? own.personal_spaces
+        : agent.personal_spaces,
+    all_team_spaces: own.all_team_spaces || agent.all_team_spaces,
+  };
+}
+
+/**
  * Which axis of the offer reaches fewer spaces going from `current` to `next`: the spaces it
  * stops reaching lose the package, with their schedules, unless it is placed there.
  */

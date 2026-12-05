@@ -29,10 +29,10 @@ export interface AudienceSpace {
 
 /**
  * The write that takes a space to the reader's tick: switch it on (the activation route places it
- * where it is not), place it for the space's members to switch on (`share`), place it where it
- * runs through the offer the save narrows, so it stays (`keep`, written before the offer), switch
- * it off (an opt-out under an offer), or take the placement away (`remove`). `none`: the reader
- * cannot.
+ * where it is not), place it for the space's members to switch on (`share`), turn the offer's
+ * placement into a real one where the save narrows the offer, so it stays, on or off as the space
+ * left it (`keep`, written before the offer), switch it off (an opt-out under an offer), or take
+ * the placement away (`remove`). `none`: the reader cannot.
  */
 export type SpaceVerb = "activate" | "share" | "keep" | "deactivate" | "remove" | "none";
 
@@ -65,14 +65,10 @@ function placementUnder(row: AudienceRow, space: AudienceSpace, next: OrgOffer) 
     : placement;
 }
 
-/** Runs it through the standing offer, which `next` stops reaching it with. */
-function runsByRetractedOffer(row: AudienceRow, space: AudienceSpace, next: OrgOffer): boolean {
+/** The standing offer placed it there, on or switched off, and `next` stops reaching the space. */
+function placedByRetractedOffer(row: AudienceRow, space: AudienceSpace, next: OrgOffer): boolean {
   const placement = placementOf(row, space.id);
-  return (
-    placement?.via === "organization" &&
-    placement.state === "active" &&
-    !offerReaches(next, space.personal)
-  );
+  return placement?.via === "organization" && !offerReaches(next, space.personal);
 }
 
 /** What a space runs once `next` is saved, and whether only the offer makes it run. */
@@ -122,8 +118,8 @@ function removable(row: AudienceRow, space: AudienceSpace, next: OrgOffer): bool
 /**
  * The verb that takes `space` to `active` under the offer `next`, with the reason when there is
  * none. A personal space taking the package only through an offer follows the chosen offer when it
- * differs from the standing one; a space the narrowed offer retracts it from is placed first to
- * keep it, or placed anew; everywhere else the server's verdicts answer.
+ * differs from the standing one; a space the narrowed offer retracts it from is kept by turning
+ * the offer's placement into a real one; everywhere else the server's verdicts answer.
  */
 export function spaceVerb(
   row: AudienceRow,
@@ -139,14 +135,13 @@ export function spaceVerb(
   const gate = activationGate(row, space.id, active);
   if (active) {
     const shareable = shareDestination(row, space, next);
-    if (runsByRetractedOffer(row, space, next)) {
+    // Kept as a real placement, on or off as the space left it: an opt-out survives the narrowing.
+    if (placedByRetractedOffer(row, space, next)) {
       return shareable ? { verb: "keep", refusal: null } : { verb: "none", refusal: "notPlaced" };
     }
-    // The verdicts were given under the standing offer: a retracted placement is placed anew.
-    const retracted = !!placementOf(row, space.id) && !placementUnder(row, space, next);
-    if (gate.allowed && !retracted) return { verb: "activate", refusal: null };
+    if (gate.allowed) return { verb: "activate", refusal: null };
     if (shareable) return { verb: "share", refusal: null };
-    return { verb: "none", refusal: retracted ? "notPlaced" : gate.refusal };
+    return { verb: "none", refusal: gate.refusal };
   }
   // Under an offer that reaches it, unticking is the space's opt-out: the placement stays.
   if (removable(row, space, next)) return { verb: "remove", refusal: null };
@@ -157,8 +152,13 @@ export function spaceVerb(
 export interface AudienceSpaceRow extends AudienceSpace {
   /** What saving the offer alone leaves it running. */
   projected: boolean;
-  /** What the dialog will leave it running: the projection, or the reader's tick. */
+  /**
+   * The checkbox: what the dialog will leave it running, the projection or the reader's tick; for
+   * a `keep`, that the space keeps the package, running or not (`keptOff`).
+   */
   active: boolean;
+  /** Kept by its tick, switched off as the space left it. */
+  keptOff: boolean;
   /** The write a tick away from the projection sends; `none` locks the checkbox. */
   verb: SpaceVerb;
   refusal: ActivationRefusal | null;
@@ -212,6 +212,7 @@ export function audienceSpaceRows(
       ...space,
       projected: projection.active,
       active,
+      keptOff: verb === "keep" && active && placementOf(row, space.id)?.state === "inactive",
       verb,
       refusal,
       viaOffer: projection.viaOffer && active === projection.active,
@@ -224,20 +225,37 @@ export function audienceSpaceRows(
   });
 }
 
-/**
- * The team spaces the standing offer runs it in: unticking « Tous les espaces d'équipe » ticks
- * them, so the current selection survives the narrowing.
- */
-export function offerRunningTeamSpaces(
+/** The team spaces the standing offer placed it in, running it or switched off. */
+function offerPlacedTeamSpaces(
   row: Pick<AudienceRow, "placements">,
   spaces: readonly Pick<AudienceSpace, "id" | "personal">[],
+  state?: "active",
 ): string[] {
   return spaces
     .filter((space) => {
       const placement = placementOf(row, space.id);
-      return !space.personal && placement?.via === "organization" && placement.state === "active";
+      return (
+        !space.personal &&
+        placement?.via === "organization" &&
+        (!state || placement.state === state)
+      );
     })
     .map((space) => space.id);
+}
+
+/**
+ * The ticks once « Tous les espaces d'équipe » is unticked: every team space the standing offer
+ * placed it in, running or switched off, is ticked, so the selection and each space's switch
+ * survive the narrowing. A space the reader already ticked or unticked keeps their choice.
+ */
+export function ticksAfterNarrowingTeams(
+  row: Pick<AudienceRow, "placements">,
+  spaces: readonly Pick<AudienceSpace, "id" | "personal">[],
+  overrides: Readonly<Record<string, boolean>>,
+): Record<string, boolean> {
+  const ticks = { ...overrides };
+  for (const id of offerPlacedTeamSpaces(row, spaces)) ticks[id] ??= true;
+  return ticks;
 }
 
 export type SpaceChange = { spaceId: string; verb: Exclude<SpaceVerb, "none"> };
@@ -282,7 +300,7 @@ export function saveSteps(
 
 /**
  * Whether the narrowing warns per axis: the personal spaces it stops reaching, and the team spaces
- * it runs in now that keep no tick (a tick left on is placed before the offer narrows).
+ * it runs in now that keep no tick (a tick left on is kept before the offer narrows).
  */
 export function narrowingWarnings(
   current: OrgOffer,
@@ -291,7 +309,7 @@ export function narrowingWarnings(
   standing: Pick<AudienceRow, "placements">,
 ): { personal: boolean; teams: boolean } {
   const narrows = offerNarrows(current, next);
-  const running = new Set(offerRunningTeamSpaces(standing, rows));
+  const running = new Set(offerPlacedTeamSpaces(standing, rows, "active"));
   return {
     personal: narrows.personal,
     teams: narrows.teams && rows.some((entry) => running.has(entry.id) && !entry.active),

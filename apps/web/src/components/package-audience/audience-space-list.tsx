@@ -50,6 +50,8 @@ export function AudienceSpaceList({
       return t("audience.space.awaitingMembers");
     }
     if (row.removing) return t("catalogue.sheet.absent");
+    // Kept by its tick, as the space left it: switched off.
+    if (row.keptOff) return t("catalogue.filter.inactive");
     const base = row.active
       ? row.viaOffer
         ? t("catalogue.sheet.viaOrganization")
@@ -67,7 +69,7 @@ export function AudienceSpaceList({
   const noteOf = (row: AudienceSpaceRow) =>
     row.verb === "none" && row.refusal
       ? t(ACTIVATION_REFUSAL_KEY[row.refusal], { ns: "common" })
-      : row.active
+      : row.active && !row.keptOff
         ? (hint?.(row.id) ?? null)
         : null;
   return (
@@ -102,7 +104,9 @@ export function AudienceSpaceList({
               variant="ghost"
               className="text-muted-foreground h-7 shrink-0 px-2 text-xs"
               disabled={disabled}
-              aria-label={row.removing ? undefined : t("catalogue.revokeFrom", { space: row.name })}
+              aria-label={t(row.removing ? "audience.space.undoRemoval" : "catalogue.revokeFrom", {
+                space: row.name,
+              })}
               data-testid={`audience-remove-${row.id}`}
               onClick={() => onMarkRemoval(row.id, !row.removing)}
             >

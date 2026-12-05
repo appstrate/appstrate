@@ -7,7 +7,7 @@ import {
   audienceSpaceRows,
   narrowingWarnings,
   offerReaches,
-  offerRunningTeamSpaces,
+  ticksAfterNarrowingTeams,
   projectedState,
   saveSteps,
   spaceVerb,
@@ -594,17 +594,45 @@ describe("narrowing « Tous les espaces d'équipe »", () => {
   });
   const SPACES = [TEAM, OTHER, STRANGER, ME];
 
-  it("ticks the team spaces the offer runs it in, never one that switched it off or a personal one", () => {
-    expect(offerRunningTeamSpaces(offered, SPACES)).toEqual([TEAM.id, STRANGER.id]);
+  it("ticks every team space the offer placed it in, running or switched off, never a personal one", () => {
+    expect(ticksAfterNarrowingTeams(offered, SPACES, {})).toEqual({
+      [TEAM.id]: true,
+      [OTHER.id]: true,
+      [STRANGER.id]: true,
+    });
   });
 
-  it("keeps a ticked space by placing it, where the reader may place it", () => {
-    const ticks = Object.fromEntries(
-      offerRunningTeamSpaces(offered, SPACES).map((id) => [id, true]),
+  it("leaves a space the reader already ticked or unticked as they chose", () => {
+    // Unticked « Tous », unticked Autre, ticked « Tous » again, unticked it again.
+    expect(ticksAfterNarrowingTeams(offered, SPACES, { [OTHER.id]: false })).toEqual({
+      [TEAM.id]: true,
+      [OTHER.id]: false,
+      [STRANGER.id]: true,
+    });
+  });
+
+  it("keeps each ticked space as a real placement, on or off as the space left it", () => {
+    const rows = audienceSpaceRows(
+      offered,
+      SPACES,
+      N,
+      ticksAfterNarrowingTeams(offered, SPACES, {}),
+      NONE,
     );
-    const rows = audienceSpaceRows(offered, SPACES, N, ticks, NONE);
     const byId = new Map(rows.map((entry) => [entry.id, entry]));
-    expect(byId.get(TEAM.id)).toMatchObject({ projected: false, active: true, verb: "keep" });
+    expect(byId.get(TEAM.id)).toMatchObject({
+      projected: false,
+      active: true,
+      keptOff: false,
+      verb: "keep",
+    });
+    // Switched off there: kept switched off, never turned back on by the save.
+    expect(byId.get(OTHER.id)).toMatchObject({
+      projected: false,
+      active: true,
+      keptOff: true,
+      verb: "keep",
+    });
     // Not a member: nothing places it there, it leaves with the offer.
     expect(byId.get(STRANGER.id)).toMatchObject({
       projected: false,
@@ -612,9 +640,17 @@ describe("narrowing « Tous les espaces d'équipe »", () => {
       verb: "none",
       refusal: "notPlaced",
     });
-    // Switched off through the offer: retracted, so ticking it places it anew.
-    expect(byId.get(OTHER.id)).toMatchObject({ placed: false, verb: "share" });
-    expect(audienceSpaceChanges(rows)).toEqual([{ spaceId: TEAM.id, verb: "keep" }]);
+    expect(audienceSpaceChanges(rows)).toEqual([
+      { spaceId: TEAM.id, verb: "keep" },
+      { spaceId: OTHER.id, verb: "keep" },
+    ]);
+  });
+
+  it("keeps a switched-off space ticked later on, never shares it anew", () => {
+    const [entry] = audienceSpaceRows(offered, [OTHER], N, { [OTHER.id]: true }, NONE);
+    expect(entry).toMatchObject({ verb: "keep", keptOff: true });
+    const [left] = audienceSpaceRows(offered, [OTHER], N, {}, NONE);
+    expect(left).toMatchObject({ active: false, keptOff: false, placed: false });
   });
 
   it("warns on the team axis only for a running space that keeps no tick", () => {
@@ -625,6 +661,9 @@ describe("narrowing « Tous les espaces d'équipe »", () => {
     // A space the reader cannot keep is dropped whatever the ticks.
     const stranger = audienceSpaceRows(offered, [STRANGER], N, { [STRANGER.id]: true }, NONE);
     expect(narrowingWarnings(T, N, stranger, offered).teams).toBe(true);
+    // A switched-off space stops nothing: dropping it does not warn.
+    const off = audienceSpaceRows(offered, [OTHER], N, {}, NONE);
+    expect(narrowingWarnings(T, N, off, offered).teams).toBe(false);
   });
 
   it("warns on the personal axis whenever it narrows", () => {

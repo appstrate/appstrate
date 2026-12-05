@@ -35,7 +35,13 @@ export function AvailabilityCard({
   const { t } = useTranslation("settings");
   const catalogue = useCatalogueEntry(type, packageId, catalogueVersion);
   const { key, params } = availabilityLabel(availability, type);
-  const row = libraryRow(useCatalogueLibrary().data, packageId);
+  // The audience line needs the org-wide library row; it is read only where the line can stand:
+  // an offer, a reader who may make one, or a package the deployment activates everywhere. A
+  // reader who may only share it reaches the same dialog through « Partager… ».
+  const { org_offer, org_offerable, active_by_default } = availability;
+  const audienceShown = org_offer !== null || org_offerable || active_by_default;
+  const orgLibrary = useCatalogueLibrary({ enabled: audienceShown }).data;
+  const row = audienceShown ? libraryRow(orgLibrary, packageId) : undefined;
   return (
     <DetailSectionCard title={t("packages.availability.title")} icon={Share2} bodyClassName="p-0">
       <dl className="divide-y">
