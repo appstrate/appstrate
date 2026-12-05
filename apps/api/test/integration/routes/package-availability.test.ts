@@ -34,7 +34,7 @@ interface Availability {
   via: string;
   state: string;
   shared_by: { user_id: string; name: string } | null;
-  org_offer: "on_for_admins" | "on_by_default" | null;
+  org_offer: { personal_spaces: string; all_team_spaces: boolean } | null;
   org_offerable: boolean;
   active_by_default: boolean;
 }
@@ -68,7 +68,7 @@ async function read(as: TestContext, type: Kind, id: string) {
       Kind,
       {
         id: string;
-        org_offer: "on_for_admins" | "on_by_default" | null;
+        org_offer: { personal_spaces: string; all_team_spaces: boolean } | null;
         org_offerable: boolean;
         active_by_default: boolean;
         placements: {
@@ -149,7 +149,11 @@ for (const type of ["agent", "skill"] as const) {
     it("reads `organization` and `active` for an offer with no row of the space's own", async () => {
       await seedOrgOffer(ctx.orgId, offered, { personalSpaces: "all", allTeamSpaces: true });
       const a = await read(ctx, type, offered);
-      expect(a).toMatchObject({ via: "organization", state: "active", org_offer: "on_by_default" });
+      expect(a).toMatchObject({
+        via: "organization",
+        state: "active",
+        org_offer: { personal_spaces: "all", all_team_spaces: true },
+      });
     });
 
     it("reads `inactive` once the space has switched the package off", async () => {
@@ -169,7 +173,7 @@ for (const type of ["agent", "skill"] as const) {
       const a = await read(reader, type, offered);
       expect(a).toMatchObject({
         via: "organization",
-        org_offer: "on_by_default",
+        org_offer: { personal_spaces: "all", all_team_spaces: true },
         org_offerable: false,
       });
     });

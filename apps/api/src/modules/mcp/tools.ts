@@ -2608,7 +2608,7 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
       "platform's default: anything else is refused `personal_space_takes_offers_only`), or " +
       "for an organization owner or admin offered to the organization: from chat, in the " +
       "organization catalog; otherwise `offerPackageToOrg` with an unconfined user credential. An " +
-      "offer activates the integration in the spaces it reaches (`on_by_default`: every space; `on_for_admins`: the personal spaces of the organization's owners and admins), never a connection, and a space's own switched-off row " +
+      "offer activates the integration in the spaces it reaches (`personal_spaces`: `none`, `admins` for the owners' and admins' personal spaces, or `all`; `all_team_spaces`: every team space), never a connection, and a space's own switched-off row " +
       "still wins); `via` (`home`, `shared`, `system`, `organization`: why it is placed here, " +
       "`null` when the caller holds a connection but it is not placed); `version` and " +
       "`default_tools`, present only when active; `needs_reconnection` (no healthy connection: " +

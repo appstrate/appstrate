@@ -12,9 +12,9 @@
  *                organization that REACHES the space (`org_package_offers`),
  *                when there is none
  *
- * An offer places and activates the package in the spaces it reaches, and nowhere else: every
- * space for `on_by_default`, the personal spaces of the organization's owners and admins for
- * `on_for_admins` (`offerReachesSpaceSql`, `offerReaching`).
+ * An offer places and activates the package in the spaces it reaches, and nowhere else: on one
+ * axis every team space or none, on the other every personal space, those of the organization's
+ * owners and admins, or none (`offerReachesSpaceSql`, `offerReaches`).
  *
  * The ROW ALWAYS WINS. That is why a system package can be switched off per
  * space like any other: an explicit `false` is an operator decision the
@@ -43,10 +43,9 @@
 import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { packages, spacePackages } from "@appstrate/db/schema";
-import type { OrgOfferMode } from "@appstrate/db/schema";
 import type { PackageType } from "@appstrate/core/validation";
 import { listRuntimeBoundSystemIntegrationIds } from "./system-packages.ts";
-import { offerReachesSpaceSql } from "./package-placement.ts";
+import { offerReachesSpaceSql, type OrgOffer } from "./package-placement.ts";
 
 /** The catalog columns the rule reads — every caller already has them. */
 export interface ActivatablePackage {
@@ -55,10 +54,10 @@ export interface ActivatablePackage {
   source: string | null;
   /**
    * The offer to the organization AS IT REACHES the space asked about (`org_package_offers`):
-   * its mode, or `null` when there is none or it does not reach that space
+   * the offer, or `null` when there is none or it does not reach that space
    * (`listOffersReachingSpace`, `offerReaching`).
    */
-  orgOffer: OrgOfferMode | null;
+  orgOffer: OrgOffer | null;
 }
 
 /** The integration ids active without a row: the runtime-bound ones, which serve the run's own tools. */

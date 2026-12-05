@@ -7,7 +7,7 @@
  *
  *   1. An `space_packages` row EXISTS → its `enabled` flag wins (the
  *      explicit, sticky operator decision; a disabled row stays inactive).
- *   2. NO row → active iff an `on_by_default` org offer exists or the integration
+ *   2. NO row → active iff an org offer reaching the space exists or the integration
  *      is runtime-bound. Naming an integration in `SYSTEM_INTEGRATIONS` activates
  *      NOTHING: it only offers OAuth clients an administrator may adopt.
  *
@@ -94,7 +94,7 @@ describe("integration activation precedence", () => {
     expect(await isIntegrationActive(DCR_INTEGRATION, ctx.defaultSpaceId)).toBe(false);
   });
 
-  it("activates it through an on_by_default org offer, with no row", async () => {
+  it("activates it through an org offer reaching the space, with no row", async () => {
     await seedOrgOffer(ctx.orgId, SYSTEM_INTEGRATION, {
       personalSpaces: "all",
       allTeamSpaces: true,
@@ -104,7 +104,7 @@ describe("integration activation precedence", () => {
     expect(await isIntegrationActive(DCR_INTEGRATION, ctx.defaultSpaceId)).toBe(false);
   });
 
-  it("an `on_for_admins` offer does not reach a team space", async () => {
+  it("an offer to the admins' personal spaces only does not reach a team space", async () => {
     await seedOrgOffer(ctx.orgId, SYSTEM_INTEGRATION, {
       personalSpaces: "admins",
       allTeamSpaces: false,
@@ -142,7 +142,7 @@ describe("integration activation precedence", () => {
   });
 
   it("batched listActiveIntegrationIds applies the same precedence", async () => {
-    // named in env + no row → inactive; plain + no row → inactive; offered on_by_default → active.
+    // named in env + no row → inactive; plain + no row → inactive; offered to every space → active.
     await seedOrgOffer(ctx.orgId, DCR_INTEGRATION, { personalSpaces: "all", allTeamSpaces: true });
     const first = await listActiveIntegrationIds(
       [SYSTEM_INTEGRATION, PLAIN_INTEGRATION, DCR_INTEGRATION],

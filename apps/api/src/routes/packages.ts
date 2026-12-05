@@ -14,7 +14,7 @@ import type { AppEnv } from "../types/index.ts";
 import { parsePackageZip, PackageZipError, zipArtifact } from "@appstrate/core/zip";
 import { buildDownloadHeaders } from "@appstrate/core/integrity";
 import { eq, and } from "drizzle-orm";
-import { packages, orgOfferModeValues } from "@appstrate/db/schema";
+import { packages, offerPersonalSpacesValues } from "@appstrate/db/schema";
 import { db } from "@appstrate/db/client";
 import { parseStrictQuery } from "../lib/list-query.ts";
 import { listResponse } from "@appstrate/core/list-query";
@@ -33,7 +33,7 @@ import {
   offerPackageToOrg,
   withdrawOrgOffer,
 } from "../services/package-org-offers.ts";
-import { reconcilePlacementsAfterRehome } from "../services/package-placement.ts";
+import { orgOfferWire, reconcilePlacementsAfterRehome } from "../services/package-placement.ts";
 import { removeScheduleJobs } from "../services/scheduler.ts";
 import { getAllPackageIds } from "../services/package-catalog.ts";
 import { isSystemPackage } from "../services/system-packages.ts";
@@ -319,7 +319,18 @@ export const githubImportSchema = z
   })
   .strict();
 
-export const packageOrgOfferSchema = z.object({ org_offer: z.enum(orgOfferModeValues) }).strict();
+export const packageOrgOfferSchema = z
+  .object({
+    personal_spaces: z.enum(offerPersonalSpacesValues),
+    all_team_spaces: z.boolean(),
+  })
+  .strict()
+  // Reaching nothing is no offer: `DELETE …/org-offer` withdraws it.
+  .refine((body) => body.personal_spaces !== "none" || body.all_team_spaces, {
+    message:
+      "An offer must reach some space: set `personal_spaces` to `admins` or `all`, or `all_team_spaces` to true. To withdraw the offer, DELETE it.",
+    path: ["all_team_spaces"],
+  });
 
 export const forkSchema = z
   .object({
@@ -2190,12 +2201,13 @@ export function createPackagesRouter() {
     const packageId = getItemId(c);
     const orgId = c.get("orgId");
     const { pkg, authorizeHome } = await assertPackageOfferAccess(c, packageId);
-    const { org_offer: mode } = await readJsonBody(c, packageOrgOfferSchema);
-    const { created, previousMode, disabledScheduleIds } = await offerPackageToOrg({
+    const body = await readJsonBody(c, packageOrgOfferSchema);
+    const offer = { personalSpaces: body.personal_spaces, allTeamSpaces: body.all_team_spaces };
+    const { created, previous, disabledScheduleIds } = await offerPackageToOrg({
       orgId,
       packageId,
       offeredBy: c.get("user").id,
-      mode,
+      offer,
       authorizeHome,
     });
     await removeScheduleJobs(disabledScheduleIds);
@@ -2204,17 +2216,17 @@ export function createPackagesRouter() {
         action: "package.offered_to_org",
         resourceType: "package",
         resourceId: packageId,
-        after: { orgId, mode },
+        after: { orgId, ...offer },
       });
-    } else if (previousMode !== null && previousMode !== mode) {
+    } else if (previous !== null) {
       await recordAuditFromContext(c, {
-        action: "package.offer_mode_changed",
+        action: "package.offer_changed",
         resourceType: "package",
         resourceId: packageId,
-        before: { mode: previousMode },
+        before: previous,
         after: {
           orgId,
-          mode,
+          ...offer,
           ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
         },
       });
@@ -2223,7 +2235,7 @@ export function createPackagesRouter() {
       {
         object: "package_org_offer",
         packageId,
-        org_offer: mode,
+        org_offer: orgOfferWire(offer),
         warnings: await offerClosureWarnings(orgId, packageId, pkg.type),
       },
       created ? 201 : 200,

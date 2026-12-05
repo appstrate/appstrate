@@ -7,11 +7,23 @@
  * organization (`offerReachesSpaceSql`).
  */
 
-import { and, asc, eq, exists, inArray, isNotNull, ne, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import {
-  orgOfferModeValues,
+  offerPersonalSpacesValues,
   orgPackageOffers,
   organizationMembers,
   packages,
@@ -19,17 +31,39 @@ import {
   spacePackages,
   spaces,
 } from "@appstrate/db/schema";
-import type { OrgOfferMode } from "@appstrate/db/schema";
+import type { OfferPersonalSpaces } from "@appstrate/db/schema";
 import { ORG_ROLES_WITH_FULL_ACCESS } from "@appstrate/core/permissions";
 import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
 import { disableSchedules } from "./schedules-naming-connection.ts";
+
+/**
+ * An offer to the organization (`org_package_offers`), on its two axes: the personal spaces it
+ * reaches, and whether it reaches every team space. Never both `none` and `false`: that is no offer.
+ */
+export type OrgOffer = {
+  personalSpaces: OfferPersonalSpaces;
+  allTeamSpaces: boolean;
+};
+
+/** The offer as the wire names it. */
+export function orgOfferWire(offer: OrgOffer | null) {
+  return offer === null
+    ? null
+    : { personal_spaces: offer.personalSpaces, all_team_spaces: offer.allTeamSpaces };
+}
+
+/**
+ * What decides whether an offer reaches a space: a team space, a personal space whose owner is an
+ * owner or admin of the organization, or any other personal space.
+ */
+export type OfferSpaceKind = "team" | "admin_personal" | "member_personal";
 
 const offerSpace = alias(spaces, "offer_space");
 const spaceOwnerMembership = alias(organizationMembers, "space_owner_membership");
 
 /**
  * Drizzle filter: is `space` (the `spaces` table or an alias of it) a personal space whose owner is
- * an owner or admin of its organization? The spaces an `on_for_admins` offer reaches.
+ * an owner or admin of its organization? The personal spaces an `admins` offer reaches.
  */
 function adminPersonalSpaceSql(space: { orgId: AnyPgColumn; ownerUserId: AnyPgColumn }) {
   return and(
@@ -49,35 +83,46 @@ function adminPersonalSpaceSql(space: { orgId: AnyPgColumn; ownerUserId: AnyPgCo
   );
 }
 
-/** Drizzle filter over `org_package_offers` joined to `offerSpace`: does the offer's mode reach that space? */
-function modeReachesOfferSpaceSql() {
+/**
+ * Drizzle filter over `org_package_offers` joined to `offerSpace`: does the offer reach that space?
+ * The SQL form of {@link offerReaches}.
+ */
+function offerReachesOfferSpaceSql() {
   return or(
-    eq(orgPackageOffers.mode, "on_by_default"),
-    and(eq(orgPackageOffers.mode, "on_for_admins"), adminPersonalSpaceSql(offerSpace)),
+    and(isNull(offerSpace.ownerUserId), eq(orgPackageOffers.allTeamSpaces, true)),
+    and(isNotNull(offerSpace.ownerUserId), eq(orgPackageOffers.personalSpaces, "all")),
+    and(eq(orgPackageOffers.personalSpaces, "admins"), adminPersonalSpaceSql(offerSpace)),
   );
 }
 
 /**
- * Does an offer in `mode` reach a space? The in-memory twin of {@link offerReachesSpaceSql}:
- * `on_by_default` reaches every space of the organization, `on_for_admins` the personal spaces of
- * its owners and admins (`adminPersonal`, read with {@link spacesReachedBy}). Returns the mode
- * when it does, `null` when it does not or there is no offer.
+ * Does `offer` reach a space of `kind`? The in-memory twin of {@link offerReachesSpaceSql}: a team
+ * space when the offer takes every team space, a personal space when it takes `all` of them, or
+ * `admins` and the space's owner is an owner or admin of the organization.
  */
-export function offerReaching(
-  mode: OrgOfferMode | null,
-  adminPersonal: boolean,
-): OrgOfferMode | null {
-  if (mode === "on_for_admins") return adminPersonal ? mode : null;
-  return mode;
+export function offerReaches(offer: OrgOffer, kind: OfferSpaceKind): boolean {
+  if (kind === "team") return offer.allTeamSpaces;
+  if (kind === "admin_personal") return offer.personalSpaces !== "none";
+  return offer.personalSpaces === "all";
+}
+
+/** The offer as a space of `kind` sees it: itself when it reaches the space, `null` otherwise. */
+export function offerReaching(offer: OrgOffer | null, kind: OfferSpaceKind): OrgOffer | null {
+  return offer !== null && offerReaches(offer, kind) ? offer : null;
 }
 
 /**
- * How far an offer in `mode` reaches, for comparing two offers: 0 without an offer, then the
- * mode's position in `orgOfferModeValues`, which lists the modes narrowest first, so each mode
- * reaches every space the modes before it reach.
+ * Does offer `a` reach a space `b` does not, on either axis? `null` is no offer. Not a total order:
+ * an offer to every team space and one to every personal space each reach beyond the other.
  */
-export function offerReachRank(mode: OrgOfferMode | null | undefined): number {
-  return mode == null ? 0 : orgOfferModeValues.indexOf(mode) + 1;
+export function offerReachesBeyond(a: OrgOffer | null, b: OrgOffer | null): boolean {
+  if (a === null) return false;
+  if (b === null) return true;
+  // `offerPersonalSpacesValues` lists the values narrowest first.
+  const personal = (value: OfferPersonalSpaces) => offerPersonalSpacesValues.indexOf(value);
+  return (
+    personal(a.personalSpaces) > personal(b.personalSpaces) || (a.allTeamSpaces && !b.allTeamSpaces)
+  );
 }
 
 /**
@@ -96,21 +141,38 @@ export function offerReachesSpaceSql(spaceId: string | AnyPgColumn) {
         and(
           eq(offerSpace.id, spaceId),
           eq(orgPackageOffers.packageId, packages.id),
-          modeReachesOfferSpaceSql(),
+          offerReachesOfferSpaceSql(),
         ),
       ),
   );
 }
 
-/** The packages offered to `orgId` with the mode of each offer, narrowed to `packageIds` when given. */
+const offerColumns = {
+  packageId: orgPackageOffers.packageId,
+  personalSpaces: orgPackageOffers.personalSpaces,
+  allTeamSpaces: orgPackageOffers.allTeamSpaces,
+};
+
+function offerMap(
+  rows: { packageId: string; personalSpaces: OfferPersonalSpaces; allTeamSpaces: boolean }[],
+) {
+  return new Map<string, OrgOffer>(
+    rows.map(({ packageId, personalSpaces, allTeamSpaces }) => [
+      packageId,
+      { personalSpaces, allTeamSpaces },
+    ]),
+  );
+}
+
+/** The packages offered to `orgId` with each offer, narrowed to `packageIds` when given. */
 export async function listOrgOffers(
   orgId: string,
   packageIds?: readonly string[],
   executor: DbOrTx = db,
-): Promise<Map<string, OrgOfferMode>> {
+): Promise<Map<string, OrgOffer>> {
   if (packageIds?.length === 0) return new Map();
   const rows = await executor
-    .select({ packageId: orgPackageOffers.packageId, mode: orgPackageOffers.mode })
+    .select(offerColumns)
     .from(orgPackageOffers)
     .where(
       and(
@@ -118,48 +180,66 @@ export async function listOrgOffers(
         packageIds ? inArray(orgPackageOffers.packageId, [...packageIds]) : undefined,
       ),
     );
-  return new Map(rows.map((row) => [row.packageId, row.mode]));
+  return offerMap(rows);
 }
 
-/** The subset of `packageIds` an offer reaches in `spaceId`, with each offer's mode: the in-memory twin's input. */
+/** The subset of `packageIds` an offer reaches in `spaceId`, with each offer: the in-memory twin's input. */
 export async function listOffersReachingSpace(
   spaceId: string,
   packageIds: readonly string[],
   executor: DbOrTx = db,
-): Promise<Map<string, OrgOfferMode>> {
+): Promise<Map<string, OrgOffer>> {
   if (packageIds.length === 0) return new Map();
   const rows = await executor
-    .select({ packageId: orgPackageOffers.packageId, mode: orgPackageOffers.mode })
+    .select(offerColumns)
     .from(orgPackageOffers)
     .innerJoin(offerSpace, eq(offerSpace.orgId, orgPackageOffers.orgId))
     .where(
       and(
         eq(offerSpace.id, spaceId),
         inArray(orgPackageOffers.packageId, [...packageIds]),
-        modeReachesOfferSpaceSql(),
+        offerReachesOfferSpaceSql(),
       ),
     );
-  return new Map(rows.map((row) => [row.packageId, row.mode]));
+  return offerMap(rows);
 }
 
-/** Drizzle filter over `spaces`: does an offer in `mode` to the space's organization reach it? */
-export function offerModeReachesSql(mode: OrgOfferMode | null): SQL {
-  if (mode === null) return sql`false`;
-  return mode === "on_for_admins" ? adminPersonalSpaceSql(spaces)! : sql`true`;
+/** Drizzle filter over `spaces`: does `offer` (to the space's organization) reach it? `false` without one. */
+export function offerReachesSql(offer: OrgOffer | null): SQL {
+  if (offer === null) return sql`false`;
+  const personal =
+    offer.personalSpaces === "all"
+      ? isNotNull(spaces.ownerUserId)
+      : offer.personalSpaces === "admins"
+        ? adminPersonalSpaceSql(spaces)
+        : undefined;
+  return or(offer.allTeamSpaces ? isNull(spaces.ownerUserId) : undefined, personal) ?? sql`false`;
 }
 
-/** The spaces of `orgId` an offer in `mode` reaches: none without an offer. */
+/** The spaces of `orgId` `offer` reaches: none without an offer. */
 export async function spacesReachedBy(
   orgId: string,
-  mode: OrgOfferMode | null,
+  offer: OrgOffer | null,
   executor: DbOrTx = db,
 ): Promise<string[]> {
-  if (mode === null) return [];
+  if (offer === null) return [];
   const rows = await executor
     .select({ id: spaces.id })
     .from(spaces)
-    .where(and(eq(spaces.orgId, orgId), offerModeReachesSql(mode)));
+    .where(and(eq(spaces.orgId, orgId), offerReachesSql(offer)));
   return rows.map((row) => row.id);
+}
+
+/** The personal spaces of `orgId` whose owner is an owner or admin of it: the `admin_personal` kind. */
+export async function listAdminPersonalSpaceIds(
+  orgId: string,
+  executor: DbOrTx = db,
+): Promise<Set<string>> {
+  const rows = await executor
+    .select({ id: spaces.id })
+    .from(spaces)
+    .where(and(eq(spaces.orgId, orgId), adminPersonalSpaceSql(spaces)));
+  return new Set(rows.map((row) => row.id));
 }
 
 /**
@@ -171,8 +251,8 @@ export async function placedSpaceIds(
   packageId: string,
   executor: DbOrTx = db,
 ): Promise<string[]> {
-  const mode = (await listOrgOffers(orgId, [packageId], executor)).get(packageId) ?? null;
-  const reached = await spacesReachedBy(orgId, mode, executor);
+  const offer = (await listOrgOffers(orgId, [packageId], executor)).get(packageId) ?? null;
+  const reached = await spacesReachedBy(orgId, offer, executor);
   const rows = await executor
     .select({ id: spacePackages.spaceId })
     .from(spacePackages)
@@ -207,7 +287,7 @@ export function placementRowJoin(packageIdColumn: AnyPgColumn, spaceId: string |
 /**
  * Is the package placed in any space other than `exceptSpaceId`? Used by the
  * personal-space sweeper (`services/spaces.ts`) to choose re-home over delete.
- * An offer to the organization counts whatever its audience: deleting a package
+ * An offer to the organization counts whatever its reach: deleting a package
  * other spaces run through the offer would be worse than re-homing it. The org
  * boundary is the caller's.
  */

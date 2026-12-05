@@ -236,7 +236,7 @@ import {
   type SpaceRolePreset,
 } from "@appstrate/core/permissions";
 
-/** Owner or admin: the roles an `on_for_admins` offer reaches the personal space of. */
+/** Owner or admin: the roles an offer to the admins' personal spaces (`admins`) reaches the personal space of. */
 function hasFullAccess(role: OrgRole): boolean {
   return (ORG_ROLES_WITH_FULL_ACCESS as readonly OrgRole[]).includes(role);
 }

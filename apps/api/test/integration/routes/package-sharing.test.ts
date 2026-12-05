@@ -159,11 +159,17 @@ async function principal(opts: {
 }
 
 /** `PUT …/org-offer` by the organization owner — how a package reaches a personal space. */
-const offerToOrg = (packageId: string, mode: "on_for_admins" | "on_by_default" = "on_by_default") =>
+const offerToOrg = (
+  packageId: string,
+  reach: { personal_spaces: "admins" | "all"; all_team_spaces: boolean } = {
+    personal_spaces: "all",
+    all_team_spaces: true,
+  },
+) =>
   app.request(`/api/packages/${packageId}/org-offer`, {
     method: "PUT",
     headers: { ...owner(), "Content-Type": "application/json" },
-    body: JSON.stringify({ org_offer: mode }),
+    body: JSON.stringify(reach),
   });
 
 /** `DELETE …/org-offer` by the organization owner. */
@@ -1005,7 +1011,9 @@ describe("a personal space takes only the offer", () => {
   });
 
   it("offered to the admins, it is active in an admin's personal space and still refused in a member's", async () => {
-    expect((await offerToOrg(CATALOGUE, "on_for_admins")).status).toBe(201);
+    expect(
+      (await offerToOrg(CATALOGUE, { personal_spaces: "admins", all_team_spaces: false })).status,
+    ).toBe(201);
     expect(await activeByRule(admin.personalSpaceId, CATALOGUE)).toBe(true);
     expect(await activeByRule(recipient.personalSpaceId, CATALOGUE)).toBe(false);
     await expectProblem(await takeUpOffer(recipient.headers(), CATALOGUE), 409, {
@@ -1047,7 +1055,7 @@ describe("a personal space takes only the offer", () => {
   });
 
   it("lets the owner switch off what no longer qualifies", async () => {
-    expect((await offerToOrg(AGENT, "on_by_default")).status).toBe(201);
+    expect((await offerToOrg(AGENT)).status).toBe(201);
     expect(await agentIndexIds(recipient.headers())).toContain(AGENT);
     const off = await app.request(`/api/spaces/${recipient.personalSpaceId}/packages/${AGENT}`, {
       method: "DELETE",

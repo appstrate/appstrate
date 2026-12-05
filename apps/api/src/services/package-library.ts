@@ -33,8 +33,14 @@ import { sharerView } from "./package-shares.ts";
 import { mayLandInPersonalSpace } from "./space-packages.ts";
 import type { AppEnv } from "../types/index.ts";
 import { callerPersonalOwnerId } from "../lib/view-as.ts";
-import { listOrgOffers, offerReaching, spacesReachedBy } from "./package-placement.ts";
-import type { OrgOfferMode } from "@appstrate/db/schema";
+import {
+  listAdminPersonalSpaceIds,
+  listOrgOffers,
+  offerReaching,
+  orgOfferWire,
+  type OfferSpaceKind,
+  type OrgOffer,
+} from "./package-placement.ts";
 
 /** Whether the space RUNS what it was placed. */
 type PlacementState = "active" | "inactive" | "none";
@@ -78,8 +84,8 @@ interface LibraryPackage {
   home_writable: boolean;
   home_deletable: boolean;
   home_shareable: boolean;
-  /** The offer to the organization, placed and active in the spaces it reaches that hold no row of their own: every space (`on_by_default`) or the admins' personal spaces (`on_for_admins`). */
-  org_offer: OrgOfferMode | null;
+  /** The offer to the organization, placed and active in the spaces it reaches that hold no row of their own, on its two axes. */
+  org_offer: ReturnType<typeof orgOfferWire>;
   /** Whether THIS caller may offer it or withdraw the offer (`PUT|DELETE …/org-offer`). */
   org_offerable: boolean;
   /** Active in every space by the deployment's default: an offer would change nothing. */
@@ -223,8 +229,14 @@ async function readPackageLibrary(
     .orderBy(packages.id);
 
   const orgOffers = await listOrgOffers(orgId, packageIds);
-  // The spaces an `on_for_admins` offer reaches: the in-memory twin's input (`offerReaching`).
-  const adminPersonalSpaceIds = new Set(await spacesReachedBy(orgId, "on_for_admins"));
+  // Each space's kind, the in-memory twin's input (`offerReaching`).
+  const adminPersonalSpaceIds = await listAdminPersonalSpaceIds(orgId);
+  const kindOf = (spaceId: string): OfferSpaceKind =>
+    !personalSpaceIds.has(spaceId)
+      ? "team"
+      : adminPersonalSpaceIds.has(spaceId)
+        ? "admin_personal"
+        : "member_personal";
 
   /** packageId → spaceId → the row's switches, for the rows the caller's spaces hold. */
   const placementRows = new Map<
@@ -290,7 +302,7 @@ async function readPackageLibrary(
     const pkgIn = (spaceId: string) => ({
       ...row,
       type,
-      orgOffer: offerReaching(orgOffer, adminPersonalSpaceIds.has(spaceId)),
+      orgOffer: offerReaching(orgOffer, kindOf(spaceId)),
     });
     const placements: Placement[] = [];
     for (const space of readable) {
@@ -340,7 +352,7 @@ async function readPackageLibrary(
       // §6.10): the home's id only when this caller reaches that space, and the
       // write, delete and share verdicts themselves.
       ...home,
-      org_offer: orgOffer,
+      org_offer: orgOfferWire(orgOffer),
       // The offer door's verdict (`assertPackageOfferAccess`): the role and ceiling, the home's
       // `share` (`home_shareable`) and, when creating an offer for a homed package, a published
       // version; a system package already active by default takes no new offer.
@@ -373,7 +385,7 @@ async function readPackageLibrary(
  * at all.
  */
 function placementState(
-  pkg: { id: string; type: PackageType; source: string; orgOffer: OrgOfferMode | null },
+  pkg: { id: string; type: PackageType; source: string; orgOffer: OrgOffer | null },
   enabled: boolean | undefined,
 ): PlacementState {
   const row = enabled === undefined ? undefined : { enabled };

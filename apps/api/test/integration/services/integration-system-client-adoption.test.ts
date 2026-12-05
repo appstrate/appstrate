@@ -13,7 +13,7 @@
  *   5. `resolveIntegrationClientById` truth table
  *   6. a platform client removed from the env after adoption (dangling)
  *   7. PATCH refused, DELETE removes pinned connections
- *   8. an env-named integration with no row is inactive; an `on_by_default` offer activates it
+ *   8. an env-named integration with no row is inactive; an offer reaching the space activates it
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
@@ -560,7 +560,7 @@ describe("platform OAuth client adoption", () => {
   });
 
   describe("8. an env-named integration is not active by being named", () => {
-    it("is inactive without a row, and an on_by_default offer activates it", async () => {
+    it("is inactive without a row, and an offer reaching the space activates it", async () => {
       expect(await isIntegrationActive(GMAIL, ctx.defaultSpaceId)).toBe(false);
       await seedOrgOffer(ctx.orgId, GMAIL, { personalSpaces: "all", allTeamSpaces: true });
       expect(await isIntegrationActive(GMAIL, ctx.defaultSpaceId)).toBe(true);

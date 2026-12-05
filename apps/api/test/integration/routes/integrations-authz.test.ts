@@ -343,7 +343,7 @@ describe("block_user_connections — system integration active without a row", (
     });
     await seedIntegration(ctx.orgId, gmailManifest("@myorg/clickup"));
     // gmail ships a platform client: that activates NOTHING, so each test says how it is active
-    // (an `on_by_default` org offer, below) or that it is not. clickup ships none.
+    // (an org offer reaching every space, below) or that it is not. clickup ships none.
     initSystemIntegrations([
       {
         id: "@myorg/gmail",

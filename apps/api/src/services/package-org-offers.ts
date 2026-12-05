@@ -2,10 +2,11 @@
 
 /**
  * A package OFFERED to its organization (RBAC spec §6.10): placed and active in every space the
- * offer reaches that holds no `space_packages` row of its own. The offer's `mode` names those
- * spaces: every space of the organization (`on_by_default`), or the personal spaces of its owners
- * and admins (`on_for_admins`). A row always wins, `enabled = false` being the sticky opt-out.
- * Presence of the `org_package_offers` row is the offer.
+ * offer reaches that holds no `space_packages` row of its own. The offer names those spaces on two
+ * axes: the personal spaces (`none`, `admins`: those of the organization's owners and admins,
+ * `all`) and every team space or none. A team space can also be chosen one by one, by a placement
+ * (`placePackage`), which is no part of the offer. A row always wins, `enabled = false` being the
+ * sticky opt-out. Presence of the `org_package_offers` row is the offer.
  *
  * When the reach shrinks (the offer is withdrawn or narrowed, an owner or admin is demoted or
  * leaves), the spaces outside it lose the package: {@link retractOfferFromSpaces}. Reach through
@@ -19,7 +20,6 @@
 
 import { and, eq, inArray, ne, not, notExists, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import type { OrgOfferMode } from "@appstrate/db/schema";
 import { orgPackageOffers, packages, schedules, spacePackages, spaces } from "@appstrate/db/schema";
 import { forbidden, invalidRequest } from "../lib/errors.ts";
 import { assertHasPublishedVersion, loadPlaceablePackage } from "./space-packages.ts";
@@ -28,9 +28,10 @@ import { isActiveByDefault, isActiveEverywhereByDefault } from "./package-activa
 import {
   disableArmedSchedules,
   listOrgOffers,
-  offerModeReachesSql,
-  offerReachRank,
+  offerReachesBeyond,
+  offerReachesSql,
   withdrawPlacement,
+  type OrgOffer,
 } from "./package-placement.ts";
 import { selectorlessAgentManifest } from "./agent-version-resolver.ts";
 import { usedIntegrations } from "./integration-connection-resolver.ts";
@@ -116,16 +117,21 @@ async function retractOfferFromSpaces(
   return disabled;
 }
 
-/** Filter over `spaces`: the spaces of `orgId` an offer in `mode` does not reach (all of them without an offer). */
-function spacesNotReachedBy(orgId: string, mode: OrgOfferMode | null) {
-  return and(eq(spaces.orgId, orgId), not(offerModeReachesSql(mode)));
+/** Filter over `spaces`: the spaces of `orgId` `offer` does not reach (all of them without an offer). */
+function spacesNotReachedBy(orgId: string, offer: OrgOffer | null) {
+  return and(eq(spaces.orgId, orgId), not(offerReachesSql(offer)));
+}
+
+function sameOffer(a: OrgOffer, b: OrgOffer): boolean {
+  return a.personalSpaces === b.personalSpaces && a.allTeamSpaces === b.allTeamSpaces;
 }
 
 /**
- * Offer `packageId` to the organization in `mode`. Idempotent: a repeat in the
- * same mode leaves the offer as it is; a different mode rewrites it (`previousMode` is
- * the mode it had), and the spaces the new mode does not reach lose the package
- * ({@link retractOfferFromSpaces}). A package homed in a space needs a
+ * Offer `packageId` to the organization with the reach `offer`. Idempotent: the same reach
+ * leaves the offer as it is; another one rewrites it (`previous` is the offer it replaced, `null`
+ * when nothing was replaced), and the
+ * spaces the new reach does not take lose the package ({@link retractOfferFromSpaces}); a wider
+ * one reaches its new spaces at once, since reach is read, never copied. A package homed in a space needs a
  * published version (`409 package_has_no_version`): outside its home it runs
  * its latest published version. A system package has no home and no such rule.
  *
@@ -136,18 +142,18 @@ export async function offerPackageToOrg(params: {
   orgId: string;
   packageId: string;
   offeredBy: string;
-  mode: OrgOfferMode;
+  offer: OrgOffer;
   authorizeHome: PlacementAuthority["authorizeHome"];
 }): Promise<{
   created: boolean;
-  previousMode: OrgOfferMode | null;
+  previous: OrgOffer | null;
   disabledScheduleIds: string[];
 }> {
-  const { orgId, packageId, offeredBy, mode, authorizeHome } = params;
+  const { orgId, packageId, offeredBy, offer, authorizeHome } = params;
   return db.transaction(async (tx) => {
     const pkg = await loadOfferablePackage(tx, orgId, packageId, authorizeHome);
-    if (pkg.orgOffer === mode) {
-      return { created: false, previousMode: mode, disabledScheduleIds: [] };
+    if (pkg.orgOffer !== null && sameOffer(pkg.orgOffer, offer)) {
+      return { created: false, previous: null, disabledScheduleIds: [] };
     }
     if (isActiveEverywhereByDefault(pkg)) {
       throw invalidRequest(
@@ -157,35 +163,40 @@ export async function offerPackageToOrg(params: {
     if (pkg.orgOffer !== null) {
       await tx
         .update(orgPackageOffers)
-        .set({ mode })
+        .set(offer)
         .where(and(eq(orgPackageOffers.orgId, orgId), eq(orgPackageOffers.packageId, packageId)));
       // The new reach may rest on org roles: read it behind the lock role writers hold.
       await lockOrganizationRow(tx, orgId);
       return {
         created: false,
-        previousMode: pkg.orgOffer,
+        previous: pkg.orgOffer,
         // Every space outside the new reach, not only those the old one reached a moment ago:
         // a space that left it earlier without being cleaned is cleaned here.
-        disabledScheduleIds: await retractOfferFromSpaces(tx, pkg, spacesNotReachedBy(orgId, mode)),
+        disabledScheduleIds: await retractOfferFromSpaces(
+          tx,
+          pkg,
+          spacesNotReachedBy(orgId, offer),
+        ),
       };
     }
     if (pkg.homeSpaceId !== null) await assertHasPublishedVersion(pkg.id, tx);
     const inserted = await tx
       .insert(orgPackageOffers)
-      .values({ orgId, packageId, offeredBy, mode })
+      .values({ orgId, packageId, offeredBy, ...offer })
       .onConflictDoNothing()
       .returning({ packageId: orgPackageOffers.packageId });
-    return { created: inserted.length > 0, previousMode: null, disabledScheduleIds: [] };
+    return { created: inserted.length > 0, previous: null, disabledScheduleIds: [] };
   });
 }
 
 /**
- * The integrations an offered AGENT declares whose own offer reaches fewer spaces than the
- * agent's: not offered, or offered to the admins while the agent is offered to everyone, and not
- * active by default (`[]` for any other `type`). In the personal spaces the agent reaches and
- * they do not, nobody can switch them on. Offering activates nothing by cascade (credentials stay
- * a per-space decision); it only names them. An integration the organization cannot see is not
- * declared as far as the manifest loader knows, so it is skipped and its existence never leaks.
+ * The integrations an offered AGENT declares whose own offer does not reach, on either axis, every
+ * space the agent's does ({@link offerReachesBeyond}; not offered at all included), and that are
+ * not active by default (`[]` for any other `type`). In a personal space the agent reaches and they
+ * do not, nobody can switch them on; in such a team space, only a placement can. Offering
+ * activates nothing by cascade (credentials stay a per-space decision); it only names them. An
+ * integration the organization cannot see is not declared as far as the manifest loader knows, so
+ * it is skipped and its existence never leaks.
  */
 export async function offerClosureWarnings(
   orgId: string,
@@ -200,21 +211,21 @@ export async function offerClosureWarnings(
     packageId,
     ...declared.map((req) => req.integrationId),
   ]);
-  const agentReach = offerReachRank(offers.get(packageId));
+  const agentOffer = offers.get(packageId) ?? null;
   return declared
     .filter(
       (req) =>
-        offerReachRank(offers.get(req.integrationId)) < agentReach &&
+        offerReachesBeyond(agentOffer, offers.get(req.integrationId) ?? null) &&
         !isActiveByDefault({ id: req.integrationId, type: "integration", source: null }),
     )
     .map(({ integrationId, required }) => ({
       field: `integrations.${integrationId}`,
       code: "integration_not_offered",
       title: "Integration Not Offered",
-      message: `'${integrationId}' is not offered to every space this agent is offered to: a personal space the agent reaches cannot switch it on; ${
+      message: `'${integrationId}' is not offered to every space this agent is offered to: a personal space the agent reaches cannot switch it on, a team space only once it is placed there; ${
         required
-          ? "a launch of this agent there is refused until it is offered."
-          : "a run there proceeds without it."
+          ? "a launch of this agent where it is not active is refused."
+          : "a run where it is not active proceeds without it."
       }`,
       required,
     }));
@@ -253,7 +264,8 @@ export async function withdrawOrgOffer(params: {
 
 /**
  * An owner or admin of `orgId` stops being one (demoted, or gone from the organization): their
- * personal space leaves the reach of every `on_for_admins` offer, and loses those packages
+ * personal space leaves the reach of every offer to the admins' personal spaces
+ * (`personal_spaces = 'admins'`), and loses those packages
  * ({@link retractOfferFromSpaces}). Runs in the role change's or the exit's transaction, after the
  * membership row is written, under the organization row lock: an activation reached through the
  * admin role re-reads that reach behind the same lock (`loadPlaceablePackage`).
@@ -270,7 +282,7 @@ export async function retractAdminOffersFromPersonalSpace(
     .select({ id: packages.id, homeSpaceId: packages.homeSpaceId })
     .from(orgPackageOffers)
     .innerJoin(packages, eq(packages.id, orgPackageOffers.packageId))
-    .where(and(eq(orgPackageOffers.orgId, orgId), eq(orgPackageOffers.mode, "on_for_admins")));
+    .where(and(eq(orgPackageOffers.orgId, orgId), eq(orgPackageOffers.personalSpaces, "admins")));
   const disabled: string[] = [];
   for (const pkg of offered) {
     disabled.push(...(await retractOfferFromSpaces(tx, pkg, personal)));

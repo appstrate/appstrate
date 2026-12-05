@@ -5,7 +5,7 @@ import {
   STD_RESPONSE_HEADERS,
   REQUEST_ID_ONLY_HEADERS,
 } from "../headers.ts";
-import { orgOfferModeValues } from "@appstrate/db/schema";
+import { ORG_OFFER_PROPERTIES } from "../schemas.ts";
 import { ORG_READ_REACH } from "../parameters.ts";
 
 /** The body of both successes of `PUT …/org-offer`: the offer and what its activation warns of. */
@@ -2266,7 +2266,7 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Offer a package to the organization",
       description:
-        "Offer the package to its organization with the `org_offer` mode in the body: it is then PLACED and ACTIVE in every space the mode reaches that holds no `space_packages` row of its own. Each mode is described on `org_offer`. A space's own row always wins, so a space keeps the package off with an `enabled = false` row (sticky opt-out); with no offer and no row the deployment's default is unchanged. Requires an owner or admin user credential of the organization whose scope ceiling leaves the type's `share`, never a credential confined to spaces; for a package homed in a space it ALSO requires the package type's `share` permission in that home, re-judged under lock like a placement (a system package has no home, so the organization role alone decides). A package homed in a space needs a published version (`409 package_has_no_version`): outside its home it runs its latest published version. A package already active by the deployment's default (`active_by_default`) takes no new offer: `400`. Answers 201 when the offer is created; offering again in the same mode answers 200 and leaves the offer as it is, and offering in the other mode rewrites it (200); narrowing `on_by_default` to `on_for_admins` takes the package away from every space the new mode does not reach, exactly as a withdrawal does there (rows that stood on the offer deleted, armed schedules disabled with `package_removed`, the audit carrying their `disabledScheduleIds`). `warnings[]` follows `ActivationWarnings` and answers for both modes: for an AGENT, one item per integration it declares whose own offer reaches fewer spaces than the agent's (not offered, or offered `on_for_admins` under an agent offered `on_by_default`) and that is not active by default (`code: integration_not_offered`, `required` saying whether a launch in a personal space is refused until it is offered, or proceeds without it); `[]` for any other type. Nothing is offered in their place: offering the integrations is a decision of its own, one `PUT …/org-offer` each. Audited as `package.offered_to_org` when the offer is created and as `package.offer_mode_changed` (with the previous mode) when its mode changes.",
+        "Offer the package to its organization with the reach in the body, on two independent axes: `personal_spaces` (`none`, `admins`: the personal spaces of the organization's owners and admins, `all`: every member's) and `all_team_spaces` (every team space, present and future). The package is then PLACED and ACTIVE in every space the offer reaches that holds no `space_packages` row of its own. A personal space receives a package it does not own through an offer only; a team space can also receive it on its own, by a placement (`POST …/shares`), which is no part of the offer and survives its narrowing or withdrawal. A space's own row always wins, so a space keeps the package off with an `enabled = false` row (sticky opt-out); with no offer and no row the deployment's default is unchanged. Both fields are required; `personal_spaces: none` with `all_team_spaces: false` reaches nothing and is a `400` (withdraw with `DELETE`). Requires an owner or admin user credential of the organization whose scope ceiling leaves the type's `share`, never a credential confined to spaces; for a package homed in a space it ALSO requires the package type's `share` permission in that home, re-judged under lock like a placement (a system package has no home, so the organization role alone decides). A package homed in a space needs a published version (`409 package_has_no_version`): outside its home it runs its latest published version. A package already active by the deployment's default (`active_by_default`) takes no new offer: `400`. Answers 201 when the offer is created; offering again with the same reach answers 200 and leaves the offer as it is, and another reach rewrites it (200). A wider reach takes effect at once; a narrower one, on either axis, takes the package away from every space the new reach does not take, exactly as a withdrawal does there (rows that stood on the offer deleted, armed schedules disabled with `package_removed`, the audit carrying their `disabledScheduleIds`), while a team space's own placement stays. `warnings[]` follows `ActivationWarnings`: for an AGENT, one item per integration it declares whose own offer does not reach, on either axis, every space the agent's offer reaches (not offered at all included) and that is not active by default (`code: integration_not_offered`, `required` saying whether a launch where the integration is not active is refused, or proceeds without it); `[]` for any other type. Nothing is offered in their place: offering the integrations is a decision of its own, one `PUT …/org-offer` each. Audited as `package.offered_to_org` when the offer is created and as `package.offer_changed` (`before`: the previous reach) when its reach changes.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2279,15 +2279,8 @@ export const packagesPaths = {
           "application/json": {
             schema: {
               type: "object",
-              required: ["org_offer"],
-              properties: {
-                org_offer: {
-                  type: "string",
-                  enum: [...orgOfferModeValues],
-                  description:
-                    "`on_by_default`: placed and active in every space of the organization holding no row of its own. `on_for_admins`: placed and active in the personal spaces of the organization's owners and admins only.",
-                },
-              },
+              required: ["personal_spaces", "all_team_spaces"],
+              properties: ORG_OFFER_PROPERTIES,
               additionalProperties: false,
             },
           },
@@ -2296,12 +2289,12 @@ export const packagesPaths = {
       responses: {
         "200": {
           description:
-            "The package was already offered to the organization: the offer is re-asserted in that mode or its mode changed.",
+            "The package was already offered to the organization: the offer is re-asserted with that reach or its reach changed.",
           headers: STD_RESPONSE_HEADERS,
           content: ORG_OFFER_CONTENT,
         },
         "201": {
-          description: "The offer was created: the package is now offered in that mode.",
+          description: "The offer was created: the package is now offered with that reach.",
           headers: STD_RESPONSE_HEADERS,
           content: ORG_OFFER_CONTENT,
         },
@@ -2325,7 +2318,7 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Withdraw a package's offer to the organization",
       description:
-        "Remove the offer, whatever its mode, from every space of the organization in one transaction. A row that only decided about the offer goes with it, its schedules disabled like any withdrawal: a row `placed_by_offer` (the space switched the package off or configured it while it was offered), and, for a system package, its row in a personal space (a personal space takes a system package from an offer alone). A row of its own that is a real placement is unaffected: a share of a package homed in a space, and a system package's row in a team space. In a space holding no row, every enabled schedule of the package is disabled (`disabled_reason: package_removed`, jobs removed). This covers every space of the organization, not only those the offer reached at the time of the withdrawal: a space that left an `on_for_admins` reach earlier is cleaned too. The package's home is left alone (still placed, its schedules, like any deactivated package's, fail visibly), and nothing at all changes when the deployment's default still activates the package everywhere. Same authority as `PUT`. Idempotent: answers 204 when there was no offer. Audited as `package.offer_withdrawn`, with the `disabledScheduleIds` when any.",
+        "Remove the offer, whatever its reach, from every space of the organization in one transaction. A row that only decided about the offer goes with it, its schedules disabled like any withdrawal: a row `placed_by_offer` (the space switched the package off or configured it while it was offered), and, for a system package, its row in a personal space (a personal space takes a system package from an offer alone). A row of its own that is a real placement is unaffected: a share of a package homed in a space, and a system package's row in a team space. In a space holding no row, every enabled schedule of the package is disabled (`disabled_reason: package_removed`, jobs removed). This covers every space of the organization, not only those the offer reached at the time of the withdrawal: a space that left the offer's reach earlier (a narrowing, an owner or admin demoted) is cleaned too. The package's home is left alone (still placed, its schedules, like any deactivated package's, fail visibly), and nothing at all changes when the deployment's default still activates the package everywhere. Same authority as `PUT`. Idempotent: answers 204 when there was no offer. Audited as `package.offer_withdrawn`, with the `disabledScheduleIds` when any.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

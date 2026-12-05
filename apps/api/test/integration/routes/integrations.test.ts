@@ -212,7 +212,7 @@ describe("GET /api/integrations", () => {
     expect(gmail?.active).toBe(true);
   });
 
-  it("decorates `active: false` for an integration named in SYSTEM_INTEGRATIONS with no install row, `true` through an on_by_default offer", async () => {
+  it("decorates `active: false` for an integration named in SYSTEM_INTEGRATIONS with no install row, `true` through an offer reaching the space", async () => {
     // A SYSTEM_INTEGRATIONS entry only OFFERS an OAuth client an administrator may adopt: it
     // activates nothing.
     await seedIntegration(ctx.orgId, gmailManifest("@myorg/gmail"));
@@ -240,7 +240,7 @@ describe("GET /api/integrations", () => {
   });
 
   it("decorates `active: false` when a system integration is explicitly disabled", async () => {
-    // Sticky opt-out: a disabled install row wins over an `on_by_default` offer, and never
+    // Sticky opt-out: a disabled install row wins over an offer reaching every space, and never
     // silently re-activates.
     const pkg = await seedIntegration(ctx.orgId, gmailManifest("@myorg/gmail"));
     await seedOrgOffer(ctx.orgId, "@myorg/gmail", { personalSpaces: "all", allTeamSpaces: true });

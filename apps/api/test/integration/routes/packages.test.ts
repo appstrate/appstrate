@@ -917,7 +917,7 @@ describe("Packages API", () => {
       expect(ids.has(ENV_SYSTEM)).toBe(false);
     });
 
-    it("includes it once an on_by_default org offer or an explicit row activates it", async () => {
+    it("includes it once an org offer reaching the space or an explicit row activates it", async () => {
       await seedOrgOffer(ctx.orgId, ENV_SYSTEM, { personalSpaces: "all", allTeamSpaces: true });
       expect((await activeIds()).has(ENV_SYSTEM)).toBe(true);
     });

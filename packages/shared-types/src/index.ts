@@ -7,6 +7,7 @@ import {
   type ModelErrorReason,
 } from "@appstrate/core/model-error";
 import type { z } from "zod";
+import type { OfferPersonalSpaces } from "@appstrate/db/schema";
 import type { ModelCost, ModelInputModality } from "@appstrate/core/module";
 import type { TokenUsage } from "@appstrate/core/token-usage";
 import type {
@@ -672,7 +673,8 @@ export interface PackageAvailability {
   via: "home" | "shared" | "system" | "organization";
   state: "active" | "inactive" | "none";
   shared_by: { user_id: string; name: string } | null;
-  org_offer: "on_for_admins" | "on_by_default" | null;
+  /** The offer to the organization on its two axes, `null` when there is none. */
+  org_offer: { personal_spaces: OfferPersonalSpaces; all_team_spaces: boolean } | null;
   org_offerable: boolean;
   /** A system package the deployment activates in every space: it takes no offer. */
   active_by_default: boolean;
