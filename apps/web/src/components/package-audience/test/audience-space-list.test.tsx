@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The spaces of « Qui peut utiliser »: a row with a verb is a live checkbox reporting its tick, a
- * row without one is locked and says why, a placement only shared reads as awaiting its members,
- * and a placement left off offers « Retirer ». Rendered as markup, and walked for the handlers.
+ * The team spaces of « Qui peut utiliser »: a row with a verb is a live checkbox reporting its
+ * tick, a row without one is locked and says why, a placement only shared reads as awaiting its
+ * members, a placement kept through a narrowed offer reads as active, and a placement left off
+ * offers « Retirer ». « Tous les espaces d'équipe » stands its summary for the list. Rendered as
+ * markup, and walked for the handlers.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -48,18 +50,21 @@ const ROWS = [
   space("spc_running", { projected: true, active: true, verb: "deactivate" }),
   space("spc_off", { placed: true, removable: true }),
   space("spc_marked", { placed: true, removable: true, removing: true }),
+  space("spc_kept", { active: true, verb: "keep" }),
 ];
 
 type Props = Parameters<typeof AudienceSpaceList>[0];
 
 function props(overrides: Partial<Props> = {}): Props {
   return {
-    packageName: "Notes",
     rows: ROWS,
     hereSpaceId: "spc_live",
     hint: (spaceId) => (spaceId === "spc_running" ? "hint-for-running" : null),
     onToggle: () => {},
     onMarkRemoval: () => {},
+    all: false,
+    onAllChange: () => {},
+    allSummary: "all-summary",
     ...overrides,
   };
 }
@@ -120,5 +125,27 @@ describe("AudienceSpaceList", () => {
     const html = render(<AudienceSpaceList {...props()} />);
     expect(html).toContain(`>${commonFr["btn.remove"]}<`);
     expect(html).toContain(`>${commonFr["btn.cancel"]}<`);
+  });
+
+  it("reads a space kept through a narrowed offer as active, not awaiting its members", () => {
+    const html = render(<AudienceSpaceList {...props({ rows: [ROWS[ROWS.length - 1]!] })} />);
+    expect(html).toContain(settingsFr["catalogue.filter.active"]);
+    expect(html).not.toContain(settingsFr["audience.space.awaitingMembers"]);
+  });
+
+  it("stands the summary for the list while every team space is reached, and reports unticking it", () => {
+    const html = render(<AudienceSpaceList {...props({ all: true })} />);
+    expect(html).toContain("all-summary");
+    expect(html).not.toContain("audience-space-spc_live");
+    const changes: boolean[] = [];
+    (
+      controls({ all: true, onAllChange: (all) => changes.push(all) }).get("audience-space-all")
+        ?.onCheckedChange as (checked: boolean) => void
+    )(false);
+    expect(changes).toEqual([false]);
+  });
+
+  it("offers no « Tous les espaces d'équipe » to a reader who may not change the offer", () => {
+    expect(controls({ onAllChange: undefined }).has("audience-space-all")).toBe(false);
   });
 });

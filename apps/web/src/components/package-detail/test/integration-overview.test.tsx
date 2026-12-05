@@ -219,7 +219,10 @@ describe("the integration overview", () => {
     it("draws the offer row only when the offer stands or the reader may change it", () => {
       const none = renderOverview([]);
       expect(none).not.toContain(t("audience.label"));
-      for (const patch of [{ org_offerable: true }, { org_offer: "on_by_default" }]) {
+      for (const patch of [
+        { org_offerable: true },
+        { org_offer: { personal_spaces: "all", all_team_spaces: true } as const },
+      ]) {
         const html = renderOverview([], { entry: patch });
         expect(html).toContain(t("audience.label"));
       }

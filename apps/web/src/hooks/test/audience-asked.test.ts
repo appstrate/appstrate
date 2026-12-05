@@ -48,7 +48,7 @@ describe("whether an activation asks the audience first", () => {
   it("never asks a reader who may not offer, nor for a package with an audience or a default", () => {
     for (const item of [
       pkg({ org_offerable: false }),
-      pkg({ org_offer: "on_for_admins" }),
+      pkg({ org_offer: { personal_spaces: "admins", all_team_spaces: false } }),
       pkg({ active_by_default: true }),
     ]) {
       expect(audienceAsked(item, refused, undefined)).toBe(false);

@@ -109,7 +109,8 @@ test("an admin offers an agent to the organization, a guest adds it to their spa
   // AND activates it in every space it reaches. The guest switches it off in
   // their own space: the one way an offered package is placed there and off.
   const offered = await apiClient.put(`/packages/${scope}/${name}/org-offer`, {
-    org_offer: "on_by_default",
+    personal_spaces: "all",
+    all_team_spaces: true,
   });
   expect(offered.status(), await offered.text()).toBe(201);
   expect(
@@ -254,7 +255,8 @@ test("an offered agent switched off is switched back on from the catalogue and l
   expect(joined.status()).toBe(200);
   const personalId = await personalSpaceOf(request, member.cookie, orgId);
   const shared = await apiClient.put(`/packages/${scope}/${name}/org-offer`, {
-    org_offer: "on_by_default",
+    personal_spaces: "all",
+    all_team_spaces: true,
   });
   expect(shared.status(), await shared.text()).toBe(201);
 
@@ -339,7 +341,8 @@ test("a guest switches an offered agent back on from the catalogue", async ({
   expect(accepted.status()).toBe(200);
   const guestSpaceId = await personalSpaceOf(request, guest.cookie, orgId);
   const shared = await apiClient.put(`/packages/${scope}/${name}/org-offer`, {
-    org_offer: "on_by_default",
+    personal_spaces: "all",
+    all_team_spaces: true,
   });
   expect(shared.status(), await shared.text()).toBe(201);
   // The offer activates the guest's space; the guest switches it off there, then back on below.

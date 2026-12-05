@@ -18,6 +18,8 @@ export interface TeamSpaceRow {
   checked: boolean;
   /** This row alone cannot be changed (a space the reader may not act in). */
   disabled?: boolean;
+  /** Follows the name (« ici »). */
+  marker?: ReactNode;
   /** A line under the name: the state the tick leaves. */
   description?: ReactNode;
   /** A control at the end of the row. */
@@ -106,9 +108,14 @@ export function TeamSpacesPicker({
                     data-testid={`${testId}-${row.space.id}`}
                     label={
                       isListed(row.space) ? (
-                        <SpaceName space={row.space} size="md" />
+                        <SpaceName space={row.space} size="md">
+                          {row.marker}
+                        </SpaceName>
                       ) : (
-                        <span className="block truncate">{row.space.name}</span>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className="truncate">{row.space.name}</span>
+                          {row.marker}
+                        </span>
                       )
                     }
                     description={row.description}

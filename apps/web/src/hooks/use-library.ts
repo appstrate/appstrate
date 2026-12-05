@@ -326,23 +326,24 @@ export function audienceAsked(
   );
 }
 
-/** Which spaces an offer to the organization reaches, when they hold no row of their own. */
-export type OrgOfferMode = NonNullable<LibraryPackageItem["org_offer"]>;
+/** Which spaces an offer to the organization reaches when they hold no row of their own: personal ones (none, the administrators', every member's) and every team space, or not. */
+export type OrgOffer = NonNullable<LibraryPackageItem["org_offer"]>;
 
 /**
- * Offers `packageId` to the organization in `mode` (`PUT …/org-offer`) and answers its `warnings[]`
- * (the integrations an offered agent declares that the organization does not offer), or withdraws
- * the offer when `mode` is `null` (`DELETE`).
+ * Offers `packageId` to the organization (`PUT …/org-offer`) and answers its `warnings[]` (the
+ * integrations an offered agent declares that the organization does not offer), or withdraws the
+ * offer when `offer` is `null` (`DELETE`): an offer reaching no space is refused, so it is the
+ * caller's to send `null` for one (`offerToWrite`).
  */
-export async function setOrgOffer(packageId: string, mode: OrgOfferMode | null) {
+export async function setOrgOffer(packageId: string, offer: OrgOffer | null) {
   const params = { params: { path: splitPackageRef(packageId) } };
-  if (!mode) {
+  if (!offer) {
     await client.DELETE("/api/packages/{scope}/{name}/org-offer", params);
     return [];
   }
   const { data } = await client.PUT("/api/packages/{scope}/{name}/org-offer", {
     ...params,
-    body: { org_offer: mode },
+    body: { personal_spaces: offer.personal_spaces, all_team_spaces: offer.all_team_spaces },
   });
   return data?.warnings ?? [];
 }
@@ -354,8 +355,8 @@ export async function setOrgOffer(packageId: string, mode: OrgOfferMode | null) 
 export function useSetOrgOffer() {
   const invalidate = useInvalidatePackageActivation();
   return useMutation({
-    mutationFn: ({ packageId, mode }: { packageId: string; mode: OrgOfferMode | null }) =>
-      setOrgOffer(packageId, mode),
+    mutationFn: ({ packageId, offer }: { packageId: string; offer: OrgOffer | null }) =>
+      setOrgOffer(packageId, offer),
     onSettled: invalidate,
     meta: { errorHandledByCaller: true },
   });
@@ -365,8 +366,8 @@ export function useSetOrgOffer() {
 export function useOfferOrgClosure() {
   const invalidate = useInvalidatePackageActivation();
   return useMutation({
-    mutationFn: async (requests: { packageId: string; mode: OrgOfferMode }[]) => {
-      for (const { packageId, mode } of requests) await setOrgOffer(packageId, mode);
+    mutationFn: async (requests: { packageId: string; offer: OrgOffer }[]) => {
+      for (const { packageId, offer } of requests) await setOrgOffer(packageId, offer);
     },
     onSettled: invalidate,
   });

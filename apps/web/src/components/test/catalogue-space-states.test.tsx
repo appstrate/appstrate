@@ -18,6 +18,7 @@ installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 const { useCatalogueSpaceColumns } = await import("../catalogue-columns.tsx");
 const { AudienceSpaceList } = await import("../package-audience/audience-space-list.tsx");
 const { audienceSpaceRows } = await import("../../lib/audience-spaces.ts");
+const { NO_OFFER } = await import("../../lib/org-offer-change.ts");
 const { cataloguePlacement } = await import("../../lib/catalogue-placement.ts");
 const { render } = await import("../../test/render.tsx");
 const i18nModule = await import("../../i18n.ts");
@@ -102,7 +103,6 @@ describe("a package's cell in each space", () => {
 describe("the audience dialog", () => {
   const dialogSpaces = render(
     <AudienceSpaceList
-      packageName="Notes"
       rows={audienceSpaceRows(
         PACKAGE,
         SPACES.map((space) => ({
@@ -112,13 +112,15 @@ describe("the audience dialog", () => {
           personal: false,
           member: true,
         })),
-        "none",
+        NO_OFFER,
         {},
         new Set(),
       )}
       hereSpaceId="spc_on"
       onToggle={() => {}}
       onMarkRemoval={() => {}}
+      all={false}
+      allSummary=""
     />,
   );
 
