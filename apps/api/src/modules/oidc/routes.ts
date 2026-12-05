@@ -42,6 +42,7 @@ import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@appstrate/db/password
 import { user, spaces } from "@appstrate/db/schema";
 import { validateSpaceInOrg } from "../../lib/space-lookup.ts";
 import { callerOrgRole, callerPersonalOwnerId } from "../../lib/view-as.ts";
+import { hasFullAccess } from "../../lib/permissions.ts";
 import { requireOrgPathMembership } from "../../middleware/org-path-context.ts";
 import { getOrgSettings } from "../../services/organizations.ts";
 import { listSpacesForPrincipal } from "../../services/spaces.ts";
@@ -483,7 +484,7 @@ function stripErrorFromQueryString(search: string): string {
 function requireAdminForFirstParty(c: Context<AppEnv>, isFirstParty: boolean | undefined) {
   if (isFirstParty) {
     const orgRole = callerOrgRole(c);
-    if (orgRole !== "owner" && orgRole !== "admin") {
+    if (!hasFullAccess(orgRole)) {
       throw forbidden("Only org admins can set isFirstParty");
     }
   }

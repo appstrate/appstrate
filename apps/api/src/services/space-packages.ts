@@ -10,7 +10,7 @@
  * keeps the row; only `withdrawPlacement` deletes it.
  */
 
-import { eq, and, inArray, sql, type SQL } from "drizzle-orm";
+import { eq, and, getTableColumns, inArray, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn, PgSelect } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import {
@@ -47,12 +47,9 @@ import type { ResolvedRunConfig } from "@appstrate/shared-types";
 import type { OrgScope, SpaceScope } from "../lib/scope.ts";
 import { assertSpaceInScope, spaceListingOrder } from "./spaces.ts";
 import {
-  isPersonalSpace,
-  listOffersReachingSpace,
-  listOrgOffers,
+  offerReachesSpaceSql,
   placementReadFilter,
   placementRowJoin,
-  type OrgOffer,
 } from "./package-placement.ts";
 import { getLatestVersionId } from "./package-versions.ts";
 import {
@@ -98,23 +95,12 @@ async function currentPlacement(tx: Tx, packageId: string, spaceId: string) {
   return row ?? null;
 }
 
-/**
- * The catalog row every door starts from, or an opaque 404. `FOR SHARE` because
- * `home_space_id` decides whether a row may be created and a home move rewrites
- * it. `lock: "update"` is for the one writer of the organization's offer, which
- * serializes against every row writer (they all hold `FOR SHARE`). The offer is
- * read AFTER the lock, in a statement of its own, so it is current. Lock order:
- * `packages`, then the organization row (only for a reach through the admin role),
- * then the `space_packages` row.
- *
- * `orgOffer` answers for the scope asked: under a `SpaceScope`, the offer as it
- * reaches that space (`null` when it does not); under an `OrgScope`, the offer itself.
- */
-export async function loadPlaceablePackage(
+/** The catalog row, or an opaque 404. Doors take it FOR SHARE (a home move rewrites the home), offer writers FOR UPDATE. */
+export async function lockPlaceablePackage(
   tx: Tx,
-  scope: OrgScope | SpaceScope,
+  orgId: string,
   packageId: string,
-  lock: "share" | "update" = "share",
+  lock: "share" | "update",
 ) {
   const [pkg] = await tx
     .select({
@@ -125,36 +111,44 @@ export async function loadPlaceablePackage(
       draftManifest: packages.draftManifest,
     })
     .from(packages)
-    .where(and(eq(packages.id, packageId), orgOrSystemFilter(scope.orgId), notEphemeralFilter()))
+    .where(and(eq(packages.id, packageId), orgOrSystemFilter(orgId), notEphemeralFilter()))
     .limit(1)
     .for(lock);
   if (!pkg) throw notFound(`Package '${packageId}' not found in this organization`);
-  if (!("spaceId" in scope)) {
-    const offers = await listOrgOffers(scope.orgId, [packageId], tx);
-    return { ...pkg, orgOffer: offers.get(packageId) ?? null };
-  }
-  let offers = await listOffersReachingSpace(scope.spaceId, [packageId], tx);
-  // A personal space reached through its owner's admin role only (`admins`): a role writer or an
-  // exit retracts under the organization row lock, so re-read the reach behind it (else a
-  // demotion's retraction can miss the row this door writes). Not at home: the reach decides no
-  // row there, and a home move holds other locks by now.
-  if (
-    offers.get(packageId)?.personalSpaces === "admins" &&
-    pkg.homeSpaceId !== scope.spaceId &&
-    (await isPersonalSpace(tx, scope.spaceId))
-  ) {
+  return pkg;
+}
+
+/**
+ * {@link lockPlaceablePackage}, then the space's reach. A demotion, an exit and a conversion shrink
+ * a personal space's reach under the organization row lock, so there the reach is re-read behind it.
+ */
+export async function loadPlaceablePackage(tx: Tx, scope: SpaceScope, packageId: string) {
+  const pkg = await lockPlaceablePackage(tx, scope.orgId, packageId, "share");
+  const readSpace = async () => {
+    const [space] = await tx
+      .select({
+        inPersonalSpace: sql<boolean>`${spaces.ownerUserId} is not null`,
+        offerReachesHere: sql<boolean>`${offerReachesSpaceSql(spaces.id, packageId)}`,
+      })
+      .from(spaces)
+      .where(and(eq(spaces.id, scope.spaceId), eq(spaces.orgId, scope.orgId)))
+      .limit(1);
+    return space ?? { inPersonalSpace: false, offerReachesHere: false };
+  };
+  let space = await readSpace();
+  if (space.inPersonalSpace && space.offerReachesHere && pkg.homeSpaceId !== scope.spaceId) {
     await lockOrganizationRow(tx, scope.orgId);
-    offers = await listOffersReachingSpace(scope.spaceId, [packageId], tx);
+    space = await readSpace();
   }
-  return { ...pkg, orgOffer: offers.get(packageId) ?? null };
+  return { ...pkg, ...space };
 }
 
 /** Placed here without a row — shipped with the deployment, homed here, or reached by an offer to the organization. */
 function placedWithoutRow(
-  pkg: { source: string | null; homeSpaceId: string | null; orgOffer: OrgOffer | null },
+  pkg: { source: string | null; homeSpaceId: string | null; offerReachesHere: boolean },
   spaceId: string,
 ): boolean {
-  return pkg.source === "system" || pkg.homeSpaceId === spaceId || pkg.orgOffer !== null;
+  return pkg.source === "system" || pkg.homeSpaceId === spaceId || pkg.offerReachesHere;
 }
 
 /**
@@ -167,7 +161,7 @@ export function mayLandInPersonalSpace(
   pkg: ActivatablePackage & { homeSpaceId: string | null },
   spaceId: string,
 ): boolean {
-  return pkg.homeSpaceId === spaceId || pkg.orgOffer !== null || isActiveByDefault(pkg);
+  return pkg.homeSpaceId === spaceId || pkg.offerReachesHere || isActiveByDefault(pkg);
 }
 
 /** 409 `personal_space_takes_offers_only`: no offer of the organization reaches this personal space. */
@@ -189,14 +183,16 @@ export async function assertScheduleAgentActive(tx: Tx, scope: SpaceScope, packa
   }
 }
 
-/**
- * Does a row this door creates in `spaceId` exist only because of the offer? A
- * row outside the home of an organization package is placed by nothing else
- * here (a real placement is `placePackage`'s), so it decides about the offer
- * and goes when the offer does (`placed_by_offer`).
- */
-function offerOnlyRow(pkg: { source: string | null; homeSpaceId: string | null }, spaceId: string) {
-  return pkg.source !== "system" && pkg.homeSpaceId !== spaceId;
+/** Does a row this door creates in `spaceId` stand on the offer only (`placed_by_offer`)? */
+function offerOnlyRow(
+  pkg: Omit<ActivatablePackage, "offerReachesHere"> & {
+    homeSpaceId: string | null;
+    inPersonalSpace: boolean;
+  },
+  spaceId: string,
+) {
+  if (pkg.homeSpaceId === spaceId) return false;
+  return pkg.source !== "system" || (pkg.inPersonalSpace && !isActiveByDefault(pkg));
 }
 
 /** Who places a package outside its home: recorded as `shared_by`, plus the route's `<type>:share` rule as a predicate, judged against the locked home. */
@@ -210,12 +206,12 @@ export interface PlacementAuthority {
  * 403 without `<type>:share` in the locked home (checked first, so a caller who
  * no longer governs the package learns nothing), 409 `share_target_is_home`,
  * 409 `personal_space_takes_offers_only` for any personal target, 409
- * `package_has_no_version`. `pkg` comes from `loadPlaceablePackage` in this
+ * `package_has_no_version`. `pkg` comes from `loadPlaceablePackage` for `spaceId` in this
  * transaction. Returns `null` when a row already existed (left untouched).
  */
 export async function placePackage(
   tx: Tx,
-  pkg: { id: string; homeSpaceId: string | null },
+  pkg: { id: string; homeSpaceId: string | null; inPersonalSpace: boolean },
   spaceId: string,
   params: PlacementAuthority & { enabled: boolean },
 ) {
@@ -231,20 +227,39 @@ export async function placePackage(
     );
   }
   // A share never lands in a personal space: only the offer reaches it.
-  if (await isPersonalSpace(tx, spaceId)) throw personalSpaceTakesOffersOnly(pkg.id);
+  if (pkg.inPersonalSpace) throw personalSpaceTakesOffersOnly(pkg.id);
   await assertHasPublishedVersion(pkg.id, tx);
-  const [row] = await tx
+  const [row] = await upsertPlacements(tx, pkg.id, [spaceId], params);
+  return row ?? null;
+}
+
+/**
+ * {@link placePackage}'s write, preconditions settled by the caller. An offer row becomes a real
+ * placement, `enabled` and settings kept; any other existing row is untouched and not returned.
+ */
+export async function upsertPlacements(
+  tx: Tx,
+  packageId: string,
+  spaceIds: readonly string[],
+  params: { sharedBy: string; enabled: boolean },
+) {
+  if (spaceIds.length === 0) return [];
+  return tx
     .insert(spacePackages)
-    .values({ spaceId, packageId: pkg.id, enabled: params.enabled, sharedBy: params.sharedBy })
-    // A row left by the offer becomes a real placement (keeping its `enabled`
-    // and settings); any other existing row is left untouched.
+    .values(
+      spaceIds.map((spaceId) => ({
+        spaceId,
+        packageId,
+        enabled: params.enabled,
+        sharedBy: params.sharedBy,
+      })),
+    )
     .onConflictDoUpdate({
       target: [spacePackages.spaceId, spacePackages.packageId],
       set: { placedByOffer: false, sharedBy: params.sharedBy },
       setWhere: eq(spacePackages.placedByOffer, true),
     })
-    .returning();
-  return row ?? null;
+    .returning({ ...getTableColumns(spacePackages), inserted: sql<boolean>`xmax = 0` });
 }
 
 /** 409 `package_has_no_version` unless a version is published; {@link placePackage}'s precondition, exported so callers can ask before a side effect. */
@@ -328,7 +343,7 @@ export async function activatePackageWithin(
   const wasActive = isActiveHere(pkg, existing);
   // Switching on in a personal space is asked before any placement: a sharer
   // gets the refusal, not a row.
-  if (!mayLandInPersonalSpace(pkg, scope.spaceId) && (await isPersonalSpace(tx, scope.spaceId))) {
+  if (pkg.inPersonalSpace && !mayLandInPersonalSpace(pkg, scope.spaceId)) {
     throw personalSpaceTakesOffersOnly(packageId);
   }
   const switchOn = async (created: boolean, shared: boolean) => {
@@ -1158,7 +1173,7 @@ export async function updateSpacePackage(
       return;
     }
     // The public settings door accepts a local row or a current organization offer.
-    if (opts?.requirePlacement ? pkg.orgOffer === null : !placedWithoutRow(pkg, scope.spaceId)) {
+    if (opts?.requirePlacement ? !pkg.offerReachesHere : !placedWithoutRow(pkg, scope.spaceId)) {
       throw notFound(`Package '${packageId}' is not placed in this space`);
     }
     // Clearing a choice that no row holds changes nothing: do not pin the default activation.

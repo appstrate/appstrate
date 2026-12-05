@@ -12,6 +12,7 @@ import { organizationMembers, packages, spacePackages, spaces, user } from "@app
 import { forbidden, notFound } from "../lib/errors.ts";
 import { loadPlaceablePackage, placePackage, type PlacementAuthority } from "./space-packages.ts";
 import { withdrawPlacement } from "./package-placement.ts";
+import { isActiveWithoutRow } from "./package-activation.ts";
 import type { PlacementRemovalAuthority } from "../lib/package-access.ts";
 
 /** Alias: the sharer and the personal-space owner are two `user` rows in one query. */
@@ -43,10 +44,11 @@ export function sharerView(row: {
 
 /**
  * Place `packageId` in `spaceId`, outside its home. Idempotent: a repeat leaves
- * the row as is and returns `created: false`. Preconditions are `placePackage`'s,
+ * the row as is. Preconditions are `placePackage`'s,
  * decided against the home it locks. `enabled` is the route's answer to "may the
- * caller activate in the target?".
+ * caller activate in the target?", for a new row only.
  *
+ * @returns what changed: a placement of the space's own, the package running there.
  * @throws 403 when the caller holds no share authority in the LOCKED home; 409
  *   `share_target_is_home`, `personal_space_takes_offers_only` or `package_has_no_version`; 404 if the target
  *   space is not this organization's or the package went away.
@@ -57,7 +59,7 @@ export async function sharePackage(params: {
   orgId: string;
   placeAs: PlacementAuthority;
   enabled: boolean;
-}): Promise<{ created: boolean }> {
+}): Promise<{ placed: boolean; activated: boolean }> {
   const { packageId, spaceId, orgId, placeAs, enabled } = params;
   // `space_packages` has no `org_id`: the org boundary is asserted here.
   return db.transaction(async (tx) => {
@@ -67,9 +69,12 @@ export async function sharePackage(params: {
       .where(and(eq(spaces.id, spaceId), eq(spaces.orgId, orgId)))
       .limit(1);
     if (!target) throw notFound(`Space '${spaceId}' not found`);
-    const pkg = await loadPlaceablePackage(tx, { orgId }, packageId);
+    const pkg = await loadPlaceablePackage(tx, { orgId, spaceId }, packageId);
     const row = await placePackage(tx, pkg, spaceId, { ...placeAs, enabled });
-    return { created: row !== null };
+    return {
+      placed: row !== null,
+      activated: row !== null && row.inserted && row.enabled && !isActiveWithoutRow(pkg),
+    };
   });
 }
 

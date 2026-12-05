@@ -296,17 +296,15 @@ describe("the offer reach", () => {
       body: JSON.stringify({ packageId: AGENT }),
     });
 
-  it("refuses a body missing an axis, with an unknown value or member, and the retired `{ org_offer }` body", async () => {
+  it("refuses a body missing an axis, or with an unknown value or member", async () => {
     const headers = admin.headers(teamId);
     for (const body of [
       {},
-      { org_offer: "on_by_default" },
-      { org_offer: "available" },
       { personal_spaces: "all" },
       { all_team_spaces: true },
       { personal_spaces: "everyone", all_team_spaces: true },
       { personal_spaces: "all", all_team_spaces: "yes" },
-      { ...EVERYWHERE, org_offer: "on_by_default" },
+      { ...EVERYWHERE, unknown: true },
     ]) {
       const res = await offerRaw(headers, AGENT, body);
       expect(res.status, JSON.stringify(body)).toBe(400);
@@ -515,25 +513,142 @@ describe("the offer reach", () => {
     armed: (await scheduleOf(scheduleIds[spaceId]!)).enabled,
   });
 
-  it("narrowing the team axis alone takes the package out of team spaces, not personal ones", async () => {
+  it("dropping the team axis keeps every team space as it was, as a placement of its own", async () => {
     const headers = admin.headers(teamId);
     await offer(headers, AGENT, EVERYWHERE);
-    const otherTeam = (await seedSpace({ orgId: ctx.orgId, name: "Other team" })).id;
+    const running = (await seedSpace({ orgId: ctx.orgId, name: "Running" })).id;
+    const switchedOff = (await seedSpace({ orgId: ctx.orgId, name: "Switched off" })).id;
     const scheduleIds = await decideUnderOffer([
-      otherTeam,
+      switchedOff,
       admin.personalSpaceId,
       member.personalSpaceId,
     ]);
+    await db
+      .update(spacePackages)
+      .set({ enabled: false })
+      .where(and(eq(spacePackages.spaceId, switchedOff), eq(spacePackages.packageId, AGENT)));
+    // Active through the offer alone, with no row.
+    const ofRunning = await seedSchedule({
+      orgId: ctx.orgId,
+      spaceId: running,
+      packageId: AGENT,
+      userId: ctx.user.id,
+    });
 
     expect((await offer(headers, AGENT, PERSONAL)).status).toBe(200);
 
-    expect(await stateIn(otherTeam, scheduleIds)).toEqual({ placed: false, armed: false });
+    expect(await rowIn(running, AGENT)).toMatchObject({
+      enabled: true,
+      placedByOffer: false,
+      sharedBy: admin.userId,
+    });
+    expect(await rowIn(switchedOff, AGENT)).toMatchObject({
+      enabled: false,
+      placedByOffer: false,
+      sharedBy: admin.userId,
+      inputSettings: { values: {}, locked: [] },
+    });
+    expect(await isPackageActiveHere({ orgId: ctx.orgId, spaceId: running }, AGENT)).toBe(true);
+    expect(await isPackageActiveHere({ orgId: ctx.orgId, spaceId: switchedOff }, AGENT)).toBe(
+      false,
+    );
+    expect((await scheduleOf(ofRunning.id)).enabled).toBe(true);
+    expect((await scheduleOf(scheduleIds[switchedOff]!)).enabled).toBe(true);
+    // The home holds no row, and the personal spaces still stand on the offer alone.
+    expect(await rowIn(teamId, AGENT)).toBeUndefined();
     for (const spaceId of [admin.personalSpaceId, member.personalSpaceId]) {
+      expect(await rowIn(spaceId, AGENT)).toMatchObject({ placedByOffer: true });
       expect(await stateIn(spaceId, scheduleIds)).toEqual({ placed: true, armed: true });
     }
-    expect(await isPackageReadableInSpace(teamId, AGENT)).toBe(true);
+    expect(await rowIn(other.personalSpaceId, AGENT)).toBeUndefined();
     const [changed] = await auditsOf("package.offer_changed");
-    expect(changed?.after).toMatchObject({ disabledScheduleIds: [scheduleIds[otherTeam]] });
+    expect(changed?.after).not.toHaveProperty("disabledScheduleIds");
+
+    const listed = await app.request(`/api/packages/${AGENT}/shares`, { headers });
+    const shares = ((await listed.json()) as { data: { spaceId: string }[] }).data;
+    expect(shares.map((share) => share.spaceId)).toEqual(
+      expect.arrayContaining([running, switchedOff, ctx.defaultSpaceId]),
+    );
+
+    // From now on, a team space leaves through a share revoke.
+    const revoked = await app.request(`/api/packages/${AGENT}/shares/${running}`, {
+      method: "DELETE",
+      headers,
+    });
+    expect(revoked.status, await revoked.clone().text()).toBe(204);
+    expect(await rowIn(running, AGENT)).toBeUndefined();
+    expect(await scheduleOf(ofRunning.id)).toMatchObject({
+      enabled: false,
+      disabledReason: "package_removed",
+    });
+    expect(await rowIn(switchedOff, AGENT)).toBeDefined();
+  });
+
+  it("withdrawing an offer to every space keeps each team space as a placement of its own, and empties the personal ones", async () => {
+    const headers = admin.headers(teamId);
+    await offer(headers, AGENT, EVERYWHERE);
+    const running = (await seedSpace({ orgId: ctx.orgId, name: "Running" })).id;
+    const switchedOff = (await seedSpace({ orgId: ctx.orgId, name: "Switched off" })).id;
+    const scheduleIds = await decideUnderOffer([
+      switchedOff,
+      admin.personalSpaceId,
+      member.personalSpaceId,
+    ]);
+    await db
+      .update(spacePackages)
+      .set({ enabled: false })
+      .where(and(eq(spacePackages.spaceId, switchedOff), eq(spacePackages.packageId, AGENT)));
+    const ofRunning = await seedSchedule({
+      orgId: ctx.orgId,
+      spaceId: running,
+      packageId: AGENT,
+      userId: ctx.user.id,
+    });
+
+    expect((await withdraw(headers, AGENT)).status).toBe(204);
+
+    expect(await rowIn(running, AGENT)).toMatchObject({
+      enabled: true,
+      placedByOffer: false,
+      sharedBy: admin.userId,
+    });
+    expect(await rowIn(switchedOff, AGENT)).toMatchObject({
+      enabled: false,
+      placedByOffer: false,
+      sharedBy: admin.userId,
+    });
+    expect(await isPackageActiveHere({ orgId: ctx.orgId, spaceId: running }, AGENT)).toBe(true);
+    expect((await scheduleOf(ofRunning.id)).enabled).toBe(true);
+    expect((await scheduleOf(scheduleIds[switchedOff]!)).enabled).toBe(true);
+    expect(await rowIn(teamId, AGENT)).toBeUndefined();
+    for (const spaceId of [admin.personalSpaceId, member.personalSpaceId]) {
+      expect(await stateIn(spaceId, scheduleIds)).toEqual({ placed: false, armed: false });
+      expect(await isPackageActiveHere({ orgId: ctx.orgId, spaceId }, AGENT)).toBe(false);
+    }
+    const [withdrawn] = await auditsOf("package.offer_withdrawn");
+    expect(withdrawn?.after).toMatchObject({
+      disabledScheduleIds: expect.arrayContaining([
+        scheduleIds[admin.personalSpaceId],
+        scheduleIds[member.personalSpaceId],
+      ]),
+    });
+  });
+
+  it("withdrawing an offer to the personal spaces only touches no team space", async () => {
+    const headers = admin.headers(teamId);
+    await offer(headers, AGENT, PERSONAL);
+    const otherTeam = (await seedSpace({ orgId: ctx.orgId, name: "Other team" })).id;
+    const scheduleIds = await decideUnderOffer([member.personalSpaceId]);
+
+    expect((await withdraw(headers, AGENT)).status).toBe(204);
+
+    expect(await rowIn(otherTeam, AGENT)).toBeUndefined();
+    expect(await rowIn(ctx.defaultSpaceId, AGENT)).toBeUndefined();
+    expect(await isPackageActiveHere({ orgId: ctx.orgId, spaceId: otherTeam }, AGENT)).toBe(false);
+    expect(await stateIn(member.personalSpaceId, scheduleIds)).toEqual({
+      placed: false,
+      armed: false,
+    });
   });
 
   it("narrowing the personal axis takes members' then admins' personal spaces out, not team ones", async () => {
@@ -648,13 +763,15 @@ describe("the offer reach", () => {
           headers: { ...admin.headers(spaceId), "Content-Type": "application/json" },
           body: JSON.stringify({ packageId: CATALOG_SSH }),
         });
-      // A system package needs no placement, so its row is never `placed_by_offer`.
+      // Off by default, a system package lands in a personal space through the offer alone;
+      // a team space may hold it on its own.
       expect((await activateIn(admin.personalSpaceId)).status).toBeLessThan(300);
       expect((await activateIn(teamId)).status).toBe(201);
       expect(await rowIn(admin.personalSpaceId, CATALOG_SSH)).toMatchObject({
         enabled: true,
-        placedByOffer: false,
+        placedByOffer: true,
       });
+      expect(await rowIn(teamId, CATALOG_SSH)).toMatchObject({ placedByOffer: false });
 
       expect((await setRole(admin.userId, "member")).status).toBe(200);
 
@@ -683,7 +800,7 @@ describe("the offer reach", () => {
       ).toBe(true);
     });
 
-    it("an admin's exit takes the admins-only packages out: neither a conversion nor a re-invite as member brings them back", async () => {
+    it("an admin's exit takes the admins-only packages out: a re-invite as member does not bring them back", async () => {
       await offer(admin.headers(teamId), AGENT, ADMINS);
       const second = await principal("admin");
       for (const p of [admin, second]) {
@@ -706,11 +823,6 @@ describe("the offer reach", () => {
         expect(await rowIn(p.personalSpaceId, AGENT)).toBeUndefined();
       }
       expect((await scheduleOf(schedule.id)).enabled).toBe(false);
-
-      await convertPersonalSpaceToTeam(ctx.orgId, admin.personalSpaceId);
-      expect(
-        await isPackageActiveHere({ orgId: ctx.orgId, spaceId: admin.personalSpaceId }, AGENT),
-      ).toBe(false);
 
       await db.transaction((tx) => provisionMember(tx, ctx.orgId, second.userId, "member"));
       expect(
@@ -918,13 +1030,13 @@ describe("withdrawing the offer", () => {
     await offer(admin.headers(teamId), AGENT, EVERYWHERE);
     const shared = (await seedSpace({ orgId: ctx.orgId, name: "Shared with" })).id;
     await seedPackageShare(shared, AGENT);
-    for (const [p, spaceId] of [
-      [member, member.personalSpaceId],
-      [admin, admin.personalSpaceId],
-      [admin, teamId],
+    for (const [p, spaceId, placedByOffer] of [
+      [member, member.personalSpaceId, true],
+      [admin, admin.personalSpaceId, true],
+      [admin, teamId, false],
     ] as const) {
       expect((await activateIn(p, spaceId, CATALOG_SSH)).status).toBeLessThan(300);
-      expect(await rowIn(spaceId, CATALOG_SSH)).toMatchObject({ placedByOffer: false });
+      expect(await rowIn(spaceId, CATALOG_SSH)).toMatchObject({ placedByOffer });
     }
 
     for (const id of [CATALOG_SSH, AGENT]) {
@@ -943,7 +1055,7 @@ describe("withdrawing the offer", () => {
     expect(await rowIn(shared, AGENT)).toBeDefined();
   });
 
-  it("a system package's row in a personal space converted to a team space is the team space's own: it stays through a withdraw", async () => {
+  it("a system package's offer row in a personal space converted to a team space stands on the offer like any team space's: a withdraw keeps it as a placement", async () => {
     await offer(authHeaders(ctx), CATALOG_SSH, EVERYWHERE);
     expect((await activateIn(member, member.personalSpaceId, CATALOG_SSH)).status).toBeLessThan(
       300,
@@ -957,11 +1069,14 @@ describe("withdrawing the offer", () => {
     expect(await rowIn(member.personalSpaceId, CATALOG_SSH)).toBeDefined();
 
     await convertPersonalSpaceToTeam(ctx.orgId, member.personalSpaceId);
-    // A team space may hold a system package's row on its own: no offer needed there.
+    // Reached through `all_team_spaces` now, the row still stands on the offer alone.
+    expect(await rowIn(member.personalSpaceId, CATALOG_SSH)).toMatchObject({
+      placedByOffer: true,
+    });
     expect((await withdraw(authHeaders(ctx), CATALOG_SSH)).status).toBe(204);
     expect(await rowIn(member.personalSpaceId, CATALOG_SSH)).toMatchObject({
-      enabled: true,
       placedByOffer: false,
+      enabled: true,
     });
   });
 
@@ -976,7 +1091,6 @@ describe("withdrawing the offer", () => {
 });
 
 describe("converting an orphaned personal space to a team space", () => {
-  const SHARED = "@offers/shared";
   const activateAgent = (p: Principal) =>
     app.request(`/api/spaces/${p.personalSpaceId}/packages`, {
       method: "POST",
@@ -1001,29 +1115,12 @@ describe("converting an orphaned personal space to a team space", () => {
   const armedIn = (spaceId: string, packageId: string) =>
     seedSchedule({ orgId: ctx.orgId, spaceId, packageId, userId: ctx.user.id });
 
-  it("takes out what stood on an offer that reaches no team space, and keeps a real share", async () => {
-    await seedPackage({
-      id: SHARED,
-      orgId: ctx.orgId,
-      type: "agent",
-      homeSpaceId: teamId,
-      draftManifest: { name: SHARED, version: "0.1.0", type: "agent", description: "Shared" },
-    });
-    await seedPublishedVersion(SHARED, "0.1.0");
-    for (const id of [AGENT, SHARED]) {
-      expect((await offer(admin.headers(teamId), id, PERSONAL)).status).toBe(201);
-    }
+  it("takes out what stood on an offer that reaches no team space", async () => {
+    expect((await offer(admin.headers(teamId), AGENT, PERSONAL)).status).toBe(201);
     expect((await activateAgent(member)).status).toBe(200);
     expect(await rowIn(member.personalSpaceId, AGENT)).toMatchObject({ placedByOffer: true });
-    await db.insert(spacePackages).values({
-      spaceId: member.personalSpaceId,
-      packageId: SHARED,
-      enabled: true,
-      sharedBy: ctx.user.id,
-    });
     await removeMember(member);
     const offered = await armedIn(member.personalSpaceId, AGENT);
-    const shared = await armedIn(member.personalSpaceId, SHARED);
     // Still reached by `personal_spaces: all` while orphaned.
     expect(
       await isPackageActiveHere({ orgId: ctx.orgId, spaceId: member.personalSpaceId }, AGENT),
@@ -1039,13 +1136,7 @@ describe("converting an orphaned personal space to a team space", () => {
       enabled: false,
       disabledReason: "package_removed",
     });
-    expect(await rowIn(member.personalSpaceId, SHARED)).toMatchObject({
-      enabled: true,
-      placedByOffer: false,
-      sharedBy: ctx.user.id,
-    });
-    expect(await scheduleOf(shared.id)).toMatchObject({ enabled: true });
-    // The offers themselves stand.
+    // The offer itself stands.
     expect(await offerRows(AGENT)).toHaveLength(1);
   });
 
@@ -1209,15 +1300,20 @@ describe("a row created under the offer is a decision about the offer, not a pla
       placeAs: { sharedBy: ctx.user.id, authorizeHome: () => true },
       enabled: true,
     });
-    expect(shared.created).toBe(true);
+    // Configured under the offer, the row was already on: a placement, no activation.
+    expect(shared).toEqual({ placed: true, activated: false });
     expect((await rowIn(third, AGENT))?.placedByOffer).toBe(false);
 
     await withdraw(authHeaders(ctx, { "X-Space-Id": teamId }), AGENT);
-    expect(await rowIn(third, AGENT)).toBeDefined();
+    expect(await rowIn(third, AGENT)).toMatchObject({
+      placedByOffer: false,
+      sharedBy: ctx.user.id,
+    });
     const listed = await app.request(`/api/packages/${AGENT}/shares`, {
       headers: authHeaders(ctx, { "X-Space-Id": teamId }),
     });
-    expect(((await listed.json()) as { data: unknown[] }).data).toHaveLength(1);
+    const shares = ((await listed.json()) as { data: { spaceId: string }[] }).data;
+    expect(shares.map((share) => share.spaceId)).toContain(third);
   });
 
   it("a share over an offer row makes it the space's own, keeping its state, and it survives a narrowing", async () => {
@@ -1244,7 +1340,7 @@ describe("a row created under the offer is a decision about the offer, not a pla
       placeAs: { sharedBy: ctx.user.id, authorizeHome: () => true },
       enabled: true,
     });
-    expect(shared.created).toBe(true);
+    expect(shared).toEqual({ placed: true, activated: false });
     expect(await rowIn(third, AGENT)).toMatchObject({
       placedByOffer: false,
       sharedBy: ctx.user.id,
@@ -1257,6 +1353,41 @@ describe("a row created under the offer is a decision about the offer, not a pla
     expect((await offer(admin.headers(teamId), AGENT, PERSONAL)).status).toBe(200);
     expect(await rowIn(third, AGENT)).toMatchObject({ placedByOffer: false, enabled: false });
     expect((await scheduleOf(schedule.id)).enabled).toBe(true);
+  });
+
+  it("audits a share over the offer as a placement, never as an activation that did not happen", async () => {
+    const headers = authHeaders(ctx, { "X-Space-Id": teamId });
+    const optedOut = (await seedSpace({ orgId: ctx.orgId, name: "Opted out" })).id;
+    const running = (await seedSpace({ orgId: ctx.orgId, name: "Running" })).id;
+    await offer(admin.headers(teamId), AGENT, TEAMS);
+    await configure(optedOut, AGENT);
+    await db
+      .update(spacePackages)
+      .set({ enabled: false })
+      .where(and(eq(spacePackages.spaceId, optedOut), eq(spacePackages.packageId, AGENT)));
+    const audited = async (action: string) =>
+      (
+        await db
+          .select()
+          .from(auditEvents)
+          .where(and(eq(auditEvents.action, action), eq(auditEvents.resourceId, AGENT)))
+      ).map((event) => (event.after as { spaceId: string }).spaceId);
+    const shareTo = (spaceId: string) =>
+      app.request(`/api/packages/${AGENT}/shares`, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ spaceId }),
+      });
+    const before = await audited("package.shared");
+
+    expect((await shareTo(optedOut)).status).toBe(201);
+    // Active through the offer already: the new row changes what it stands on, not its state.
+    expect((await shareTo(running)).status).toBe(201);
+
+    expect(await rowIn(optedOut, AGENT)).toMatchObject({ enabled: false, placedByOffer: false });
+    expect(await rowIn(running, AGENT)).toMatchObject({ enabled: true, placedByOffer: false });
+    expect(await audited("package.shared")).toEqual([...before, optedOut, running]);
+    expect(await audited("package.activated")).toEqual([]);
   });
 
   it("does not list an offer row as a share, and reports it via organization", async () => {

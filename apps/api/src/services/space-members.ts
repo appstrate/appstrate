@@ -23,6 +23,7 @@ import {
   user as userTable,
 } from "@appstrate/db/schema";
 import type { SpaceRolePreset } from "@appstrate/core/permissions";
+import { hasFullAccess } from "../lib/permissions.ts";
 import type {
   OrganizationMemberSpace,
   SpaceMember,
@@ -220,7 +221,7 @@ export async function saveSpaceMember(params: {
     const target = await lockOrgMember(tx, orgId, userId);
     const targetRole = target?.role;
     if (!targetRole) throw notFound("User is not a member of this organization");
-    if (targetRole === "owner" || targetRole === "admin") {
+    if (hasFullAccess(targetRole)) {
       throw conflict(
         "redundant_space_role",
         `${targetRole}s already run every space in the organization; an explicit role would grant nothing`,

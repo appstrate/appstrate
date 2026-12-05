@@ -36,6 +36,7 @@ import {
 } from "./space-members.ts";
 import { DEFAULT_SPACE_NAME, ensurePersonalSpace } from "@appstrate/db/provision-org";
 import type { OrgRole, SpaceRolePreset, SpaceVisibility } from "@appstrate/core/permissions";
+import { hasFullAccess } from "../lib/permissions.ts";
 import {
   customRoleOn,
   MEMBERSHIP_COLUMNS,
@@ -79,7 +80,7 @@ export async function listSpacesForPrincipal(
   personalOwnerId: string | null,
   overlay?: ReadonlyMap<string, SpaceMemberRow>,
 ): Promise<Array<{ space: SpaceRow; role: SpaceRoleRef | null }>> {
-  const administersOrg = orgRole === "owner" || orgRole === "admin";
+  const administersOrg = hasFullAccess(orgRole);
   const rows = await listVisibleSpaces(
     orgId,
     personalOwnerId,
@@ -117,7 +118,7 @@ export function isSpaceVisibleTo(
 ): boolean {
   if (role) return true;
   if (space.ownerUserId !== null) {
-    return space.orphanedAt !== null && (orgRole === "owner" || orgRole === "admin");
+    return space.orphanedAt !== null && hasFullAccess(orgRole);
   }
   return orgRole === "member" && space.visibility === "closed";
 }
@@ -612,7 +613,7 @@ export function assertSpaceAdminAct(
   }
 
   const isOwner = caller.userId !== null && space.ownerUserId === caller.userId;
-  const administersOrg = caller.orgRole === "owner" || caller.orgRole === "admin";
+  const administersOrg = hasFullAccess(caller.orgRole);
   if (!isOwner && !(space.orphanedAt !== null && administersOrg)) {
     throw notFound(`Space '${space.id}' not found in this organization`);
   }

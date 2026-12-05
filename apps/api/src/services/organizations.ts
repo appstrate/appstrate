@@ -721,9 +721,8 @@ async function removeMemberInTx(
     })
     .where(departedSchedules)
     .returning({ id: schedules.id });
-  // With the membership gone the orphaned personal space leaves the admins' offers, like a
-  // demotion: else a conversion to a team space or a re-invite as member would keep them running.
-  // After the disable above, so the member's own schedules keep `actor_left_org`.
+  // The orphaned personal space leaves the admins' offers, after the disable above so the member's
+  // own schedules keep `actor_left_org`.
   const offerSchedules = hasFullAccess(role)
     ? await retractAdminOffersFromPersonalSpace(tx, orgId, userId)
     : [];
@@ -949,7 +948,6 @@ export async function updateMemberRole(
       userId: targetUserId,
       stopSharingAllTeamSpaces: !fullAccess,
     });
-    // Their personal space leaves the reach of the offers made to the admins.
     const offerSchedules =
       hasFullAccess(target.role) && !fullAccess
         ? await retractAdminOffersFromPersonalSpace(tx, orgId, targetUserId)
@@ -1018,7 +1016,7 @@ export async function setPersonalSpaceRoleOverride(
     if (assignment === null) {
       return { previous: await deletePersonalSpaceOverride(tx, orgId, targetUserId) };
     }
-    if (target.role === "owner" || target.role === "admin") {
+    if (hasFullAccess(target.role)) {
       throw conflict(
         "redundant_space_role",
         `${target.role}s always hold admin in their own personal space; an override would grant nothing`,

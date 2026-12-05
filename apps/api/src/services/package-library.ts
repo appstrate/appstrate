@@ -36,10 +36,9 @@ import { callerPersonalOwnerId } from "../lib/view-as.ts";
 import {
   listAdminPersonalSpaceIds,
   listOrgOffers,
-  offerReaching,
+  offerReaches,
   orgOfferWire,
   type OfferSpaceKind,
-  type OrgOffer,
 } from "./package-placement.ts";
 
 /** Whether the space RUNS what it was placed. */
@@ -229,7 +228,7 @@ async function readPackageLibrary(
     .orderBy(packages.id);
 
   const orgOffers = await listOrgOffers(orgId, packageIds);
-  // Each space's kind, the in-memory twin's input (`offerReaching`).
+  // Each space's kind, the in-memory twin's input (`offerReaches`).
   const adminPersonalSpaceIds = await listAdminPersonalSpaceIds(orgId);
   const kindOf = (spaceId: string): OfferSpaceKind =>
     !personalSpaceIds.has(spaceId)
@@ -298,11 +297,10 @@ async function readPackageLibrary(
 
     const orgOffer = orgOffers.get(row.id) ?? null;
     const activeByDefault = isActiveEverywhereByDefault({ id: row.id, type, source: row.source });
-    /** The package as `spaceId` sees it: the offer narrowed to whether it reaches that space. */
     const pkgIn = (spaceId: string) => ({
       ...row,
       type,
-      orgOffer: offerReaching(orgOffer, kindOf(spaceId)),
+      offerReachesHere: orgOffer !== null && offerReaches(orgOffer, kindOf(spaceId)),
     });
     const placements: Placement[] = [];
     for (const space of readable) {
@@ -385,7 +383,7 @@ async function readPackageLibrary(
  * at all.
  */
 function placementState(
-  pkg: { id: string; type: PackageType; source: string; orgOffer: OrgOffer | null },
+  pkg: { id: string; type: PackageType; source: string; offerReachesHere: boolean },
   enabled: boolean | undefined,
 ): PlacementState {
   const row = enabled === undefined ? undefined : { enabled };

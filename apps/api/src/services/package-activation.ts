@@ -9,12 +9,7 @@
  *
  *   activeHere = the placement row's `enabled`, when there IS a row
  *              = the deployment's default OR an offer to the space's
- *                organization that REACHES the space (`org_package_offers`),
- *                when there is none
- *
- * An offer places and activates the package in the spaces it reaches, and nowhere else: on one
- * axis every team space or none, on the other every personal space, those of the organization's
- * owners and admins, or none (`offerReachesSpaceSql`, `offerReaches`).
+ *                organization that reaches it (`offerReachesSpaceSql`), when there is none
  *
  * The ROW ALWAYS WINS. That is why a system package can be switched off per
  * space like any other: an explicit `false` is an operator decision the
@@ -45,19 +40,15 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { packages, spacePackages } from "@appstrate/db/schema";
 import type { PackageType } from "@appstrate/core/validation";
 import { listRuntimeBoundSystemIntegrationIds } from "./system-packages.ts";
-import { offerReachesSpaceSql, type OrgOffer } from "./package-placement.ts";
+import { offerReachesSpaceSql } from "./package-placement.ts";
 
 /** The catalog columns the rule reads — every caller already has them. */
 export interface ActivatablePackage {
   id: string;
   type: PackageType | string;
   source: string | null;
-  /**
-   * The offer to the organization AS IT REACHES the space asked about (`org_package_offers`):
-   * the offer, or `null` when there is none or it does not reach that space
-   * (`listOffersReachingSpace`, `offerReaching`).
-   */
-  orgOffer: OrgOffer | null;
+  /** Does an offer to the organization reach the space asked about? */
+  offerReachesHere: boolean;
 }
 
 /** The integration ids active without a row: the runtime-bound ones, which serve the run's own tools. */
@@ -69,7 +60,7 @@ function activeWithoutRowIntegrationIds(): ReadonlySet<string> {
  * Is the package active in a space with no row and no offer: the deployment's
  * default alone? An offer to it would change nothing.
  */
-export function isActiveByDefault(pkg: Omit<ActivatablePackage, "orgOffer">): boolean {
+export function isActiveByDefault(pkg: Omit<ActivatablePackage, "offerReachesHere">): boolean {
   if (pkg.type === "integration") return activeWithoutRowIntegrationIds().has(pkg.id);
   return pkg.source === "system";
 }
@@ -78,18 +69,20 @@ export function isActiveByDefault(pkg: Omit<ActivatablePackage, "orgOffer">): bo
  * Does the deployment alone make the package run in EVERY space: shipped by the
  * platform (`source = 'system'`, placed everywhere) AND active by default?
  */
-export function isActiveEverywhereByDefault(pkg: Omit<ActivatablePackage, "orgOffer">): boolean {
+export function isActiveEverywhereByDefault(
+  pkg: Omit<ActivatablePackage, "offerReachesHere">,
+): boolean {
   return pkg.source === "system" && isActiveByDefault(pkg);
 }
 
 /**
  * Is the package active in a space that holds NO placement row for it?
  *
- * The deployment's default or an offer that reaches the space: the half of the
- * rule that looks at the package rather than at the space's decision.
+ * The deployment's default or a reaching offer: the half of the rule
+ * that looks at the package rather than at the space's decision.
  */
 export function isActiveWithoutRow(pkg: ActivatablePackage): boolean {
-  return pkg.orgOffer !== null || isActiveByDefault(pkg);
+  return pkg.offerReachesHere || isActiveByDefault(pkg);
 }
 
 /**
@@ -114,8 +107,7 @@ export type PlacementVia = "home" | "shared" | "system" | "organization";
 /**
  * Where a package's presence in a space comes from, or `null` when it is not
  * placed there. `row` is the space's placement row, or `undefined` when it has
- * none; `pkg.orgOffer` is the offer as it reaches that space. A row an offer
- * no longer explains (withdrawn, or narrowed away from the space) is a row outside the
+ * none. A row an offer no longer explains (withdrawn) is a row outside the
  * home: `shared`, as `placementReadFilter` reads it. A system package reports `system` unless the
  * offer is what activates it and the space holds no row, or only an offer row.
  */
@@ -124,9 +116,8 @@ export function placementVia(
   spaceId: string,
   row: { placedByOffer: boolean } | null | undefined,
 ): PlacementVia | null {
-  const offered = pkg.orgOffer !== null;
+  const offered = pkg.offerReachesHere;
   const activatedByOffer = offered && !isActiveByDefault(pkg);
-  // A system package the offer alone activates is `organization`, with no row or only an offer row.
   const offerDecides = activatedByOffer && (!row || row.placedByOffer);
   if (pkg.source === "system" && !offerDecides) return "system";
   if (pkg.homeSpaceId === spaceId) return "home";

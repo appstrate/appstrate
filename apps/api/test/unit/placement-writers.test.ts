@@ -3,8 +3,8 @@
 /**
  * Who WRITES a placement (RBAC spec §6.10, R5) — read off the source tree.
  *
- * `space_packages` has one creator outside a package's home, `placePackage`,
- * and every other insert sits inside the placement rule (home, system package,
+ * `space_packages` has one creator outside a package's home, `placePackage`'s
+ * write (`upsertPlacements`), and every other insert sits inside the placement rule (home, system package,
  * a default-on opt-out). The route tests prove each door's behaviour; this pins
  * the SET of writers, so a new `insert(spacePackages)` anywhere must come here
  * and say which rule it lives under. The retired `package_shares` table is
@@ -37,8 +37,9 @@ describe("space_packages writers", () => {
     expect(files).toEqual([WRITER_FILE]);
   });
 
-  it("are exactly these four functions, and only placePackage places outside the home", () => {
-    // `placePackage` is the share door. The other three create a row only where
+  it("are exactly these four functions, and only placePackage's write places outside the home", () => {
+    // `upsertPlacements` is the share door's write, also used when an offer drops its team
+    // axis and leaves every team space a placement of its own. The other three create a row only where
     // the package is already placed without one: `activatePackageWithin` at
     // home or for a system package, `deactivatePackage` for the opt-out of a
     // default-on package, `updateSpacePackage` with the default's `enabled`.
@@ -53,8 +54,8 @@ describe("space_packages writers", () => {
     expect(writers.sort()).toEqual([
       "activatePackageWithin",
       "deactivatePackage",
-      "placePackage",
       "updateSpacePackage",
+      "upsertPlacements",
     ]);
   });
 
@@ -72,8 +73,9 @@ describe("space_packages writers", () => {
     for (const writer of ["activatePackageWithin", "deactivatePackage", "updateSpacePackage"]) {
       expect(bodies.get(writer), writer).toContain("loadPlaceablePackage(tx,");
     }
-    // placePackage takes `pkg` from a caller that read it with the lock.
+    // placePackage and its write take `pkg` from a caller that read it with the lock.
     expect(bodies.get("placePackage")).not.toContain(".from(packages)");
+    expect(bodies.get("upsertPlacements")).not.toContain(".from(packages)");
   });
 });
 

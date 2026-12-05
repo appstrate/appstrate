@@ -32,11 +32,10 @@ import {
 } from "../../../src/services/package-activation.ts";
 import {
   listAdminPersonalSpaceIds,
+  listOffersReachingSpace,
   offerReaches,
-  offerReaching,
   placementReadFilter,
   placementRowJoin,
-  spacesReachedBy,
   type OfferSpaceKind,
   type OrgOffer,
 } from "../../../src/services/package-placement.ts";
@@ -148,11 +147,7 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
               // The admin's personal spaces as production reads them, against what this test knows.
               const adminPersonal = (await listAdminPersonalSpaceIds(ctx.orgId)).has(spaceId);
               expect(adminPersonal).toBe(kind === "admin_personal");
-              // The reach in SQL and its in-memory twin agree on this space.
-              const reachedFromSql = (await spacesReachedBy(ctx.orgId, offer)).includes(spaceId);
-              expect(reachedFromSql).toBe(offer !== null && offerReaches(offer, kind));
-              // The offer as it reaches the space asked about, which is what the callers hold.
-              const reaching = offerReaching(offer, kind);
+              const offerReachesHere = offer !== null && offerReaches(offer, kind);
               const id = `@parity/${type}-${source}`;
               await seedPackage({
                 id,
@@ -166,16 +161,18 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
               // change nothing: both twins ignore it, so seed it in every integration cell.
               if (type === "integration") seedSystemClient(id);
               if (offer) await seedOrgOffer(ctx.orgId, id, offer);
+              // The reach in SQL and its in-memory twin agree on this space.
+              expect((await listOffersReachingSpace(spaceId, [id])).has(id)).toBe(offerReachesHere);
               if (row) await seedSpacePackage(spaceId, id, { enabled: row.enabled });
 
               const fromSql = await sqlSaysActive(spaceId, id);
-              const fromTs = isActiveHere({ id, type, source, orgOffer: reaching }, row);
+              const fromTs = isActiveHere({ id, type, source, offerReachesHere }, row);
               expect(fromTs).toBe(fromSql);
 
               // Placement agrees too: `placementVia` names a provenance exactly where
               // `placementReadFilter` places the package.
               const homeSpaceId = source === "system" ? null : elsewhere;
-              const pkg = { id, type, source, homeSpaceId, orgOffer: reaching };
+              const pkg = { id, type, source, homeSpaceId, offerReachesHere };
               // Both kinds of row: a placement of the space's own, and one left by the offer.
               const placed = await sqlSaysPlaced(spaceId, id);
               for (const placedByOffer of [false, true]) {
@@ -228,9 +225,9 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
     });
     seedSystemClient(id);
     expect(await sqlSaysActive(ctx.defaultSpaceId, id)).toBe(false);
-    expect(isActiveHere({ id, type: "integration", source: "system", orgOffer: null }, null)).toBe(
-      false,
-    );
+    expect(
+      isActiveHere({ id, type: "integration", source: "system", offerReachesHere: false }, null),
+    ).toBe(false);
 
     await seedOrgOffer(ctx.orgId, id, { personalSpaces: "all", allTeamSpaces: true });
     expect(await sqlSaysActive(ctx.defaultSpaceId, id)).toBe(true);
@@ -240,7 +237,7 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
           id,
           type: "integration",
           source: "system",
-          orgOffer: { personalSpaces: "all", allTeamSpaces: true },
+          offerReachesHere: true,
         },
         null,
       ),
@@ -260,16 +257,16 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
       draftManifest: { name: id, version: "0.1.0", type: "integration" },
     });
     expect(await sqlSaysActive(ctx.defaultSpaceId, id)).toBe(false);
-    expect(isActiveHere({ id, type: "integration", source: "system", orgOffer: null }, null)).toBe(
-      false,
-    );
+    expect(
+      isActiveHere({ id, type: "integration", source: "system", offerReachesHere: false }, null),
+    ).toBe(false);
 
     // …and an explicit row still wins, in both directions.
     await seedSpacePackage(ctx.defaultSpaceId, id, { enabled: true });
     expect(await sqlSaysActive(ctx.defaultSpaceId, id)).toBe(true);
     expect(
       isActiveHere(
-        { id, type: "integration", source: "system", orgOffer: null },
+        { id, type: "integration", source: "system", offerReachesHere: false },
         { enabled: true },
       ),
     ).toBe(true);
@@ -283,14 +280,14 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
     try {
       expect(await sqlSaysActive(ctx.defaultSpaceId, id)).toBe(true);
       expect(
-        isActiveHere({ id, type: "integration", source: "system", orgOffer: null }, null),
+        isActiveHere({ id, type: "integration", source: "system", offerReachesHere: false }, null),
       ).toBe(true);
 
       await seedSpacePackage(ctx.defaultSpaceId, id, { enabled: false });
       expect(await sqlSaysActive(ctx.defaultSpaceId, id)).toBe(false);
       expect(
         isActiveHere(
-          { id, type: "integration", source: "system", orgOffer: null },
+          { id, type: "integration", source: "system", offerReachesHere: false },
           { enabled: false },
         ),
       ).toBe(false);
@@ -325,8 +322,8 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
     // Discriminant: the other space has no row, so the deployment default
     // decides there — `true`. A leaking join would answer `false`.
     expect(await sqlSaysActive(elsewhere, id)).toBe(true);
-    expect(isActiveHere({ id, type: "skill", source: "system", orgOffer: null }, undefined)).toBe(
-      true,
-    );
+    expect(
+      isActiveHere({ id, type: "skill", source: "system", offerReachesHere: false }, undefined),
+    ).toBe(true);
   });
 });

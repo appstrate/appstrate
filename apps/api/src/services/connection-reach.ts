@@ -38,7 +38,7 @@ import {
   writesDelegated,
   type ConnectionPrincipal,
 } from "../lib/connection-principal.ts";
-import type { Permission } from "../lib/permissions.ts";
+import { hasFullAccess, type Permission } from "../lib/permissions.ts";
 
 function orgOf(spaceId: string): SQL {
   return sql`(SELECT ${spaces.orgId} FROM ${spaces} WHERE ${spaces.id} = ${spaceId})`;
@@ -239,7 +239,8 @@ export function connectionActions(
         row.spaceId === null &&
         caller.canShareAllTeamSpaces?.(row.orgId) &&
         caller.principal.binding === null &&
-        (orgRole === "owner" || orgRole === "admin")
+        orgRole &&
+        hasFullAccess(orgRole)
       )
         actions.push("share_all_team_spaces");
     }

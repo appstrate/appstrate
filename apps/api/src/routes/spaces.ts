@@ -13,6 +13,7 @@ import {
   spacePackagePermission,
 } from "@appstrate/core/permissions";
 import type { SpaceRolePreset, SpaceVisibility } from "@appstrate/core/permissions";
+import { hasFullAccess } from "../lib/permissions.ts";
 import {
   modelGenerationSettingsSchema,
   reconcileModelGenerationSettings,
@@ -134,7 +135,7 @@ function spaceWireForCaller(
   role: SpaceRoleRef | null,
 ) {
   const orgRole = callerOrgRole(c);
-  const administers = orgRole === "owner" || orgRole === "admin";
+  const administers = hasFullAccess(orgRole);
   return {
     object: "space" as const,
     ...toSpaceWire(space),

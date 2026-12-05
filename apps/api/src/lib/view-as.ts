@@ -34,7 +34,12 @@ import type { OrgRole, SpaceRolePreset, ViewAsOrgRole } from "@appstrate/core/pe
 import { ApiError } from "./errors.ts";
 import { isSpaceId, isSpaceRoleId } from "./ids.ts";
 import { SPACE_ID_RE } from "@appstrate/db/ids";
-import { effectivePermissions, orgPermissions, type Permission } from "./permissions.ts";
+import {
+  effectivePermissions,
+  hasFullAccess,
+  orgPermissions,
+  type Permission,
+} from "./permissions.ts";
 import {
   resolveSpaceRole,
   spacePermissions,
@@ -202,7 +207,7 @@ export async function validateViewAs(input: {
   const request = parseViewAs(raw);
   if (!request) return undefined;
 
-  if (realOrgRole !== "owner" && realOrgRole !== "admin") {
+  if (!hasFullAccess(realOrgRole)) {
     // Audited like any other refusal, so a member probing the header is visible.
     onDenial(`view_as:${request.orgRole}`);
     throw viewAsForbidden("Only an organization owner or administrator can preview a role.");

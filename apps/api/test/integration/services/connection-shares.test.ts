@@ -136,13 +136,13 @@ describe("connection shares", () => {
       },
     );
 
-  it("refuses the retired wire name share_all_spaces", async () => {
+  it("refuses an unknown body key", async () => {
     const id = await seedConnection({ spaceId: here, orgScope: true, userId: ctx.user.id });
     const app = await getTestApp();
     const response = await app.request("/api/me/connections/" + id + "/shares", {
       method: "PUT",
       headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: JSON.stringify({ share_all_spaces: true }),
+      body: JSON.stringify({ all_team_spaces: true, unknown_key: true }),
     });
     expect(response.status).toBe(400);
   });

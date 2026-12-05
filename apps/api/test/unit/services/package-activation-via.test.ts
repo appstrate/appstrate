@@ -13,9 +13,8 @@ import {
 } from "../../../src/services/integration-client-registry.ts";
 
 const SPACE = "spc_here";
-/** The offer, as it reaches the space asked about (`null` when it does not). */
-const EVERYWHERE = { personalSpaces: "all", allTeamSpaces: true } as const;
-const ADMINS = { personalSpaces: "admins", allTeamSpaces: false } as const;
+/** An offer to the organization reaches the space asked about. */
+const OFFERED = { offerReachesHere: true } as const;
 const OTHER = "spc_other";
 const OFFERED_SYSTEM_INTEGRATION = "@appstrate/integration-offered";
 
@@ -39,7 +38,7 @@ const local = (over: Partial<Pkg> = {}): Pkg => ({
   type: "skill",
   source: "local",
   homeSpaceId: OTHER,
-  orgOffer: null,
+  offerReachesHere: false,
   ...over,
 });
 const system = (over: Partial<Pkg> = {}): Pkg =>
@@ -52,24 +51,24 @@ const CELLS: Array<[string, Pkg, Row, PlacementVia | null]> = [
   // System package (non-integration): on by default, so the offer is moot.
   ["system, no row", system(), undefined, "system"],
   ["system, a row", system(), SHARE, "system"],
-  ["system, offered, no row", system({ orgOffer: EVERYWHERE }), undefined, "system"],
-  ["system, offered, a row", system({ orgOffer: EVERYWHERE }), SHARE, "system"],
+  ["system, offered, no row", system(OFFERED), undefined, "system"],
+  ["system, offered, a row", system(OFFERED), SHARE, "system"],
   // System integration the deployment does NOT offer: only the org's offer activates it.
   [
     "unlisted system integration, offered, no row",
-    system({ type: "integration", orgOffer: EVERYWHERE }),
+    system({ type: "integration", ...OFFERED }),
     undefined,
     "organization",
   ],
   [
     "unlisted system integration, offered, a row",
-    system({ type: "integration", orgOffer: EVERYWHERE }),
+    system({ type: "integration", ...OFFERED }),
     OFFER_ROW,
     "organization",
   ],
   [
     "unlisted system integration, offered, a share row",
-    system({ type: "integration", orgOffer: EVERYWHERE }),
+    system({ type: "integration", ...OFFERED }),
     SHARE,
     "system",
   ],
@@ -83,7 +82,7 @@ const CELLS: Array<[string, Pkg, Row, PlacementVia | null]> = [
   // activates nothing, so it reports exactly like the unlisted one above.
   [
     "listed system integration, offered, no row",
-    system({ type: "integration", id: OFFERED_SYSTEM_INTEGRATION, orgOffer: EVERYWHERE }),
+    system({ type: "integration", id: OFFERED_SYSTEM_INTEGRATION, ...OFFERED }),
     undefined,
     "organization",
   ],
@@ -97,22 +96,10 @@ const CELLS: Array<[string, Pkg, Row, PlacementVia | null]> = [
   ["homed here", local({ homeSpaceId: SPACE }), undefined, "home"],
   ["homed here, with a share row", local({ homeSpaceId: SPACE }), SHARE, "home"],
   ["homed elsewhere, share row", local(), SHARE, "shared"],
-  [
-    "homed elsewhere, offer row, offered",
-    local({ orgOffer: EVERYWHERE }),
-    OFFER_ROW,
-    "organization",
-  ],
-  ["homed elsewhere, offered, no row", local({ orgOffer: EVERYWHERE }), undefined, "organization"],
-  ["homed elsewhere, share row, offered", local({ orgOffer: EVERYWHERE }), SHARE, "shared"],
+  ["homed elsewhere, offer row, offered", local(OFFERED), OFFER_ROW, "organization"],
+  ["homed elsewhere, offered, no row", local(OFFERED), undefined, "organization"],
+  ["homed elsewhere, share row, offered", local(OFFERED), SHARE, "shared"],
   ["homed elsewhere, offer row, offer withdrawn", local(), OFFER_ROW, "shared"],
-  // The offer's reach is not what is read: only its presence, as it reaches the space.
-  [
-    "homed elsewhere, offered to admins, no row",
-    local({ orgOffer: ADMINS }),
-    undefined,
-    "organization",
-  ],
   ["homed elsewhere, not placed", local(), undefined, null],
 ];
 
@@ -144,19 +131,18 @@ describe("isActiveByDefault", () => {
       false,
     );
     expect(isActiveByDefault(system({ type: "integration" }))).toBe(false);
-    expect(isActiveByDefault(local({ orgOffer: EVERYWHERE }))).toBe(false);
+    expect(isActiveByDefault(local(OFFERED))).toBe(false);
   });
 
-  it("activates without a row under an offer reaching the space, whatever its reach, or by the default", () => {
-    expect(isActiveWithoutRow(local({ orgOffer: EVERYWHERE }))).toBe(true);
-    expect(isActiveWithoutRow(local({ orgOffer: ADMINS }))).toBe(true);
-    expect(isActiveWithoutRow(local({ orgOffer: null }))).toBe(false);
+  it("activates without a row under an offer reaching the space, or by the default", () => {
+    expect(isActiveWithoutRow(local(OFFERED))).toBe(true);
+    expect(isActiveWithoutRow(local())).toBe(false);
     expect(isActiveWithoutRow(system())).toBe(true);
   });
 
   it("is what isActiveWithoutRow reads once the offer is set aside", () => {
     for (const [, pkg] of CELLS) {
-      expect(isActiveWithoutRow({ ...pkg, orgOffer: null })).toBe(isActiveByDefault(pkg));
+      expect(isActiveWithoutRow({ ...pkg, offerReachesHere: false })).toBe(isActiveByDefault(pkg));
     }
   });
 });

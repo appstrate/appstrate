@@ -913,7 +913,7 @@ export async function resolveIntegrationActivations(
       type: found?.type ?? "integration",
       source: found?.source ?? null,
       homeSpaceId: found?.homeSpaceId ?? null,
-      orgOffer: offered.get(id) ?? null,
+      offerReachesHere: offered.has(id),
     };
     const row = found?.packageId
       ? { enabled: found.enabled!, placedByOffer: found.placedByOffer! }

@@ -2116,28 +2116,28 @@ export function createPackagesRouter() {
     // Landing ON is an activation: the version refusal the dialog knows how
     // to answer comes first.
     if (enabled) await assertHasPublishedVersion(packageId);
-    const { created } = await sharePackage({
+    const { placed, activated } = await sharePackage({
       packageId,
       spaceId,
       orgId,
       placeAs: await callerPlacementAuthority(c, pkg, { visibleSpaceId: spaceId }),
       enabled,
     });
-    if (created) {
+    if (placed) {
       await recordAuditFromContext(c, {
         action: "package.shared",
         resourceType: "package",
         resourceId: packageId,
         after: { spaceId },
       });
-      if (enabled) {
-        await recordAuditFromContext(c, {
-          action: "package.activated",
-          resourceType: "package",
-          resourceId: packageId,
-          after: { spaceId },
-        });
-      }
+    }
+    if (activated) {
+      await recordAuditFromContext(c, {
+        action: "package.activated",
+        resourceType: "package",
+        resourceId: packageId,
+        after: { spaceId },
+      });
     }
 
     // 201 either way (idempotent), rendered through the listing's projection.
@@ -2249,6 +2249,7 @@ export function createPackagesRouter() {
     const { removed, disabledScheduleIds } = await withdrawOrgOffer({
       orgId,
       packageId,
+      withdrawnBy: c.get("user").id,
       authorizeHome,
     });
     await removeScheduleJobs(disabledScheduleIds);

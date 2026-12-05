@@ -303,7 +303,7 @@ export async function setConnectionAllTeamSpaces(input: EditInput & { enabled: b
       !connectionActions(row, input.caller, false, member?.role).includes("share_all_team_spaces")
     ) {
       throw forbidden(
-        "Sharing with current and future spaces requires the connection owner to administer the organization with integrations:configure",
+        "Sharing with current and future team spaces requires the connection owner to administer the organization with integrations:configure",
       );
     }
     const added =

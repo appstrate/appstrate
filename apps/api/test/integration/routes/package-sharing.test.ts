@@ -840,11 +840,15 @@ describe("an offer a space switched off is not activated there", () => {
     ]);
   });
 
-  it("withdrawing the offer removes the placement, settings and all", async () => {
+  it("withdrawing the offer removes the personal spaces' placements, settings and all", async () => {
     expect((await takeUpOffer(recipient.headers(), AGENT)).status).toBe(201);
     const withdrawn = await withdrawOffer(AGENT);
     expect(withdrawn.status, await withdrawn.clone().text()).toBe(204);
-    expect(await placementsOutside(AGENT, homeId)).toEqual([]);
+    // The team spaces keep it as placements of their own (`keepTeamSpaces`).
+    const personal = [recipient, guest, viewer].map((who) => who.personalSpaceId);
+    for (const row of await placementsOutside(AGENT, homeId)) {
+      expect(personal).not.toContain(row.spaceId);
+    }
     await assertDbMissing(
       spacePackages,
       and(
@@ -963,8 +967,10 @@ describe("an offer a space switched off is not activated there", () => {
     // the property the single transaction guarantees — after the withdrawal,
     // the activation finds no offer and writes nothing.
     expect((await withdrawOffer(AGENT)).status).toBe(204);
-    // Not placed, not offered, and unreadable to the recipient: the id is not confirmed to exist.
-    await expectProblem(await takeUpOffer(recipient.headers(), AGENT), 404);
+    // The team spaces kept it, so the recipient reads it, but their personal space takes offers only.
+    await expectProblem(await takeUpOffer(recipient.headers(), AGENT), 409, {
+      code: "personal_space_takes_offers_only",
+    });
     await assertDbMissing(
       spacePackages,
       and(
@@ -1916,8 +1922,7 @@ describe("the placement is judged against the LOCKED home", () => {
     await assertDbMissing(spacePackages, eq(spacePackages.spaceId, other.id));
 
     // The positive control — the same call with the authority granted writes it.
-    const { created } = await share(() => true);
-    expect(created).toBe(true);
+    expect(await share(() => true)).toEqual({ placed: true, activated: false });
   });
 
   // The tenant boundary is the service's own, not the route's and not the

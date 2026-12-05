@@ -48,6 +48,6 @@ export async function recordAllTeamSpacesShares(orgId: string, spaceId: string, 
       action: "integration.connection.share_added",
       resourceType: "integration_connection",
       resourceId: id,
-      after: { spaceId, reason: "all_spaces" },
+      after: { spaceId, reason: "all_team_spaces" },
     });
 }
