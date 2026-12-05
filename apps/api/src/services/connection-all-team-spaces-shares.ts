@@ -39,7 +39,7 @@ export async function shareConnectionsWithNewSpace(tx: Tx, orgId: string, spaceI
 }
 
 /** After commit, record which consent opened the new team space. */
-export async function recordAllSpacesShares(orgId: string, spaceId: string, ids: string[]) {
+export async function recordAllTeamSpacesShares(orgId: string, spaceId: string, ids: string[]) {
   for (const id of ids)
     await recordAudit({
       orgId,

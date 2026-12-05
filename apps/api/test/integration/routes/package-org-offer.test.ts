@@ -975,6 +975,96 @@ describe("withdrawing the offer", () => {
   });
 });
 
+describe("converting an orphaned personal space to a team space", () => {
+  const SHARED = "@offers/shared";
+  const activateAgent = (p: Principal) =>
+    app.request(`/api/spaces/${p.personalSpaceId}/packages`, {
+      method: "POST",
+      headers: { ...p.headers(), "Content-Type": "application/json" },
+      body: JSON.stringify({ packageId: AGENT }),
+    });
+  const removeMember = async (p: Principal) => {
+    const res = await app.request(`/api/orgs/${ctx.orgId}/members/${p.userId}`, {
+      method: "DELETE",
+      headers: authHeaders(ctx),
+    });
+    expect(res.status, await res.clone().text()).toBe(204);
+  };
+  const convert = async (spaceId: string) => {
+    const res = await app.request(`/api/spaces/${spaceId}/convert-to-team`, {
+      method: "POST",
+      headers: authHeaders(ctx),
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+  };
+  /** Armed in the orphaned space by a remaining member: the departed owner's own stopped with them. */
+  const armedIn = (spaceId: string, packageId: string) =>
+    seedSchedule({ orgId: ctx.orgId, spaceId, packageId, userId: ctx.user.id });
+
+  it("takes out what stood on an offer that reaches no team space, and keeps a real share", async () => {
+    await seedPackage({
+      id: SHARED,
+      orgId: ctx.orgId,
+      type: "agent",
+      homeSpaceId: teamId,
+      draftManifest: { name: SHARED, version: "0.1.0", type: "agent", description: "Shared" },
+    });
+    await seedPublishedVersion(SHARED, "0.1.0");
+    for (const id of [AGENT, SHARED]) {
+      expect((await offer(admin.headers(teamId), id, PERSONAL)).status).toBe(201);
+    }
+    expect((await activateAgent(member)).status).toBe(200);
+    expect(await rowIn(member.personalSpaceId, AGENT)).toMatchObject({ placedByOffer: true });
+    await db.insert(spacePackages).values({
+      spaceId: member.personalSpaceId,
+      packageId: SHARED,
+      enabled: true,
+      sharedBy: ctx.user.id,
+    });
+    await removeMember(member);
+    const offered = await armedIn(member.personalSpaceId, AGENT);
+    const shared = await armedIn(member.personalSpaceId, SHARED);
+    // Still reached by `personal_spaces: all` while orphaned.
+    expect(
+      await isPackageActiveHere({ orgId: ctx.orgId, spaceId: member.personalSpaceId }, AGENT),
+    ).toBe(true);
+
+    await convert(member.personalSpaceId);
+
+    expect(await rowIn(member.personalSpaceId, AGENT)).toBeUndefined();
+    expect(
+      await isPackageActiveHere({ orgId: ctx.orgId, spaceId: member.personalSpaceId }, AGENT),
+    ).toBe(false);
+    expect(await scheduleOf(offered.id)).toMatchObject({
+      enabled: false,
+      disabledReason: "package_removed",
+    });
+    expect(await rowIn(member.personalSpaceId, SHARED)).toMatchObject({
+      enabled: true,
+      placedByOffer: false,
+      sharedBy: ctx.user.id,
+    });
+    expect(await scheduleOf(shared.id)).toMatchObject({ enabled: true });
+    // The offers themselves stand.
+    expect(await offerRows(AGENT)).toHaveLength(1);
+  });
+
+  it("leaves a package offered to every team space where it is", async () => {
+    expect((await offer(admin.headers(teamId), AGENT, EVERYWHERE)).status).toBe(201);
+    expect((await activateAgent(member)).status).toBe(200);
+    await removeMember(member);
+    const schedule = await armedIn(member.personalSpaceId, AGENT);
+
+    await convert(member.personalSpaceId);
+
+    expect(await rowIn(member.personalSpaceId, AGENT)).toMatchObject({ placedByOffer: true });
+    expect(
+      await isPackageActiveHere({ orgId: ctx.orgId, spaceId: member.personalSpaceId }, AGENT),
+    ).toBe(true);
+    expect(await scheduleOf(schedule.id)).toMatchObject({ enabled: true });
+  });
+});
+
 const rowIn = async (spaceId: string, packageId: string) =>
   (
     await db

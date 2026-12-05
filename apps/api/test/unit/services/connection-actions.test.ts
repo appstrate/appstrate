@@ -51,30 +51,30 @@ function reader(overrides: Partial<ConnectionCaller> = {}): ConnectionCaller {
 describe("connectionActions", () => {
   it("offers all-spaces consent only to its org-admin owner with the credential grant", () => {
     expect(
-      connectionActions(orgRow(), reader({ canShareAllSpaces: () => true }), false, "admin"),
+      connectionActions(orgRow(), reader({ canShareAllTeamSpaces: () => true }), false, "admin"),
     ).toContain("share_all_team_spaces");
     for (const role of ["member", "guest"] as const) {
       expect(
-        connectionActions(orgRow(), reader({ canShareAllSpaces: () => true }), false, role),
+        connectionActions(orgRow(), reader({ canShareAllTeamSpaces: () => true }), false, role),
       ).not.toContain("share_all_team_spaces");
     }
     expect(
-      connectionActions(orgRow(), reader({ canShareAllSpaces: () => false }), false, "owner"),
+      connectionActions(orgRow(), reader({ canShareAllTeamSpaces: () => false }), false, "owner"),
     ).not.toContain("share_all_team_spaces");
     expect(
-      connectionActions(spaceRow(), reader({ canShareAllSpaces: () => true }), false, "owner"),
+      connectionActions(spaceRow(), reader({ canShareAllTeamSpaces: () => true }), false, "owner"),
     ).not.toContain("share_all_team_spaces");
     expect(
       connectionActions(
         orgRow(COLLEAGUE),
-        reader({ canShareAllSpaces: () => true }),
+        reader({ canShareAllTeamSpaces: () => true }),
         false,
         "owner",
       ),
     ).not.toContain("share_all_team_spaces");
   });
   it("evaluates all-space consent in the connection's organization", () => {
-    const caller = reader({ canShareAllSpaces: (orgId) => orgId !== "previewed" });
+    const caller = reader({ canShareAllTeamSpaces: (orgId) => orgId !== "previewed" });
     expect(
       connectionActions({ ...orgRow(), orgId: "previewed" }, caller, false, "owner"),
     ).not.toContain("share_all_team_spaces");
@@ -170,7 +170,7 @@ describe("connectionActions", () => {
         actor: { type: "user", id: OWNER },
         binding: { orgId: "org_1", spaceIds: [HERE] },
       },
-      canShareAllSpaces: () => true,
+      canShareAllTeamSpaces: () => true,
     });
     expect(connectionActions(orgRow(), bound, false, "owner")).toEqual(["share"]);
     expect(connectionActions(spaceRow(), bound, false, "owner")).toEqual(["rename", "share"]);

@@ -90,8 +90,8 @@ import {
 } from "../services/integration-connections.ts";
 import {
   applyConnectionRename,
-  applyConnectionShareAllSpaces,
-  connectionShareAllSpacesSchema,
+  applyConnectionAllTeamSpaces,
+  connectionAllTeamSpacesSchema,
   applyConnectionShare,
   applyConnectionUnshare,
   connectionCaller,
@@ -405,8 +405,8 @@ router.put(
     // No org context here, so a role preview names its org with X-Org-Id, as on the listing.
     if (c.req.header(VIEW_AS_HEADER) !== undefined)
       await resolveListingViewAs(c, await getUserOrganizations(c.get("user").id));
-    const body = await readJsonBody(c, connectionShareAllSpacesSchema);
-    await applyConnectionShareAllSpaces(c, meEdit(c), readConnectionId(c), body.all_team_spaces);
+    const body = await readJsonBody(c, connectionAllTeamSpacesSchema);
+    await applyConnectionAllTeamSpaces(c, meEdit(c), readConnectionId(c), body.all_team_spaces);
     return c.body(null, 204);
   },
 );

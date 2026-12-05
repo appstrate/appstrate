@@ -191,13 +191,13 @@ describe("connectionCaller (the connection doors' caller)", () => {
     expect(caller.admitsSpace("spc_a")).toBe(true);
     expect(caller.admitsSpace("spc_b")).toBe(true);
     expect(caller.admitsSpace("spc_c")).toBe(false);
-    expect(caller.canShareAllSpaces?.("org_1")).toBe(false);
+    expect(caller.canShareAllTeamSpaces?.("org_1")).toBe(false);
   });
 
   it("unconfined, admits any space and consents to every space under its ceiling", () => {
     const caller = connectionCaller(contextOf({ principalKind: "user" }), null);
     expect(caller.principal.binding).toBeNull();
     expect(caller.admitsSpace("spc_c")).toBe(true);
-    expect(caller.canShareAllSpaces?.("org_1")).toBe(true);
+    expect(caller.canShareAllTeamSpaces?.("org_1")).toBe(true);
   });
 });

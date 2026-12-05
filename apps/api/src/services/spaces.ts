@@ -26,6 +26,8 @@ import { decrementOrgFileBytes, storageKeyToDeletionJob } from "./files.ts";
 import { runWorkspaceDeletionJobs } from "./run-workspace-storage.ts";
 import { packageStorageDeletionJobs } from "./package-storage-deletion.ts";
 import { isPlacedElsewhere } from "./package-placement.ts";
+import { retractPersonalOffersFromConvertedSpace } from "./package-org-offers.ts";
+import { removeScheduleJobs } from "./scheduler.ts";
 import { countInProgressRuns } from "./state/runs.ts";
 import {
   nothingUnshared,
@@ -49,8 +51,8 @@ import {
 
 import {
   shareConnectionsWithNewSpace,
-  recordAllSpacesShares,
-} from "./connection-all-spaces-shares.ts";
+  recordAllTeamSpacesShares,
+} from "./connection-all-team-spaces-shares.ts";
 
 type SpaceRow = InferSelectModel<typeof spaces>;
 
@@ -144,7 +146,7 @@ export async function createSpace(
     const added = await shareConnectionsWithNewSpace(tx, orgId, id);
     return { space: space!, added };
   });
-  await recordAllSpacesShares(orgId, id, result.added);
+  await recordAllTeamSpacesShares(orgId, id, result.added);
   return result.space;
 }
 
@@ -712,6 +714,11 @@ export async function orphanPersonalSpaces(
  * administrative takeover of an active member's private workspace, which §3.6
  * exists to refuse.
  *
+ * A team space is outside the reach of an offer that takes no team space
+ * (`all_team_spaces = false`, RBAC spec §6.10), so the space loses what stood on
+ * such an offer, in the same transaction (`retractPersonalOffersFromConvertedSpace`);
+ * a real share and a system package's own row stay.
+ *
  * The 404-vs-409 decision belongs to {@link assertSpaceAdminAct}, which the
  * route applies first; the refusals here are the in-transaction backstop, taken
  * under the row lock.
@@ -751,10 +758,12 @@ export async function convertPersonalSpaceToTeam(
       .set({ ownerUserId: null, orphanedAt: null, updatedAt: new Date() })
       .where(eq(spaces.id, spaceId))
       .returning();
+    const disabledScheduleIds = await retractPersonalOffersFromConvertedSpace(tx, orgId, spaceId);
     const added = await shareConnectionsWithNewSpace(tx, orgId, spaceId);
-    return { space: space!, added };
+    return { space: space!, added, disabledScheduleIds };
   });
-  await recordAllSpacesShares(orgId, spaceId, result.added);
+  await removeScheduleJobs(result.disabledScheduleIds);
+  await recordAllTeamSpacesShares(orgId, spaceId, result.added);
   return result.space;
 }
 

@@ -22,7 +22,7 @@ import { CONNECTION_ACTIONS, CONNECTION_SCOPES } from "@appstrate/shared-types";
  * client routes (`paths/org-integrations.ts`) reuse the exported shapes.
  */
 
-export const connectionShareAllSpacesOperation = {
+export const connectionAllTeamSpacesOperation = {
   description:
     "Owner only, org-scoped member connection. Requires a user principal, organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling. With all_team_spaces=true, atomically shares with every current team space and enables sharing into future team spaces (including personal spaces converted to teams). Personal spaces stay isolated. Enabling again restores all current team shares, including individual withdrawals. False selects specific-space sharing and keeps existing shares. Every effective individual withdrawal also selects specific-space sharing atomically, through the pin- and schedule-aware DELETE door. Demotion below org admin clears the policy. New spaces and policy changes serialize on the organization row.",
   requestBody: {
@@ -39,7 +39,7 @@ export const connectionShareAllSpacesOperation = {
     },
   },
   responses: {
-    "204": { description: "All-spaces sharing policy saved", headers: STD_RESPONSE_HEADERS },
+    "204": { description: "All-team-spaces sharing policy saved", headers: STD_RESPONSE_HEADERS },
     "400": { $ref: "#/components/responses/ValidationError" },
     "403": { $ref: "#/components/responses/Forbidden" },
     "404": { $ref: "#/components/responses/NotFound" },
@@ -2912,7 +2912,7 @@ export const integrationsPaths = {
   },
   "/api/integrations/{packageId}/connections/{connectionId}/shares": {
     put: {
-      ...connectionShareAllSpacesOperation,
+      ...connectionAllTeamSpacesOperation,
       operationId: "setIntegrationConnectionShareAllSpaces",
       tags: ["Integrations"],
       summary: "Share a connection with current and future team spaces",

@@ -10,7 +10,7 @@ import { DEFAULT_PACKAGE_HINT_LIMIT } from "../../services/space-packages.ts";
 import {
   agentPackageIdParam,
   connectionActionsSchema,
-  connectionShareAllSpacesOperation,
+  connectionAllTeamSpacesOperation,
   connectionIdSetJsonSchema,
   connectionScopeSchema,
   allTeamSpacesSchema,
@@ -505,7 +505,7 @@ export const mePaths = {
   },
   "/api/me/connections/{connectionId}/shares": {
     put: {
-      ...connectionShareAllSpacesOperation,
+      ...connectionAllTeamSpacesOperation,
       operationId: "setMeConnectionShareAllSpaces",
       "x-appstrate-space": { kind: "organization" },
       tags: ["Me"],
@@ -521,7 +521,7 @@ export const mePaths = {
         },
       ],
       responses: {
-        ...connectionShareAllSpacesOperation.responses,
+        ...connectionAllTeamSpacesOperation.responses,
         "400": {
           $ref: "#/components/responses/ViewAsRefused",
           description: "Invalid sharing request, or a refused persona switch.",

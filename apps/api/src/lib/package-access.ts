@@ -30,12 +30,13 @@ import { requireAnyPermission } from "../middleware/require-permission.ts";
 import { getOrgMember, getOrgSettings } from "../services/organizations.ts";
 import type { PackageType } from "@appstrate/core/validation";
 import type { PackageHome } from "@appstrate/shared-types";
-import { ORG_ROLES_WITH_FULL_ACCESS, type OrgRole } from "@appstrate/core/permissions";
+import type { OrgRole } from "@appstrate/core/permissions";
 import type { AppEnv } from "../types/index.ts";
 import type { SpaceScope } from "./scope.ts";
 import {
   callerPermissions,
   ceilingAllows,
+  hasFullAccess,
   readsAgentContent,
   type Permission,
 } from "./permissions.ts";
@@ -652,11 +653,7 @@ export async function callerPlacementAuthority(
 
 /** An organization owner or admin acting through a user credential unconfined to spaces: the role half of the offer door. */
 function callerAdministersOrg(c: Context<AppEnv>): boolean {
-  return (
-    isUserPrincipal(c) &&
-    !credentialConfinedToSpaces(c) &&
-    (ORG_ROLES_WITH_FULL_ACCESS as readonly OrgRole[]).includes(callerOrgRole(c))
-  );
+  return isUserPrincipal(c) && !credentialConfinedToSpaces(c) && hasFullAccess(callerOrgRole(c));
 }
 
 /** {@link callerAdministersOrg}, and the credential's scope ceiling leaves `<type>:share` in reach (RBAC spec §7.1). */

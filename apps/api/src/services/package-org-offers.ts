@@ -9,8 +9,9 @@
  * sticky opt-out. Presence of the `org_package_offers` row is the offer.
  *
  * When the reach shrinks (the offer is withdrawn or narrowed, an owner or admin is demoted or
- * leaves), the spaces outside it lose the package: {@link retractOfferFromSpaces}. Reach through
- * the admin role is serialized by the organization row lock, which role writers and exits take
+ * leaves, an orphaned personal space becomes a team space), the spaces outside it lose the
+ * package: {@link retractOfferFromSpaces}. Reach through the admin role or a space's kind is
+ * serialized by the organization row lock, which role writers, exits and the conversion take
  * first; the offer writers and the activation doors take it after the `packages` row, never the
  * reverse.
  *
@@ -277,15 +278,50 @@ export async function retractAdminOffersFromPersonalSpace(
   orgId: string,
   userId: string,
 ): Promise<string[]> {
-  const personal = and(eq(spaces.orgId, orgId), eq(spaces.ownerUserId, userId));
+  return retractOffersFromSpaces(
+    tx,
+    orgId,
+    eq(orgPackageOffers.personalSpaces, "admins"),
+    and(eq(spaces.orgId, orgId), eq(spaces.ownerUserId, userId)),
+  );
+}
+
+/**
+ * An orphaned personal space became a team space (`convertPersonalSpaceToTeam`): it leaves the
+ * reach of every offer that takes no team space (`all_team_spaces = false`), and loses those
+ * packages ({@link retractOfferFromSpaces}). Runs in the conversion's transaction, after
+ * `owner_user_id` is cleared, under the organization row lock.
+ *
+ * @returns the disabled schedule ids, whose jobs the caller removes once committed.
+ */
+export async function retractPersonalOffersFromConvertedSpace(
+  tx: Tx,
+  orgId: string,
+  spaceId: string,
+): Promise<string[]> {
+  return retractOffersFromSpaces(
+    tx,
+    orgId,
+    eq(orgPackageOffers.allTeamSpaces, false),
+    and(eq(spaces.orgId, orgId), eq(spaces.id, spaceId)),
+  );
+}
+
+/** Every offer of `orgId` matching `offers` leaves the spaces matching `lost`. */
+async function retractOffersFromSpaces(
+  tx: Tx,
+  orgId: string,
+  offers: SQL,
+  lost: SQL | undefined,
+): Promise<string[]> {
   const offered = await tx
     .select({ id: packages.id, homeSpaceId: packages.homeSpaceId })
     .from(orgPackageOffers)
     .innerJoin(packages, eq(packages.id, orgPackageOffers.packageId))
-    .where(and(eq(orgPackageOffers.orgId, orgId), eq(orgPackageOffers.personalSpaces, "admins")));
+    .where(and(eq(orgPackageOffers.orgId, orgId), offers));
   const disabled: string[] = [];
   for (const pkg of offered) {
-    disabled.push(...(await retractOfferFromSpaces(tx, pkg, personal)));
+    disabled.push(...(await retractOfferFromSpaces(tx, pkg, lost)));
   }
   return disabled;
 }

@@ -430,13 +430,13 @@ export async function deleteSpaceMembershipsInOrg(
  */
 export async function unshareConnectionsOfOwnersWithoutAccess(
   tx: Tx,
-  scope: { orgId: string; userId?: string; spaceId?: string; stopSharingAllSpaces?: boolean },
+  scope: { orgId: string; userId?: string; spaceId?: string; stopSharingAllTeamSpaces?: boolean },
   alsoLockSchedules?: SQL,
 ): Promise<ConnectionsUnshared> {
   const c = integrationConnections;
   const s = integrationConnectionShares;
   const lost = await sharesLostIn(tx, scope);
-  const stopAllSpaces = scope.stopSharingAllSpaces
+  const stopAllTeamSpaces = scope.stopSharingAllTeamSpaces
     ? and(
         eq(c.orgId, scope.orgId),
         scope.userId ? eq(c.userId, scope.userId) : undefined,
@@ -444,7 +444,7 @@ export async function unshareConnectionsOfOwnersWithoutAccess(
       )
     : undefined;
   const locked =
-    lost.length === 0 && !stopAllSpaces
+    lost.length === 0 && !stopAllTeamSpaces
       ? []
       : await tx
           .select({
@@ -455,7 +455,10 @@ export async function unshareConnectionsOfOwnersWithoutAccess(
           })
           .from(c)
           .where(
-            or(inArray(c.id, [...new Set(lost.map((share) => share.connectionId))]), stopAllSpaces),
+            or(
+              inArray(c.id, [...new Set(lost.map((share) => share.connectionId))]),
+              stopAllTeamSpaces,
+            ),
           )
           .orderBy(asc(c.id))
           .for("update");
@@ -469,7 +472,7 @@ export async function unshareConnectionsOfOwnersWithoutAccess(
       .delete(s)
       .where(and(eq(s.connectionId, row.id), inArray(s.spaceId, targets)))
       .returning({ spaceId: s.spaceId });
-    if (gone.length === 0 && !(scope.stopSharingAllSpaces && row.allTeamSpaces)) continue;
+    if (gone.length === 0 && !(scope.stopSharingAllTeamSpaces && row.allTeamSpaces)) continue;
     await tx.update(c).set({ updatedAt: new Date(), allTeamSpaces: false }).where(eq(c.id, row.id));
     for (const { spaceId } of gone) withdrawn.push({ connectionId: row.id, spaceId });
   }

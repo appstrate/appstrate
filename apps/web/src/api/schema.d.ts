@@ -16582,7 +16582,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description All-spaces sharing policy saved */
+            /** @description All-team-spaces sharing policy saved */
             204: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -19634,7 +19634,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description All-spaces sharing policy saved */
+            /** @description All-team-spaces sharing policy saved */
             204: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];

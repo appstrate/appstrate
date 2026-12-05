@@ -86,6 +86,7 @@ import {
 } from "./schedules-naming-connection.ts";
 import { batchLoadScheduleEndUserNames, batchLoadUserNames } from "../lib/user-helpers.ts";
 import { actorFromIds } from "../lib/actor.ts";
+import { hasFullAccess } from "../lib/permissions.ts";
 import { orphanPersonalSpaces } from "./spaces.ts";
 import { ensurePersonalSpace, isPlatformAccount, provisionOrg } from "@appstrate/db/provision-org";
 import type { ConnectionShare, RevokedSpaceAssignment } from "./space-members.ts";
@@ -229,17 +230,11 @@ export async function updateOrganization(
 // `.partial()`: the two readers it had now take the base straight from
 // `@appstrate/core/permissions` or the patch schema below.
 import {
-  ORG_ROLES_WITH_FULL_ACCESS,
   orgSettingsReadSchema,
   orgSettingsSchema as orgSettingsBaseSchema,
   spaceRoleReferenceSchema,
   type SpaceRolePreset,
 } from "@appstrate/core/permissions";
-
-/** Owner or admin: the roles an offer to the admins' personal spaces (`admins`) reaches the personal space of. */
-function hasFullAccess(role: OrgRole): boolean {
-  return (ORG_ROLES_WITH_FULL_ACCESS as readonly OrgRole[]).includes(role);
-}
 
 /**
  * Body of `PATCH /api/orgs/{orgId}/settings` — an RFC 7396 merge over the org settings
@@ -713,7 +708,7 @@ async function removeMemberInTx(
   // cover the member's schedules too, in the same id-ordered statement.
   const unshared = await unshareConnectionsOfOwnersWithoutAccess(
     tx,
-    { orgId, userId, stopSharingAllSpaces: true },
+    { orgId, userId, stopSharingAllTeamSpaces: true },
     departedSchedules,
   );
   const disabled = await tx
@@ -952,7 +947,7 @@ export async function updateMemberRole(
     const unshared = await unshareConnectionsOfOwnersWithoutAccess(tx, {
       orgId,
       userId: targetUserId,
-      stopSharingAllSpaces: !fullAccess,
+      stopSharingAllTeamSpaces: !fullAccess,
     });
     // Their personal space leaves the reach of the offers made to the admins.
     const offerSchedules =

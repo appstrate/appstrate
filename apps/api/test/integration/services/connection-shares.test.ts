@@ -38,7 +38,7 @@ import {
 import type { Permission } from "../../../src/lib/permissions.ts";
 import type { Actor } from "../../../src/lib/actor.ts";
 import {
-  setConnectionShareAllSpaces,
+  setConnectionAllTeamSpaces,
   shareConnection,
   unshareConnection,
 } from "../../../src/services/connection-shares.ts";
@@ -131,7 +131,7 @@ describe("connection shares", () => {
     testCaller(
       { kind: "person", binding: null, actor: person(ctx.user.id) },
       {
-        canShareAllSpaces: () => true,
+        canShareAllTeamSpaces: () => true,
         permissionsIn: async () => GOVERN,
       },
     );
@@ -171,7 +171,7 @@ describe("connection shares", () => {
       .where(eq(integrationConnections.id, id));
     expect(specific!.allTeamSpaces).toBe(false);
     const before = await sharesOf(id);
-    await setConnectionShareAllSpaces({ ...input, enabled: false });
+    await setConnectionAllTeamSpaces({ ...input, enabled: false });
     const excludedFuture = await createSpace(ctx.orgId, { name: "Not auto-shared" });
     expect(await sharesOf(id)).toEqual(before);
     expect((await sharesOf(id)).some((s) => s.spaceId === excludedFuture.id)).toBe(false);
@@ -185,10 +185,10 @@ describe("connection shares", () => {
       .where(
         and(eq(organizationMembers.orgId, ctx.orgId), eq(organizationMembers.userId, memberId)),
       );
-    await setConnectionShareAllSpaces({
+    await setConnectionAllTeamSpaces({
       connectionId: id,
       integrationId: INTEGRATION,
-      caller: { ...owner(GOVERN), canShareAllSpaces: () => true },
+      caller: { ...owner(GOVERN), canShareAllTeamSpaces: () => true },
       enabled: true,
     });
     const { connection, removed } = await unshareConnection({
@@ -232,7 +232,7 @@ describe("connection shares", () => {
   it("a withdrawal with nothing to remove preserves all-space mode", async () => {
     const id = await seedConnection({ spaceId: here, orgScope: true, userId: ctx.user.id });
     const input = { connectionId: id, integrationId: INTEGRATION, caller: orgOwner() };
-    await setConnectionShareAllSpaces({ ...input, enabled: true });
+    await setConnectionAllTeamSpaces({ ...input, enabled: true });
     const personal = await seedSpace({
       orgId: ctx.orgId,
       ownerUserId: ctx.user.id,
@@ -250,11 +250,11 @@ describe("connection shares", () => {
   it("explicitly re-enabling all-space sharing restores individual withdrawals", async () => {
     const id = await seedConnection({ spaceId: here, orgScope: true, userId: ctx.user.id });
     const input = { connectionId: id, integrationId: INTEGRATION, caller: orgOwner() };
-    await setConnectionShareAllSpaces({ ...input, enabled: true });
+    await setConnectionAllTeamSpaces({ ...input, enabled: true });
     await unshareConnection({ ...input, spaceId: other });
-    await setConnectionShareAllSpaces({ ...input, enabled: false });
+    await setConnectionAllTeamSpaces({ ...input, enabled: false });
     expect((await sharesOf(id)).map((s) => s.spaceId)).toEqual([here]);
-    await setConnectionShareAllSpaces({ ...input, enabled: true });
+    await setConnectionAllTeamSpaces({ ...input, enabled: true });
     expect((await sharesOf(id)).map((s) => s.spaceId).sort()).toEqual([here, other].sort());
   });
 
@@ -382,13 +382,13 @@ describe("connection shares", () => {
             actor: person(memberId),
             binding: { orgId: ctx.orgId, spaceIds: null },
           },
-          { canShareAllSpaces: () => true },
+          { canShareAllTeamSpaces: () => true },
         ),
         403,
       ],
     ] as const) {
       await expect(
-        setConnectionShareAllSpaces({
+        setConnectionAllTeamSpaces({
           connectionId: id,
           integrationId: INTEGRATION,
           caller,
@@ -398,7 +398,7 @@ describe("connection shares", () => {
     }
     const scoped = await seedConnection({ spaceId: here, userId: ctx.user.id });
     await expect(
-      setConnectionShareAllSpaces({
+      setConnectionAllTeamSpaces({
         connectionId: scoped,
         integrationId: INTEGRATION,
         caller: orgOwner(),
@@ -416,7 +416,7 @@ describe("connection shares", () => {
       visibility: "private",
     });
     const id = await seedConnection({ spaceId: here, orgScope: true, userId: ctx.user.id });
-    await setConnectionShareAllSpaces({
+    await setConnectionAllTeamSpaces({
       connectionId: id,
       integrationId: INTEGRATION,
       caller: orgOwner(),
@@ -438,10 +438,10 @@ describe("connection shares", () => {
         and(eq(organizationMembers.orgId, ctx.orgId), eq(organizationMembers.userId, memberId)),
       );
     const id = await seedConnection({ spaceId: here, orgScope: true, userId: memberId });
-    await setConnectionShareAllSpaces({
+    await setConnectionAllTeamSpaces({
       connectionId: id,
       integrationId: INTEGRATION,
-      caller: { ...owner(GOVERN), canShareAllSpaces: () => true },
+      caller: { ...owner(GOVERN), canShareAllTeamSpaces: () => true },
       enabled: true,
     });
     await updateMemberRole(ctx.orgId, memberId, "member", {
@@ -465,10 +465,10 @@ describe("connection shares", () => {
         and(eq(organizationMembers.orgId, ctx.orgId), eq(organizationMembers.userId, memberId)),
       );
     const id = await seedConnection({ spaceId: here, orgScope: true, userId: memberId });
-    await setConnectionShareAllSpaces({
+    await setConnectionAllTeamSpaces({
       connectionId: id,
       integrationId: INTEGRATION,
-      caller: { ...owner(GOVERN), canShareAllSpaces: () => true },
+      caller: { ...owner(GOVERN), canShareAllTeamSpaces: () => true },
       enabled: true,
     });
     await removeMember(ctx.orgId, memberId, { userId: ctx.user.id, firstPartySession: true });

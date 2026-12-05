@@ -12110,7 +12110,7 @@
         },
         "responses": {
           "204": {
-            "description": "All-spaces sharing policy saved",
+            "description": "All-team-spaces sharing policy saved",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -21571,7 +21571,7 @@
         },
         "responses": {
           "204": {
-            "description": "All-spaces sharing policy saved",
+            "description": "All-team-spaces sharing policy saved",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
