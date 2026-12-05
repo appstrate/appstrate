@@ -7,12 +7,14 @@
  * space keeps only what its organization offers.
  */
 
-import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { PGlite } from "@electric-sql/pglite";
-import { journalPGlite } from "../../apps/api/test/helpers/journal.ts";
+import { describe, expect, it } from "bun:test";
+import {
+  floorDataDir,
+  inspectDataDir as inspect,
+  rows,
+  runMigrationScript,
+  useTempDirs,
+} from "./helpers/floor-database.ts";
 
 const SCRIPT = new URL("../migration/0059-personal-space-audience.ts", import.meta.url).pathname;
 /** The last migration of the floor release: the script runs before upgrading past it. */
@@ -63,69 +65,32 @@ const LEGACY = `
     ('sch_0059_team', '${TEAM_AGENT}', '${ORG}', '${TEAM}', '${USER}', '0 * * * *');
 `;
 
-const dirs: string[] = [];
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
-const tempDir = (prefix: string) => {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  dirs.push(dir);
-  return dir;
-};
+const tempDir = useTempDirs();
 
 /** A data directory at the floor schema holding the base fixture, plus the legacy state if asked. */
-async function floorDatabase(legacy: boolean): Promise<string> {
-  const pg = await journalPGlite({ through: FLOOR });
-  try {
-    await pg.exec(BASE);
-    if (legacy) {
-      await pg.exec(LEGACY);
+const floorDatabase = (legacy: boolean) =>
+  floorDataDir({
+    through: FLOOR,
+    fixture: legacy ? BASE + LEGACY : BASE,
+    dir: tempDir("pglite-0059-"),
+    prepare: async (pg) => {
+      if (!legacy) return;
       // A database where the script has not run still holds the retired kind under a CHECK left
       // NOT VALID: re-state the floor's CHECK that way around one such row.
-      const { rows } = await pg.query<{ def: string }>(
+      const { rows: defs } = await pg.query<{ def: string }>(
         "SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'notifications_type_valid'",
       );
       await pg.exec(`
         ALTER TABLE notifications DROP CONSTRAINT notifications_type_valid;
         INSERT INTO notifications (org_id, space_id, recipient_type, recipient_id, type)
           VALUES ('${ORG}', '${PERSONAL}', 'user', '${USER}', 'package_shared');
-        ALTER TABLE notifications ADD CONSTRAINT notifications_type_valid ${rows[0]!.def} NOT VALID;
+        ALTER TABLE notifications ADD CONSTRAINT notifications_type_valid ${defs[0]!.def} NOT VALID;
       `);
-    }
-    const dataDir = tempDir("pglite-0059-");
-    const seeded = new PGlite(dataDir, { loadDataDir: await pg.dumpDataDir() });
-    await seeded.close();
-    return dataDir;
-  } finally {
-    await pg.close();
-  }
-}
-
-/** Run the script on `dataDir` as an operator does; its stdout lines. */
-function runScript(dataDir: string, apply: boolean): string[] {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([k]) => k !== "DATABASE_URL" && k !== "PGLITE_DATA_DIR"),
-  );
-  // A directory with no `.env`, so Bun loads none into the script.
-  const proc = Bun.spawnSync(["bun", SCRIPT, ...(apply ? ["--apply"] : [])], {
-    cwd: tempDir("cwd-0059-"),
-    env: { ...env, PGLITE_DATA_DIR: dataDir },
+    },
   });
-  const lines = proc.stdout.toString().trimEnd().split("\n");
-  expect({ exitCode: proc.exitCode, lines }).toMatchObject({ exitCode: 0 });
-  return lines;
-}
 
-async function inspect<T>(dataDir: string, read: (pg: PGlite) => Promise<T>): Promise<T> {
-  const pg = new PGlite(dataDir);
-  try {
-    return await read(pg);
-  } finally {
-    await pg.close();
-  }
-}
-
-const rows = async <R>(pg: PGlite, query: string) => (await pg.query<R>(query)).rows;
+const runScript = (dataDir: string, apply: boolean) =>
+  runMigrationScript(SCRIPT, dataDir, { apply, cwd: tempDir("cwd-0059-") });
 
 /** The rows the script fixes, plus the notifications of the retired kind. */
 const PENDING = `

@@ -1713,6 +1713,7 @@ Rollback: restore the `pg_dump`; merged models are deleted.
 | 0066 | not yet             | the `display_name` key of an `integration_tools_review` notice's payload renamed `integration_name`, the key the other integration notices use (#2562) — **display only, not a boot guard**: run AFTER the release; until it has run, such a notice shows the integration's package id; `.sql`, idempotent                                                                                                                                                                                                                                                                                                                                                                                   | prints the count renamed; a second run renames none                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | 0067 | not yet             | stored chat messages brought to the typed resume (#2562): the resume sentinel of a user message becomes `metadata.appstrate.resume` — **display only, not a boot guard**: until it has run, an old conversation shows the sentinel text instead of its resume notice; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                                                          | dry run prints the counts; `--apply` commits per page and exits 1 unless none is left; a second run finds nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | 0068 | not yet             | `connection_request_recipients.fulfilled_at` stored for the recipients a connection already covered before the column existed, through `settleRecipients` (`apps/api/src/services/connection-requests.ts`) for every organization with connection requests — **display and scope-set deletion only, not a boot guard**: run AFTER the release, the platform may keep running; until it has run, covered recipients read `pending` and their scope set cannot be deleted; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                       | dry run prints the organizations and the recipients without `fulfilled_at`; `--apply` prints how many were settled and how many remain (not covered); a second run settles none. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| 0069 | not yet             | Prepares the offer reach (#2569), one transaction: every `space_packages` row of a system package not active by default in a personal space, which beta.74 wrote `placed_by_offer = false`, is flagged for the release's retraction; then each `available` offer turns `on_by_default` after a row `enabled = false` is written in every space where beta.74 ran the package off with no row, so no space changes its answer under `0127` (audited `package.offer_mode_changed`, `reason: offer_reach`) — **run on the previous release, app stopped, BEFORE the migrations**: `0127` refuses to apply while an `available` offer remains; `.ts`, dry run by default, `--apply` to write     | rows flagged, offers turned `on_by_default` and switched-off rows written, each flagged row and each offer with its spaces printed, in one transaction rolled back on a dry run; a second `--apply` writes nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
 ## Detail — `default_scopes` becomes `required_scopes` (script `0063`)
 
@@ -1801,7 +1802,7 @@ clients with no choice. Run it once, at the release:
 
 A choice lands on the space's `space_packages` row for the integration. Where the integration is
 placed without one (system package, home, organization offer) the script creates the row the
-service would (`updateSpacePackage`): `enabled` only under an offer that reaches the space, which is
+service would (`updateSpacePackage`): `enabled` only under an `on_by_default` offer, which is
 what `isActiveWithoutRow` gives an integration holding OAuth clients (such an integration is never
 runtime-bound), so writing a choice never activates anything. Where the integration is not placed
 in the space at all, no choice is written: the script lists it and counts it (`space choices not
@@ -1849,3 +1850,57 @@ the request; recipients covered before the column existed hold NULL. `0068` call
 `set -a && . ./.env && set +a && bun scripts/migration/0068-settle-connection-request-recipients.ts [--apply]`.
 
 Rollback: none needed; `fulfilled_at` is derivable again by a re-run.
+
+## Detail — prepare the offer reach (script `0069`)
+
+**Not a runbook.** An offer to the organization now names its reach (`personal_spaces`,
+`all_team_spaces`) and reaching a space means placed AND active there (#2569). Beta.74 had two
+modes, and both reached every space: `on_by_default` activated the package where the space held no
+`space_packages` row, `available` left it off there. Drizzle `0127` maps `on_by_default` to `all` +
+`all_team_spaces`, which changes nothing; `available` has no image under the new rule, so `0127`
+starts with a statement that raises while an `available` offer remains, naming this script, and the
+whole migration batch fails with nothing applied. **This script runs BEFORE the release's
+migrations**, on the beta.74 schema (journal through `0126`), as `0054` does:
+
+1. Stop the app and `pg_dump` the database.
+2. `0069` dry run, then `--apply`. One transaction, two steps:
+   - **Offer rows flagged.** The release records whether an offer placed a row in
+     `placed_by_offer`, and its retraction deletes exactly the flagged rows. Its rule
+     (`offerOnlyRow`, `services/space-packages.ts`): outside the package's home, for a package the
+     deployment does not ship, or for a system package not active by default in a personal space
+     (`spaces.owner_user_id` set). Beta.74 wrote `false` for every system package, so each row of a
+     system package not active by default in a personal space still `false` is set `true` and
+     printed. Not active by default is the same predicate in both releases (`isActiveByDefault`,
+     `services/package-activation.ts`): active is a non-integration with `source = 'system'`, or a
+     system integration whose stored manifest carries `_meta["dev.appstrate/platform"]` (bound to
+     the runtime). Unaudited: no decision changes, only the record of who made it.
+   - **`available` offers keep their state.** For every `available` offer, each space of the
+     organization (team and personal, orphaned personal spaces included) where beta.74 ran the
+     package off with no row of its own gets a row `enabled = false`, `placed_by_offer` by the
+     release's rule above. Off with no row is beta.74's rule (`isActiveWithoutRow`,
+     `services/package-activation.ts`): no `space_packages` row, and the package not active by
+     default. A space with a row keeps it whatever it says, and a package active by default gets
+     nothing. Then the offer becomes `on_by_default` (audited `package.offer_mode_changed` by the
+     `system` actor, `before: { mode: "available" }`, `after.reason: offer_reach`,
+     `after.switchedOffSpaceIds`). Each offer is printed with its spaces.
+
+   The last line counts both steps. Rolled back on a dry run; a second `--apply` writes nothing.
+   On a database past `0127` it says so and writes nothing.
+
+3. Install the release and run the migrations: `0127` now applies.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0069-prepare-offer-reach.ts` is the
+dry run; `--apply` commits. It refuses to run with neither `DATABASE_URL` nor `PGLITE_DATA_DIR` set.
+
+Verify before migrating: `SELECT count(*) FROM org_package_offers WHERE mode = 'available'` is 0.
+After the release, a space switched off this way lists the package `inactive` rather than `none`,
+and switching it on there is the usual activation.
+
+A deployment whose data scripts run unattended (`MIGRATIONS_DATA_SCRIPTS=apply-disposable-data`)
+cannot run this one: the `appstrate-data-scripts` service starts after the migrations, which fail
+first. Run it by hand on the previous release, or reset the database.
+
+Rollback: restore the `pg_dump`. The written rows carry nothing but `enabled = false`: deleting
+the ones listed in `after.switchedOffSpaceIds` and setting the offer back to `available`, on the
+previous release, restores the previous state. The rows the first step flags are printed one per
+line; setting those back to `placed_by_offer = false` undoes it.
