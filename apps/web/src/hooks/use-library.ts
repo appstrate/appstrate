@@ -3,7 +3,7 @@
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { integrationIdOfField } from "../lib/connection-choice";
-import { useSpaces, useSpacesOf } from "./use-spaces";
+import { useSpaces } from "./use-spaces";
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { parseScopedName } from "@appstrate/core/naming";
 import { $api, client, type paths } from "../api/client";
@@ -12,7 +12,12 @@ import { agentsKeys, invalidatePaths, packageKeys } from "../lib/query-keys";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { useOrgOnlyScope } from "./use-org-scope";
 import { splitPackageRef } from "../lib/package-paths";
-import { activationGate, mayRemoveFromSpace, type ActivationGate } from "../lib/catalogue-gates";
+import {
+  activationGate,
+  mayOpenAudience,
+  mayRemoveFromSpace,
+  type ActivationGate,
+} from "../lib/catalogue-gates";
 
 /** `GET /api/library`: every package and where it is PLACED. The space form (`/api/spaces/{id}/library`) is the same shape narrowed to one space. */
 export type LibraryResponse =
@@ -229,34 +234,29 @@ export function libraryRow(
 }
 
 /**
- * One package's placement switches (`usePlacementDeeds` turns them into deeds), over every space
- * of `/api/library` with `spanning`, else the working space's library: `activateIn` (off or not
- * placed, and the reader may switch it on), `deactivateIn` (runs, and may be switched off),
- * `removeFrom` (a share the reader may take out). In the library's space order.
+ * One package's placement for the reader, from `/api/library` with `spanning` (« Tous les
+ * espaces »), else from the working space's library: `audience`, whether « Qui peut l'utiliser… »
+ * is theirs (`mayOpenAudience`); `activatable`, somewhere it does not run the reader may switch it
+ * on; and in the working space `deactivatable` (runs, and may be switched off) and `removable` (a
+ * share the reader may take out). `setActive` performs a switch.
  */
-export function usePackageActivationInSpaces(
-  packageId: string,
-  { spanning }: { spanning: boolean },
-) {
+export function usePackagePlacement(packageId: string, { spanning }: { spanning: boolean }) {
   const setActive = useSetPackageActive();
   const workingSpaceId = useCurrentSpaceId();
   const { data: orgLibrary } = useCatalogueLibrary({ enabled: spanning });
   const { data: spaceLibrary } = useSpaceLibrary({ enabled: !spanning });
-  const library = spanning ? orgLibrary : spaceLibrary;
-  const row = libraryRow(library, packageId);
-  const spaceIds = !row
-    ? []
-    : spanning
-      ? (library?.spaces ?? []).map((space) => space.id)
-      : workingSpaceId
-        ? [workingSpaceId]
-        : [];
-  const targets = useSpacesOf(spaceIds);
-  const runsIn = (spaceId: string) => placementIn(row!, spaceId)?.state === "active";
+  const row = libraryRow(spanning ? orgLibrary : spaceLibrary, packageId);
+  const here = spanning ? null : workingSpaceId;
+  const runsIn = (spaceId: string | null) => !!row && placementIn(row, spaceId)?.state === "active";
   return {
-    activateIn: targets.filter(({ id }) => !runsIn(id) && activationGate(row!, id, true).allowed),
-    deactivateIn: targets.filter(({ id }) => runsIn(id) && activationGate(row!, id, false).allowed),
-    removeFrom: targets.filter(({ id }) => mayRemoveFromSpace(row!, id)),
+    audience: !!row && mayOpenAudience(row),
+    activatable:
+      !!row &&
+      row.activation.some(
+        ({ spaceId }) => !runsIn(spaceId) && activationGate(row, spaceId, true).allowed,
+      ),
+    deactivatable: !!row && !!here && runsIn(here) && activationGate(row, here, false).allowed,
+    removable: !!row && mayRemoveFromSpace(row, here),
     setActive: (spaceId: string, active: boolean, options?: { onSuccess?: () => void }) =>
       setActive.mutate({ spaceId, packageId, active }, options),
     pending: setActive.isPending,

@@ -3,9 +3,12 @@
 /**
  * « Qui peut utiliser « {{name}} » »: the personal spaces the organization offer reaches, and the
  * team spaces, every one through the offer or the ticked ones. Opened from the availability line,
- * « Partager… » (`?share=`), and the first activation an organization owner or admin makes of a
- * package nobody uses yet. A save writes its steps in order (`audiencePlan`); it is not atomic: a
- * refusal stays in the dialog, and saving again plans from the refreshed library.
+ * « Qui peut l'utiliser… » (`?share=`), every placement deed of « Tous les espaces » (a catalogue
+ * card's « Ajouter à… », an integration's « Activer dans… »), and the first activation an
+ * organization owner or admin makes of a package nobody uses yet; open to a sharer and to a
+ * reader holding placement deeds only (`mayOpenAudience`), whose rows they may not change stay
+ * locked. A save writes its steps in order (`audiencePlan`); it is not atomic: a refusal stays in
+ * the dialog, and saving again plans from the refreshed library.
  */
 
 import { useState } from "react";
@@ -32,7 +35,6 @@ import { cataloguePlacement, detailSpace } from "../../lib/catalogue-placement";
 import { errorMessage } from "../../lib/mutation-error";
 import { isOwnPersonalSpace } from "../../lib/own-personal-space";
 import { packageKeys } from "../../lib/query-keys";
-import { spaceLabel } from "../../lib/space-label";
 import { isSpaceEnterable } from "../../lib/space-lists";
 import { audiencePlan, narrowingWarnings, type AudienceSpace } from "../../lib/audience-spaces";
 import type { OfferWarning } from "../../lib/org-offer-closure";
@@ -41,8 +43,9 @@ import { homeOwnerKind } from "../../lib/package-owner";
 import { AudiencePersonalSpaces } from "./audience-personal-spaces";
 import { AudienceSpaceList } from "./audience-space-list";
 import { useAudienceSave } from "./use-audience-save";
+import { spaceLabel } from "../../lib/space-label";
 
-/** The URL parameter that opens the dialog (« Partager… »); its value is the package. */
+/** The URL parameter that opens the dialog; its value is the package. */
 export const SHARE_PARAM = "share";
 
 export interface PackageAudienceDialogProps {
@@ -115,14 +118,19 @@ export function PackageAudienceDialog({
   const teamSpaces: AudienceSpace[] = (library.data?.spaces ?? []).flatMap((space) => {
     const entry = listed(space.id);
     if (entry && isOwnPersonalSpace(entry)) return [];
+    // Listed, it carries what its tile and label read; unresolved, its name alone.
     return [
-      {
-        id: space.id,
-        name: entry ? spaceLabel(entry, t) : space.name,
-        icon: entry?.icon ?? null,
-        color: entry?.color ?? null,
-        member: !!entry && isSpaceEnterable(entry),
-      },
+      entry
+        ? {
+            id: space.id,
+            name: entry.name,
+            icon: entry.icon,
+            color: entry.color,
+            personal: entry.personal,
+            orphaned_at: entry.orphaned_at ?? null,
+            member: isSpaceEnterable(entry),
+          }
+        : { id: space.id, name: space.name, icon: null, color: null, member: false },
     ];
   });
   const workingEntry = activation && listed(activation.spaceId);
@@ -139,7 +147,8 @@ export function PackageAudienceDialog({
       },
     });
   const feminine = loaded?.type === "integration";
-  const confirmingLabel = plan?.rows.find((entry) => entry.id === confirming)?.name ?? "";
+  const confirmingRow = plan?.rows.find((entry) => entry.id === confirming);
+  const confirmingLabel = confirmingRow ? spaceLabel(confirmingRow, t) : "";
   const warns =
     plan && loaded ? narrowingWarnings(plan.current, plan.chosen, plan.rows, loaded) : null;
   const switchedOff = plan?.rows.filter((entry) => entry.after === "off").length ?? 0;
@@ -256,7 +265,6 @@ export function PackageAudienceDialog({
                 rows={plan.rows}
                 hereSpaceId={workingSpaceId}
                 disabled={pending}
-                feminine={feminine}
                 hint={declared.length > 0 ? missingIn : undefined}
                 onToggle={(spaceId, active) => {
                   setError(null);

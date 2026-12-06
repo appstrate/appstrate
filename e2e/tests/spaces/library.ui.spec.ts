@@ -7,16 +7,16 @@
  * `/catalogue/agent?view=spaces` renders the three axes the model has — home, share,
  * activation — and every one of them is actionable from the row: a Provenance
  * column for the home, one activation switch per space, and the row's « … » menu
- * for moving, sharing and withdrawing a share. A single cell meaning "a
+ * for moving the home and opening « Qui peut utiliser », which withdraws a share. A single cell meaning "a
  * `space_packages` row exists here" can say none of it: it tells a home from a
  * share not at all, has nowhere to show a share, and gives one act two buttons.
  * So the four acts below have to work, on one screen:
  *
  *   - switching a package ON in a space it never reached shares it there and
  *     activates it in one click;
- *   - withdrawing it from that space (the row's menu, behind a confirmation)
- *     revokes the share, and the switch falls with it, because a revocation
- *     takes the placement away;
+ *   - withdrawing it from that space (unticked in « Qui peut utiliser », opened
+ *     from the row's menu) revokes the share, and the switch falls with it,
+ *     because a revocation takes the placement away;
  *   - switching a package OFF at home keeps the row and everything on it — the
  *     model chosen for that space is still there afterwards — a switch moves,
  *     the row does not;
@@ -101,12 +101,13 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
       response.request().method() === "DELETE" && response.url().includes(`/shares/${target.id}`),
   );
   await row.getByRole("button", { name: `Actions pour ${displayName}`, exact: true }).click();
-  await page.getByRole("menuitem", { name: `Retirer de ${target.name}`, exact: true }).click();
-  // Removal takes the space's settings and schedules with it, so it is asked first.
-  const confirm = page.getByRole("alertdialog", { name: `Retirer de ${target.name} ?` });
-  await confirm.getByRole("button", { name: "Retirer", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Qui peut l'utiliser…", exact: true }).click();
+  // A share is withdrawn space by space in the dialog, not from a menu entry per space.
+  await expect(page.getByTestId(`audience-space-${target.id}`)).toBeChecked();
+  await page.getByTestId(`audience-space-${target.id}`).click();
+  await page.getByTestId("audience-submit").click();
   expect((await revoked).status()).toBe(204);
-  await expect(confirm).toHaveCount(0);
+  await expect(page.getByTestId("audience-submit")).toHaveCount(0);
   await expect(targetSwitch).not.toBeChecked();
   expect((await packagesIn(target.id)).map((p) => p.packageId)).not.toContain(`${scope}/${name}`);
 

@@ -4,14 +4,11 @@
  * The space an action naming no space acts in, chosen where the action is (`useSpaceAction`'s
  * `choose`): its own trigger opens a menu of the spaces it may act in, under a label naming the
  * deed (« Créer dans… »); an entry of a menu opens them as its sub-menu, which its own words name
- * (a level of the sheet on a phone). The catalogue's « Ajouter à… » (`CatalogueAddButton`) is the same menu
- * as a menu of checkboxes: each entry says whether the deed is done there, and a click undoes it
- * where it may be undone. One click on a space acts; nothing else is asked.
+ * (a level of the sheet on a phone). One click on a space acts; nothing else is asked.
  */
 import type { ReactElement, ReactNode } from "react";
 import {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSub,
@@ -22,46 +19,15 @@ import {
 import type { SpaceChoiceMenu } from "../lib/menu-action";
 import { SpaceName } from "./space-name";
 
-/**
- * A space's state in a menu that has one: `checked` where the deed is done, `disabled` where the
- * click would be refused (undoing it is not the reader's), `note` a text at the entry's end.
- */
-interface SpaceEntryState {
-  checked: boolean;
-  disabled?: boolean;
-  note?: string;
-}
-
-type EntryStates = (spaceId: string) => SpaceEntryState;
-
 /** One entry per space. */
-function SpaceChoiceItems({ choice, states }: { choice: SpaceChoiceMenu; states?: EntryStates }) {
+function SpaceChoiceItems({ choice }: { choice: SpaceChoiceMenu }) {
   return (
     <>
-      {choice.spaces.map((space) => {
-        if (!states) {
-          return (
-            <DropdownMenuItem key={space.id} onClick={() => choice.onPick(space.id)}>
-              <SpaceName space={space} size="md" className="flex-1" />
-            </DropdownMenuItem>
-          );
-        }
-        const state = states(space.id);
-        return (
-          <DropdownMenuCheckboxItem
-            key={space.id}
-            checked={state.checked}
-            disabled={state.disabled}
-            closeOnClick
-            onClick={() => choice.onPick(space.id)}
-          >
-            <SpaceName space={space} size="md" className="flex-1" />
-            {state.note && (
-              <span className="text-muted-foreground shrink-0 text-xs">{state.note}</span>
-            )}
-          </DropdownMenuCheckboxItem>
-        );
-      })}
+      {choice.spaces.map((space) => (
+        <DropdownMenuItem key={space.id} onClick={() => choice.onPick(space.id)}>
+          <SpaceName space={space} size="md" className="flex-1" />
+        </DropdownMenuItem>
+      ))}
     </>
   );
 }
@@ -72,11 +38,9 @@ function SpaceChoiceItems({ choice, states }: { choice: SpaceChoiceMenu; states?
  */
 export function SpaceChoiceDropdown({
   choice,
-  states,
   children,
 }: {
   choice: SpaceChoiceMenu | undefined;
-  states?: EntryStates;
   children: ReactElement;
 }) {
   if (!choice) return children;
@@ -90,7 +54,7 @@ export function SpaceChoiceDropdown({
         title={choice.label}
         onClick={(event) => event.stopPropagation()}
       >
-        <SpaceChoiceItems choice={choice} states={states} />
+        <SpaceChoiceItems choice={choice} />
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -3,7 +3,12 @@
 import type { TFunction } from "i18next";
 import { spaceLabel } from "./space-label";
 
-type HomeSpace = Parameters<typeof spaceLabel>[0] & { isDefault: boolean };
+type HomeSpace = {
+  personal: boolean;
+  name: string;
+  orphaned_at?: string | null;
+  isDefault: boolean;
+};
 
 /** The organization owns what lives in its default space. */
 export type HomeOwnerKind = "personal" | "organization" | "team";

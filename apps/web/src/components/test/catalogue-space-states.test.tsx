@@ -3,7 +3,7 @@
 /**
  * What the catalogue says of a package in each space: a placed-but-off switch is told apart from
  * a package never placed there, a shared placement that is off says what switching it on consents
- * to, and the audience dialog names who shared it.
+ * to, and the audience dialog reads it by its tick alone.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -123,9 +123,13 @@ describe("the audience dialog", () => {
     />,
   );
 
-  it("reads a shared placement that is off like any inactive one, and names who shared it", () => {
-    const inactive = settingsFr["catalogue.filter.inactive"];
-    const by = settingsFr["catalogue.sheet.sharedBy"].replace("{{name}}", "Bob Martin");
-    expect(dialogSpaces).toContain(`${inactive} · ${by}`);
+  it("reads a shared placement that is off by its tick alone, with no status line", () => {
+    const tag = (testId: string) => {
+      const at = dialogSpaces.indexOf(`data-testid="${testId}"`);
+      return dialogSpaces.slice(dialogSpaces.lastIndexOf("<", at), dialogSpaces.indexOf(">", at));
+    };
+    expect(tag("audience-space-spc_off")).toContain('aria-checked="false"');
+    expect(dialogSpaces).not.toContain(settingsFr["catalogue.filter.inactive"]);
+    expect(dialogSpaces).not.toContain("Bob Martin");
   });
 });

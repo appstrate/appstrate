@@ -18,12 +18,18 @@ type AudienceRow = Pick<
   "org_offer" | "home_space_id" | "home_shareable" | "placements" | "activation"
 >;
 
-/** A team space as the dialog names it; `member`: the reader belongs to it (a share needs it). */
+/**
+ * A team space as the dialog names it: with the space listing's `personal` and `orphaned_at` when
+ * the listing resolves it (drawn with its tile), by name alone otherwise; `member`: the reader
+ * belongs to it (a share needs it).
+ */
 export interface AudienceSpace {
   id: string;
   name: string;
   icon: string | null;
   color: string | null;
+  personal?: boolean;
+  orphaned_at?: string | null;
   member: boolean;
 }
 
@@ -39,8 +45,6 @@ export interface AudienceSpaceRow extends AudienceSpace {
   refusal: ActivationRefusal | null;
   /** The write this row adds to the save. */
   write: SpaceVerb | null;
-  home: boolean;
-  sharedBy: string | null;
   /** Placed and left off, and the reader may take it away (« Retirer »). */
   removable: boolean;
 }
@@ -146,8 +150,6 @@ export function audienceSpaceRows(
       verb,
       refusal,
       write,
-      home: row.home_space_id === space.id,
-      sharedBy: placement?.shared_by?.name ?? null,
       removable: mayRemove,
     };
   });
@@ -239,20 +241,4 @@ export function narrowingWarnings(
     personal: narrows.personal,
     teams: narrows.teams && rows.some((entry) => runningViaOffer(entry.id) && !runs(entry.after)),
   };
-}
-
-/**
- * Whether the reader may change where the package runs under the standing offer without the
- * list of spaces at hand: a verdict allowing a switch, or the share right in its home.
- */
-export function anySpaceToggleable(
-  row: Pick<AudienceRow, "placements" | "activation" | "home_shareable">,
-): boolean {
-  if (row.home_shareable) return true;
-  return row.activation.some((cell) => {
-    const active = row.placements.some(
-      (entry) => entry.space_id === cell.spaceId && entry.state === "active",
-    );
-    return activationGate(row, cell.spaceId, !active).allowed;
-  });
 }

@@ -17,20 +17,16 @@ import type { CatalogueDeeds } from "../lib/catalogue-gates";
 interface CatalogueMenuProps {
   item: CardItem;
   deeds: CatalogueDeeds;
-  spaceNameOf: (spaceId: string) => string;
-  /** The space the app acts in: leaving it reads « cet espace ». */
-  currentSpaceId: string | null;
   onMoveHome: (item: CardItem) => void;
   onShare: (item: CardItem) => void;
-  onRevoke: (item: CardItem, spaceId: string) => void;
+  /** Takes the package out of the current space (`deeds.revokeHere`). */
+  onRevoke: (item: CardItem) => void;
 }
 
 /** The items, for whichever trigger holds them. */
 export function CatalogueMenuItems({
   item,
   deeds,
-  spaceNameOf,
-  currentSpaceId,
   open,
   onMoveHome,
   onShare,
@@ -56,36 +52,28 @@ export function CatalogueMenuItems({
           on — a column in the matrix, the switch on the sheet. A menu item
           could only ever mean the space the app happens to be in. What remains
           are the deeds that act on the package itself. */}
-      {open && (deeds.moveHome || deeds.share) && <DropdownMenuSeparator />}
+      {open && (deeds.moveHome || deeds.audience) && <DropdownMenuSeparator />}
       {deeds.moveHome && (
         <DropdownMenuItem onClick={() => onMoveHome(item)}>
           <FolderInput />
           {t("packages.moveHome")}
         </DropdownMenuItem>
       )}
-      {deeds.share && (
+      {deeds.audience && (
         <DropdownMenuItem onClick={() => onShare(item)}>
           <Share2 />
           {t("packages.share")}
         </DropdownMenuItem>
       )}
-      {deeds.revokeFrom.length > 0 && (
+      {deeds.revokeHere && (
         <>
           <DropdownMenuSeparator />
-          {/* Removing takes the package out of that space, settings and schedules with it: the
-              placement is the only thing a space holds. A recipient gets this for the current space. */}
-          {deeds.revokeFrom.map((spaceId) => (
-            <DropdownMenuItem
-              key={spaceId}
-              variant="destructive"
-              onClick={() => onRevoke(item, spaceId)}
-            >
-              <X />
-              {spaceId === currentSpaceId
-                ? t("catalogue.removeHere")
-                : t("catalogue.revokeFrom", { space: spaceNameOf(spaceId) })}
-            </DropdownMenuItem>
-          ))}
+          {/* Removing takes the package out of the current space, settings and schedules with it:
+              the placement is the only thing a space holds. Other spaces: « Qui peut utiliser ». */}
+          <DropdownMenuItem variant="destructive" onClick={() => onRevoke(item)}>
+            <X />
+            {t("catalogue.removeHere")}
+          </DropdownMenuItem>
         </>
       )}
     </>

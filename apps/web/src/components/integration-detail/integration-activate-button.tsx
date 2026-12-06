@@ -3,15 +3,18 @@
 /**
  * The integration header's « Activer », the page's one place for it. With a space selected it
  * shows while the integration is off there, held back with the reason when the reader may not
- * switch it on. In « Tous les espaces » it is the placement deed (`usePlacementDeeds`): one
- * eligible space is one click naming it, several open their menu, none hides it.
+ * switch it on. In « Tous les espaces » it shows while some space is left where the reader may
+ * switch it on, and opens « Qui peut utiliser » (`?share=`, mounted by the page's Actions menu),
+ * which decides every space at once.
  */
 
+import { useTranslation } from "react-i18next";
 import { HeaderActionButton } from "../header-action-button";
 import { ActivateIntegrationButton } from "../activate-integration-button";
-import { SpaceChoiceDropdown } from "../space-choice-menu";
-import { usePlacementDeeds } from "../space-deed";
+import { SHARE_PARAM } from "../package-audience/audience-dialog";
+import { usePackagePlacement } from "../../hooks/use-library";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
+import { useUrlModal } from "../../hooks/use-url-modal";
 
 export function IntegrationActivateButton({
   packageId,
@@ -30,18 +33,17 @@ export function IntegrationActivateButton({
 }
 
 function ActivateAcross({ packageId }: { packageId: string }) {
-  const { activate } = usePlacementDeeds(packageId);
-  if (!activate.offered) return null;
+  const { t } = useTranslation("common");
+  const { activatable } = usePackagePlacement(packageId, { spanning: true });
+  const share = useUrlModal(SHARE_PARAM);
+  if (!activatable) return null;
   return (
-    <SpaceChoiceDropdown choice={activate.inSpaces}>
-      <HeaderActionButton
-        primary
-        disabled={activate.disabled}
-        onClick={activate.inSpaces ? undefined : activate.onSelect}
-        data-testid="detail-activate-btn"
-      >
-        {activate.label}
-      </HeaderActionButton>
-    </SpaceChoiceDropdown>
+    <HeaderActionButton
+      primary
+      onClick={() => share.open(packageId)}
+      data-testid="detail-activate-btn"
+    >
+      {t("spaceChoice.activate")}
+    </HeaderActionButton>
   );
 }

@@ -5,7 +5,8 @@
  * working space, so nothing on it may act in, or be judged by, the hidden working space. A deed
  * that needs a space asks it — one click naming it when one space fits, the menu of them when
  * several do, nothing when none does — and the run is judged in the space chosen at launch.
- * With a space selected, every deed acts there as before.
+ * Placing the agent is « Qui peut l'utiliser… » alone, which decides every space at once. With a
+ * space selected, every deed acts there as before.
  */
 
 import { afterAll, describe, expect, it } from "bun:test";
@@ -38,7 +39,6 @@ const { packageDetailQueryOptions } = await import("../../hooks/use-packages.ts"
 const { ACROSS_SPACES, paginatedRunsKeys, persistenceKeys } =
   await import("../../lib/query-keys.ts");
 const { usePackageActions } = await import("../package-detail/use-package-actions.tsx");
-const { usePlacementDeeds } = await import("../space-deed.ts");
 const { useAgentActions } = await import("../package-detail/use-agent-actions.tsx");
 const { AgentRunButton } = await import("../package-detail/agent-run-button.tsx");
 
@@ -148,15 +148,18 @@ const entry = (html: string, id: string) =>
 const disabledEntry = (html: string, id: string) =>
   new RegExp(`<li data-disabled="">${id}\\|`).test(html);
 
+const AUDIENCE = "share|Qui peut l'utiliser…|";
+
 describe("the Actions menu in the mode", () => {
-  it("asks the space of each placement deed, from the organization library", () => {
+  it("places the agent through « Qui peut l'utiliser… » alone, for a placement-only reader", () => {
     const html = renderIn(true, <MenuProbe isActiveHere={false} />);
-    // Off in Atelier, not placed in Coffre: both may be switched on, the reader chooses.
-    expect(entry(html, "activate")).toBe("Activer dans…|spc_a,spc_c");
-    // Running in Studio alone where the reader may switch it off: one click, naming it.
-    expect(entry(html, "deactivate")).toBe("Désactiver dans Studio|");
-    // Shared to Studio: taken out of Studio.
-    expect(entry(html, "remove-here")).toBe("Retirer de Studio|");
+    // Off in Atelier, running in Studio, not placed in Coffre: every placement deed is the
+    // dialog's, even where one space alone would fit.
+    expect(entry(html, "activate")).toBeNull();
+    expect(entry(html, "deactivate")).toBeNull();
+    expect(entry(html, "remove-here")).toBeNull();
+    // The reader does not share it (`home_shareable: false`), yet holds placement deeds.
+    expect(html).toContain(`<li>${AUDIENCE}</li>`);
   });
 
   it("asks the space a copy goes to, among those the reader writes agents in", () => {
@@ -177,6 +180,7 @@ describe("the Actions menu in the mode", () => {
     expect(entry(html, "activate")).toBeNull();
     expect(entry(html, "deactivate")).toBeNull();
     expect(entry(html, "remove-here")).toBeNull();
+    expect(entry(html, "share")).toBeNull();
   });
 
   it("CONTROL: acts in the working space out of the mode", () => {
@@ -186,6 +190,7 @@ describe("the Actions menu in the mode", () => {
     const html = renderIn(false, <MenuProbe isActiveHere={false} />);
     expect(entry(html, "activate")).toBe("Activer|");
     expect(entry(html, "deactivate")).toBeNull();
+    expect(entry(html, "share")).toBeNull();
     // Atelier does not grant `agents:write`: no fork.
     expect(entry(renderIn(false, <MenuProbe source="system" />), "fork")).toBeNull();
   });
@@ -215,24 +220,14 @@ describe("the placement deeds with a space selected", () => {
       },
     );
 
-  it("read their plain label in the menu, naming no space", () => {
+  it("read their plain label in the menu, naming no space, beside « Qui peut l'utiliser… »", () => {
     const off = renderIn(false, <MenuProbe isActiveHere={false} />, seedSpaceLibrary("inactive"));
     expect(entry(off, "activate")).toBe("Activer|");
     const on = renderIn(false, <MenuProbe isActiveHere />, seedSpaceLibrary("active"));
     expect(entry(on, "deactivate")).toBe("Désactiver|");
     expect(entry(on, "remove-here")).toBe("Retirer|");
-  });
-
-  it("hand the working space to the removal's confirmation", () => {
-    const removed: string[] = [];
-    function RemoveProbe() {
-      const { remove } = usePlacementDeeds(PACKAGE_ID, { onRemove: (id) => removed.push(id) });
-      remove.onSelect?.();
-      return <p>{`${remove.offered}|${remove.label ?? ""}`}</p>;
-    }
-    const html = renderIn(false, <RemoveProbe />, seedSpaceLibrary("active"));
-    expect(html).toContain("<p>true|</p>");
-    expect(removed).toEqual(["spc_a"]);
+    // A placement holder opens the dialog too, sharer or not.
+    expect(on).toContain(`<li>${AUDIENCE}</li>`);
   });
 });
 

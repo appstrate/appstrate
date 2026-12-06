@@ -20,7 +20,7 @@ export interface TeamSpaceRow {
   disabled?: boolean;
   /** Follows the name (« ici »). */
   marker?: ReactNode;
-  /** A line under the name: the state the tick leaves. */
+  /** A line under the name. */
   description?: ReactNode;
   /** A control at the end of the row. */
   action?: ReactNode;
@@ -57,10 +57,9 @@ export function TeamSpacesPicker({
   const { t } = useTranslation("settings");
   const idPrefix = useId();
   const [query, setQuery] = useState("");
-  const labelOf = (space: TeamSpace) => (isListed(space) ? spaceLabel(space, t) : space.name);
   const needle = query.trim().toLocaleLowerCase();
   const shown = needle
-    ? rows.filter((row) => labelOf(row.space).toLocaleLowerCase().includes(needle))
+    ? rows.filter((row) => spaceLabel(row.space, t).toLocaleLowerCase().includes(needle))
     : rows;
 
   return (

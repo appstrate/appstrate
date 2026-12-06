@@ -41,13 +41,8 @@ import { PackageAudienceDialog, SHARE_PARAM } from "../package-audience/audience
 import { usePackageActivationFlow } from "../package-audience/use-package-activation-flow";
 import { useCatalogueEntry } from "./catalogue-link";
 import { menuSections, type PackageMenuEntry } from "./package-menu";
-import {
-  deedEntry,
-  deedOfAction,
-  spaceDeedLabels,
-  usePlacementDeeds,
-  type SpaceDeed,
-} from "../space-deed";
+import { usePackagePlacement } from "../../hooks/use-library";
+import { deedEntry, deedOfAction, spaceDeedLabels, type SpaceDeed } from "../space-deed";
 
 /** What the menu reads off the detail response: the home verdicts gating each act, and the facts confirmations name. `agents` exists on the non-agent shape only. */
 type PackageActionsDetail = Pick<
@@ -98,7 +93,8 @@ export interface PackageActionsDropdownProps {
 
 /**
  * The menu's sections and the dialogs its entries open. With a working space every deed acts
- * there; in « Tous les espaces » a deed naming no space asks it (`SpaceDeed`).
+ * there; in « Tous les espaces » a deed naming no space asks it (`SpaceDeed`), except placing the
+ * package: there « Qui peut l'utiliser… » alone decides every space it runs in.
  */
 export function usePackageActions({
   packageId,
@@ -138,8 +134,6 @@ export function usePackageActions({
   // The server's own verdict, not a re-derivation of it.
   const canWrite = detail?.home_writable === true;
   const isMutable = canWrite && !isHistoricalVersion && isOwned;
-  // Sharing is a third verb on the home space; a system package answers `false`.
-  const canShare = detail?.home_shareable === true && !isHistoricalVersion && isOwned;
   // `delete` is an independent permission, and a custom role may grant `write` without it.
   const showDelete = isOwned && detail?.home_deletable === true;
   const spaceIds = detail?.space_ids;
@@ -166,18 +160,26 @@ export function usePackageActions({
     type === "agent" &&
     (overview ? !inFlight.isError && inFlight.total !== 0 : (detail?.running_runs ?? 0) > 0);
 
-  const placement = usePlacementDeeds(packageId, {
-    onDeactivate: askConfirm,
-    onRemove: setRemoving,
-  });
+  // The placement deeds act in the working space; in « Tous les espaces » they are the dialog's.
+  const placement = usePackagePlacement(packageId, { spanning: overview });
   const activation = usePackageActivationFlow(packageId, { enabled: !overview });
-  const activate: SpaceDeed = overview
-    ? placement.activate
-    : {
-        offered: activation.mayActivate,
-        onSelect: () => activation.activate(),
-        disabled: activation.pending,
-      };
+  const activate: SpaceDeed = {
+    offered: !overview && activation.mayActivate,
+    onSelect: () => activation.activate(),
+    disabled: activation.pending,
+  };
+  const deactivate: SpaceDeed = {
+    offered: placement.deactivatable,
+    onSelect: () => askConfirm(spaceId),
+    disabled: placement.pending,
+  };
+  const remove: SpaceDeed = {
+    offered: placement.removable,
+    onSelect: () => setRemoving(spaceId),
+    disabled: placement.pending,
+  };
+  // « Qui peut l'utiliser… » (`mayOpenAudience`); the detail's share verdict answers before the library.
+  const audienceOpen = detail?.home_shareable === true || placement.audience;
 
   const useInAgentEntry = deedEntry(
     deedOfAction(
@@ -275,7 +277,7 @@ export function usePackageActions({
       ...deedEntry(agent?.clearMemories),
     },
     // Placement: moving the home is the edit authority, sharing a verb of its own (RBAC §6.10).
-    // With a space selected a placement deed acts there under its plain label (`usePlacementDeeds`).
+    // With a space selected a placement deed acts there under its plain label.
     {
       id: "activate",
       group: "administration",
@@ -289,7 +291,7 @@ export function usePackageActions({
       group: "administration",
       icon: PackageMinus,
       label: t("detail.deactivate"),
-      ...deedEntry(placement.deactivate),
+      ...deedEntry(deactivate),
     },
     {
       id: "remove-here",
@@ -297,7 +299,7 @@ export function usePackageActions({
       icon: PackageX,
       label: t("btn.remove", { ns: "common" }),
       destructive: true,
-      ...deedEntry(placement.remove),
+      ...deedEntry(remove),
     },
     {
       id: "move-home",
@@ -312,7 +314,7 @@ export function usePackageActions({
       group: "administration",
       icon: Share2,
       label: t("packages.share", { ns: "settings" }),
-      hidden: !canShare,
+      hidden: !audienceOpen,
       onSelect: () => share.open(packageId),
     },
     {
@@ -345,7 +347,7 @@ export function usePackageActions({
           homeSpaceId={detail?.home_space_id}
         />
       )}
-      {share.value === packageId && canShare && (
+      {share.value === packageId && audienceOpen && (
         <PackageAudienceDialog
           item={{ id: packageId, name: displayName }}
           onClose={share.close}

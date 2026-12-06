@@ -2,9 +2,9 @@
 
 /**
  * The team spaces of « Qui peut utiliser »: a row with a verb is a live checkbox reporting its
- * tick, a row without one is locked and says why, a placement only shared reads as awaiting its
- * members, and a placement left off offers « Retirer ». « Tous les espaces d'équipe » stands its
- * summary for the list. Rendered as markup, and walked for the handlers.
+ * tick, a row without one is locked and says why, a listed space is drawn with its tile, no row
+ * carries a status line, and a placement left off offers « Retirer ». « Tous les espaces
+ * d'équipe » stands its summary for the list. Rendered as markup, and walked for the handlers.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -31,8 +31,6 @@ function space(id: string, overrides: Partial<AudienceSpaceRow> = {}): AudienceS
     verb: "activate",
     refusal: null,
     write: null,
-    home: false,
-    sharedBy: null,
     removable: false,
     ...overrides,
   };
@@ -94,10 +92,34 @@ describe("AudienceSpaceList", () => {
     expect(controls({ disabled: true }).get("audience-space-spc_live")?.disabled).toBe(true);
   });
 
-  it("reads a ticked space the reader may only place it in as awaiting its members", () => {
-    expect(render(<AudienceSpaceList {...props()} />)).toContain(
-      settingsFr["audience.space.awaitingMembers"],
+  it("draws a listed space with its tile, one the listing cannot resolve by name", () => {
+    const html = render(
+      <AudienceSpaceList
+        {...props({
+          rows: [space("spc_listed", { name: "Studio", personal: false }), space("spc_far")],
+        })}
+      />,
     );
+    // Each identity tile is a size container.
+    expect(html.split("@container").length - 1).toBe(1);
+    expect(html).toContain("Studio");
+    expect(html).toContain("spc_far");
+  });
+
+  it("carries no status line: the tick says the state", () => {
+    const html = render(<AudienceSpaceList {...props({ hint: undefined, hereSpaceId: null })} />);
+    for (const label of [
+      settingsFr["catalogue.filter.active"],
+      settingsFr["catalogue.filter.inactive"],
+      "Non partagé",
+      "Placé, à activer par ses membres",
+      "offert à l'organisation",
+      "chez son propriétaire",
+    ]) {
+      expect(html).not.toContain(label);
+    }
+    // The refusal of the locked row is a reason, not a status: it stays.
+    expect(html).toContain(commonFr["library.notOffered"]);
   });
 
   it("marks the working space « ici » and puts the hint under a space it will run in", () => {
@@ -121,15 +143,11 @@ describe("AudienceSpaceList", () => {
     expect(html).toContain(`>${commonFr["btn.cancel"]}<`);
   });
 
-  it("reads a placement left off as switched off, with no hint, and the integration's wording", () => {
+  it("puts no hint under a placement left off", () => {
     const html = render(
       <AudienceSpaceList {...props({ rows: [ROWS[4]!], hint: () => "hint-for-off" })} />,
     );
-    expect(html).toContain(`>${settingsFr["catalogue.filter.inactive"]}<`);
     expect(html).not.toContain("hint-for-off");
-    expect(render(<AudienceSpaceList {...props({ feminine: true })} />)).toContain(
-      settingsFr["audience.space.awaitingMembers_integration"],
-    );
   });
 
   it("names the space on « Retirer » and on « Annuler » alike", () => {

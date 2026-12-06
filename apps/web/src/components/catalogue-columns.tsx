@@ -97,14 +97,12 @@ export function useCatalogueOriginColumn<
   };
 }
 
-const NO_DEEDS: CatalogueDeeds = { moveHome: false, share: false, revokeFrom: [] };
+const NO_DEEDS: CatalogueDeeds = { moveHome: false, audience: false, revokeHere: false };
 
 /** The row's deeds, behind the table's standard "…" menu. */
 export function useCatalogueActionsColumn({
   isPending,
   deedsOf,
-  spaceNameOf,
-  currentSpaceId,
   onOpen,
   onMoveHome,
   onShare,
@@ -113,20 +111,16 @@ export function useCatalogueActionsColumn({
   isPending: boolean;
   /** `undefined` for a row the library does not carry: its menu only opens it. */
   deedsOf: (item: CardItem) => CatalogueDeeds | undefined;
-  spaceNameOf: (spaceId: string) => string;
-  currentSpaceId: string | null;
   onOpen: (item: CardItem) => void;
   onMoveHome: (item: CardItem) => void;
   onShare: (item: CardItem) => void;
-  onRevoke: (item: CardItem, spaceId: string) => void;
+  onRevoke: (item: CardItem) => void;
 }): DataColumn<CardItem> {
   return rowActionsColumn((item) => (
     <CatalogueRowMenu
       item={item}
-      // A system package has no home to move and no audience to share with.
+      // A row the library does not hold offers no deed.
       deeds={deedsOf(item) ?? NO_DEEDS}
-      spaceNameOf={spaceNameOf}
-      currentSpaceId={currentSpaceId}
       isPending={isPending}
       onOpen={onOpen}
       onMoveHome={onMoveHome}

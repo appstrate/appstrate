@@ -65,6 +65,23 @@ export function mayRemoveFromSpace(
 }
 
 /**
+ * Whether « Qui peut utiliser » is the reader's to open: they share the package (`home_shareable`),
+ * or hold a placement deed in one of the library's spaces (switch it on where it does not run,
+ * off where it runs, or take a share out). The dialog enables only the rows they may change.
+ */
+export function mayOpenAudience(
+  pkg: Pick<LibraryPackageItem, "home_shareable" | "placements" | "activation">,
+): boolean {
+  if (pkg.home_shareable) return true;
+  return pkg.activation.some(({ spaceId }) => {
+    const runs = pkg.placements.some(
+      (placement) => placement.space_id === spaceId && placement.state === "active",
+    );
+    return activationGate(pkg, spaceId, !runs).allowed || mayRemoveFromSpace(pkg, spaceId);
+  });
+}
+
+/**
  * Whether a package page leaves for the catalogue once the package is taken out of `removedFrom`:
  * out of the space the page is read from. In « Tous les espaces » the page names the spaces
  * left, and stays.
@@ -80,33 +97,28 @@ export function removalLeavesPage(
 export interface CatalogueDeeds {
   /** `home_writable`: moving is the same authority as editing. */
   moveHome: boolean;
-  /** `home_shareable`: a verb of its own (RBAC spec §6.10). */
-  share: boolean;
+  /** « Qui peut l'utiliser… »: {@link mayOpenAudience}. */
+  audience: boolean;
   /**
-   * Spaces the package can be removed from: all its shared placements for a sharer; for its
-   * recipient, the current space, or with none (« Tous les espaces ») every placement it may remove.
+   * « Retirer » out of the current space: a sharer where it is shared there, its recipient where
+   * {@link mayRemoveFromSpace}. Never in « Tous les espaces »: « Qui peut utiliser » removes there.
    */
-  revokeFrom: string[];
+  revokeHere: boolean;
 }
 
 export function catalogueDeeds(
   pkg: Pick<LibraryPackageItem, "home_writable" | "home_shareable" | "placements" | "activation">,
   currentSpaceId: string | null | undefined,
 ): CatalogueDeeds {
-  const share = pkg.home_shareable === true;
-  const shared = pkg.placements
-    .filter((placement) => placement.via === "shared")
-    .map((placement) => placement.space_id);
+  const sharedHere = pkg.placements.some(
+    (placement) => placement.space_id === currentSpaceId && placement.via === "shared",
+  );
   return {
     moveHome: pkg.home_writable === true,
-    share,
-    revokeFrom: share
-      ? shared
-      : currentSpaceId
-        ? mayRemoveFromSpace(pkg, currentSpaceId)
-          ? [currentSpaceId]
-          : []
-        : shared.filter((spaceId) => mayRemoveFromSpace(pkg, spaceId)),
+    audience: mayOpenAudience(pkg),
+    revokeHere:
+      !!currentSpaceId &&
+      (pkg.home_shareable === true ? sharedHere : mayRemoveFromSpace(pkg, currentSpaceId)),
   };
 }
 

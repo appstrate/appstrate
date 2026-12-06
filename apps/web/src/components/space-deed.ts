@@ -4,15 +4,13 @@
  * A deed that acts in one space (an Actions menu entry, a page button). With a space selected it
  * acts there under its own label. In « Tous les espaces » it asks which space: one possible space
  * is one click labelled « X dans {space} », several open the menu of them (`SpaceChoiceSubmenu`,
- * `SpaceChoiceDropdown`) labelled « X dans… », none hides it.
+ * `SpaceChoiceDropdown`) labelled « X dans… », none hides it. Placing a package is not one: in
+ * the mode it is « Qui peut utiliser », which decides every space at once.
  */
 
 import type { TFunction } from "i18next";
-import { useTranslation } from "react-i18next";
 import type { MenuAction, SpaceChoiceMenu } from "../lib/menu-action";
 import { spaceLabel } from "../lib/space-label";
-import { usePackageActivationInSpaces } from "../hooks/use-library";
-import { useOverviewMode } from "../hooks/use-overview-mode";
 import type { useSpaceAction } from "../hooks/use-space-action";
 
 type ChoiceSpace = SpaceChoiceMenu["spaces"][number];
@@ -102,52 +100,5 @@ export function deedEntry(
     onSelect: deed?.onSelect,
     inSpaces: deed?.inSpaces,
     ...(deed?.label ? { label: deed.label } : {}),
-  };
-}
-
-/**
- * A package's placement deeds (`usePackageActivationInSpaces` + {@link deedInSpaces}): with a space
- * selected, in it; in « Tous les espaces », in the spaces the organization library lets the reader
- * act in. `activate` is the mode's alone (with a space selected « Activer » is
- * `usePackageActivationFlow`, which may ask the audience first) and switches the package on at
- * once; `deactivate` and `remove` hand their space to the caller's confirmation (`onDeactivate`,
- * `onRemove`), and are not offered without one. `pending` while a switch is in flight;
- * `setActive` performs one, for that confirmation.
- */
-export function usePlacementDeeds(
-  packageId: string,
-  {
-    onDeactivate,
-    onRemove,
-  }: { onDeactivate?: (spaceId: string) => void; onRemove?: (spaceId: string) => void } = {},
-) {
-  const { t } = useTranslation(["common", "settings"]);
-  const { on } = useOverviewMode();
-  const placement = usePackageActivationInSpaces(packageId, { spanning: on });
-  const deed = (
-    spaces: readonly ChoiceSpace[],
-    keys: [string, string],
-    act: ((spaceId: string) => void) | undefined,
-  ): SpaceDeed =>
-    act
-      ? {
-          ...deedInSpaces(on, spaces, spaceDeedLabels(t, ...keys), act),
-          disabled: placement.pending,
-        }
-      : { offered: false };
-  return {
-    activate: deed(
-      placement.activateIn,
-      ["spaceChoice.activate", "spaceChoice.activateIn"],
-      on ? (id) => placement.setActive(id, true) : undefined,
-    ),
-    deactivate: deed(
-      placement.deactivateIn,
-      ["spaceChoice.deactivate", "spaceChoice.deactivateIn"],
-      onDeactivate,
-    ),
-    remove: deed(placement.removeFrom, ["spaceChoice.remove", "spaceChoice.removeIn"], onRemove),
-    setActive: placement.setActive,
-    pending: placement.pending,
   };
 }

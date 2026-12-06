@@ -55,7 +55,12 @@ import {
   useSetPackageActive,
   type LibraryPackageItem,
 } from "../hooks/use-library";
-import { activationGate, catalogueDeeds, catalogueOpenPage } from "../lib/catalogue-gates";
+import {
+  activationGate,
+  catalogueDeeds,
+  catalogueOpenPage,
+  mayOpenAudience,
+} from "../lib/catalogue-gates";
 import { isSpaceEnterable } from "../lib/space-lists";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
 import {
@@ -126,8 +131,8 @@ export function OrgCatalogueModal({
 }) {
   const { t } = useTranslation(["settings", "agents", "common"]);
   // « Here »: the working space, none in « Tous les espaces », where the catalogue claims no
-  // space (no « ici », no bulk activation): the add menu and the « Par espace » matrix name the
-  // space of every deed.
+  // space (no « ici », no bulk activation): a card's « Ajouter à… » opens « Qui peut utiliser »,
+  // and the « Par espace » matrix names the space of every deed.
   const spaceId = useHereSpaceId();
   const { currentOrg } = useOrg();
   const { data: library, isLoading, error } = useCatalogueLibrary();
@@ -206,9 +211,8 @@ export function OrgCatalogueModal({
   const spaces = [...librarySpaces].sort(
     (a, b) => Number(b.id === spaceId) - Number(a.id === spaceId),
   );
-  // `/api/spaces` carries the grant of each space, the verdict a switch answers to.
+  // The spaces the reader can enter: where a package's own page may open.
   const { data: reachable } = useSpaces();
-  const grantById = new Map((reachable ?? []).map((space) => [space.id, space] as const));
   const enterable = (reachable ?? []).filter(isSpaceEnterable).map((space) => space.id);
   const workingSpaceId = useCurrentSpaceId();
   const navigate = useNavigate();
@@ -283,16 +287,20 @@ export function OrgCatalogueModal({
   const nextClosure = () => setClosures((queue) => queue.slice(1));
   const [movingHome, setMovingHome] = useState<string | null>(null);
   const share = useUrlModal(SHARE_PARAM);
-  // « Qui peut l'utiliser… » opens « Qui peut utiliser » on the package the URL names.
+  // « Qui peut utiliser » on the package the URL names: « Qui peut l'utiliser… », or in « Tous les
+  // espaces » a card's « Ajouter à… ».
   const sharedRow = share.value ? rowOf({ id: share.value }) : undefined;
   const [removing, setRemoving] = useState<RemovalTarget | null>(null);
-  const revokeFrom = (item: CardItem, targetSpaceId: string) =>
+  // « Retirer » acts in the current space only (`revokeHere`).
+  const revokeHere = (item: CardItem) => {
+    if (!spaceId) return;
     setRemoving({
       packageId: item.id,
       name: item.displayName,
-      target: targetSpaceId,
-      targetLabel: spaceNameOf(targetSpaceId),
+      target: spaceId,
+      targetLabel: spaceNameOf(spaceId),
     });
+  };
 
   // The STATE filter is for the matrix only; `catalogueListAddress` drops the key when the view changes.
   const states: PlacementState[] = discovering
@@ -345,22 +353,12 @@ export function OrgCatalogueModal({
     if (layout !== "cards") return row;
     const placement = placementById.get(item.id);
     const icon = tileOf(item.id, row.displayName);
-    // Spaces where it already runs (ticked, so nothing vanishes after a click) or where this reader may add it.
+    // Spaces where it already runs or where this reader may add it.
     const addable = spaces
-      // Drawn with its tile: the listing's row, which every space the library names is in.
-      .flatMap((space) => {
-        const listed = grantById.get(space.id);
-        if (!listed) return [];
-        const running = placement?.activeIn.includes(space.id) ?? false;
-        return [
-          {
-            ...listed,
-            active: running,
-            // The « Par espace » switch's own verdict: the menu offers what the matrix offers.
-            removable: running && activationGate(item, space.id, false).allowed,
-          },
-        ];
-      })
+      .map((space) => ({
+        id: space.id,
+        active: placement?.activeIn.includes(space.id) ?? false,
+      }))
       .filter((space) => space.active || mayActivateIn(item, space.id));
     // Only the placement in the space on screen: another space's share says nothing here.
     const sharer = (spaceId && placement?.sharedBy[spaceId]) || undefined;
@@ -374,7 +372,7 @@ export function OrgCatalogueModal({
           workingSpaceId={spaceId}
           busy={activate.isPending}
           onAdd={(targetSpaceId) => void onSetActive(row, targetSpaceId, true)}
-          onRemove={(targetSpaceId) => void onSetActive(row, targetSpaceId, false)}
+          onOpenAudience={mayOpenAudience(item) ? () => share.open(item.id) : undefined}
         />
       ),
       meta: (
@@ -502,12 +500,10 @@ export function OrgCatalogueModal({
   const actionsColumn = useCatalogueActionsColumn({
     isPending: activate.isPending,
     deedsOf,
-    spaceNameOf,
-    currentSpaceId: spaceId,
     onOpen: (item) => preview.open(item.id),
     onMoveHome: (item) => setMovingHome(item.id),
     onShare: (item) => share.open(item.id),
-    onRevoke: revokeFrom,
+    onRevoke: revokeHere,
   });
 
   // The two VIEWS are one set seen two ways, so they sit in the bar with search and
@@ -640,8 +636,6 @@ export function OrgCatalogueModal({
               <CatalogueMenuItems
                 item={previewedItem}
                 deeds={catalogueDeeds(previewed, spaceId)}
-                spaceNameOf={spaceNameOf}
-                currentSpaceId={spaceId}
                 // The page reads the package where it is placed: a space without it would 404.
                 open={
                   openPage
@@ -654,7 +648,7 @@ export function OrgCatalogueModal({
                 }
                 onMoveHome={(item) => setMovingHome(item.id)}
                 onShare={(item) => share.open(item.id)}
-                onRevoke={revokeFrom}
+                onRevoke={revokeHere}
               />
             </PageActionsMenu>
           }
@@ -762,7 +756,7 @@ export function OrgCatalogueModal({
           homeSpaceId={placementById.get(movingHome)?.homeSpaceId}
         />
       )}
-      {sharedRow && deedsOf(sharedRow)?.share && (
+      {sharedRow && mayOpenAudience(sharedRow) && (
         <PackageAudienceDialog
           item={sharedRow}
           beforeActivate={(targetSpaceId) => askClosure(toCardItem(sharedRow), targetSpaceId)}

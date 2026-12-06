@@ -3,7 +3,8 @@
 /**
  * The catalogue's verdicts: an activation switch reads the server's verdict on the library row
  * (`activation`, judged by `getPackageLibrary` as the routes judge it), and words each refusal by
- * the half that is missing. The deeds read the row's home verdicts.
+ * the half that is missing. The deeds read the row's home verdicts; « Qui peut utiliser » opens
+ * for a sharer or a holder of any placement deed.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -11,6 +12,7 @@ import {
   activationGate,
   catalogueDeeds,
   catalogueOpenPage,
+  mayOpenAudience,
   mayRemoveFromSpace,
   pageSpace,
   removalLeavesPage,
@@ -101,80 +103,58 @@ describe("catalogueDeeds", () => {
   const placements = [
     placement("spc_home", "home", "active"),
     placement("spc_guest", "shared", "inactive"),
+    placement("spc_other", "shared", "active"),
   ];
+  const sharer = (overrides: Partial<LibraryPackageItem> = {}) =>
+    packageRow("agent", placements, {
+      home_space_id: "spc_home",
+      home_writable: true,
+      home_shareable: true,
+      ...overrides,
+    });
 
-  it("offers the move, the share and each withdrawal to a reader with the home's authority", () => {
-    expect(
-      catalogueDeeds(
-        packageRow("agent", placements, {
-          home_space_id: "spc_home",
-          home_writable: true,
-          home_shareable: true,
-          org_offer: null,
-          org_offerable: false,
-          active_by_default: false,
-        }),
-        "spc_home",
-      ),
-    ).toEqual({ moveHome: true, share: true, revokeFrom: ["spc_guest"] });
+  it("offers the move and the share to a reader with the home's authority", () => {
+    expect(catalogueDeeds(sharer(), "spc_home")).toEqual({
+      moveHome: true,
+      audience: true,
+      revokeHere: false,
+    });
   });
 
   it("offers neither the move nor the share to a reader without the home's authority", () => {
     // CONTROL for the case above, on the same placements.
     expect(
       catalogueDeeds(packageRow("agent", placements, { home_space_id: "spc_home" }), "spc_home"),
-    ).toEqual({ moveHome: false, share: false, revokeFrom: [] });
+    ).toEqual({ moveHome: false, audience: false, revokeHere: false });
   });
 
   it("reads the two verbs apart: writing does not grant sharing", () => {
     expect(
       catalogueDeeds(packageRow("agent", placements, { home_writable: true }), "spc_home"),
-    ).toEqual({ moveHome: true, share: false, revokeFrom: [] });
+    ).toEqual({ moveHome: true, audience: false, revokeHere: false });
   });
 
-  it("lets the recipient remove a placement from the space they stand in", () => {
-    const row = packageRow("agent", placements, {
+  it("lets a sharer remove it from the current space only where it is shared there", () => {
+    expect(catalogueDeeds(sharer(), "spc_guest").revokeHere).toBe(true);
+    // Its home is no share: nothing to take out there.
+    expect(catalogueDeeds(sharer(), "spc_home").revokeHere).toBe(false);
+  });
+
+  it("lets the recipient remove a placement from the space they stand in, where the switch may", () => {
+    const row = (deactivate: "allowed" | "forbidden") =>
+      packageRow("agent", placements, {
+        activation: [{ spaceId: "spc_guest", activate: "allowed", deactivate }],
+      });
+    expect(catalogueDeeds(row("allowed"), "spc_guest").revokeHere).toBe(true);
+    expect(catalogueDeeds(row("forbidden"), "spc_guest").revokeHere).toBe(false);
+  });
+
+  it("offers no removal in « Tous les espaces »: the dialog removes there", () => {
+    const recipient = packageRow("agent", placements, {
       activation: [{ spaceId: "spc_guest", activate: "allowed", deactivate: "allowed" }],
     });
-    expect(catalogueDeeds(row, "spc_guest").revokeFrom).toEqual(["spc_guest"]);
-  });
-
-  it("does not list the current space twice for a sharer who is also its recipient", () => {
-    const row = packageRow("agent", placements, {
-      home_shareable: true,
-      org_offer: null,
-      org_offerable: false,
-      active_by_default: false,
-      activation: [{ spaceId: "spc_guest", activate: "allowed", deactivate: "allowed" }],
-    });
-    expect(catalogueDeeds(row, "spc_guest").revokeFrom).toEqual(["spc_guest"]);
-  });
-});
-
-describe("catalogueDeeds with no current space (« Tous les espaces »)", () => {
-  const placements = [
-    placement("spc_home", "home", "active"),
-    placement("spc_guest", "shared", "inactive"),
-    placement("spc_other", "shared", "active"),
-  ];
-
-  it("offers the recipient every shared placement it may switch off", () => {
-    const row = packageRow("agent", placements, {
-      activation: [
-        { spaceId: "spc_home", activate: "allowed", deactivate: "allowed" },
-        { spaceId: "spc_guest", activate: "allowed", deactivate: "allowed" },
-        { spaceId: "spc_other", activate: "allowed", deactivate: "forbidden" },
-      ],
-    });
-    expect(catalogueDeeds(row, null).revokeFrom).toEqual(["spc_guest"]);
-  });
-
-  it("offers nothing where no shared placement grants it", () => {
-    // CONTROL for the case above: the same placements, every removal refused.
-    const row = packageRow("agent", placements, {
-      activation: [{ spaceId: "spc_guest", activate: "allowed", deactivate: "forbidden" }],
-    });
-    expect(catalogueDeeds(row, null).revokeFrom).toEqual([]);
+    expect(catalogueDeeds(sharer(), null).revokeHere).toBe(false);
+    expect(catalogueDeeds(recipient, null).revokeHere).toBe(false);
   });
 });
 
@@ -270,6 +250,58 @@ describe("mayRemoveFromSpace", () => {
     expect(mayRemoveFromSpace(row, "spc_sys")).toBe(false);
     expect(mayRemoveFromSpace(row, "spc_none")).toBe(false);
     expect(mayRemoveFromSpace(row, null)).toBe(false);
+  });
+});
+
+describe("mayOpenAudience", () => {
+  const refused = { activate: "forbidden", deactivate: "forbidden" } as const;
+  const placements = [
+    placement("spc_home", "home", "active"),
+    placement("spc_guest", "shared", "inactive"),
+  ];
+  const row = (overrides: Partial<LibraryPackageItem>) =>
+    packageRow("agent", placements, {
+      activation: [
+        { spaceId: "spc_home", ...refused },
+        { spaceId: "spc_guest", ...refused },
+        { spaceId: "spc_new", ...refused },
+      ],
+      ...overrides,
+    });
+
+  it("opens for a sharer, whatever the placement verdicts", () => {
+    expect(mayOpenAudience(row({ home_shareable: true }))).toBe(true);
+  });
+
+  it("opens for a placement-only reader: switch on, switch off, or take a share out", () => {
+    /** The row with `spaceId`'s verdicts replaced by `verdict`. */
+    const allowing = (
+      spaceId: string,
+      verdict: Partial<LibraryPackageItem["activation"][number]>,
+    ) =>
+      row({
+        activation: ["spc_home", "spc_guest", "spc_new"].map((id) =>
+          id === spaceId ? { spaceId: id, ...refused, ...verdict } : { spaceId: id, ...refused },
+        ),
+      });
+    // Switch it on where it does not run yet.
+    expect(mayOpenAudience(allowing("spc_new", { activate: "allowed" }))).toBe(true);
+    // Switch it off where it runs.
+    expect(mayOpenAudience(allowing("spc_home", { deactivate: "allowed" }))).toBe(true);
+    // Take out a share left off (its switch on refused).
+    expect(mayOpenAudience(allowing("spc_guest", { deactivate: "allowed" }))).toBe(true);
+  });
+
+  it("stays closed for a reader with neither, or a verdict that changes nothing", () => {
+    expect(mayOpenAudience(row({}))).toBe(false);
+    // Switching it on where it already runs is no deed.
+    expect(
+      mayOpenAudience(
+        row({
+          activation: [{ spaceId: "spc_home", activate: "allowed", deactivate: "forbidden" }],
+        }),
+      ),
+    ).toBe(false);
   });
 });
 

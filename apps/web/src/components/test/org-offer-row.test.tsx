@@ -323,7 +323,7 @@ describe("the dialog's team spaces", () => {
     expect(html).not.toContain("audience-space-spc_a");
   });
 
-  it("labels a space that runs it through the offer, and one that switched it off", () => {
+  it("ticks a space that runs it through the offer, not one that switched it off", () => {
     const html = list(
       pkg({
         org_offer: { personal_spaces: "none", all_team_spaces: true },
@@ -334,14 +334,14 @@ describe("the dialog's team spaces", () => {
         ],
       }),
     );
-    expect(html).toContain(settingsFr["catalogue.sheet.viaOrganization"]);
-    expect(html).toContain(settingsFr["catalogue.filter.inactive"]);
+    expect(tagOf(html, "audience-space-spc_b")).toContain('aria-checked="true"');
+    expect(tagOf(html, "audience-space-spc_a")).toContain('aria-checked="false"');
   });
 
   it("shows the projection of the chosen offer before it is saved", () => {
     // Offered to every team space from no offer: Beta will run it through the offer.
     const html = list(pkg(), { personal_spaces: "none", all_team_spaces: true });
-    expect(html).toContain(settingsFr["catalogue.sheet.viaOrganization"]);
+    expect(tagOf(html, "audience-space-spc_b")).toContain('aria-checked="true"');
   });
 
   it("puts the caller's hint under a space it will run in", () => {

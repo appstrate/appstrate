@@ -2,15 +2,12 @@
 
 /**
  * The Découvrir card's slot: with a working space it adds there in one click or says « Ajouté »;
- * in « Tous les espaces » it names the space, opens the menu of spaces (still reachable once it
- * runs everywhere, so a tick can be undone), and counts where the package already runs.
- *
- * Static markup: a click cannot be dispatched and a closed menu renders no entries, so what
- * a click adds or removes, and which spaces the menu offers or ticks, is driven in the browser
- * (`e2e/tests/spaces/catalogue-add.ui.spec.ts`). Here: which control the slot draws.
+ * in « Tous les espaces » it opens « Qui peut utiliser » (the caller's `onOpenAudience`), never a
+ * menu of spaces, and counts where the package already runs.
  */
 
 import { describe, expect, it } from "bun:test";
+import { isValidElement, type ReactNode } from "react";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 import type { AddableSpace } from "../catalogue-add-button.tsx";
 
@@ -25,26 +22,36 @@ const commonFr = (await import("../../locales/fr/common.json")).default;
 await i18nModule.i18nReady;
 await i18nModule.default.changeLanguage("fr");
 
-const space = (id: string, name: string, active: boolean, removable = active): AddableSpace => ({
-  id,
-  name,
-  personal: false,
-  icon: null,
-  color: null,
-  active,
-  removable,
+const space = (id: string, active: boolean): AddableSpace => ({ id, active });
+
+type Props = Parameters<typeof CatalogueAddButton>[0];
+
+const props = (
+  spaces: AddableSpace[],
+  workingSpaceId: string | null,
+  overrides: Partial<Props> = {},
+): Props => ({
+  spaces,
+  workingSpaceId,
+  busy: false,
+  onAdd: () => {},
+  onOpenAudience: () => {},
+  ...overrides,
 });
 
-const slot = (spaces: AddableSpace[], workingSpaceId: string | null, busy = false) =>
-  render(
-    <CatalogueAddButton
-      spaces={spaces}
-      workingSpaceId={workingSpaceId}
-      busy={busy}
-      onAdd={() => {}}
-      onRemove={() => {}}
-    />,
-  );
+const slot = (spaces: AddableSpace[], workingSpaceId: string | null, overrides?: Partial<Props>) =>
+  render(<CatalogueAddButton {...props(spaces, workingSpaceId, overrides)} />);
+
+/** The slot's root element, to reach its click. */
+function rootOf(p: Props): ReactNode {
+  let root: ReactNode = null;
+  function Probe() {
+    root = CatalogueAddButton(p);
+    return null;
+  }
+  render(<Probe />);
+  return root;
+}
 
 const add = commonFr["btn.add"];
 const added = settingsFr["catalogue.added"];
@@ -56,81 +63,78 @@ const addedCount = (count: number) =>
 
 describe("with a working space", () => {
   it("draws one plain « Ajouter » button, naming no space and opening no menu", () => {
-    const html = slot([space("spc_a", "Alpha", false), space("spc_b", "Beta", true)], "spc_a");
+    const html = slot([space("spc_a", false), space("spc_b", true)], "spc_a");
     expect(html).toContain(`</svg>${add}</button>`);
     expect([...html.matchAll(/<button/g)]).toHaveLength(1);
     expect(html).not.toContain('disabled=""');
-    expect(html).not.toContain("Alpha");
     // Beta runs it, but the working space is the context: nothing counts elsewhere.
-    expect(html).not.toContain("title=");
     expect(html).not.toContain('aria-haspopup="menu"');
     expect(html).not.toContain(added);
   });
 
+  it("adds to the working space on a click", () => {
+    const adds: string[] = [];
+    const root = rootOf(props([space("spc_a", false)], "spc_a", { onAdd: (id) => adds.push(id) }));
+    expect(isValidElement<{ onClick: () => void }>(root)).toBe(true);
+    (root as { props: { onClick: () => void } }).props.onClick();
+    expect(adds).toEqual(["spc_a"]);
+  });
+
   it("holds the button while an add is in flight", () => {
-    const html = slot([space("spc_a", "Alpha", false)], "spc_a", true);
+    const html = slot([space("spc_a", false)], "spc_a", { busy: true });
     expect(html).toMatch(/<button[^>]*disabled=""/);
   });
 
   it("says « Ajouté » where it runs, as a state and not a control", () => {
-    const html = slot([space("spc_a", "Alpha", true), space("spc_b", "Beta", false)], "spc_a");
+    const html = slot([space("spc_a", true), space("spc_b", false)], "spc_a");
     expect(html).toContain(`</svg>${added}</div>`);
     expect(html).not.toContain("<button");
   });
 
   it("draws nothing where the reader may not add it in the working space, though another space may", () => {
-    expect(slot([space("spc_b", "Beta", false)], "spc_a")).toBe("");
+    expect(slot([space("spc_b", false)], "spc_a")).toBe("");
   });
 });
 
 describe("in « Tous les espaces »", () => {
-  it("names the one space it may be added to, on a plain button", () => {
-    const html = slot([space("spc_a", "Alpha", false)], null);
-    expect(html).toMatch(
-      new RegExp(
-        `<button[^>]*>[\\s\\S]*${settingsFr["catalogue.addTo"].replace("{{space}}", "Alpha")}`,
-      ),
+  it("opens « Qui peut utiliser » on a click, never a menu of spaces", () => {
+    let opened = 0;
+    const root = rootOf(
+      props([space("spc_a", false)], null, { onOpenAudience: () => (opened += 1) }),
     );
+    (root as { props: { onClick: () => void } }).props.onClick();
+    expect(opened).toBe(1);
+    // One possible space is no exception: the dialog decides it too.
+    const html = slot([space("spc_a", false)], null);
+    expect(html).toContain(`</svg>${settingsFr["catalogue.addToMenu"]}<`);
     expect(html).not.toContain('aria-haspopup="menu"');
   });
 
-  it("opens the menu of spaces and counts those it already runs in", () => {
-    const html = slot(
-      [space("spc_a", "Alpha", true), space("spc_b", "Beta", true), space("spc_c", "Gamma", false)],
-      null,
-    );
-    // One trigger asking the space, none named on it: the spaces are the menu's.
+  it("asks « Ajouter à… » and counts the spaces it already runs in", () => {
+    const html = slot([space("spc_a", true), space("spc_b", true), space("spc_c", false)], null);
     expect([...html.matchAll(/<button/g)]).toHaveLength(1);
-    expect(html).toContain('aria-haspopup="menu"');
+    expect(html).not.toContain('aria-haspopup="menu"');
     expect(html).toContain(`</svg>${settingsFr["catalogue.addToMenu"]}<`);
-    expect(html).not.toMatch(/Alpha|Beta|Gamma/);
-    expect(html).not.toContain("title=");
     expect(html).toContain(`<span class="sr-only">${addedCount(2)}</span>`);
   });
 
-  it("opens the menu without a count when it runs nowhere yet", () => {
-    const html = slot([space("spc_a", "Alpha", false), space("spc_b", "Beta", false)], null);
-    expect(html).toContain('aria-haspopup="menu"');
-    expect(html).not.toContain("title=");
-  });
-
-  it("still opens the menu when it runs everywhere, so a tick can be undone", () => {
-    const html = slot([space("spc_a", "Alpha", true), space("spc_b", "Beta", true)], null);
+  it("says where it runs once nothing is left to add, and still opens the dialog", () => {
+    let opened = 0;
+    const spaces = [space("spc_a", true), space("spc_b", true)];
+    const html = slot(spaces, null);
     expect([...html.matchAll(/<button/g)]).toHaveLength(1);
-    expect(html).toContain('aria-haspopup="menu"');
     expect(html).toContain(addedCount(2));
     expect(html).not.toContain(settingsFr["catalogue.addToMenu"]);
-    // One space it runs in and may leave: the same menu, not a bare state.
-    const single = slot([space("spc_a", "Alpha", true)], null);
-    expect(single).toContain('aria-haspopup="menu"');
-    expect(single).toContain(addedCount(1));
+    expect(html).not.toContain('aria-haspopup="menu"');
+    const root = rootOf(props(spaces, null, { onOpenAudience: () => (opened += 1) }));
+    (root as { props: { onClick: () => void } }).props.onClick();
+    expect(opened).toBe(1);
   });
 
-  it("says in how many spaces it is added when nothing is left to add or take out", () => {
-    const html = slot(
-      [space("spc_a", "Alpha", true, false), space("spc_b", "Beta", true, false)],
-      null,
-    );
+  it("draws the count alone for a reader the dialog is not open to", () => {
+    const html = slot([space("spc_a", true), space("spc_b", true)], null, {
+      onOpenAudience: undefined,
+    });
     expect(html).toContain(addedCount(2));
     expect(html).not.toContain("<button");
   });

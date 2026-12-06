@@ -3,8 +3,9 @@
 /**
  * A Découvrir card's « Ajouter » adds where the reader works. With a space selected, it posts to
  * that space in one click and turns into « Ajouté ». In « Tous les espaces » no space is the
- * context: the same card opens a menu of checkboxes, those where the package already runs ticked,
- * and ticking one posts to THAT space, never the hidden working one; unticking takes it out there.
+ * context: the same card opens « Qui peut utiliser », those where the package already runs ticked,
+ * and ticking one and saving posts to THAT space, never the hidden working one; unticking takes
+ * it out there.
  */
 
 import type { Locator, Page } from "@playwright/test";
@@ -21,7 +22,7 @@ function catalogueCard(page: Page, displayName: string): Locator {
     .last();
 }
 
-test("« Ajouter » adds to the working space, and in « Tous les espaces » to the space picked", async ({
+test("« Ajouter » adds to the working space, and in « Tous les espaces » to the space ticked", async ({
   browser,
   browserCtx,
   apiClient,
@@ -64,7 +65,7 @@ test("« Ajouter » adds to the working space, and in « Tous les espaces » to 
     await inBeta.context().close();
   }
 
-  // ── In « Tous les espaces » over Default: the menu of spaces, the pick is where it lands ──
+  // ── In « Tous les espaces » over Default: « Qui peut utiliser », the tick is where it lands ──
   const context = await createOverviewContext(
     browser,
     browserCtx.auth,
@@ -80,42 +81,38 @@ test("« Ajouter » adds to the working space, and in « Tous les espaces » to 
     const trigger = card.getByRole("button", { name: /^(Ajouter à…|Ajouté ·)/ });
     await expect(trigger).toHaveAccessibleName(/\b2 espaces$/);
     await trigger.click();
-    const menu = page.getByRole("menu").filter({ hasText: "Ajouter à…" });
-    await expect(menu).toBeVisible();
-    const entry = (spaceName: string) =>
-      menu.getByRole("menuitemcheckbox").filter({ hasText: spaceName });
-    // Where it runs: ticked, and undoable.
-    for (const running of [alpha.name, beta.name]) {
-      await expect(entry(running)).toHaveAttribute("aria-checked", "true");
-      await expect(entry(running)).not.toHaveAttribute("data-disabled", "");
-      await expect(entry(running)).toContainText("Actif");
-    }
+    const dialog = page.getByRole("dialog", { name: /Qui peut utiliser/ });
+    await expect(dialog).toBeVisible();
+    const box = (spaceId: string) => page.getByTestId(`audience-space-${spaceId}`);
+    // Where it runs: ticked.
+    for (const running of [alpha.id, beta.id]) await expect(box(running)).toBeChecked();
     // Where it may be added: offered, unticked.
-    await expect(entry("Default")).toHaveAttribute("aria-checked", "false");
-    await expect(entry("Default")).not.toContainText("Actif");
+    await expect(box(browserCtx.org.defaultSpaceId)).not.toBeChecked();
 
+    await box(browserCtx.org.defaultSpaceId).click();
     const posted = addedTo(page);
-    await entry("Default").click();
+    await page.getByTestId("audience-submit").click();
     const response = await posted;
     expect(new URL(response.url()).pathname).toBe(
       `/api/spaces/${browserCtx.org.defaultSpaceId}/packages`,
     );
     expect(response.status()).toBe(201);
+    await expect(dialog).toHaveCount(0);
     // The count follows: it runs in three spaces now, and nowhere is left to add it.
     await expect(trigger).toHaveAccessibleName(/^Ajouté · 3 espaces$/);
-    await trigger.click();
-    await expect(menu).toBeVisible();
 
-    // Unticking takes it out of THAT space.
+    // Unticking takes it out of THAT space: a share left by the reader is withdrawn.
+    await trigger.click();
+    await expect(dialog).toBeVisible();
+    await box(beta.id).click();
     const removed = page.waitForResponse(
       (candidate) =>
-        candidate.request().method() === "DELETE" &&
-        /\/api\/spaces\/[^/]+\/packages\//.test(candidate.url()),
+        candidate.request().method() === "DELETE" && candidate.url().includes("/shares/"),
     );
-    await entry(beta.name).click();
+    await page.getByTestId("audience-submit").click();
     const removal = await removed;
     expect(decodeURIComponent(new URL(removal.url()).pathname)).toBe(
-      `/api/spaces/${beta.id}/packages/${scope}/${name}`,
+      `/api/packages/${scope}/${name}/shares/${beta.id}`,
     );
     expect(removal.ok()).toBe(true);
     await expect(trigger).toHaveAccessibleName(/\b2 espaces$/);

@@ -2,7 +2,6 @@
 
 import { describe, it, expect } from "bun:test";
 import {
-  anySpaceToggleable,
   audiencePlan,
   audienceSpaceRows,
   narrowingWarnings,
@@ -228,25 +227,5 @@ describe("narrowingWarnings", () => {
     const standing = pkg({ org_offer: { personal_spaces: "all", all_team_spaces: false } });
     const plan = audiencePlan(standing, SPACES, input({ choice: ADMINS }));
     expect(narrowingWarnings(plan.current, plan.chosen, plan.rows, standing).personal).toBe(true);
-  });
-});
-
-describe("anySpaceToggleable", () => {
-  it("holds for a sharer, or a reader with a verdict allowing a switch", () => {
-    expect(anySpaceToggleable(pkg())).toBe(true);
-    const refused = { activate: "forbidden", deactivate: "forbidden" } as const;
-    expect(
-      anySpaceToggleable(
-        pkg({ home_shareable: false, activation: [{ spaceId: ON.id, ...refused }] }),
-      ),
-    ).toBe(false);
-    expect(
-      anySpaceToggleable(
-        pkg({
-          home_shareable: false,
-          activation: [{ spaceId: ON.id, ...refused, activate: "allowed" }],
-        }),
-      ),
-    ).toBe(true);
   });
 });
