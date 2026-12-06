@@ -7,9 +7,9 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { isValidElement, type ReactNode } from "react";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { render } from "../../test/render.tsx";
+import { elementsByTestId, type TestIdProps } from "../../test/testid-walker.tsx";
 import { TeamSpacesPicker, type TeamSpaceRow } from "../team-spaces-picker.tsx";
 
 await i18nReady;
@@ -39,29 +39,15 @@ const base: Props = {
   testId: "pick",
 };
 
-function PickerProbe({ props, onTree }: { props: Props; onTree: (tree: ReactNode) => void }) {
-  onTree(TeamSpacesPicker(props));
-  return null;
-}
-
-/** The picker's element tree, to reach a control's callbacks. */
-function treeOf(props: Props): ReactNode {
-  const trees: ReactNode[] = [];
-  render(<PickerProbe props={props} onTree={(t) => trees.push(t)} />);
-  return trees[0];
-}
-
-function propsOf(node: ReactNode, testId: string): Record<string, unknown> | undefined {
-  if (Array.isArray(node)) {
-    for (const child of node) {
-      const found = propsOf(child, testId);
-      if (found) return found;
-    }
-    return undefined;
+/** The picker's controls by test id, to reach their callbacks. */
+function controls(props: Props): Map<string, TestIdProps> {
+  let items = new Map<string, TestIdProps>();
+  function Probe() {
+    items = elementsByTestId(TeamSpacesPicker(props));
+    return null;
   }
-  if (!isValidElement<Record<string, unknown>>(node)) return undefined;
-  if (node.props["data-testid"] === testId) return node.props;
-  return propsOf(node.props.children as ReactNode, testId);
+  render(<Probe />);
+  return items;
 }
 
 /** Identity tiles drawn: each is a size container. */
@@ -74,7 +60,7 @@ describe("TeamSpacesPicker", () => {
     expect(html).toContain(i18n.t("settings:teamSpaces.all"));
     expect(html).not.toContain('data-testid="pick-spc_studio"');
     expect(html).not.toContain("Ailleurs");
-    expect(propsOf(treeOf({ ...base, all: true }), "pick-all")?.checked).toBe(true);
+    expect(controls({ ...base, all: true }).get("pick-all")?.checked).toBe(true);
   });
 
   it("lists the rows while off: a listed space with its tile, another by name", () => {
@@ -90,25 +76,25 @@ describe("TeamSpacesPicker", () => {
   it("reports each tick and the « all » switch, and holds every control while disabled", () => {
     const toggles: [string, boolean][] = [];
     const alls: boolean[] = [];
-    const tree = treeOf({
+    const tree = controls({
       ...base,
       onToggle: (id, checked) => toggles.push([id, checked]),
       onAllChange: (all) => alls.push(all),
     });
-    const studio = propsOf(tree, "pick-spc_studio")!;
+    const studio = tree.get("pick-spc_studio")!;
     expect(studio.checked).toBe(true);
     (studio.onCheckedChange as (checked: boolean) => void)(false);
-    (propsOf(tree, "pick-spc_far")!.onCheckedChange as (checked: boolean) => void)(true);
-    (propsOf(tree, "pick-all")!.onCheckedChange as (checked: boolean) => void)(true);
+    (tree.get("pick-spc_far")!.onCheckedChange as (checked: boolean) => void)(true);
+    (tree.get("pick-all")!.onCheckedChange as (checked: boolean) => void)(true);
     expect(toggles).toEqual([
       ["spc_studio", false],
       ["spc_far", true],
     ]);
     expect(alls).toEqual([true]);
 
-    const held = treeOf({ ...base, disabled: true });
-    expect(propsOf(held, "pick-all")?.disabled).toBe(true);
-    expect(propsOf(held, "pick-spc_studio")?.disabled).toBe(true);
+    const held = controls({ ...base, disabled: true });
+    expect(held.get("pick-all")?.disabled).toBe(true);
+    expect(held.get("pick-spc_studio")?.disabled).toBe(true);
   });
 
   it("offers no « all » control when the caller cannot change it", () => {
@@ -131,7 +117,7 @@ describe("TeamSpacesPicker", () => {
     const html = render(<TeamSpacesPicker {...base} rows={rows} />);
     expect(html).toContain("Pas d'accès");
     expect(html).toContain('data-testid="row-action"');
-    expect(propsOf(treeOf({ ...base, rows }), "pick-spc_studio")?.disabled).toBe(true);
+    expect(controls({ ...base, rows }).get("pick-spc_studio")?.disabled).toBe(true);
   });
 
   it("searches only a long list", () => {

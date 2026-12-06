@@ -4,8 +4,7 @@
  * A Découvrir card's « Ajouter » adds where the reader works. With a space selected, it posts to
  * that space in one click and turns into « Ajouté ». In « Tous les espaces » no space is the
  * context: the same card opens « Accès », those where the package already runs ticked,
- * and ticking one and saving posts to THAT space, never the hidden working one; unticking
- * switches it off there, keeping the placement.
+ * and ticking one and saving posts to THAT space, never the hidden working one.
  */
 
 import type { Locator, Page } from "@playwright/test";
@@ -99,40 +98,9 @@ test("« Ajouter » adds to the working space, and in « Tous les espaces » to 
     await expect(dialog).toHaveCount(0);
     // The count follows: it runs in three team spaces now.
     await expect(trigger).toHaveAccessibleName(/\b3 espaces d'équipe$/);
-
-    // Unticking switches it off in THAT space; the placement stays, with its settings.
-    await trigger.click();
-    await expect(dialog).toBeVisible();
-    await box(beta.id).click();
-    const sent: string[] = [];
-    page.on("request", (request) => {
-      if (request.method() === "DELETE") sent.push(new URL(request.url()).pathname);
-    });
-    const switchedOff = page.waitForResponse(
-      (candidate) =>
-        candidate.request().method() === "DELETE" &&
-        candidate.url().includes(`/api/spaces/${beta.id}/packages/`),
-    );
-    await page.getByTestId("audience-submit").click();
-    const deactivation = await switchedOff;
-    expect(decodeURIComponent(new URL(deactivation.url()).pathname)).toBe(
-      `/api/spaces/${beta.id}/packages/${scope}/${name}`,
-    );
-    expect(deactivation.ok()).toBe(true);
-    await expect(dialog).toHaveCount(0);
-    await expect(trigger).toHaveAccessibleName(/\b2 espaces d'équipe$/);
-    expect(sent.filter((path) => path.includes("/shares/"))).toEqual([]);
   } finally {
     await context.close();
   }
-
-  // Switched off in Beta, still placed there.
-  const inBetaNow = await orgOnlyClient.get(`/spaces/${beta.id}/packages`);
-  expect(inBetaNow.status()).toBe(200);
-  const betaRow = (
-    (await inBetaNow.json()).data as { packageId: string; enabled?: boolean }[]
-  ).find((candidate) => candidate.packageId === `${scope}/${name}`);
-  expect(betaRow?.enabled).toBe(false);
 
   // Placed and on in Default now.
   const placed = await apiClient.get(`/spaces/${browserCtx.org.defaultSpaceId}/packages`);

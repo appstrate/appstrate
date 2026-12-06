@@ -10,11 +10,10 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { isValidElement, type ReactNode } from "react";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
+import { elementsByTestId, type TestIdProps } from "../../../test/testid-walker.tsx";
 import { ConnectionShareEditor } from "../connection-share-editor.tsx";
-import { TeamSpacesPicker } from "../../team-spaces-picker.tsx";
 import { ConnectionScopeBadge } from "../connection-scope-badge.tsx";
 
 await i18nReady;
@@ -47,51 +46,24 @@ const base: Props = {
   onUnshare: () => {},
 };
 
-function EditorProbe({ props, onTree }: { props: Props; onTree: (tree: ReactNode) => void }) {
-  onTree(ConnectionShareEditor(props));
-  return null;
-}
-
-/** The editor's element tree: the popover's items live in its children, which a static render drops. */
-function treeOf(props: Props): ReactNode {
-  const trees: ReactNode[] = [];
-  render(<EditorProbe props={props} onTree={(t) => trees.push(t)} />);
-  return trees[0];
-}
-
-function propsOf(node: ReactNode, testId: string): Record<string, unknown> | undefined {
-  if (Array.isArray(node)) {
-    for (const child of node) {
-      const found = propsOf(child, testId);
-      if (found) return found;
-    }
-    return undefined;
+/** The editor's controls by test id: the popover's items live in its children, which a static render drops. */
+function controls(props: Props): Map<string, TestIdProps> {
+  let items = new Map<string, TestIdProps>();
+  function Probe() {
+    items = elementsByTestId(ConnectionShareEditor(props));
+    return null;
   }
-  if (!isValidElement<Record<string, unknown>>(node)) return undefined;
-  if (node.props["data-testid"] === testId) return node.props;
-  return propsOf(node.props.children as ReactNode, testId);
+  render(<Probe />);
+  return items;
 }
 
-type PickerProps = Parameters<typeof TeamSpacesPicker>[0];
-
-/** The owner's team-space picker in the tree; its rendering is `team-spaces-picker.test.tsx`'s. */
-function pickerOf(node: ReactNode): PickerProps | undefined {
-  if (Array.isArray(node)) {
-    for (const child of node) {
-      const found = pickerOf(child);
-      if (found) return found;
-    }
-    return undefined;
-  }
-  if (!isValidElement<Record<string, unknown>>(node)) return undefined;
-  if (node.type === TeamSpacesPicker) return node.props as unknown as PickerProps;
-  return pickerOf(node.props.children as ReactNode);
-}
+/** The test id of the owner's picker rows and « all » control: `<PICKER>-<spaceId>`, `<PICKER>-all`. */
+const PICKER = `share-target-${CONN}`;
 
 /** What one control reports: the spaces it shares into and withdraws from. */
 function actOn(props: Partial<Props>, testId: string, fire: (p: Record<string, unknown>) => void) {
   const { shared, unshared, tree } = reported(props);
-  const control = propsOf(tree, testId);
+  const control = tree.get(testId);
   if (!control) throw new Error(`no control ${testId}`);
   fire(control);
   return { shared, unshared };
@@ -100,14 +72,14 @@ function actOn(props: Partial<Props>, testId: string, fire: (p: Record<string, u
 /** What the owner's picker reports for one tick. */
 function tick(props: Partial<Props>, spaceId: string, checked: boolean) {
   const { shared, unshared, tree } = reported(props);
-  pickerOf(tree)!.onToggle(spaceId, checked);
+  (tree.get(`${PICKER}-${spaceId}`)?.onCheckedChange as (value: boolean) => void)(checked);
   return { shared, unshared };
 }
 
 function reported(props: Partial<Props>) {
   const shared: string[] = [];
   const unshared: string[] = [];
-  const tree = treeOf({
+  const tree = controls({
     ...base,
     ...props,
     onShare: (id) => shared.push(id),
@@ -118,64 +90,49 @@ function reported(props: Partial<Props>) {
 
 describe("ConnectionShareEditor — the owner's org-scoped row", () => {
   it("offers exactly the targets it is given, ticked where shared", () => {
-    const picker = pickerOf(
-      treeOf({
-        ...base,
-        targets: [
-          { id: "s1", name: "Un" },
-          { id: "s2", name: "Deux" },
-        ],
-        sharedSpaceIds: ["s2"],
-      }),
-    )!;
-    expect(picker.rows.map((row) => [row.space.id, row.checked])).toEqual([
-      ["s1", false],
-      ["s2", true],
-    ]);
-    expect(picker.testId).toBe(`share-target-${CONN}`);
+    const found = controls({
+      ...base,
+      targets: [
+        { id: "s1", name: "Un" },
+        { id: "s2", name: "Deux" },
+      ],
+      sharedSpaceIds: ["s2"],
+    });
+    expect(found.get(`${PICKER}-s1`)?.checked).toBe(false);
+    expect(found.get(`${PICKER}-s2`)?.checked).toBe(true);
+    expect([...found.keys()].filter((id) => id.startsWith(`${PICKER}-s`))).toHaveLength(2);
   });
 
   it("toggles all-team-spaces sharing as one server policy, even when no space exists yet", () => {
     for (const enabled of [false, true]) {
       const changes: boolean[] = [];
-      const picker = pickerOf(
-        treeOf({
-          ...base,
-          targets: [],
-          allTeamSpaces: enabled,
-          onShareAllTeamSpacesChange: (value) => changes.push(value),
-        }),
-      )!;
-      expect(picker.disabled).toBe(false);
-      expect(picker.all).toBe(enabled);
-      picker.onAllChange!(!enabled);
+      const all = controls({
+        ...base,
+        targets: [],
+        allTeamSpaces: enabled,
+        onShareAllTeamSpacesChange: (value) => changes.push(value),
+      }).get(`${PICKER}-all`)!;
+      expect(all.disabled).toBe(false);
+      expect(all.checked).toBe(enabled);
+      (all.onCheckedChange as (value: boolean) => void)(!enabled);
       expect(changes).toEqual([!enabled]);
     }
   });
 
   it("only offers organization consent when the server allows it", () => {
-    expect(
-      pickerOf(treeOf({ ...base, canShareAllTeamSpaces: false }))?.onAllChange,
-    ).toBeUndefined();
-    expect(pickerOf(treeOf({ ...base, pending: true }))?.disabled).toBe(true);
+    expect(controls({ ...base, canShareAllTeamSpaces: false }).has(`${PICKER}-all`)).toBe(false);
+    expect(controls({ ...base, pending: true }).get(`${PICKER}-all`)?.disabled).toBe(true);
   });
 
-  it("names all team spaces instead of counting the shared ones", () => {
+  it("names all team spaces instead of counting the shared ones, whatever the targets", () => {
     expect(render(<ConnectionShareEditor {...base} />)).toContain("Vous uniquement");
     const props = { ...base, allTeamSpaces: true, sharedSpaceIds: [HERE, "spc_other"] };
     const html = render(<ConnectionShareEditor {...props} />);
     expect(html).toContain("Tous les espaces d'équipe");
     expect(html).not.toContain("+ futurs");
-    const picker = pickerOf(treeOf(props))!;
-    expect(picker.all).toBe(true);
-    expect(picker.allSummary).toBe(i18n.t("settings:integration.connection.share.allSummary"));
-  });
-
-  it("reads the canonical server mode without a separate team-space listing", () => {
-    const props = { ...base, allTeamSpaces: true, sharedSpaceIds: [HERE], targets: [] };
-    expect(render(<ConnectionShareEditor {...props} />)).toContain("Tous les espaces d'équipe");
-    expect(pickerOf(treeOf(props))?.all).toBe(true);
-    expect(render(<ConnectionShareEditor {...props} allTeamSpaces={false} />)).toContain(
+    expect(controls(props).get(`${PICKER}-all`)?.checked).toBe(true);
+    const bare = { ...props, targets: [], sharedSpaceIds: [HERE] };
+    expect(render(<ConnectionShareEditor {...bare} allTeamSpaces={false} />)).toContain(
       "1 espace d'équipe",
     );
   });
@@ -195,9 +152,9 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
   });
 
   it("leaves removing a space enabled under a lock: the owner's edits ignore it", () => {
-    const picker = pickerOf(treeOf({ ...base, sharedSpaceIds: [HERE], lockHint: "épinglée" }))!;
-    expect(picker.disabled).toBe(false);
-    expect(picker.rows.every((row) => !row.disabled)).toBe(true);
+    const found = controls({ ...base, sharedSpaceIds: [HERE], lockHint: "épinglée" });
+    expect(found.get(`${PICKER}-all`)?.disabled).toBe(false);
+    expect(found.get(`${PICKER}-${HERE}`)?.disabled).toBeFalsy();
   });
 
   it("renders the multi-select trigger with the count", () => {
@@ -259,8 +216,8 @@ describe("ConnectionShareEditor — a governor on a colleague's row", () => {
   });
 
   it("is disabled while a pin or the default names the row here", () => {
-    const tree = treeOf({ ...base, ...governor, lockHint: "épinglée" });
-    expect(propsOf(tree, `share-remove-here-${CONN}`)?.disabled).toBe(true);
+    const tree = controls({ ...base, ...governor, lockHint: "épinglée" });
+    expect(tree.get(`share-remove-here-${CONN}`)?.disabled).toBe(true);
   });
 });
 

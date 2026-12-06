@@ -15,6 +15,7 @@ import type { LibraryPackageItem, LibraryResponse, OrgOffer } from "../../../hoo
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { client } = await import("../../../api/client.ts");
+const { libraryItem } = await import("../../../test/library-item.ts");
 const { ApiError } = await import("../../../api/errors.ts");
 const { render } = await import("../../../test/render.tsx");
 const { audiencePlan } = await import("../../../lib/audience-spaces.ts");
@@ -42,19 +43,9 @@ function fakeServer() {
     calls: [] as string[],
   };
   const library = (): LibraryResponse => {
-    const row: LibraryPackageItem = {
-      id: ID,
-      type: "skill",
-      source: "local",
-      name: "Notes",
-      description: "",
+    const row = libraryItem({
       home_space_id: "spc_home",
-      home_writable: true,
-      home_deletable: true,
-      home_shareable: true,
       org_offer: state.offer,
-      org_offerable: true,
-      active_by_default: false,
       activation: TEAM_SPACES.map((spaceId) => ({
         spaceId,
         activate: "allowed",
@@ -66,7 +57,7 @@ function fakeServer() {
           (state.offer?.all_team_spaces ? { via: "organization", state: "active" } : null);
         return entry ? [{ space_id, ...entry, shared_by: null }] : [];
       }),
-    };
+    });
     return {
       spaces: TEAM_SPACES.map((id) => ({ id, name: id, isDefault: false })),
       packages: { agent: [], skill: [row], integration: [] },

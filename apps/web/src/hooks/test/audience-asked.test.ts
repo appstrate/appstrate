@@ -7,27 +7,8 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { audienceAsked, type LibraryPackageItem } from "../use-library.ts";
-
-function pkg(overrides: Partial<LibraryPackageItem> = {}): LibraryPackageItem {
-  return {
-    id: "@acme/notes",
-    type: "skill",
-    source: "local",
-    name: "Notes",
-    description: "",
-    home_space_id: "spc_a",
-    home_writable: true,
-    home_deletable: true,
-    home_shareable: true,
-    org_offer: null,
-    org_offerable: true,
-    active_by_default: false,
-    activation: [],
-    placements: [{ space_id: "spc_a", via: "home", state: "active", shared_by: null }],
-    ...overrides,
-  };
-}
+import { audienceAsked } from "../use-library.ts";
+import { libraryItem as pkg } from "../../test/library-item.ts";
 
 describe("whether an activation asks the audience first", () => {
   const allowed = { allowed: true, refusal: null };

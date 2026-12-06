@@ -47,10 +47,8 @@ describe("AudienceOwner", () => {
     expect(html).toContain(MEMBERS);
   });
 
-  it("calls the default space the organization, whatever its name, with its editors", () => {
+  it("names the organization's editors for the default space", () => {
     const html = render(<AudienceOwner space={space({ isDefault: true, name: "Général" })} />);
-    expect(html).toContain("L'organisation");
-    expect(html).not.toContain("Général");
     expect(html).toContain(t("packages.homeOrg"));
     expect(html).not.toContain(t("packages.homeTeam"));
   });

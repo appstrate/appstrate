@@ -4,6 +4,7 @@ import type { ComponentProps } from "react";
 import { describe, it, expect } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { installFakeStorage } from "../../test/fake-storage.ts";
+import { libraryItem } from "../../test/library-item.ts";
 import type { LibraryPackageItem } from "../../hooks/use-library.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
@@ -30,23 +31,16 @@ const AVAILABILITY = {
 
 /** The package's organization library entry, which the card's audience row reads. */
 function libraryEntry(overrides: Partial<LibraryPackageItem> = {}): LibraryPackageItem {
-  return {
+  return libraryItem({
     id: "@acme/rapprochement",
-    type: "skill",
-    source: "local",
     name: "Rapprochement",
-    description: "",
-    home_space_id: "spc_a",
     home_writable: false,
     home_deletable: false,
     home_shareable: false,
-    org_offer: null,
     org_offerable: false,
-    active_by_default: false,
-    activation: [],
     placements: [{ space_id: "spc_a", via: "home", state: "inactive", shared_by: null }],
     ...overrides,
-  };
+  });
 }
 
 function render(

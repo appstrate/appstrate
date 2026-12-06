@@ -1,63 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The audience of a package on its sheet: the line names it on its two axes and offers
- * « Modifier » to a reader who may change the audience, move the home or switch the package in a
- * space, the
- * requests are `PUT {personal_spaces, all_team_spaces}`/`DELETE …/org-offer`, and the sheet only
- * names the spaces it runs in. The harness renders static markup, so the dialog (a portal) is
- * covered by its personal-space control, its team-space list, its pure rules
- * (`lib/test/audience-spaces.test.ts`, `lib/test/org-offer-change.test.ts`) and its wording.
+ * The audience line of a package on its sheet (who may change it, and the « Modifier » it offers)
+ * and the `PUT`/`DELETE …/org-offer` requests behind the dialog.
  */
 
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { QueryClient } from "@tanstack/react-query";
 import { installFakeStorage } from "../../test/fake-storage.ts";
-import type { LibraryPackageItem, LibrarySpace } from "../../hooks/use-library.ts";
+import { libraryItem as pkg } from "../../test/library-item.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { OrgOfferRow } = await import("../org-offer-row.tsx");
-const { CataloguePreview } = await import("../catalogue-preview.tsx");
-const { cataloguePlacement } = await import("../../lib/catalogue-placement.ts");
-const { AudiencePersonalSpaces } = await import("../package-audience/audience-personal-spaces.tsx");
-const { AudienceSpaceList } = await import("../package-audience/audience-space-list.tsx");
-const { audienceSpaceRows } = await import("../../lib/audience-spaces.ts");
-const { NO_OFFER } = await import("../../lib/org-offer-change.ts");
 const { setOrgOffer } = await import("../../hooks/use-library.ts");
 const { client } = await import("../../api/client.ts");
 const { render } = await import("../../test/render.tsx");
 const i18nModule = await import("../../i18n.ts");
 const settingsFr = (await import("../../locales/fr/settings.json")).default;
-const commonFr = (await import("../../locales/fr/common.json")).default;
 
 await i18nModule.i18nReady;
 await i18nModule.default.changeLanguage("fr");
-
-const SPACES: LibrarySpace[] = [
-  { id: "spc_a", name: "Alpha", isDefault: true },
-  { id: "spc_b", name: "Beta", isDefault: false },
-];
-
-function pkg(overrides: Partial<LibraryPackageItem> = {}): LibraryPackageItem {
-  return {
-    id: "@acme/notes",
-    type: "skill",
-    source: "local",
-    name: "Notes",
-    description: "",
-    home_space_id: "spc_a",
-    home_writable: true,
-    home_deletable: true,
-    home_shareable: true,
-    org_offer: null,
-    org_offerable: true,
-    active_by_default: false,
-    activation: [],
-    placements: [{ space_id: "spc_a", via: "home", state: "active", shared_by: null }],
-    ...overrides,
-  };
-}
 
 const ADMINS_ALL_TEAMS = { personal_spaces: "admins", all_team_spaces: true } as const;
 const EVERYONE = { personal_spaces: "all", all_team_spaces: true } as const;
@@ -192,66 +154,6 @@ describe("the audience line", () => {
   });
 });
 
-/** The opening tag of the element carrying `testId`. */
-function tagOf(html: string, testId: string): string {
-  const at = html.indexOf(`data-testid="${testId}"`);
-  return html.slice(html.lastIndexOf("<", at), html.indexOf(">", at) + 1);
-}
-
-describe("the personal spaces' audience", () => {
-  it("offers the three audiences and says where the chosen one runs", () => {
-    const html = render(<AudiencePersonalSpaces value="admins" onValueChange={() => {}} />);
-    expect(html).toContain(settingsFr["audience.personal.title"]);
-    for (const choice of ["none", "admins", "all"] as const) {
-      expect(html).toContain(`data-testid="audience-personal-${choice}"`);
-      expect(html).toContain(settingsFr[`audience.personal.${choice}.label`]);
-    }
-    expect(html).toContain(settingsFr["audience.personal.admins.help"]);
-    expect(html).not.toContain(settingsFr["audience.personal.all.help"]);
-  });
-
-  it("disables an audience that cannot serve, and says why", () => {
-    const reason = settingsFr["audience.personal.activationNeedsOffer"];
-    const html = render(
-      <AudiencePersonalSpaces
-        value="admins"
-        onValueChange={() => {}}
-        unavailable={{ choice: "none", reason }}
-      />,
-    );
-    expect(html).toContain(reason);
-    const none = tagOf(html, "audience-personal-none");
-    expect(none).toContain("disabled");
-    // The reason describes the choice it disables.
-    const reasonId = /aria-describedby="([^"]+)"/.exec(none)?.[1];
-    expect(html).toContain(`id="${reasonId}"`);
-    expect(html.slice(html.indexOf(`id="${reasonId}"`))).toContain(reason);
-  });
-
-  it("reads as one choice: a radio group described by the chosen audience's line", () => {
-    const html = render(<AudiencePersonalSpaces value="admins" onValueChange={() => {}} />);
-    const group = /<[^>]*role="radiogroup"[^>]*>/.exec(html)?.[0] ?? "";
-    const helpId = /aria-describedby="([^"]+)"/.exec(group)?.[1];
-    expect(html.slice(html.indexOf(`id="${helpId}"`))).toContain(
-      settingsFr["audience.personal.admins.help"],
-    );
-    expect(tagOf(html, "audience-personal-admins")).toContain('aria-checked="true"');
-    expect(tagOf(html, "audience-personal-all")).toContain('aria-checked="false"');
-    expect(tagOf(html, "audience-personal-all")).toContain('role="radio"');
-    expect(html).not.toContain("aria-pressed");
-  });
-
-  it("states plainly, on each axis, that spaces stop and their schedules are disabled", () => {
-    for (const key of [
-      "audience.personal.narrowWarning",
-      "audience.teams.narrowWarning",
-    ] as const) {
-      expect(settingsFr[key]).toContain("planifications");
-      expect(settingsFr[key]).toContain("s'arrêtera");
-    }
-  });
-});
-
 describe("setOrgOffer", () => {
   afterEach(() => mock.restore());
   const ok = { response: new Response(null, { status: 200 }) } as never;
@@ -297,109 +199,5 @@ describe("setOrgOffer", () => {
       params: { path: { scope: "@acme", name: "notes" } },
     });
     expect(put).not.toHaveBeenCalled();
-  });
-});
-
-describe("the dialog's team spaces", () => {
-  const SPACE_ROWS = [
-    { id: "spc_a", name: "Alpha", icon: null, color: null, member: true },
-    { id: "spc_b", name: "Beta", icon: null, color: null, member: true },
-  ];
-  function list(item: LibraryPackageItem, next = item.org_offer ?? NO_OFFER, all = false) {
-    const rows = audienceSpaceRows(item, SPACE_ROWS, next, {}, new Set(), {
-      workingSpaceId: "spc_b",
-    });
-    return render(
-      <AudienceSpaceList
-        rows={rows}
-        hereSpaceId="spc_b"
-        hint={(spaceId) => (spaceId === "spc_a" ? "missing-in-alpha" : null)}
-        onToggle={() => {}}
-        onMarkRemoval={() => {}}
-        all={all}
-        onAllChange={() => {}}
-        allSummary="all-summary"
-      />,
-    );
-  }
-
-  it("gives each team space a checkbox, the working space first and marked « ici »", () => {
-    const html = list(pkg());
-    for (const id of ["spc_a", "spc_b"]) {
-      expect(html).toContain(`data-testid="audience-space-${id}"`);
-    }
-    expect(html.indexOf("audience-space-spc_b")).toBeLessThan(html.indexOf("audience-space-spc_a"));
-    expect(html).toContain(settingsFr["catalogue.here"]);
-    expect(html).toContain('data-testid="audience-space-all"');
-  });
-
-  it("stands the summary for the list while every team space is reached", () => {
-    const html = list(pkg({ org_offer: EVERYONE }), EVERYONE, true);
-    expect(html).toContain("all-summary");
-    expect(html).not.toContain("audience-space-spc_a");
-  });
-
-  it("ticks a space that runs it through the offer, not one that switched it off", () => {
-    const html = list(
-      pkg({
-        org_offer: { personal_spaces: "none", all_team_spaces: true },
-        home_space_id: null,
-        placements: [
-          { space_id: "spc_a", via: "organization", state: "inactive", shared_by: null },
-          { space_id: "spc_b", via: "organization", state: "active", shared_by: null },
-        ],
-      }),
-    );
-    expect(tagOf(html, "audience-space-spc_b")).toContain('aria-checked="true"');
-    expect(tagOf(html, "audience-space-spc_a")).toContain('aria-checked="false"');
-  });
-
-  it("shows the projection of the chosen offer before it is saved", () => {
-    // Offered to every team space from no offer: Beta will run it through the offer.
-    const html = list(pkg(), { personal_spaces: "none", all_team_spaces: true });
-    expect(tagOf(html, "audience-space-spc_b")).toContain('aria-checked="true"');
-  });
-
-  it("puts the caller's hint under a space it will run in", () => {
-    expect(list(pkg())).toContain("missing-in-alpha");
-  });
-
-  it("names why a space cannot be ticked", () => {
-    const html = list(
-      pkg({
-        home_shareable: false,
-        activation: [{ spaceId: "spc_b", activate: "forbidden", deactivate: "forbidden" }],
-      }),
-    );
-    expect(html).toContain(commonFr["library.cannotActivate"]);
-  });
-});
-
-describe("the sheet", () => {
-  function sheet(item: LibraryPackageItem): string {
-    return render(
-      <CataloguePreview
-        item={item}
-        type="skill"
-        icon={null}
-        spaces={SPACES}
-        placement={cataloguePlacement(item, "spc_a")}
-        integrations={[]}
-        agents={[]}
-      />,
-      { queryClient: new QueryClient() },
-    );
-  }
-
-  it("carries neither the offer row nor the spaces line: « Gérer l'accès… » lives in the Actions menu", () => {
-    const html = sheet(
-      pkg({
-        org_offer: EVERYONE,
-        placements: [{ space_id: "spc_a", via: "home", state: "active", shared_by: null }],
-      }),
-    );
-    expect(html).not.toContain("package-audience-row");
-    expect(html).not.toContain(settingsFr["audience.label"]);
-    expect(html).not.toContain('role="switch"');
   });
 });

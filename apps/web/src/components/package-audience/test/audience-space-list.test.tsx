@@ -84,6 +84,21 @@ describe("AudienceSpaceList", () => {
     expect(ticks).toEqual([["spc_live", true]]);
   });
 
+  it("ticks a row that runs the package or waits through an offer, not an off or absent one", () => {
+    const found = controls({
+      rows: (["active", "viaOffer", "off", "absent"] as const).map((after) =>
+        space(`spc_${after}`, { after }),
+      ),
+    });
+    const ticked = (after: string) => found.get(`audience-space-spc_${after}`)?.checked;
+    expect([ticked("active"), ticked("viaOffer"), ticked("off"), ticked("absent")]).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+  });
+
   it("locks a row without a verb and says why", () => {
     expect(controls().get("audience-space-spc_locked")?.disabled).toBe(true);
     expect(render(<AudienceSpaceList {...props()} />)).toContain(commonFr["library.notOffered"]);
@@ -139,15 +154,15 @@ describe("AudienceSpaceList", () => {
   it("notes nothing on an unticked row, placed or not, and only the hint on a running one", () => {
     const notPlaced = noteOf(ROWS[0]!);
     // « Retirer » says this one is placed; a note would repeat it.
-    const placedOff = noteOf(ROWS[4]!);
+    const offAndPlaced = noteOf(ROWS[4]!);
     const unticked = noteOf(
       space("spc_unticked", { after: "off", verb: "deactivate", write: "deactivate" }),
     );
     const running = noteOf(space("spc_on", { after: "active", verb: "deactivate" }));
-    for (const html of [notPlaced, placedOff, unticked, running]) {
+    for (const html of [notPlaced, offAndPlaced, unticked, running]) {
       for (const key of NOTES) expect(html).not.toContain(settingsFr[key]);
     }
-    for (const html of [notPlaced, placedOff, unticked]) expect(html).not.toContain(">hint<");
+    for (const html of [notPlaced, offAndPlaced, unticked]) expect(html).not.toContain(">hint<");
     expect(running).toContain(">hint<");
     // The refusal of a locked row is a reason, not a status: it stays.
     expect(noteOf(ROWS[1]!)).toContain(commonFr["library.notOffered"]);
@@ -176,13 +191,6 @@ describe("AudienceSpaceList", () => {
     const html = render(<AudienceSpaceList {...props()} />);
     expect(html).toContain(`>${commonFr["btn.remove"]}<`);
     expect(html).toContain(`>${commonFr["btn.cancel"]}<`);
-  });
-
-  it("puts no hint under a placement left off", () => {
-    const html = render(
-      <AudienceSpaceList {...props({ rows: [ROWS[4]!], hint: () => "hint-for-off" })} />,
-    );
-    expect(html).not.toContain("hint-for-off");
   });
 
   it("names the space on « Retirer » and on « Annuler » alike", () => {
