@@ -62,7 +62,7 @@ import {
   createIntegrationOAuthClient,
   getAutoProvisionedClient,
   loadConnectDefaults,
-  tierAuthFilter,
+  orgAuthClients,
   type IntegrationOAuthClientWithSecret,
   type ResolvedConnectClient,
   type ResolvedOAuthConnect,
@@ -548,7 +548,7 @@ async function pruneUnusedPerConnectionClients(
 ): Promise<void> {
   await db.delete(integrationOauthClients).where(
     and(
-      tierAuthFilter({ orgId: org.orgId }, packageId, authKey),
+      orgAuthClients(org.orgId, packageId, authKey),
       eq(integrationOauthClients.autoProvisioned, true),
       isNotNull(integrationOauthClients.issuer),
       lt(integrationOauthClients.updatedAt, new Date(Date.now() - OAUTH_STATE_TTL_SECONDS * 1000)),

@@ -19,7 +19,7 @@ import {
 } from "@appstrate/db/schema";
 import { conflict, invalidRequest, notFound } from "../lib/errors.ts";
 import { prefixedId } from "@appstrate/db/ids";
-import { lockOrganizationRow, scopedWhere, type DbOrTx } from "../lib/db-helpers.ts";
+import { lockOrganizationRow, scopedWhere, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { enqueueStorageDeletion, type StorageDeletionJobInput } from "./storage-deletion.ts";
 import { decrementOrgFileBytes, storageKeyToDeletionJob } from "./files.ts";
@@ -494,6 +494,11 @@ async function deleteSpaceInTx(
     .update(chatSessions)
     .set({ spaceId: null, restricted: false })
     .where(and(eq(chatSessions.orgId, orgId), eq(chatSessions.spaceId, spaceId)));
+
+  // An OAuth client's home is this space (`home_space_id`, `ON DELETE RESTRICT`): one serving
+  // other spaces moves to the default space, one serving none goes, with its connections.
+  const { rehomeOrDeleteClientsOf } = await import("./integration-connections.ts");
+  await rehomeOrDeleteClientsOf(tx as Tx, orgId, spaceId);
 
   const docRows = await tx
     .select({ storageKey: files.storageKey, size: files.size })
