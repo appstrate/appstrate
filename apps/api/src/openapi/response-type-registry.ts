@@ -150,7 +150,7 @@ export const responseTypeRegistry: ResponseTypeEntry[] = [
     sharedTypeName: "IntegrationPin",
     description: "IntegrationPin",
   },
-  // Inline oauth-client response (create 201 / update 200) — both return the
+  // Inline oauth-client response (create 201 / update 200 / access 200) — all return the
   // secret-stripped public client via `toPublicClient`. Registered so the
   // shared-type's `id` (+ the rest) can't drift back out of the spec.
   {
@@ -168,26 +168,11 @@ export const responseTypeRegistry: ResponseTypeEntry[] = [
     description: "PATCH .../oauth-clients/{clientId} 200 ↔ IntegrationOAuthClient",
   },
   {
-    path: "/api/integrations/{packageId}/oauth-clients/{clientId}/promote",
-    method: "post",
+    path: "/api/integrations/{packageId}/oauth-clients/{clientId}/access",
+    method: "put",
     status: "200",
     sharedTypeName: "IntegrationOAuthClient",
-    description: "POST .../oauth-clients/{clientId}/promote 200 ↔ IntegrationOAuthClient",
-  },
-  {
-    path: "/api/org-integrations/{scope}/{name}/auths/{authKey}/oauth-clients",
-    method: "post",
-    status: "201",
-    sharedTypeName: "IntegrationOAuthClient",
-    description: "POST /api/org-integrations/.../oauth-clients 201 ↔ IntegrationOAuthClient",
-  },
-  {
-    path: "/api/org-integrations/{scope}/{name}/oauth-clients/{clientId}",
-    method: "patch",
-    status: "200",
-    sharedTypeName: "IntegrationOAuthClient",
-    description:
-      "PATCH /api/org-integrations/.../oauth-clients/{clientId} 200 ↔ IntegrationOAuthClient",
+    description: "PUT .../oauth-clients/{clientId}/access 200 ↔ IntegrationOAuthClient",
   },
   // Inline connection response (import-connection 200) — the PR added `client_ref`
   // to both the schema and the type; register so they stay locked together.

@@ -1663,7 +1663,7 @@ export interface paths {
         };
         /**
          * List the OAuth clients registered for an integration auth
-         * @description Returns every client usable in this space: its own (`space`, oldest first) and the organization's (`org`). `default` names the space's effective default: its own choice or, with none, the organization default it inherits, and whether it is inherited (`null` when there is no default). Secrets are never returned. Org-level clients are managed on `/api/org-integrations`.
+         * @description Returns every client reaching this space, oldest first, with its home, its access and the caller's `actions` on it. `default` names the space's effective default: its own choice or, with none, the organization default it inherits, and whether it is inherited (`null` when there is no default). Secrets are never returned.
          */
         get: operations["listIntegrationClients"];
         put?: never;
@@ -1746,7 +1746,7 @@ export interface paths {
         get?: never;
         /**
          * Set the default OAuth client for an integration auth
-         * @description Choose which client mints NEW connections in this space (the model-provider `setDefaultModel` analogue): one of the space's own clients or one of the organization's. `client_ref: null` drops the choice and the space inherits the organization default again; refused with 409 `oauth_client_default_missing` while the space holds usable clients of its own and the organization has no default to inherit. Any `client_ref` not usable in the space is a 400. Existing connections are bound to the client that minted them and are unaffected. Returns the refreshed clients list. Requires `integrations:configure`, which is never granted to an API key.
+         * @description Choose which client mints NEW connections in this space (the model-provider `setDefaultModel` analogue): any manual client reaching the space. `client_ref: null` drops the choice and the space inherits the organization default again; refused with 409 `oauth_client_default_missing` while clients reach the space and the organization has no default to inherit. Any `client_ref` not usable in the space is a 400. Existing connections are bound to the client that minted them and are unaffected. Returns the refreshed clients list. Requires `integrations:configure`, which is never granted to an API key.
          */
         put: operations["setDefaultIntegrationClient"];
         post?: never;
@@ -1767,7 +1767,7 @@ export interface paths {
         put?: never;
         /**
          * Register a custom OAuth client for an integration auth
-         * @description Registers a NEW client for this auth, in this space — with its own credentials (BYO-app), or by adopting a client the platform provides (`system_client_ref`, from the auth's `system_clients`), in which case it holds none. It overrides the org-level clients here. Repeatable — a space may hold N clients per auth (model-provider pattern). The first registered client becomes the default; later ones are non-default until promoted via PUT .../default-client. Rejected for auto-provisioned (client metadata document or DCR) auths. Requires `integrations:configure`, which is never granted to an API key.
+         * @description Registers a NEW client for this auth, homed in this space — with its own credentials (BYO-app), or by adopting a client the platform provides (`system_client_ref`, from the auth's `system_clients`), in which case it holds none. It serves this space alone unless `access` widens it. Repeatable — N clients per auth (model-provider pattern). It becomes this space's default when the space has none of its own; reaching every space with no organization default, it becomes the organization default; every space it reaches with no default to use chooses it. Rejected for auto-provisioned (client metadata document or DCR) auths. Requires `integrations:configure`, which is never granted to an API key, and the permissions `access` needs.
          */
         post: operations["createIntegrationOAuthClient"];
         delete?: never;
@@ -1960,19 +1960,19 @@ export interface paths {
         post?: never;
         /**
          * Delete a custom OAuth client
-         * @description Deletes one of this space's custom clients by id (an org-level client id is a 404 here), with the connections it minted. If it was the space's chosen default, the space inherits the org default again; refused with 409 `default_client_in_use` while the space holds other usable clients and the organization has no default to inherit (choose another default first). Refused with 409 `connection_pinned` while an admin pin or an org default (enforced or soft) names one of the connections it minted; a member pin does not block it. Each deleted connection is dropped from its owner's member pins (a pin left empty is removed) and from its owner's schedules' `connection_overrides` (a schedule whose set for an integration is left empty is disabled); another member's pin keeps the id, and that member's next run fails with `pinned_connection_unavailable`. Another actor's enabled schedules naming a deleted connection are disabled (`disabled_reason: connection_deleted`), their overrides kept. A member pin the delete empties is removed in the delete's transaction, which disables (`disabled_reason: connection_deleted`) its owner's enabled schedules on that pin's agent, in its space, whose fired version uses the integration and whose set nothing else names; their jobs are removed once it commits. Requires `integrations:configure`, which is never granted to an API key.
+         * @description Deletes a client by id, wherever it is homed in the organization, with the connections it minted. The spaces that chose it inherit the organization default again or, with none, take their oldest remaining client. The organization default is refused with 409 `default_client_in_use` while another client reaches every space (make that one the default first). Requires, as the client's `actions.delete` says, `org-integrations:configure` for a client with an axis of the organization or an auto-provisioned one, otherwise `integrations:configure` in its home. Refused with 409 `connection_pinned` while an admin pin or an org default (enforced or soft) names one of the connections it minted; a member pin does not block it. Each deleted connection is dropped from its owner's member pins (a pin left empty is removed) and from its owner's schedules' `connection_overrides` (a schedule whose set for an integration is left empty is disabled); another member's pin keeps the id, and that member's next run fails with `pinned_connection_unavailable`. Another actor's enabled schedules naming a deleted connection are disabled (`disabled_reason: connection_deleted`), their overrides kept. A member pin the delete empties is removed in the delete's transaction, which disables (`disabled_reason: connection_deleted`) its owner's enabled schedules on that pin's agent, in its space, whose fired version uses the integration and whose set nothing else names; their jobs are removed once it commits. Neither permission is ever granted to an API key.
          */
         delete: operations["deleteIntegrationOAuthClient"];
         options?: never;
         head?: never;
         /**
          * Update a custom OAuth client (rotate its secret, change its redirect URI or method)
-         * @description Updates one of this space's custom clients in place, by its id (an org-level client id is a 404 here). Its `client_id` cannot change. Auto-provisioned (DCR) clients are machine-managed and rejected. Requires `integrations:configure`, which is never granted to an API key.
+         * @description Updates a custom client in place, by its id, wherever it is homed in the organization. Its `client_id` cannot change. Auto-provisioned (DCR) clients are machine-managed and rejected. Requires, as the client's `actions.edit` says, `org-integrations:configure` for a client with an axis of the organization, otherwise `integrations:configure` in its home; neither is ever granted to an API key.
          */
         patch: operations["updateIntegrationOAuthClient"];
         trace?: never;
     };
-    "/api/integrations/{packageId}/oauth-clients/{clientId}/promote": {
+    "/api/integrations/{packageId}/oauth-clients/{clientId}/access": {
         parameters: {
             query?: never;
             header?: never;
@@ -1980,12 +1980,12 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
         /**
-         * Promote a space OAuth client to the org level
-         * @description Moves one of this space's custom clients to the org level (`spaceId: null`), inherited by every space of the org. It keeps its id and secret, so the connections it minted keep working; it becomes the org default when the org has none. A space's auto-provisioned (DCR) client moves too, unless the org already holds the auto-provisioned client of the same authorization server (409 `auto_client_exists_at_org`), and a client that adopts a platform client the org already adopted is refused (409 `system_client_already_adopted`). Requires both `integrations:configure` and `org-integrations:configure`, which are never granted to an API key.
+         * Set where an OAuth client serves
+         * @description Replaces a client's access, by id wherever it is homed: the personal spaces and team spaces it reaches beyond its home. Reaching every space with no organization default makes it the default; the organization default narrowed is refused with 409 `default_client_in_use` while another client reaches every space, and otherwise stops being the default. Every space it reaches that has no default to use chooses it. In each space it stops reaching, the choices naming it are cleared (the space inherits, or takes its oldest remaining client), the shares of the connections it minted are withdrawn and other actors' schedules naming them there are disabled (`disabled_reason: connection_unshared`); refused with 409 `connection_pinned` while an admin pin or an org default of such a space names one of them. Its connections serve only where it reaches. Auto-provisioned (DCR) clients reach every space and are rejected with 400. Permissions: see the body. Returns the client.
          */
-        post: operations["promoteIntegrationOAuthClient"];
+        put: operations["setIntegrationOAuthClientAccess"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3280,8 +3280,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List the org-level OAuth clients of an integration auth
-         * @description Returns the org's own clients (`org`, oldest first): an org inherits none. `default` names the org default; `default_in_space_ids` names, per client, the spaces the caller can see that explicitly chose it. Secrets are never returned. Only oauth2 auths whose client is not auto-provisioned (client metadata document or DCR) are listed here — the org's machine client of an auto-provisioned auth is not chosen by an admin; any other auth is a 400. Requires `org-integrations:configure`, which is never granted to an API key.
+         * List every OAuth client of an integration auth in the organization
+         * @description Returns every client of the organization, oldest first, wherever it is homed, with its access and the caller's `actions` on it. `default` names the organization default; `default_in_space_ids` names, per client, the spaces the caller can see that explicitly chose it. Secrets are never returned. Only oauth2 auths whose client is not auto-provisioned (client metadata document or DCR) are listed here — the org's machine client of an auto-provisioned auth is not chosen by an admin; any other auth is a 400. Requires `org-integrations:configure`, which is never granted to an API key.
          */
         get: operations["listOrgIntegrationClients"];
         put?: never;
@@ -3301,31 +3301,11 @@ export interface paths {
         };
         get?: never;
         /**
-         * Set the org-level default OAuth client of an integration auth
-         * @description Selecting an org client flags it the org default, which every space that has not chosen its own default inherits. The default cannot be cleared. Any other `client_ref` is a 400. Returns the refreshed org clients list. Requires `org-integrations:configure`, which is never granted to an API key.
+         * Set the organization default OAuth client of an integration auth
+         * @description Flags a manual client reaching every space (`personal_spaces: all` and `all_team_spaces: true`) the organization default, which every space that has not chosen its own default inherits. The default cannot be cleared. Any other `client_ref` is a 400. Returns the refreshed client list. Requires `org-integrations:configure`, which is never granted to an API key.
          */
         put: operations["setOrgDefaultIntegrationClient"];
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/org-integrations/{scope}/{name}/auths/{authKey}/oauth-clients": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Register an org-level OAuth client for an integration auth
-         * @description Registers a client at the org level (`spaceId: null`), with its own credentials (BYO-app) or by adopting a client the platform provides (`system_client_ref`), inherited by every space of the org. The first one becomes the org default. Rejected (400) for auto-provisioned auths, whose client the platform provisions itself at connect time (its client metadata document, else an org-level client registered by DCR at the first connect from any space). Requires `org-integrations:configure`, which is never granted to an API key.
-         */
-        post: operations["createOrgIntegrationOAuthClient"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3354,30 +3334,6 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
-        trace?: never;
-    };
-    "/api/org-integrations/{scope}/{name}/oauth-clients/{clientId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Delete an org-level OAuth client
-         * @description Deletes one org-level client by id (a space client id is a 404 here), with every connection it minted in any space of the org; a space that chose it as its default inherits the org default again; when it was the last org client, every space holding usable clients of its own and no choice gets its oldest one as its default. Refused with 409 `default_client_in_use` while it is the org default and other org clients exist (deleting the last one is allowed), and with 409 `connection_pinned` while an admin pin or an org default (enforced or soft) names one of them. A member pin the delete empties is removed in the delete's transaction, which disables (`disabled_reason: connection_deleted`) its owner's enabled schedules on that pin's agent, in its space, whose fired version uses the integration and whose set nothing else names; their jobs are removed once it commits. Requires `org-integrations:configure`, which is never granted to an API key.
-         */
-        delete: operations["deleteOrgIntegrationOAuthClient"];
-        options?: never;
-        head?: never;
-        /**
-         * Update an org-level OAuth client (rotate its secret, change its redirect URI or method)
-         * @description Updates one org-level client in place, by its id (a space client id is a 404 here). Its `client_id` cannot change. Requires `org-integrations:configure`, which is never granted to an API key.
-         */
-        patch: operations["updateOrgIntegrationOAuthClient"];
         trace?: never;
     };
     "/api/org-integrations/{scope}/{name}/scope-sets/{scopeSetId}": {
@@ -15239,7 +15195,7 @@ export interface operations {
             };
             /** @description No active connect session (an oauth2 `connect.login` form already submitted included), or the integration or auth is gone. oauth2: a 404 refusal of the flow is `connection_not_ready`, with a generic detail. */
             404: components["responses"]["NotFound"];
-            /** @description `identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). No usable OAuth client at connect time: None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing`, or `connection_scope_narrowing` to reconnect an organization-level connection. */
+            /** @description `identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). No usable OAuth client at connect time: None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); clients reaching the space but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing`. A reconnect whose client does not reach every space the connection is used in is `client_reach_too_narrow`, whose extension member `space_ids` names those spaces. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15667,7 +15623,7 @@ export interface operations {
                          * @description The organization default for this auth, or `null` when the organization has none: what a space that inherits connects through, named even when the space chose its own.
                          */
                         org_default_ref: string | null;
-                        /** @description The client a connect uses by default at the listed tier, or `null` when there is none. On a space list: the space's own choice (`inherited: false`) or, with none, the organization default it inherits (`inherited: true`). On an organization list: the organization default (`inherited: false`). Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default. */
+                        /** @description The client a connect uses by default at the listed level, or `null` when there is none. On a space list: the space's own choice (`inherited: false`) or, with none, the organization default it inherits (`inherited: true`). On an organization list: the organization default (`inherited: false`). Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default. */
                         default: {
                             /** Format: uuid */
                             client_ref: string;
@@ -15676,11 +15632,23 @@ export interface operations {
                         data: {
                             /** Format: uuid */
                             client_ref: string;
+                            /** @description The space the client lives in, always reached. While the client has no axis of the organization, `integrations:configure` there governs it. */
+                            home_space_id: string;
                             /**
-                             * @description The tier that owns the client: `space` = the space's own client, `org` = an org-level client.
+                             * @description `all`: the client reaches every personal space of the organization; `none`: no personal space but its home.
                              * @enum {string}
                              */
-                            source: "org" | "space";
+                            personal_spaces: "none" | "all";
+                            /** @description The client reaches every team space, present and future. */
+                            all_team_spaces: boolean;
+                            /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. */
+                            space_ids: string[];
+                            /** @description What the caller may do with this client, as PATCH, DELETE and PUT .../access judge it: with an axis of the organization `org-integrations:configure`, otherwise `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it. */
+                            actions: {
+                                edit: boolean;
+                                delete: boolean;
+                                manage_access: boolean;
+                            };
                             /** @description The id of the platform client this client adopts (one of the auth's `system_clients`), or `null` for a client registered with its own credentials. */
                             system_client_ref: string | null;
                             /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
@@ -15703,11 +15671,11 @@ export interface operations {
                              */
                             token_endpoint_auth_method: "client_secret_post" | "client_secret_basic" | "none" | null;
                             redirect_uri: string | null;
-                            /** @description The connections this client minted that serve the listed tier: on the space list, the space's own and the organization-level ones; on the organization list, every one in the organization. On the tier that owns the client, deleting it deletes exactly these, so zero means it can be deleted without losing a connection. */
+                            /** @description The connections of the organization this client minted. Deleting the client deletes exactly these, so zero means it can be deleted without losing a connection. */
                             connection_count: number;
                             /**
                              * Format: date-time
-                             * @description When the client was registered. Sharing a space client with the organization keeps it, so it orders a client list the same way at every tier.
+                             * @description When the client was registered; client lists are ordered by it.
                              */
                             createdAt: string;
                         }[];
@@ -15839,7 +15807,7 @@ export interface operations {
             /** @description Insufficient permissions. oauth2 declaring `connect.login`: the auth's OAuth client cannot be used: one whose secret cannot be decrypted is `forbidden` (403). */
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). No usable OAuth client at connect time: None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing`, or `connection_scope_narrowing` to reconnect an organization-level connection. */
+            /** @description `identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). No usable OAuth client at connect time: None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); clients reaching the space but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing`. A reconnect whose client does not reach every space the connection is used in is `client_reach_too_narrow`, whose extension member `space_ids` names those spaces. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15939,7 +15907,7 @@ export interface operations {
                     };
                     /**
                      * Format: uuid
-                     * @description The OAuth client to connect through, a `client_ref` of `GET .../auths/{authKey}/clients`, instead of the effective default (the space's choice, else the organization's default). Only a caller who manages the OAuth clients of the target may send it: `integrations:configure` in the space the connection lands in, or `org-integrations:configure` to reconnect an organization-level connection; any other caller, an API key included, gets 403 `oauth_client_choice_forbidden`. The client must be one the space could make its default (manual, its own or its organization's; organization clients only for an organization-level reconnect): 400 `invalid_request` on `client_ref` when it is unknown or out of reach, 409 `system_client_unavailable` for an adopted platform client the deployment no longer provides. An auth whose client the platform registers itself, and an auth acquired by `connect.login`, refuse it with 400. The client decides where the connection lives as a default would: a space client keeps it in the space; reconnecting an organization-level connection onto a space client is refused with 409 `connection_scope_narrowing`. Omitted, the effective default is used and every member connects through it.
+                     * @description The OAuth client to connect through, a `client_ref` of `GET .../auths/{authKey}/clients`, instead of the effective default (the space's choice, else the organization's default). Only a caller who manages the OAuth clients of the space may send it: `integrations:configure` there; any other caller, an API key included, gets 403 `oauth_client_choice_forbidden`. The client must be one the space could make its default (a manual client reaching it): 400 `invalid_request` on `client_ref` when it is unknown or out of reach, 409 `system_client_unavailable` for an adopted platform client the deployment no longer provides. An auth whose client the platform registers itself, and an auth acquired by `connect.login`, refuse it with 400. The client bounds where the connection serves: a reconnect through a client that does not reach every space the connection is used in is refused with 409 `client_reach_too_narrow`. Omitted, the effective default is used and every member connects through it.
                      */
                     client_ref?: string;
                 };
@@ -15972,7 +15940,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description `system_client_unavailable` or `connection_scope_narrowing` for a `client_ref` (see its description). Without a `client_ref`, the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing`, or `connection_scope_narrowing` to reconnect an organization-level connection. */
+            /** @description `system_client_unavailable` or `client_reach_too_narrow` for a `client_ref` (see its description). Without a `client_ref`, the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); clients reaching the space but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing`. A reconnect whose client does not reach every space the connection is used in is `client_reach_too_narrow`, whose extension member `space_ids` names those spaces. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16022,7 +15990,7 @@ export interface operations {
                     connection_id?: string;
                     /**
                      * Format: uuid
-                     * @description The OAuth client to connect through, a `client_ref` of `GET .../auths/{authKey}/clients`, instead of the effective default (the space's choice, else the organization's default). Only a caller who manages the OAuth clients of the target may send it: `integrations:configure` in the space the connection lands in, or `org-integrations:configure` to reconnect an organization-level connection; any other caller, an API key included, gets 403 `oauth_client_choice_forbidden`. The client must be one the space could make its default (manual, its own or its organization's; organization clients only for an organization-level reconnect): 400 `invalid_request` on `client_ref` when it is unknown or out of reach, 409 `system_client_unavailable` for an adopted platform client the deployment no longer provides. An auth whose client the platform registers itself, and an auth acquired by `connect.login`, refuse it with 400. The client decides where the connection lives as a default would: a space client keeps it in the space; reconnecting an organization-level connection onto a space client is refused with 409 `connection_scope_narrowing`. Omitted, the effective default is used and every member connects through it.
+                     * @description The OAuth client to connect through, a `client_ref` of `GET .../auths/{authKey}/clients`, instead of the effective default (the space's choice, else the organization's default). Only a caller who manages the OAuth clients of the space may send it: `integrations:configure` there; any other caller, an API key included, gets 403 `oauth_client_choice_forbidden`. The client must be one the space could make its default (a manual client reaching it): 400 `invalid_request` on `client_ref` when it is unknown or out of reach, 409 `system_client_unavailable` for an adopted platform client the deployment no longer provides. An auth whose client the platform registers itself, and an auth acquired by `connect.login`, refuse it with 400. The client bounds where the connection serves: a reconnect through a client that does not reach every space the connection is used in is refused with 409 `client_reach_too_narrow`. Omitted, the effective default is used and every member connects through it.
                      */
                     client_ref?: string;
                 };
@@ -16059,7 +16027,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description `system_client_unavailable` or `connection_scope_narrowing` for a `client_ref` (see its description). */
+            /** @description `system_client_unavailable` or `client_reach_too_narrow` for a `client_ref` (see its description). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16116,7 +16084,7 @@ export interface operations {
                          * @description The organization default for this auth, or `null` when the organization has none: what a space that inherits connects through, named even when the space chose its own.
                          */
                         org_default_ref: string | null;
-                        /** @description The client a connect uses by default at the listed tier, or `null` when there is none. On a space list: the space's own choice (`inherited: false`) or, with none, the organization default it inherits (`inherited: true`). On an organization list: the organization default (`inherited: false`). Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default. */
+                        /** @description The client a connect uses by default at the listed level, or `null` when there is none. On a space list: the space's own choice (`inherited: false`) or, with none, the organization default it inherits (`inherited: true`). On an organization list: the organization default (`inherited: false`). Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default. */
                         default: {
                             /** Format: uuid */
                             client_ref: string;
@@ -16125,11 +16093,23 @@ export interface operations {
                         data: {
                             /** Format: uuid */
                             client_ref: string;
+                            /** @description The space the client lives in, always reached. While the client has no axis of the organization, `integrations:configure` there governs it. */
+                            home_space_id: string;
                             /**
-                             * @description The tier that owns the client: `space` = the space's own client, `org` = an org-level client.
+                             * @description `all`: the client reaches every personal space of the organization; `none`: no personal space but its home.
                              * @enum {string}
                              */
-                            source: "org" | "space";
+                            personal_spaces: "none" | "all";
+                            /** @description The client reaches every team space, present and future. */
+                            all_team_spaces: boolean;
+                            /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. */
+                            space_ids: string[];
+                            /** @description What the caller may do with this client, as PATCH, DELETE and PUT .../access judge it: with an axis of the organization `org-integrations:configure`, otherwise `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it. */
+                            actions: {
+                                edit: boolean;
+                                delete: boolean;
+                                manage_access: boolean;
+                            };
                             /** @description The id of the platform client this client adopts (one of the auth's `system_clients`), or `null` for a client registered with its own credentials. */
                             system_client_ref: string | null;
                             /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
@@ -16152,11 +16132,11 @@ export interface operations {
                              */
                             token_endpoint_auth_method: "client_secret_post" | "client_secret_basic" | "none" | null;
                             redirect_uri: string | null;
-                            /** @description The connections this client minted that serve the listed tier: on the space list, the space's own and the organization-level ones; on the organization list, every one in the organization. On the tier that owns the client, deleting it deletes exactly these, so zero means it can be deleted without losing a connection. */
+                            /** @description The connections of the organization this client minted. Deleting the client deletes exactly these, so zero means it can be deleted without losing a connection. */
                             connection_count: number;
                             /**
                              * Format: date-time
-                             * @description When the client was registered. Sharing a space client with the organization keeps it, so it orders a client list the same way at every tier.
+                             * @description When the client was registered; client lists are ordered by it.
                              */
                             createdAt: string;
                         }[];
@@ -16199,8 +16179,20 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description One of the `system_client_ref` listed in the auth's `system_clients` (`GET /api/integrations/{packageId}`). Any other value is a 400; one this tier already adopted is a 409 `system_client_already_adopted`. */
+                    /** @description One of the `system_client_ref` listed in the auth's `system_clients` (`GET /api/integrations/{packageId}`). Any other value is a 400; one this space already adopted is a 409 `system_client_already_adopted`. */
                     system_client_ref: string;
+                    /** @description Optional: where the client serves beyond this space, its home (see PUT .../oauth-clients/{clientId}/access for the rules). Omitted, it serves this space alone. */
+                    access?: {
+                        /**
+                         * @description `all`: the client reaches every personal space of the organization; `none`: no personal space but its home.
+                         * @enum {string}
+                         */
+                        personal_spaces: "none" | "all";
+                        /** @description The client reaches every team space, present and future. */
+                        all_team_spaces: boolean;
+                        /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. */
+                        space_ids: string[];
+                    };
                 } | {
                     client_id: string;
                     /** @description REQUIRED unless `token_endpoint_auth_method` is `none`. A public client is declared, never inferred: omitting the secret under any other method is rejected with 400 rather than silently registering a public client. */
@@ -16212,6 +16204,18 @@ export interface operations {
                     token_endpoint_auth_method?: "client_secret_post" | "client_secret_basic" | "none";
                     /** Format: uri */
                     redirect_uri?: string;
+                    /** @description Optional: where the client serves beyond this space, its home (see PUT .../oauth-clients/{clientId}/access for the rules). Omitted, it serves this space alone. */
+                    access?: {
+                        /**
+                         * @description `all`: the client reaches every personal space of the organization; `none`: no personal space but its home.
+                         * @enum {string}
+                         */
+                        personal_spaces: "none" | "all";
+                        /** @description The client reaches every team space, present and future. */
+                        all_team_spaces: boolean;
+                        /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. */
+                        space_ids: string[];
+                    };
                 };
             };
         };
@@ -16230,8 +16234,17 @@ export interface operations {
                          * @description Row UUID — the `client_ref` handle passed to the update / delete / default-client routes.
                          */
                         id: string;
-                        /** @description Owning space; `null` for an org-level client, inherited by every space. */
-                        spaceId: string | null;
+                        /** @description The space the client lives in, always reached. While the client has no axis of the organization, `integrations:configure` there governs it. */
+                        home_space_id: string;
+                        /**
+                         * @description `all`: the client reaches every personal space of the organization; `none`: no personal space but its home.
+                         * @enum {string}
+                         */
+                        personal_spaces: "none" | "all";
+                        /** @description The client reaches every team space, present and future. */
+                        all_team_spaces: boolean;
+                        /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. */
+                        space_ids: string[];
                         integration_package_id: string;
                         auth_key: string;
                         /** @description The id of the platform client this client adopts, or `null` for a client registered with its own credentials. */
@@ -16261,7 +16274,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description This tier already adopted that platform client (`system_client_already_adopted`). */
+            /** @description This space already adopted that platform client (`system_client_already_adopted`). */
             409: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -17028,7 +17041,7 @@ export interface operations {
             };
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `default_client_in_use`: the client is the space's default, the space holds other usable clients and the organization has no default to inherit. `connection_pinned`: a connection the client minted is named by an admin pin or an org default */
+            /** @description `default_client_in_use`: the client is the organization default and another client reaches every space. `connection_pinned`: a connection the client minted is named by an admin pin or an org default */
             409: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -17091,8 +17104,17 @@ export interface operations {
                          * @description Row UUID — the `client_ref` handle passed to the update / delete / default-client routes.
                          */
                         id: string;
-                        /** @description Owning space; `null` for an org-level client, inherited by every space. */
-                        spaceId: string | null;
+                        /** @description The space the client lives in, always reached. While the client has no axis of the organization, `integrations:configure` there governs it. */
+                        home_space_id: string;
+                        /**
+                         * @description `all`: the client reaches every personal space of the organization; `none`: no personal space but its home.
+                         * @enum {string}
+                         */
+                        personal_spaces: "none" | "all";
+                        /** @description The client reaches every team space, present and future. */
+                        all_team_spaces: boolean;
+                        /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. */
+                        space_ids: string[];
                         integration_package_id: string;
                         auth_key: string;
                         /** @description The id of the platform client this client adopts, or `null` for a client registered with its own credentials. */
@@ -17124,7 +17146,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    promoteIntegrationOAuthClient: {
+    setIntegrationOAuthClientAccess: {
         parameters: {
             query?: never;
             header?: {
@@ -17141,9 +17163,23 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description `all`: the client reaches every personal space of the organization; `none`: no personal space but its home.
+                     * @enum {string}
+                     */
+                    personal_spaces: "none" | "all";
+                    /** @description The client reaches every team space, present and future. */
+                    all_team_spaces: boolean;
+                    /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. */
+                    space_ids: string[];
+                };
+            };
+        };
         responses: {
-            /** @description Promoted; the client, now org-level */
+            /** @description The client, with its new access */
             200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -17157,8 +17193,17 @@ export interface operations {
                          * @description Row UUID — the `client_ref` handle passed to the update / delete / default-client routes.
                          */
                         id: string;
-                        /** @description Owning space; `null` for an org-level client, inherited by every space. */
-                        spaceId: string | null;
+                        /** @description The space the client lives in, always reached. While the client has no axis of the organization, `integrations:configure` there governs it. */
+                        home_space_id: string;
+                        /**
+                         * @description `all`: the client reaches every personal space of the organization; `none`: no personal space but its home.
+                         * @enum {string}
+                         */
+                        personal_spaces: "none" | "all";
+                        /** @description The client reaches every team space, present and future. */
+                        all_team_spaces: boolean;
+                        /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. */
+                        space_ids: string[];
                         integration_package_id: string;
                         auth_key: string;
                         /** @description The id of the platform client this client adopts, or `null` for a client registered with its own credentials. */
@@ -17188,7 +17233,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `auto_client_exists_at_org`: the client is auto-provisioned and the org already holds the auto-provisioned client of its authorization server. `system_client_already_adopted`: the org already adopted the platform client this one adopts */
+            /** @description `default_client_in_use`: the client is the organization default and another client reaches every space. `connection_pinned`: a connection it minted is named by an admin pin or an org default of a space it would stop reaching */
             409: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -22918,7 +22963,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Org-level OAuth clients */
+            /** @description The organization's OAuth clients */
             200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -22935,7 +22980,7 @@ export interface operations {
                          * @description The organization default for this auth, or `null` when the organization has none: what a space that inherits connects through, named even when the space chose its own.
                          */
                         org_default_ref: string | null;
-                        /** @description The client a connect uses by default at the listed tier, or `null` when there is none. On a space list: the space's own choice (`inherited: false`) or, with none, the organization default it inherits (`inherited: true`). On an organization list: the organization default (`inherited: false`). Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default. */
+                        /** @description The client a connect uses by default at the listed level, or `null` when there is none. On a space list: the space's own choice (`inherited: false`) or, with none, the organization default it inherits (`inherited: true`). On an organization list: the organization default (`inherited: false`). Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default. */
                         default: {
                             /** Format: uuid */
                             client_ref: string;
@@ -22944,11 +22989,23 @@ export interface operations {
                         data: {
                             /** Format: uuid */
                             client_ref: string;
+                            /** @description The space the client lives in, always reached. While the client has no axis of the organization, `integrations:configure` there governs it. */
+                            home_space_id: string;
                             /**
-                             * @description The tier that owns the client: `space` = the space's own client, `org` = an org-level client.
+                             * @description `all`: the client reaches every personal space of the organization; `none`: no personal space but its home.
                              * @enum {string}
                              */
-                            source: "org" | "space";
+                            personal_spaces: "none" | "all";
+                            /** @description The client reaches every team space, present and future. */
+                            all_team_spaces: boolean;
+                            /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. */
+                            space_ids: string[];
+                            /** @description What the caller may do with this client, as PATCH, DELETE and PUT .../access judge it: with an axis of the organization `org-integrations:configure`, otherwise `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it. */
+                            actions: {
+                                edit: boolean;
+                                delete: boolean;
+                                manage_access: boolean;
+                            };
                             /** @description The id of the platform client this client adopts (one of the auth's `system_clients`), or `null` for a client registered with its own credentials. */
                             system_client_ref: string | null;
                             /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
@@ -22971,11 +23028,11 @@ export interface operations {
                              */
                             token_endpoint_auth_method: "client_secret_post" | "client_secret_basic" | "none" | null;
                             redirect_uri: string | null;
-                            /** @description The connections this client minted that serve the listed tier: on the space list, the space's own and the organization-level ones; on the organization list, every one in the organization. On the tier that owns the client, deleting it deletes exactly these, so zero means it can be deleted without losing a connection. */
+                            /** @description The connections of the organization this client minted. Deleting the client deletes exactly these, so zero means it can be deleted without losing a connection. */
                             connection_count: number;
                             /**
                              * Format: date-time
-                             * @description When the client was registered. Sharing a space client with the organization keeps it, so it orders a client list the same way at every tier.
+                             * @description When the client was registered; client lists are ordered by it.
                              */
                             createdAt: string;
                         }[];
@@ -23016,7 +23073,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Default set; org-level OAuth clients (re-badged) */
+            /** @description Default set; the organization's OAuth clients (re-badged) */
             200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -23033,7 +23090,7 @@ export interface operations {
                          * @description The organization default for this auth, or `null` when the organization has none: what a space that inherits connects through, named even when the space chose its own.
                          */
                         org_default_ref: string | null;
-                        /** @description The client a connect uses by default at the listed tier, or `null` when there is none. On a space list: the space's own choice (`inherited: false`) or, with none, the organization default it inherits (`inherited: true`). On an organization list: the organization default (`inherited: false`). Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default. */
+                        /** @description The client a connect uses by default at the listed level, or `null` when there is none. On a space list: the space's own choice (`inherited: false`) or, with none, the organization default it inherits (`inherited: true`). On an organization list: the organization default (`inherited: false`). Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default. */
                         default: {
                             /** Format: uuid */
                             client_ref: string;
@@ -23042,11 +23099,23 @@ export interface operations {
                         data: {
                             /** Format: uuid */
                             client_ref: string;
+                            /** @description The space the client lives in, always reached. While the client has no axis of the organization, `integrations:configure` there governs it. */
+                            home_space_id: string;
                             /**
-                             * @description The tier that owns the client: `space` = the space's own client, `org` = an org-level client.
+                             * @description `all`: the client reaches every personal space of the organization; `none`: no personal space but its home.
                              * @enum {string}
                              */
-                            source: "org" | "space";
+                            personal_spaces: "none" | "all";
+                            /** @description The client reaches every team space, present and future. */
+                            all_team_spaces: boolean;
+                            /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. */
+                            space_ids: string[];
+                            /** @description What the caller may do with this client, as PATCH, DELETE and PUT .../access judge it: with an axis of the organization `org-integrations:configure`, otherwise `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it. */
+                            actions: {
+                                edit: boolean;
+                                delete: boolean;
+                                manage_access: boolean;
+                            };
                             /** @description The id of the platform client this client adopts (one of the auth's `system_clients`), or `null` for a client registered with its own credentials. */
                             system_client_ref: string | null;
                             /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
@@ -23069,11 +23138,11 @@ export interface operations {
                              */
                             token_endpoint_auth_method: "client_secret_post" | "client_secret_basic" | "none" | null;
                             redirect_uri: string | null;
-                            /** @description The connections this client minted that serve the listed tier: on the space list, the space's own and the organization-level ones; on the organization list, every one in the organization. On the tier that owns the client, deleting it deletes exactly these, so zero means it can be deleted without losing a connection. */
+                            /** @description The connections of the organization this client minted. Deleting the client deletes exactly these, so zero means it can be deleted without losing a connection. */
                             connection_count: number;
                             /**
                              * Format: date-time
-                             * @description When the client was registered. Sharing a space client with the organization keeps it, so it orders a client list the same way at every tier.
+                             * @description When the client was registered; client lists are ordered by it.
                              */
                             createdAt: string;
                         }[];
@@ -23084,101 +23153,6 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description `system_client_unavailable`: the client adopts a platform client this deployment no longer provides */
-            409: {
-                headers: {
-                    "Request-Id": components["headers"]["RequestId"];
-                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
-                };
-            };
-        };
-    };
-    createOrgIntegrationOAuthClient: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
-                "X-Org-Id"?: components["parameters"]["XOrgId"];
-            };
-            path: {
-                /** @description Package scope (e.g. @myorg) */
-                scope: components["parameters"]["PackageScope"];
-                /** @description Package name */
-                name: components["parameters"]["PackageName"];
-                /** @description Auth key as declared in the manifest's `auths` map. */
-                authKey: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** @description One of the `system_client_ref` listed in the auth's `system_clients` (`GET /api/integrations/{packageId}`). Any other value is a 400; one this tier already adopted is a 409 `system_client_already_adopted`. */
-                    system_client_ref: string;
-                } | {
-                    client_id: string;
-                    /** @description REQUIRED unless `token_endpoint_auth_method` is `none`. A public client is declared, never inferred: omitting the secret under any other method is rejected with 400 rather than silently registering a public client. */
-                    client_secret?: string;
-                    /**
-                     * @description Explicit client-authentication method for this client, overriding the manifest's. Send `none` to register a PUBLIC client (no secret at the provider), and then send no `client_secret`. Omit to leave it undeclared, in which case the manifest's value applies — and a `client_secret` is then mandatory.
-                     * @enum {string}
-                     */
-                    token_endpoint_auth_method?: "client_secret_post" | "client_secret_basic" | "none";
-                    /** Format: uri */
-                    redirect_uri?: string;
-                };
-            };
-        };
-        responses: {
-            /** @description Created */
-            201: {
-                headers: {
-                    "Request-Id": components["headers"]["RequestId"];
-                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                         * Format: uuid
-                         * @description Row UUID — the `client_ref` handle passed to the update / delete / default-client routes.
-                         */
-                        id: string;
-                        /** @description Owning space; `null` for an org-level client, inherited by every space. */
-                        spaceId: string | null;
-                        integration_package_id: string;
-                        auth_key: string;
-                        /** @description The id of the platform client this client adopts, or `null` for a client registered with its own credentials. */
-                        system_client_ref: string | null;
-                        /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (a deployment secret, see `client_id_fingerprint`). */
-                        client_id: string | null;
-                        /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client. */
-                        client_id_fingerprint: string | null;
-                        /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
-                        last_refresh_error: string | null;
-                        /** Format: date-time */
-                        last_refresh_error_at: string | null;
-                        has_client_secret: boolean;
-                        /**
-                         * @description Client-authentication method declared for THIS client, overriding the integration manifest's. `none` means a PUBLIC client: the app is registered at the provider without a secret and authenticates by `client_id` alone. `null` means undeclared — the manifest's value applies.
-                         * @enum {string|null}
-                         */
-                        token_endpoint_auth_method: "client_secret_post" | "client_secret_basic" | "none" | null;
-                        redirect_uri: string | null;
-                        /** Format: date-time */
-                        createdAt: string;
-                        /** Format: date-time */
-                        updatedAt: string;
-                    };
-                };
-            };
-            400: components["responses"]["ValidationError"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description This tier already adopted that platform client (`system_client_already_adopted`). */
             409: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -23285,132 +23259,6 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-        };
-    };
-    deleteOrgIntegrationOAuthClient: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
-                "X-Org-Id"?: components["parameters"]["XOrgId"];
-            };
-            path: {
-                /** @description Package scope (e.g. @myorg) */
-                scope: components["parameters"]["PackageScope"];
-                /** @description Package name */
-                name: components["parameters"]["PackageName"];
-                /** @description Custom OAuth client id (`integration_oauth_clients.id`, UUID). */
-                clientId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OAuth client deleted */
-            204: {
-                headers: {
-                    "Request-Id": components["headers"]["RequestId"];
-                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description `default_client_in_use`: the client is the org default and other org clients exist. `connection_pinned`: a connection the client minted is named by an admin pin or an org default */
-            409: {
-                headers: {
-                    "Request-Id": components["headers"]["RequestId"];
-                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
-                };
-            };
-        };
-    };
-    updateOrgIntegrationOAuthClient: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
-                "X-Org-Id"?: components["parameters"]["XOrgId"];
-            };
-            path: {
-                /** @description Package scope (e.g. @myorg) */
-                scope: components["parameters"]["PackageScope"];
-                /** @description Package name */
-                name: components["parameters"]["PackageName"];
-                /** @description Custom OAuth client id (`integration_oauth_clients.id`, UUID). */
-                clientId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** @description OMIT to preserve the stored secret. An empty string CLEARS it and is accepted only together with `token_endpoint_auth_method: none`; alone it is rejected with 400. */
-                    client_secret?: string;
-                    /**
-                     * @description Explicit client-authentication method for this client, overriding the manifest's. Send `none` to declare a PUBLIC client (no secret at the provider). Omitted beside a new `client_secret`, the stored method is kept — except a public client's `none`, which gives way to the manifest's value; sent alone, it changes the method of the stored secret.
-                     * @enum {string}
-                     */
-                    token_endpoint_auth_method?: "client_secret_post" | "client_secret_basic" | "none";
-                    /**
-                     * Format: uri
-                     * @description Omit to keep the stored value; `null` clears it (the platform callback applies).
-                     */
-                    redirect_uri?: string | null;
-                };
-            };
-        };
-        responses: {
-            /** @description Updated */
-            200: {
-                headers: {
-                    "Request-Id": components["headers"]["RequestId"];
-                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                         * Format: uuid
-                         * @description Row UUID — the `client_ref` handle passed to the update / delete / default-client routes.
-                         */
-                        id: string;
-                        /** @description Owning space; `null` for an org-level client, inherited by every space. */
-                        spaceId: string | null;
-                        integration_package_id: string;
-                        auth_key: string;
-                        /** @description The id of the platform client this client adopts, or `null` for a client registered with its own credentials. */
-                        system_client_ref: string | null;
-                        /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (a deployment secret, see `client_id_fingerprint`). */
-                        client_id: string | null;
-                        /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client. */
-                        client_id_fingerprint: string | null;
-                        /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
-                        last_refresh_error: string | null;
-                        /** Format: date-time */
-                        last_refresh_error_at: string | null;
-                        has_client_secret: boolean;
-                        /**
-                         * @description Client-authentication method declared for THIS client, overriding the integration manifest's. `none` means a PUBLIC client: the app is registered at the provider without a secret and authenticates by `client_id` alone. `null` means undeclared — the manifest's value applies.
-                         * @enum {string|null}
-                         */
-                        token_endpoint_auth_method: "client_secret_post" | "client_secret_basic" | "none" | null;
-                        redirect_uri: string | null;
-                        /** Format: date-time */
-                        createdAt: string;
-                        /** Format: date-time */
-                        updatedAt: string;
-                    };
-                };
-            };
-            400: components["responses"]["ValidationError"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
         };
     };
     deleteOrgIntegrationScopeSet: {

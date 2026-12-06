@@ -450,9 +450,52 @@ const clientFingerprintAndRefreshErrorProps = {
   last_refresh_error_at: { type: ["string", "null"], format: "date-time" },
 } as const;
 
-// Shared by GET .../clients and PUT .../default-client (space and org tiers) —
-// both return the available-clients list so the UI re-badges the default in one
-// round-trip.
+/** Where a client serves: its home, and beyond it the two axes and the chosen team spaces. */
+export const clientAccessProps = {
+  home_space_id: {
+    type: "string",
+    description:
+      "The space the client lives in, always reached. While the client has no axis of the organization, `integrations:configure` there governs it.",
+  },
+  personal_spaces: {
+    type: "string",
+    enum: ["none", "all"],
+    description:
+      "`all`: the client reaches every personal space of the organization; `none`: no personal space but its home.",
+  },
+  all_team_spaces: {
+    type: "boolean",
+    description: "The client reaches every team space, present and future.",
+  },
+  space_ids: {
+    type: "array",
+    items: { type: "string" },
+    description:
+      "The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true.",
+  },
+} as const;
+
+/** `PUT .../oauth-clients/{clientId}/access`, and the optional `access` of a creation. */
+export const clientAccessBodySchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["personal_spaces", "all_team_spaces", "space_ids"],
+  description:
+    "The client's access, the complete state. `space_ids` names team spaces of the organization, never the home nor a personal space, and must be empty when `all_team_spaces` is true. An axis of the organization (`personal_spaces: all` or `all_team_spaces: true`), set or removed, requires `org-integrations:configure`; otherwise `integrations:configure` in the client's home, and in each team space added. A change that only removes chosen spaces may also be made by `integrations:configure` in those spaces.",
+  properties: {
+    personal_spaces: clientAccessProps.personal_spaces,
+    all_team_spaces: clientAccessProps.all_team_spaces,
+    space_ids: {
+      ...clientAccessProps.space_ids,
+      items: { type: "string", minLength: 1 },
+      maxItems: 500,
+    },
+  },
+} as const;
+
+// Shared by GET .../clients and PUT .../default-client (space and organization
+// levels) — both return the available-clients list so the UI re-badges the
+// default in one round-trip.
 export const integrationClientsListSchema = {
   type: "object",
   required: ["object", "data", "hasMore", "default", "org_default_ref"],
@@ -468,7 +511,7 @@ export const integrationClientsListSchema = {
     default: {
       type: ["object", "null"],
       description:
-        "The client a connect uses by default at the listed tier, or `null` when there is none. On a space list: the space's own choice (`inherited: false`) or, with none, the organization default it inherits (`inherited: true`). On an organization list: the organization default (`inherited: false`). Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default.",
+        "The client a connect uses by default at the listed level, or `null` when there is none. On a space list: the space's own choice (`inherited: false`) or, with none, the organization default it inherits (`inherited: true`). On an organization list: the organization default (`inherited: false`). Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default.",
       required: ["client_ref", "inherited"],
       properties: {
         client_ref: { type: "string", format: "uuid" },
@@ -482,7 +525,11 @@ export const integrationClientsListSchema = {
         type: "object",
         required: [
           "client_ref",
-          "source",
+          "home_space_id",
+          "personal_spaces",
+          "all_team_spaces",
+          "space_ids",
+          "actions",
           "system_client_ref",
           "available",
           "client_id",
@@ -498,11 +545,18 @@ export const integrationClientsListSchema = {
         ],
         properties: {
           client_ref: { type: "string", format: "uuid" },
-          source: {
-            type: "string",
-            enum: ["org", "space"],
+          ...clientAccessProps,
+          actions: {
+            type: "object",
+            required: ["edit", "delete", "manage_access"],
+            additionalProperties: false,
             description:
-              "The tier that owns the client: `space` = the space's own client, `org` = an org-level client.",
+              "What the caller may do with this client, as PATCH, DELETE and PUT .../access judge it: with an axis of the organization `org-integrations:configure`, otherwise `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it.",
+            properties: {
+              edit: { type: "boolean" },
+              delete: { type: "boolean" },
+              manage_access: { type: "boolean" },
+            },
           },
           system_client_ref: {
             type: ["string", "null"],
@@ -539,13 +593,12 @@ export const integrationClientsListSchema = {
             type: "integer",
             minimum: 0,
             description:
-              "The connections this client minted that serve the listed tier: on the space list, the space's own and the organization-level ones; on the organization list, every one in the organization. On the tier that owns the client, deleting it deletes exactly these, so zero means it can be deleted without losing a connection.",
+              "The connections of the organization this client minted. Deleting the client deletes exactly these, so zero means it can be deleted without losing a connection.",
           },
           createdAt: {
             type: "string",
             format: "date-time",
-            description:
-              "When the client was registered. Sharing a space client with the organization keeps it, so it orders a client list the same way at every tier.",
+            description: "When the client was registered; client lists are ordered by it.",
           },
         },
       },
@@ -557,7 +610,10 @@ export const oauthClientSchema = {
   type: "object",
   required: [
     "id",
-    "spaceId",
+    "home_space_id",
+    "personal_spaces",
+    "all_team_spaces",
+    "space_ids",
     "integration_package_id",
     "auth_key",
     "system_client_ref",
@@ -578,10 +634,7 @@ export const oauthClientSchema = {
       description:
         "Row UUID — the `client_ref` handle passed to the update / delete / default-client routes.",
     },
-    spaceId: {
-      type: ["string", "null"],
-      description: "Owning space; `null` for an org-level client, inherited by every space.",
-    },
+    ...clientAccessProps,
     integration_package_id: { type: "string" },
     auth_key: { type: "string" },
     system_client_ref: {
@@ -671,7 +724,12 @@ const oauthClientAdoptBodySchema = {
       type: "string",
       pattern: "^[\\w.-]+$",
       description:
-        "One of the `system_client_ref` listed in the auth's `system_clients` (`GET /api/integrations/{packageId}`). Any other value is a 400; one this tier already adopted is a 409 `system_client_already_adopted`.",
+        "One of the `system_client_ref` listed in the auth's `system_clients` (`GET /api/integrations/{packageId}`). Any other value is a 400; one this space already adopted is a 409 `system_client_already_adopted`.",
+    },
+    access: {
+      ...clientAccessBodySchema,
+      description:
+        "Optional: where the client serves beyond this space, its home (see PUT .../oauth-clients/{clientId}/access for the rules). Omitted, it serves this space alone.",
     },
   },
   additionalProperties: false,
@@ -696,6 +754,11 @@ const oauthClientOwnBodySchema = {
         "Explicit client-authentication method for this client, overriding the manifest's. Send `none` to register a PUBLIC client (no secret at the provider), and then send no `client_secret`. Omit to leave it undeclared, in which case the manifest's value applies — and a `client_secret` is then mandatory.",
     },
     redirect_uri: { type: "string", format: "uri" },
+    access: {
+      ...clientAccessBodySchema,
+      description:
+        "Optional: where the client serves beyond this space, its home (see PUT .../oauth-clients/{clientId}/access for the rules). Omitted, it serves this space alone.",
+    },
   },
   additionalProperties: false,
 } as const;
@@ -1060,7 +1123,7 @@ const connectKickoffRelayProperties = {
     type: "string",
     format: "uuid",
     description:
-      "The OAuth client to connect through, a `client_ref` of `GET .../auths/{authKey}/clients`, instead of the effective default (the space's choice, else the organization's default). Only a caller who manages the OAuth clients of the target may send it: `integrations:configure` in the space the connection lands in, or `org-integrations:configure` to reconnect an organization-level connection; any other caller, an API key included, gets 403 `oauth_client_choice_forbidden`. The client must be one the space could make its default (manual, its own or its organization's; organization clients only for an organization-level reconnect): 400 `invalid_request` on `client_ref` when it is unknown or out of reach, 409 `system_client_unavailable` for an adopted platform client the deployment no longer provides. An auth whose client the platform registers itself, and an auth acquired by `connect.login`, refuse it with 400. The client decides where the connection lives as a default would: a space client keeps it in the space; reconnecting an organization-level connection onto a space client is refused with 409 `connection_scope_narrowing`. Omitted, the effective default is used and every member connects through it.",
+      "The OAuth client to connect through, a `client_ref` of `GET .../auths/{authKey}/clients`, instead of the effective default (the space's choice, else the organization's default). Only a caller who manages the OAuth clients of the space may send it: `integrations:configure` there; any other caller, an API key included, gets 403 `oauth_client_choice_forbidden`. The client must be one the space could make its default (a manual client reaching it): 400 `invalid_request` on `client_ref` when it is unknown or out of reach, 409 `system_client_unavailable` for an adopted platform client the deployment no longer provides. An auth whose client the platform registers itself, and an auth acquired by `connect.login`, refuse it with 400. The client bounds where the connection serves: a reconnect through a client that does not reach every space the connection is used in is refused with 409 `client_reach_too_narrow`. Omitted, the effective default is used and every member connects through it.",
   },
 } as const;
 
@@ -1111,7 +1174,7 @@ const CONNECT_LOGIN_502 =
 const UNUSABLE_OAUTH_CLIENT_403 =
   "the auth's OAuth client cannot be used: one whose secret cannot be decrypted is `forbidden` (403).";
 const NO_USABLE_OAUTH_CLIENT_409 =
-  "None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing`, or `connection_scope_narrowing` to reconnect an organization-level connection.";
+  "None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); clients reaching the space but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing`. A reconnect whose client does not reach every space the connection is used in is `client_reach_too_narrow`, whose extension member `space_ids` names those spaces.";
 const CONNECT_LOGIN_403 = `oauth2 declaring \`connect.login\`: ${UNUSABLE_OAUTH_CLIENT_403}`;
 /** An oauth2 `connect.login` whose chosen OAuth client is gone by the token request, on both connect surfaces. */
 const CONNECT_LOGIN_409 = {
@@ -2128,14 +2191,15 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Register a custom OAuth client for an integration auth",
       description:
-        "Registers a NEW client for this auth, in this space — with its own " +
+        "Registers a NEW client for this auth, homed in this space — with its own " +
         "credentials (BYO-app), or by adopting a client the platform provides " +
         "(`system_client_ref`, from the auth's `system_clients`), in which case it " +
-        "holds none. It overrides the org-level clients here. Repeatable — a " +
-        "space may hold N clients per auth (model-provider pattern). The first " +
-        "registered client becomes the default; later ones are non-default until " +
-        "promoted via PUT .../default-client. Rejected for auto-provisioned " +
-        "(client metadata document or DCR) auths. Requires `integrations:configure`, which is never granted to an API key.",
+        "holds none. It serves this space alone unless `access` widens it. Repeatable — " +
+        "N clients per auth (model-provider pattern). It becomes this space's default " +
+        "when the space has none of its own; reaching every space with no organization " +
+        "default, it becomes the organization default; every space it reaches with no " +
+        "default to use chooses it. Rejected for auto-provisioned " +
+        "(client metadata document or DCR) auths. Requires `integrations:configure`, which is never granted to an API key, and the permissions `access` needs.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2161,7 +2225,7 @@ export const integrationsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "This tier already adopted that platform client (`system_client_already_adopted`).",
+            "This space already adopted that platform client (`system_client_already_adopted`).",
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/problem+json": {
@@ -2179,9 +2243,11 @@ export const integrationsPaths = {
       summary:
         "Update a custom OAuth client (rotate its secret, change its redirect URI or method)",
       description:
-        "Updates one of this space's custom clients in place, by its id (an " +
-        "org-level client id is a 404 here). Its `client_id` cannot change. Auto-provisioned " +
-        "(DCR) clients are machine-managed and rejected. Requires `integrations:configure`, which is never granted to an API key.",
+        "Updates a custom client in place, by its id, wherever it is homed in the " +
+        "organization. Its `client_id` cannot change. Auto-provisioned " +
+        "(DCR) clients are machine-managed and rejected. Requires, as the client's `actions.edit` " +
+        "says, `org-integrations:configure` for a client with an axis of the organization, otherwise " +
+        "`integrations:configure` in its home; neither is ever granted to an API key.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2212,11 +2278,13 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Delete a custom OAuth client",
       description:
-        "Deletes one of this space's custom clients by id (an org-level client " +
-        "id is a 404 here), with the connections it minted. If it was the space's " +
-        "chosen default, the space inherits the org default again; refused with 409 `default_client_in_use` " +
-        "while the space holds other usable clients and the organization has no default to inherit (choose " +
-        "another default first). Refused with 409 `connection_pinned` while an admin pin or an org default " +
+        "Deletes a client by id, wherever it is homed in the organization, with the connections it " +
+        "minted. The spaces that chose it inherit the organization default again or, with none, take " +
+        "their oldest remaining client. The organization default is refused with 409 `default_client_in_use` " +
+        "while another client reaches every space (make that one the default first). Requires, as the " +
+        "client's `actions.delete` says, `org-integrations:configure` for a client with an axis of the " +
+        "organization or an auto-provisioned one, otherwise `integrations:configure` in its home. " +
+        "Refused with 409 `connection_pinned` while an admin pin or an org default " +
         "(enforced or soft) names one of the connections it minted; a member pin does not block it. " +
         "Each deleted connection is dropped from its owner's member pins (a pin left empty is removed) " +
         "and from its owner's schedules' `connection_overrides` (a schedule whose set for an integration " +
@@ -2224,7 +2292,7 @@ export const integrationsPaths = {
         "with `pinned_connection_unavailable`. Another actor's enabled schedules naming a deleted " +
         "connection are disabled (`disabled_reason: connection_deleted`), their overrides kept. " +
         `${droppedPinEffect} ` +
-        "Requires `integrations:configure`, which is never granted to an API key.",
+        "Neither permission is ever granted to an API key.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2240,7 +2308,7 @@ export const integrationsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`default_client_in_use`: the client is the space's default, the space holds other usable clients and the organization has no default to inherit. `connection_pinned`: a connection the client minted is named by an admin pin or an org default",
+            "`default_client_in_use`: the client is the organization default and another client reaches every space. `connection_pinned`: a connection the client minted is named by an admin pin or an org default",
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/problem+json": {
@@ -2251,29 +2319,36 @@ export const integrationsPaths = {
       },
     },
   },
-  "/api/integrations/{packageId}/oauth-clients/{clientId}/promote": {
-    post: {
-      operationId: "promoteIntegrationOAuthClient",
+  "/api/integrations/{packageId}/oauth-clients/{clientId}/access": {
+    put: {
+      operationId: "setIntegrationOAuthClientAccess",
       tags: ["Integrations"],
-      summary: "Promote a space OAuth client to the org level",
+      summary: "Set where an OAuth client serves",
       description:
-        "Moves one of this space's custom clients to the org level (`spaceId: " +
-        "null`), inherited by every space of the org. It keeps its id and secret, " +
-        "so the connections it minted keep working; it becomes the org default " +
-        "when the org has none. A space's auto-provisioned (DCR) client moves too, " +
-        "unless the org already holds the auto-provisioned client of the same authorization " +
-        "server (409 `auto_client_exists_at_org`), and a client that adopts a platform " +
-        "client the org already adopted is refused (409 `system_client_already_adopted`). Requires both `integrations:configure` and " +
-        "`org-integrations:configure`, which are never granted to an API key.",
+        "Replaces a client's access, by id wherever it is homed: the personal spaces and team spaces " +
+        "it reaches beyond its home. Reaching every space with no organization default makes it the " +
+        "default; the organization default narrowed is refused with 409 `default_client_in_use` while " +
+        "another client reaches every space, and otherwise stops being the default. Every space it " +
+        "reaches that has no default to use chooses it. In each space it stops reaching, the choices " +
+        "naming it are cleared (the space inherits, or takes its oldest remaining client), the shares " +
+        "of the connections it minted are withdrawn and other actors' schedules naming them there are " +
+        "disabled (`disabled_reason: connection_unshared`); refused with 409 `connection_pinned` while " +
+        "an admin pin or an org default of such a space names one of them. Its connections serve only " +
+        "where it reaches. Auto-provisioned (DCR) clients reach every space and are rejected with 400. " +
+        "Permissions: see the body. Returns the client.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
         packageIdParam,
         clientIdParam,
       ],
+      requestBody: {
+        required: true,
+        content: { "application/json": { schema: clientAccessBodySchema } },
+      },
       responses: {
         "200": {
-          description: "Promoted; the client, now org-level",
+          description: "The client, with its new access",
           headers: STD_RESPONSE_HEADERS,
           content: { "application/json": { schema: oauthClientSchema } },
         },
@@ -2282,7 +2357,7 @@ export const integrationsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`auto_client_exists_at_org`: the client is auto-provisioned and the org already holds the auto-provisioned client of its authorization server. `system_client_already_adopted`: the org already adopted the platform client this one adopts",
+            "`default_client_in_use`: the client is the organization default and another client reaches every space. `connection_pinned`: a connection it minted is named by an admin pin or an org default of a space it would stop reaching",
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/problem+json": {
@@ -2325,11 +2400,10 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "List the OAuth clients registered for an integration auth",
       description:
-        "Returns every client usable in this space: its own (`space`, oldest first) and the " +
-        "organization's (`org`). `default` names the space's effective default: its own choice " +
+        "Returns every client reaching this space, oldest first, with its home, its access and the " +
+        "caller's `actions` on it. `default` names the space's effective default: its own choice " +
         "or, with none, the organization default it inherits, and whether it is inherited " +
-        "(`null` when there is no default). Secrets are never returned. " +
-        "Org-level clients are managed on `/api/org-integrations`.",
+        "(`null` when there is no default). Secrets are never returned.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2354,9 +2428,9 @@ export const integrationsPaths = {
       summary: "Set the default OAuth client for an integration auth",
       description:
         "Choose which client mints NEW connections in this space (the model-provider " +
-        "`setDefaultModel` analogue): one of the space's own clients or one of the organization's. " +
+        "`setDefaultModel` analogue): any manual client reaching the space. " +
         "`client_ref: null` drops the choice and the space inherits the organization default again; " +
-        "refused with 409 `oauth_client_default_missing` while the space holds usable clients of its own " +
+        "refused with 409 `oauth_client_default_missing` while clients reach the space " +
         "and the organization has no default to inherit. " +
         "Any `client_ref` not usable in the space is a 400. Existing connections are bound " +
         "to the client that minted them and are unaffected. Returns the refreshed " +
@@ -2516,7 +2590,7 @@ export const integrationsPaths = {
         },
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
-          description: `\`system_client_unavailable\` or \`connection_scope_narrowing\` for a \`client_ref\` (see its description). Without a \`client_ref\`, the auth has no usable OAuth client. ${NO_USABLE_OAUTH_CLIENT_409}`,
+          description: `\`system_client_unavailable\` or \`client_reach_too_narrow\` for a \`client_ref\` (see its description). Without a \`client_ref\`, the auth has no usable OAuth client. ${NO_USABLE_OAUTH_CLIENT_409}`,
           content: {
             "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
           },
@@ -2595,7 +2669,7 @@ export const integrationsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`system_client_unavailable` or `connection_scope_narrowing` for a `client_ref` (see its description).",
+            "`system_client_unavailable` or `client_reach_too_narrow` for a `client_ref` (see its description).",
           content: {
             "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
           },
