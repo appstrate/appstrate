@@ -14,7 +14,6 @@ import {
   PackageX,
   PackagePlus,
   SlidersHorizontal,
-  FolderInput,
   Share2,
   Library,
 } from "lucide-react";
@@ -94,7 +93,7 @@ export interface PackageActionsDropdownProps {
 /**
  * The menu's sections and the dialogs its entries open. With a working space every deed acts
  * there; in « Tous les espaces » a deed naming no space asks it (`SpaceDeed`), except placing the
- * package: there « Qui peut l'utiliser… » alone decides every space it runs in.
+ * package: there « Gérer l'accès… » alone decides every space it runs in.
  */
 export function usePackageActions({
   packageId,
@@ -178,8 +177,9 @@ export function usePackageActions({
     onSelect: () => setRemoving(spaceId),
     disabled: placement.pending,
   };
-  // « Qui peut l'utiliser… » (`mayOpenAudience`); the detail's share verdict answers before the library.
-  const audienceOpen = detail?.home_shareable === true || placement.audience;
+  // « Gérer l'accès… » (`mayOpenAudience`); the detail's verdicts answer before the library. Its
+  // owner section is where the home moves, for a reader who may edit the package.
+  const audienceOpen = detail?.home_shareable === true || isMutable || placement.audience;
 
   const useInAgentEntry = deedEntry(
     deedOfAction(
@@ -276,8 +276,8 @@ export function usePackageActions({
       destructive: true,
       ...deedEntry(agent?.clearMemories),
     },
-    // Placement: moving the home is the edit authority, sharing a verb of its own (RBAC §6.10).
-    // With a space selected a placement deed acts there under its plain label.
+    // Placement: with a space selected a placement deed acts there under its plain label. Moving
+    // the home (the edit authority) and sharing (a verb of its own, RBAC §6.10) are « Accès ».
     {
       id: "activate",
       group: "administration",
@@ -300,14 +300,6 @@ export function usePackageActions({
       label: t("btn.remove", { ns: "common" }),
       destructive: true,
       ...deedEntry(remove),
-    },
-    {
-      id: "move-home",
-      group: "administration",
-      icon: FolderInput,
-      label: t("packages.moveHome", { ns: "settings" }),
-      hidden: !isMutable,
-      onSelect: () => setMovingHome(true),
     },
     {
       id: "share",
@@ -351,10 +343,14 @@ export function usePackageActions({
         <PackageAudienceDialog
           item={{ id: packageId, name: displayName }}
           onClose={share.close}
-          onMoveHome={() => {
-            share.close();
-            setMovingHome(true);
-          }}
+          onMoveHome={
+            isMutable
+              ? () => {
+                  share.close();
+                  setMovingHome(true);
+                }
+              : undefined
+          }
         />
       )}
       {!isOwned && fork.modal}

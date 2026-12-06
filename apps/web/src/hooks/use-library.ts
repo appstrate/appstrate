@@ -235,7 +235,7 @@ export function libraryRow(
 
 /**
  * One package's placement for the reader, from `/api/library` with `spanning` (« Tous les
- * espaces »), else from the working space's library: `audience`, whether « Qui peut l'utiliser… »
+ * espaces »), else from the working space's library: `audience`, whether « Gérer l'accès… »
  * is theirs (`mayOpenAudience`); `activatable`, somewhere it does not run the reader may switch it
  * on; and in the working space `deactivatable` (runs, and may be switched off) and `removable` (a
  * share the reader may take out). `setActive` performs a switch.
@@ -299,7 +299,7 @@ export function usePackageActivation(
   return {
     /** Off here, and the reader may switch it on. */
     mayActivate: !activeHere && !!gate?.allowed,
-    /** The package « Qui peut utiliser » asks about first (`audienceAsked`), else `null`. */
+    /** The package « Accès » asks about first (`audienceAsked`), else `null`. */
     audience,
     /** Why the server refuses; `null` when allowed or no verdict names a reason. */
     refusal: gate?.refusal ?? null,

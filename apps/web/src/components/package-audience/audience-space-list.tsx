@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The team spaces of « Qui peut utiliser » (`TeamSpacesPicker`): every one through the offer, or
+ * The team spaces of « Accès » (`TeamSpacesPicker`): every one through the offer, or
  * one checkbox per space, each drawn with its tile, ticked where the package will run (or wait for
  * its members) once saved. A row notes what the tick cannot say (waiting for its members, off
  * with its settings kept, removed on save), else why it is locked, else what an agent still misses

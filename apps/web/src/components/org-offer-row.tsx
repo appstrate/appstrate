@@ -18,12 +18,11 @@ const ROW_CLASS =
 /**
  * « Qui peut l'utiliser · <espaces personnels> · <espaces d'équipe> »: the audience of a package
  * (its organization library entry), the personal spaces the offer reaches, then every team space
- * or how many it is placed in, and « Modifier », which opens the dialog that decides the audience
- * and the spaces it runs in, for a reader who may change either (`mayOpenAudience`). Read-only
- * for anyone else while an offer stands,
- * absent otherwise. A package the deployment already activates everywhere takes no offer: its row
- * says so. The dialog's co-editing note hands over to moving the home, which the row opens once
- * the dialog is closed.
+ * or how many it is placed in, and « Modifier », which opens « Accès » for a reader who may change
+ * the audience, the spaces it runs in or its owner (`mayOpenAudience`). Read-only for anyone else
+ * while an offer stands, absent otherwise. A package the deployment already activates everywhere
+ * takes no offer: its row says so. The dialog's « Changer… » hands over to moving the home, which
+ * the row opens once the dialog is closed.
  */
 export function OrgOfferRow({ item, className }: { item: LibraryPackageItem; className?: string }) {
   const { t } = useTranslation("settings");

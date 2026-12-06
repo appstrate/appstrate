@@ -169,7 +169,7 @@ function harness(removals: ReadonlySet<string> = new Set()) {
   return { submit, fetches: () => fetches };
 }
 
-describe("« Qui peut utiliser » — submit, refusal, submit again", () => {
+describe("« Accès » — submit, refusal, submit again", () => {
   it("sends the offer and the removal once each, across a refused save", async () => {
     server.state.refuse.add("DELETE share spc_off");
     const { submit, fetches } = harness(new Set(["spc_off"]));

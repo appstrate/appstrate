@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The team spaces of « Qui peut utiliser » and the writes of a save, diffed from one library
+// The team spaces of « Accès » and the writes of a save, diffed from one library
 // snapshot: a retry plans again from the refetched library and sends only what is left.
 
 import type { LibraryPackageItem, LibraryPlacement, OrgOffer } from "../hooks/use-library";

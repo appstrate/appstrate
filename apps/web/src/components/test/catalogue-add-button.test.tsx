@@ -2,7 +2,7 @@
 
 /**
  * The Découvrir card's slot: with a working space it adds there in one click or says « Ajouté »;
- * in « Tous les espaces » it opens « Qui peut utiliser » (the caller's `onOpenAudience`), never a
+ * in « Tous les espaces » it opens « Accès » (the caller's `onOpenAudience`), never a
  * menu of spaces, and counts where the package already runs.
  */
 
@@ -97,7 +97,7 @@ describe("with a working space", () => {
 });
 
 describe("in « Tous les espaces »", () => {
-  it("opens « Qui peut utiliser » on a click, never a menu of spaces", () => {
+  it("opens « Accès » on a click, never a menu of spaces", () => {
     let opened = 0;
     const root = rootOf(
       props([space("spc_a", false)], null, { onOpenAudience: () => (opened += 1) }),

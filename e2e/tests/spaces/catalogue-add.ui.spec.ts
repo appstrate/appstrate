@@ -3,7 +3,7 @@
 /**
  * A Découvrir card's « Ajouter » adds where the reader works. With a space selected, it posts to
  * that space in one click and turns into « Ajouté ». In « Tous les espaces » no space is the
- * context: the same card opens « Qui peut utiliser », those where the package already runs ticked,
+ * context: the same card opens « Accès », those where the package already runs ticked,
  * and ticking one and saving posts to THAT space, never the hidden working one; unticking
  * switches it off there, keeping the placement, and « Retirer » takes it out.
  */
@@ -65,7 +65,7 @@ test("« Ajouter » adds to the working space, and in « Tous les espaces » to 
     await inBeta.context().close();
   }
 
-  // ── In « Tous les espaces » over Default: « Qui peut utiliser », the tick is where it lands ──
+  // ── In « Tous les espaces » over Default: « Accès », the tick is where it lands ──
   const context = await createOverviewContext(
     browser,
     browserCtx.auth,
@@ -81,7 +81,7 @@ test("« Ajouter » adds to the working space, and in « Tous les espaces » to 
     const trigger = card.getByRole("button", { name: /^(Ajouter à…|Ajouté ·)/ });
     await expect(trigger).toHaveAccessibleName(/\b2 espaces$/);
     await trigger.click();
-    const dialog = page.getByRole("dialog", { name: /Qui peut utiliser/ });
+    const dialog = page.getByRole("dialog", { name: /Accès à|Access to/ });
     await expect(dialog).toBeVisible();
     const box = (spaceId: string) => page.getByTestId(`audience-space-${spaceId}`);
     // Where it runs: ticked.

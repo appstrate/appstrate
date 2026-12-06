@@ -3,8 +3,8 @@
 /**
  * The catalogue's verdicts: an activation switch reads the server's verdict on the library row
  * (`activation`, judged by `getPackageLibrary` as the routes judge it), and words each refusal by
- * the half that is missing. The deeds read the row's home verdicts; « Qui peut utiliser » opens
- * for a sharer or a holder of any placement deed.
+ * the half that is missing. The deeds read the row's home verdicts; « Accès » opens for a sharer,
+ * a reader who may move the home, or a holder of any placement deed.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -113,25 +113,21 @@ describe("catalogueDeeds", () => {
       ...overrides,
     });
 
-  it("offers the move and the share to a reader with the home's authority", () => {
-    expect(catalogueDeeds(sharer(), "spc_home")).toEqual({
-      moveHome: true,
-      audience: true,
-      revokeHere: false,
-    });
+  it("offers the access dialog to a reader with the home's authority", () => {
+    expect(catalogueDeeds(sharer(), "spc_home")).toEqual({ audience: true, revokeHere: false });
   });
 
-  it("offers neither the move nor the share to a reader without the home's authority", () => {
+  it("offers no deed to a reader without the home's authority", () => {
     // CONTROL for the case above, on the same placements.
     expect(
       catalogueDeeds(packageRow("agent", placements, { home_space_id: "spc_home" }), "spc_home"),
-    ).toEqual({ moveHome: false, audience: false, revokeHere: false });
+    ).toEqual({ audience: false, revokeHere: false });
   });
 
-  it("reads the two verbs apart: writing does not grant sharing", () => {
+  it("opens the access dialog to a writer who may not share: its owner section moves the home", () => {
     expect(
       catalogueDeeds(packageRow("agent", placements, { home_writable: true }), "spc_home"),
-    ).toEqual({ moveHome: true, audience: false, revokeHere: false });
+    ).toEqual({ audience: true, revokeHere: false });
   });
 
   it("lets a sharer remove it from the current space only where it is shared there", () => {
@@ -272,6 +268,12 @@ describe("mayOpenAudience", () => {
   it("opens for a sharer or a reader who may set the offer, whatever the placement verdicts", () => {
     expect(mayOpenAudience(row({ home_shareable: true }))).toBe(true);
     expect(mayOpenAudience(row({ org_offerable: true }))).toBe(true);
+  });
+
+  it("opens for a reader who may only move the home, to reach the owner's « Changer… »", () => {
+    expect(mayOpenAudience(row({ home_writable: true }))).toBe(true);
+    // CONTROL: the same row without the write verdict.
+    expect(mayOpenAudience(row({ home_writable: false }))).toBe(false);
   });
 
   it("opens for a placement-only reader: switch on, switch off, or take a share out", () => {

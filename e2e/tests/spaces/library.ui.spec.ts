@@ -7,14 +7,14 @@
  * `/catalogue/agent?view=spaces` renders the three axes the model has — home, share,
  * activation — and every one of them is actionable from the row: a Provenance
  * column for the home, one activation switch per space, and the row's « … » menu
- * for moving the home and opening « Qui peut utiliser », whose « Retirer » withdraws a share. A single cell meaning "a
- * `space_packages` row exists here" can say none of it: it tells a home from a
- * share not at all, has nowhere to show a share, and gives one act two buttons.
+ * opening « Accès », whose owner's « Changer… » moves the home and whose « Retirer » withdraws a
+ * share. A single cell meaning "a `space_packages` row exists here" can say none of it: it tells
+ * a home from a share not at all, has nowhere to show a share, and gives one act two buttons.
  * So the four acts below have to work, on one screen:
  *
  *   - switching a package ON in a space it never reached shares it there and
  *     activates it in one click;
- *   - withdrawing it from that space (« Retirer » in « Qui peut utiliser »,
+ *   - withdrawing it from that space (« Retirer » in « Accès »,
  *     opened from the row's menu, then confirmed) revokes the share, and the
  *     switch falls with it, because a revocation takes the placement away;
  *   - switching a package OFF at home keeps the row and everything on it — the
@@ -101,7 +101,7 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
       response.request().method() === "DELETE" && response.url().includes(`/shares/${target.id}`),
   );
   await row.getByRole("button", { name: `Actions pour ${displayName}`, exact: true }).click();
-  await page.getByRole("menuitem", { name: "Qui peut l'utiliser…", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Gérer l'accès…", exact: true }).click();
   // A share is withdrawn space by space in the dialog, not from a menu entry per space: unticking
   // would only switch it off there, « Retirer » takes it away once confirmed.
   await expect(page.getByTestId(`audience-space-${target.id}`)).toBeChecked();

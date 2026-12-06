@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The team spaces of « Qui peut utiliser »: a row with a verb is a live checkbox reporting its
+ * The team spaces of « Accès »: a row with a verb is a live checkbox reporting its
  * tick, a row without one is locked and says why, a listed space is drawn with its tile, a row
  * notes only the state its tick cannot say, and a removable placement offers « Retirer »,
  * whatever its state, its checkbox locked once marked. « Tous les espaces d'équipe » stands its

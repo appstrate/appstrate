@@ -5,7 +5,7 @@
  * working space, so nothing on it may act in, or be judged by, the hidden working space. A deed
  * that needs a space asks it — one click naming it when one space fits, the menu of them when
  * several do, nothing when none does — and the run is judged in the space chosen at launch.
- * Placing the agent is « Qui peut l'utiliser… » alone, which decides every space at once. With a
+ * Placing the agent is « Gérer l'accès… » alone, which decides every space at once. With a
  * space selected, every deed acts there as before.
  */
 
@@ -148,10 +148,10 @@ const entry = (html: string, id: string) =>
 const disabledEntry = (html: string, id: string) =>
   new RegExp(`<li data-disabled="">${id}\\|`).test(html);
 
-const AUDIENCE = "share|Qui peut l'utiliser…|";
+const AUDIENCE = "share|Gérer l'accès…|";
 
 describe("the Actions menu in the mode", () => {
-  it("places the agent through « Qui peut l'utiliser… » alone, for a placement-only reader", () => {
+  it("places the agent through « Gérer l'accès… » alone, for a placement-only reader", () => {
     const html = renderIn(true, <MenuProbe isActiveHere={false} />);
     // Off in Atelier, running in Studio, not placed in Coffre: every placement deed is the
     // dialog's, even where one space alone would fit.
@@ -220,7 +220,7 @@ describe("the placement deeds with a space selected", () => {
       },
     );
 
-  it("read their plain label in the menu, naming no space, beside « Qui peut l'utiliser… »", () => {
+  it("read their plain label in the menu, naming no space, beside « Gérer l'accès… »", () => {
     const off = renderIn(false, <MenuProbe isActiveHere={false} />, seedSpaceLibrary("inactive"));
     expect(entry(off, "activate")).toBe("Activer|");
     const on = renderIn(false, <MenuProbe isActiveHere />, seedSpaceLibrary("active"));

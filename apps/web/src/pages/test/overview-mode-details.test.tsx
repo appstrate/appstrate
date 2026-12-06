@@ -2,7 +2,7 @@
 
 /**
  * « Tous les espaces » on the surfaces of one resource and on the shell: the sidebar counts the
- * runs of every reached space, the integration header's « Activer » opens « Qui peut utiliser ».
+ * runs of every reached space, the integration header's « Activer » opens « Accès ».
  */
 
 import { describe, expect, it } from "bun:test";
@@ -114,7 +114,7 @@ describe("an integration header's « Activer »", () => {
       seed(library),
     ).html;
 
-  it("opens « Qui peut utiliser » even for the one space it may switch it on in, in the mode", () => {
+  it("opens « Accès » even for the one space it may switch it on in, in the mode", () => {
     const html = button(
       true,
       row(
@@ -132,7 +132,7 @@ describe("an integration header's « Activer »", () => {
     expect(html).not.toContain("aria-haspopup");
   });
 
-  it("opens « Qui peut utiliser », not a menu, when several are eligible, in the mode", () => {
+  it("opens « Accès », not a menu, when several are eligible, in the mode", () => {
     const html = button(
       true,
       row([

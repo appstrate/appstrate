@@ -97,14 +97,13 @@ export function useCatalogueOriginColumn<
   };
 }
 
-const NO_DEEDS: CatalogueDeeds = { moveHome: false, audience: false, revokeHere: false };
+const NO_DEEDS: CatalogueDeeds = { audience: false, revokeHere: false };
 
 /** The row's deeds, behind the table's standard "…" menu. */
 export function useCatalogueActionsColumn({
   isPending,
   deedsOf,
   onOpen,
-  onMoveHome,
   onShare,
   onRevoke,
 }: {
@@ -112,7 +111,6 @@ export function useCatalogueActionsColumn({
   /** `undefined` for a row the library does not carry: its menu only opens it. */
   deedsOf: (item: CardItem) => CatalogueDeeds | undefined;
   onOpen: (item: CardItem) => void;
-  onMoveHome: (item: CardItem) => void;
   onShare: (item: CardItem) => void;
   onRevoke: (item: CardItem) => void;
 }): DataColumn<CardItem> {
@@ -123,7 +121,6 @@ export function useCatalogueActionsColumn({
       deeds={deedsOf(item) ?? NO_DEEDS}
       isPending={isPending}
       onOpen={onOpen}
-      onMoveHome={onMoveHome}
       onShare={onShare}
       onRevoke={onRevoke}
     />

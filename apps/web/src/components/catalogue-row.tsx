@@ -8,7 +8,7 @@
  */
 import { useTranslation } from "react-i18next";
 import type { LucideIcon } from "lucide-react";
-import { Eye, FolderInput, Share2, X } from "lucide-react";
+import { Eye, Share2, X } from "lucide-react";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@appstrate/ui/components/dropdown-menu";
 import { TableRowActions } from "./table-row-actions";
 import type { CardItem } from "../lib/package-card-item";
@@ -17,7 +17,6 @@ import type { CatalogueDeeds } from "../lib/catalogue-gates";
 interface CatalogueMenuProps {
   item: CardItem;
   deeds: CatalogueDeeds;
-  onMoveHome: (item: CardItem) => void;
   onShare: (item: CardItem) => void;
   /** Takes the package out of the current space (`deeds.revokeHere`). */
   onRevoke: (item: CardItem) => void;
@@ -28,7 +27,6 @@ export function CatalogueMenuItems({
   item,
   deeds,
   open,
-  onMoveHome,
   onShare,
   onRevoke,
 }: CatalogueMenuProps & {
@@ -52,13 +50,7 @@ export function CatalogueMenuItems({
           on — a column in the matrix, the switch on the sheet. A menu item
           could only ever mean the space the app happens to be in. What remains
           are the deeds that act on the package itself. */}
-      {open && (deeds.moveHome || deeds.audience) && <DropdownMenuSeparator />}
-      {deeds.moveHome && (
-        <DropdownMenuItem onClick={() => onMoveHome(item)}>
-          <FolderInput />
-          {t("packages.moveHome")}
-        </DropdownMenuItem>
-      )}
+      {open && deeds.audience && <DropdownMenuSeparator />}
       {deeds.audience && (
         <DropdownMenuItem onClick={() => onShare(item)}>
           <Share2 />
@@ -69,7 +61,7 @@ export function CatalogueMenuItems({
         <>
           <DropdownMenuSeparator />
           {/* Removing takes the package out of the current space, settings and schedules with it:
-              the placement is the only thing a space holds. Other spaces: « Qui peut utiliser ». */}
+              the placement is the only thing a space holds. Other spaces: « Accès ». */}
           <DropdownMenuItem variant="destructive" onClick={() => onRevoke(item)}>
             <X />
             {t("catalogue.removeHere")}

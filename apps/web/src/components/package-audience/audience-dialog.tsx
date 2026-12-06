@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * « Qui peut utiliser « {{name}} » »: the personal spaces the organization offer reaches, and the
- * team spaces, every one through the offer or the ticked ones. Opened from the availability line,
- * « Qui peut l'utiliser… » (`?share=`), every placement deed of « Tous les espaces » (a catalogue
- * card's « Ajouter à… », an integration's « Activer dans… »), and the first activation an
- * organization owner or admin makes of a package nobody uses yet; open to a sharer and to a
+ * « Accès à « {{name}} » »: who edits the package (its owner, which « Changer… » moves), then who
+ * uses it: the personal spaces the organization offer reaches, and the team spaces, every one
+ * through the offer or the ticked ones. Opened from the availability line, « Gérer l'accès… »
+ * (`?share=`), every placement deed of « Tous les espaces » (a catalogue card's « Ajouter à… », an
+ * integration's « Activer dans… »), and the first activation an organization owner or admin makes
+ * of a package nobody uses yet; open to a sharer, to a reader who may move the home, and to a
  * reader holding placement deeds only (`mayOpenAudience`), whose rows they may not change stay
  * locked. A save writes its steps in order (`audiencePlan`); it is not atomic: a refusal stays in
  * the dialog, and saving again plans from the refreshed library.
@@ -26,7 +27,6 @@ import { OrgOfferClosureDialog } from "../org-offer-closure-dialog";
 import { libraryRow, useCatalogueLibrary, type OrgOffer } from "../../hooks/use-library";
 import { fetchPackageDetail, useCreateVersion } from "../../hooks/use-packages";
 import { useSpaces } from "../../hooks/use-spaces";
-import { useSpaceGrant } from "../../hooks/use-permissions";
 import { useSpaceSwitcher } from "../../hooks/use-current-space";
 import { useHereSpaceId } from "../../hooks/use-overview-mode";
 import { useCurrentOrgId } from "../../hooks/use-org";
@@ -38,8 +38,7 @@ import { packageKeys } from "../../lib/query-keys";
 import { isSpaceEnterable } from "../../lib/space-lists";
 import { audiencePlan, narrowingWarnings, type AudienceSpace } from "../../lib/audience-spaces";
 import type { OfferWarning } from "../../lib/org-offer-closure";
-import { AudienceHomeNote } from "./audience-home-note";
-import { homeOwnerKind } from "../../lib/package-owner";
+import { AudienceOwner } from "./audience-owner";
 import { AudiencePersonalSpaces } from "./audience-personal-spaces";
 import { AudienceSpaceList } from "./audience-space-list";
 import { useAudienceSave } from "./use-audience-save";
@@ -57,7 +56,7 @@ export interface PackageAudienceDialogProps {
    * (the catalogue asks about an agent's missing integrations first), and the dialog skips it.
    */
   beforeActivate?: (spaceId: string) => Promise<boolean>;
-  /** Hands over to the move-home dialog from the co-editing note; the caller owns it so two modals never stack. */
+  /** Hands over to the move-home dialog (« Changer… »), for a reader who may move it; the caller owns that dialog so two modals never stack. */
   onMoveHome?: () => void;
   onClose: () => void;
 }
@@ -80,8 +79,8 @@ export function PackageAudienceDialog({
   const save = useAudienceSave(item.id, beforeActivate);
   const loaded = libraryRow(library.data, item.id);
   const publish = useCreateVersion(loaded?.type ?? "agent", item.id);
-  const home = useSpaceGrant(loaded?.home_space_id);
   const homeListed = listing.data?.find((space) => space.id === loaded?.home_space_id);
+  const homeNamed = library.data?.spaces.find((space) => space.id === loaded?.home_space_id);
   // An agent names, under each space it will run in, the integrations still off there.
   const from = loaded
     ? detailSpace(cataloguePlacement(loaded, hereSpaceId), library.data?.spaces ?? [], hereSpaceId)
@@ -192,7 +191,10 @@ export function PackageAudienceDialog({
   // The members page edits the CURRENT space, so reaching the home's means standing in it.
   const homeSpaceId = loaded?.home_space_id;
   const manageMembers =
-    homeSpaceId && home && isSpaceEnterable(home) ? () => switchSpace(homeSpaceId) : undefined;
+    homeSpaceId && homeListed && isSpaceEnterable(homeListed)
+      ? () => switchSpace(homeSpaceId)
+      : undefined;
+  const ownerSpace = homeListed ?? homeNamed;
   const declared = agent?.dependencies.integrations ?? [];
   const missingIn = (spaceId: string) => {
     const names = missingIntegrations(
@@ -223,7 +225,7 @@ export function PackageAudienceDialog({
       >
         {!loaded || !plan ? (
           loading ? (
-            <TextSkeleton lines={4} />
+            <TextSkeleton lines={6} />
           ) : (
             <p className="text-muted-foreground text-sm">
               {t("error.resourceUnavailable", { ns: "common" })}
@@ -231,6 +233,13 @@ export function PackageAudienceDialog({
           )
         ) : (
           <>
+            {ownerSpace && (
+              <AudienceOwner
+                space={ownerSpace}
+                onMoveHome={loaded.home_writable ? onMoveHome : undefined}
+                onManageMembers={manageMembers}
+              />
+            )}
             {plan.offerShown && (
               <AudiencePersonalSpaces
                 value={plan.chosen.personal_spaces}
@@ -341,13 +350,6 @@ export function PackageAudienceDialog({
                   )}
                 </AlertDescription>
               </Alert>
-            )}
-            {loaded.home_shareable && homeListed && (
-              <AudienceHomeNote
-                owner={homeOwnerKind(homeListed)}
-                onMoveHome={onMoveHome}
-                onManageMembers={manageMembers}
-              />
             )}
           </>
         )}

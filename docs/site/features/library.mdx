@@ -17,7 +17,7 @@ A **personal space** takes only what its owner creates, what the organization of
 
 ## Home
 
-The space where you create a package becomes its **home**. Every organization package has one, and a package that belongs to no team lives in the default space. The dashboard words it as ownership: « Appartient à l'organisation » (default space), « Appartient à l'équipe X » or « Vous appartient », and « Changer de propriétaire… » moves it. The API fields stay `home_*`.
+The space where you create a package becomes its **home**. Every organization package has one, and a package that belongs to no team lives in the default space. The dashboard words it as ownership: « Appartient à l'organisation » (default space), « Appartient à l'équipe X » or « Vous appartient ». « Gérer l'accès… » opens the package's access dialog, which names the owner first; « Changer… » there moves it. The API fields stay `home_*`.
 
 - Only people who can write in the home space edit its draft, publish or restore versions, or delete it. Being in another space that uses it grants nothing.
 - Outside its home, a package runs its **latest published version**. The draft runs only for people who can write it.
@@ -53,7 +53,7 @@ curl -X POST https://your-instance/api/packages/@acme/support-triage/shares \
 
 ## Offer to the organization
 
-An organization owner or admin can offer a package to the organization from « Qui peut utiliser », opened from its catalog entry or its own page. The dialog has two parts, which are the two fields of `PUT /api/packages/{scope}/{name}/org-offer` with the required body `{ "personal_spaces": "none" | "admins" | "all", "all_team_spaces": true | false }`. An offer places and activates the package in every space it reaches that holds no row of its own.
+An organization owner or admin can offer a package to the organization from « Accès » (« Gérer l'accès… »), opened from its catalog entry or its own page. Below the owner, the dialog has two parts, which are the two fields of `PUT /api/packages/{scope}/{name}/org-offer` with the required body `{ "personal_spaces": "none" | "admins" | "all", "all_team_spaces": true | false }`. An offer places and activates the package in every space it reaches that holds no row of its own.
 
 - **« Dans les espaces personnels »** (`personal_spaces`): « Personne » (`none`), « Les administrateurs » (`admins`: the personal space of each organization owner and admin, so they can try a package before offering it to everyone) or « Tous les membres » (`all`).
 - **« Dans les espaces d'équipe »** (`all_team_spaces`): « Tous les espaces d'équipe » (`true`) places the package in every team space, current and future. Otherwise you choose team spaces one by one, which are [shares](#sharing), not part of the offer. Unticking « Tous les espaces d'équipe » keeps every team space it reached (the home aside) as a chosen one, with its on or off state.

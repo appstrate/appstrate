@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * « Qui peut utiliser », unticking « Tous les espaces d'équipe ». The offer reached every team
+ * « Accès », unticking « Tous les espaces d'équipe ». The offer reached every team
  * space; one space runs the agent through it, another switched it off. Unticking keeps both as
  * they stand (the server turns the offer's placements into the spaces' own, in the same `PUT`),
  * « Retirer » takes the switched-off one away after the offer, and the personal radio group
@@ -38,7 +38,7 @@ test("unticking every team space keeps the spaces the offer reached, and one is 
   try {
     await page.goto(`/agents/${scope}/${name}`);
     await page.getByRole("button", { name: "Actions", exact: true }).click();
-    await page.getByRole("menuitem", { name: /Qui peut l'utiliser|Who can use it/ }).click();
+    await page.getByRole("menuitem", { name: /Gérer l'accès…|Manage access…/ }).click();
     const dialog = page.getByRole("dialog");
 
     // The personal axis is one radio group: « Tous les membres » checks it, the rest unchecks.

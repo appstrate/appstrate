@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Whether an activation asks « Qui peut utiliser » first (`audienceAsked`): only an organization
+ * Whether an activation asks « Accès » first (`audienceAsked`): only an organization
  * owner or admin, only while nobody chose an audience, and only where the activation either
  * cannot happen without an offer or is the package's first use anywhere.
  */

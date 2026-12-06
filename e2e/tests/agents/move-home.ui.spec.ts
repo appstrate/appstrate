@@ -32,7 +32,11 @@ test("moving an agent explains schedule deactivation while the count is pending"
   try {
     await page.goto("/agents/" + pkg);
     await page.getByRole("button", { name: "Actions", exact: true }).first().click();
-    await page.getByRole("menuitem", { name: /Changer de propriétaire|Change owner/ }).click();
+    // The owner is moved from « Accès »: its « Changer… » hands over to the move dialog.
+    await page.getByRole("menuitem", { name: /Gérer l'accès…|Manage access…/ }).click();
+    const access = page.getByRole("dialog", { name: /Accès à|Access to/ });
+    await access.getByRole("button", { name: /^(Changer…|Change…)$/ }).click();
+    await expect(access).toHaveCount(0);
     const modal = page.getByRole("dialog", { name: /Changer de propriétaire|Change owner/ });
     await expect(modal).toBeVisible();
     await expect.poll(() => held).toBe(true);

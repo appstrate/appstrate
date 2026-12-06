@@ -246,8 +246,10 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    (the trigger is then the menu of the spaces), and no entry when none grants it. Build it with
    `components/space-deed.ts`, and never twice on one page: an integration's « Activer » is its
    header button, not a menu entry. Placing a package (activate, deactivate, remove) is not one in
-   « Tous les espaces »: there every placement deed opens « Qui peut utiliser », which decides
-   every space at once. A space is named with `SpaceName`/`SpaceNameOf`, several with
+   « Tous les espaces »: there every placement deed opens « Accès » (« Gérer l'accès… »), which
+   decides every space at once. That dialog opens on the package's owner (its home space, who may
+   edit it, « Changer… » for a reader who may move it, the one door to `MoveHomeSpaceDialog`),
+   then who uses it. A space is named with `SpaceName`/`SpaceNameOf`, several with
    `SpaceTileStack`; the integrations an agent connects to, on its card, its row or a run's line in the chat, with
    `IntegrationLogoStack` (`@appstrate/ui/components/integration-logo-stack`). Both are `TileStack`
    (`@appstrate/ui/components/tile-stack`), the one overlapping
@@ -747,7 +749,7 @@ surface that picks a model uses this component.
 - **An action that needs a space it does not name** in « Tous les espaces » never asks in a
   dialog: with several eligible spaces its trigger is their menu (`SpaceChoiceDropdown`, or
   `MenuAction.inSpaces`), with one it acts there (`useSpaceAction`). Placing a package is the
-  exception: it opens « Qui peut utiliser » (the catalogue's « Ajouter à… » included). Its dialog passes `inSpace` to `Modal`/`FormModal`.
+  exception: it opens « Accès » (the catalogue's « Ajouter à… » included). Its dialog passes `inSpace` to `Modal`/`FormModal`.
 - **Two kinds of modal, nothing in between.**
   - **State** (the default): a `useState` in the component that offers it, mounted
     while open (`{open && <FooModal onClose={() => setOpen(false)} />}`). Creations,

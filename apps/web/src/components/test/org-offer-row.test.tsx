@@ -2,7 +2,8 @@
 
 /**
  * The audience of a package on its sheet: the line names it on its two axes and offers
- * « Modifier » to a reader who may change the audience or switch the package in a space, the
+ * « Modifier » to a reader who may change the audience, move the home or switch the package in a
+ * space, the
  * requests are `PUT {personal_spaces, all_team_spaces}`/`DELETE …/org-offer`, and the sheet only
  * names the spaces it runs in. The harness renders static markup, so the dialog (a portal) is
  * covered by its personal-space control, its team-space list, its pure rules
@@ -103,12 +104,10 @@ describe("the audience line", () => {
   });
 
   it("is hidden when the package is not offerable, not offered and switchable nowhere", () => {
-    expect(
-      render(<OrgOfferRow item={pkg({ org_offerable: false, home_shareable: false })} />),
-    ).toBe("");
+    const none = { org_offerable: false, home_shareable: false, home_writable: false };
+    expect(render(<OrgOfferRow item={pkg(none)} />)).toBe("");
     const refused = pkg({
-      org_offerable: false,
-      home_shareable: false,
+      ...none,
       activation: [{ spaceId: "spc_a", activate: "forbidden", deactivate: "forbidden" }],
     });
     expect(render(<OrgOfferRow item={refused} />)).toBe("");
@@ -116,6 +115,13 @@ describe("the audience line", () => {
 
   it("offers « Modifier » to a reader who may only share it", () => {
     const html = render(<OrgOfferRow item={pkg({ org_offerable: false })} />);
+    expect(html).toContain(EDIT);
+  });
+
+  it("offers « Modifier » to a reader who may only move its home, the dialog's « Changer… »", () => {
+    const html = render(
+      <OrgOfferRow item={pkg({ org_offerable: false, home_shareable: false })} />,
+    );
     expect(html).toContain(EDIT);
   });
 
@@ -136,7 +142,12 @@ describe("the audience line", () => {
   it("shows a plain row on a package the deployment already activates, « Modifier » only for a space switch", () => {
     const html = render(
       <OrgOfferRow
-        item={pkg({ org_offerable: false, home_shareable: false, active_by_default: true })}
+        item={pkg({
+          org_offerable: false,
+          home_shareable: false,
+          home_writable: false,
+          active_by_default: true,
+        })}
       />,
     );
     expect(html).toContain(settingsFr["catalogue.orgOffer.defaultActive"]);
@@ -168,7 +179,12 @@ describe("the audience line", () => {
   it("shows a standing offer as text to a reader who may not change it", () => {
     const html = render(
       <OrgOfferRow
-        item={pkg({ org_offerable: false, home_shareable: false, org_offer: EVERYONE })}
+        item={pkg({
+          org_offerable: false,
+          home_shareable: false,
+          home_writable: false,
+          org_offer: EVERYONE,
+        })}
       />,
     );
     expect(html).toContain(line("audience.personal.all.label", settingsFr["teamSpaces.all"]));
@@ -375,7 +391,7 @@ describe("the sheet", () => {
     );
   }
 
-  it("carries neither the offer row nor the spaces line: « Qui peut l'utiliser… » lives in the Actions menu", () => {
+  it("carries neither the offer row nor the spaces line: « Gérer l'accès… » lives in the Actions menu", () => {
     const html = sheet(
       pkg({
         org_offer: EVERYONE,

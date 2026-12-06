@@ -4,7 +4,7 @@
  * The integration header's « Activer », the page's one place for it. With a space selected it
  * shows while the integration is off there, held back with the reason when the reader may not
  * switch it on. In « Tous les espaces » it shows while some space is left where the reader may
- * switch it on, and opens « Qui peut utiliser » (`?share=`, mounted by the page's Actions menu),
+ * switch it on, and opens « Accès » (`?share=`, mounted by the page's Actions menu),
  * which decides every space at once.
  */
 

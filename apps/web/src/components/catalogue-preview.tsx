@@ -5,7 +5,7 @@
  * the panel and claim the current space for a package that may not be in it).
  *
  * Answers what it is, where it runs and what it needs; who can use it and the spaces it
- * runs in are changed from the package's Actions menu (« Qui peut l'utiliser… »). Skills are named, never
+ * runs in are changed from the package's Actions menu (« Gérer l'accès… »). Skills are named, never
  * linked: one not shared to the reader's space would 404.
  */
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";

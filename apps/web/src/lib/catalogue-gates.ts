@@ -65,14 +65,19 @@ export function mayRemoveFromSpace(
 }
 
 /**
- * Whether « Qui peut utiliser » is the reader's to open: they may set the organization offer
- * (`org_offerable`), share the package (`home_shareable`), or hold a placement deed in one of the library's spaces (switch it on where it does not run,
- * off where it runs, or take a share out). The dialog enables only the rows they may change.
+ * Whether « Accès » is the reader's to open: they may set the organization offer
+ * (`org_offerable`), share the package (`home_shareable`), move its home (`home_writable`, the
+ * owner's « Changer… »), or hold a placement deed in one of the library's spaces (switch it on
+ * where it does not run, off where it runs, or take a share out). The dialog enables only what
+ * they may change.
  */
 export function mayOpenAudience(
-  pkg: Pick<LibraryPackageItem, "org_offerable" | "home_shareable" | "placements" | "activation">,
+  pkg: Pick<
+    LibraryPackageItem,
+    "org_offerable" | "home_shareable" | "home_writable" | "placements" | "activation"
+  >,
 ): boolean {
-  if (pkg.org_offerable || pkg.home_shareable) return true;
+  if (pkg.org_offerable || pkg.home_shareable || pkg.home_writable) return true;
   return pkg.activation.some(({ spaceId }) => {
     const runs = pkg.placements.some(
       (placement) => placement.space_id === spaceId && placement.state === "active",
@@ -95,13 +100,11 @@ export function removalLeavesPage(
 }
 
 export interface CatalogueDeeds {
-  /** `home_writable`: moving is the same authority as editing. */
-  moveHome: boolean;
-  /** « Qui peut l'utiliser… »: {@link mayOpenAudience}. */
+  /** « Gérer l'accès… »: {@link mayOpenAudience}. */
   audience: boolean;
   /**
    * « Retirer » out of the current space: a sharer where it is shared there, its recipient where
-   * {@link mayRemoveFromSpace}. Never in « Tous les espaces »: « Qui peut utiliser » removes there.
+   * {@link mayRemoveFromSpace}. Never in « Tous les espaces »: « Accès » removes there.
    */
   revokeHere: boolean;
 }
@@ -117,7 +120,6 @@ export function catalogueDeeds(
     (placement) => placement.space_id === currentSpaceId && placement.via === "shared",
   );
   return {
-    moveHome: pkg.home_writable === true,
     audience: mayOpenAudience(pkg),
     revokeHere:
       !!currentSpaceId &&

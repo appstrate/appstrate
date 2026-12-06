@@ -398,7 +398,7 @@ test("a guest switches an offered agent back on from the catalogue", async ({
   }
 });
 
-test("a draft-only agent is published from « Qui peut utiliser » itself, then placed", async ({
+test("a draft-only agent is published from « Accès » itself, then placed", async ({
   browser,
   browserCtx,
   apiClient,
@@ -424,7 +424,7 @@ test("a draft-only agent is published from « Qui peut utiliser » itself, then 
   try {
     await page.goto(`/agents/${scope}/${name}`);
     await page.getByRole("button", { name: "Actions", exact: true }).click();
-    await page.getByRole("menuitem", { name: /Qui peut l'utiliser|Who can use it/ }).click();
+    await page.getByRole("menuitem", { name: /Gérer l'accès…|Manage access…/ }).click();
     await page.getByTestId(`audience-space-${destination.id}`).click();
 
     // The admin may activate there, so the tick goes through the activation door, which places

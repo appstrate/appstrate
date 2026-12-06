@@ -5,8 +5,8 @@
  *
  * With a working space, the working space is the context: « Ajouter » adds it there in one
  * click, and « Ajouté » says it runs there, a state, not a control (removal there lives in the
- * package's menu). In « Tous les espaces » no space is the context: the slot opens « Qui peut
- * utiliser » (`onOpenAudience`), which decides every space at once, under « Ajouter à… » while a
+ * package's menu). In « Tous les espaces » no space is the context: the slot opens « Accès »
+ * (`onOpenAudience`), which decides every space at once, under « Ajouter à… » while a
  * space is left to add it to, else the count of the spaces it runs in. Without `onOpenAudience`
  * (the dialog is not the reader's) the count stands alone.
  *
@@ -49,7 +49,7 @@ export function CatalogueAddButton({
   busy: boolean;
   /** Adds it to the working space. */
   onAdd: (spaceId: string) => void;
-  /** Opens « Qui peut utiliser » on the package, in « Tous les espaces »; absent when not the reader's. */
+  /** Opens « Accès » on the package, in « Tous les espaces »; absent when not the reader's. */
   onOpenAudience?: () => void;
 }) {
   const { t } = useTranslation("settings");

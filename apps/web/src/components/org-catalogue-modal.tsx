@@ -131,7 +131,7 @@ export function OrgCatalogueModal({
 }) {
   const { t } = useTranslation(["settings", "agents", "common"]);
   // « Here »: the working space, none in « Tous les espaces », where the catalogue claims no
-  // space (no « ici », no bulk activation): a card's « Ajouter à… » opens « Qui peut utiliser »,
+  // space (no « ici », no bulk activation): a card's « Ajouter à… » opens « Accès »,
   // and the « Par espace » matrix names the space of every deed.
   const spaceId = useHereSpaceId();
   const { currentOrg } = useOrg();
@@ -287,8 +287,8 @@ export function OrgCatalogueModal({
   const nextClosure = () => setClosures((queue) => queue.slice(1));
   const [movingHome, setMovingHome] = useState<string | null>(null);
   const share = useUrlModal(SHARE_PARAM);
-  // « Qui peut utiliser » on the package the URL names: « Qui peut l'utiliser… », or in « Tous les
-  // espaces » a card's « Ajouter à… ».
+  // « Accès » on the package the URL names: « Gérer l'accès… », or in « Tous les espaces » a
+  // card's « Ajouter à… »; its owner's « Changer… » hands over to moving the home.
   const sharedRow = share.value ? rowOf({ id: share.value }) : undefined;
   const [removing, setRemoving] = useState<RemovalTarget | null>(null);
   // « Retirer » acts in the current space only (`revokeHere`).
@@ -501,7 +501,6 @@ export function OrgCatalogueModal({
     isPending: activate.isPending,
     deedsOf,
     onOpen: (item) => preview.open(item.id),
-    onMoveHome: (item) => setMovingHome(item.id),
     onShare: (item) => share.open(item.id),
     onRevoke: revokeHere,
   });
@@ -646,7 +645,6 @@ export function OrgCatalogueModal({
                       }
                     : undefined
                 }
-                onMoveHome={(item) => setMovingHome(item.id)}
                 onShare={(item) => share.open(item.id)}
                 onRevoke={revokeHere}
               />
@@ -747,7 +745,7 @@ export function OrgCatalogueModal({
 
       <RemoveFromSpaceConfirm removal={removing} onClose={() => setRemoving(null)} />
       {/* The dialogs mount only when their deed is the reader's; a URL names the shared package. */}
-      {movingHome && deedsOf({ id: movingHome })?.moveHome && (
+      {movingHome && rowOf({ id: movingHome })?.home_writable && (
         <MoveHomeSpaceDialog
           onClose={() => setMovingHome(null)}
           packageId={movingHome}
@@ -759,10 +757,14 @@ export function OrgCatalogueModal({
         <PackageAudienceDialog
           item={sharedRow}
           beforeActivate={(targetSpaceId) => askClosure(toCardItem(sharedRow), targetSpaceId)}
-          onMoveHome={() => {
-            share.close();
-            setMovingHome(sharedRow.id);
-          }}
+          onMoveHome={
+            sharedRow.home_writable
+              ? () => {
+                  share.close();
+                  setMovingHome(sharedRow.id);
+                }
+              : undefined
+          }
           onClose={share.close}
         />
       )}
