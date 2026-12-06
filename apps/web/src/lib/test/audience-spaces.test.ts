@@ -100,9 +100,11 @@ describe("the team spaces' rows", () => {
   it("switches a ticked space on, or places it for its members where the reader may only share", () => {
     expect(afterOf(pkg(), ADMINS, { ticks: { spc_new: true } }).spc_new).toBe("active");
     const shareOnly = pkg({ activation: [] });
+    // Until the save: once written, the placement reads « off » like any inactive one.
     expect(afterOf(shareOnly, ADMINS, { ticks: { spc_new: true } }).spc_new).toBe(
       "awaitingMembers",
     );
+    expect(afterOf(shareOnly, ADMINS).spc_new).toBe("absent");
   });
 
   it("locks a space the reader may not change, says why, and ignores its tick", () => {
@@ -179,32 +181,36 @@ describe("unticking a space, and « Retirer »", () => {
     expect(rowOf(sharedOn, ON.id, { teamsListed: false }).removable).toBe(false);
   });
 
-  it("ticks and locks a placement left for its members, which only « Retirer » takes away", () => {
+  it("shows a saved share as off, locked with its refusal for a reader who may not switch it on", () => {
     const placedForMembers = pkg({
       placements: [at(NEW.id, "shared", "inactive")],
       activation: [{ spaceId: NEW.id, activate: "forbidden", deactivate: "allowed" }],
     });
     for (const tick of [true, false]) {
       expect(rowOf(placedForMembers, NEW.id, { ticks: { spc_new: tick } })).toMatchObject({
-        after: "awaitingMembers",
+        after: "off",
         verb: null,
-        refusal: null,
+        refusal: "activate",
         write: null,
         removable: true,
       });
     }
     expect(rowOf(placedForMembers, NEW.id, { removals: new Set([NEW.id]) }).write).toBe("remove");
+    // A reader who may switch it on sees the same unticked row, tickable.
+    expect(rowOf(pkg({ placements: placedForMembers.placements }), NEW.id)).toMatchObject({
+      after: "off",
+      verb: "activate",
+    });
   });
 
-  it("keeps a space that switched the offer off « off » while the offer reaches every team space", () => {
+  it("keeps a space that switched the offer off « off », with or without the offer", () => {
     const switchedOff = pkg({
       org_offer: ADMINS_TEAMS,
       placements: [at(OFF.id, "organization", "inactive")],
       activation: [{ spaceId: OFF.id, activate: "forbidden", deactivate: "allowed" }],
     });
     expect(rowOf(switchedOff, OFF.id, { next: ADMINS_TEAMS }).after).toBe("off");
-    // Left as the space's own placement, it waits for its members.
-    expect(rowOf(switchedOff, OFF.id).after).toBe("awaitingMembers");
+    expect(rowOf(switchedOff, OFF.id)).toMatchObject({ after: "off", refusal: "activate" });
   });
 });
 

@@ -35,6 +35,7 @@ import { cataloguePlacement, detailSpace } from "../../lib/catalogue-placement";
 import { errorMessage } from "../../lib/mutation-error";
 import { isOwnPersonalSpace } from "../../lib/own-personal-space";
 import { packageKeys } from "../../lib/query-keys";
+import { grantsRoute } from "../../lib/route-access";
 import { isSpaceEnterable } from "../../lib/space-lists";
 import { audiencePlan, narrowingWarnings, type AudienceSpace } from "../../lib/audience-spaces";
 import type { OfferWarning } from "../../lib/org-offer-closure";
@@ -56,7 +57,7 @@ export interface PackageAudienceDialogProps {
    * (the catalogue asks about an agent's missing integrations first), and the dialog skips it.
    */
   beforeActivate?: (spaceId: string) => Promise<boolean>;
-  /** Hands over to the move-home dialog (« Changer… »), for a reader who may move it; the caller owns that dialog so two modals never stack. */
+  /** Hands over to the move-home dialog (« Changer… »); the caller passes it only to a reader who may move the home, and owns that dialog so two modals never stack. */
   onMoveHome?: () => void;
   onClose: () => void;
 }
@@ -97,8 +98,9 @@ export function PackageAudienceDialog({
   );
   /** The placements the reader marked « Retirer », once confirmed. */
   const [removals, setRemovals] = useState<ReadonlySet<string>>(() => new Set());
-  /** The space whose « Retirer » awaits its confirmation. */
+  /** The space whose « Retirer » awaits its confirmation, kept while the confirmation fades out. */
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [needsVersion, setNeedsVersion] = useState(false);
@@ -188,10 +190,18 @@ export function PackageAudienceDialog({
     }
   };
 
-  // The members page edits the CURRENT space, so reaching the home's means standing in it.
+  // The members page edits the CURRENT space, so reaching the home's means standing in it, with
+  // that page's grant there.
   const homeSpaceId = loaded?.home_space_id;
   const manageMembers =
-    homeSpaceId && homeListed && isSpaceEnterable(homeListed)
+    homeSpaceId &&
+    homeListed &&
+    isSpaceEnterable(homeListed) &&
+    grantsRoute(
+      "/workspace-settings/members",
+      (permission) => homeListed.permissions.includes(permission),
+      homeListed.shows_studio,
+    )
       ? () => switchSpace(homeSpaceId)
       : undefined;
   const ownerSpace = homeListed ?? homeNamed;
@@ -236,7 +246,7 @@ export function PackageAudienceDialog({
             {ownerSpace && (
               <AudienceOwner
                 space={ownerSpace}
-                onMoveHome={loaded.home_writable ? onMoveHome : undefined}
+                onMoveHome={onMoveHome}
                 onManageMembers={manageMembers}
               />
             )}
@@ -282,8 +292,10 @@ export function PackageAudienceDialog({
                 }}
                 onMarkRemoval={(spaceId, marked) => {
                   setError(null);
-                  if (marked) setConfirming(spaceId);
-                  else setRemovals((prev) => new Set([...prev].filter((id) => id !== spaceId)));
+                  if (marked) {
+                    setConfirming(spaceId);
+                    setConfirmOpen(true);
+                  } else setRemovals((prev) => new Set([...prev].filter((id) => id !== spaceId)));
                 }}
                 all={plan.allTeams}
                 onAllChange={
@@ -356,14 +368,14 @@ export function PackageAudienceDialog({
       </FormModal>
       {/* A removal takes the space's settings and schedules: confirmed before it is marked. */}
       <ConfirmModal
-        open={confirming !== null}
-        onClose={() => setConfirming(null)}
+        open={confirmOpen}
+        onClose={() => setConfirmOpen(false)}
         title={t("catalogue.revokeTitle", { space: confirmingLabel })}
         description={t("catalogue.revokeConfirm", { name, space: confirmingLabel })}
         confirmLabel={t("catalogue.revokeAction")}
         onConfirm={() => {
           if (confirming) setRemovals((prev) => new Set(prev).add(confirming));
-          setConfirming(null);
+          setConfirmOpen(false);
         }}
       />
     </>

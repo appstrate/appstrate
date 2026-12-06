@@ -35,13 +35,19 @@ export interface AudienceSpace {
 
 type SpaceVerb = "activate" | "share" | "deactivate" | "remove";
 
-/** What a space holds once saved: `awaitingMembers` is placed for its members to switch on. */
+/** What a tick sends; taking a placement away is « Retirer » alone. */
+type RowVerb = Exclude<SpaceVerb, "remove">;
+
+/**
+ * What a space holds once saved. `awaitingMembers` is only ever this session's `share`: a standing
+ * inactive placement is `off` for every reader.
+ */
 type SpaceAfter = "viaOffer" | "active" | "off" | "awaitingMembers" | "absent";
 
 export interface AudienceSpaceRow extends AudienceSpace {
   after: SpaceAfter;
   /** The write a tick away from what the offer leaves sends; `null` locks the checkbox. */
-  verb: SpaceVerb | null;
+  verb: RowVerb | null;
   refusal: ActivationRefusal | null;
   /** The write this row adds to the save. */
   write: SpaceVerb | null;
@@ -59,25 +65,15 @@ function placementUnder(row: AudienceRow, spaceId: string, next: OrgOffer) {
   return { ...placement, via: "shared" as const };
 }
 
-/**
- * Placed off where the reader may not switch it on but its members may: waiting for them. Under
- * `all_team_spaces` an inactive placement is the space having switched the offer off.
- */
-function projectedAfter(
-  row: AudienceRow,
-  spaceId: string,
-  placement: LibraryPlacement | undefined,
-  next: OrgOffer,
-): SpaceAfter {
+/** The placement's own state, whoever reads it: an inactive one is off. */
+function projectedAfter(placement: LibraryPlacement | undefined, next: OrgOffer): SpaceAfter {
   if (!placement || placement.state === "none") return next.all_team_spaces ? "viaOffer" : "absent";
-  if (placement.state === "inactive") {
-    const membersOnly = activationGate(row, spaceId, true).refusal === "activate";
-    return !next.all_team_spaces && membersOnly ? "awaitingMembers" : "off";
-  }
+  if (placement.state === "inactive") return "off";
   return placement.via === "organization" ? "viaOffer" : "active";
 }
 
-const runs = (after: SpaceAfter) => after === "active" || after === "viaOffer";
+/** The package runs there once saved: the row's checkbox is ticked. */
+export const runs = (after: SpaceAfter) => after === "active" || after === "viaOffer";
 
 /** A placement of its own the reader may take away; an offer reaching the space would place it again. */
 function removable(
@@ -93,14 +89,16 @@ function removable(
   );
 }
 
-/** Unticking only ever switches off; a placement waiting for its members takes no tick. */
+/**
+ * Unticking only ever switches off. A space not placed that the reader may share to but not switch
+ * on takes `share`: placed for its members to switch on.
+ */
 function spaceVerb(
   row: AudienceRow,
   space: AudienceSpace,
   placement: LibraryPlacement | undefined,
   projected: SpaceAfter,
-): { verb: SpaceVerb | null; refusal: ActivationRefusal | null } {
-  if (projected === "awaitingMembers") return { verb: null, refusal: null };
+): { verb: RowVerb | null; refusal: ActivationRefusal | null } {
   const active = !runs(projected);
   const gate = activationGate(row, space.id, active);
   if (gate.allowed) return { verb: active ? "activate" : "deactivate", refusal: null };
@@ -142,7 +140,7 @@ export function audienceSpaceRows(
   ];
   return ordered.map((space) => {
     const placement = placementUnder(row, space.id, next);
-    const projected = projectedAfter(row, space.id, placement, next);
+    const projected = projectedAfter(placement, next);
     const { verb, refusal } = spaceVerb(row, space, placement, projected);
     const mayRemove = teamsListed && removable(row, space.id, next, placement);
     const tick = teamsListed && verb ? ticks[space.id] : undefined;

@@ -7,8 +7,8 @@
  * `/catalogue/agent?view=spaces` renders the three axes the model has — home, share,
  * activation — and every one of them is actionable from the row: a Provenance
  * column for the home, one activation switch per space, and the row's « … » menu
- * opening « Accès », whose owner's « Changer… » moves the home and whose « Retirer » withdraws a
- * share. A single cell meaning "a `space_packages` row exists here" can say none of it: it tells
+ * opening « Accès », whose « Retirer » withdraws a share (the home move below goes through the
+ * API). A single cell meaning "a `space_packages` row exists here" can say none of it: it tells
  * a home from a share not at all, has nowhere to show a share, and gives one act two buttons.
  * So the four acts below have to work, on one screen:
  *

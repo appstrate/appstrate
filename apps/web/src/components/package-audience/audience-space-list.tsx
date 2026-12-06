@@ -3,9 +3,9 @@
 /**
  * The team spaces of « Accès » (`TeamSpacesPicker`): every one through the offer, or
  * one checkbox per space, each drawn with its tile, ticked where the package will run (or wait for
- * its members) once saved. A row notes what the tick cannot say (waiting for its members, off
- * with its settings kept, removed on save), else why it is locked, else what an agent still misses
- * where it will run. Unticking switches a space off; a placement the reader may take away offers
+ * its members, a share this session writes) once saved. A row notes what the tick cannot say
+ * (waiting for its members, added but off, removed on save), else why it is locked, else what an
+ * agent still misses where it will run. Unticking switches a space off; a placement the reader may take away offers
  * « Retirer », undone by « Annuler » until the save, its checkbox locked meanwhile.
  */
 
@@ -15,7 +15,7 @@ import { Button } from "@appstrate/ui/components/button";
 import { TeamSpacesPicker } from "../team-spaces-picker";
 import { spaceLabel } from "../../lib/space-label";
 import { ACTIVATION_REFUSAL_KEY } from "../../lib/catalogue-gates";
-import type { AudienceSpaceRow } from "../../lib/audience-spaces";
+import { runs, type AudienceSpaceRow } from "../../lib/audience-spaces";
 
 export function AudienceSpaceList({
   rows,
@@ -48,15 +48,12 @@ export function AudienceSpaceList({
   allSummary: ReactNode;
 }) {
   const { t } = useTranslation(["settings", "common"]);
-  const running = (row: AudienceSpaceRow) => row.after === "active" || row.after === "viaOffer";
   const noteOf = (row: AudienceSpaceRow) => {
     const refusal =
       !row.verb && row.refusal ? t(ACTIVATION_REFUSAL_KEY[row.refusal], { ns: "common" }) : null;
     if (row.after === "awaitingMembers") return t("audience.space.awaitingMembers");
     if (row.after === "off") {
-      const off = t(
-        feminine ? "audience.space.switchedOff_integration" : "audience.space.switchedOff",
-      );
+      const off = t(feminine ? "audience.space.placedOff_integration" : "audience.space.placedOff");
       // Locked too: the reader still learns why.
       return refusal ? `${off} · ${refusal}` : off;
     }
@@ -65,7 +62,7 @@ export function AudienceSpaceList({
         feminine ? "audience.space.removedOnSave_integration" : "audience.space.removedOnSave",
       );
     }
-    return refusal ?? (running(row) ? (hint?.(row.id) ?? null) : null);
+    return refusal ?? (runs(row.after) ? (hint?.(row.id) ?? null) : null);
   };
   return (
     <TeamSpacesPicker
@@ -79,7 +76,7 @@ export function AudienceSpaceList({
         const removing = row.write === "remove";
         return {
           space: row,
-          checked: running(row) || row.after === "awaitingMembers",
+          checked: runs(row.after) || row.after === "awaitingMembers",
           disabled: !row.verb || removing,
           marker: row.id === hereSpaceId && (
             <span className="bg-primary/15 text-primary rounded px-1 text-[10px] leading-4 font-medium">

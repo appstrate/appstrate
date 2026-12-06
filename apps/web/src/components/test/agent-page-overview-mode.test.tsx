@@ -111,15 +111,17 @@ function MenuProbe({
   isActiveHere,
   source = "local",
   deletable = false,
+  writable = false,
 }: {
   isActiveHere?: boolean;
   source?: AgentDetail["source"];
   deletable?: boolean;
+  writable?: boolean;
 }) {
   const { sections } = usePackageActions({
     packageId: PACKAGE_ID,
     type: "agent",
-    detail: reporter({ source, home_deletable: deletable }),
+    detail: reporter({ source, home_deletable: deletable, home_writable: writable }),
     isHistoricalVersion: false,
     isActiveHere,
     agent: {
@@ -169,18 +171,25 @@ describe("the Actions menu in the mode", () => {
     );
   });
 
-  it("offers none of them where no space allows it", () => {
-    const html = renderIn(true, <MenuProbe />, (qc) =>
-      qc.setQueryData(
-        $api.queryOptions("get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } })
-          .queryKey,
-        { ...LIBRARY, packages: { ...LIBRARY.packages, agent: [] } },
-      ),
+  const noDeeds = (qc: QueryClient) =>
+    qc.setQueryData(
+      $api.queryOptions("get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } })
+        .queryKey,
+      { ...LIBRARY, packages: { ...LIBRARY.packages, agent: [] } },
     );
+
+  it("offers none of them where no space allows it", () => {
+    const html = renderIn(true, <MenuProbe />, noDeeds);
     expect(entry(html, "activate")).toBeNull();
     expect(entry(html, "deactivate")).toBeNull();
     expect(entry(html, "remove-here")).toBeNull();
     expect(entry(html, "share")).toBeNull();
+  });
+
+  it("opens « Gérer l'accès… » to a writer who may not share, for its « Changer… »", () => {
+    // `home_shareable: false` and no placement deed: editing the package is the one way in.
+    expect(renderIn(true, <MenuProbe writable />, noDeeds)).toContain(`<li>${AUDIENCE}</li>`);
+    expect(entry(renderIn(true, <MenuProbe />, noDeeds), "share")).toBeNull();
   });
 
   it("CONTROL: acts in the working space out of the mode", () => {

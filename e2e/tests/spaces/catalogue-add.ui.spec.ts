@@ -5,7 +5,7 @@
  * that space in one click and turns into « Ajouté ». In « Tous les espaces » no space is the
  * context: the same card opens « Accès », those where the package already runs ticked,
  * and ticking one and saving posts to THAT space, never the hidden working one; unticking
- * switches it off there, keeping the placement, and « Retirer » takes it out.
+ * switches it off there, keeping the placement.
  */
 
 import type { Locator, Page } from "@playwright/test";

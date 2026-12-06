@@ -5,9 +5,11 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
 import { SpaceName, type SpaceListed } from "../space-name";
 import { homeOwnerKind } from "../../lib/package-owner";
+import { isOwnPersonalSpace } from "../../lib/own-personal-space";
 
 /** The home as the reader's listing draws it, or by name alone when the listing lacks it. */
-export type OwnerSpace = (SpaceListed & { isDefault: boolean }) | { name: string };
+export type OwnerSpace =
+  (SpaceListed & { isDefault: boolean; access: "member" | "none" }) | { name: string };
 
 const WHO_EDITS = {
   organization: "packages.homeOrg",
@@ -16,9 +18,9 @@ const WHO_EDITS = {
 } as const;
 
 /**
- * The top of « Accès »: the home space owning the package, whose members allowed to edit packages
- * edit, publish, delete and share it (RBAC §6.9). « Changer… » hands over to moving the home. A
- * home known by name alone says nothing of its members.
+ * The top of « Accès »: the home space owning the package; editing and publishing it follow the
+ * home's write grant. « Changer… » hands over to moving the home. A home known by name alone says
+ * nothing of its members.
  */
 export function AudienceOwner({
   space,
@@ -26,7 +28,7 @@ export function AudienceOwner({
   onManageMembers,
 }: {
   space: OwnerSpace;
-  /** Absent for a reader who may not move the home (`home_writable`). */
+  /** Passed by the caller only for a reader who may move the home. */
   onMoveHome?: () => void;
   /** Stands in the home space; absent when the caller cannot enter it. */
   onManageMembers?: () => void;
@@ -34,8 +36,9 @@ export function AudienceOwner({
   const { t } = useTranslation("settings");
   const listed = "personal" in space ? space : null;
   const kind = listed && homeOwnerKind(listed);
-  // An orphaned personal home is somebody else's: the « yours » sentence does not apply.
-  const whoEdits = kind && !listed?.orphaned_at ? WHO_EDITS[kind] : null;
+  // A personal home that is not the reader's own gets no sentence: « yours » would be false.
+  const whoEdits =
+    kind && (kind !== "personal" || isOwnPersonalSpace(listed)) ? WHO_EDITS[kind] : null;
   // A personal space takes no other member (`personal_space_has_no_members`).
   const members = kind && kind !== "personal" ? onManageMembers : undefined;
   return (

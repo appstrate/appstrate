@@ -109,8 +109,8 @@ describe("AudienceSpaceList", () => {
 
   const NOTES = [
     "audience.space.awaitingMembers",
-    "audience.space.switchedOff",
-    "audience.space.switchedOff_integration",
+    "audience.space.placedOff",
+    "audience.space.placedOff_integration",
     "audience.space.removedOnSave",
     "audience.space.removedOnSave_integration",
   ] as const;
@@ -119,17 +119,17 @@ describe("AudienceSpaceList", () => {
 
   it("notes the state a tick cannot say: waiting for its members, off, removed on save", () => {
     expect(noteOf(ROWS[2]!)).toContain(settingsFr["audience.space.awaitingMembers"]);
-    expect(noteOf(ROWS[4]!)).toContain(settingsFr["audience.space.switchedOff"]);
+    expect(noteOf(ROWS[4]!)).toContain(settingsFr["audience.space.placedOff"]);
     expect(noteOf(ROWS[5]!)).toContain(settingsFr["audience.space.removedOnSave"]);
     // A running row just unticked is off too.
     expect(
       noteOf(space("spc_unticked", { after: "off", verb: "deactivate", write: "deactivate" })),
-    ).toContain(settingsFr["audience.space.switchedOff"]);
+    ).toContain(settingsFr["audience.space.placedOff"]);
   });
 
   it("agrees the notes in the feminine for an integration", () => {
     expect(noteOf(ROWS[2]!, true)).toContain(settingsFr["audience.space.awaitingMembers"]);
-    expect(noteOf(ROWS[4]!, true)).toContain(settingsFr["audience.space.switchedOff_integration"]);
+    expect(noteOf(ROWS[4]!, true)).toContain(settingsFr["audience.space.placedOff_integration"]);
     expect(noteOf(ROWS[5]!, true)).toContain(
       settingsFr["audience.space.removedOnSave_integration"],
     );
@@ -142,7 +142,7 @@ describe("AudienceSpaceList", () => {
       refusal: "runtimeBound",
     });
     expect(noteOf(lockedOff)).toContain(
-      `${settingsFr["audience.space.switchedOff"]} · ${commonFr["library.runtimeBound"]}`,
+      `${settingsFr["audience.space.placedOff"]} · ${commonFr["library.runtimeBound"]}`,
     );
   });
 

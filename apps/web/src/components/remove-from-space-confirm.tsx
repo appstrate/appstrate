@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { useRemovePackageFromSpace } from "../hooks/use-package-shares";
@@ -27,15 +28,16 @@ export function RemoveFromSpaceConfirm({
 }) {
   const { t } = useTranslation("settings");
   const removing = useRemovePackageFromSpace();
+  // The last target, kept while the dialog fades out after the caller clears `removal`.
+  const [shown, setShown] = useState(removal);
+  if (removal && removal !== shown) setShown(removal);
   return (
     <ConfirmModal
       open={removal !== null}
       onClose={onClose}
-      title={removal ? t("catalogue.revokeTitle", { space: removal.targetLabel }) : ""}
+      title={shown ? t("catalogue.revokeTitle", { space: shown.targetLabel }) : ""}
       description={
-        removal
-          ? t("catalogue.revokeConfirm", { name: removal.name, space: removal.targetLabel })
-          : ""
+        shown ? t("catalogue.revokeConfirm", { name: shown.name, space: shown.targetLabel }) : ""
       }
       confirmLabel={t("catalogue.revokeAction")}
       isPending={removing.isPending}

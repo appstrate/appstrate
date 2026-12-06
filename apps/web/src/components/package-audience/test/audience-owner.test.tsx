@@ -25,6 +25,7 @@ const space = (overrides: Partial<Extract<OwnerSpace, { personal: boolean }>> = 
   icon: null,
   color: null,
   isDefault: false,
+  access: "member" as const,
   ...overrides,
 });
 
@@ -63,6 +64,16 @@ describe("AudienceOwner", () => {
     expect(html).toContain(t("packages.homePersonal"));
     expect(html).not.toContain(MEMBERS);
     expect(html).toContain(t("audience.owner.change"));
+  });
+
+  it("says nothing of who edits a personal home that is not the reader's own", () => {
+    // An admin's view of a member's personal space, orphaned or not.
+    for (const orphaned_at of [null, "2026-11-01T00:00:00Z"]) {
+      const html = render(
+        <AudienceOwner space={space({ personal: true, access: "none", orphaned_at })} />,
+      );
+      expect(html).not.toContain(t("packages.homePersonal"));
+    }
   });
 
   it("withholds the link from a caller who cannot enter the home space", () => {
