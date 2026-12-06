@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What the catalogue says of a package in each space: a placed-but-off switch is told apart from
- * a package never placed there, a shared placement that is off says what switching it on consents
- * to, and the audience dialog reads it by its tick alone.
+ * What the catalogue map says of a package in each team space, read-only: running, placed and
+ * switched off, or absent; how many team spaces run it, or « Toutes » for every one. The audience
+ * dialog reads a placement that is off by its tick alone.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -58,45 +58,40 @@ const PACKAGE: LibraryPackageItem = {
   ],
 };
 const PLACEMENT = cataloguePlacement(PACKAGE, "spc_on");
-const ALLOWED = { allowed: true, refusal: null } as const;
 
-/** Each space's cell, rendered on its own. */
-function cells(): Record<string, string> {
+/** Each column's cell, rendered on its own, by column id. */
+function cells(everyTeamSpace = false): Record<string, string> {
   let columns: DataColumn<CardItem>[] = [];
   function Probe(): ReactElement | null {
     columns = useCatalogueSpaceColumns({
       spaces: SPACES,
       currentSpaceId: "spc_on",
       placementOf: () => PLACEMENT,
-      gateOf: () => ALLOWED,
-      busy: false,
-      onSetActive: () => {},
+      everyTeamSpaceOf: () => everyTeamSpace,
     });
     return null;
   }
   render(<Probe />);
   const item = { id: PACKAGE.id, displayName: "Notes", type: "skill" } as CardItem;
-  return Object.fromEntries(
-    SPACES.map((space) => [
-      space.id,
-      render(<>{columns.find((c) => c.id === `space:${space.id}`)!.cell(item)}</>),
-    ]),
-  );
+  return Object.fromEntries(columns.map((column) => [column.id, render(<>{column.cell(item)}</>)]));
 }
 
-describe("a package's cell in each space", () => {
+describe("the map", () => {
   const html = cells();
 
-  it("says « switched off » where it is placed and off, and nothing where it was never placed", () => {
-    expect(html.spc_off).toContain(`>${settingsFr["catalogue.filter.inactive"]}<`);
-    expect(html.spc_none).not.toContain(`>${settingsFr["catalogue.filter.inactive"]}<`);
-    expect(html.spc_on).not.toContain(`>${settingsFr["catalogue.filter.inactive"]}<`);
+  it("says running, placed and off, or absent, with no control", () => {
+    expect(html["space:spc_on"]).toContain(`>${settingsFr["catalogue.filter.active"]}<`);
+    expect(html["space:spc_off"]).toContain(`>${settingsFr["catalogue.filter.inactive"]}<`);
+    expect(html["space:spc_none"]).toContain(">—<");
+    for (const cell of Object.values(html)) {
+      expect(cell).not.toContain("<button");
+      expect(cell).not.toContain('role="switch"');
+    }
   });
 
-  it("says on a shared placement that is off what switching it on consents to", () => {
-    expect(html.spc_off).toContain(`title="${settingsFr["catalogue.sheet.offerCredentials"]}"`);
-    expect(html.spc_on).not.toContain(settingsFr["catalogue.sheet.offerCredentials"]);
-    expect(html.spc_none).not.toContain(settingsFr["catalogue.sheet.offerCredentials"]);
+  it("counts the team spaces it runs in, or says « Toutes » for every one", () => {
+    expect(html["team-spaces"]).toContain(">1<");
+    expect(cells(true)["team-spaces"]).toContain(`>${settingsFr["catalogue.allTeamsShort"]}<`);
   });
 });
 

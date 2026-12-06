@@ -22,8 +22,7 @@ test("an owner shares a connection with every team space from the connection pic
   const shared = page.waitForResponse(
     (response) =>
       response.request().method() === "PUT" &&
-      new URL(response.url()).pathname ===
-        `/api/integrations/${id}/connections/${connection.id}/shares`,
+      new URL(response.url()).pathname === `/api/me/connections/${connection.id}/shares`,
   );
   await page.getByTestId(`share-target-${connection.id}-all`).click();
   const response = await shared;

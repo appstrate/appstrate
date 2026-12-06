@@ -120,7 +120,7 @@ test("« Ajouter » adds to the working space, and in « Tous les espaces » to 
     );
     expect(deactivation.ok()).toBe(true);
     await expect(dialog).toHaveCount(0);
-    await expect(trigger).toHaveAccessibleName(/\b2 espaces$/);
+    await expect(trigger).toHaveAccessibleName(/\b2 espaces d'équipe$/);
     expect(sent.filter((path) => path.includes("/shares/"))).toEqual([]);
   } finally {
     await context.close();

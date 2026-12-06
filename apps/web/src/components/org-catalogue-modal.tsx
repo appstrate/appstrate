@@ -96,6 +96,7 @@ import { RailLink } from "./settings/rail-link";
 import { RailGroup, RailHeader } from "./settings/rail-shell";
 import { RailCount } from "./settings/rail-link";
 import { SettingsHeading } from "./settings/settings-heading";
+import { runsInEveryTeamSpace } from "../lib/org-offer-change";
 
 const TITLE_KEY: Record<PackageType, string> = {
   agent: "packages.type.agents",
@@ -132,13 +133,14 @@ export function OrgCatalogueModal({
   const { t } = useTranslation(["settings", "agents", "common"]);
   // « Here »: the working space, none in « Tous les espaces », where the catalogue claims no
   // space (no « ici », no bulk activation): a card's « Gérer l'accès… » opens « Accès »,
-  // and the « Par espace » matrix names the space of every deed.
+  // and the « Par espace » map names the space of every state.
   const spaceId = useHereSpaceId();
   const { currentOrg } = useOrg();
   const { data: library, isLoading, error } = useCatalogueLibrary();
   const activate = useSetPackageActive();
   const list = useListParams(["state", "origin", "source"]);
-  // Découvrir is BROWSING (cards); Par espace is MANAGING (a table of per-space state). No toggle.
+  // Découvrir is BROWSING (cards); Par espace is the MAP (a read-only table of per-space state, a
+  // row opening « Accès »). No toggle.
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // A tick belongs to one list: another view or kind starts with none.
   const listKey = `${view}/${active}`;
@@ -217,6 +219,8 @@ export function OrgCatalogueModal({
   const personalIds = new Set(
     (reachable ?? []).filter((space) => space.personal).map((space) => space.id),
   );
+  // The map's columns: a personal space is the reader's own, set apart as « Accès » does.
+  const teamSpaces = spaces.filter((space) => !personalIds.has(space.id));
   const workingSpaceId = useCurrentSpaceId();
   const navigate = useNavigate();
   const location = useLocation();
@@ -305,14 +309,16 @@ export function OrgCatalogueModal({
     });
   };
 
-  // The STATE filter is for the matrix only; `catalogueListAddress` drops the key when the view changes.
+  // The STATE filter is for the map only; `catalogueListAddress` drops the key when the view changes.
   const states: PlacementState[] = discovering
     ? []
     : list.values("state", ["active", "inactive"] as const);
+  // What the map draws: the team spaces.
+  const inTeams = (ids: string[]) => ids.some((id) => !personalIds.has(id));
   const statesIn = (placement: CataloguePlacement): PlacementState[] => {
     const out: PlacementState[] = [];
-    if (placement.activeIn.length > 0) out.push("active");
-    if (placement.inactiveIn.length > 0) out.push("inactive");
+    if (inTeams(placement.activeIn)) out.push("active");
+    if (inTeams(placement.inactiveIn)) out.push("inactive");
     return out;
   };
   const rows = all.filter((item) => {
@@ -377,9 +383,7 @@ export function OrgCatalogueModal({
           busy={activate.isPending}
           onAdd={(targetSpaceId) => void onSetActive(row, targetSpaceId, true)}
           onOpenAudience={mayOpenAudience(item) ? () => share.open(item.id) : undefined}
-          everyTeamSpace={
-            item.org_offer?.all_team_spaces ?? (item.active_by_default && !item.org_offer)
-          }
+          everyTeamSpace={runsInEveryTeamSpace(item)}
         />
       ),
       meta: (
@@ -485,7 +489,7 @@ export function OrgCatalogueModal({
     setActive(item, targetSpaceId, next);
   };
 
-  /** The ticked rows, each through the same door as its own switch. */
+  /** The ticked rows, each through the door of the card's « Ajouter ». */
   const activatePicked = () => {
     if (!spaceId) return;
     for (const item of picked) void onSetActive(item, spaceId, true);
@@ -493,15 +497,13 @@ export function OrgCatalogueModal({
   };
 
   const spaceColumns = useCatalogueSpaceColumns({
-    spaces,
+    spaces: teamSpaces,
     currentSpaceId: spaceId,
     placementOf: (item) => placementById.get(item.id),
-    gateOf: (item, targetSpaceId, next) => {
+    everyTeamSpaceOf: (item) => {
       const row = rowOf(item);
-      return row ? activationGate(row, targetSpaceId, next) : { allowed: false, refusal: null };
+      return !!row && runsInEveryTeamSpace(row);
     },
-    busy: activate.isPending,
-    onSetActive: (item, targetSpaceId, next) => void onSetActive(item, targetSpaceId, next),
   });
   const sourceColumn = useCatalogueSourceColumn((item) => sourceKindOf(item.id));
   const actionsColumn = useCatalogueActionsColumn({
@@ -703,7 +705,12 @@ export function OrgCatalogueModal({
             ...spaceColumns,
             actionsColumn,
           ]}
-          rowAction={(item) => preview.open(item.id)}
+          // On the map a row opens « Accès », which changes it; a reader it is closed to gets the sheet.
+          rowAction={(item) =>
+            layout === "table" && deedsOf(item)?.audience
+              ? share.open(item.id)
+              : preview.open(item.id)
+          }
           actions={
             <>
               {viewSwitcher}

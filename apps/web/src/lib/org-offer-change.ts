@@ -95,3 +95,13 @@ export function placedTeamSpaces(
       (placement.via === "home" || placement.state !== "none"),
   ).length;
 }
+
+/**
+ * Runs in every team space, those created later included: the offer says so, or, with no offer,
+ * the deployment activates it everywhere.
+ */
+export function runsInEveryTeamSpace(
+  item: Pick<LibraryPackageItem, "org_offer" | "active_by_default">,
+): boolean {
+  return item.org_offer ? item.org_offer.all_team_spaces : item.active_by_default;
+}

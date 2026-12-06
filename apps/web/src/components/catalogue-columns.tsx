@@ -1,19 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The columns the catalogue adds to the package table: the tick, the origin, one
- * switch per space (where a package is active) and the row deeds. There is no
- * organization-level install, so every activation has to say WHERE.
+ * The columns the catalogue adds to the package table: the tick, the origin, where it runs (the
+ * team spaces, a read-only map) and the row deeds.
  */
 import { useTranslation } from "react-i18next";
+import { Check } from "lucide-react";
 import { Checkbox } from "@appstrate/ui/components/checkbox";
-import { Switch } from "@appstrate/ui/components/switch";
 import { placementIn, type CataloguePlacement } from "../lib/catalogue-placement";
-import {
-  ACTIVATION_REFUSAL_KEY,
-  type ActivationGate,
-  type CatalogueDeeds,
-} from "../lib/catalogue-gates";
+import type { CatalogueDeeds } from "../lib/catalogue-gates";
 import type { DataColumn } from "./data-table";
 import { CatalogueRowMenu } from "./catalogue-row";
 import { rowActionsColumn } from "./row-actions-column";
@@ -147,79 +142,75 @@ export function useCatalogueSourceColumn<T = CardItem>(
 }
 
 /**
- * One column per space the caller reaches; each cell says, and changes, this package's
- * state THERE. The switch IS the deed: activating in a space where it is not placed shares
- * and switches it on in one transaction. The verdict is the TARGET space's (`activationGate`).
- * "Switched off" is written beside the switch, which alone reads the same placed or not
- * (only a placed one keeps its settings).
+ * The « Par espace » map: how many team spaces run the package (« Toutes » when every one does,
+ * those created later included), then one column per team space saying its state there, running,
+ * placed and switched off, or absent. A map, not a control: the row opens « Accès », the one place
+ * that changes it and knows the offer. A personal space is the reader's own and stays out, as in
+ * « Accès ».
  */
 export function useCatalogueSpaceColumns({
   spaces,
   currentSpaceId,
   placementOf,
-  gateOf,
-  busy,
-  onSetActive,
+  everyTeamSpaceOf,
 }: {
+  /** The team spaces the caller reaches. */
   spaces: readonly { id: string; name: string }[];
   currentSpaceId: string | null;
   placementOf: (item: CardItem) => CataloguePlacement | undefined;
-  gateOf: (item: CardItem, spaceId: string, next: boolean) => ActivationGate;
-  busy: boolean;
-  onSetActive: (item: CardItem, spaceId: string, next: boolean) => void;
+  everyTeamSpaceOf: (item: CardItem) => boolean;
 }): DataColumn<CardItem>[] {
   const { t } = useTranslation("settings");
 
-  return spaces.map((space, index) => ({
-    id: `space:${space.id}`,
-    header: space.name,
-    // The catalogue spans every space, so the one the app acts in (launches, runs) has to be SAID.
-    headerNode:
-      space.id === currentSpaceId ? (
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate">{space.name}</span>
-          <span className="bg-primary/15 text-primary rounded px-1 text-[10px] leading-4 font-medium">
-            {t("catalogue.here")}
-          </span>
-        </span>
-      ) : undefined,
-    control: true,
-    // The pinned first column also carries the "ici" pill.
-    width: index === 0 ? 140 : 104,
-    elastic: true,
+  const reach: DataColumn<CardItem> = {
+    id: "team-spaces",
+    header: t("catalogue.col.teamSpaces"),
+    width: 144,
     cell: (item) => {
+      if (everyTeamSpaceOf(item)) {
+        return (
+          <CellText title={t("catalogue.addedAllTeams")}>{t("catalogue.allTeamsShort")}</CellText>
+        );
+      }
       const placement = placementOf(item);
-      if (!placement) return <CellEmpty />;
-      const state = placementIn(placement, space.id);
-      const gate = gateOf(item, space.id, state !== "active");
-      // Placed by someone else and not switched on: switching it on is the consent.
-      const sharedOff = space.id in placement.sharedBy;
-      return (
-        // `relative z-10`: sit above the row link's overlay or the row swallows the click (see `data-table.tsx`).
-        <span className="relative z-10 flex min-w-0 items-center gap-1.5 overflow-hidden">
-          <Switch
-            checked={state === "active"}
-            disabled={busy || !gate.allowed}
-            aria-label={t("catalogue.spaceSwitch", {
-              package: item.displayName,
-              space: space.name,
-            })}
-            title={
-              gate.refusal
-                ? t(ACTIVATION_REFUSAL_KEY[gate.refusal], { ns: "common" })
-                : sharedOff
-                  ? t("catalogue.sheet.offerCredentials")
-                  : undefined
-            }
-            onCheckedChange={(next) => onSetActive(item, space.id, next === true)}
-          />
-          {state === "inactive" && (
-            <span className="text-muted-foreground text-[0.7rem]">
-              {t("catalogue.filter.inactive")}
-            </span>
-          )}
-        </span>
-      );
+      const count = spaces.filter((space) => placement?.activeIn.includes(space.id)).length;
+      return count > 0 ? <CellText>{count}</CellText> : <CellEmpty />;
     },
-  }));
+  };
+
+  return [
+    reach,
+    ...spaces.map((space, index): DataColumn<CardItem> => ({
+      id: `space:${space.id}`,
+      header: space.name,
+      // The catalogue spans every space, so the one the app acts in (launches, runs) has to be SAID.
+      headerNode:
+        space.id === currentSpaceId ? (
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate">{space.name}</span>
+            <span className="bg-primary/15 text-primary rounded px-1 text-[10px] leading-4 font-medium">
+              {t("catalogue.here")}
+            </span>
+          </span>
+        ) : undefined,
+      // The pinned first column also carries the "ici" pill.
+      width: index === 0 ? 140 : 104,
+      elastic: true,
+      cell: (item) => {
+        const placement = placementOf(item);
+        const state = placement ? placementIn(placement, space.id) : null;
+        if (state === "active") {
+          return (
+            <span className="text-success flex items-center">
+              <Check className="size-4" aria-hidden />
+              <span className="sr-only">{t("catalogue.filter.active")}</span>
+            </span>
+          );
+        }
+        // Placed and off: the map is the one place an administrator sees it (no « Retirer » here).
+        if (state === "inactive") return <CellText>{t("catalogue.filter.inactive")}</CellText>;
+        return <CellEmpty />;
+      },
+    })),
+  ];
 }

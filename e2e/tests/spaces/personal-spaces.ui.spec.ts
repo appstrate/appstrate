@@ -100,8 +100,8 @@ test("an agent authored in a personal space is invisible to a colleague and to t
   const agentPath = `/agents/${scope}/${name}`;
 
   // The author sees it in their own space. The catalogue renders the manifest's
-  // `display_name`, never the package id, and a row opens the package's sheet
-  // through a button named after it, so the agent gets a name of its own.
+  // `display_name`, never the package id, and a row's name is a button
+  // (it opens « Accès » or the package's sheet) named after it, so the agent gets a name of its own.
   // Matching on the package id there would find nothing and make the
   // `toHaveCount(0)` below pass vacuously.
   const libraryRow = (page: Page) =>
