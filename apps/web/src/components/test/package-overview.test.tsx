@@ -29,7 +29,6 @@ const AVAILABILITY = {
   active_by_default: false,
 } as const;
 
-/** The package's organization library entry, which the card's audience row reads. */
 function libraryEntry(overrides: Partial<LibraryPackageItem> = {}): LibraryPackageItem {
   return libraryItem({
     id: "@acme/rapprochement",
@@ -65,7 +64,6 @@ function render(
     <PackageOverview
       packageId="@acme/rapprochement"
       type="skill"
-      // The detail's availability and the library entry carry the same offer, as the server answers both.
       availability={{
         ...AVAILABILITY,
         org_offer: entry.org_offer,

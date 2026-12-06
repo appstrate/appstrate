@@ -10,6 +10,8 @@
 
 import { describe, expect, it } from "bun:test";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
+import { libraryItem } from "../../../test/library-item.ts";
+import type { LibraryPackageItem } from "../../../hooks/use-library.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
@@ -88,11 +90,8 @@ function renderOverview(
     overview?: boolean;
     spaceIds?: string[];
     detail?: IntegrationDetailWire;
-    /**
-     * Overrides of the integration's organization library entry, which the audience row reads;
-     * the detail's availability carries the same offer fields, as the server answers both.
-     */
-    entry?: Record<string, unknown>;
+    /** Offer overrides of the library entry the audience row reads; the availability repeats them. */
+    entry?: Partial<Pick<LibraryPackageItem, "org_offer" | "org_offerable" | "active_by_default">>;
   } = {},
 ): string {
   const queryClient = memberSpaceClient([
@@ -108,20 +107,17 @@ function renderOverview(
         agent: [],
         skill: [],
         integration: [
-          {
+          libraryItem({
             id: "@acme/gmail",
             type: "integration",
             name: "Gmail",
             home_space_id: "spc_b",
             home_writable: false,
             home_shareable: false,
-            org_offer: null,
             org_offerable: false,
-            active_by_default: false,
-            activation: [],
             placements: [],
             ...entry,
-          },
+          }),
         ],
       },
     },
@@ -135,7 +131,7 @@ function renderOverview(
       packageId="@acme/gmail"
       detail={{
         ...detail,
-        availability: detail.availability && { ...detail.availability, ...offerFieldsOf(entry) },
+        availability: detail.availability && { ...detail.availability, ...entry },
       }}
       spaceIds={spaceIds}
       dependentIds={dependentIds}
@@ -148,15 +144,6 @@ function renderOverview(
       queryClient,
       initialEntries: ["/integrations/@acme/gmail?other=1"],
     },
-  );
-}
-
-/** The offer fields of a library entry override, which the availability repeats. */
-function offerFieldsOf(entry: Record<string, unknown>) {
-  return Object.fromEntries(
-    Object.entries(entry).filter(([key]) =>
-      ["org_offer", "org_offerable", "active_by_default"].includes(key),
-    ),
   );
 }
 

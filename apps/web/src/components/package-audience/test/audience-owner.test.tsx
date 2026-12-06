@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The owner at the top of « Accès »: the home space and who may edit (the owning team's members,
- * or for the organization the default space's members and the admins, or the reader alone for a
- * personal home), the members link where the home takes members, and « Changer… » for a reader
- * who may move it. A home known by name alone says nothing of its members.
- */
+// The owner atop « Accès »: the home and who may edit it, the members link, « Changer… ».
 
 import { describe, expect, it } from "bun:test";
 import i18n, { i18nReady } from "../../../i18n.ts";
@@ -17,76 +12,63 @@ await i18n.changeLanguage("fr");
 
 const t = (key: string) => i18n.t(`settings:${key}`);
 const MEMBERS = 'href="/workspace-settings/members"';
+const [TITLE, CHANGE] = [t("audience.owner.title"), t("audience.owner.change")] as const;
+const TEAM = t("packages.homeTeam");
+const ORG = t("packages.homeOrg");
+const PERSONAL = t("packages.homePersonal");
 
 const space = (overrides: Partial<Extract<OwnerSpace, { personal: boolean }>> = {}) => ({
-  id: "spc_team",
-  name: "Studio",
-  personal: false,
-  icon: null,
-  color: null,
-  isDefault: false,
-  access: "member" as const,
-  ...overrides,
+  ...{ id: "spc_team", name: "Studio", personal: false, icon: null, color: null },
+  ...{ isDefault: false, access: "member" as const, ...overrides },
 });
+const move = { onMoveHome: () => {}, onManageMembers: () => {} };
+const members = { onManageMembers: () => {} };
+const team = space();
+const foreign = { personal: true, access: "none" as const };
+
+// [case, owner, callbacks, rendered, absent]
+const CASES: [string, OwnerSpace, object, string[], string[]][] = [
+  [
+    "team: editors, members link, change",
+    team,
+    move,
+    [TITLE, "L'équipe Studio", TEAM, MEMBERS, CHANGE],
+    [],
+  ],
+  ["no change for a reader who may not move it", team, members, [MEMBERS], [CHANGE]],
+  ["default space: the organization's editors", space({ isDefault: true }), {}, [ORG], [TEAM]],
+  [
+    "personal home: private, no members link",
+    space({ personal: true }),
+    move,
+    [PERSONAL, CHANGE],
+    [MEMBERS],
+  ],
+  ["no members link without access to the home", team, {}, [], [MEMBERS]],
+  [
+    "a name alone: no editors, no members",
+    { name: "Coffre" },
+    move,
+    ["Coffre", CHANGE],
+    [TEAM, MEMBERS],
+  ],
+  // An admin's view of a member's personal space, orphaned or not, says nothing of who edits.
+  ["foreign personal home", space(foreign), {}, [], [PERSONAL]],
+  [
+    "orphaned personal home",
+    space({ ...foreign, orphaned_at: "2026-11-01T00:00:00Z" }),
+    {},
+    [],
+    [PERSONAL],
+  ],
+];
 
 describe("AudienceOwner", () => {
-  it("names the team, its editors and its members link, and offers « Changer… »", () => {
-    const html = render(
-      <AudienceOwner space={space()} onMoveHome={() => {}} onManageMembers={() => {}} />,
-    );
-    expect(html).toContain(t("audience.owner.title"));
-    expect(html).toContain("L'équipe Studio");
-    expect(html).toContain(t("packages.homeTeam"));
-    expect(html).toContain(MEMBERS);
-    expect(html).toContain(t("audience.owner.change"));
-  });
-
-  it("withholds « Changer… » from a reader who may not move the home", () => {
-    const html = render(<AudienceOwner space={space()} onManageMembers={() => {}} />);
-    expect(html).not.toContain(t("audience.owner.change"));
-    expect(html).toContain(MEMBERS);
-  });
-
-  it("names the organization's editors for the default space", () => {
-    const html = render(<AudienceOwner space={space({ isDefault: true, name: "Général" })} />);
-    expect(html).toContain(t("packages.homeOrg"));
-    expect(html).not.toContain(t("packages.homeTeam"));
-  });
-
-  it("says a personal home is private, with no members link", () => {
-    const html = render(
-      <AudienceOwner
-        space={space({ personal: true })}
-        onMoveHome={() => {}}
-        onManageMembers={() => {}}
-      />,
-    );
-    expect(html).toContain(t("packages.homePersonal"));
-    expect(html).not.toContain(MEMBERS);
-    expect(html).toContain(t("audience.owner.change"));
-  });
-
-  it("says nothing of who edits a personal home that is not the reader's own", () => {
-    // An admin's view of a member's personal space, orphaned or not.
-    for (const orphaned_at of [null, "2026-11-01T00:00:00Z"]) {
-      const html = render(
-        <AudienceOwner space={space({ personal: true, access: "none", orphaned_at })} />,
-      );
-      expect(html).not.toContain(t("packages.homePersonal"));
-    }
-  });
-
-  it("withholds the link from a caller who cannot enter the home space", () => {
-    expect(render(<AudienceOwner space={space()} />)).not.toContain(MEMBERS);
-  });
-
-  it("names a home known by name alone, without its editors or members", () => {
-    const html = render(
-      <AudienceOwner space={{ name: "Coffre" }} onMoveHome={() => {}} onManageMembers={() => {}} />,
-    );
-    expect(html).toContain("Coffre");
-    expect(html).not.toContain(t("packages.homeTeam"));
-    expect(html).not.toContain(MEMBERS);
-    expect(html).toContain(t("audience.owner.change"));
-  });
+  for (const [name, owner, callbacks, yes, no] of CASES) {
+    it(name, () => {
+      const html = render(<AudienceOwner space={owner} {...callbacks} />);
+      for (const text of yes) expect(html).toContain(text);
+      for (const text of no) expect(html).not.toContain(text);
+    });
+  }
 });

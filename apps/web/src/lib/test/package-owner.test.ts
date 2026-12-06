@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * A package's home space said as its owner: the organization, a team, the reader, a departed
- * member.
- */
+/** A package's home space said as its owner: the organization, a team, the reader, a departed member. */
 
 import { describe, expect, it } from "bun:test";
 import i18n, { i18nReady } from "../../i18n";
@@ -12,39 +9,34 @@ import { packageOwner, packageOwnerName } from "../package-owner";
 await i18nReady;
 await i18n.changeLanguage("fr");
 
+type Space = Parameters<typeof packageOwner>[0];
 const t = i18n.t.bind(i18n);
-const space = (over: Partial<Parameters<typeof packageOwner>[0]> = {}) => ({
-  name: "Studio",
-  personal: false,
-  isDefault: false,
-  orphaned_at: null,
-  ...over,
-});
+const owners = (over: Partial<Space>) => {
+  const space = { name: "Studio", personal: false, isDefault: false, orphaned_at: null, ...over };
+  return [packageOwner(space, t), packageOwnerName(space, t)];
+};
 
-describe("packageOwner", () => {
-  it("says the organization for its default space, whatever the space is called", () => {
-    expect(packageOwner(space({ isDefault: true, name: "Général" }), t)).toBe(
+describe("packageOwner, packageOwnerName", () => {
+  it("says the organization for its default space, whatever it is called", () => {
+    expect(owners({ isDefault: true, name: "Général" })).toEqual([
       "Appartient à l'organisation",
-    );
-    expect(packageOwnerName(space({ isDefault: true }), t)).toBe("L'organisation");
+      "L'organisation",
+    ]);
   });
 
   it("names the team for a team space", () => {
-    expect(packageOwner(space(), t)).toBe("Appartient à l'équipe Studio");
-    expect(packageOwnerName(space(), t)).toBe("L'équipe Studio");
+    expect(owners({})).toEqual(["Appartient à l'équipe Studio", "L'équipe Studio"]);
   });
 
   it("speaks to the reader for their own personal space", () => {
-    expect(packageOwner(space({ personal: true, name: "Espace de Ada" }), t)).toBe(
-      "Vous appartient",
-    );
-    expect(packageOwnerName(space({ personal: true }), t)).toBe("Vous");
+    expect(owners({ personal: true, name: "Espace de Ada" })).toEqual(["Vous appartient", "Vous"]);
   });
 
   it("names a departed member's personal space by its label", () => {
-    const orphaned = space({ personal: true, orphaned_at: "2026-11-01T00:00:00Z" });
     const label = t("spaces.personal.orphanedName", { ns: "settings" });
-    expect(packageOwner(orphaned, t)).toBe(`Appartient à ${label}`);
-    expect(packageOwnerName(orphaned, t)).toBe(label);
+    expect(owners({ personal: true, orphaned_at: "2026-11-01T00:00:00Z" })).toEqual([
+      `Appartient à ${label}`,
+      label,
+    ]);
   });
 });

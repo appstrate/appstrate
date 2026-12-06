@@ -5,302 +5,228 @@ import { audiencePlan, type AudienceInput, type AudienceSpace } from "../audienc
 import type { LibraryPackageItem, LibraryPlacement, OrgOffer } from "../../hooks/use-library.ts";
 import { libraryItem } from "../../test/library-item.ts";
 
-const space = (id: string): AudienceSpace => ({ id, name: id, member: true });
-const ON = space("spc_on");
-const OFF = space("spc_off");
-const NEW = space("spc_new");
-const SPACES = [ON, OFF, NEW];
+const [ON, OFF, NEW] = ["spc_on", "spc_off", "spc_new"];
+const SPACES: AudienceSpace[] = [ON, OFF, NEW].map((id) => ({ id, name: id, member: true }));
 
 const ADMINS_TEAMS: OrgOffer = { personal_spaces: "admins", all_team_spaces: true };
 const ADMINS: OrgOffer = { personal_spaces: "admins", all_team_spaces: false };
 const TEAMS: OrgOffer = { personal_spaces: "none", all_team_spaces: true };
-const ALLOWED = { activate: "allowed", deactivate: "allowed" } as const;
+const EVERYONE: OrgOffer = { personal_spaces: "all", all_team_spaces: true };
 
-const at = (
-  spaceId: string,
-  via: LibraryPlacement["via"],
-  state: LibraryPlacement["state"],
-): LibraryPlacement => ({ space_id: spaceId, via, state, shared_by: null });
+const at = (id: string, via: LibraryPlacement["via"], state: LibraryPlacement["state"]) =>
+  ({ space_id: id, via, state, shared_by: null }) satisfies LibraryPlacement;
+const may = (spaceId: string, activate: string, deactivate: string) =>
+  ({ spaceId, activate, deactivate }) as LibraryPackageItem["activation"][number];
 
 const pkg = (overrides: Partial<LibraryPackageItem> = {}) =>
   libraryItem({
     home_space_id: "spc_home",
     placements: [],
-    activation: SPACES.map((entry) => ({ spaceId: entry.id, ...ALLOWED })),
+    activation: SPACES.map((entry) => may(entry.id, "allowed", "allowed")),
     ...overrides,
   });
-
 /** Offered to every team space: ON runs it through the offer, OFF switched it off. */
 const offeredToTeams = (offer: OrgOffer = ADMINS_TEAMS) =>
   pkg({
     org_offer: offer,
-    placements: [at(ON.id, "organization", "active"), at(OFF.id, "organization", "inactive")],
+    placements: [at(ON, "organization", "active"), at(OFF, "organization", "inactive")],
   });
+const SHARED_ON = pkg({ placements: [at(ON, "shared", "active")] });
 
-const input = (overrides: Partial<AudienceInput> = {}): AudienceInput => ({
-  choice: null,
-  ticks: {},
-  removals: new Set(),
-  workingSpaceId: null,
-  ...overrides,
-});
-
-const afterOf = (row: LibraryPackageItem, next: OrgOffer, more: Partial<AudienceInput> = {}) =>
-  Object.fromEntries(
-    audiencePlan(row, SPACES, input({ choice: next, ...more })).rows.map((entry) => [
-      entry.id,
-      entry.after,
-    ]),
-  );
+const planOf = (row: LibraryPackageItem, more: Partial<AudienceInput> = {}) =>
+  audiencePlan(row, SPACES, {
+    choice: ADMINS,
+    ticks: {},
+    removals: new Set(),
+    workingSpaceId: null,
+    ...more,
+  });
+const rowOf = (row: LibraryPackageItem, id: string, more: Partial<AudienceInput> = {}) =>
+  planOf(row, more).rows.find((entry) => entry.id === id)!;
+/** The `after` of ON, OFF, NEW. */
+const afters = (row: LibraryPackageItem, more: Partial<AudienceInput> = {}) =>
+  planOf(row, more).rows.map((entry) => entry.after);
 
 describe("the team spaces' rows", () => {
   it("puts the working space first", () => {
-    const { rows } = audiencePlan(pkg(), SPACES, input({ choice: ADMINS, workingSpaceId: NEW.id }));
-    expect(rows.map((entry) => entry.id)).toEqual([NEW.id, ON.id, OFF.id]);
+    const { rows } = planOf(pkg(), { workingSpaceId: NEW });
+    expect(rows.map((entry) => entry.id)).toEqual([NEW, ON, OFF]);
   });
-
   it("shows what the chosen offer leaves before it is saved", () => {
-    expect(afterOf(offeredToTeams(), ADMINS_TEAMS)).toEqual({
-      spc_on: "viaOffer",
-      spc_off: "off",
-      spc_new: "viaOffer",
-    });
-    expect(afterOf(pkg(), TEAMS)).toEqual({
-      spc_on: "viaOffer",
-      spc_off: "viaOffer",
-      spc_new: "viaOffer",
-    });
+    expect(afters(offeredToTeams(), { choice: ADMINS_TEAMS })).toEqual([
+      "viaOffer",
+      "off",
+      "viaOffer",
+    ]);
+    expect(afters(pkg(), { choice: TEAMS })).toEqual(["viaOffer", "viaOffer", "viaOffer"]);
   });
 
   it("switches a ticked space on, or places it for its members where the reader may only share", () => {
-    expect(afterOf(pkg(), ADMINS, { ticks: { spc_new: true } }).spc_new).toBe("active");
+    const ticked = { ticks: { spc_new: true } };
+    expect(afters(pkg(), ticked)[2]).toBe("active");
     const shareOnly = pkg({ activation: [] });
     // Until the save: once written, the placement reads « off » like any inactive one.
-    expect(afterOf(shareOnly, ADMINS, { ticks: { spc_new: true } }).spc_new).toBe(
-      "awaitingMembers",
-    );
-    expect(afterOf(shareOnly, ADMINS).spc_new).toBe("absent");
+    expect(afters(shareOnly, ticked)[2]).toBe("awaitingMembers");
+    expect(afters(shareOnly)[2]).toBe("absent");
   });
 
   it("locks a space the reader may not change, says why, and ignores its tick", () => {
     const locked = pkg({
       home_shareable: false,
-      activation: [{ spaceId: NEW.id, activate: "forbidden", deactivate: "forbidden" }],
+      activation: [may(NEW, "forbidden", "forbidden")],
     });
-    const plan = audiencePlan(locked, SPACES, input({ choice: ADMINS, ticks: { spc_new: true } }));
-    const row = plan.rows.find((entry) => entry.id === NEW.id)!;
-    expect(row).toMatchObject({ verb: null, refusal: "activate", after: "absent" });
+    const plan = planOf(locked, { ticks: { spc_new: true } });
+    expect(plan.rows[2]).toMatchObject({ verb: null, refusal: "activate", after: "absent" });
     expect(plan.steps).toEqual([{ kind: "offer", offer: ADMINS }]);
   });
 });
 
 describe("unticking a space, and « Retirer »", () => {
-  const rowOf = (
-    standing: LibraryPackageItem,
-    spaceId: string,
-    {
-      next = ADMINS,
-      ticks = {},
-      removals = new Set<string>(),
-    }: {
-      next?: OrgOffer;
-      ticks?: Record<string, boolean>;
-      removals?: Set<string>;
-    } = {},
-  ) =>
-    audiencePlan(standing, SPACES, input({ choice: next, ticks, removals })).rows.find(
-      (entry) => entry.id === spaceId,
-    )!;
-  const sharedOn = pkg({ placements: [at(ON.id, "shared", "active")] });
   const noDeactivate = (overrides: Partial<LibraryPackageItem> = {}) =>
     pkg({
-      placements: [at(ON.id, "shared", "active")],
-      activation: [{ spaceId: ON.id, activate: "allowed", deactivate: "forbidden" }],
+      placements: [at(ON, "shared", "active")],
+      activation: [may(ON, "allowed", "forbidden")],
       ...overrides,
     });
+  const savedShare = pkg({
+    placements: [at(NEW, "shared", "inactive")],
+    activation: [may(NEW, "forbidden", "allowed")],
+  });
+  const untick = { ticks: { spc_on: false } };
+  const check = (row: LibraryPackageItem, id: string, more: Partial<AudienceInput>, want: object) =>
+    expect(rowOf(row, id, more)).toMatchObject(want);
 
-  it("switches a shared running placement off, keeping it, instead of taking it away", () => {
-    expect(rowOf(sharedOn, ON.id, { ticks: { spc_on: false } })).toMatchObject({
+  it("switches a shared running placement off, keeping it; « Retirer » takes it away and wins over the tick", () => {
+    check(SHARED_ON, ON, untick, {
       verb: "deactivate",
       write: "deactivate",
       after: "off",
       removable: true,
     });
+    check(SHARED_ON, ON, {}, { removable: true });
+    check(
+      SHARED_ON,
+      ON,
+      { ...untick, removals: new Set([ON]) },
+      { write: "remove", after: "absent" },
+    );
+    check(SHARED_ON, ON, { choice: TEAMS }, { removable: false });
   });
 
-  it("locks the tick of a placement the reader may not switch off, and ignores it", () => {
-    const row = rowOf(noDeactivate({ home_shareable: false }), ON.id, { ticks: { spc_on: false } });
-    expect(row).toMatchObject({
-      verb: null,
-      refusal: "deactivate",
-      write: null,
-      after: "active",
-      removable: false,
-    });
-  });
-
-  it("still lets the sharer take away a placement they may not switch off", () => {
-    expect(rowOf(noDeactivate(), ON.id)).toMatchObject({ verb: null, removable: true });
-  });
-
-  it("offers « Retirer » on a running placement, and the removal wins over its tick", () => {
-    expect(rowOf(sharedOn, ON.id).removable).toBe(true);
-    expect(
-      rowOf(sharedOn, ON.id, { ticks: { spc_on: false }, removals: new Set([ON.id]) }),
-    ).toMatchObject({ write: "remove", after: "absent" });
-  });
-
-  it("offers no « Retirer » where the offer reaches every team space", () => {
-    expect(rowOf(sharedOn, ON.id, { next: TEAMS }).removable).toBe(false);
+  it("locks the tick of a placement the reader may not switch off, yet lets the sharer remove it", () => {
+    const refused = { verb: null, refusal: "deactivate", write: null, after: "active" };
+    check(noDeactivate({ home_shareable: false }), ON, untick, { ...refused, removable: false });
+    check(noDeactivate(), ON, {}, { verb: null, removable: true });
   });
 
   it("shows a saved share as off, locked with its refusal for a reader who may not switch it on", () => {
-    const placedForMembers = pkg({
-      placements: [at(NEW.id, "shared", "inactive")],
-      activation: [{ spaceId: NEW.id, activate: "forbidden", deactivate: "allowed" }],
-    });
-    for (const tick of [true, false]) {
-      expect(rowOf(placedForMembers, NEW.id, { ticks: { spc_new: tick } })).toMatchObject({
-        after: "off",
-        verb: null,
-        refusal: "activate",
-        write: null,
-        removable: true,
-      });
+    const locked = { after: "off", verb: null, refusal: "activate", write: null, removable: true };
+    for (const value of [true, false]) {
+      check(savedShare, NEW, { ticks: { spc_new: value } }, locked);
     }
-    expect(rowOf(placedForMembers, NEW.id, { removals: new Set([NEW.id]) }).write).toBe("remove");
+    check(savedShare, NEW, { removals: new Set([NEW]) }, { write: "remove" });
     // A reader who may switch it on sees the same unticked row, tickable.
-    expect(rowOf(pkg({ placements: placedForMembers.placements }), NEW.id)).toMatchObject({
-      after: "off",
-      verb: "activate",
-    });
+    check(pkg({ placements: savedShare.placements }), NEW, {}, { after: "off", verb: "activate" });
   });
 
   it("keeps a space that switched the offer off « off », with or without the offer", () => {
     const switchedOff = pkg({
       org_offer: ADMINS_TEAMS,
-      placements: [at(OFF.id, "organization", "inactive")],
-      activation: [{ spaceId: OFF.id, activate: "forbidden", deactivate: "allowed" }],
+      placements: [at(OFF, "organization", "inactive")],
+      activation: [may(OFF, "forbidden", "allowed")],
     });
-    expect(rowOf(switchedOff, OFF.id, { next: ADMINS_TEAMS }).after).toBe("off");
-    expect(rowOf(switchedOff, OFF.id)).toMatchObject({ after: "off", refusal: "activate" });
+    check(switchedOff, OFF, { choice: ADMINS_TEAMS }, { after: "off" });
+    check(switchedOff, OFF, {}, { after: "off", refusal: "activate" });
   });
 });
 
 describe("unticking « Tous les espaces d'équipe »", () => {
   it("keeps every space the offer reached as it stands, and writes only the offer", () => {
-    const plan = audiencePlan(offeredToTeams(), SPACES, input({ choice: ADMINS }));
-    expect(Object.fromEntries(plan.rows.map((entry) => [entry.id, entry.after]))).toEqual({
-      spc_on: "active",
-      spc_off: "off",
-      spc_new: "absent",
-    });
-    expect(plan.rows.find((entry) => entry.id === OFF.id)?.removable).toBe(true);
+    const plan = planOf(offeredToTeams());
+    expect(plan.rows.map((entry) => entry.after)).toEqual(["active", "off", "absent"]);
+    expect(plan.rows[1]?.removable).toBe(true);
     expect(plan.steps).toEqual([{ kind: "offer", offer: ADMINS }]);
     expect(plan.warnings.teams).toBe(false);
   });
 
   it("switches a kept space off once unticked, takes one away marked « Retirer », after the offer", () => {
-    const plan = audiencePlan(
-      offeredToTeams(),
-      SPACES,
-      input({
-        choice: ADMINS,
-        ticks: { spc_on: false, spc_new: true },
-        removals: new Set([OFF.id]),
-      }),
-    );
+    const plan = planOf(offeredToTeams(), {
+      ticks: { spc_on: false, spc_new: true },
+      removals: new Set([OFF]),
+    });
     expect(plan.steps).toEqual([
       { kind: "offer", offer: ADMINS },
-      { kind: "space", spaceId: OFF.id, verb: "remove" },
-      { kind: "space", spaceId: ON.id, verb: "deactivate" },
-      { kind: "space", spaceId: NEW.id, verb: "activate" },
+      { kind: "space", spaceId: OFF, verb: "remove" },
+      { kind: "space", spaceId: ON, verb: "deactivate" },
+      { kind: "space", spaceId: NEW, verb: "activate" },
     ]);
     expect(plan.warnings.teams).toBe(true);
   });
 
   it("withdraws an offer reaching nothing else, which keeps the spaces it placed", () => {
-    const standing = offeredToTeams(TEAMS);
-    const plan = audiencePlan(
-      standing,
-      SPACES,
-      input({ choice: { ...TEAMS, all_team_spaces: false } }),
-    );
+    const plan = planOf(offeredToTeams(TEAMS), { choice: { ...TEAMS, all_team_spaces: false } });
     expect(plan.steps).toEqual([{ kind: "offer", offer: null }]);
-    expect(Object.fromEntries(plan.rows.map((entry) => [entry.id, entry.after]))).toMatchObject({
-      spc_on: "active",
-      spc_off: "off",
-    });
+    expect(plan.rows.map((entry) => entry.after)).toEqual(["active", "off", "absent"]);
     expect(plan.warnings.teams).toBe(false);
   });
 });
 
 describe("a retry after a partial save", () => {
-  const choice = input({ choice: ADMINS, ticks: { spc_new: true }, removals: new Set([OFF.id]) });
+  const more = { ticks: { spc_new: true }, removals: new Set([OFF]) };
+  const remove = { kind: "space", spaceId: OFF, verb: "remove" } as const;
+  const activate = { kind: "space", spaceId: NEW, verb: "activate" } as const;
 
   it("plans again from the refetched library and sends only what is left", () => {
-    expect(audiencePlan(offeredToTeams(), SPACES, choice).steps).toHaveLength(3);
+    expect(planOf(offeredToTeams(), more).steps).toHaveLength(3);
     // The offer went through; the removal failed.
     const kept = pkg({
       org_offer: ADMINS,
-      placements: [at(ON.id, "shared", "active"), at(OFF.id, "shared", "inactive")],
+      placements: [at(ON, "shared", "active"), at(OFF, "shared", "inactive")],
     });
-    expect(audiencePlan(kept, SPACES, choice).steps).toEqual([
-      { kind: "space", spaceId: OFF.id, verb: "remove" },
-      { kind: "space", spaceId: NEW.id, verb: "activate" },
-    ]);
+    expect(planOf(kept, more).steps).toEqual([remove, activate]);
     // The removal went through too; the activation failed.
-    const removed = pkg({ org_offer: ADMINS, placements: [at(ON.id, "shared", "active")] });
-    expect(audiencePlan(removed, SPACES, choice).steps).toEqual([
-      { kind: "space", spaceId: NEW.id, verb: "activate" },
-    ]);
+    const removed = pkg({ org_offer: ADMINS, placements: [at(ON, "shared", "active")] });
+    expect(planOf(removed, more).steps).toEqual([activate]);
   });
 
   it("never switches on a space the offer kept switched off", () => {
-    const kept = pkg({ org_offer: ADMINS, placements: [at(OFF.id, "shared", "inactive")] });
-    const plan = audiencePlan(kept, SPACES, input({ choice: ADMINS }));
-    expect(plan.steps).toEqual([]);
-    expect(plan.rows.find((entry) => entry.id === OFF.id)?.after).toBe("off");
+    const kept = pkg({ org_offer: ADMINS, placements: [at(OFF, "shared", "inactive")] });
+    expect(planOf(kept).steps).toEqual([]);
+    expect(rowOf(kept, OFF).after).toBe("off");
   });
 });
 
 describe("the activation that opened the dialog", () => {
-  const personal = (spaceId: string) => ({ spaceId, personal: true });
+  const personal = { spaceId: "spc_me", personal: true };
+  const opened = (row: LibraryPackageItem, more: Partial<AudienceInput> = {}) =>
+    planOf(row, { choice: null, activation: personal, ...more });
 
   it("from the reader's personal space, offers it to the administrators at least", () => {
-    const plan = audiencePlan(pkg(), SPACES, input({ activation: personal("spc_me") }));
+    const plan = opened(pkg());
     expect(plan).toMatchObject({ offerOnly: true, chosen: ADMINS, activates: true });
     expect(plan.steps).toEqual([{ kind: "offer", offer: ADMINS }]);
   });
 
   it("widens only a standing offer that reaches no personal space", () => {
-    const open = (offer: OrgOffer) =>
-      audiencePlan(pkg({ org_offer: offer }), SPACES, input({ activation: personal("spc_me") }))
-        .chosen;
-    expect(open(TEAMS)).toEqual({ personal_spaces: "admins", all_team_spaces: true });
-    const everyone: OrgOffer = { personal_spaces: "all", all_team_spaces: true };
-    expect(open(everyone)).toEqual(everyone);
+    expect(opened(pkg({ org_offer: TEAMS })).chosen).toEqual(ADMINS_TEAMS);
+    expect(opened(pkg({ org_offer: EVERYONE })).chosen).toEqual(EVERYONE);
   });
 
   it("switches the package on in its home, the reader's personal space, which no row lists", () => {
     const home = pkg({ home_space_id: "spc_me", placements: [at("spc_me", "home", "inactive")] });
-    const plan = audiencePlan(home, SPACES, input({ activation: personal("spc_me") }));
+    const plan = opened(home);
     expect(plan.offerOnly).toBe(false);
     expect(plan.steps).toEqual([{ kind: "space", spaceId: "spc_me", verb: "activate" }]);
   });
 
   it("from a team space, reports whether the save leaves it running", () => {
-    const team = { spaceId: NEW.id, personal: false };
-    const ticked = input({ activation: team, ticks: { spc_new: true } });
-    expect(audiencePlan(pkg(), SPACES, ticked).activates).toBe(true);
-    expect(audiencePlan(pkg(), SPACES, input({ activation: team })).activates).toBe(false);
+    const team = { activation: { spaceId: NEW, personal: false } };
+    expect(opened(pkg(), { ...team, ticks: { spc_new: true } }).activates).toBe(true);
+    expect(opened(pkg(), team).activates).toBe(false);
   });
 });
 
-describe("the narrowing warnings", () => {
-  it("warns on the personal axis whenever it narrows", () => {
-    const standing = pkg({ org_offer: { personal_spaces: "all", all_team_spaces: false } });
-    const plan = audiencePlan(standing, SPACES, input({ choice: ADMINS }));
-    expect(plan.warnings.personal).toBe(true);
-  });
+it("warns on the personal axis whenever it narrows", () => {
+  const standing = pkg({ org_offer: { personal_spaces: "all", all_team_spaces: false } });
+  expect(planOf(standing).warnings.personal).toBe(true);
 });
