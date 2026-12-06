@@ -3,8 +3,8 @@
 /**
  * The team spaces of « Qui peut utiliser »: a row with a verb is a live checkbox reporting its
  * tick, a row without one is locked and says why, a listed space is drawn with its tile, no row
- * carries a status line, and a placement left off offers « Retirer ». « Tous les espaces
- * d'équipe » stands its summary for the list. Rendered as markup, and walked for the handlers.
+ * carries a status line, and a removable placement offers « Retirer », whatever its state, its
+ * checkbox locked once marked. « Tous les espaces d'équipe » stands its summary for the list. Rendered as markup, and walked for the handlers.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -40,9 +40,9 @@ const ROWS = [
   space("spc_live"),
   space("spc_locked", { verb: null, refusal: "notOffered" }),
   space("spc_shared", { after: "awaitingMembers", verb: "share", write: "share" }),
-  space("spc_running", { after: "active", verb: "deactivate" }),
+  space("spc_running", { after: "active", verb: "deactivate", removable: true }),
   space("spc_off", { after: "off", verb: "activate", removable: true }),
-  space("spc_marked", { after: "absent", verb: "remove", write: "remove", removable: true }),
+  space("spc_marked", { after: "absent", verb: "deactivate", write: "remove", removable: true }),
 ];
 
 type Props = Parameters<typeof AudienceSpaceList>[0];
@@ -128,10 +128,14 @@ describe("AudienceSpaceList", () => {
     expect(html).toContain("hint-for-running");
   });
 
-  it("offers « Retirer » on a removable placement, and « Annuler » once marked", () => {
+  it("offers « Retirer » on a removable placement, running or off, and « Annuler » once marked", () => {
     const marks: [string, boolean][] = [];
     const found = controls({ onMarkRemoval: (id, marked) => marks.push([id, marked]) });
     expect(found.has("audience-remove-spc_live")).toBe(false);
+    expect(found.has("audience-remove-spc_running")).toBe(true);
+    expect(found.get("audience-space-spc_running")?.disabled).toBe(false);
+    // Marked, its tick would be ignored: the checkbox locks until « Annuler ».
+    expect(found.get("audience-space-spc_marked")?.disabled).toBe(true);
     (found.get("audience-remove-spc_off")?.onClick as () => void)();
     (found.get("audience-remove-spc_marked")?.onClick as () => void)();
     expect(marks).toEqual([

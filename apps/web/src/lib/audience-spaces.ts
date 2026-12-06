@@ -45,7 +45,7 @@ export interface AudienceSpaceRow extends AudienceSpace {
   refusal: ActivationRefusal | null;
   /** The write this row adds to the save. */
   write: SpaceVerb | null;
-  /** Placed and left off, and the reader may take it away (« Retirer »). */
+  /** A placement the reader may take away (« Retirer »), whatever its state. */
   removable: boolean;
 }
 
@@ -59,9 +59,21 @@ function placementUnder(row: AudienceRow, spaceId: string, next: OrgOffer) {
   return { ...placement, via: "shared" as const };
 }
 
-function projectedAfter(placement: LibraryPlacement | undefined, next: OrgOffer): SpaceAfter {
+/**
+ * Placed off where the reader may not switch it on but its members may: waiting for them. Under
+ * `all_team_spaces` an inactive placement is the space having switched the offer off.
+ */
+function projectedAfter(
+  row: AudienceRow,
+  spaceId: string,
+  placement: LibraryPlacement | undefined,
+  next: OrgOffer,
+): SpaceAfter {
   if (!placement || placement.state === "none") return next.all_team_spaces ? "viaOffer" : "absent";
-  if (placement.state === "inactive") return "off";
+  if (placement.state === "inactive") {
+    const membersOnly = activationGate(row, spaceId, true).refusal === "activate";
+    return !next.all_team_spaces && membersOnly ? "awaitingMembers" : "off";
+  }
   return placement.via === "organization" ? "viaOffer" : "active";
 }
 
@@ -81,27 +93,24 @@ function removable(
   );
 }
 
+/** Unticking only ever switches off; a placement waiting for its members takes no tick. */
 function spaceVerb(
   row: AudienceRow,
   space: AudienceSpace,
-  next: OrgOffer,
   placement: LibraryPlacement | undefined,
-  active: boolean,
+  projected: SpaceAfter,
 ): { verb: SpaceVerb | null; refusal: ActivationRefusal | null } {
+  if (projected === "awaitingMembers") return { verb: null, refusal: null };
+  const active = !runs(projected);
   const gate = activationGate(row, space.id, active);
-  if (active) {
-    if (gate.allowed) return { verb: "activate", refusal: null };
-    const shareable =
-      row.home_shareable &&
-      space.member &&
-      row.home_space_id !== space.id &&
-      (!placement || placement.state === "none");
-    return shareable ? { verb: "share", refusal: null } : { verb: null, refusal: gate.refusal };
-  }
-  if (removable(row, space.id, next, placement)) return { verb: "remove", refusal: null };
-  return gate.allowed
-    ? { verb: "deactivate", refusal: null }
-    : { verb: null, refusal: gate.refusal };
+  if (gate.allowed) return { verb: active ? "activate" : "deactivate", refusal: null };
+  const shareable =
+    active &&
+    row.home_shareable &&
+    space.member &&
+    row.home_space_id !== space.id &&
+    (!placement || placement.state === "none");
+  return shareable ? { verb: "share", refusal: null } : { verb: null, refusal: gate.refusal };
 }
 
 const AFTER_VERB: Record<SpaceVerb, SpaceAfter> = {
@@ -133,10 +142,9 @@ export function audienceSpaceRows(
   ];
   return ordered.map((space) => {
     const placement = placementUnder(row, space.id, next);
-    const projected = projectedAfter(placement, next);
-    const { verb, refusal } = spaceVerb(row, space, next, placement, !runs(projected));
-    const mayRemove =
-      teamsListed && projected === "off" && removable(row, space.id, next, placement);
+    const projected = projectedAfter(row, space.id, placement, next);
+    const { verb, refusal } = spaceVerb(row, space, placement, projected);
+    const mayRemove = teamsListed && removable(row, space.id, next, placement);
     const tick = teamsListed && verb ? ticks[space.id] : undefined;
     const write =
       mayRemove && removals.has(space.id)

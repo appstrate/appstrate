@@ -117,6 +117,97 @@ describe("the team spaces' rows", () => {
   });
 });
 
+describe("unticking a space, and « Retirer »", () => {
+  const rowOf = (
+    standing: LibraryPackageItem,
+    spaceId: string,
+    {
+      next = ADMINS,
+      ticks = {},
+      removals = new Set<string>(),
+      teamsListed = true,
+    }: {
+      next?: OrgOffer;
+      ticks?: Record<string, boolean>;
+      removals?: Set<string>;
+      teamsListed?: boolean;
+    } = {},
+  ) =>
+    audienceSpaceRows(standing, SPACES, next, ticks, removals, { teamsListed }).find(
+      (entry) => entry.id === spaceId,
+    )!;
+  const sharedOn = pkg({ placements: [at(ON.id, "shared", "active")] });
+  const noDeactivate = (overrides: Partial<LibraryPackageItem> = {}) =>
+    pkg({
+      placements: [at(ON.id, "shared", "active")],
+      activation: [{ spaceId: ON.id, activate: "allowed", deactivate: "forbidden" }],
+      ...overrides,
+    });
+
+  it("switches a shared running placement off, keeping it, instead of taking it away", () => {
+    expect(rowOf(sharedOn, ON.id, { ticks: { spc_on: false } })).toMatchObject({
+      verb: "deactivate",
+      write: "deactivate",
+      after: "off",
+      removable: true,
+    });
+  });
+
+  it("locks the tick of a placement the reader may not switch off, and ignores it", () => {
+    const row = rowOf(noDeactivate({ home_shareable: false }), ON.id, { ticks: { spc_on: false } });
+    expect(row).toMatchObject({
+      verb: null,
+      refusal: "deactivate",
+      write: null,
+      after: "active",
+      removable: false,
+    });
+  });
+
+  it("still lets the sharer take away a placement they may not switch off", () => {
+    expect(rowOf(noDeactivate(), ON.id)).toMatchObject({ verb: null, removable: true });
+  });
+
+  it("offers « Retirer » on a running placement, and the removal wins over its tick", () => {
+    expect(rowOf(sharedOn, ON.id).removable).toBe(true);
+    expect(
+      rowOf(sharedOn, ON.id, { ticks: { spc_on: false }, removals: new Set([ON.id]) }),
+    ).toMatchObject({ write: "remove", after: "absent" });
+  });
+
+  it("offers no « Retirer » while « Tous les espaces d'équipe » hides the list", () => {
+    expect(rowOf(sharedOn, ON.id, { teamsListed: false }).removable).toBe(false);
+  });
+
+  it("ticks and locks a placement left for its members, which only « Retirer » takes away", () => {
+    const placedForMembers = pkg({
+      placements: [at(NEW.id, "shared", "inactive")],
+      activation: [{ spaceId: NEW.id, activate: "forbidden", deactivate: "allowed" }],
+    });
+    for (const tick of [true, false]) {
+      expect(rowOf(placedForMembers, NEW.id, { ticks: { spc_new: tick } })).toMatchObject({
+        after: "awaitingMembers",
+        verb: null,
+        refusal: null,
+        write: null,
+        removable: true,
+      });
+    }
+    expect(rowOf(placedForMembers, NEW.id, { removals: new Set([NEW.id]) }).write).toBe("remove");
+  });
+
+  it("keeps a space that switched the offer off « off » while the offer reaches every team space", () => {
+    const switchedOff = pkg({
+      org_offer: ADMINS_TEAMS,
+      placements: [at(OFF.id, "organization", "inactive")],
+      activation: [{ spaceId: OFF.id, activate: "forbidden", deactivate: "allowed" }],
+    });
+    expect(rowOf(switchedOff, OFF.id, { next: ADMINS_TEAMS }).after).toBe("off");
+    // Left as the space's own placement, it waits for its members.
+    expect(rowOf(switchedOff, OFF.id).after).toBe("awaitingMembers");
+  });
+});
+
 describe("unticking « Tous les espaces d'équipe »", () => {
   it("keeps every space the offer reached as it stands, and writes only the offer", () => {
     const plan = audiencePlan(offeredToTeams(), SPACES, input({ choice: ADMINS }));
@@ -132,7 +223,7 @@ describe("unticking « Tous les espaces d'équipe »", () => {
     );
   });
 
-  it("takes a kept space away once unticked or marked « Retirer », after the offer", () => {
+  it("switches a kept space off once unticked, takes one away marked « Retirer », after the offer", () => {
     const plan = audiencePlan(
       offeredToTeams(),
       SPACES,
@@ -144,8 +235,8 @@ describe("unticking « Tous les espaces d'équipe »", () => {
     );
     expect(plan.steps).toEqual([
       { kind: "offer", offer: ADMINS },
-      { kind: "space", spaceId: ON.id, verb: "remove" },
       { kind: "space", spaceId: OFF.id, verb: "remove" },
+      { kind: "space", spaceId: ON.id, verb: "deactivate" },
       { kind: "space", spaceId: NEW.id, verb: "activate" },
     ]);
     expect(narrowingWarnings(plan.current, plan.chosen, plan.rows, offeredToTeams()).teams).toBe(

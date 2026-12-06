@@ -96,7 +96,7 @@ export function PackageAudienceDialog({
   const [ticks, setTicks] = useState<Record<string, boolean>>(() =>
     activation ? { [activation.spaceId]: true } : {},
   );
-  /** The placements left off that the reader marked « Retirer », once confirmed. */
+  /** The placements the reader marked « Retirer », once confirmed. */
   const [removals, setRemovals] = useState<ReadonlySet<string>>(() => new Set());
   /** The space whose « Retirer » awaits its confirmation. */
   const [confirming, setConfirming] = useState<string | null>(null);

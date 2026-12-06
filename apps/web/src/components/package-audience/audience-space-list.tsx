@@ -4,8 +4,9 @@
  * The team spaces of « Qui peut utiliser » (`TeamSpacesPicker`): every one through the offer, or
  * one checkbox per space, each drawn with its tile, ticked where the package will run (or wait for
  * its members) once saved. The tick is the state: a row says only why the reader may not change
- * it, or, where an agent will run, the integrations it still misses there. A placement left off
- * that the reader may take away offers « Retirer », undone by « Annuler » until the save.
+ * it, or, where an agent will run, the integrations it still misses there. Unticking switches a
+ * space off; a placement the reader may take away offers « Retirer », undone by « Annuler » until
+ * the save, its checkbox locked meanwhile.
  */
 
 import type { ReactNode } from "react";
@@ -60,11 +61,11 @@ export function AudienceSpaceList({
       disabled={disabled}
       onToggle={onToggle}
       rows={rows.map((row) => {
-        const removing = row.after === "absent";
+        const removing = row.write === "remove";
         return {
           space: row,
           checked: running(row) || row.after === "awaitingMembers",
-          disabled: !row.verb,
+          disabled: !row.verb || removing,
           marker: row.id === hereSpaceId && (
             <span className="bg-primary/15 text-primary rounded px-1 text-[10px] leading-4 font-medium">
               {t("catalogue.here")}
