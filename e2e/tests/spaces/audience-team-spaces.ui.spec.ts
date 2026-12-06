@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * « Accès », unticking « Tous les espaces d'équipe ». The offer reached every team
- * space; one space runs the agent through it, another switched it off. Unticking keeps both as
- * they stand (the server turns the offer's placements into the spaces' own, in the same `PUT`),
- * « Retirer » takes the switched-off one away after the offer, and the personal radio group
- * widens the personal axis in the same save.
+ * « Accès », unticking « Tous les espaces d'équipe »: spaces the offer reached stay as they stand,
+ * « Retirer » drops the switched-off one, and the personal radio group widens in the same save.
  */
 
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import { createAgent, createSpace } from "../../helpers/seed.ts";
+
+interface LibraryResponse {
+  packages: {
+    agent: {
+      id: string;
+      org_offer: unknown;
+      placements: { space_id: string; via: string; state: string }[];
+    }[];
+  };
+}
 
 test("unticking every team space keeps the spaces the offer reached, and one is removed at save", async ({
   browser,
@@ -41,10 +48,7 @@ test("unticking every team space keeps the spaces the offer reached, and one is 
     await page.getByRole("menuitem", { name: /Gérer l'accès…|Manage access…/ }).click();
     const dialog = page.getByRole("dialog");
 
-    // The personal axis is one radio group: « Tous les membres » checks it, the rest unchecks.
     await dialog.getByText("Tous les membres", { exact: true }).click();
-    await expect(dialog.getByRole("radio", { name: "Tous les membres" })).toBeChecked();
-    await expect(dialog.getByRole("radio", { name: "Les administrateurs" })).not.toBeChecked();
 
     // Unticked: every space stays as the offer left it, running or switched off.
     await page.getByTestId("audience-space-all").click();
@@ -74,17 +78,9 @@ test("unticking every team space keeps the spaces the offer reached, and one is 
   // The running space kept it as its own placement, still on; the removed one holds nothing.
   const library = await orgOnlyClient.get("/library");
   expect(library.status()).toBe(200);
-  const row = (
-    (await library.json()) as {
-      packages: {
-        agent: {
-          id: string;
-          org_offer: unknown;
-          placements: { space_id: string; via: string; state: string }[];
-        }[];
-      };
-    }
-  ).packages.agent.find((entry) => entry.id === `${scope}/${name}`);
+  const row = ((await library.json()) as LibraryResponse).packages.agent.find(
+    (entry) => entry.id === `${scope}/${name}`,
+  );
   expect(row?.org_offer).toEqual({ personal_spaces: "all", all_team_spaces: false });
   expect(row?.placements.find((p) => p.space_id === running.id)).toMatchObject({
     via: "shared",

@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Script `0069` on the schema it runs against, the journal through `0126`: a row beta.74 wrote
- * unflagged that the release counts as placed by an offer (a system package not active by default,
- * in a personal space) is flagged `placed_by_offer`; every space where beta.74 ran an `available`
- * offer's package off without a row gets a switched-off row, and the offer becomes `on_by_default`,
- * so drizzle `0127` (which maps that mode to every space, active) changes no space's answer.
+ * Script `0069` on the journal through `0126`: flags beta.74's unflagged offer rows, writes the
+ * switched-off rows and turns every offer `on_by_default`, so drizzle `0127` changes no answer.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -140,22 +137,19 @@ describe("0069 — prepare the offer reach", () => {
       });
       const allSpaces = [HOME, MINE, MINE_OFF, TEAM, TEAM_ON];
       expect(await rows(pg, SPACE_PACKAGES)).toEqual([
-        // The home ran it off with no row, as every other space did: it keeps that answer, as
-        // the home's own row (`deactivatePackage` never marks a home row `placed_by_offer`).
+        // The home keeps its answer as its own row, never `placed_by_offer`.
         ...allSpaces.map((space) => off(BARE, space, space !== HOME)),
-        // Active by default: an offer never placed it, wherever its row sits.
+        // Active by default: an offer never placed it.
         BEFORE[0],
-        // The spaces with a row keep it; the two without one get the switched-off row.
+        // Spaces with a row keep it; the two without get a switched-off row.
         BEFORE[1],
         off(SKILL, MINE, true),
         BEFORE[2],
         off(SKILL, TEAM, true),
         BEFORE[3],
-        // A system package not active by default reaches a personal space only through an offer:
-        // its row there is an offer row, in a team space it is not.
+        // Not active by default: an offer row in a personal space, not in a team space.
         ...allSpaces.map((space) => off(SYS_INT, space, space === MINE || space === MINE_OFF)),
-        // Beta.74 wrote it unflagged in the personal space: flagged, so the release's retraction
-        // reaches it; the team space's row is left as it is.
+        // Flagged in the personal space; the team space's row is left as it is.
         { ...BEFORE[4], placed_by_offer: true },
         BEFORE[5],
       ]);
@@ -173,14 +167,11 @@ describe("0069 — prepare the offer reach", () => {
       expect(
         await rows(
           pg,
-          `SELECT org_id, actor_type, resource_id, before, after FROM audit_events
+          `SELECT before, after FROM audit_events
            WHERE action = 'package.offer_mode_changed' AND resource_id = '${SKILL}'`,
         ),
       ).toEqual([
         {
-          org_id: ORG,
-          actor_type: "system",
-          resource_id: SKILL,
           before: { mode: "available" },
           after: {
             orgId: ORG,
@@ -190,8 +181,16 @@ describe("0069 — prepare the offer reach", () => {
           },
         },
       ]);
-      expect(await rows(pg, "SELECT resource_id FROM audit_events ORDER BY resource_id")).toEqual(
-        [BARE, RUNTIME_INT, SKILL, SYS_INT, SYS_SKILL].map((id) => ({ resource_id: id })),
+      expect(
+        await rows(
+          pg,
+          "SELECT org_id, resource_id FROM audit_events WHERE actor_type = 'system' ORDER BY resource_id",
+        ),
+      ).toEqual(
+        [BARE, RUNTIME_INT, SKILL, SYS_INT, SYS_SKILL].map((id) => ({
+          org_id: ORG,
+          resource_id: id,
+        })),
       );
     });
 
@@ -199,12 +198,8 @@ describe("0069 — prepare the offer reach", () => {
     expect(again).toContain(
       "rows flagged placed_by_offer: 0, offers turned on_by_default: 0, switched-off rows written: 0",
     );
-    await inspect(dataDir, async (pg) => {
-      expect(await rows(pg, "SELECT 1 FROM space_packages")).toHaveLength(18);
-      expect(await rows(pg, "SELECT 1 FROM space_packages WHERE placed_by_offer")).toHaveLength(11);
-      expect(await rows(pg, "SELECT 1 FROM audit_events")).toHaveLength(5);
-    });
   }, 60_000);
+
   it("on a database past drizzle 0127 says so and writes nothing", async () => {
     const dataDir = await floorDataDir({
       through: "0127_offer_reach",

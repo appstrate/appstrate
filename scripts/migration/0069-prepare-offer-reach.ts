@@ -8,22 +8,15 @@
  *
  *   set -a && . ./.env && set +a && bun scripts/migration/0069-prepare-offer-reach.ts [--apply]
  *
- * Dry run by default (rolled back); a second `--apply` writes nothing; past `0127` it says so and
- * writes nothing. One transaction, two steps:
- * 1. Flag `placed_by_offer` on the rows beta.74 wrote `false` that the release counts as offer rows
- *    (its retraction deletes exactly the flagged ones): a system package not active by default
- *    (`isActiveByDefault`) in a personal space (`spaces.owner_user_id` set), outside its home.
- *    Unaudited: no decision changes, only the record of who made it.
- * 2. For every `available` offer, each space of the organization (team and personal, orphaned
- *    personal spaces included) where beta.74 ran the package off with no row of its own
- *    (`isActiveWithoutRow`: no `space_packages` row, package not active by default) gets a row
- *    `enabled = false`, `placed_by_offer` by the release's rule. A space with a row keeps it, and a
- *    package active by default gets nothing. Then the offer becomes `on_by_default`, so `0127`
- *    (which maps that mode to every space, active) changes no space's answer. Audited by the
- *    `system` actor as `package.offer_mode_changed` (beta.74's action name, on purpose: the
- *    release renames it), `after.reason: offer_reach`, `after.switchedOffSpaceIds`.
- * Active by default: a non-integration with `source = 'system'`, or a system integration whose
- * stored manifest carries `_meta["dev.appstrate/platform"]` (bound to the runtime).
+ * Dry run by default; a second `--apply`, or a run past `0127`, writes nothing. One transaction:
+ * 1. Flag `placed_by_offer` on the unflagged system-package rows the release counts as offer rows
+ *    (a personal space, outside the package's home, not active by default). No decision changes.
+ * 2. For each `available` offer, write a switched-off row (`enabled = false`) in every space of
+ *    the organization where beta.74 ran the package off with no row, then turn the offer
+ *    `on_by_default` so `0127` changes no space's answer. Audited by the `system` actor as
+ *    `package.offer_mode_changed` (beta.74's name, on purpose: the release renames it) with
+ *    `after.reason: offer_reach` and `after.switchedOffSpaceIds`.
+ * "Active by default" is `ACTIVE_BY_DEFAULT`.
  */
 
 import { parseArgs } from "node:util";
@@ -34,30 +27,31 @@ import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-
 
 class DryRunRollback extends Error {}
 
-export interface PrepareOfferReach {
-  flagged: { spaceId: string; packageId: string }[];
-  offers: { orgId: string; packageId: string; spaceIds: string[] }[];
-  rowsWritten: number;
-}
-
-/** `isActiveByDefault` (`services/package-activation.ts`), identical in beta.74 and the release. */
+/**
+ * `isActiveByDefault` (`services/package-activation.ts`), identical in beta.74 and the release: a
+ * non-integration with `source = 'system'`, or a system integration whose stored manifest carries
+ * `_meta["dev.appstrate/platform"]` (bound to the runtime).
+ */
 const ACTIVE_BY_DEFAULT = sql`(p.source = 'system' AND (p.type <> 'integration'
   OR jsonb_typeof(p.draft_manifest -> '_meta' -> ${PLATFORM_META_KEY}::text) IS NOT DISTINCT FROM 'object'))`;
 
-/** The release's `placed_by_offer` (`offerOnlyRow`, `services/space-packages.ts`) for package `p` in space `s`. */
+/**
+ * The release's `placed_by_offer` (`offerOnlyRow`, `services/space-packages.ts`) for package `p` in
+ * space `s`.
+ */
 const PLACED_BY_OFFER = sql`(p.home_space_id IS DISTINCT FROM s.id AND (p.source IS DISTINCT FROM 'system'
   OR (s.owner_user_id IS NOT NULL AND NOT ${ACTIVE_BY_DEFAULT})))`;
 
-export async function runPrepareOfferReach(options: {
+async function runPrepareOfferReach(options: {
   apply: boolean;
   out: (line: string) => void;
-}): Promise<PrepareOfferReach> {
+}): Promise<void> {
   const { apply, out } = options;
-  // Imported here: `@appstrate/db/client` opens its database on import, after the entry point's guard.
+  // Imported here: `@appstrate/db/client` opens its database on import, after the entry point's
+  // guard.
   const { db, toRows } = await import("@appstrate/db/client");
   out(await describeDatabaseTarget());
 
-  const result: PrepareOfferReach = { flagged: [], offers: [], rowsWritten: 0 };
   try {
     await db.transaction(async (tx) => {
       await tx.execute("SET LOCAL lock_timeout = '5s'");
@@ -86,7 +80,6 @@ export async function runPrepareOfferReach(options: {
       );
       for (const row of flagged) {
         out(`  ${row.package_id} in ${row.space_id}: placed_by_offer false → true`);
-        result.flagged.push({ spaceId: row.space_id, packageId: row.package_id });
       }
 
       const written = toRows<{ org_id: string; package_id: string; space_id: string }>(
@@ -106,7 +99,6 @@ export async function runPrepareOfferReach(options: {
           FROM written w JOIN spaces s ON s.id = w.space_id
           ORDER BY s.org_id, w.package_id, w.space_id`),
       );
-      result.rowsWritten = written.length;
 
       const turned = toRows<{ org_id: string; package_id: string }>(
         await tx.execute(sql`UPDATE org_package_offers SET mode = 'on_by_default'
@@ -129,21 +121,19 @@ export async function runPrepareOfferReach(options: {
         out(
           `  ${offer.package_id} in ${offer.org_id}: available → on_by_default, switched off in ${spaceIds.length} space(s)${spaceIds.length > 0 ? `: ${spaceIds.join(", ")}` : ""}`,
         );
-        result.offers.push({ orgId: offer.org_id, packageId: offer.package_id, spaceIds });
       }
 
       out(
-        `rows flagged placed_by_offer: ${result.flagged.length}, offers turned on_by_default: ${result.offers.length}, switched-off rows written: ${result.rowsWritten}`,
+        `rows flagged placed_by_offer: ${flagged.length}, offers turned on_by_default: ${turned.length}, switched-off rows written: ${written.length}`,
       );
       if (!apply) throw new DryRunRollback();
     });
   } catch (error) {
     if (!(error instanceof DryRunRollback)) throw error;
     out("0069: DRY RUN — rolled back, nothing written. Re-run with --apply to commit.");
-    return result;
+    return;
   }
   out(apply ? "0069: APPLIED — committed." : "0069: DRY RUN — nothing to write.");
-  return result;
 }
 
 if (import.meta.main) {

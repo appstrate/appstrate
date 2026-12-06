@@ -1,29 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The organization catalogue's « Par espace » view as a MAP of placements,
- * driven from the browser (RBAC spec §6.8).
- *
- * `/catalogue/agent?view=spaces` is a READ-ONLY map of the three axes the model has — home,
- * share, activation: a Provenance column for the home, an « Espaces d'équipe » count, then one
- * column per TEAM space whose cell reads « Actif » (a check), « Inactif » (placed, switched
- * off) or « — » (not placed). Personal spaces are not columns, and nothing in the table
- * switches anything. Where a package runs is changed in « Accès », opened from the row's « … »
- * menu (« Gérer l'accès… ») or by the row itself: a team space's checkbox ticks (activates, sharing it there when
- * it never reached it) or unticks (deactivates, keeping the placement and its settings), and
- * « Retirer » withdraws a share once confirmed (the home move below goes through the API). So
- * the four acts below have to work, and the map has to follow each:
+ * The catalogue's « Par espace » view as a read-only map of placements (RBAC spec §6.8), driven
+ * from the browser. Where a package runs changes in « Accès »; the map has to follow each act:
  *
  *   - ticking a package ON in a space it never reached shares it there and activates it;
- *   - withdrawing it from that space (« Retirer » in « Accès », then confirmed) revokes the
- *     share, and the cell falls back to « — », because a revocation takes the placement away;
- *   - unticking a package at home keeps the row and everything on it — the model chosen for
- *     that space is still there afterwards — a deactivation moves, the row does not;
- *   - moving the home moves the Provenance column and leaves the source space reading a
- *     package it no longer homes.
- *
- * What a route test cannot show is that these four sit on one screen and that the caches they
- * invalidate agree afterwards.
+ * - « Retirer » in « Accès », once confirmed, revokes the share and the cell falls back to « — »;
+ *   - unticking a package at home keeps the row and everything on it;
+ *   - moving the home moves the Provenance column and leaves the source space reading it.
  */
 
 import type { Locator, Page } from "@playwright/test";
@@ -193,9 +177,8 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
   expect(moved.status(), await moved.text()).toBe(200);
   await page.reload();
   const movedRow = rowFor(page, displayName);
-  // Home is now the destination (the Provenance cell says so), and it runs
-  // there without anybody activating it: creating a package activates it at its
-  // home, and so does moving one.
+  // Home is now the destination, and it runs there without anybody activating it: creating a
+  // package activates it at its home, and so does moving one.
   // Every team space has a column of its own, so only the Provenance cell
   // itself tells a moved home from an unmoved one.
   await expect(movedRow.locator('[data-column="origin"]')).toContainText(target.name);
@@ -219,14 +202,13 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
  * one place. The INDEX answers "what can I run here", so a switched-off agent
  * leaves it entirely: no greyed card, no badge, nothing to misread. The
  * catalogue's « Par espace » view answers "what is placed here, and in what
- * state", so the same agent is still a row there, its cell reading « Inactif » (RBAC spec
- * §6.8/§6.9).
+ * state", so the same agent is still a row there, its cell reading « Inactif ».
  *
  * The detail page has to stay reachable through all of it: every READ and
- * CONFIGURE route answers 200 for an agent placed here and switched off (only
- * run, rerun, schedule creation and bundle refuse it with
- * `404 agent_not_active_in_space`), and the readiness read reports the blockage
- * as an error inside a 200 rather than 404-ing the panel meant to show it. That
+ * CONFIGURE route answers 200 for an agent placed here and switched off. Only run, rerun,
+ * schedule creation and bundle refuse it with `404 agent_not_active_in_space`, and the readiness
+ * read reports the blockage as an error inside a 200 rather than 404-ing the panel meant to show
+ * it. That
  * matters because the SPA's client THROWS on any non-2xx: one 404 on
  * `GET …/model` or `GET …/connection-readiness` and the detail page loses the
  * model editor and the connections panel — on exactly the screen that carries

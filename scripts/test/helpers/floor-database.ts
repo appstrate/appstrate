@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Run a one-off data script (`scripts/migration/00NN-*.ts`) on the schema it ran against: the
- * journal through the last migration of the release that shipped it, not the current schema the
- * test database holds. The script runs as an operator runs it, a process on a `PGLITE_DATA_DIR`.
+ * Run a one-off data script on the schema it ran against: the journal through its release's last
+ * migration.
  */
 
 import { afterEach, expect } from "bun:test";
@@ -27,19 +26,17 @@ export function useTempDirs(): (prefix: string) => string {
 }
 
 /**
- * A data directory at the journal's `through` tag holding `fixture` (SQL), after `prepare` if
- * given. Returns the directory, closed and ready for the script.
+ * A closed data directory at the journal's `through` tag holding `fixture` (SQL), ready for the
+ * script.
  */
 export async function floorDataDir(options: {
   through: string;
   fixture: string;
   dir: string;
-  prepare?: (pg: PGlite) => Promise<void>;
 }): Promise<string> {
   const pg = await journalPGlite({ through: options.through });
   try {
     await pg.exec(options.fixture);
-    await options.prepare?.(pg);
     const seeded = new PGlite(options.dir, { loadDataDir: await pg.dumpDataDir() });
     await seeded.close();
     return options.dir;
