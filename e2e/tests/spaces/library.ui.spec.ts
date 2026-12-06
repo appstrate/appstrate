@@ -5,7 +5,7 @@
  * from the browser. Where a package runs changes in « Accès »; the map has to follow each act:
  *
  *   - ticking a package ON in a space it never reached shares it there and activates it;
- * - « Retirer » in « Accès », once confirmed, revokes the share and the cell falls back to « — »;
+ *   - « Retirer » in « Accès », once confirmed, revokes the share and the cell falls back to « — »;
  *   - unticking a package at home keeps the row and everything on it;
  *   - moving the home moves the Provenance column and leaves the source space reading it.
  */
@@ -29,12 +29,18 @@ function spaceCell(row: Locator, spaceId: string) {
   return row.locator(`[data-column="space:${spaceId}"]`);
 }
 
-/** The « Accès » dialog of a row: on the map a row opens it for a reader who may change it. */
+/** Opens a row's « Accès » dialog (the map opens it for a reader who may change it). */
 async function openAccess(page: Page, row: Locator, displayName: string) {
   await row.getByRole("button", { name: displayName, exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: /Accès à|Access to/ });
-  await expect(dialog).toBeVisible();
-  return dialog;
+  await expect(page.getByRole("dialog", { name: /Accès à|Access to/ })).toBeVisible();
+}
+
+/** Flips one space's tick in « Accès » and saves; the dialog closes once saved. */
+async function toggleSpace(page: Page, row: Locator, displayName: string, spaceId: string) {
+  await openAccess(page, row, displayName);
+  await page.getByTestId(`audience-space-${spaceId}`).click();
+  await page.getByTestId("audience-submit").click();
+  await expect(page.getByTestId("audience-submit")).toHaveCount(0);
 }
 
 test("an admin places, revokes, deactivates and moves a package from the catalog", async ({
@@ -78,14 +84,10 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
       response.request().method() === "POST" &&
       response.url().endsWith(`/spaces/${target.id}/packages`),
   );
-  await openAccess(page, row, displayName);
-  await page.getByTestId(`audience-space-${target.id}`).click();
-  await page.getByTestId("audience-submit").click();
+  await toggleSpace(page, row, displayName, target.id);
   expect((await activated).status()).toBe(201);
-  await expect(page.getByTestId("audience-submit")).toHaveCount(0);
   await expect(targetCell).toContainText("Actif");
-  // The share it minted is a fact on the wire, not only a cell: « Accès » now
-  // offers to withdraw it from the destination.
+  // The minted share is a fact on the wire, not only a cell.
   const shares = await apiClient.get(`/packages/${scope}/${name}/shares`);
   expect(shares.status()).toBe(200);
   expect(
@@ -99,8 +101,7 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
       response.request().method() === "DELETE" && response.url().includes(`/shares/${target.id}`),
   );
   await openAccess(page, row, displayName);
-  // A share is withdrawn space by space in the dialog, not from a menu entry per space: unticking
-  // would only switch it off there, « Retirer » takes it away once confirmed.
+  // Unticking would only switch it off there; « Retirer » takes the share away once confirmed.
   await expect(page.getByTestId(`audience-space-${target.id}`)).toBeChecked();
   await page.getByTestId(`audience-remove-${target.id}`).click();
   await page.getByRole("button", { name: "Retirer", exact: true }).last().click();
@@ -129,11 +130,8 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
       response.request().method() === "DELETE" &&
       response.url().includes(`/spaces/${browserCtx.org.defaultSpaceId}/packages/${scope}/${name}`),
   );
-  await openAccess(page, row, displayName);
-  await page.getByTestId(`audience-space-${browserCtx.org.defaultSpaceId}`).click();
-  await page.getByTestId("audience-submit").click();
+  await toggleSpace(page, row, displayName, browserCtx.org.defaultSpaceId);
   expect((await deactivated).status()).toBe(204);
-  await expect(page.getByTestId("audience-submit")).toHaveCount(0);
   // The row is still on the map, its cell now reads « Inactif ».
   await expect(row).toBeVisible();
   await expect(homeCell).toContainText("Inactif");
@@ -149,13 +147,10 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
       response.request().method() === "POST" &&
       response.url().endsWith(`/spaces/${browserCtx.org.defaultSpaceId}/packages`),
   );
-  await openAccess(page, row, displayName);
-  await page.getByTestId(`audience-space-${browserCtx.org.defaultSpaceId}`).click();
-  await page.getByTestId("audience-submit").click();
+  await toggleSpace(page, row, displayName, browserCtx.org.defaultSpaceId);
   // 201 says THIS call turned it on — the status reports the state change, not
   // whether a row was created; the row never went away.
   expect((await reactivated).status()).toBe(201);
-  await expect(page.getByTestId("audience-submit")).toHaveCount(0);
   await expect(homeCell).toContainText("Actif");
   // And the settings the row carried came back with it, which is what makes
   // deactivation a state change and not a removal.
