@@ -37,10 +37,13 @@ describe("EmptyStateAction", () => {
           label: "Aller aux intégrations",
           icon: Boxes,
           to: "/integrations",
+          testId: "go-integrations",
         }}
       />,
     );
     expect(html).toContain('href="/integrations"');
+    // The page's own entry keeps the bare id: this copy is told apart.
+    expect(html).toContain('data-testid="go-integrations-empty"');
     expect(html).toContain("lucide-boxes");
     expect(html).not.toContain("lucide-plus");
   });
