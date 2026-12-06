@@ -15,7 +15,8 @@ import type { MenuAction } from "../../../lib/menu-action.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
-const { AddIntegrationConnection } = await import("../add-integration-connection.tsx");
+const { AddIntegrationConnection, AddIntegrationConnectionScope } =
+  await import("../add-integration-connection.tsx");
 const { ConnectionActionsCell } =
   await import("../../integration-detail/integration-connection-cells.tsx");
 const { memberSpaceClient, renderInSpace, testSpace } =
@@ -70,13 +71,16 @@ function renderAdd(
       { object: "list", hasMore: false, automatic: null, org_default_ref: null, ...list },
     );
   const html = renderInSpace(
-    <AddIntegrationConnection
+    <AddIntegrationConnectionScope
+      enabled
       packageId={PACKAGE}
       detail={DETAIL}
       onConfigure={() => {}}
       canConfigure={permissions.includes("integrations:configure")}
       canConnect
-    />,
+    >
+      <AddIntegrationConnection appearance="header" />
+    </AddIntegrationConnectionScope>,
     { overview: false, queryClient },
   );
   const listRead = queryClient.getQueryCache().findAll({ queryKey: ["get", CLIENTS] }).length > 0;
