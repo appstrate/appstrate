@@ -4,9 +4,10 @@
  * The team spaces of « Accès » (`TeamSpacesPicker`): every one through the offer, or
  * one checkbox per space, each drawn with its tile, ticked where the package will run (or wait for
  * its members, a share this session writes) once saved. A row notes what the tick cannot say
- * (waiting for its members, added but off, removed on save), else why it is locked, else what an
- * agent still misses where it will run. Unticking switches a space off; a placement the reader may take away offers
- * « Retirer », undone by « Annuler » until the save, its checkbox locked meanwhile.
+ * (waiting for its members, removed on save), else why it is locked, else what an agent still
+ * misses where it will run. Unticking switches a space off; a placement the reader may take away
+ * offers « Retirer » (which is what tells a placed space from an absent one), undone by « Annuler »
+ * until the save, its checkbox locked meanwhile.
  */
 
 import type { ReactNode } from "react";
@@ -52,11 +53,6 @@ export function AudienceSpaceList({
     const refusal =
       !row.verb && row.refusal ? t(ACTIVATION_REFUSAL_KEY[row.refusal], { ns: "common" }) : null;
     if (row.after === "awaitingMembers") return t("audience.space.awaitingMembers");
-    if (row.after === "off") {
-      const off = t(feminine ? "audience.space.placedOff_integration" : "audience.space.placedOff");
-      // Locked too: the reader still learns why.
-      return refusal ? `${off} · ${refusal}` : off;
-    }
     if (row.write === "remove") {
       return t(
         feminine ? "audience.space.removedOnSave_integration" : "audience.space.removedOnSave",

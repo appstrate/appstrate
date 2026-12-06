@@ -109,51 +109,45 @@ describe("AudienceSpaceList", () => {
 
   const NOTES = [
     "audience.space.awaitingMembers",
-    "audience.space.placedOff",
-    "audience.space.placedOff_integration",
     "audience.space.removedOnSave",
     "audience.space.removedOnSave_integration",
   ] as const;
   const noteOf = (row: AudienceSpaceRow, feminine = false) =>
     render(<AudienceSpaceList {...props({ rows: [row], hint: () => "hint", feminine })} />);
 
-  it("notes the state a tick cannot say: waiting for its members, off, removed on save", () => {
+  it("notes the state a tick cannot say: waiting for its members, removed on save", () => {
     expect(noteOf(ROWS[2]!)).toContain(settingsFr["audience.space.awaitingMembers"]);
-    expect(noteOf(ROWS[4]!)).toContain(settingsFr["audience.space.placedOff"]);
     expect(noteOf(ROWS[5]!)).toContain(settingsFr["audience.space.removedOnSave"]);
-    // A running row just unticked is off too.
-    expect(
-      noteOf(space("spc_unticked", { after: "off", verb: "deactivate", write: "deactivate" })),
-    ).toContain(settingsFr["audience.space.placedOff"]);
   });
 
   it("agrees the notes in the feminine for an integration", () => {
     expect(noteOf(ROWS[2]!, true)).toContain(settingsFr["audience.space.awaitingMembers"]);
-    expect(noteOf(ROWS[4]!, true)).toContain(settingsFr["audience.space.placedOff_integration"]);
     expect(noteOf(ROWS[5]!, true)).toContain(
       settingsFr["audience.space.removedOnSave_integration"],
     );
   });
 
-  it("puts the state before the refusal of a locked row, keeping both", () => {
+  it("gives a locked off row its refusal alone", () => {
     const lockedOff = space("spc_locked_off", {
       after: "off",
       verb: null,
       refusal: "runtimeBound",
     });
-    expect(noteOf(lockedOff)).toContain(
-      `${settingsFr["audience.space.placedOff"]} · ${commonFr["library.runtimeBound"]}`,
-    );
+    expect(noteOf(lockedOff)).toContain(`>${commonFr["library.runtimeBound"]}<`);
   });
 
-  it("notes nothing on a row not placed, and only the hint on a running one", () => {
+  it("notes nothing on an unticked row, placed or not, and only the hint on a running one", () => {
     const notPlaced = noteOf(ROWS[0]!);
+    // « Retirer » says this one is placed; a note would repeat it.
+    const placedOff = noteOf(ROWS[4]!);
+    const unticked = noteOf(
+      space("spc_unticked", { after: "off", verb: "deactivate", write: "deactivate" }),
+    );
     const running = noteOf(space("spc_on", { after: "active", verb: "deactivate" }));
-    for (const key of NOTES) {
-      expect(notPlaced).not.toContain(settingsFr[key]);
-      expect(running).not.toContain(settingsFr[key]);
+    for (const html of [notPlaced, placedOff, unticked, running]) {
+      for (const key of NOTES) expect(html).not.toContain(settingsFr[key]);
     }
-    expect(notPlaced).not.toContain(">hint<");
+    for (const html of [notPlaced, placedOff, unticked]) expect(html).not.toContain(">hint<");
     expect(running).toContain(">hint<");
     // The refusal of a locked row is a reason, not a status: it stays.
     expect(noteOf(ROWS[1]!)).toContain(commonFr["library.notOffered"]);

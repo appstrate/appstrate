@@ -35,7 +35,7 @@ describe("AudienceOwner", () => {
       <AudienceOwner space={space()} onMoveHome={() => {}} onManageMembers={() => {}} />,
     );
     expect(html).toContain(t("audience.owner.title"));
-    expect(html).toContain("Studio");
+    expect(html).toContain("L'équipe Studio");
     expect(html).toContain(t("packages.homeTeam"));
     expect(html).toContain(MEMBERS);
     expect(html).toContain(t("audience.owner.change"));
@@ -47,8 +47,10 @@ describe("AudienceOwner", () => {
     expect(html).toContain(MEMBERS);
   });
 
-  it("names the default space's editors and the admins for the organization", () => {
-    const html = render(<AudienceOwner space={space({ isDefault: true })} />);
+  it("calls the default space the organization, whatever its name, with its editors", () => {
+    const html = render(<AudienceOwner space={space({ isDefault: true, name: "Général" })} />);
+    expect(html).toContain("L'organisation");
+    expect(html).not.toContain("Général");
     expect(html).toContain(t("packages.homeOrg"));
     expect(html).not.toContain(t("packages.homeTeam"));
   });

@@ -1760,8 +1760,6 @@
   "audience.teams.count_other": "{{count}} espaces d'équipe",
   "audience.space.undoRemoval": "Annuler le retrait de {{space}}",
   "audience.space.awaitingMembers": "À activer par ses membres",
-  "audience.space.placedOff": "Ajouté, inactif",
-  "audience.space.placedOff_integration": "Ajoutée, inactive",
   "audience.space.removedOnSave": "Retiré à l'enregistrement",
   "audience.space.removedOnSave_integration": "Retirée à l'enregistrement",
   "audience.needsVersion": "Ce package n'a aucune version publiée. Ailleurs que chez son propriétaire, il s'exécute toujours à sa dernière version publiée : publiez-en une pour l'y rendre disponible.",

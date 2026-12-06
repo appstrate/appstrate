@@ -3,8 +3,8 @@
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
-import { SpaceName, type SpaceListed } from "../space-name";
-import { homeOwnerKind } from "../../lib/package-owner";
+import { SpaceTile, type SpaceListed } from "../space-name";
+import { homeOwnerKind, packageOwnerName } from "../../lib/package-owner";
 import { isOwnPersonalSpace } from "../../lib/own-personal-space";
 
 /** The home as the reader's listing draws it, or by name alone when the listing lacks it. */
@@ -18,7 +18,8 @@ const WHO_EDITS = {
 } as const;
 
 /**
- * The top of « Accès »: the home space owning the package; editing and publishing it follow the
+ * The top of « Accès »: the owner, named as the move dialog names it (the default space is the
+ * organization, `packageOwnerName`); editing and publishing it follow the
  * home's write grant. « Changer… » hands over to moving the home. A home known by name alone says
  * nothing of its members.
  */
@@ -47,7 +48,10 @@ export function AudienceOwner({
       <div className="flex items-start justify-between gap-3 rounded-lg border px-3 py-2.5">
         <div className="flex min-w-0 flex-col gap-1">
           {listed ? (
-            <SpaceName space={listed} size="md" />
+            <span className="flex min-w-0 items-center gap-2.5 text-sm">
+              <SpaceTile space={listed} size="md" />
+              <span className="truncate">{packageOwnerName(listed, t)}</span>
+            </span>
           ) : (
             <span className="truncate text-sm">{space.name}</span>
           )}

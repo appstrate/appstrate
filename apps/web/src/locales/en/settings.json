@@ -1760,8 +1760,6 @@
   "audience.teams.count_other": "{{count}} team spaces",
   "audience.space.undoRemoval": "Undo removal from {{space}}",
   "audience.space.awaitingMembers": "Its members switch it on",
-  "audience.space.placedOff": "Added, off",
-  "audience.space.placedOff_integration": "Added, off",
   "audience.space.removedOnSave": "Removed on save",
   "audience.space.removedOnSave_integration": "Removed on save",
   "audience.needsVersion": "This package has no published version. Anywhere but with its owner, it always runs its latest published version, so publish one to make it available there.",
