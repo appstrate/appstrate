@@ -1,16 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ComponentProps,
-  type ReactNode,
-} from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, Plus, Settings2 } from "lucide-react";
 import {
@@ -28,7 +18,6 @@ import { usePermissions } from "../../hooks/use-permissions";
 import { clientChoiceOffered, clientChoiceOptions } from "../../lib/integration-client-choice";
 import { OAuthClientChoiceModal } from "./oauth-client-choice-modal";
 import { authMethodLabel } from "../../lib/integration-presentation";
-import { Button } from "@appstrate/ui/components/button";
 import { HeaderActionButton } from "../header-action-button";
 import { connectableAuthKeys } from "./connectable-auth-keys";
 import { useHostedConnectPopup } from "./use-hosted-connect-popup";
@@ -51,32 +40,16 @@ type AddProps = {
   blockedReason?: string;
 };
 
-/** Where the add action is drawn: the detail page's header, or the empty connections list. */
-export type AddAppearance = "header" | "empty";
-
-type ConnectScope = AddProps & {
-  connect: (auth: IntegrationAuthStatus) => void;
-  isPending: boolean;
-};
-
-const ConnectScopeContext = createContext<ConnectScope | null>(null);
-
 /**
- * Owns the connect flow once for every add action drawn inside it (a page's header and its empty
- * connections list): single action for an integration; only genuinely multi-auth packages need a
- * picker. An oauth2 method with a `scope_catalog` asks which permissions to request first, in a
- * modal (`?connectScopes=<method>`). Someone who manages the space's OAuth clients, with two or
- * more to pick from, is asked which client: in that modal when it opens, else in a dialog of its
- * own; any other connects at once. Not `enabled`, it offers nothing and opens no dialog.
+ * Single action for an integration; only genuinely multi-auth packages need a picker. An oauth2
+ * method with a `scope_catalog` asks which permissions to request first, in a modal
+ * (`?connectScopes=<method>`). Someone who manages the space's OAuth clients, with two or more to
+ * pick from, is asked which client: in that modal when it opens, else in a dialog of its own; any
+ * other connects at once.
  */
-export function AddIntegrationConnectionScope({
-  enabled,
-  children,
-  ...props
-}: AddProps & { enabled: boolean; children: ReactNode }) {
-  const { packageId, detail, onConfigure, canConfigure, canConnect, blockedReason } = props;
-  const auths = enabled ? detail.auths : [];
-  const modal = useUrlModalTarget(CONNECT_SCOPES_PARAM, auths, (auth) => auth.auth_key, {
+export function AddIntegrationConnection(props: AddProps) {
+  const { packageId, detail } = props;
+  const modal = useUrlModalTarget(CONNECT_SCOPES_PARAM, detail.auths, (auth) => auth.auth_key, {
     companions: CONNECT_SCOPES_COMPANIONS,
   });
   const { openPopup, isPending } = useHostedConnectPopup();
@@ -85,7 +58,7 @@ export function AddIntegrationConnectionScope({
   const clientLists = useSpaceClientLists(
     packageId,
     mayChooseClient
-      ? auths
+      ? detail.auths
           .filter((auth) => auth.type === "oauth2" && !auth.client_auto_provisioned)
           .map((auth) => auth.auth_key)
       : [],
@@ -116,43 +89,10 @@ export function AddIntegrationConnectionScope({
   const choosingOptions = choosingClient && clientChoiceFor(choosingClient);
   const asked = modal.target;
   const choice = asked && scopeChoiceFor(detail.manifest.auths?.[asked.auth_key]);
-  // The actions inside read one stable `connect` that always runs this render's flow.
-  const connectRef = useRef(connect);
-  useEffect(() => {
-    connectRef.current = connect;
-  });
-  const connectLatest = useCallback((auth: IntegrationAuthStatus) => connectRef.current(auth), []);
-  // Until the lists answer, a click could not ask which client: it waits.
-  const pending = isPending || clientLists.loading;
-  const scope = useMemo<ConnectScope | null>(
-    () =>
-      enabled
-        ? {
-            packageId,
-            detail,
-            onConfigure,
-            canConfigure,
-            canConnect,
-            blockedReason,
-            connect: connectLatest,
-            isPending: pending,
-          }
-        : null,
-    [
-      enabled,
-      packageId,
-      detail,
-      onConfigure,
-      canConfigure,
-      canConnect,
-      blockedReason,
-      connectLatest,
-      pending,
-    ],
-  );
   return (
-    <ConnectScopeContext.Provider value={scope}>
-      {children}
+    <>
+      {/* Until the lists answer, a click could not ask which client: it waits. */}
+      <AddButton {...props} connect={connect} isPending={isPending || clientLists.loading} />
       {choosingClient && choosingOptions && (
         <OAuthClientChoiceModal
           options={choosingOptions}
@@ -174,41 +114,24 @@ export function AddIntegrationConnectionScope({
           clientOptions={clientChoiceFor(asked)}
         />
       )}
-    </ConnectScopeContext.Provider>
+    </>
   );
 }
 
-/** The add action of the enclosing `AddIntegrationConnectionScope`; nothing outside one. */
-export function AddIntegrationConnection({ appearance }: { appearance: AddAppearance }) {
-  const scope = useContext(ConnectScopeContext);
-  if (!scope) return null;
-  return <AddButton {...scope} appearance={appearance} />;
-}
-
 /**
- * The add action's button in every state: a header deed (`HeaderActionButton`), its icon alone on a
- * phone; in an empty list, the outline button every empty state's way out has.
+ * The add action's button in every state: a header deed (`HeaderActionButton`), its icon alone
+ * on a phone.
  */
 function AddConnectionButton({
-  appearance,
   icon,
   label,
   chevron = false,
   ...props
 }: Omit<ComponentProps<typeof HeaderActionButton>, "children"> & {
-  appearance: AddAppearance;
   icon: ReactNode;
   label: string;
   chevron?: boolean;
 }) {
-  if (appearance === "empty")
-    return (
-      <Button type="button" variant="outline" size="sm" {...props}>
-        {icon}
-        {label}
-        {chevron && <ChevronDown />}
-      </Button>
-    );
   return (
     <HeaderActionButton className={TOOLBAR_PHONE_ICON} {...props}>
       {icon}
@@ -226,21 +149,14 @@ function AddButton({
   blockedReason,
   connect,
   isPending,
-  appearance,
-}: ConnectScope & { appearance: AddAppearance }) {
+}: AddProps & { connect: (auth: IntegrationAuthStatus) => void; isPending: boolean }) {
   const { t } = useTranslation("settings");
   const allowed = connectableAuthKeys(detail.manifest, detail.auths);
   const label = t("integration.presentation.addConnection");
   // The button the server would refuse stays, dead, with the reason on it.
   const refused = (reason: string, testId: string) => (
     <DisabledReasonTooltip reason={reason}>
-      <AddConnectionButton
-        appearance={appearance}
-        icon={<Plus />}
-        label={label}
-        disabled
-        data-testid={appearance === "empty" ? `${testId}-empty` : testId}
-      />
+      <AddConnectionButton icon={<Plus />} label={label} disabled data-testid={testId} />
     </DisabledReasonTooltip>
   );
   if (!detail.auths.length) return null;
@@ -250,7 +166,6 @@ function AddButton({
   if (!allowed.size)
     return (
       <AddConnectionButton
-        appearance={appearance}
         icon={<Settings2 />}
         label={t("integration.presentation.configureAuth")}
         onClick={() => onConfigure(detail.auths[0]?.auth_key)}
@@ -266,7 +181,6 @@ function AddButton({
   if (detail.auths.length === 1)
     return (
       <AddConnectionButton
-        appearance={appearance}
         icon={<Plus />}
         label={label}
         onClick={() => connect(detail.auths[0]!)}
@@ -276,15 +190,7 @@ function AddButton({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        render={
-          <AddConnectionButton
-            appearance={appearance}
-            icon={<Plus />}
-            label={label}
-            chevron
-            disabled={isPending}
-          />
-        }
+        render={<AddConnectionButton icon={<Plus />} label={label} chevron disabled={isPending} />}
       />
       <DropdownMenuContent align="end">
         {offered.map((auth) => (

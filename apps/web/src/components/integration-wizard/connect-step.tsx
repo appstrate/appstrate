@@ -2,10 +2,7 @@
 
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import {
-  IntegrationAddConnectionButton,
-  IntegrationConnectScope,
-} from "../integration-connect/integration-add-connection-button";
+import { IntegrationAddConnectionButton } from "../integration-connect/integration-add-connection-button";
 import { connectableAuthKeys } from "../integration-connect/connectable-auth-keys";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { RoleLimitNotice } from "../role-limit-notice";
@@ -61,18 +58,20 @@ export function ConnectStep({
       ) : clientMissing && !canConfigure ? (
         <RoleLimitNotice>{t("integrationWizard.connect.clientMissing")}</RoleLimitNotice>
       ) : null}
-      <IntegrationConnectScope
-        packageId={packageId}
-        detail={detail}
-        enabled={offerConnect}
-        onConfigure={() =>
-          navigate(
-            integrationSettingsHref(packageDetailPath("integration", packageId), "authentication"),
-          )
-        }
-      >
-        <IntegrationAddConnectionButton />
-      </IntegrationConnectScope>
+      {offerConnect && (
+        <IntegrationAddConnectionButton
+          packageId={packageId}
+          detail={detail}
+          onConfigure={() =>
+            navigate(
+              integrationSettingsHref(
+                packageDetailPath("integration", packageId),
+                "authentication",
+              ),
+            )
+          }
+        />
+      )}
       <p role="status" aria-live="polite" className="text-muted-foreground text-sm">
         {t("integrationWizard.connect.waiting")}
       </p>
