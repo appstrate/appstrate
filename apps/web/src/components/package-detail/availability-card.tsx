@@ -16,7 +16,7 @@ import { useCatalogueEntry } from "./catalogue-link";
 
 /**
  * Whether the working space runs the package and how it got there, then its audience and where it
- * runs, from its organization library entry (`OrgOfferRow`, the catalogue sheet's row), and the
+ * runs, from its organization library entry (`OrgOfferRow`), and the
  * link to the catalogue. One card for every package type; activation itself stays the page's own
  * control.
  */

@@ -5,7 +5,7 @@
  * the panel and claim the current space for a package that may not be in it).
  *
  * Answers what it is, where it runs and what it needs; who can use it and the spaces it
- * runs in are changed in « Qui peut utiliser » (`OrgOfferRow`). Skills are named, never
+ * runs in are changed from the package's Actions menu (« Qui peut l'utiliser… »). Skills are named, never
  * linked: one not shared to the reader's space would 404.
  */
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
@@ -46,7 +46,6 @@ import { packageOwnerName } from "../lib/package-owner";
 import { useSpaces } from "../hooks/use-spaces";
 import { packageKeys } from "../lib/query-keys";
 import { SettingsGroup } from "./settings/setting-row";
-import { OrgOfferRow } from "./org-offer-row";
 import { ManifestOverview } from "./package-manifest/manifest-overview";
 import { SettingsHeading } from "./settings/settings-heading";
 
@@ -120,7 +119,6 @@ export function CataloguePreview({
   icon,
   pinnedVersion,
   onUnpin,
-  beforeActivate,
 }: {
   item: LibraryPackageItem;
   type: PackageType;
@@ -145,8 +143,6 @@ export function CataloguePreview({
   pinnedVersion?: string;
   /** Reads the package as the reader would see it again (drops the pinned version). */
   onUnpin?: () => void;
-  /** The catalogue's question before an agent is switched on in a space (missing integrations). */
-  beforeActivate?: (spaceId: string) => Promise<boolean>;
 }) {
   const { t } = useTranslation(["settings", "agents", "common"]);
   const { currentOrg } = useOrg();
@@ -184,9 +180,6 @@ export function CataloguePreview({
   // The listing, not the library's spaces: naming the owner needs to know a personal space.
   const home = listedSpaces?.find((space) => space.id === placement.homeSpaceId);
   const integrationName = (id: string) => integrations.find((row) => row.id === id)?.name || id;
-  const activeNames = spaces
-    .filter((space) => placement.activeIn.includes(space.id))
-    .map((space) => space.name);
 
   const provenance =
     item.source === "system"
@@ -342,15 +335,6 @@ export function CataloguePreview({
       )}
 
       <ManifestOverview manifest={(agent ?? other)?.manifest} />
-
-      <SettingsGroup title={t("orgSettings.inviteSpacesLabel")} className="mt-8 mb-0">
-        <OrgOfferRow item={item} className="mb-3" beforeActivate={beforeActivate} />
-        <p className="text-sm">
-          {activeNames.length > 0
-            ? t("catalogue.sheet.activeIn", { spaces: activeNames.join(", ") })
-            : t("catalogue.activeNowhere")}
-        </p>
-      </SettingsGroup>
     </div>
   );
 }

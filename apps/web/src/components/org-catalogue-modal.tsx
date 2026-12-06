@@ -652,7 +652,6 @@ export function OrgCatalogueModal({
               />
             </PageActionsMenu>
           }
-          beforeActivate={(targetSpaceId) => askClosure(previewedItem, targetSpaceId)}
         />
       ) : (
         <PackageCollection

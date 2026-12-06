@@ -359,7 +359,7 @@ describe("the dialog's team spaces", () => {
   });
 });
 
-describe("the sheet's spaces", () => {
+describe("the sheet", () => {
   function sheet(item: LibraryPackageItem): string {
     return render(
       <CataloguePreview
@@ -375,25 +375,15 @@ describe("the sheet's spaces", () => {
     );
   }
 
-  it("names the spaces it runs in, whatever the audience, with no switch", () => {
-    for (const org_offer of [null, ADMINS_ALL_TEAMS, EVERYONE]) {
-      const html = sheet(
-        pkg({
-          org_offer,
-          placements: [
-            { space_id: "spc_a", via: "home", state: "active", shared_by: null },
-            { space_id: "spc_b", via: "shared", state: "inactive", shared_by: null },
-          ],
-        }),
-      );
-      expect(html).toContain("package-audience-row");
-      expect(html).toContain(`${settingsFr["catalogue.sheet.activeIn"].split("{{")[0]}Alpha`);
-      expect(html).not.toContain('role="switch"');
-    }
-  });
-
-  it("says it runs nowhere yet", () => {
-    const html = sheet(pkg({ placements: [] }));
-    expect(html).toContain(settingsFr["catalogue.activeNowhere"]);
+  it("carries neither the offer row nor the spaces line: « Qui peut l'utiliser… » lives in the Actions menu", () => {
+    const html = sheet(
+      pkg({
+        org_offer: EVERYONE,
+        placements: [{ space_id: "spc_a", via: "home", state: "active", shared_by: null }],
+      }),
+    );
+    expect(html).not.toContain("package-audience-row");
+    expect(html).not.toContain(settingsFr["audience.label"]);
+    expect(html).not.toContain('role="switch"');
   });
 });

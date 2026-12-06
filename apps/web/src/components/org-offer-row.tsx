@@ -8,10 +8,7 @@ import type { LibraryPackageItem } from "../hooks/use-library";
 import { useSpaces } from "../hooks/use-spaces";
 import { mayOpenAudience } from "../lib/catalogue-gates";
 import { NO_OFFER, PERSONAL_SPACES_KEYS, placedTeamSpaces } from "../lib/org-offer-change";
-import {
-  PackageAudienceDialog,
-  type PackageAudienceDialogProps,
-} from "./package-audience/audience-dialog";
+import { PackageAudienceDialog } from "./package-audience/audience-dialog";
 import { MoveHomeSpaceDialog } from "./package-detail/move-home-space-dialog";
 
 /** Same box for the two rows. */
@@ -21,26 +18,19 @@ const ROW_CLASS =
 /**
  * « Qui peut l'utiliser · <espaces personnels> · <espaces d'équipe> »: the audience of a package
  * (its organization library entry), the personal spaces the offer reaches, then every team space
- * or how many it is placed in, and « Modifier », which opens the dialog that decides the audience and the spaces it runs in, for a
- * reader who may change the audience (`org_offerable`) or change where it runs
- * (`mayOpenAudience`). Read-only for anyone else while an offer stands,
+ * or how many it is placed in, and « Modifier », which opens the dialog that decides the audience
+ * and the spaces it runs in, for a reader who may change either (`mayOpenAudience`). Read-only
+ * for anyone else while an offer stands,
  * absent otherwise. A package the deployment already activates everywhere takes no offer: its row
  * says so. The dialog's co-editing note hands over to moving the home, which the row opens once
  * the dialog is closed.
  */
-export function OrgOfferRow({
-  item,
-  className,
-  beforeActivate,
-}: {
-  item: LibraryPackageItem;
-  className?: string;
-} & Pick<PackageAudienceDialogProps, "beforeActivate">) {
+export function OrgOfferRow({ item, className }: { item: LibraryPackageItem; className?: string }) {
   const { t } = useTranslation("settings");
   const [editing, setEditing] = useState(false);
   const [movingHome, setMovingHome] = useState(false);
   const listing = useSpaces();
-  const editable = item.org_offerable || mayOpenAudience(item);
+  const editable = mayOpenAudience(item);
   const defaultActive = item.active_by_default && !item.org_offer;
   if (!defaultActive && !item.org_offer && !editable) return null;
   const offer = item.org_offer ?? NO_OFFER;
@@ -88,7 +78,6 @@ export function OrgOfferRow({
       {editing && (
         <PackageAudienceDialog
           item={item}
-          beforeActivate={beforeActivate}
           onMoveHome={
             item.home_writable
               ? () => {

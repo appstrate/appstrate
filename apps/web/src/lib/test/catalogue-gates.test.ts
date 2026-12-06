@@ -269,8 +269,9 @@ describe("mayOpenAudience", () => {
       ...overrides,
     });
 
-  it("opens for a sharer, whatever the placement verdicts", () => {
+  it("opens for a sharer or a reader who may set the offer, whatever the placement verdicts", () => {
     expect(mayOpenAudience(row({ home_shareable: true }))).toBe(true);
+    expect(mayOpenAudience(row({ org_offerable: true }))).toBe(true);
   });
 
   it("opens for a placement-only reader: switch on, switch off, or take a share out", () => {
