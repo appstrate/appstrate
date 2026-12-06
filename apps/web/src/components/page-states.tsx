@@ -176,6 +176,8 @@ export function EmptyStateAction({
 }) {
   if (action.hidden) return null;
   const Icon = action.icon ?? Plus;
+  // The page's own entry keeps the action's test id; this second copy of it is told apart.
+  const testId = action.testId && `${action.testId}-empty`;
   const content = (
     <>
       <Icon />
@@ -187,7 +189,7 @@ export function EmptyStateAction({
       <Button
         variant="outline"
         size="sm"
-        data-testid={action.testId}
+        data-testid={testId}
         render={<Link to={action.to} onClick={replacingNavigation(action.onSelect)} />}
       >
         {content}
@@ -199,7 +201,7 @@ export function EmptyStateAction({
         type="button"
         variant="outline"
         size="sm"
-        data-testid={action.testId}
+        data-testid={testId}
         onClick={action.inSpaces ? undefined : action.onSelect}
       >
         {content}
