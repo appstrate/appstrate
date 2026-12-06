@@ -5,11 +5,11 @@
 import { describe, it, expect } from "bun:test";
 import { KeyRound } from "lucide-react";
 import { RadioGroup } from "@appstrate/ui/components/radio-group";
-import { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
 import { ChoiceTile } from "../choice-tile.tsx";
+import { i18nReady } from "../../../i18n.ts";
 
-// The design system's labels are translated: render once the namespaces are loaded.
+// `render` mounts the translated design-system labels, which suspend until the bundle is loaded.
 await i18nReady;
 
 const tile = (extra?: string) =>
