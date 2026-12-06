@@ -95,8 +95,7 @@ import { RailLink } from "./settings/rail-link";
 import { RailGroup, RailHeader } from "./settings/rail-shell";
 import { RailCount } from "./settings/rail-link";
 import { SettingsHeading } from "./settings/settings-heading";
-import { runsInEveryTeamSpace } from "../lib/org-offer-change";
-import { teamSpacePredicate } from "../lib/team-spaces";
+import { runsInEveryTeamSpace, teamSpacePredicate } from "../lib/org-offer-change";
 
 const TITLE_KEY: Record<PackageType, string> = {
   agent: "packages.type.agents",
@@ -252,7 +251,8 @@ export function OrgCatalogueModal({
   const placementById = new Map(ofKind.map((item) => [item.id, placementOf(item)] as const));
   const spaceNameOf = (id: string) => spaces.find((space) => space.id === id)?.name ?? id;
   const sources = list.values("source", INTEGRATION_SOURCES);
-  // A source filter judges a row by its integration read: until it lands the list is loading, not empty.
+  // A source filter judges a row by its integration read: until it lands the list is loading, not
+  // empty.
   const listLoading =
     isLoading ||
     (active === "integration" &&
@@ -280,7 +280,10 @@ export function OrgCatalogueModal({
       activationGate(row, spaceId, true).allowed
     );
   };
-  /** « Tous les espaces »: `"all"` when it runs in every team space, else the team spaces running it. */
+  /**
+   * « Tous les espaces »: `"all"` when it runs in every team space, else the team spaces running
+   * it.
+   */
   const teamReachOf = (pkg: LibraryPackageItem): "all" | number =>
     runsInEveryTeamSpace(pkg)
       ? "all"
@@ -291,7 +294,8 @@ export function OrgCatalogueModal({
     const row = rowOf(item);
     return row ? catalogueDeeds(row, spaceId) : undefined;
   };
-  // Activations waiting on the missing-integrations question; a bulk activation queues several, asked one at a time.
+  // Activations waiting on the missing-integrations question; a bulk activation queues several,
+  // asked one at a time.
   const [closures, setClosures] = useState<Closure[]>([]);
   const closure = closures[0];
   const nextClosure = () => setClosures((queue) => queue.slice(1));
@@ -310,7 +314,8 @@ export function OrgCatalogueModal({
     });
   };
 
-  // The STATE filter is for the map only; `catalogueListAddress` drops the key when the view changes.
+  // The STATE filter is for the map only; `catalogueListAddress` drops the key when the view
+  // changes.
   const states: PlacementState[] = discovering
     ? []
     : list.values("state", ["active", "inactive"] as const);
@@ -442,7 +447,8 @@ export function OrgCatalogueModal({
     orgName,
     (item) => ownerOf(placementById.get(item.id)?.homeSpaceId) ?? null,
   );
-  // Every control that changes where a package runs lands here; the mutation reports success and failure.
+  // Every control that changes where a package runs lands here; the mutation reports success and
+  // failure.
   const setActive = (item: CardItem, targetSpaceId: string, next: boolean) =>
     activate.mutate({ spaceId: targetSpaceId, packageId: item.id, active: next });
 
@@ -468,7 +474,8 @@ export function OrgCatalogueModal({
       declared,
       library?.packages.integration ?? [],
       targetSpaceId,
-      // A system INTEGRATION is not exempt like a system agent or skill: the target space's verdict alone.
+      // A system INTEGRATION is not exempt like a system agent or skill: the target space's verdict
+      // alone.
       (row) => activationGate(row, targetSpaceId, true).allowed,
     );
     if (missing.length === 0) return false;
@@ -673,7 +680,8 @@ export function OrgCatalogueModal({
           list={list}
           view={layout}
           header={<SettingsHeading className="mb-4" title={t(titleKey)} />}
-          // The library says where a package is placed, not what uses it: an activity filter would match nothing.
+          // The library says where a package is placed, not what uses it: an activity filter would
+          // match nothing.
           activityFilter={false}
           originLabels={{
             title: t("catalogue.origin"),
@@ -688,7 +696,8 @@ export function OrgCatalogueModal({
           cardRun={false}
           cardPlaceholder={<PackageCardSkeleton meta="line" keywords={false} />}
           columns={[
-            // No row to tick (« Tous les espaces », or all already on here): no « tout cocher » either.
+            // No row to tick (« Tous les espaces », or all already on here): no « tout cocher »
+            // either.
             ...(activatable.length > 0 ? [selectColumn] : []),
             ...nameColumns,
             originColumn,
@@ -696,7 +705,8 @@ export function OrgCatalogueModal({
             ...spaceColumns,
             actionsColumn,
           ]}
-          // On the map a row opens « Accès », which changes it; a reader it is closed to gets the sheet.
+          // On the map a row opens « Accès », which changes it; a reader it is closed to gets the
+          // sheet.
           rowAction={(item) =>
             layout === "table" && deedsOf(item)?.audience
               ? share.open(item.id)

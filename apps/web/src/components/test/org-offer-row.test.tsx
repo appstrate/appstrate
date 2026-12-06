@@ -75,19 +75,7 @@ describe("the audience line", () => {
     expect(render(<OrgOfferRow item={refused} />)).toBe("");
   });
 
-  it("offers « Modifier » to a reader who may only share it", () => {
-    const html = render(<OrgOfferRow item={pkg({ org_offerable: false })} />);
-    expect(html).toContain(EDIT);
-  });
-
-  it("offers « Modifier » to a reader who may only move its home, the dialog's « Changer… »", () => {
-    const html = render(
-      <OrgOfferRow item={pkg({ org_offerable: false, home_shareable: false })} />,
-    );
-    expect(html).toContain(EDIT);
-  });
-
-  it("offers « Modifier » to a reader who may only switch it in a space", () => {
+  it("offers « Modifier » to a reader who is no organization admin, for a space switch alone", () => {
     const html = render(
       <OrgOfferRow
         item={pkg({

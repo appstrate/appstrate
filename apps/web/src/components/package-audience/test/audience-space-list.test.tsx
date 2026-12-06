@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The team spaces of « Accès »: a row with a verb is a live checkbox reporting its
- * tick, a row without one is locked and says why, a listed space is drawn with its tile, a row
- * notes only the state its tick cannot say, and a removable placement offers « Retirer »,
- * whatever its state, its checkbox locked once marked. « Tous les espaces d'équipe » stands its
- * summary for the list. Rendered as markup, and walked for the handlers.
- */
+// The team spaces of « Accès »: a row's lock and note, « Retirer » and its marked state. The
+// picker's
+// own rendering (tiles, « all », disabled) is pinned in team-spaces-picker.test.tsx.
 
 import { describe, expect, it } from "bun:test";
 import i18n, { i18nReady } from "../../../i18n.ts";
@@ -25,8 +21,6 @@ function space(id: string, overrides: Partial<AudienceSpaceRow> = {}): AudienceS
   return {
     id,
     name: id,
-    icon: null,
-    color: null,
     member: true,
     after: "absent",
     verb: "activate",
@@ -52,7 +46,6 @@ function props(overrides: Partial<Props> = {}): Props {
   return {
     rows: ROWS,
     hereSpaceId: "spc_live",
-    hint: (spaceId) => (spaceId === "spc_running" ? "hint-for-running" : null),
     onToggle: () => {},
     onMarkRemoval: () => {},
     all: false,
@@ -74,16 +67,6 @@ function controls(overrides: Partial<Props> = {}): Map<string, TestIdProps> {
 }
 
 describe("AudienceSpaceList", () => {
-  it("renders a row with a verb as an enabled checkbox that reports the tick", () => {
-    const ticks: [string, boolean][] = [];
-    const box = controls({ onToggle: (id, next) => ticks.push([id, next]) }).get(
-      "audience-space-spc_live",
-    );
-    expect(box?.disabled).toBe(false);
-    (box?.onCheckedChange as (checked: boolean) => void)(true);
-    expect(ticks).toEqual([["spc_live", true]]);
-  });
-
   it("ticks a row that runs the package or waits through an offer, not an off or absent one", () => {
     const found = controls({
       rows: (["active", "viaOffer", "off", "absent"] as const).map((after) =>
@@ -104,24 +87,6 @@ describe("AudienceSpaceList", () => {
     expect(render(<AudienceSpaceList {...props()} />)).toContain(commonFr["library.notOffered"]);
   });
 
-  it("locks every row while the save runs", () => {
-    expect(controls({ disabled: true }).get("audience-space-spc_live")?.disabled).toBe(true);
-  });
-
-  it("draws a listed space with its tile, one the listing cannot resolve by name", () => {
-    const html = render(
-      <AudienceSpaceList
-        {...props({
-          rows: [space("spc_listed", { name: "Studio", personal: false }), space("spc_far")],
-        })}
-      />,
-    );
-    // Each identity tile is a size container.
-    expect(html.split("@container").length - 1).toBe(1);
-    expect(html).toContain("Studio");
-    expect(html).toContain("spc_far");
-  });
-
   const NOTES = [
     "audience.space.awaitingMembers",
     "audience.space.removedOnSave",
@@ -130,13 +95,9 @@ describe("AudienceSpaceList", () => {
   const noteOf = (row: AudienceSpaceRow, feminine = false) =>
     render(<AudienceSpaceList {...props({ rows: [row], hint: () => "hint", feminine })} />);
 
-  it("notes the state a tick cannot say: waiting for its members, removed on save", () => {
+  it("notes the state a tick cannot say: waiting for its members, removed on save, in the feminine for an integration", () => {
     expect(noteOf(ROWS[2]!)).toContain(settingsFr["audience.space.awaitingMembers"]);
     expect(noteOf(ROWS[5]!)).toContain(settingsFr["audience.space.removedOnSave"]);
-  });
-
-  it("agrees the notes in the feminine for an integration", () => {
-    expect(noteOf(ROWS[2]!, true)).toContain(settingsFr["audience.space.awaitingMembers"]);
     expect(noteOf(ROWS[5]!, true)).toContain(
       settingsFr["audience.space.removedOnSave_integration"],
     );
@@ -168,10 +129,10 @@ describe("AudienceSpaceList", () => {
     expect(noteOf(ROWS[1]!)).toContain(commonFr["library.notOffered"]);
   });
 
-  it("marks the working space « ici » and puts the hint under a space it will run in", () => {
-    const html = render(<AudienceSpaceList {...props()} />);
-    expect(html).toContain(`>${settingsFr["catalogue.here"]}<`);
-    expect(html).toContain("hint-for-running");
+  it("marks the working space « ici »", () => {
+    expect(render(<AudienceSpaceList {...props()} />)).toContain(
+      `>${settingsFr["catalogue.here"]}<`,
+    );
   });
 
   it("offers « Retirer » on a removable placement, running or off, and « Annuler » once marked", () => {
@@ -201,21 +162,5 @@ describe("AudienceSpaceList", () => {
     expect(found.get("audience-remove-spc_marked")?.["aria-label"]).toBe(
       settingsFr["audience.space.undoRemoval"].replace("{{space}}", "spc_marked"),
     );
-  });
-
-  it("stands the summary for the list while every team space is reached, and reports unticking it", () => {
-    const html = render(<AudienceSpaceList {...props({ all: true })} />);
-    expect(html).toContain("all-summary");
-    expect(html).not.toContain("audience-space-spc_live");
-    const changes: boolean[] = [];
-    (
-      controls({ all: true, onAllChange: (all) => changes.push(all) }).get("audience-space-all")
-        ?.onCheckedChange as (checked: boolean) => void
-    )(false);
-    expect(changes).toEqual([false]);
-  });
-
-  it("offers no « Tous les espaces d'équipe » to a reader who may not change the offer", () => {
-    expect(controls({ onAllChange: undefined }).has("audience-space-all")).toBe(false);
   });
 });

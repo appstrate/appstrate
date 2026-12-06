@@ -1,199 +1,121 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The dialog's submit loop against a fake server: a save plans from the cached library
- * (`audiencePlan`), writes its steps (`useAudienceSave`), and refreshes the library once, failed or
- * not; saving again after a refusal sends only what is left. No DOM: a probe captures the hook,
- * and an observer keeps the library query active so the refresh refetches it.
+ * `useAudienceSave` against a recording client: the steps are written in order, a refusal stops the
+ * loop with its `ApiError`, and the library is refreshed once per save, failed or not. No DOM: a
+ * probe captures the hook, and an observer keeps the library query active so the refresh refetches
+ * it.
  */
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
-import type { LibraryPackageItem, LibraryResponse, OrgOffer } from "../../../hooks/use-library.ts";
+import type { LibraryResponse } from "../../../hooks/use-library.ts";
+import type { SaveStep } from "../../../lib/audience-spaces.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { client } = await import("../../../api/client.ts");
-const { libraryItem } = await import("../../../test/library-item.ts");
 const { ApiError } = await import("../../../api/errors.ts");
 const { render } = await import("../../../test/render.tsx");
-const { audiencePlan } = await import("../../../lib/audience-spaces.ts");
 const { useAudienceSave } = await import("../use-audience-save.ts");
 
-const ID = "@acme/notes";
-const TEAM_SPACES = ["spc_on", "spc_off", "spc_new"];
-const ADMINS: OrgOffer = { personal_spaces: "admins", all_team_spaces: false };
-type Placement = LibraryPackageItem["placements"][number];
+const REMOVE_SHARE = "DELETE /api/packages/{scope}/{name}/shares/{spaceId}";
+const STEPS: SaveStep[] = [
+  { kind: "offer", offer: { personal_spaces: "admins", all_team_spaces: false } },
+  { kind: "space", spaceId: "spc_1", verb: "remove" },
+  { kind: "space", spaceId: "spc_2", verb: "share" },
+  { kind: "space", spaceId: "spc_3", verb: "activate" },
+  { kind: "space", spaceId: "spc_4", verb: "deactivate" },
+];
 
-/**
- * What the server holds, and how each write changes it (the routes' documented behaviour): while
- * `all_team_spaces` holds, the library lists every team space as a placement of the offer, row or
- * not; leaving it, by a `PUT` or a withdrawal, makes every team space an explicit `shared`
- * placement that keeps its state, a space without a row becoming an active one.
- */
-function fakeServer() {
-  const state = {
-    offer: { personal_spaces: "admins", all_team_spaces: true } as OrgOffer | null,
-    rows: new Map<string, Pick<Placement, "via" | "state">>([
-      ["spc_on", { via: "organization", state: "active" }],
-      ["spc_off", { via: "organization", state: "inactive" }],
-    ]),
-    refuse: new Set<string>(),
-    calls: [] as string[],
-  };
-  const library = (): LibraryResponse => {
-    const row = libraryItem({
-      home_space_id: "spc_home",
-      org_offer: state.offer,
-      activation: TEAM_SPACES.map((spaceId) => ({
-        spaceId,
-        activate: "allowed",
-        deactivate: "allowed",
-      })),
-      placements: TEAM_SPACES.flatMap((space_id) => {
-        const entry =
-          state.rows.get(space_id) ??
-          (state.offer?.all_team_spaces ? { via: "organization", state: "active" } : null);
-        return entry ? [{ space_id, ...entry, shared_by: null }] : [];
-      }),
-    });
-    return {
-      spaces: TEAM_SPACES.map((id) => ({ id, name: id, isDefault: false })),
-      packages: { agent: [], skill: [row], integration: [] },
-    } as unknown as LibraryResponse;
-  };
-  /** Leaving `all_team_spaces`: every team space but the home keeps its placement as its own. */
-  const keepTeamSpaces = () => {
-    for (const spaceId of TEAM_SPACES) {
-      const entry = state.rows.get(spaceId);
-      state.rows.set(spaceId, { via: "shared", state: entry?.state ?? "active" });
-    }
-  };
-  const write = (call: string, apply: () => void) => {
-    state.calls.push(call);
-    if (state.refuse.delete(call)) {
+/** Records each write as « METHOD path target »; a path in `refuse` rejects, once. */
+function recorder() {
+  const calls: string[] = [];
+  const refuse = new Set<string>();
+  const write = (method: string, path: string, init: unknown) => {
+    const { params, body } = init as {
+      params: { path: { id?: string; spaceId?: string } };
+      body?: { spaceId?: string };
+    };
+    const target = body?.spaceId ?? params.path.spaceId ?? params.path.id;
+    calls.push([method, path, target].filter(Boolean).join(" "));
+    if (refuse.delete(`${method} ${path}`)) {
       return Promise.reject(new ApiError("forbidden", "refused", 403));
     }
-    apply();
     return Promise.resolve({ data: { warnings: [] }, response: new Response() });
   };
-  const target = (init: unknown) =>
-    (init as { params: { path: { spaceId?: string; id?: string } } }).params.path;
-  return {
-    state,
-    library,
-    stubs: [
-      spyOn(client, "PUT").mockImplementation(((_path: string, init: { body: OrgOffer }) =>
-        write("PUT offer", () => {
-          if (state.offer?.all_team_spaces && !init.body.all_team_spaces) keepTeamSpaces();
-          state.offer = init.body;
-        })) as never),
-      spyOn(client, "POST").mockImplementation(((path: string, init: unknown) => {
-        const spaceId = (init as { body: { spaceId?: string } }).body.spaceId ?? target(init).id!;
-        return write(`POST ${path.endsWith("/shares") ? "share" : "activate"} ${spaceId}`, () =>
-          state.rows.set(spaceId, { via: "shared", state: "active" }),
-        );
-      }) as never),
-      spyOn(client, "DELETE").mockImplementation(((path: string, init: unknown) => {
-        const { spaceId, id } = target(init);
-        if (path.endsWith("/org-offer")) {
-          return write("DELETE offer", () => {
-            if (state.offer?.all_team_spaces) keepTeamSpaces();
-            state.offer = null;
-          });
-        }
-        if (spaceId) return write(`DELETE share ${spaceId}`, () => state.rows.delete(spaceId));
-        return write(`DELETE activate ${id}`, () =>
-          state.rows.set(id!, { ...state.rows.get(id!)!, state: "inactive" }),
-        );
-      }) as never),
-    ],
-  };
+  const stubs = [
+    spyOn(client, "PUT").mockImplementation(((path: string, init: unknown) =>
+      write("PUT", path, init)) as never),
+    spyOn(client, "POST").mockImplementation(((path: string, init: unknown) =>
+      write("POST", path, init)) as never),
+    spyOn(client, "DELETE").mockImplementation(((path: string, init: unknown) =>
+      write("DELETE", path, init)) as never),
+  ];
+  return { calls, refuse, stubs };
 }
 
-let server: ReturnType<typeof fakeServer>;
+let writes: ReturnType<typeof recorder>;
 beforeEach(() => {
-  server = fakeServer();
+  writes = recorder();
 });
 afterEach(() => {
-  for (const stub of server.stubs) stub.mockRestore();
+  for (const stub of writes.stubs) stub.mockRestore();
 });
 
-function harness(removals: ReadonlySet<string> = new Set()) {
+function harness(beforeActivate?: (spaceId: string) => Promise<boolean>) {
   const qc = new QueryClient();
   const key = ["get", "/api/library", {}];
+  const library = { spaces: [], packages: { agent: [], skill: [], integration: [] } };
   let fetches = 0;
-  qc.setQueryData(key, server.library());
-  const observer = new QueryObserver(qc, {
+  qc.setQueryData(key, library);
+  new QueryObserver(qc, {
     queryKey: key,
     queryFn: () => {
       fetches += 1;
-      return server.library();
+      return library as unknown as LibraryResponse;
     },
     staleTime: Infinity,
-  });
-  observer.subscribe(() => {});
+  }).subscribe(() => {});
   let save!: ReturnType<typeof useAudienceSave>;
   function Probe() {
-    save = useAudienceSave(ID);
+    save = useAudienceSave("@acme/notes", beforeActivate);
     return null;
   }
   render(<Probe />, { queryClient: qc });
-  /** One press of « Enregistrer »: plan from the cache, write, refresh. */
-  const submit = () => {
-    const library = qc.getQueryData<LibraryResponse>(key)!;
-    const spaces = library.spaces.map((space) => ({
-      ...space,
-      icon: null,
-      color: null,
-      member: true,
-    }));
-    const plan = audiencePlan(library.packages.skill[0]!, spaces, {
-      choice: ADMINS,
-      ticks: { spc_new: true },
-      removals,
-      workingSpaceId: null,
-    });
-    return save(plan.steps);
-  };
-  return { submit, fetches: () => fetches };
+  return { save: (steps: readonly SaveStep[]) => save(steps), fetches: () => fetches };
 }
 
-describe("« Accès » — submit, refusal, submit again", () => {
-  it("sends the offer and the removal once each, across a refused save", async () => {
-    server.state.refuse.add("DELETE share spc_off");
-    const { submit, fetches } = harness(new Set(["spc_off"]));
-
-    await expect(submit()).rejects.toBeInstanceOf(ApiError);
-    expect(server.state.calls).toEqual(["PUT offer", "DELETE share spc_off"]);
-    // The offer kept every team space, the switched-off one still off, the unlisted one on.
-    expect(server.state.rows.get("spc_off")).toEqual({ via: "shared", state: "inactive" });
-    expect(server.state.rows.get("spc_new")).toEqual({ via: "shared", state: "active" });
-
-    expect(fetches()).toBe(1);
-
-    await submit();
-    // One refresh per save, not one per write.
-    expect(fetches()).toBe(2);
-    expect(server.state.calls).toEqual([
-      "PUT offer",
-      "DELETE share spc_off",
-      "DELETE share spc_off",
+describe("useAudienceSave", () => {
+  it("writes the steps in order and refreshes the library once", async () => {
+    const { save, fetches } = harness();
+    await save(STEPS);
+    expect(writes.calls).toEqual([
+      "PUT /api/packages/{scope}/{name}/org-offer",
+      `${REMOVE_SHARE} spc_1`,
+      "POST /api/packages/{scope}/{name}/shares spc_2",
+      "POST /api/spaces/{id}/packages spc_3",
+      "DELETE /api/spaces/{id}/packages/{scope}/{name} spc_4",
     ]);
-    expect(Object.fromEntries(server.state.rows)).toEqual({
-      spc_on: { via: "shared", state: "active" },
-      spc_new: { via: "shared", state: "active" },
-    });
+    expect(fetches()).toBe(1);
   });
 
-  it("never switches on the space the offer kept off when the offer itself was refused", async () => {
-    server.state.refuse.add("PUT offer");
-    const { submit } = harness();
-    await expect(submit()).rejects.toBeInstanceOf(ApiError);
-    await submit();
-    expect(server.state.calls).toEqual(["PUT offer", "PUT offer"]);
-    expect(server.state.rows.get("spc_off")).toEqual({ via: "shared", state: "inactive" });
-    expect(server.state.rows.get("spc_new")).toEqual({ via: "shared", state: "active" });
+  it("leaves an activation `beforeActivate` takes over unwritten", async () => {
+    const { save } = harness(async (spaceId) => spaceId === "spc_3");
+    await save(STEPS);
+    expect(writes.calls).not.toContain("POST /api/spaces/{id}/packages spc_3");
+    expect(writes.calls).toContain("DELETE /api/spaces/{id}/packages/{scope}/{name} spc_4");
+  });
+
+  it("stops at a refused step with its ApiError, and still refreshes once", async () => {
+    writes.refuse.add(REMOVE_SHARE);
+    const { save, fetches } = harness();
+    await expect(save(STEPS)).rejects.toBeInstanceOf(ApiError);
+    expect(writes.calls).toEqual([
+      "PUT /api/packages/{scope}/{name}/org-offer",
+      `${REMOVE_SHARE} spc_1`,
+    ]);
+    expect(fetches()).toBe(1);
   });
 });

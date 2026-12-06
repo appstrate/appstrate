@@ -41,7 +41,10 @@ import { menuSections, type PackageMenuEntry } from "./package-menu";
 import { usePackageAcrossSpaces, usePackagePlacement } from "../../hooks/use-library";
 import { deedEntry, deedOfAction, spaceDeedLabels, type SpaceDeed } from "../space-deed";
 
-/** What the menu reads off the detail response: the home verdicts gating each act, and the facts confirmations name. `agents` exists on the non-agent shape only. */
+/**
+ * What the menu reads off the detail response: the home verdicts gating each act, and the facts
+ * confirmations name. `agents` exists on the non-agent shape only.
+ */
 type PackageActionsDetail = Pick<
   AgentDetail,
   | "source"
@@ -56,11 +59,17 @@ type PackageActionsDetail = Pick<
   Partial<Pick<AgentDetail, "running_runs" | "version_count">> &
   Partial<Pick<OrgPackageItemDetail, "name" | "agents">>;
 
-/** What an agent's menu adds to a package's: its deeds, each acting in a space, which the agent page confirms or opens itself. */
+/**
+ * What an agent's menu adds to a package's: its deeds, each acting in a space, which the agent page
+ * confirms or opens itself.
+ */
 interface AgentMenu {
   /** Open the advanced run launcher (per-run overrides). */
   runWithOptions: SpaceDeed;
-  /** Why this caller cannot launch at all (never published, working copy not theirs, unsaved edits), translated. */
+  /**
+   * Why this caller cannot launch at all (never published, working copy not theirs, unsaved edits),
+   * translated.
+   */
   runBlockedReason?: string;
   addSchedule: SpaceDeed;
   /** Export the full transitive bundle (.afps-bundle). */
@@ -78,12 +87,17 @@ export interface PackageActionsDropdownProps {
   downloadVersion?: string;
   /** Downloads `version`, read in `spaceId` when given (a space where the package is readable). */
   onDownload?: (version: string, spaceId?: string) => void;
-  /** ACTIVE in the working space (`undefined`: unknown): « Utiliser dans un agent » needs it with a space selected. */
+  /**
+   * ACTIVE in the working space (`undefined`: unknown): « Utiliser dans un agent » needs it with a
+   * space selected.
+   */
   isActiveHere?: boolean;
   onCreateVersion?: () => void;
   /** Why « Créer une version » is held back, already translated; `undefined` when it is not. */
   createVersionBlockedReason?: string;
-  /** The published version the catalogue sheet opens on; absent, the package as the reader sees it. */
+  /**
+   * The published version the catalogue sheet opens on; absent, the package as the reader sees it.
+   */
   catalogueVersion?: string;
   agent?: AgentMenu;
 }
@@ -277,8 +291,6 @@ export function usePackageActions({
       destructive: true,
       ...deedEntry(agent?.clearMemories),
     },
-    // Placement: with a space selected a placement deed acts there under its plain label. Moving
-    // the home (the edit authority) and sharing (a verb of its own, RBAC §6.10) are « Accès ».
     {
       id: "activate",
       group: "administration",

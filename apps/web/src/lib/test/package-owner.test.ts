@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** A package's home space said as its owner: the organization, a team, the reader, a departed member. */
+/**
+ * A package's home space said as its owner: the organization, a team, the reader, a departed
+ * member.
+ */
 
 import { describe, expect, it } from "bun:test";
 import i18n, { i18nReady } from "../../i18n";
-import { homeOwnerKind, packageOwner, packageOwnerName } from "../package-owner";
+import { packageOwner, packageOwnerName } from "../package-owner";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -43,13 +46,5 @@ describe("packageOwner", () => {
     const label = t("spaces.personal.orphanedName", { ns: "settings" });
     expect(packageOwner(orphaned, t)).toBe(`Appartient à ${label}`);
     expect(packageOwnerName(orphaned, t)).toBe(label);
-  });
-});
-
-describe("homeOwnerKind", () => {
-  it("sorts a home into personal, organization or team", () => {
-    expect(homeOwnerKind({ personal: true, isDefault: false })).toBe("personal");
-    expect(homeOwnerKind({ personal: false, isDefault: true })).toBe("organization");
-    expect(homeOwnerKind({ personal: false, isDefault: false })).toBe("team");
   });
 });

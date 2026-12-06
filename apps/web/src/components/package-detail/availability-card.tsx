@@ -16,9 +16,8 @@ import { useCatalogueEntry } from "./catalogue-link";
 
 /**
  * Whether the working space runs the package and how it got there, then its audience and where it
- * runs, from its organization library entry (`OrgOfferRow`), and the
- * link to the catalogue. One card for every package type; activation itself stays the page's own
- * control.
+ * runs, from its organization library entry (`OrgOfferRow`), and the link to the catalogue. One
+ * card for every package type; activation itself stays the page's own control.
  */
 export function AvailabilityCard({
   type,
@@ -35,8 +34,7 @@ export function AvailabilityCard({
   const { t } = useTranslation("settings");
   const catalogue = useCatalogueEntry(type, packageId, catalogueVersion);
   const { key, params } = availabilityLabel(availability, type);
-  // The audience line needs the org-wide library row; it is read only where the line can stand:
-  // an offer, a reader who may make one, or a package the deployment activates everywhere.
+  // The org-wide library row is read only where the audience line can stand.
   const { org_offer, org_offerable, active_by_default } = availability;
   const audienceShown = org_offer !== null || org_offerable || active_by_default;
   const orgLibrary = useCatalogueLibrary({ enabled: audienceShown }).data;

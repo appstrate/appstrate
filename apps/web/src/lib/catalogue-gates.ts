@@ -28,8 +28,8 @@ export const ACTIVATION_REFUSAL_KEY: Record<ActivationRefusal, string> = {
 /**
  * The server's verdict (library row `activation`): the type's grant in the target space (a personal
  * space's owner needs none), where not placed yet the share right in its home, and, in a personal
- * space, that the organization offers the package. No verdict
- * for a space refuses without blaming either half.
+ * space, that the organization offers the package. No verdict for a space refuses without blaming
+ * either half.
  */
 export function activationGate(
   pkg: Pick<LibraryPackageItem, "activation">,
@@ -63,17 +63,17 @@ export function mayRemoveFromSpace(
   );
 }
 
+type AudienceFacts = Pick<
+  LibraryPackageItem,
+  "org_offerable" | "home_shareable" | "home_writable" | "placements" | "activation"
+>;
+
 /**
  * Whether « Accès » is the reader's to open: they may set the organization offer, share the
  * package, move its home, or hold a placement deed in one of the library's spaces. The dialog
  * enables only what they may change.
  */
-export function mayOpenAudience(
-  pkg: Pick<
-    LibraryPackageItem,
-    "org_offerable" | "home_shareable" | "home_writable" | "placements" | "activation"
-  >,
-): boolean {
+export function mayOpenAudience(pkg: AudienceFacts): boolean {
   if (pkg.org_offerable || pkg.home_shareable || pkg.home_writable) return true;
   return pkg.activation.some(({ spaceId }) => {
     const runs = pkg.placements.some(
@@ -94,10 +94,7 @@ export interface CatalogueDeeds {
 }
 
 export function catalogueDeeds(
-  pkg: Pick<
-    LibraryPackageItem,
-    "org_offerable" | "home_writable" | "home_shareable" | "placements" | "activation"
-  >,
+  pkg: AudienceFacts,
   currentSpaceId: string | null | undefined,
 ): CatalogueDeeds {
   const sharedHere = pkg.placements.some(

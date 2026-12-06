@@ -14,15 +14,17 @@ export const PERSONAL_SPACES = [
   "all",
 ] as const satisfies readonly PersonalSpacesChoice[];
 
-/** `helpIntegration`: the help in the feminine, which an integration takes in French. */
+/**
+ * `helpIntegration`: the help in the feminine, which an integration takes in French; absent, `help`
+ * serves both.
+ */
 export const PERSONAL_SPACES_KEYS: Record<
   PersonalSpacesChoice,
-  { label: string; help: string; helpIntegration: string }
+  { label: string; help: string; helpIntegration?: string }
 > = {
   none: {
     label: "audience.personal.none.label",
     help: "audience.personal.none.help",
-    helpIntegration: "audience.personal.none.help",
   },
   admins: {
     label: "audience.personal.admins.label",
@@ -42,7 +44,9 @@ export function sameOffer(a: OrgOffer, b: OrgOffer): boolean {
   return a.personal_spaces === b.personal_spaces && a.all_team_spaces === b.all_team_spaces;
 }
 
-/** What the save sends: `null` withdraws the offer (`DELETE`), which an offer reaching nothing is. */
+/**
+ * What the save sends: `null` withdraws the offer (`DELETE`), which an offer reaching nothing is.
+ */
 export function offerToWrite(offer: OrgOffer): OrgOffer | null {
   return sameOffer(offer, NO_OFFER) ? null : offer;
 }
@@ -93,4 +97,12 @@ export function runsInEveryTeamSpace(
   item: Pick<LibraryPackageItem, "org_offer" | "active_by_default">,
 ): boolean {
   return item.org_offer ? item.org_offer.all_team_spaces : item.active_by_default;
+}
+
+/** Whether a space is a team space: a space the listing does not resolve counts as one. */
+export function teamSpacePredicate(
+  listing: readonly { id: string; personal: boolean }[] | undefined,
+): (spaceId: string) => boolean {
+  const personal = new Set((listing ?? []).filter((space) => space.personal).map((s) => s.id));
+  return (spaceId) => !personal.has(spaceId);
 }

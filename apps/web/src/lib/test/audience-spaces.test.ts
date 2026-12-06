@@ -1,22 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import {
-  audiencePlan,
-  audienceSpaceRows,
-  narrowingWarnings,
-  type AudienceInput,
-  type AudienceSpace,
-} from "../audience-spaces.ts";
+import { audiencePlan, type AudienceInput, type AudienceSpace } from "../audience-spaces.ts";
 import type { LibraryPackageItem, LibraryPlacement, OrgOffer } from "../../hooks/use-library.ts";
+import { libraryItem } from "../../test/library-item.ts";
 
-const space = (id: string): AudienceSpace => ({
-  id,
-  name: id,
-  icon: null,
-  color: null,
-  member: true,
-});
+const space = (id: string): AudienceSpace => ({ id, name: id, member: true });
 const ON = space("spc_on");
 const OFF = space("spc_off");
 const NEW = space("spc_new");
@@ -33,25 +22,13 @@ const at = (
   state: LibraryPlacement["state"],
 ): LibraryPlacement => ({ space_id: spaceId, via, state, shared_by: null });
 
-function pkg(overrides: Partial<LibraryPackageItem> = {}): LibraryPackageItem {
-  return {
-    id: "@acme/notes",
-    type: "skill",
-    source: "local",
-    name: "Notes",
-    description: "",
+const pkg = (overrides: Partial<LibraryPackageItem> = {}) =>
+  libraryItem({
     home_space_id: "spc_home",
-    home_writable: true,
-    home_deletable: true,
-    home_shareable: true,
-    org_offer: null,
-    org_offerable: true,
-    active_by_default: false,
     placements: [],
     activation: SPACES.map((entry) => ({ spaceId: entry.id, ...ALLOWED })),
     ...overrides,
-  };
-}
+  });
 
 /** Offered to every team space: ON runs it through the offer, OFF switched it off. */
 const offeredToTeams = (offer: OrgOffer = ADMINS_TEAMS) =>
@@ -78,7 +55,7 @@ const afterOf = (row: LibraryPackageItem, next: OrgOffer, more: Partial<Audience
 
 describe("the team spaces' rows", () => {
   it("puts the working space first", () => {
-    const rows = audienceSpaceRows(pkg(), SPACES, ADMINS, {}, new Set(), NEW.id);
+    const { rows } = audiencePlan(pkg(), SPACES, input({ choice: ADMINS, workingSpaceId: NEW.id }));
     expect(rows.map((entry) => entry.id)).toEqual([NEW.id, ON.id, OFF.id]);
   });
 
@@ -131,7 +108,7 @@ describe("unticking a space, and « Retirer »", () => {
       removals?: Set<string>;
     } = {},
   ) =>
-    audienceSpaceRows(standing, SPACES, next, ticks, removals).find(
+    audiencePlan(standing, SPACES, input({ choice: next, ticks, removals })).rows.find(
       (entry) => entry.id === spaceId,
     )!;
   const sharedOn = pkg({ placements: [at(ON.id, "shared", "active")] });
@@ -220,9 +197,7 @@ describe("unticking « Tous les espaces d'équipe »", () => {
     });
     expect(plan.rows.find((entry) => entry.id === OFF.id)?.removable).toBe(true);
     expect(plan.steps).toEqual([{ kind: "offer", offer: ADMINS }]);
-    expect(narrowingWarnings(plan.current, plan.chosen, plan.rows, offeredToTeams()).teams).toBe(
-      false,
-    );
+    expect(plan.warnings.teams).toBe(false);
   });
 
   it("switches a kept space off once unticked, takes one away marked « Retirer », after the offer", () => {
@@ -241,9 +216,7 @@ describe("unticking « Tous les espaces d'équipe »", () => {
       { kind: "space", spaceId: ON.id, verb: "deactivate" },
       { kind: "space", spaceId: NEW.id, verb: "activate" },
     ]);
-    expect(narrowingWarnings(plan.current, plan.chosen, plan.rows, offeredToTeams()).teams).toBe(
-      true,
-    );
+    expect(plan.warnings.teams).toBe(true);
   });
 
   it("withdraws an offer reaching nothing else, which keeps the spaces it placed", () => {
@@ -258,7 +231,7 @@ describe("unticking « Tous les espaces d'équipe »", () => {
       spc_on: "active",
       spc_off: "off",
     });
-    expect(narrowingWarnings(plan.current, plan.chosen, plan.rows, standing).teams).toBe(false);
+    expect(plan.warnings.teams).toBe(false);
   });
 });
 
@@ -324,10 +297,10 @@ describe("the activation that opened the dialog", () => {
   });
 });
 
-describe("narrowingWarnings", () => {
+describe("the narrowing warnings", () => {
   it("warns on the personal axis whenever it narrows", () => {
     const standing = pkg({ org_offer: { personal_spaces: "all", all_team_spaces: false } });
     const plan = audiencePlan(standing, SPACES, input({ choice: ADMINS }));
-    expect(narrowingWarnings(plan.current, plan.chosen, plan.rows, standing).personal).toBe(true);
+    expect(plan.warnings.personal).toBe(true);
   });
 });

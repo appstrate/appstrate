@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The team spaces of « Accès »: every one through the offer, or a checkbox per space with the note
-// that says what the tick cannot (waiting for members, removed on save, locked, what an agent misses).
+// that says what the tick cannot (waiting for members, removed on save, locked, what an agent
+// misses).
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -23,19 +24,18 @@ export function AudienceSpaceList({
   onAllChange,
   allSummary,
 }: {
-  /** The team spaces' rows. */
   rows: readonly AudienceSpaceRow[];
-  /** The working space, marked « ici ». */
+  /** Marked « ici ». */
   hereSpaceId: string | null;
   disabled?: boolean;
   /** A line under a space the package will run in (what an agent still misses there). */
   hint?: (spaceId: string) => string | null;
-  /** The package is an integration: its notes agree in the feminine. */
+  /** Its notes agree in the feminine (an integration). */
   feminine?: boolean;
   onToggle: (spaceId: string, active: boolean) => void;
   /** Marks (`true`) or unmarks a removable placement for removal at save. */
   onMarkRemoval: (spaceId: string, marked: boolean) => void;
-  /** The offer reaches every team space: the list gives way to `allSummary`. */
+  /** The list gives way to `allSummary`. */
   all: boolean;
   /** Absent for a reader who may not change the offer. */
   onAllChange?: (all: boolean) => void;
@@ -43,8 +43,7 @@ export function AudienceSpaceList({
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const noteOf = (row: AudienceSpaceRow) => {
-    const refusal =
-      !row.verb && row.refusal ? t(ACTIVATION_REFUSAL_KEY[row.refusal], { ns: "common" }) : null;
+    const refusal = row.refusal ? t(ACTIVATION_REFUSAL_KEY[row.refusal], { ns: "common" }) : null;
     if (row.after === "awaitingMembers") return t("audience.space.awaitingMembers");
     if (row.write === "remove") {
       return t(

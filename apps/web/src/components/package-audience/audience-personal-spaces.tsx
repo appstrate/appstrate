@@ -26,7 +26,10 @@ export function AudiencePersonalSpaces({
   disabled?: boolean;
   /** The package is an integration: the help is worded in the feminine. */
   feminine?: boolean;
-  /** Why « Personne » cannot serve (an activation from a personal space needs the offer); disables it. */
+  /**
+   * Why « Personne » cannot serve (an activation from a personal space needs the offer); disables
+   * it.
+   */
   noneRefusal?: string;
 }) {
   const { t } = useTranslation("settings");
@@ -71,7 +74,7 @@ export function AudiencePersonalSpaces({
         })}
       </RadioGroup>
       <p id={helpId} className="text-muted-foreground text-xs">
-        {t(feminine ? keys.helpIntegration : keys.help)}
+        {t((feminine && keys.helpIntegration) || keys.help)}
       </p>
       {noneRefusal && (
         <p id={reasonId} className="text-muted-foreground text-xs">

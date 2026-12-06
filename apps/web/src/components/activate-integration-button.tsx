@@ -9,8 +9,9 @@ import { ACTIVATION_REFUSAL_KEY } from "../lib/catalogue-gates";
 
 /**
  * Switches a declared integration on in this space; dead, with the reason, for a caller the route
- * would refuse. An organization owner or admin is asked the integration's audience first where
- * `usePackageActivationFlow` says so. `variant`: a row's outline button (`inline`), or the detail header's filled one.
+ * would refuse, and an organization owner or admin is asked the integration's audience first where
+ * `usePackageActivationFlow` says so. `variant`: a row's outline button (`inline`), or the detail
+ * header's filled one.
  */
 export function ActivateIntegrationButton({
   packageId,

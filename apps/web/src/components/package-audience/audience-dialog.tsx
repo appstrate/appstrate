@@ -29,7 +29,7 @@ import { isOwnPersonalSpace } from "../../lib/own-personal-space";
 import { packageKeys } from "../../lib/query-keys";
 import { grantsRoute } from "../../lib/route-access";
 import { isSpaceEnterable } from "../../lib/space-lists";
-import { audiencePlan, narrowingWarnings, type AudienceSpace } from "../../lib/audience-spaces";
+import { audiencePlan, type AudienceSpace } from "../../lib/audience-spaces";
 import type { OfferWarning } from "../../lib/org-offer-closure";
 import { AudienceOwner } from "./audience-owner";
 import { AudiencePersonalSpaces } from "./audience-personal-spaces";
@@ -42,7 +42,10 @@ export const SHARE_PARAM = "share";
 
 export interface PackageAudienceDialogProps {
   item: { id: string; name: string };
-  /** Set when « Activer » opened it: the working space is ticked, and `onActivated` runs once a save leaves it running the package. */
+  /**
+   * Set when « Activer » opened it: the working space is ticked, and `onActivated` runs once a save
+   * leaves it running the package.
+   */
   activation?: { spaceId: string; onActivated?: () => void };
   /**
    * Asked before a ticked space is switched on: `true` when the caller took that activation over
@@ -66,7 +69,8 @@ export function PackageAudienceDialog({
   const library = useCatalogueLibrary();
   const listing = useSpaces();
   const hereSpaceId = useHereSpaceId();
-  // Listed first and marked « ici »: the space an activation opened the dialog for, else the working one.
+  // Listed first and marked « ici »: the space an activation opened the dialog for, else the
+  // working one.
   const workingSpaceId = activation?.spaceId ?? hereSpaceId;
   const { switchSpace } = useSpaceSwitcher();
   const save = useAudienceSave(item.id, beforeActivate);
@@ -90,7 +94,9 @@ export function PackageAudienceDialog({
   );
   /** The placements the reader marked « Retirer », once confirmed. */
   const [removals, setRemovals] = useState<ReadonlySet<string>>(() => new Set());
-  /** The space whose « Retirer » awaits its confirmation, kept while the confirmation fades out. */
+  /**
+   * The space whose « Retirer » awaits its confirmation, kept while the confirmation fades out.
+   */
   const [confirming, setConfirming] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pending, setPending] = useState(false);
@@ -130,16 +136,8 @@ export function PackageAudienceDialog({
       const entry = listed(space.id);
       // Listed, it carries what its tile and label read; unresolved, its name alone.
       return entry
-        ? {
-            id: space.id,
-            name: entry.name,
-            icon: entry.icon,
-            color: entry.color,
-            personal: entry.personal,
-            orphaned_at: entry.orphaned_at ?? null,
-            member: isSpaceEnterable(entry),
-          }
-        : { id: space.id, name: space.name, icon: null, color: null, member: false };
+        ? { ...entry, member: isSpaceEnterable(entry) }
+        : { id: space.id, name: space.name, member: false };
     });
   const workingEntry = activation && listed(activation.spaceId);
   const plan =
@@ -157,8 +155,6 @@ export function PackageAudienceDialog({
   const feminine = loaded?.type === "integration";
   const confirmingRow = plan?.rows.find((entry) => entry.id === confirming);
   const confirmingLabel = confirmingRow ? spaceLabel(confirmingRow, t) : "";
-  const warns =
-    plan && loaded ? narrowingWarnings(plan.current, plan.chosen, plan.rows, loaded) : null;
   const switchedOff = plan?.rows.filter((entry) => entry.after === "off").length ?? 0;
   const loading = library.isLoading || listing.isLoading;
 
@@ -168,12 +164,7 @@ export function PackageAudienceDialog({
     setNeedsVersion(false);
     setPending(true);
     try {
-      const { offered, takenOver } = await save(plan.steps);
-      if (takenOver.length > 0) {
-        setTicks((prev) =>
-          Object.fromEntries(Object.entries(prev).filter(([id]) => !takenOver.includes(id))),
-        );
-      }
+      const offered = await save(plan.steps);
       if (plan.activates) activation?.onActivated?.();
       if (offered) setClosure(offered);
       else onClose();
@@ -186,7 +177,7 @@ export function PackageAudienceDialog({
     }
   };
 
-  /** Publish the draft, then replay the save; the server never publishes on its own (freezing a working copy is the author's call). */
+  /** Publishes the draft, then replays the save. */
   const publishAndRetry = async () => {
     try {
       const created = await publish.mutateAsync({});
@@ -197,8 +188,7 @@ export function PackageAudienceDialog({
     }
   };
 
-  // The members page edits the CURRENT space, so reaching the home's means standing in it, with
-  // that page's grant there.
+  // The members page edits the current space: reaching the home's means standing in it.
   const homeSpaceId = loaded?.home_space_id;
   const manageMembers =
     homeSpaceId &&
@@ -271,7 +261,7 @@ export function PackageAudienceDialog({
                 }
               />
             )}
-            {warns?.personal && (
+            {plan.warnings.personal && (
               <Alert size="sm" variant="warning">
                 <AlertDescription>
                   {t(
@@ -329,7 +319,7 @@ export function PackageAudienceDialog({
                   .join(" ")}
               />
             </section>
-            {warns?.teams && (
+            {plan.warnings.teams && (
               <Alert size="sm" variant="warning">
                 <AlertDescription>
                   {t(

@@ -7,10 +7,7 @@ import { CheckboxField } from "./app-ui/checkbox-field";
 import { SpaceName, type SpaceListed } from "./space-name";
 import { spaceLabel } from "../lib/space-label";
 
-/**
- * A team space as a caller knows it: listed (drawn with its tile), or only by name, for a space
- * the reader's listing cannot resolve (another organization's).
- */
+/** A team space listed (drawn with its tile) or known by name alone. */
 export type TeamSpace = SpaceListed | { id: string; name: string };
 
 export interface TeamSpaceRow {
@@ -32,9 +29,8 @@ const SEARCH_FROM = 8;
 const isListed = (space: TeamSpace): space is SpaceListed => "personal" in space;
 
 /**
- * Which team spaces get something: every one, current and future, or the ticked ones. Controlled
- * and server-agnostic: the caller owns the state and writes each change. The « all » control shows
- * only when the caller passes `onAllChange`; while « all » is on, `allSummary` stands for the list.
+ * Every team space, or the ticked ones; controlled. « All » shows only with `onAllChange`, and
+ * `allSummary` stands for the list while it is on.
  */
 export function TeamSpacesPicker({
   rows,
@@ -51,7 +47,9 @@ export function TeamSpacesPicker({
   onAllChange?: (all: boolean) => void;
   allSummary: ReactNode;
   disabled?: boolean;
-  /** Prefixes the rows' test ids (`<testId>-<spaceId>`) and the « all » control's (`<testId>-all`). */
+  /**
+   * Prefixes the rows' test ids (`<testId>-<spaceId>`) and the « all » control's (`<testId>-all`).
+   */
   testId: string;
 }) {
   const { t } = useTranslation("settings");

@@ -6,8 +6,12 @@ import { Button } from "@appstrate/ui/components/button";
 import type { LibraryPackageItem } from "../hooks/use-library";
 import { useSpaces } from "../hooks/use-spaces";
 import { mayOpenAudience } from "../lib/catalogue-gates";
-import { NO_OFFER, PERSONAL_SPACES_KEYS, placedTeamSpaces } from "../lib/org-offer-change";
-import { teamSpacePredicate } from "../lib/team-spaces";
+import {
+  NO_OFFER,
+  PERSONAL_SPACES_KEYS,
+  placedTeamSpaces,
+  teamSpacePredicate,
+} from "../lib/org-offer-change";
 import { PackageAudienceDialog } from "./package-audience/audience-dialog";
 
 /**

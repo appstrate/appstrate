@@ -12,19 +12,17 @@ import type { SaveStep } from "../../lib/audience-spaces";
 import type { OfferWarning } from "../../lib/org-offer-closure";
 
 /**
- * Writes a save's steps one at a time, then refreshes once what they touched, failed or not, so a
- * retry plans from what the server holds. Answers the offer's warnings and the spaces whose
- * activation `beforeActivate` took over.
+ * Writes a save's steps in order, then refreshes once, failed or not; answers the offer's warnings.
+ * A `beforeActivate` that returns `true` takes that activation over.
  */
 export function useAudienceSave(
   packageId: string,
   beforeActivate?: (spaceId: string) => Promise<boolean>,
 ) {
   const qc = useQueryClient();
-  const setActive = useSetPackageActive({ errorHandledByCaller: true, invalidates: false });
+  const setActive = useSetPackageActive({ chained: true });
   return async (steps: readonly SaveStep[]) => {
     let offered: { offer: OrgOffer; warnings: OfferWarning[] } | null = null;
-    const takenOver: string[] = [];
     try {
       for (const step of steps) {
         if (step.kind === "offer") {
@@ -35,13 +33,13 @@ export function useAudienceSave(
         } else if (step.verb === "remove") {
           await removePackageFromSpace(packageId, step.spaceId);
         } else if (step.verb === "activate" && (await beforeActivate?.(step.spaceId))) {
-          takenOver.push(step.spaceId);
+          continue;
         } else {
           const active = step.verb === "activate";
           await setActive.mutateAsync({ spaceId: step.spaceId, packageId, active });
         }
       }
-      return { offered, takenOver };
+      return offered;
     } finally {
       await invalidatePackageActivation(qc);
     }

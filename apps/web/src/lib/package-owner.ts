@@ -11,7 +11,7 @@ type HomeSpace = {
 };
 
 /** The organization owns what lives in its default space. */
-export type HomeOwnerKind = "personal" | "organization" | "team";
+type HomeOwnerKind = "personal" | "organization" | "team";
 
 export function homeOwnerKind(space: { isDefault: boolean; personal: boolean }): HomeOwnerKind {
   if (space.personal) return "personal";
