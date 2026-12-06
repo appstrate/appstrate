@@ -29,7 +29,7 @@
  */
 
 import { parseArgs } from "node:util";
-import { and, asc, eq, inArray, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import {
   auditEvents,
   integrationConnections as c,
@@ -37,12 +37,15 @@ import {
   spaces,
 } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
-import type { WidenedConnection } from "../../apps/api/src/services/integration-connections.ts";
 import { exitUnlessDatabaseNamed } from "./lib/database-target.ts";
+import { widenConnectionsToOrgScope, type WidenedConnection } from "./lib/widen-connections.ts";
 
 class DryRunRollback extends Error {}
 
-export const SPACE_AUTO: SQL = and(eq(ioc.autoProvisioned, true), isNotNull(ioc.spaceId))!;
+/** The client tier column this script reads, renamed `home_space_id` by drizzle `0128`. */
+const iocSpaceId = sql<string | null>`${ioc}."space_id"`;
+
+export const SPACE_AUTO: SQL = and(eq(ioc.autoProvisioned, true), sql`${iocSpaceId} IS NOT NULL`)!;
 
 export interface OrgAutoClientReport {
   orgId: string;
@@ -63,8 +66,6 @@ export async function runPromoteAutoClientsToOrg(options: {
   const { apply, out } = options;
   // Imported here: `@appstrate/db/client` opens its database on import, after the entry point's guard.
   const { db, toRows } = await import("@appstrate/db/client");
-  const { widenConnectionsToOrgScope } =
-    await import("../../apps/api/src/services/integration-connections.ts");
   const [target] = toRows<{ name: string; addr: string | null; port: number | null }>(
     await db.execute(
       "SELECT current_database() AS name, inet_server_addr()::text AS addr, inet_server_port() AS port",
@@ -111,9 +112,9 @@ export async function runPromoteAutoClientsToOrg(options: {
           );
           // A space deletion's order: the spaces, then their clients, then the connections.
           const spaceIds = await tx
-            .selectDistinct({ id: ioc.spaceId })
+            .selectDistinct({ id: iocSpaceId })
             .from(ioc)
-            .where(and(ofKey, isNotNull(ioc.spaceId)));
+            .where(and(ofKey, sql`${iocSpaceId} IS NOT NULL`));
           await tx
             .select({ id: spaces.id })
             .from(spaces)
@@ -126,7 +127,12 @@ export async function runPromoteAutoClientsToOrg(options: {
             .orderBy(asc(spaces.id))
             .for("key share");
           const clients = await tx
-            .select()
+            .select({
+              id: ioc.id,
+              spaceId: iocSpaceId,
+              issuer: ioc.issuer,
+              createdAt: ioc.createdAt,
+            })
             .from(ioc)
             .where(ofKey)
             .orderBy(asc(ioc.id))
@@ -167,21 +173,16 @@ export async function runPromoteAutoClientsToOrg(options: {
               .where(
                 and(
                   eq(ioc.orgId, orgId),
-                  isNull(ioc.spaceId),
+                  sql`${iocSpaceId} IS NULL`,
                   eq(ioc.integrationId, group.integrationId),
                   eq(ioc.authKey, group.authKey),
                   eq(ioc.isDefault, true),
                 ),
               )
               .limit(1);
-            await tx
-              .update(ioc)
-              .set({
-                spaceId: null,
-                isDefault: winner.issuer === null && orgDefault === undefined,
-                updatedAt: new Date(),
-              })
-              .where(eq(ioc.id, winner.id));
+            await tx.execute(sql`UPDATE ${ioc} SET "space_id" = NULL,
+              "is_default" = ${winner.issuer === null && orgDefault === undefined},
+              "updated_at" = now() WHERE ${ioc.id} = ${winner.id}`);
             report.promoted++;
           }
 

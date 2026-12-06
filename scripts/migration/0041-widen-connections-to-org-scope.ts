@@ -21,6 +21,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { integrationConnections as c, integrationOauthClients } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { exitUnlessDatabaseNamed } from "./lib/database-target.ts";
+import { widenConnectionsToOrgScope } from "./lib/widen-connections.ts";
 
 class DryRunRollback extends Error {}
 
@@ -41,8 +42,6 @@ export async function runWidenConnectionsToOrgScope(options: {
   const { apply, out } = options;
   // Imported here: `@appstrate/db/client` opens its database on import, after the entry point's guard.
   const { db, toRows } = await import("@appstrate/db/client");
-  const { widenConnectionsToOrgScope } =
-    await import("../../apps/api/src/services/integration-connections.ts");
   const [target] = toRows<{ name: string; addr: string | null; port: number | null }>(
     await db.execute(
       "SELECT current_database() AS name, inet_server_addr()::text AS addr, inet_server_port() AS port",

@@ -65,6 +65,13 @@ export const offerPersonalSpacesValues = ["none", "admins", "all"] as const;
 export type OfferPersonalSpaces = (typeof offerPersonalSpacesValues)[number];
 
 /**
+ * Which personal spaces an integration OAuth client reaches
+ * (`integration_oauth_clients.personal_spaces`): `none` or `all`. A text column guarded by a CHECK.
+ */
+export const oauthClientPersonalSpacesValues = ["none", "all"] as const;
+export type OAuthClientPersonalSpaces = (typeof oauthClientPersonalSpacesValues)[number];
+
+/**
  * Source discriminator for `llm_usage` rows. Each source has its own
  * dedup key: `proxy` rows dedup on `request_id`, `runner` rows dedup on
  * `(run_id, sequence)`.
