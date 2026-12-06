@@ -10,13 +10,7 @@ import { showsTeamEmpty } from "../lib/space-filter";
 import { readerFiltered } from "../lib/list-filters";
 import { useSpaceAction } from "../hooks/use-space-action";
 import { PageHeader } from "../components/page-header";
-import {
-  EmptyState,
-  EmptyStateAction,
-  ErrorState,
-  NoMatchState,
-  SpaceFilterEmpty,
-} from "../components/page-states";
+import { EmptyState, ErrorState, NoMatchState, SpaceFilterEmpty } from "../components/page-states";
 import { SchedulesTable } from "../components/schedules-table";
 import { useScheduleColumns } from "../components/schedule-columns";
 import { ListFooter, ListToolbar, type FilterSpec } from "../components/list-toolbar";
@@ -101,9 +95,7 @@ export function SchedulesListPage() {
       hint={spanning ? undefined : t("schedules.emptyHint")}
       icon={Calendar}
       compact
-    >
-      <EmptyStateAction action={createAction} />
-    </EmptyState>
+    />
   );
 
   return (

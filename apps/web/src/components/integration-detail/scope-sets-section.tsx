@@ -6,8 +6,7 @@ import { ListChecks, Plus } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { ConfirmModal } from "../confirm-modal";
 import { DataTable } from "../data-table";
-import { EmptyState, EmptyStateAction } from "../page-states";
-import type { MenuAction } from "../../lib/menu-action";
+import { EmptyState } from "../page-states";
 import { splitPackageRef } from "../../lib/package-paths";
 import { TOOLBAR_ACTION } from "../../lib/toolbar-button";
 import { usePermissions } from "../../hooks/use-permissions";
@@ -82,14 +81,6 @@ function ScopeSetsTable({ target, authLabel }: { target: ScopeTarget; authLabel:
     onDelete: setDeleting,
   });
 
-  // One deed, drawn in the section's header and in its empty list.
-  const create: MenuAction = {
-    id: "new-scope-set",
-    label: t("integration.scopeSets.new"),
-    icon: Plus,
-    onSelect: () => setEditing("new"),
-  };
-
   return (
     <div data-testid={`scope-sets-list-${authKey}`}>
       <div className="mb-2 flex items-center justify-between gap-2">
@@ -103,10 +94,10 @@ function ScopeSetsTable({ target, authLabel }: { target: ScopeTarget; authLabel:
           variant="outline"
           className={TOOLBAR_ACTION}
           data-testid={`scope-set-new-${authKey}`}
-          onClick={create.onSelect}
+          onClick={() => setEditing("new")}
         >
           <Plus />
-          {create.label}
+          {t("integration.scopeSets.new")}
         </Button>
       </div>
       <p className="text-muted-foreground mb-3 text-sm">{t("integration.scopeSets.help")}</p>
@@ -119,11 +110,7 @@ function ScopeSetsTable({ target, authLabel }: { target: ScopeTarget; authLabel:
         rowAction={setEditing}
         isLoading={list.isLoading}
         failure={list.error}
-        empty={
-          <EmptyState message={t("integration.scopeSets.empty")} icon={ListChecks} compact>
-            <EmptyStateAction action={create} />
-          </EmptyState>
-        }
+        empty={<EmptyState message={t("integration.scopeSets.empty")} icon={ListChecks} compact />}
       />
       {editing && (
         <ScopeSetEditorModal
