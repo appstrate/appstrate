@@ -50,7 +50,9 @@ async function loadOfferablePackage(
 
 const standingRow = alias(spacePackages, "standing_row");
 
-/** The spaces matching `lost` the offer no longer reaches lose it, unless a real placement stands. */
+/**
+ * The spaces matching `lost` the offer no longer reaches lose it, unless a real placement stands.
+ */
 async function retractOfferFromSpaces(
   tx: Tx,
   pkg: { id: string; homeSpaceId: string | null },
@@ -103,11 +105,32 @@ async function keepTeamSpaces(
   return kept.map((row) => row.spaceId);
 }
 
-function sameOffer(a: OrgOffer, b: OrgOffer): boolean {
-  return a.personalSpaces === b.personalSpaces && a.allTeamSpaces === b.allTeamSpaces;
+const NO_RETRACTION = { disabledScheduleIds: [], keptSpaceIds: [] };
+
+/**
+ * The tail of every reach change: under the organization row lock, keep the team spaces when the
+ * team axis is left (`leavesTeamAxis`), then retract the offer from the spaces it no longer
+ * reaches.
+ */
+async function changeReach(
+  tx: Tx,
+  orgId: string,
+  pkg: { id: string; homeSpaceId: string | null },
+  actor: string,
+  leavesTeamAxis: boolean,
+): Promise<{ disabledScheduleIds: string[]; keptSpaceIds: string[] }> {
+  await lockOrganizationRow(tx, orgId);
+  const keptSpaceIds = leavesTeamAxis ? await keepTeamSpaces(tx, orgId, pkg, actor) : [];
+  return {
+    disabledScheduleIds: await retractOfferFromSpaces(tx, pkg, eq(spaces.orgId, orgId)),
+    keptSpaceIds,
+  };
 }
 
-/** Offer `packageId` with the reach `offer`, idempotently. A narrower reach retracts, except on the team axis. */
+/**
+ * Offer `packageId` with the reach `offer`, idempotently. A narrower reach retracts, except on the
+ * team axis.
+ */
 export async function offerPackageToOrg(params: {
   orgId: string;
   packageId: string;
@@ -123,8 +146,12 @@ export async function offerPackageToOrg(params: {
   const { orgId, packageId, offeredBy, offer, authorizeHome } = params;
   return db.transaction(async (tx) => {
     const pkg = await loadOfferablePackage(tx, orgId, packageId, authorizeHome);
-    if (pkg.orgOffer !== null && sameOffer(pkg.orgOffer, offer)) {
-      return { created: false, previous: null, disabledScheduleIds: [], keptSpaceIds: [] };
+    if (
+      pkg.orgOffer !== null &&
+      pkg.orgOffer.personalSpaces === offer.personalSpaces &&
+      pkg.orgOffer.allTeamSpaces === offer.allTeamSpaces
+    ) {
+      return { created: false, previous: null, ...NO_RETRACTION };
     }
     if (isActiveEverywhereByDefault(pkg)) {
       throw invalidRequest(
@@ -136,16 +163,16 @@ export async function offerPackageToOrg(params: {
         .update(orgPackageOffers)
         .set(offer)
         .where(and(eq(orgPackageOffers.orgId, orgId), eq(orgPackageOffers.packageId, packageId)));
-      await lockOrganizationRow(tx, orgId);
-      const keptSpaceIds =
-        pkg.orgOffer.allTeamSpaces && !offer.allTeamSpaces
-          ? await keepTeamSpaces(tx, orgId, pkg, offeredBy)
-          : [];
       return {
         created: false,
         previous: pkg.orgOffer,
-        disabledScheduleIds: await retractOfferFromSpaces(tx, pkg, eq(spaces.orgId, orgId)),
-        keptSpaceIds,
+        ...(await changeReach(
+          tx,
+          orgId,
+          pkg,
+          offeredBy,
+          pkg.orgOffer.allTeamSpaces && !offer.allTeamSpaces,
+        )),
       };
     }
     if (pkg.homeSpaceId !== null) await assertHasPublishedVersion(pkg.id, tx);
@@ -154,12 +181,7 @@ export async function offerPackageToOrg(params: {
       .values({ orgId, packageId, offeredBy, ...offer })
       .onConflictDoNothing()
       .returning({ packageId: orgPackageOffers.packageId });
-    return {
-      created: inserted.length > 0,
-      previous: null,
-      disabledScheduleIds: [],
-      keptSpaceIds: [],
-    };
+    return { created: inserted.length > 0, previous: null, ...NO_RETRACTION };
   });
 }
 
@@ -202,7 +224,8 @@ export async function offerClosureWarnings(
 }
 
 /**
- * Withdraw the offer, idempotently. The team spaces are kept, the rest lose what stood on the offer.
+ * Withdraw the offer, idempotently. The team spaces are kept, the rest lose what stood on the
+ * offer.
  * The caller removes the disabled schedules' jobs once committed.
  */
 export async function withdrawOrgOffer(params: {
@@ -218,23 +241,19 @@ export async function withdrawOrgOffer(params: {
       .delete(orgPackageOffers)
       .where(and(eq(orgPackageOffers.orgId, orgId), eq(orgPackageOffers.packageId, packageId)))
       .returning({ packageId: orgPackageOffers.packageId });
-    if (removed.length === 0) return { removed: false, disabledScheduleIds: [], keptSpaceIds: [] };
-    if (isActiveEverywhereByDefault(pkg)) {
-      return { removed: true, disabledScheduleIds: [], keptSpaceIds: [] };
-    }
-    await lockOrganizationRow(tx, orgId);
-    const keptSpaceIds = pkg.orgOffer?.allTeamSpaces
-      ? await keepTeamSpaces(tx, orgId, pkg, withdrawnBy)
-      : [];
+    if (removed.length === 0) return { removed: false, ...NO_RETRACTION };
+    if (isActiveEverywhereByDefault(pkg)) return { removed: true, ...NO_RETRACTION };
     return {
       removed: true,
-      disabledScheduleIds: await retractOfferFromSpaces(tx, pkg, eq(spaces.orgId, orgId)),
-      keptSpaceIds,
+      ...(await changeReach(tx, orgId, pkg, withdrawnBy, pkg.orgOffer?.allTeamSpaces === true)),
     };
   });
 }
 
-/** A demoted or departed admin's personal space leaves the `admins` offers. Under the organization row lock. */
+/**
+ * A demoted or departed admin's personal space leaves the `admins` offers. Under the organization
+ * row lock.
+ */
 export async function retractAdminOffersFromPersonalSpace(
   tx: Tx,
   orgId: string,
@@ -248,7 +267,10 @@ export async function retractAdminOffersFromPersonalSpace(
   );
 }
 
-/** A personal space turned team space leaves the offers that take no team space. Under the organization row lock. */
+/**
+ * A personal space turned team space leaves the offers that take no team space. Under the
+ * organization row lock.
+ */
 export async function retractPersonalOffersFromConvertedSpace(
   tx: Tx,
   orgId: string,

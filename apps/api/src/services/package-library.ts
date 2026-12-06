@@ -83,7 +83,10 @@ interface LibraryPackage {
   home_writable: boolean;
   home_deletable: boolean;
   home_shareable: boolean;
-  /** The offer to the organization, placed and active in the spaces it reaches that hold no row of their own, on its two axes. */
+  /**
+   * The offer to the organization, placed and active in the spaces it reaches that hold no row of
+   * their own, on its two axes.
+   */
   org_offer: ReturnType<typeof orgOfferWire>;
   /** Whether THIS caller may offer it or withdraw the offer (`PUT|DELETE …/org-offer`). */
   org_offerable: boolean;
@@ -323,23 +326,15 @@ async function readPackageLibrary(
     if (placements.length === 0 && !(proposable && home.home_shareable)) continue;
 
     const placedIn = new Set(placements.map((placement) => placement.space_id));
-    const activation = visibleSpaces.map((space): ActivationCell => ({
-      spaceId: space.id,
-      activate: activationVerdict(
-        pkgIn(space.id),
-        space,
-        placedIn.has(space.id),
-        home.home_shareable,
-        true,
-      ),
-      deactivate: activationVerdict(
-        pkgIn(space.id),
-        space,
-        placedIn.has(space.id),
-        home.home_shareable,
-        false,
-      ),
-    }));
+    const activation = visibleSpaces.map((space): ActivationCell => {
+      const pkg = pkgIn(space.id);
+      const placed = placedIn.has(space.id);
+      return {
+        spaceId: space.id,
+        activate: activationVerdict(pkg, space, placed, home.home_shareable, true),
+        deactivate: activationVerdict(pkg, space, placed, home.home_shareable, false),
+      };
+    });
 
     const m = asRecord(row.draftManifest);
     grouped[row.type]?.push({

@@ -18,7 +18,6 @@ import {
   ne,
   or,
   sql,
-  type SQL,
   type SQLWrapper,
 } from "drizzle-orm";
 import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
@@ -220,11 +219,9 @@ export function placementRowJoin(packageId: string | AnyPgColumn, spaceId: strin
 }
 
 /**
- * Is the package placed in any space other than `exceptSpaceId`? Used by the
- * personal-space sweeper (`services/spaces.ts`) to choose re-home over delete.
- * An offer to the organization counts whatever its reach: deleting a package
- * other spaces run through the offer would be worse than re-homing it. The org
- * boundary is the caller's.
+ * Is the package placed in any space other than `exceptSpaceId`? The personal-space sweeper
+ * (`services/spaces.ts`) re-homes rather than deletes; an offer counts whatever its reach.
+ * The org boundary is the caller's.
  */
 export async function isPlacedElsewhere(
   tx: DbOrTx,
@@ -259,11 +256,6 @@ export async function reconcilePlacementsAfterRehome(
   params: {
     packageId: string;
     newHomeSpaceId: string;
-    /**
-     * The home being left. `keep: true` keeps its row; `keep: false` withdraws
-     * it. A space with no row is withdrawn either way (its schedules go off), and
-     * so is a personal space: outside its home it takes the offer only.
-     */
     previousHome: { spaceId: string; keep: boolean };
   },
 ): Promise<{ kept: boolean; disabledScheduleIds: string[] }> {
@@ -274,14 +266,18 @@ export async function reconcilePlacementsAfterRehome(
     .set({ placedByOffer: false })
     .where(and(eq(spacePackages.packageId, packageId), eq(spacePackages.spaceId, newHomeSpaceId)));
   if (previousHome.spaceId === newHomeSpaceId) return { kept: false, disabledScheduleIds: [] };
-  if (previousHome.keep && !(await isPersonalSpace(tx, previousHome.spaceId))) {
+  if (previousHome.keep) {
+    // A personal space is never kept (outside its home it takes the offer only): the join excludes
+    // it.
     const [row] = await tx
       .select({ packageId: spacePackages.packageId })
       .from(spacePackages)
+      .innerJoin(spaces, eq(spaces.id, spacePackages.spaceId))
       .where(
         and(
           eq(spacePackages.packageId, packageId),
           eq(spacePackages.spaceId, previousHome.spaceId),
+          isNull(spaces.ownerUserId),
         ),
       )
       .limit(1);
@@ -291,36 +287,9 @@ export async function reconcilePlacementsAfterRehome(
   return { kept: false, disabledScheduleIds };
 }
 
-/** Is `spaceId` a personal space (`spaces.owner_user_id` set)? Read inside the caller's transaction. */
-async function isPersonalSpace(tx: Tx, spaceId: string): Promise<boolean> {
-  const [row] = await tx
-    .select({ ownerUserId: spaces.ownerUserId })
-    .from(spaces)
-    .where(eq(spaces.id, spaceId))
-    .limit(1);
-  return row?.ownerUserId != null;
-}
-
 /**
- * Disable, with `package_removed`, every armed schedule matching `where`,
- * locking them first. The one place a placement loss turns schedules off.
- *
- * @returns the disabled schedule ids, whose jobs the caller removes once committed.
- */
-async function disableArmedSchedules(tx: Tx, where: SQL | undefined): Promise<string[]> {
-  const armed = await tx
-    .select({ id: schedules.id })
-    .from(schedules)
-    .where(and(where, eq(schedules.enabled, true)))
-    .orderBy(asc(schedules.id))
-    .for("update");
-  const ids = armed.map((row) => row.id);
-  await disableSchedules(tx, ids, "package_removed");
-  return ids;
-}
-
-/**
- * Withdraw `packageId` from `spaceId`. Where an offer still reaches it, the row becomes an offer row
+ * Withdraw `packageId` from `spaceId`. Where an offer still reaches it, the row becomes an offer
+ * row
  * (`enabled` and settings kept) and schedules stay armed. The org boundary is the caller's.
  *
  * @returns whether a placement went, and the disabled schedules, whose jobs the
@@ -347,17 +316,29 @@ export async function withdrawPlacement(
 
 /**
  * The one delete of `space_packages` rows. Schedules go off first, while a `spaceIds` subquery
- * still sees the rows; re-placing does not re-arm them. The caller removes their jobs once committed.
+ * still sees the rows; re-placing does not re-arm them. The caller removes their jobs once
+ * committed.
  */
 export async function withdrawPlacements(
   tx: Tx,
   packageId: string,
   spaceIds: SQLWrapper | string[],
 ): Promise<{ removedSpaceIds: string[]; disabledScheduleIds: string[] }> {
-  const disabledScheduleIds = await disableArmedSchedules(
-    tx,
-    and(eq(schedules.packageId, packageId), inArray(schedules.spaceId, spaceIds)),
-  );
+  // The one place a placement loss turns schedules off: lock the armed ones, disable them.
+  const armed = await tx
+    .select({ id: schedules.id })
+    .from(schedules)
+    .where(
+      and(
+        eq(schedules.packageId, packageId),
+        inArray(schedules.spaceId, spaceIds),
+        eq(schedules.enabled, true),
+      ),
+    )
+    .orderBy(asc(schedules.id))
+    .for("update");
+  const disabledScheduleIds = armed.map((row) => row.id);
+  await disableSchedules(tx, disabledScheduleIds, "package_removed");
   const removed = await tx
     .delete(spacePackages)
     .where(and(eq(spacePackages.packageId, packageId), inArray(spacePackages.spaceId, spaceIds)))

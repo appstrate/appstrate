@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `0127_offer_reach.sql` on a database at `0126`: an `on_by_default` offer becomes `all` personal
- * spaces + all team spaces, and the CHECKs refuse an unknown `personal_spaces` and an offer
- * reaching nothing. The connection flag `share_all_spaces` is renamed `all_team_spaces`, value
- * kept (the resulting columns, defaults and constraint names are `migration-schema-parity`'s). An `available` offer, which script `0069` turns `on_by_default`
- * first, makes the whole migration fail.
+ * `0127_offer_reach.sql` on a database at `0126`: refuses while an `available` offer or an
+ * unflagged system offer row in a personal space remains, and applies nothing then; otherwise an
+ * `on_by_default` offer becomes `all` personal spaces + all team spaces, `share_all_spaces` is
+ * renamed `all_team_spaces` (value kept), and the CHECKs refuse an unknown `personal_spaces` and
+ * an offer reaching nothing.
  */
 
 import { expect, it } from "bun:test";
