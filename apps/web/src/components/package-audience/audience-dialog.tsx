@@ -1,16 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * « Accès à « {{name}} » »: who edits the package (its owner, which « Changer… » moves), then who
- * uses it: the personal spaces the organization offer reaches, and the team spaces, every one
- * through the offer or the ticked ones. Opened from the availability line, « Gérer l'accès… »
- * (`?share=`), every placement deed of « Tous les espaces » (a catalogue card's « Gérer l'accès… », an
- * integration's « Activer dans… »), and the first activation an organization owner or admin makes
- * of a package nobody uses yet; open to a sharer, to a reader who may move the home, and to a
- * reader holding placement deeds only (`mayOpenAudience`), whose rows they may not change stay
- * locked. A save writes its steps in order (`audiencePlan`); it is not atomic: a refusal stays in
- * the dialog, and saving again plans from the refreshed library.
- */
+// « Accès à « {{name}} »»: the owner, the personal spaces the offer reaches and the team spaces.
+// A save writes its steps in order (`audiencePlan`), not atomically: a refusal stays here.
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -24,6 +15,7 @@ import { ConfirmModal } from "../confirm-modal";
 import { FormModal } from "../form-modal";
 import { TextSkeleton } from "../loading-skeletons";
 import { OrgOfferClosureDialog } from "../org-offer-closure-dialog";
+import { MoveHomeSpaceDialog } from "../package-detail/move-home-space-dialog";
 import { libraryRow, useCatalogueLibrary, type OrgOffer } from "../../hooks/use-library";
 import { fetchPackageDetail, useCreateVersion } from "../../hooks/use-packages";
 import { useSpaces } from "../../hooks/use-spaces";
@@ -37,6 +29,7 @@ import { isOwnPersonalSpace } from "../../lib/own-personal-space";
 import { packageKeys } from "../../lib/query-keys";
 import { grantsRoute } from "../../lib/route-access";
 import { isSpaceEnterable } from "../../lib/space-lists";
+import { teamSpacePredicate } from "../../lib/team-spaces";
 import { audiencePlan, narrowingWarnings, type AudienceSpace } from "../../lib/audience-spaces";
 import type { OfferWarning } from "../../lib/org-offer-closure";
 import { AudienceOwner } from "./audience-owner";
@@ -57,8 +50,8 @@ export interface PackageAudienceDialogProps {
    * (the catalogue asks about an agent's missing integrations first), and the dialog skips it.
    */
   beforeActivate?: (spaceId: string) => Promise<boolean>;
-  /** Hands over to the move-home dialog (« Changer… »); the caller passes it only to a reader who may move the home, and owns that dialog so two modals never stack. */
-  onMoveHome?: () => void;
+  /** The reader may move the home: « Changer… » swaps this dialog for the move one. */
+  mayMoveHome?: boolean;
   onClose: () => void;
 }
 
@@ -66,7 +59,7 @@ export function PackageAudienceDialog({
   item,
   activation,
   beforeActivate,
-  onMoveHome,
+  mayMoveHome,
   onClose,
 }: PackageAudienceDialogProps) {
   const { t } = useTranslation(["settings", "common"]);
@@ -107,6 +100,18 @@ export function PackageAudienceDialog({
   const [closure, setClosure] = useState<{ offer: OrgOffer; warnings: OfferWarning[] } | null>(
     null,
   );
+  const [moving, setMoving] = useState(false);
+
+  if (moving && loaded) {
+    return (
+      <MoveHomeSpaceDialog
+        onClose={onClose}
+        packageId={item.id}
+        type={loaded.type}
+        homeSpaceId={loaded.home_space_id}
+      />
+    );
+  }
 
   if (closure) {
     return (
@@ -116,12 +121,13 @@ export function PackageAudienceDialog({
 
   const name = item.name || item.id;
   const listed = (id: string) => listing.data?.find((entry) => entry.id === id);
-  const teamSpaces: AudienceSpace[] = (library.data?.spaces ?? []).flatMap((space) => {
-    const entry = listed(space.id);
-    if (entry && isOwnPersonalSpace(entry)) return [];
-    // Listed, it carries what its tile and label read; unresolved, its name alone.
-    return [
-      entry
+  const isTeamSpace = teamSpacePredicate(listing.data);
+  const teamSpaces: AudienceSpace[] = (library.data?.spaces ?? [])
+    .filter((space) => isTeamSpace(space.id))
+    .map((space) => {
+      const entry = listed(space.id);
+      // Listed, it carries what its tile and label read; unresolved, its name alone.
+      return entry
         ? {
             id: space.id,
             name: entry.name,
@@ -131,9 +137,8 @@ export function PackageAudienceDialog({
             orphaned_at: entry.orphaned_at ?? null,
             member: isSpaceEnterable(entry),
           }
-        : { id: space.id, name: space.name, icon: null, color: null, member: false },
-    ];
-  });
+        : { id: space.id, name: space.name, icon: null, color: null, member: false };
+    });
   const workingEntry = activation && listed(activation.spaceId);
   const plan =
     loaded &&
@@ -246,7 +251,7 @@ export function PackageAudienceDialog({
             {ownerSpace && (
               <AudienceOwner
                 space={ownerSpace}
-                onMoveHome={onMoveHome}
+                onMoveHome={mayMoveHome ? () => setMoving(true) : undefined}
                 onManageMembers={manageMembers}
               />
             )}
@@ -259,10 +264,8 @@ export function PackageAudienceDialog({
                 }}
                 disabled={pending || !loaded.org_offerable}
                 feminine={feminine}
-                unavailable={
-                  plan.offerOnly
-                    ? { choice: "none", reason: t("audience.personal.activationNeedsOffer") }
-                    : undefined
+                noneRefusal={
+                  plan.offerOnly ? t("audience.personal.activationNeedsOffer") : undefined
                 }
               />
             )}

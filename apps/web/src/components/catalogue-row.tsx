@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The deeds that act on a catalogue package itself, drawn twice with ONE list
- * of items: behind a row's "…" in the « Par espace » map, and behind the "Actions" menu of
- * the package's sheet, so no deed appears on one surface and not the other.
- * Which deeds a reader gets is `catalogueDeeds` (`lib/catalogue-gates`).
- */
+// The deeds on a catalogue package (`catalogueDeeds`), behind a row's "…" and the sheet's "Actions" menu.
 import { useTranslation } from "react-i18next";
 import type { LucideIcon } from "lucide-react";
 import { Eye, Share2, X } from "lucide-react";
@@ -46,10 +41,7 @@ export function CatalogueMenuItems({
           {open.label}
         </DropdownMenuItem>
       )}
-      {/* Activating is not here: it says WHICH space it acts on — « Accès »,
-          the switch on the sheet. A menu item
-          could only ever mean the space the app happens to be in. What remains
-          are the deeds that act on the package itself. */}
+      {/* Activating is not here: it names its space, « Accès » decides it. */}
       {open && deeds.audience && <DropdownMenuSeparator />}
       {deeds.audience && (
         <DropdownMenuItem onClick={() => onShare(item)}>
@@ -60,8 +52,7 @@ export function CatalogueMenuItems({
       {deeds.revokeHere && (
         <>
           <DropdownMenuSeparator />
-          {/* Removing takes the package out of the current space, settings and schedules with it:
-              the placement is the only thing a space holds. Other spaces: « Accès ». */}
+          {/* Takes the package out of the current space, settings and schedules with it; other spaces: « Accès ». */}
           <DropdownMenuItem variant="destructive" onClick={() => onRevoke(item)}>
             <X />
             {t("catalogue.removeHere")}

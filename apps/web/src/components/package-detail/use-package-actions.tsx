@@ -28,19 +28,17 @@ import { useSpaceAction, useSpacesFor } from "../../hooks/use-space-action";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { useUrlModal } from "../../hooks/use-url-modal";
 import { catalogueHref } from "../../lib/catalogue-link";
-import { removalLeavesPage } from "../../lib/catalogue-gates";
 import { agentCreationWithIntegrationPath } from "../../lib/creation-handoff";
 import { PACKAGE_TYPE_ICON } from "../../lib/package-type-icon";
 import { ConfirmModal } from "../confirm-modal";
 import { RemoveFromSpaceConfirm } from "../remove-from-space-confirm";
 import { isOwnedSource } from "./owned-source";
 import { usePackageFork } from "./use-package-fork";
-import { MoveHomeSpaceDialog } from "./move-home-space-dialog";
 import { PackageAudienceDialog, SHARE_PARAM } from "../package-audience/audience-dialog";
 import { usePackageActivationFlow } from "../package-audience/use-package-activation-flow";
 import { useCatalogueEntry } from "./catalogue-link";
 import { menuSections, type PackageMenuEntry } from "./package-menu";
-import { usePackagePlacement } from "../../hooks/use-library";
+import { usePackageAcrossSpaces, usePackagePlacement } from "../../hooks/use-library";
 import { deedEntry, deedOfAction, spaceDeedLabels, type SpaceDeed } from "../space-deed";
 
 /** What the menu reads off the detail response: the home verdicts gating each act, and the facts confirmations name. `agents` exists on the non-agent shape only. */
@@ -111,7 +109,6 @@ export function usePackageActions({
   const { t } = useTranslation(["agents", "common", "settings"]);
   const { on: overview } = useOverviewMode();
   const deletePkg = useDeletePackage(type);
-  const [movingHome, setMovingHome] = useState(false);
   // The space each act targets, kept while its dialog fades out.
   const [removing, setRemoving] = useState<string | null>(null);
   const [deactivating, setDeactivating] = useState<string | null>(null);
@@ -160,7 +157,8 @@ export function usePackageActions({
     (overview ? !inFlight.isError && inFlight.total !== 0 : (detail?.running_runs ?? 0) > 0);
 
   // The placement deeds act in the working space; in « Tous les espaces » they are the dialog's.
-  const placement = usePackagePlacement(packageId, { spanning: overview });
+  const placement = usePackagePlacement(packageId, { enabled: !overview });
+  const across = usePackageAcrossSpaces(packageId, { enabled: overview });
   const activation = usePackageActivationFlow(packageId, { enabled: !overview });
   const activate: SpaceDeed = {
     offered: !overview && activation.mayActivate,
@@ -179,7 +177,10 @@ export function usePackageActions({
   };
   // « Gérer l'accès… » (`mayOpenAudience`); the detail's verdicts answer before the library. Its
   // owner section is where the home moves, for a reader who may edit the package.
-  const audienceOpen = detail?.home_shareable === true || isMutable || placement.audience;
+  const audienceOpen =
+    detail?.home_shareable === true ||
+    isMutable ||
+    (overview ? across.audience : placement.audience);
 
   const useInAgentEntry = deedEntry(
     deedOfAction(
@@ -330,27 +331,11 @@ export function usePackageActions({
 
   const dialogs = (
     <>
-      {/* Mounted only while open: any way of closing a form modal abandons its input. */}
-      {movingHome && isMutable && (
-        <MoveHomeSpaceDialog
-          onClose={() => setMovingHome(false)}
-          packageId={packageId}
-          type={type}
-          homeSpaceId={detail?.home_space_id}
-        />
-      )}
       {share.value === packageId && audienceOpen && (
         <PackageAudienceDialog
           item={{ id: packageId, name: displayName }}
           onClose={share.close}
-          onMoveHome={
-            isMutable
-              ? () => {
-                  share.close();
-                  setMovingHome(true);
-                }
-              : undefined
-          }
+          mayMoveHome={isMutable}
         />
       )}
       {!isOwned && fork.modal}
@@ -368,11 +353,7 @@ export function usePackageActions({
             : null
         }
         onClose={() => setRemoving(null)}
-        onRemoved={
-          removalLeavesPage(overview, removing, spaceId)
-            ? () => navigate(catalogueHref(type))
-            : undefined
-        }
+        onRemoved={removing ? () => navigate(catalogueHref(type)) : undefined}
       />
 
       <ConfirmModal

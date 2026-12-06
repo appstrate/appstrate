@@ -2,8 +2,7 @@
 
 /**
  * What the catalogue map says of a package in each team space, read-only: running, placed and
- * switched off, or absent; how many team spaces run it, or « Toutes » for every one. The audience
- * dialog reads a placement that is off by its tick alone.
+ * switched off, or absent; how many team spaces run it, or « Toutes » for every one.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -16,9 +15,6 @@ import type { DataColumn } from "../data-table.tsx";
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { useCatalogueSpaceColumns } = await import("../catalogue-columns.tsx");
-const { AudienceSpaceList } = await import("../package-audience/audience-space-list.tsx");
-const { audienceSpaceRows } = await import("../../lib/audience-spaces.ts");
-const { NO_OFFER } = await import("../../lib/org-offer-change.ts");
 const { cataloguePlacement } = await import("../../lib/catalogue-placement.ts");
 const { render } = await import("../../test/render.tsx");
 const i18nModule = await import("../../i18n.ts");
@@ -67,7 +63,7 @@ function cells(everyTeamSpace = false): Record<string, string> {
       spaces: SPACES,
       currentSpaceId: "spc_on",
       placementOf: () => PLACEMENT,
-      everyTeamSpaceOf: () => everyTeamSpace,
+      reachOf: () => (everyTeamSpace ? "all" : 1),
     });
     return null;
   }
@@ -92,39 +88,5 @@ describe("the map", () => {
   it("counts the team spaces it runs in, or says « Toutes » for every one", () => {
     expect(html["team-spaces"]).toContain(">1<");
     expect(cells(true)["team-spaces"]).toContain(`>${settingsFr["catalogue.allTeamsShort"]}<`);
-  });
-});
-
-describe("the audience dialog", () => {
-  const dialogSpaces = render(
-    <AudienceSpaceList
-      rows={audienceSpaceRows(
-        PACKAGE,
-        SPACES.map((space) => ({
-          ...space,
-          icon: null,
-          color: null,
-          member: true,
-        })),
-        NO_OFFER,
-        {},
-        new Set(),
-      )}
-      hereSpaceId="spc_on"
-      onToggle={() => {}}
-      onMarkRemoval={() => {}}
-      all={false}
-      allSummary=""
-    />,
-  );
-
-  it("reads a shared placement that is off by its tick alone, with no status line", () => {
-    const tag = (testId: string) => {
-      const at = dialogSpaces.indexOf(`data-testid="${testId}"`);
-      return dialogSpaces.slice(dialogSpaces.lastIndexOf("<", at), dialogSpaces.indexOf(">", at));
-    };
-    expect(tag("audience-space-spc_off")).toContain('aria-checked="false"');
-    expect(dialogSpaces).not.toContain(settingsFr["catalogue.filter.inactive"]);
-    expect(dialogSpaces).not.toContain("Bob Martin");
   });
 });

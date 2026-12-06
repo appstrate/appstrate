@@ -78,9 +78,7 @@ const afterOf = (row: LibraryPackageItem, next: OrgOffer, more: Partial<Audience
 
 describe("the team spaces' rows", () => {
   it("puts the working space first", () => {
-    const rows = audienceSpaceRows(pkg(), SPACES, ADMINS, {}, new Set(), {
-      workingSpaceId: NEW.id,
-    });
+    const rows = audienceSpaceRows(pkg(), SPACES, ADMINS, {}, new Set(), NEW.id);
     expect(rows.map((entry) => entry.id)).toEqual([NEW.id, ON.id, OFF.id]);
   });
 
@@ -127,15 +125,13 @@ describe("unticking a space, and « Retirer »", () => {
       next = ADMINS,
       ticks = {},
       removals = new Set<string>(),
-      teamsListed = true,
     }: {
       next?: OrgOffer;
       ticks?: Record<string, boolean>;
       removals?: Set<string>;
-      teamsListed?: boolean;
     } = {},
   ) =>
-    audienceSpaceRows(standing, SPACES, next, ticks, removals, { teamsListed }).find(
+    audienceSpaceRows(standing, SPACES, next, ticks, removals).find(
       (entry) => entry.id === spaceId,
     )!;
   const sharedOn = pkg({ placements: [at(ON.id, "shared", "active")] });
@@ -177,8 +173,8 @@ describe("unticking a space, and « Retirer »", () => {
     ).toMatchObject({ write: "remove", after: "absent" });
   });
 
-  it("offers no « Retirer » while « Tous les espaces d'équipe » hides the list", () => {
-    expect(rowOf(sharedOn, ON.id, { teamsListed: false }).removable).toBe(false);
+  it("offers no « Retirer » where the offer reaches every team space", () => {
+    expect(rowOf(sharedOn, ON.id, { next: TEAMS }).removable).toBe(false);
   });
 
   it("shows a saved share as off, locked with its refusal for a reader who may not switch it on", () => {
@@ -302,6 +298,15 @@ describe("the activation that opened the dialog", () => {
     const plan = audiencePlan(pkg(), SPACES, input({ activation: personal("spc_me") }));
     expect(plan).toMatchObject({ offerOnly: true, chosen: ADMINS, activates: true });
     expect(plan.steps).toEqual([{ kind: "offer", offer: ADMINS }]);
+  });
+
+  it("widens only a standing offer that reaches no personal space", () => {
+    const open = (offer: OrgOffer) =>
+      audiencePlan(pkg({ org_offer: offer }), SPACES, input({ activation: personal("spc_me") }))
+        .chosen;
+    expect(open(TEAMS)).toEqual({ personal_spaces: "admins", all_team_spaces: true });
+    const everyone: OrgOffer = { personal_spaces: "all", all_team_spaces: true };
+    expect(open(everyone)).toEqual(everyone);
   });
 
   it("switches the package on in its home, the reader's personal space, which no row lists", () => {

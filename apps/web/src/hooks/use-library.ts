@@ -234,28 +234,41 @@ export function libraryRow(
 }
 
 /**
- * One package's placement for the reader, from `/api/library` with `spanning` (« Tous les
- * espaces »), else from the working space's library: `audience`, whether « Gérer l'accès… »
- * is theirs (`mayOpenAudience`); `activatable`, somewhere it does not run the reader may switch it
- * on; and in the working space `deactivatable` (runs, and may be switched off) and `removable` (a
- * share the reader may take out). `setActive` performs a switch.
+ * What `/api/library` says to the reader across spaces: `audience`, « Gérer l'accès… » is theirs
+ * (`mayOpenAudience`); `activatable`, somewhere it does not run they may switch it on.
  */
-export function usePackagePlacement(packageId: string, { spanning }: { spanning: boolean }) {
-  const setActive = useSetPackageActive();
-  const workingSpaceId = useCurrentSpaceId();
-  const { data: orgLibrary } = useCatalogueLibrary({ enabled: spanning });
-  const { data: spaceLibrary } = useSpaceLibrary({ enabled: !spanning });
-  const row = libraryRow(spanning ? orgLibrary : spaceLibrary, packageId);
-  const here = spanning ? null : workingSpaceId;
-  const runsIn = (spaceId: string | null) => !!row && placementIn(row, spaceId)?.state === "active";
+export function usePackageAcrossSpaces(packageId: string, { enabled = true } = {}) {
+  const { data } = useCatalogueLibrary({ enabled });
+  const row = enabled ? libraryRow(data, packageId) : undefined;
   return {
     audience: !!row && mayOpenAudience(row),
     activatable:
       !!row &&
       row.activation.some(
-        ({ spaceId }) => !runsIn(spaceId) && activationGate(row, spaceId, true).allowed,
+        ({ spaceId }) =>
+          placementIn(row, spaceId)?.state !== "active" &&
+          activationGate(row, spaceId, true).allowed,
       ),
-    deactivatable: !!row && !!here && runsIn(here) && activationGate(row, here, false).allowed,
+  };
+}
+
+/**
+ * The working space's deeds on one package, from its library: `audience`, `deactivatable` (runs
+ * here and may be switched off) and `removable` (a share the reader may take out). `setActive`
+ * performs a switch.
+ */
+export function usePackagePlacement(packageId: string, { enabled = true } = {}) {
+  const setActive = useSetPackageActive();
+  const here = useCurrentSpaceId();
+  const { data } = useSpaceLibrary({ enabled });
+  const row = enabled ? libraryRow(data, packageId) : undefined;
+  return {
+    audience: !!row && mayOpenAudience(row),
+    deactivatable:
+      !!row &&
+      !!here &&
+      placementIn(row, here)?.state === "active" &&
+      activationGate(row, here, false).allowed,
     removable: !!row && mayRemoveFromSpace(row, here),
     setActive: (spaceId: string, active: boolean, options?: { onSuccess?: () => void }) =>
       setActive.mutate({ spaceId, packageId, active }, options),
@@ -276,7 +289,7 @@ export function usePackageActivation(
   const personal = !!spaces?.find((space) => space.id === spaceId)?.personal;
   // A team space lacking the package answers from the org-wide verdicts; a personal space's
   // absence is the refusal. The org-wide row is read only while the audience may be asked.
-  const activeHere = placementIn(spaceRow ?? { placements: [] }, spaceId)?.state === "active";
+  const activeHere = (spaceRow && placementIn(spaceRow, spaceId))?.state === "active";
   const audienceOpen =
     !spaceRow ||
     (spaceRow.org_offerable && spaceRow.org_offer === null && !spaceRow.active_by_default);

@@ -1460,7 +1460,7 @@
   "catalogue.sheet.updated": "Updated",
   "catalogue.sheet.pinned.badge": "Version viewed",
   "catalogue.sheet.pinned.behindTitle": "You are reading v{{version}}",
-  "catalogue.sheet.pinned.behindBody": "Spaces run the latest published version (v{{latest}}), not this one. The switches below apply to the package.",
+  "catalogue.sheet.pinned.behindBody": "Spaces run the latest published version (v{{latest}}), not this one.",
   "catalogue.sheet.pinned.missingTitle": "Version not found",
   "catalogue.sheet.pinned.missingBody": "v{{version}} does not exist (or no longer exists) for this package.",
   "catalogue.sheet.pinned.unpin": "Read the current version",

@@ -1,28 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The team spaces of « Accès » and the writes of a save, diffed from one library
-// snapshot: a retry plans again from the refetched library and sends only what is left.
+// The team spaces of « Accès » and the writes of a save, diffed from one library snapshot.
 
 import type { LibraryPackageItem, LibraryPlacement, OrgOffer } from "../hooks/use-library";
 import { activationGate, type ActivationRefusal } from "./catalogue-gates";
-import {
-  initialAudience,
-  NO_OFFER,
-  offerNarrows,
-  offerToWrite,
-  sameOffer,
-} from "./org-offer-change";
+import { NO_OFFER, offerNarrows, offerToWrite, sameOffer } from "./org-offer-change";
 
 type AudienceRow = Pick<
   LibraryPackageItem,
   "org_offer" | "home_space_id" | "home_shareable" | "placements" | "activation"
 >;
 
-/**
- * A team space as the dialog names it: with the space listing's `personal` and `orphaned_at` when
- * the listing resolves it (drawn with its tile), by name alone otherwise; `member`: the reader
- * belongs to it (a share needs it).
- */
+/** A team space as the dialog names it; `member`: the reader belongs to it (a share needs it). */
 export interface AudienceSpace {
   id: string;
   name: string;
@@ -38,10 +27,7 @@ type SpaceVerb = "activate" | "share" | "deactivate" | "remove";
 /** What a tick sends; taking a placement away is « Retirer » alone. */
 type RowVerb = Exclude<SpaceVerb, "remove">;
 
-/**
- * What a space holds once saved. `awaitingMembers` is only ever this session's `share`: a standing
- * inactive placement is `off` for every reader.
- */
+/** What a space holds once saved. `awaitingMembers` is only this session's `share`: a standing inactive placement is `off`. */
 type SpaceAfter = "viaOffer" | "active" | "off" | "awaitingMembers" | "absent";
 
 export interface AudienceSpaceRow extends AudienceSpace {
@@ -55,27 +41,24 @@ export interface AudienceSpaceRow extends AudienceSpace {
   removable: boolean;
 }
 
-/**
- * The placement once `next` is written. Leaving `all_team_spaces`, by a `PUT` or a withdrawal,
- * keeps the offer's placement as the space's own, on or off.
- */
+/** The placement once `next` is written: leaving `all_team_spaces` keeps the offer's placement as the space's own. */
 function placementUnder(row: AudienceRow, spaceId: string, next: OrgOffer) {
   const placement = row.placements.find((entry) => entry.space_id === spaceId);
   if (placement?.via !== "organization" || next.all_team_spaces) return placement;
   return { ...placement, via: "shared" as const };
 }
 
-/** The placement's own state, whoever reads it: an inactive one is off. */
+/** The placement's own state: an inactive one is off. */
 function projectedAfter(placement: LibraryPlacement | undefined, next: OrgOffer): SpaceAfter {
   if (!placement || placement.state === "none") return next.all_team_spaces ? "viaOffer" : "absent";
   if (placement.state === "inactive") return "off";
   return placement.via === "organization" ? "viaOffer" : "active";
 }
 
-/** The package runs there once saved: the row's checkbox is ticked. */
+/** The row's checkbox is ticked. */
 export const runs = (after: SpaceAfter) => after === "active" || after === "viaOffer";
 
-/** A placement of its own the reader may take away; an offer reaching the space would place it again. */
+/** A placement of its own the reader may take away (an offer reaching the space would place it again). */
 function removable(
   row: AudienceRow,
   spaceId: string,
@@ -89,10 +72,7 @@ function removable(
   );
 }
 
-/**
- * Unticking only ever switches off. A space not placed that the reader may share to but not switch
- * on takes `share`: placed for its members to switch on.
- */
+/** Unticking only switches off; a space the reader may share to but not switch on takes `share`. */
 function spaceVerb(
   row: AudienceRow,
   space: AudienceSpace,
@@ -118,21 +98,14 @@ const AFTER_VERB: Record<SpaceVerb, SpaceAfter> = {
   remove: "absent",
 };
 
-/**
- * One row per team space, the working space first. `ticks` are the checkboxes the reader set and
- * `removals` the placements marked « Retirer », both ignored where the space cannot take them or
- * while « Tous les espaces d'équipe » hides the list (`teamsListed: false`).
- */
+/** One row per team space, the working space first; `ticks` and `removals` are ignored where the space cannot take them. */
 export function audienceSpaceRows(
   row: AudienceRow,
   spaces: readonly AudienceSpace[],
   next: OrgOffer,
   ticks: Readonly<Record<string, boolean>>,
   removals: ReadonlySet<string>,
-  {
-    workingSpaceId,
-    teamsListed = true,
-  }: { workingSpaceId?: string | null; teamsListed?: boolean } = {},
+  workingSpaceId?: string | null,
 ): AudienceSpaceRow[] {
   const ordered = [
     ...spaces.filter((space) => space.id === workingSpaceId),
@@ -142,8 +115,8 @@ export function audienceSpaceRows(
     const placement = placementUnder(row, space.id, next);
     const projected = projectedAfter(placement, next);
     const { verb, refusal } = spaceVerb(row, space, placement, projected);
-    const mayRemove = teamsListed && removable(row, space.id, next, placement);
-    const tick = teamsListed && verb ? ticks[space.id] : undefined;
+    const mayRemove = removable(row, space.id, next, placement);
+    const tick = verb ? ticks[space.id] : undefined;
     const write =
       mayRemove && removals.has(space.id)
         ? "remove"
@@ -166,7 +139,7 @@ const VERB_ORDER: Record<SpaceVerb, number> = { remove: 0, share: 1, activate: 2
 export type SaveStep =
   { kind: "offer"; offer: OrgOffer | null } | { kind: "space"; spaceId: string; verb: SpaceVerb };
 
-/** The writes of a save: the offer (`null` withdraws it), then removals, shares, switches. */
+/** The writes of a save: the offer, then removals, shares, switches. */
 function saveSteps(
   current: OrgOffer,
   next: OrgOffer,
@@ -182,12 +155,12 @@ function saveSteps(
 }
 
 export interface AudienceInput {
-  /** The offer the reader chose; `null` until they touch it. */
+  /** `null` until the reader touches the offer. */
   choice: OrgOffer | null;
   ticks: Readonly<Record<string, boolean>>;
   removals: ReadonlySet<string>;
   workingSpaceId: string | null;
-  /** The space « Activer » opened the dialog for; `personal` when it is the reader's own. */
+  /** The space « Activer » opened the dialog for. */
   activation?: { spaceId: string; personal: boolean };
 }
 
@@ -201,15 +174,25 @@ export function audiencePlan(
   const personal = input.activation?.personal ? input.activation.spaceId : null;
   // The reader's personal space takes a package homed elsewhere through an offer only.
   const offerOnly = !!personal && row.home_space_id !== personal;
-  const chosen = input.choice ?? initialAudience(row.org_offer, offerOnly);
+  // Serving the reader's personal space through the offer reaches at least the administrators.
+  const chosen =
+    input.choice ??
+    (offerOnly && current.personal_spaces === "none"
+      ? { ...current, personal_spaces: "admins" as const }
+      : current);
   // A package the deployment activates everywhere takes no offer: only its spaces are edited.
   const offerShown = !(row.active_by_default && !row.org_offer);
+  // The offer edits every team space at once: the list is hidden, its ticks and removals void.
   const allTeams = offerShown && row.org_offerable && chosen.all_team_spaces;
-  const rows = audienceSpaceRows(row, spaces, chosen, input.ticks, input.removals, {
-    workingSpaceId: input.workingSpaceId,
-    teamsListed: !allTeams,
-  });
-  // Personal spaces are not listed: the home there is switched on without a row.
+  const rows = audienceSpaceRows(
+    row,
+    spaces,
+    chosen,
+    allTeams ? {} : input.ticks,
+    allTeams ? new Set() : input.removals,
+    input.workingSpaceId,
+  );
+  // A personal space has no row: its home is switched on directly.
   const home: SaveStep[] =
     personal &&
     !offerOnly &&
@@ -230,7 +213,7 @@ export function audiencePlan(
   };
 }
 
-/** Whether the save stops the package, axis by axis, in spaces the standing offer reaches. */
+/** Whether the save stops the package, per axis, in spaces the standing offer reaches. */
 export function narrowingWarnings(
   current: OrgOffer,
   next: OrgOffer,

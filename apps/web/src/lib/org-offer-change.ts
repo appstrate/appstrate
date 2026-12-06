@@ -72,25 +72,14 @@ export function offerNarrows(
   };
 }
 
-/**
- * The offer the dialog opens on: the standing one, reaching at least the administrators when it
- * must serve the reader's personal space (`offerOnly`).
- */
-export function initialAudience(current: OrgOffer | null, offerOnly: boolean): OrgOffer {
-  const standing = current ?? NO_OFFER;
-  return offerOnly && standing.personal_spaces === "none"
-    ? { ...standing, personal_spaces: "admins" }
-    : standing;
-}
-
 /** How many team spaces hold the package outside the offer: its home and its placements. */
 export function placedTeamSpaces(
   placements: LibraryPackageItem["placements"],
-  personalIds: ReadonlySet<string>,
+  isTeamSpace: (spaceId: string) => boolean,
 ): number {
   return placements.filter(
     (placement) =>
-      !personalIds.has(placement.space_id) &&
+      isTeamSpace(placement.space_id) &&
       placement.via !== "organization" &&
       (placement.via === "home" || placement.state !== "none"),
   ).length;

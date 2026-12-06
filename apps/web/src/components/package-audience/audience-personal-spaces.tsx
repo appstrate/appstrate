@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * « Dans les espaces personnels »: which personal spaces the offer reaches, nobody, the
- * organization's owners and admins, or every member, and one line saying where the chosen one
- * runs. A radio group drawn as segments; a choice that cannot serve is disabled and the group is
- * described by why.
- */
+// « Dans les espaces personnels »: which personal spaces the offer reaches, as a radio group.
 
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
@@ -24,15 +19,15 @@ export function AudiencePersonalSpaces({
   onValueChange,
   disabled,
   feminine,
-  unavailable,
+  noneRefusal,
 }: {
   value: PersonalSpacesChoice;
   onValueChange: (value: PersonalSpacesChoice) => void;
   disabled?: boolean;
   /** The package is an integration: the help is worded in the feminine. */
   feminine?: boolean;
-  /** A choice that cannot serve, with why (an activation from a personal space refuses « Personne »). */
-  unavailable?: { choice: PersonalSpacesChoice; reason: string };
+  /** Why « Personne » cannot serve (an activation from a personal space needs the offer); disables it. */
+  noneRefusal?: string;
 }) {
   const { t } = useTranslation("settings");
   const labelId = useId();
@@ -46,14 +41,14 @@ export function AudiencePersonalSpaces({
       </h3>
       <RadioGroup
         aria-labelledby={labelId}
-        aria-describedby={unavailable ? `${helpId} ${reasonId}` : helpId}
+        aria-describedby={noneRefusal ? `${helpId} ${reasonId}` : helpId}
         className="grid grid-cols-3 gap-1"
         value={value}
         onValueChange={(next) => onValueChange(next as PersonalSpacesChoice)}
         disabled={disabled}
       >
         {PERSONAL_SPACES.map((choice) => {
-          const blocked = unavailable?.choice === choice;
+          const blocked = !!noneRefusal && choice === "none";
           return (
             <Label key={choice} className={blocked ? "cursor-not-allowed" : "cursor-pointer"}>
               <RadioGroupItem
@@ -78,9 +73,9 @@ export function AudiencePersonalSpaces({
       <p id={helpId} className="text-muted-foreground text-xs">
         {t(feminine ? keys.helpIntegration : keys.help)}
       </p>
-      {unavailable && (
+      {noneRefusal && (
         <p id={reasonId} className="text-muted-foreground text-xs">
-          {unavailable.reason}
+          {noneRefusal}
         </p>
       )}
     </section>

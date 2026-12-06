@@ -3,42 +3,33 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
-import { cn } from "@appstrate/ui/cn";
 import type { LibraryPackageItem } from "../hooks/use-library";
 import { useSpaces } from "../hooks/use-spaces";
 import { mayOpenAudience } from "../lib/catalogue-gates";
 import { NO_OFFER, PERSONAL_SPACES_KEYS, placedTeamSpaces } from "../lib/org-offer-change";
+import { teamSpacePredicate } from "../lib/team-spaces";
 import { PackageAudienceDialog } from "./package-audience/audience-dialog";
-import { MoveHomeSpaceDialog } from "./package-detail/move-home-space-dialog";
-
-/** Same box for the two rows. */
-const ROW_CLASS =
-  "border-border flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm";
 
 /**
- * « Qui peut l'utiliser · <espaces personnels> · <espaces d'équipe> »: the audience of a package
- * (its organization library entry), the personal spaces the offer reaches, then every team space
- * or how many it is placed in, and « Modifier », which opens « Accès » for a reader who may change
- * the audience, the spaces it runs in or its owner (`mayOpenAudience`). Read-only for anyone else
- * while an offer stands, absent otherwise. A package the deployment already activates everywhere
- * takes no offer: its row says so. The dialog's « Changer… » hands over to moving the home, which
- * the row opens once the dialog is closed.
+ * « Qui peut l'utiliser · <espaces personnels> · <espaces d'équipe> »: the package's audience, with
+ * « Modifier » opening « Accès » for a reader who may change it (`mayOpenAudience`); read-only for
+ * anyone else while an offer stands, absent otherwise.
  */
-export function OrgOfferRow({ item, className }: { item: LibraryPackageItem; className?: string }) {
+export function OrgOfferRow({ item }: { item: LibraryPackageItem }) {
   const { t } = useTranslation("settings");
   const [editing, setEditing] = useState(false);
-  const [movingHome, setMovingHome] = useState(false);
   const listing = useSpaces();
   const editable = mayOpenAudience(item);
   const defaultActive = item.active_by_default && !item.org_offer;
   if (!defaultActive && !item.org_offer && !editable) return null;
   const offer = item.org_offer ?? NO_OFFER;
-  const personalIds = new Set(
-    (listing.data ?? []).filter((space) => space.personal).map((space) => space.id),
-  );
+  const isTeamSpace = teamSpacePredicate(listing.data);
   return (
     <>
-      <div className={cn(ROW_CLASS, className)} data-testid="package-audience-row">
+      <div
+        className="border-border flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm"
+        data-testid="package-audience-row"
+      >
         <div className="min-w-0">
           {defaultActive ? (
             <>
@@ -55,7 +46,7 @@ export function OrgOfferRow({ item, className }: { item: LibraryPackageItem; cla
                 {offer.all_team_spaces
                   ? t("teamSpaces.all")
                   : t("audience.teams.count", {
-                      count: placedTeamSpaces(item.placements, personalIds),
+                      count: placedTeamSpaces(item.placements, isTeamSpace),
                     })}
               </span>
             </p>
@@ -77,23 +68,8 @@ export function OrgOfferRow({ item, className }: { item: LibraryPackageItem; cla
       {editing && (
         <PackageAudienceDialog
           item={item}
-          onMoveHome={
-            item.home_writable
-              ? () => {
-                  setEditing(false);
-                  setMovingHome(true);
-                }
-              : undefined
-          }
+          mayMoveHome={item.home_writable}
           onClose={() => setEditing(false)}
-        />
-      )}
-      {movingHome && (
-        <MoveHomeSpaceDialog
-          onClose={() => setMovingHome(false)}
-          packageId={item.id}
-          type={item.type}
-          homeSpaceId={item.home_space_id}
         />
       )}
     </>

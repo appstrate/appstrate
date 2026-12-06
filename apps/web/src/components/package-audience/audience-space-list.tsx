@@ -1,14 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The team spaces of « Accès » (`TeamSpacesPicker`): every one through the offer, or
- * one checkbox per space, each drawn with its tile, ticked where the package will run (or wait for
- * its members, a share this session writes) once saved. A row notes what the tick cannot say
- * (waiting for its members, removed on save), else why it is locked, else what an agent still
- * misses where it will run. Unticking switches a space off; a placement the reader may take away
- * offers « Retirer » (which is what tells a placed space from an absent one), undone by « Annuler »
- * until the save, its checkbox locked meanwhile.
- */
+// The team spaces of « Accès »: every one through the offer, or a checkbox per space with the note
+// that says what the tick cannot (waiting for members, removed on save, locked, what an agent misses).
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";

@@ -12,7 +12,7 @@ import { useTranslation } from "react-i18next";
 import { HeaderActionButton } from "../header-action-button";
 import { ActivateIntegrationButton } from "../activate-integration-button";
 import { SHARE_PARAM } from "../package-audience/audience-dialog";
-import { usePackagePlacement } from "../../hooks/use-library";
+import { usePackageAcrossSpaces } from "../../hooks/use-library";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useUrlModal } from "../../hooks/use-url-modal";
 
@@ -34,7 +34,7 @@ export function IntegrationActivateButton({
 
 function ActivateAcross({ packageId }: { packageId: string }) {
   const { t } = useTranslation("common");
-  const { activatable } = usePackagePlacement(packageId, { spanning: true });
+  const { activatable } = usePackageAcrossSpaces(packageId);
   const share = useUrlModal(SHARE_PARAM);
   if (!activatable) return null;
   return (

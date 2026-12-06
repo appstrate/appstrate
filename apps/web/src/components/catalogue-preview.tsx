@@ -136,9 +136,8 @@ export function CataloguePreview({
   /** The package's tile, the one its card draws. */
   icon: ReactNode;
   /**
-   * The published version the address asked to read. The sheet then draws that
-   * version's content; its spaces and switches are the package's, which run the
-   * latest published version whatever is read here.
+   * The published version the address asked to read. The sheet draws that version's content;
+   * the spaces run the latest published version whatever is read here.
    */
   pinnedVersion?: string;
   /** Reads the package as the reader would see it again (drops the pinned version). */

@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The columns the catalogue adds to the package table: the tick, the origin, where it runs (the
- * team spaces, a read-only map) and the row deeds.
- */
+// The columns the catalogue adds to the package table: the tick, the origin, the team-space map and the row deeds.
 import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";
 import { Checkbox } from "@appstrate/ui/components/checkbox";
@@ -142,23 +139,21 @@ export function useCatalogueSourceColumn<T = CardItem>(
 }
 
 /**
- * The « Par espace » map: how many team spaces run the package (« Toutes » when every one does,
- * those created later included), then one column per team space saying its state there, running,
- * placed and switched off, or absent. A map, not a control: the row opens « Accès », the one place
- * that changes it and knows the offer. A personal space is the reader's own and stays out, as in
- * « Accès ».
+ * The « Par espace » map: how many team spaces run the package (`reachOf`), then one column per
+ * team space saying its state there. A map, not a control: the row opens « Accès ».
  */
 export function useCatalogueSpaceColumns({
   spaces,
   currentSpaceId,
   placementOf,
-  everyTeamSpaceOf,
+  reachOf,
 }: {
   /** The team spaces the caller reaches. */
   spaces: readonly { id: string; name: string }[];
   currentSpaceId: string | null;
   placementOf: (item: CardItem) => CataloguePlacement | undefined;
-  everyTeamSpaceOf: (item: CardItem) => boolean;
+  /** The team spaces running the package: `"all"` when every one does, else how many. */
+  reachOf: (item: CardItem) => "all" | number;
 }): DataColumn<CardItem>[] {
   const { t } = useTranslation("settings");
 
@@ -167,13 +162,12 @@ export function useCatalogueSpaceColumns({
     header: t("catalogue.col.teamSpaces"),
     width: 144,
     cell: (item) => {
-      if (everyTeamSpaceOf(item)) {
+      const count = reachOf(item);
+      if (count === "all") {
         return (
           <CellText title={t("catalogue.addedAllTeams")}>{t("catalogue.allTeamsShort")}</CellText>
         );
       }
-      const placement = placementOf(item);
-      const count = spaces.filter((space) => placement?.activeIn.includes(space.id)).length;
       return count > 0 ? <CellText>{count}</CellText> : <CellEmpty />;
     },
   };

@@ -17,12 +17,7 @@ const WHO_EDITS = {
   personal: "packages.homePersonal",
 } as const;
 
-/**
- * The top of « Accès »: the owner, named as the move dialog names it (the default space is the
- * organization, `packageOwnerName`); editing and publishing it follow the
- * home's write grant. « Changer… » hands over to moving the home. A home known by name alone says
- * nothing of its members.
- */
+/** The top of « Accès »: the owner, named as the move dialog names it; « Changer… » moves the home. */
 export function AudienceOwner({
   space,
   onMoveHome,

@@ -3,7 +3,6 @@
 import { describe, expect, it } from "bun:test";
 import type { OrgOffer } from "../../hooks/use-library.ts";
 import {
-  initialAudience,
   NO_OFFER,
   offerNarrows,
   offerToWrite,
@@ -77,23 +76,6 @@ describe("offerNarrows", () => {
   });
 });
 
-describe("initialAudience", () => {
-  it("opens on the standing offer, none when there is none", () => {
-    expect(initialAudience(EVERYONE, false)).toEqual(EVERYONE);
-    expect(initialAudience(null, false)).toEqual(NO_OFFER);
-    expect(initialAudience(ADMINS, false)).toEqual(ADMINS);
-  });
-
-  it("reaches at least the administrators when it must serve the reader's personal space", () => {
-    expect(initialAudience(null, true)).toEqual(ADMINS);
-    expect(initialAudience(TEAMS, true)).toEqual({
-      personal_spaces: "admins",
-      all_team_spaces: true,
-    });
-    expect(initialAudience(EVERYONE, true)).toEqual(EVERYONE);
-  });
-});
-
 describe("placedTeamSpaces", () => {
   it("counts the home and the placements, on or off, outside the offer and the personal spaces", () => {
     expect(
@@ -105,7 +87,7 @@ describe("placedTeamSpaces", () => {
           { space_id: "spc_me", via: "home", state: "active", shared_by: null },
           { space_id: "spc_system", via: "system", state: "none", shared_by: null },
         ],
-        new Set(["spc_me"]),
+        (spaceId) => spaceId !== "spc_me",
       ),
     ).toBe(2);
   });

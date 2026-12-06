@@ -29,7 +29,6 @@ import { cn } from "@appstrate/ui/cn";
 import type { PackageType } from "@appstrate/core/validation";
 import { useHereSpaceId, useOverviewMode } from "../hooks/use-overview-mode";
 import { useListScope } from "../hooks/use-org-scope";
-import { MoveHomeSpaceDialog } from "./package-detail/move-home-space-dialog";
 import { PackageAudienceDialog, SHARE_PARAM } from "./package-audience/audience-dialog";
 import { ActivationClosureDialog } from "./catalogue-activation-dialog";
 import { RemoveFromSpaceConfirm, type RemovalTarget } from "./remove-from-space-confirm";
@@ -97,6 +96,7 @@ import { RailGroup, RailHeader } from "./settings/rail-shell";
 import { RailCount } from "./settings/rail-link";
 import { SettingsHeading } from "./settings/settings-heading";
 import { runsInEveryTeamSpace } from "../lib/org-offer-change";
+import { teamSpacePredicate } from "../lib/team-spaces";
 
 const TITLE_KEY: Record<PackageType, string> = {
   agent: "packages.type.agents",
@@ -216,11 +216,9 @@ export function OrgCatalogueModal({
   // The spaces the reader can enter: where a package's own page may open.
   const { data: reachable } = useSpaces();
   const enterable = (reachable ?? []).filter(isSpaceEnterable).map((space) => space.id);
-  const personalIds = new Set(
-    (reachable ?? []).filter((space) => space.personal).map((space) => space.id),
-  );
-  // The map's columns: a personal space is the reader's own, set apart as « Accès » does.
-  const teamSpaces = spaces.filter((space) => !personalIds.has(space.id));
+  const isTeamSpace = teamSpacePredicate(reachable);
+  // The map's columns: the team spaces, as « Accès » lists them.
+  const teamSpaces = spaces.filter((space) => isTeamSpace(space.id));
   const workingSpaceId = useCurrentSpaceId();
   const navigate = useNavigate();
   const location = useLocation();
@@ -271,8 +269,6 @@ export function OrgCatalogueModal({
     const placement = placementById.get(item.id);
     return !!placement && !placement.unplaced;
   });
-  const mayActivateIn = (pkg: LibraryPackageItem, targetSpaceId: string) =>
-    activationGate(pkg, targetSpaceId, true).allowed;
   const rowOf = (item: Pick<CardItem, "id">) => ofKind.find((row) => row.id === item.id);
   /** A row joins a bulk activation only when there is something the reader may switch on here. */
   const canActivate = (item: CardItem) => {
@@ -281,9 +277,16 @@ export function OrgCatalogueModal({
       !!row &&
       !!spaceId &&
       placementById.get(item.id)?.here !== "active" &&
-      mayActivateIn(row, spaceId)
+      activationGate(row, spaceId, true).allowed
     );
   };
+  /** « Tous les espaces »: `"all"` when it runs in every team space, else the team spaces running it. */
+  const teamReachOf = (pkg: LibraryPackageItem): "all" | number =>
+    runsInEveryTeamSpace(pkg)
+      ? "all"
+      : teamSpaces.filter((space) => placementById.get(pkg.id)?.activeIn.includes(space.id)).length;
+  const addStateOf = (item: CardItem) =>
+    placementById.get(item.id)?.here === "active" ? "added" : canActivate(item) ? "addable" : null;
   const deedsOf = (item: Pick<CardItem, "id">) => {
     const row = rowOf(item);
     return row ? catalogueDeeds(row, spaceId) : undefined;
@@ -292,10 +295,8 @@ export function OrgCatalogueModal({
   const [closures, setClosures] = useState<Closure[]>([]);
   const closure = closures[0];
   const nextClosure = () => setClosures((queue) => queue.slice(1));
-  const [movingHome, setMovingHome] = useState<string | null>(null);
   const share = useUrlModal(SHARE_PARAM);
-  // « Accès » on the package the URL names: « Gérer l'accès… », or in « Tous les espaces » a
-  // card's « Gérer l'accès… »; its owner's « Changer… » hands over to moving the home.
+  // « Accès » on the package the URL names.
   const sharedRow = share.value ? rowOf({ id: share.value }) : undefined;
   const [removing, setRemoving] = useState<RemovalTarget | null>(null);
   // « Retirer » acts in the current space only (`revokeHere`).
@@ -314,7 +315,7 @@ export function OrgCatalogueModal({
     ? []
     : list.values("state", ["active", "inactive"] as const);
   // What the map draws: the team spaces.
-  const inTeams = (ids: string[]) => ids.some((id) => !personalIds.has(id));
+  const inTeams = (ids: string[]) => ids.some(isTeamSpace);
   const statesIn = (placement: CataloguePlacement): PlacementState[] => {
     const out: PlacementState[] = [];
     if (inTeams(placement.activeIn)) out.push("active");
@@ -362,14 +363,6 @@ export function OrgCatalogueModal({
     if (layout !== "cards") return row;
     const placement = placementById.get(item.id);
     const icon = tileOf(item.id, row.displayName);
-    // Spaces where it already runs or where this reader may add it.
-    const addable = spaces
-      .map((space) => ({
-        id: space.id,
-        active: placement?.activeIn.includes(space.id) ?? false,
-        personal: personalIds.has(space.id),
-      }))
-      .filter((space) => space.active || mayActivateIn(item, space.id));
     // Only the placement in the space on screen: another space's share says nothing here.
     const sharer = (spaceId && placement?.sharedBy[spaceId]) || undefined;
     const sourceKind = active === "integration" ? sourceKindOf(item.id) : undefined;
@@ -378,12 +371,10 @@ export function OrgCatalogueModal({
       icon,
       status: (
         <CatalogueAddButton
-          spaces={addable}
-          workingSpaceId={spaceId}
+          state={spaceId ? { space: addStateOf(row) } : { reach: teamReachOf(item) }}
           busy={activate.isPending}
-          onAdd={(targetSpaceId) => void onSetActive(row, targetSpaceId, true)}
+          onAdd={() => spaceId && void onSetActive(row, spaceId, true)}
           onOpenAudience={mayOpenAudience(item) ? () => share.open(item.id) : undefined}
-          everyTeamSpace={runsInEveryTeamSpace(item)}
         />
       ),
       meta: (
@@ -500,9 +491,9 @@ export function OrgCatalogueModal({
     spaces: teamSpaces,
     currentSpaceId: spaceId,
     placementOf: (item) => placementById.get(item.id),
-    everyTeamSpaceOf: (item) => {
+    reachOf: (item) => {
       const row = rowOf(item);
-      return !!row && runsInEveryTeamSpace(row);
+      return row ? teamReachOf(row) : 0;
     },
   });
   const sourceColumn = useCatalogueSourceColumn((item) => sourceKindOf(item.id));
@@ -758,27 +749,11 @@ export function OrgCatalogueModal({
       )}
 
       <RemoveFromSpaceConfirm removal={removing} onClose={() => setRemoving(null)} />
-      {/* The dialogs mount only when their deed is the reader's; a URL names the shared package. */}
-      {movingHome && rowOf({ id: movingHome })?.home_writable && (
-        <MoveHomeSpaceDialog
-          onClose={() => setMovingHome(null)}
-          packageId={movingHome}
-          type={active}
-          homeSpaceId={placementById.get(movingHome)?.homeSpaceId}
-        />
-      )}
       {sharedRow && mayOpenAudience(sharedRow) && (
         <PackageAudienceDialog
           item={sharedRow}
           beforeActivate={(targetSpaceId) => askClosure(toCardItem(sharedRow), targetSpaceId)}
-          onMoveHome={
-            sharedRow.home_writable
-              ? () => {
-                  share.close();
-                  setMovingHome(sharedRow.id);
-                }
-              : undefined
-          }
+          mayMoveHome={sharedRow.home_writable}
           onClose={share.close}
         />
       )}

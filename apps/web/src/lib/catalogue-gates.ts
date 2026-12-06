@@ -47,9 +47,8 @@ export function activationGate(
 }
 
 /**
- * The recipient's removal (`DELETE …/shares/{spaceId}`): a placement someone else put in this space,
- * which the caller may switch off there (a personal space's owner always may) — the same verdict
- * as the switch, so no control offers what the server refuses.
+ * The recipient's removal (`DELETE …/shares/{spaceId}`): a placement someone else put in this
+ * space, which the caller may switch off there (the `deactivate` verdict).
  */
 export function mayRemoveFromSpace(
   pkg: Pick<LibraryPackageItem, "placements" | "activation">,
@@ -65,11 +64,9 @@ export function mayRemoveFromSpace(
 }
 
 /**
- * Whether « Accès » is the reader's to open: they may set the organization offer
- * (`org_offerable`), share the package (`home_shareable`), move its home (`home_writable`, the
- * owner's « Changer… »), or hold a placement deed in one of the library's spaces (switch it on
- * where it does not run, off where it runs, or take a share out). The dialog enables only what
- * they may change.
+ * Whether « Accès » is the reader's to open: they may set the organization offer, share the
+ * package, move its home, or hold a placement deed in one of the library's spaces. The dialog
+ * enables only what they may change.
  */
 export function mayOpenAudience(
   pkg: Pick<
@@ -84,19 +81,6 @@ export function mayOpenAudience(
     );
     return activationGate(pkg, spaceId, !runs).allowed || mayRemoveFromSpace(pkg, spaceId);
   });
-}
-
-/**
- * Whether a package page leaves for the catalogue once the package is taken out of `removedFrom`:
- * out of the space the page is read from. In « Tous les espaces » the page names the spaces
- * left, and stays.
- */
-export function removalLeavesPage(
-  overview: boolean,
-  removedFrom: string | null,
-  workingSpaceId: string | null,
-): boolean {
-  return !overview && !!removedFrom && removedFrom === workingSpaceId;
 }
 
 export interface CatalogueDeeds {

@@ -1461,7 +1461,7 @@
   "catalogue.sheet.updated": "Mis à jour",
   "catalogue.sheet.pinned.badge": "Version consultée",
   "catalogue.sheet.pinned.behindTitle": "Vous lisez la v{{version}}",
-  "catalogue.sheet.pinned.behindBody": "Les espaces exécutent la dernière version publiée (v{{latest}}), pas celle-ci. Les interrupteurs ci-dessous concernent le package.",
+  "catalogue.sheet.pinned.behindBody": "Les espaces exécutent la dernière version publiée (v{{latest}}), pas celle-ci.",
   "catalogue.sheet.pinned.missingTitle": "Version introuvable",
   "catalogue.sheet.pinned.missingBody": "La v{{version}} n'existe pas (ou plus) pour ce package.",
   "catalogue.sheet.pinned.unpin": "Lire la version courante",
