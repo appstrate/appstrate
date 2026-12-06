@@ -164,15 +164,15 @@ export function SpaceFilterEmpty({ message, showAll }: { message: string; showAl
 /**
  * The way out of an empty collection: it does what the page's Actions menu entry does (one
  * `MenuAction`, handed to both). `onSelect` acts in place, `to` goes to an app route (`onSelect`
- * replacing the navigation when both are given); a `hidden` action renders nothing, an `href` one
- * has no button here, and one asking for its space opens the menu of them. Drawn with the action's
- * icon, the creation `+` when it names none.
+ * replacing the navigation when both are given); a `hidden` action renders nothing, and one
+ * asking for its space opens the menu of them. Drawn with the action's icon, the creation `+` when
+ * it names none.
  */
 export function EmptyStateAction({
   action,
 }: {
   action: Pick<MenuAction, "label" | "onSelect" | "hidden" | "inSpaces"> &
-    Partial<Pick<MenuAction, "icon" | "to" | "testId">>;
+    Partial<Pick<MenuAction, "icon" | "to">>;
 }) {
   if (action.hidden) return null;
   const Icon = action.icon ?? Plus;
@@ -187,7 +187,6 @@ export function EmptyStateAction({
       <Button
         variant="outline"
         size="sm"
-        data-testid={action.testId}
         render={<Link to={action.to} onClick={replacingNavigation(action.onSelect)} />}
       >
         {content}
@@ -199,7 +198,6 @@ export function EmptyStateAction({
         type="button"
         variant="outline"
         size="sm"
-        data-testid={action.testId}
         onClick={action.inSpaces ? undefined : action.onSelect}
       >
         {content}
