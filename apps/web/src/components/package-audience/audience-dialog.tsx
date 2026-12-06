@@ -29,7 +29,6 @@ import { isOwnPersonalSpace } from "../../lib/own-personal-space";
 import { packageKeys } from "../../lib/query-keys";
 import { grantsRoute } from "../../lib/route-access";
 import { isSpaceEnterable } from "../../lib/space-lists";
-import { teamSpacePredicate } from "../../lib/team-spaces";
 import { audiencePlan, narrowingWarnings, type AudienceSpace } from "../../lib/audience-spaces";
 import type { OfferWarning } from "../../lib/org-offer-closure";
 import { AudienceOwner } from "./audience-owner";
@@ -121,9 +120,12 @@ export function PackageAudienceDialog({
 
   const name = item.name || item.id;
   const listed = (id: string) => listing.data?.find((entry) => entry.id === id);
-  const isTeamSpace = teamSpacePredicate(listing.data);
+  // Every space but the reader's own personal one: an orphaned one an administrator is shown stays.
   const teamSpaces: AudienceSpace[] = (library.data?.spaces ?? [])
-    .filter((space) => isTeamSpace(space.id))
+    .filter((space) => {
+      const entry = listed(space.id);
+      return !entry || !isOwnPersonalSpace(entry);
+    })
     .map((space) => {
       const entry = listed(space.id);
       // Listed, it carries what its tile and label read; unresolved, its name alone.

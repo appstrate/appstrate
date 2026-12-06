@@ -15,7 +15,7 @@
  * and the deployment's own — `source = "system"`, plus the `SYSTEM_INTEGRATIONS` membership
  * that decides an integration's default) × every reach of an offer. The reach depends only on
  * the offer and the kind of space, so the kinds (a team space, an admin's and a member's
- * personal space, the home) are asked once, in their own test.
+ * personal space, the home) are asked once, in their own test, the home with each row state.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
@@ -198,6 +198,37 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
           cell,
           placed: placementVia({ ...pkg, offerReachesHere }, spaceId, null) !== null,
         }).toEqual({ cell, placed: await sqlSaysPlaced(spaceId, id) });
+      }
+
+      // The home as well, with each row state: its placement is the package's own.
+      for (const [rowIndex, { label: rowLabel, row }] of ROWS.entries()) {
+        if (!row) continue;
+        const rowId = `${id}-row-${rowIndex}`;
+        await seedPackage({
+          id: rowId,
+          orgId: ctx.orgId,
+          type: "skill",
+          homeSpaceId: elsewhere,
+          draftManifest: { name: rowId, version: "0.1.0", type: "skill" },
+        });
+        if (offer) await seedOrgOffer(ctx.orgId, rowId, offer);
+        await seedSpacePackage(elsewhere, rowId, { enabled: row.enabled });
+        const pkg = {
+          id: rowId,
+          type: "skill",
+          source: "local",
+          homeSpaceId: elsewhere,
+          offerReachesHere: offer !== null && offerReaches(offer, "team"),
+        } as const;
+        const cell = `${label} / home / ${rowLabel}`;
+        expect({ cell, active: await sqlSaysActive(elsewhere, rowId) }).toEqual({
+          cell,
+          active: isActiveHere(pkg, row),
+        });
+        expect({ cell, placed: await sqlSaysPlaced(elsewhere, rowId) }).toEqual({
+          cell,
+          placed: placementVia(pkg, elsewhere, { placedByOffer: false }) !== null,
+        });
       }
     }
   });

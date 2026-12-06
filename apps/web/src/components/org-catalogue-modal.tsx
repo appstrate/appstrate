@@ -217,7 +217,7 @@ export function OrgCatalogueModal({
   const { data: reachable } = useSpaces();
   const enterable = (reachable ?? []).filter(isSpaceEnterable).map((space) => space.id);
   const isTeamSpace = teamSpacePredicate(reachable);
-  // The map's columns: the team spaces, as « Accès » lists them.
+  // The map's columns: the team spaces.
   const teamSpaces = spaces.filter((space) => isTeamSpace(space.id));
   const workingSpaceId = useCurrentSpaceId();
   const navigate = useNavigate();

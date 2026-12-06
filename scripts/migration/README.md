@@ -1870,4 +1870,11 @@ on the previous release, or reset the database.
 `0069`'s audit events use beta.74's action name `package.offer_mode_changed` on purpose: the
 release renames it `package.offer_changed`.
 
-Rollback: restore the `pg_dump`.
+The switched-off rows `0069` writes in team spaces are offer rows: if an admin later leaves the
+team axis (unticks every team space or withdraws), they become switched-off explicit placements
+attributed to that admin, listed in each team space's library.
+
+Rollback: restore the `pg_dump`. The written rows carry nothing but `enabled = false`: deleting
+the ones listed in `after.switchedOffSpaceIds` and setting the offer back to `available`, on the
+previous release, restores the previous state. The rows the first step flags are printed one per
+line; setting those back to `placed_by_offer = false` undoes it.
