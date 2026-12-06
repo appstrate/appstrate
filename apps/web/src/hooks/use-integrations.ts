@@ -504,11 +504,11 @@ export function useInitiateIntegrationConnect() {
 }
 
 // ─────────────────────────────────────────────
-// OAuth clients — space tier and org tier
+// OAuth clients
 // ─────────────────────────────────────────────
 
-/** `space` clients override the org's for that space; `org` clients apply to every space. */
-export type IntegrationClientTier = "space" | "org";
+/** `space`: the clients reaching the working space; `org`: every client of the organization. */
+export type IntegrationClientListLevel = "space" | "org";
 
 const SPACE_CLIENTS = "/api/integrations/{packageId}/auths/{authKey}/clients";
 const ORG_CLIENTS = "/api/org-integrations/{scope}/{name}/auths/{authKey}/clients";
@@ -519,19 +519,18 @@ type ClientPath = { path: { packageId: string; clientId: string } };
 function orgAuthPath({ packageId, authKey }: AuthPath["path"]) {
   return { ...splitPackageRef(packageId), authKey };
 }
-function orgClientPath({ packageId, clientId }: ClientPath["path"]) {
-  return { ...splitPackageRef(packageId), clientId };
-}
 type CreateOAuthClientBody =
   paths["/api/integrations/{packageId}/auths/{authKey}/oauth-clients"]["post"]["requestBody"]["content"]["application/json"];
 type UpdateOAuthClientBody =
   paths["/api/integrations/{packageId}/oauth-clients/{clientId}"]["patch"]["requestBody"]["content"]["application/json"];
+type SetClientAccessBody =
+  paths["/api/integrations/{packageId}/oauth-clients/{clientId}/access"]["put"]["requestBody"]["content"]["application/json"];
 type SetSpaceDefaultClientBody =
   paths["/api/integrations/{packageId}/auths/{authKey}/default-client"]["put"]["requestBody"]["content"]["application/json"];
 type SetOrgDefaultClientBody =
   paths["/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client"]["put"]["requestBody"]["content"]["application/json"];
 
-/** Refreshes both lists (an org change re-badges the space list). No toast when the table already shows the effect. */
+/** Refreshes both lists (a change re-badges the other). No toast when the table already shows the effect. */
 function useClientMutationSuccess() {
   const qc = useQueryClient();
   return () => {
@@ -539,7 +538,7 @@ function useClientMutationSuccess() {
   };
 }
 
-/** A tier's clients, the one new connections use, and the org default a space inherits. */
+/** A level's clients, the one new connections use, and the org default. */
 export interface IntegrationClientList {
   clients: IntegrationClient[];
   default: IntegrationClientDefault;
@@ -584,9 +583,9 @@ export function useSpaceClientLists(
   };
 }
 
-/** The space's own clients plus the org's usable in it; on the org tier, the org's. New connections use `default`. */
+/** The clients reaching a space, or every client of the organization. New connections use `default`. */
 export function useIntegrationClients(
-  tier: IntegrationClientTier,
+  level: IntegrationClientListLevel,
   packageId: string | undefined,
   authKey: string | undefined,
   /** Reads the list as this space does (a row's space); the working space when omitted. */
@@ -597,13 +596,13 @@ export function useIntegrationClients(
   const path = { packageId: packageId ?? "", authKey: authKey ?? "" };
   const ready = !!packageId && !!authKey;
   const orgPath = orgAuthPath(path);
-  // One query per tier: literal paths keep the client typed.
+  // One query per level: literal paths keep the client typed.
   const space = $api.useQuery(
     "get",
     SPACE_CLIENTS,
     { params: { path, header: spaceScope.header } },
     {
-      enabled: tier === "space" && spaceScope.enabled && ready,
+      enabled: level === "space" && spaceScope.enabled && ready,
       select: toClientList,
     },
   );
@@ -612,30 +611,34 @@ export function useIntegrationClients(
     ORG_CLIENTS,
     { params: { path: orgPath, header: orgScope.header } },
     {
-      enabled: tier === "org" && orgScope.enabled && ready,
+      enabled: level === "org" && orgScope.enabled && ready,
       select: toClientList,
     },
   );
-  return tier === "space" ? space : org;
+  return level === "space" ? space : org;
 }
 
-/** Register a custom (BYO-app) client; only a tier's first becomes its default. */
-export function useCreateIntegrationOAuthClient(tier: IntegrationClientTier) {
+/**
+ * Register a custom (BYO-app) client or adopt a platform one, homed in `homeSpaceId` (sent as
+ * `X-Space-Id`); its `access` in the body, its home alone when absent.
+ */
+export function useCreateIntegrationOAuthClient() {
   const onSuccess = useClientMutationSuccess();
   return useMutation({
     // The client form shows a refusal under its fields.
     meta: { errorHandledByCaller: true },
-    mutationFn: async (vars: { params: AuthPath; body: CreateOAuthClientBody }) => {
-      const { data } =
-        tier === "space"
-          ? await client.POST("/api/integrations/{packageId}/auths/{authKey}/oauth-clients", vars)
-          : await client.POST(
-              "/api/org-integrations/{scope}/{name}/auths/{authKey}/oauth-clients",
-              {
-                params: { path: orgAuthPath(vars.params.path) },
-                body: vars.body,
-              },
-            );
+    mutationFn: async (vars: {
+      params: AuthPath;
+      homeSpaceId: string;
+      body: CreateOAuthClientBody;
+    }) => {
+      const { data } = await client.POST(
+        "/api/integrations/{packageId}/auths/{authKey}/oauth-clients",
+        {
+          params: { path: vars.params.path, header: { "X-Space-Id": vars.homeSpaceId } },
+          body: vars.body,
+        },
+      );
       return data;
     },
     onSuccess,
@@ -643,21 +646,43 @@ export function useCreateIntegrationOAuthClient(tier: IntegrationClientTier) {
 }
 
 /** Update one custom client in place, by its id (its `client_id` is immutable). */
-export function useUpdateIntegrationOAuthClient(tier: IntegrationClientTier) {
+export function useUpdateIntegrationOAuthClient() {
   const onSuccess = useClientMutationSuccess();
   return useMutation({
     meta: { errorHandledByCaller: true },
     mutationFn: async (vars: { params: ClientPath; body: UpdateOAuthClientBody }) => {
-      const { data } =
-        tier === "space"
-          ? await client.PATCH("/api/integrations/{packageId}/oauth-clients/{clientId}", vars)
-          : await client.PATCH("/api/org-integrations/{scope}/{name}/oauth-clients/{clientId}", {
-              params: { path: orgClientPath(vars.params.path) },
-              body: vars.body,
-            });
+      const { data } = await client.PATCH(
+        "/api/integrations/{packageId}/oauth-clients/{clientId}",
+        vars,
+      );
       return data;
     },
     onSuccess,
+  });
+}
+
+/**
+ * Set where a client serves, the complete state. Narrowing withdraws its connections' shares from
+ * the spaces left and disables the schedules naming them there.
+ */
+export function useSetIntegrationOAuthClientAccess() {
+  const qc = useQueryClient();
+  const clientsChanged = useClientMutationSuccess();
+  return useMutation({
+    // The access dialog shows a refusal above its buttons.
+    meta: { errorHandledByCaller: true },
+    mutationFn: async (vars: { params: ClientPath; body: SetClientAccessBody }) => {
+      const { data } = await client.PUT(
+        "/api/integrations/{packageId}/oauth-clients/{clientId}/access",
+        vars,
+      );
+      return data;
+    },
+    onSuccess: () => {
+      clientsChanged();
+      void invalidatePaths(qc, ["/api/integrations/{packageId}/connections"]);
+      invalidateSchedules(qc);
+    },
   });
 }
 
@@ -676,7 +701,7 @@ export function useSetSpaceDefaultIntegrationClient() {
   });
 }
 
-/** Choose the organization's default OAuth client, which every space that chose none inherits. */
+/** Choose the organization's default OAuth client, one reaching every space; a space that chose none inherits it. */
 export function useSetOrgDefaultIntegrationClient() {
   const onSuccess = useClientMutationSuccess();
   return useMutation({
@@ -691,31 +716,13 @@ export function useSetOrgDefaultIntegrationClient() {
   });
 }
 
-/** Move a space client to the org tier. Its id is unchanged, so existing connections keep working. */
-export function usePromoteIntegrationOAuthClient() {
-  const onSuccess = useClientMutationSuccess();
-  return $api.useMutation(
-    "post",
-    "/api/integrations/{packageId}/oauth-clients/{clientId}/promote",
-    {
-      onSuccess,
-    },
-  );
-}
-
-/** Also deletes the connections it minted — in every space for an org client. */
-export function useDeleteIntegrationOAuthClient(tier: IntegrationClientTier) {
+/** Also deletes the connections it minted, in every space. */
+export function useDeleteIntegrationOAuthClient() {
   const qc = useQueryClient();
   const clientsChanged = useClientMutationSuccess();
   return useMutation({
     mutationFn: async (vars: { params: ClientPath }) => {
-      if (tier === "space") {
-        await client.DELETE("/api/integrations/{packageId}/oauth-clients/{clientId}", vars);
-      } else {
-        await client.DELETE("/api/org-integrations/{scope}/{name}/oauth-clients/{clientId}", {
-          params: { path: orgClientPath(vars.params.path) },
-        });
-      }
+      await client.DELETE("/api/integrations/{packageId}/oauth-clients/{clientId}", vars);
     },
     onSuccess: () => {
       clientsChanged();

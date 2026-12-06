@@ -68,7 +68,7 @@ export function AddIntegrationConnection(props: AddProps) {
   const clientChoiceFor = (auth: IntegrationAuthStatus) => {
     const list = clientLists.lists[auth.auth_key];
     if (!list) return null;
-    const options = clientChoiceOptions(list, false);
+    const options = clientChoiceOptions(list);
     return clientChoiceOffered({
       mayChoose: mayChooseClient,
       oauth2: auth.type === "oauth2",

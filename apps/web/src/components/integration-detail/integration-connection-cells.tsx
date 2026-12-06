@@ -35,7 +35,7 @@ import {
   useIntegrationPins,
   useIntegrationClients,
 } from "../../hooks/use-integrations";
-import { usePermissions, useRowSpaceGrants } from "../../hooks/use-permissions";
+import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import {
   clientChoiceOffered,
   clientChoiceOptions,
@@ -266,22 +266,18 @@ export function ConnectionActionsCell({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [choosingClient, setChoosingClient] = useState(false);
   const { canRename, lockKey, spaceId } = useRowGrants(connection, isAdmin);
-  // Whoever manages the clients of what the reconnect lands in may pick the client: an
-  // organization-level connection is the org admins', a space's the space admins'.
-  const orgLevel = connection.scope === "org";
+  // Whoever configures the integration in the row's space, where the reconnect runs, may pick
+  // the client among those reaching it; the server also asks that it reach every space the
+  // connection is used in.
   const grants = useRowSpaceGrants();
-  const { can } = usePermissions();
-  const mayChooseClient =
-    clientChoosable &&
-    canRenew &&
-    (orgLevel ? can("org-integrations:configure") : grants(spaceId, "integrations:configure"));
+  const mayChooseClient = clientChoosable && canRenew && grants(spaceId, "integrations:configure");
   const clientList = useIntegrationClients(
-    orgLevel ? "org" : "space",
+    "space",
     mayChooseClient ? packageId : undefined,
     authKey,
     spaceId,
   );
-  const clientOptions = clientList.data ? clientChoiceOptions(clientList.data, orgLevel) : null;
+  const clientOptions = clientList.data ? clientChoiceOptions(clientList.data) : null;
   // Until the list answers, a click could not ask which client: the reconnect waits.
   const awaitingClients = clientListsLoading(!!mayChooseClient, [clientList]);
   const askClient =

@@ -16,7 +16,6 @@ import {
   selectedClientChoice,
   type ClientChoiceOptions,
 } from "../../lib/integration-client-choice";
-import { clientChoiceLabel } from "../../lib/integration-clients";
 
 /**
  * The step before the hosted popup for someone who manages the target's OAuth clients: which client
@@ -65,7 +64,7 @@ export function OAuthClientChoiceField({
   const { t } = useTranslation("settings");
   const choices = options.choices.map((choice) => ({
     ...choice,
-    label: clientChoiceLabel(choice, t),
+    label: choice.name,
   }));
   const chosen = choices.find((choice) => choice.clientRef === selected);
   return (
@@ -88,9 +87,9 @@ export function OAuthClientChoiceField({
         </SelectContent>
       </Select>
       <p className="text-muted-foreground text-xs">{t("integration.clientChoice.hint")}</p>
-      {chosen?.level === "space" && (
+      {chosen && !chosen.everywhere && (
         <p className="text-muted-foreground text-xs" data-testid="oauth-client-choice-space-note">
-          {t("integration.clientChoice.spaceClientStays")}
+          {t("integration.clientChoice.boundedByClient")}
         </p>
       )}
     </div>
