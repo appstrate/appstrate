@@ -8,8 +8,7 @@ test("a state dialog returns keyboard focus to its opener after Escape and Cance
   authedPage: page,
 }, testInfo) => {
   await page.goto("/schedules");
-  // The page action; the empty list repeats it under the same name.
-  const opener = page.getByRole("button", { name: "Nouvelle planification", exact: true }).first();
+  const opener = page.getByRole("button", { name: "Nouvelle planification", exact: true });
   await expect(opener).toBeVisible();
   await opener.focus();
   for (const close of ["Escape", "Cancel"]) {

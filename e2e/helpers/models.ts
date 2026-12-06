@@ -37,8 +37,7 @@ export async function addConfiguration(
   endpoint?: { apiType: string; baseUrl: string },
 ): Promise<Locator> {
   await page.goto(MODELS_SETTINGS_PATH);
-  // The page action; an empty list repeats it under the same name.
-  await page.getByRole("button", { name: ADD_CONFIG }).first().click();
+  await page.getByRole("button", { name: ADD_CONFIG }).click();
   // Named, because the settings overlay around it is a `dialog` too.
   const dialog = page.getByRole("dialog", { name: ADD_CONFIG });
   await expect(dialog).toBeVisible();

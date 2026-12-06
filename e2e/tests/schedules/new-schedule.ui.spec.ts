@@ -12,8 +12,7 @@ test("shows an unavailable agent catalogue when creating a schedule", async ({
     }),
   );
   await page.goto("/schedules");
-  // The page action; the empty list repeats it under the same name.
-  await page.getByRole("button", { name: "Nouvelle planification", exact: true }).first().click();
+  await page.getByRole("button", { name: "Nouvelle planification", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("Catalogue indisponible", { exact: true })).toBeVisible();
   await expect(dialog.getByRole("button", { name: /Créer|Enregistrer/ })).toHaveCount(0);
