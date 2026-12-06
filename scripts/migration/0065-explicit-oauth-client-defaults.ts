@@ -71,7 +71,7 @@ export interface ExplicitClientDefaults {
 }
 
 /**
- * The `0065` entry of `PENDING_DATA_SCRIPTS`, verbatim (the script test holds the two equal): flagged
+ * The `0065` entry of `PENDING_DATA_SCRIPTS`, verbatim (keep the two equal): flagged
  * space rows (steps a and d) and org tiers with manual clients and none flagged (step c).
  */
 export const PENDING = sql`SELECT (

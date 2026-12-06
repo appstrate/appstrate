@@ -8,11 +8,22 @@
  *
  *   set -a && . ./.env && set +a && bun scripts/migration/0069-prepare-offer-reach.ts [--apply]
  *
- * Dry run by default (rolled back); a second `--apply` writes nothing. One transaction:
- * 1. flag `placed_by_offer` on the rows beta.74 wrote `false` that the release counts as offer rows;
- * 2. give each `available` offer's spaces where beta.74 ran the package off with no row a
- *    switched-off row, then turn the offer `on_by_default`.
- * Rules and audit shape: README section "Detail — prepare the offer reach".
+ * Dry run by default (rolled back); a second `--apply` writes nothing; past `0127` it says so and
+ * writes nothing. One transaction, two steps:
+ * 1. Flag `placed_by_offer` on the rows beta.74 wrote `false` that the release counts as offer rows
+ *    (its retraction deletes exactly the flagged ones): a system package not active by default
+ *    (`isActiveByDefault`) in a personal space (`spaces.owner_user_id` set), outside its home.
+ *    Unaudited: no decision changes, only the record of who made it.
+ * 2. For every `available` offer, each space of the organization (team and personal, orphaned
+ *    personal spaces included) where beta.74 ran the package off with no row of its own
+ *    (`isActiveWithoutRow`: no `space_packages` row, package not active by default) gets a row
+ *    `enabled = false`, `placed_by_offer` by the release's rule. A space with a row keeps it, and a
+ *    package active by default gets nothing. Then the offer becomes `on_by_default`, so `0127`
+ *    (which maps that mode to every space, active) changes no space's answer. Audited by the
+ *    `system` actor as `package.offer_mode_changed` (beta.74's action name, on purpose: the
+ *    release renames it), `after.reason: offer_reach`, `after.switchedOffSpaceIds`.
+ * Active by default: a non-integration with `source = 'system'`, or a system integration whose
+ * stored manifest carries `_meta["dev.appstrate/platform"]` (bound to the runtime).
  */
 
 import { parseArgs } from "node:util";

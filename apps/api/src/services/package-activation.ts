@@ -43,10 +43,13 @@ import { listRuntimeBoundSystemIntegrationIds } from "./system-packages.ts";
 import { offerReachesSpaceSql } from "./package-placement.ts";
 
 /** The catalog columns the rule reads — every caller already has them. */
-export interface ActivatablePackage {
+export interface PackageDefaults {
   id: string;
   type: PackageType | string;
   source: string | null;
+}
+
+export interface ActivatablePackage extends PackageDefaults {
   /** Does an offer to the organization reach the space asked about? */
   offerReachesHere: boolean;
 }
@@ -60,7 +63,7 @@ function activeWithoutRowIntegrationIds(): ReadonlySet<string> {
  * Is the package active in a space with no row and no offer: the deployment's
  * default alone? An offer to it would change nothing.
  */
-export function isActiveByDefault(pkg: Omit<ActivatablePackage, "offerReachesHere">): boolean {
+export function isActiveByDefault(pkg: PackageDefaults): boolean {
   if (pkg.type === "integration") return activeWithoutRowIntegrationIds().has(pkg.id);
   return pkg.source === "system";
 }
@@ -69,9 +72,7 @@ export function isActiveByDefault(pkg: Omit<ActivatablePackage, "offerReachesHer
  * Does the deployment alone make the package run in EVERY space: shipped by the
  * platform (`source = 'system'`, placed everywhere) AND active by default?
  */
-export function isActiveEverywhereByDefault(
-  pkg: Omit<ActivatablePackage, "offerReachesHere">,
-): boolean {
+export function isActiveEverywhereByDefault(pkg: PackageDefaults): boolean {
   return pkg.source === "system" && isActiveByDefault(pkg);
 }
 
@@ -116,13 +117,12 @@ export function placementVia(
   spaceId: string,
   row: { placedByOffer: boolean } | null | undefined,
 ): PlacementVia | null {
-  const offered = pkg.offerReachesHere;
-  const activatedByOffer = offered && !isActiveByDefault(pkg);
+  const activatedByOffer = pkg.offerReachesHere && !isActiveByDefault(pkg);
   const offerDecides = activatedByOffer && (!row || row.placedByOffer);
   if (pkg.source === "system" && !offerDecides) return "system";
   if (pkg.homeSpaceId === spaceId) return "home";
-  if (row && (!row.placedByOffer || !offered)) return "shared";
-  return offered ? "organization" : null;
+  if (row && (!row.placedByOffer || !pkg.offerReachesHere)) return "shared";
+  return pkg.offerReachesHere ? "organization" : null;
 }
 
 /**

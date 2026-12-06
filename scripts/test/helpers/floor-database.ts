@@ -7,7 +7,7 @@
  */
 
 import { afterEach, expect } from "bun:test";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
@@ -46,12 +46,6 @@ export async function floorDataDir(options: {
   } finally {
     await pg.close();
   }
-}
-
-/** A private copy of a data directory, for a test that mutates it. */
-export function copyDataDir(from: string, to: string): string {
-  cpSync(from, to, { recursive: true });
-  return to;
 }
 
 /** Run `script` on `dataDir` as an operator does; its stdout lines. Asserts exit code 0. */

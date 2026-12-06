@@ -1853,60 +1853,21 @@ Rollback: none needed; `fulfilled_at` is derivable again by a re-run.
 
 ## Detail — prepare the offer reach (script `0069`)
 
-**Not a runbook.** An offer to the organization now names its reach (`personal_spaces`,
-`all_team_spaces`) and reaching a space means placed AND active there (#2569). Beta.74 had two
-modes, and both reached every space: `on_by_default` activated the package where the space held no
-`space_packages` row, `available` left it off there. Drizzle `0127` maps `on_by_default` to `all` +
-`all_team_spaces`, which changes nothing; `available` has no image under the new rule, so `0127`
-starts with a statement that raises while an `available` offer remains, naming this script, and the
-whole migration batch fails with nothing applied. **This script runs BEFORE the release's
-migrations**, on the beta.74 schema (journal through `0126`), as `0054` does:
+**Not a runbook.** Rules and audit shape: the header of `0069-prepare-offer-reach.ts`. Beta.74's
+`available` offer mode has no image under the offer reach (#2569), so drizzle `0127` raises while
+one remains. **Run this script on beta.74 (journal through `0126`), BEFORE the release's migrations**:
 
 1. Stop the app and `pg_dump` the database.
-2. `0069` dry run, then `--apply`. One transaction, two steps:
-   - **Offer rows flagged.** The release records whether an offer placed a row in
-     `placed_by_offer`, and its retraction deletes exactly the flagged rows. Its rule
-     (`offerOnlyRow`, `services/space-packages.ts`): outside the package's home, for a package the
-     deployment does not ship, or for a system package not active by default in a personal space
-     (`spaces.owner_user_id` set). Beta.74 wrote `false` for every system package, so each row of a
-     system package not active by default in a personal space still `false` is set `true` and
-     printed. Not active by default is the same predicate in both releases (`isActiveByDefault`,
-     `services/package-activation.ts`): active is a non-integration with `source = 'system'`, or a
-     system integration whose stored manifest carries `_meta["dev.appstrate/platform"]` (bound to
-     the runtime). Unaudited: no decision changes, only the record of who made it.
-   - **`available` offers keep their state.** For every `available` offer, each space of the
-     organization (team and personal, orphaned personal spaces included) where beta.74 ran the
-     package off with no row of its own gets a row `enabled = false`, `placed_by_offer` by the
-     release's rule above. Off with no row is beta.74's rule (`isActiveWithoutRow`,
-     `services/package-activation.ts`): no `space_packages` row, and the package not active by
-     default. A space with a row keeps it whatever it says, and a package active by default gets
-     nothing. Then the offer becomes `on_by_default` (audited `package.offer_mode_changed` by the
-     `system` actor, `before: { mode: "available" }`, `after.reason: offer_reach`,
-     `after.switchedOffSpaceIds`). Each offer is printed with its spaces.
-
-   The last line counts both steps. Rolled back on a dry run; a second `--apply` writes nothing.
-   On a database past `0127` it says so and writes nothing.
-
+2. `set -a && . ./.env && set +a && bun scripts/migration/0069-prepare-offer-reach.ts` is the dry
+   run; `--apply` commits. It refuses to run with neither `DATABASE_URL` nor `PGLITE_DATA_DIR` set.
 3. Install the release and run the migrations: `0127` now applies.
 
-`set -a && . ./.env && set +a && bun scripts/migration/0069-prepare-offer-reach.ts` is the
-dry run; `--apply` commits. It refuses to run with neither `DATABASE_URL` nor `PGLITE_DATA_DIR` set.
-
-`0069`'s audit events use beta.74's action name `package.offer_mode_changed` on purpose: the script
-runs on beta.74, and the release renames the action to `package.offer_changed`. The switched-off
-rows `0069` writes in team spaces for a formerly `available` offer are offer rows; if an admin later
-leaves the team axis (unticks all team spaces or withdraws), the keep rule turns them into
-switched-off explicit placements attributed to that admin, listed in each team space's library.
-
 Verify before migrating: `SELECT count(*) FROM org_package_offers WHERE mode = 'available'` is 0.
-After the release, a space switched off this way lists the package `inactive` rather than `none`,
-and switching it on there is the usual activation.
+A deployment running data scripts unattended (`MIGRATIONS_DATA_SCRIPTS=apply-disposable-data`)
+cannot run this one: that service starts after the migrations, which fail first. Run it by hand
+on the previous release, or reset the database.
 
-A deployment whose data scripts run unattended (`MIGRATIONS_DATA_SCRIPTS=apply-disposable-data`)
-cannot run this one: the `appstrate-data-scripts` service starts after the migrations, which fail
-first. Run it by hand on the previous release, or reset the database.
+`0069`'s audit events use beta.74's action name `package.offer_mode_changed` on purpose: the
+release renames it `package.offer_changed`.
 
-Rollback: restore the `pg_dump`. The written rows carry nothing but `enabled = false`: deleting
-the ones listed in `after.switchedOffSpaceIds` and setting the offer back to `available`, on the
-previous release, restores the previous state. The rows the first step flags are printed one per
-line; setting those back to `placed_by_offer = false` undoes it.
+Rollback: restore the `pg_dump`.

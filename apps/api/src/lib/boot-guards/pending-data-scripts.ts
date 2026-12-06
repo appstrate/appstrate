@@ -174,7 +174,7 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
   {
     script: "scripts/migration/0065-explicit-oauth-client-defaults.ts",
     after: "0125",
-    // `0065`'s `PENDING`, verbatim (its test holds the two equal): flagged space rows (steps a and
+    // `0065`'s `PENDING`, verbatim (keep the two equal): flagged space rows (steps a and
     // d) and org tiers with manual clients and none flagged (step c). Step b's fallback is not
     // counted: after the release a space with own clients, no choice and no org default is
     // legitimate (it chose to inherit, or its chosen client was deleted).

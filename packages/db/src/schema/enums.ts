@@ -59,9 +59,7 @@ export const packageSourceEnum = pgEnum("package_source", packageSourceValues);
 /**
  * Which personal spaces an offer to the organization reaches
  * (`org_package_offers.personal_spaces`): `none`, `admins` (those whose owner is an owner or admin
- * of the organization) or `all`. Listed narrowest first: each value reaches every personal space
- * the one before it reaches, and the reach order reads it by index. A text column guarded by a
- * CHECK, not a `pgEnum`.
+ * of the organization) or `all`. A text column guarded by a CHECK, not a `pgEnum`.
  */
 export const offerPersonalSpacesValues = ["none", "admins", "all"] as const;
 export type OfferPersonalSpaces = (typeof offerPersonalSpacesValues)[number];

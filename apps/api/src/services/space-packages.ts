@@ -77,6 +77,7 @@ import {
   isActiveHere,
   isActiveWithoutRow,
   type ActivatablePackage,
+  type PackageDefaults,
 } from "./package-activation.ts";
 import { listRuntimeBoundSystemIntegrationIds } from "./system-packages.ts";
 
@@ -118,10 +119,7 @@ export async function lockPlaceablePackage(
   return pkg;
 }
 
-/**
- * {@link lockPlaceablePackage}, then the space's reach. A demotion, an exit and a conversion shrink
- * a personal space's reach under the organization row lock, so there the reach is re-read behind it.
- */
+/** {@link lockPlaceablePackage}, then the space's reach; a personal space's reach is re-read behind the organization row lock. */
 export async function loadPlaceablePackage(tx: Tx, scope: SpaceScope, packageId: string) {
   const pkg = await lockPlaceablePackage(tx, scope.orgId, packageId, "share");
   const readSpace = async () => {
@@ -185,7 +183,7 @@ export async function assertScheduleAgentActive(tx: Tx, scope: SpaceScope, packa
 
 /** Does a row this door creates in `spaceId` stand on the offer only (`placed_by_offer`)? */
 function offerOnlyRow(
-  pkg: Omit<ActivatablePackage, "offerReachesHere"> & {
+  pkg: PackageDefaults & {
     homeSpaceId: string | null;
     inPersonalSpace: boolean;
   },
@@ -233,10 +231,7 @@ export async function placePackage(
   return row ?? null;
 }
 
-/**
- * {@link placePackage}'s write, preconditions settled by the caller. An offer row becomes a real
- * placement, `enabled` and settings kept; any other existing row is untouched and not returned.
- */
+/** {@link placePackage}'s write, preconditions settled by the caller. An existing row not placed by the offer is untouched and not returned. */
 export async function upsertPlacements(
   tx: Tx,
   packageId: string,

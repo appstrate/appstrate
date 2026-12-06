@@ -1,26 +1,11 @@
--- An offer to the organization names its reach on two independent axes instead of one `mode`
--- (#2569): `personal_spaces` (`none`, `admins`: personal spaces whose owner is an org owner or
--- admin, `all`) and `all_team_spaces` (every team space, present and future). A team space can also
--- be chosen by placement, which is a `space_packages` row and not part of the offer. Reaching a space means placed AND active there;
--- the `available` mode (placed, off until the space switches it on) is gone. An offer reaching
--- nothing is no row, hence `org_package_offers_reaches_a_space`.
---
--- DATA EFFECT. Every released offer reached every space of the organization, and only
--- `on_by_default` activated the package there, so this mapping is `on_by_default` -> `all` +
--- `all_team_spaces` alone: the columns are added with those DEFAULTs, which are dropped at once so
--- every later insert states its reach. No row is rewritten. An `available` offer (placed, off where
--- the space holds no row) has no image under the new rule, so the first statement refuses to apply
--- while one remains, and the whole batch fails with nothing applied (likewise while an unflagged
--- offer row below remains): script
--- `scripts/migration/0069-prepare-offer-reach.ts`, run on the previous release, writes the
--- switched-off rows that keep each of those spaces off and turns the offer `on_by_default`; it
--- also sets `placed_by_offer` on the rows beta.74 wrote unflagged for a system package not active
--- by default in a personal space, which the release's retraction deletes as offer rows.
---
--- LOCK AND COST. One transaction holding ACCESS EXCLUSIVE on `org_package_offers`, a small table:
--- adding a column with a constant DEFAULT and dropping one touch the catalog only, and each CHECK
--- scans the table once. The two RENAMEs take ACCESS EXCLUSIVE on `integration_connections` (read by
--- every run) until commit; they rewrite no row, so the hold is the transaction's length.
+-- An offer names its reach on two independent axes instead of one `mode` (#2569): `personal_spaces`
+-- (`none`, `admins`, `all`) and `all_team_spaces`. `on_by_default` maps to `all` + `all_team_spaces`,
+-- so no row is rewritten; the new columns' DEFAULTs are dropped at once.
+-- The `available` mode has no image under the new rule: the first statement refuses to apply while
+-- an `available` offer or an unflagged system offer row remains. Run
+-- `scripts/migration/0069-prepare-offer-reach.ts --apply` on the previous release first.
+-- LOCK AND COST. One transaction, ACCESS EXCLUSIVE on `org_package_offers` (small) and, through the
+-- two RENAMEs, on `integration_connections` until commit; no row is rewritten.
 DO $$
 DECLARE
   available_offers bigint := (SELECT count(*) FROM "org_package_offers" WHERE "mode" = 'available');
