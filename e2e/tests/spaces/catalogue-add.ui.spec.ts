@@ -76,10 +76,9 @@ test("« Ajouter » adds to the working space, and in « Tous les espaces » to 
   try {
     await page.goto("/catalogue/agent");
     const card = catalogueCard(page, displayName);
-    // It runs in Alpha and Beta: the trigger asks the space and counts those. Once nothing is left
-    // to add (a personal space takes only what the organization offers), it says where it runs.
-    const trigger = card.getByRole("button", { name: /^(Ajouter à…|Ajouté ·)/ });
-    await expect(trigger).toHaveAccessibleName(/\b2 espaces$/);
+    // It runs in Alpha and Beta: « Gérer l'accès… » counts those team spaces.
+    const trigger = card.getByRole("button", { name: /^Gérer l'accès…/ });
+    await expect(trigger).toHaveAccessibleName(/\b2 espaces d'équipe$/);
     await trigger.click();
     const dialog = page.getByRole("dialog", { name: /Accès à|Access to/ });
     await expect(dialog).toBeVisible();
@@ -98,8 +97,8 @@ test("« Ajouter » adds to the working space, and in « Tous les espaces » to 
     );
     expect(response.status()).toBe(201);
     await expect(dialog).toHaveCount(0);
-    // The count follows: it runs in three spaces now, and nowhere is left to add it.
-    await expect(trigger).toHaveAccessibleName(/^Ajouté · 3 espaces$/);
+    // The count follows: it runs in three team spaces now.
+    await expect(trigger).toHaveAccessibleName(/\b3 espaces d'équipe$/);
 
     // Unticking switches it off in THAT space; the placement stays, with its settings.
     await trigger.click();

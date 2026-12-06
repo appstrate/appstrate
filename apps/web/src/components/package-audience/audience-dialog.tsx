@@ -4,7 +4,7 @@
  * « Accès à « {{name}} » »: who edits the package (its owner, which « Changer… » moves), then who
  * uses it: the personal spaces the organization offer reaches, and the team spaces, every one
  * through the offer or the ticked ones. Opened from the availability line, « Gérer l'accès… »
- * (`?share=`), every placement deed of « Tous les espaces » (a catalogue card's « Ajouter à… », an
+ * (`?share=`), every placement deed of « Tous les espaces » (a catalogue card's « Gérer l'accès… », an
  * integration's « Activer dans… »), and the first activation an organization owner or admin makes
  * of a package nobody uses yet; open to a sharer, to a reader who may move the home, and to a
  * reader holding placement deeds only (`mayOpenAudience`), whose rows they may not change stay

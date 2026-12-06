@@ -131,7 +131,7 @@ export function OrgCatalogueModal({
 }) {
   const { t } = useTranslation(["settings", "agents", "common"]);
   // « Here »: the working space, none in « Tous les espaces », where the catalogue claims no
-  // space (no « ici », no bulk activation): a card's « Ajouter à… » opens « Accès »,
+  // space (no « ici », no bulk activation): a card's « Gérer l'accès… » opens « Accès »,
   // and the « Par espace » matrix names the space of every deed.
   const spaceId = useHereSpaceId();
   const { currentOrg } = useOrg();
@@ -214,6 +214,9 @@ export function OrgCatalogueModal({
   // The spaces the reader can enter: where a package's own page may open.
   const { data: reachable } = useSpaces();
   const enterable = (reachable ?? []).filter(isSpaceEnterable).map((space) => space.id);
+  const personalIds = new Set(
+    (reachable ?? []).filter((space) => space.personal).map((space) => space.id),
+  );
   const workingSpaceId = useCurrentSpaceId();
   const navigate = useNavigate();
   const location = useLocation();
@@ -288,7 +291,7 @@ export function OrgCatalogueModal({
   const [movingHome, setMovingHome] = useState<string | null>(null);
   const share = useUrlModal(SHARE_PARAM);
   // « Accès » on the package the URL names: « Gérer l'accès… », or in « Tous les espaces » a
-  // card's « Ajouter à… »; its owner's « Changer… » hands over to moving the home.
+  // card's « Gérer l'accès… »; its owner's « Changer… » hands over to moving the home.
   const sharedRow = share.value ? rowOf({ id: share.value }) : undefined;
   const [removing, setRemoving] = useState<RemovalTarget | null>(null);
   // « Retirer » acts in the current space only (`revokeHere`).
@@ -358,6 +361,7 @@ export function OrgCatalogueModal({
       .map((space) => ({
         id: space.id,
         active: placement?.activeIn.includes(space.id) ?? false,
+        personal: personalIds.has(space.id),
       }))
       .filter((space) => space.active || mayActivateIn(item, space.id));
     // Only the placement in the space on screen: another space's share says nothing here.
@@ -373,6 +377,9 @@ export function OrgCatalogueModal({
           busy={activate.isPending}
           onAdd={(targetSpaceId) => void onSetActive(row, targetSpaceId, true)}
           onOpenAudience={mayOpenAudience(item) ? () => share.open(item.id) : undefined}
+          everyTeamSpace={
+            item.org_offer?.all_team_spaces ?? (item.active_by_default && !item.org_offer)
+          }
         />
       ),
       meta: (

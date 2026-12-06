@@ -749,7 +749,7 @@ surface that picks a model uses this component.
 - **An action that needs a space it does not name** in « Tous les espaces » never asks in a
   dialog: with several eligible spaces its trigger is their menu (`SpaceChoiceDropdown`, or
   `MenuAction.inSpaces`), with one it acts there (`useSpaceAction`). Placing a package is the
-  exception: it opens « Accès » (the catalogue's « Ajouter à… » included). Its dialog passes `inSpace` to `Modal`/`FormModal`.
+  exception: it opens « Accès » (the catalogue's « Gérer l'accès… » included). Its dialog passes `inSpace` to `Modal`/`FormModal`.
 - **Two kinds of modal, nothing in between.**
   - **State** (the default): a `useState` in the component that offers it, mounted
     while open (`{open && <FooModal onClose={() => setOpen(false)} />}`). Creations,

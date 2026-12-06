@@ -2,8 +2,8 @@
 
 /**
  * The Découvrir card's slot: with a working space it adds there in one click or says « Ajouté »;
- * in « Tous les espaces » it opens « Accès » (the caller's `onOpenAudience`), never a
- * menu of spaces, and counts where the package already runs.
+ * in « Tous les espaces » « Gérer l'accès… » opens « Accès » (the caller's `onOpenAudience`), never
+ * a menu of spaces, beside the team spaces it runs in: their count, or « Toutes » for every one.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -22,7 +22,11 @@ const commonFr = (await import("../../locales/fr/common.json")).default;
 await i18nModule.i18nReady;
 await i18nModule.default.changeLanguage("fr");
 
-const space = (id: string, active: boolean): AddableSpace => ({ id, active });
+const space = (id: string, active: boolean, personal = false): AddableSpace => ({
+  id,
+  active,
+  personal,
+});
 
 type Props = Parameters<typeof CatalogueAddButton>[0];
 
@@ -36,6 +40,7 @@ const props = (
   busy: false,
   onAdd: () => {},
   onOpenAudience: () => {},
+  everyTeamSpace: false,
   ...overrides,
 });
 
@@ -97,49 +102,64 @@ describe("with a working space", () => {
 });
 
 describe("in « Tous les espaces »", () => {
-  it("opens « Accès » on a click, never a menu of spaces", () => {
+  const manage = settingsFr["packages.share"];
+
+  it("opens « Accès » under « Gérer l'accès… » on a click, never a menu of spaces", () => {
     let opened = 0;
     const root = rootOf(
       props([space("spc_a", false)], null, { onOpenAudience: () => (opened += 1) }),
     );
     (root as { props: { onClick: () => void } }).props.onClick();
     expect(opened).toBe(1);
-    // One possible space is no exception: the dialog decides it too.
     const html = slot([space("spc_a", false)], null);
-    expect(html).toContain(`</svg>${settingsFr["catalogue.addToMenu"]}<`);
+    expect(html).toContain(`>${manage}</button>`);
     expect(html).not.toContain('aria-haspopup="menu"');
   });
 
-  it("asks « Ajouter à… » and counts the spaces it already runs in", () => {
-    const html = slot([space("spc_a", true), space("spc_b", true), space("spc_c", false)], null);
+  it("counts the team spaces it runs in, as the dialog ticks them, never the personal one", () => {
+    const html = slot(
+      [
+        space("spc_a", true),
+        space("spc_b", true),
+        space("spc_c", false),
+        space("spc_me", true, true),
+      ],
+      null,
+    );
     expect([...html.matchAll(/<button/g)]).toHaveLength(1);
-    expect(html).not.toContain('aria-haspopup="menu"');
-    expect(html).toContain(`</svg>${settingsFr["catalogue.addToMenu"]}<`);
+    expect(html).toContain(manage);
     expect(html).toContain(`<span class="sr-only">${addedCount(2)}</span>`);
   });
 
-  it("says where it runs once nothing is left to add, and still opens the dialog", () => {
-    let opened = 0;
-    const spaces = [space("spc_a", true), space("spc_b", true)];
-    const html = slot(spaces, null);
+  it("keeps one button once nothing is left to add", () => {
+    const html = slot([space("spc_a", true), space("spc_b", true)], null);
     expect([...html.matchAll(/<button/g)]).toHaveLength(1);
+    expect(html).toContain(manage);
     expect(html).toContain(addedCount(2));
-    expect(html).not.toContain(settingsFr["catalogue.addToMenu"]);
-    expect(html).not.toContain('aria-haspopup="menu"');
-    const root = rootOf(props(spaces, null, { onOpenAudience: () => (opened += 1) }));
-    (root as { props: { onClick: () => void } }).props.onClick();
-    expect(opened).toBe(1);
   });
 
-  it("draws the count alone for a reader the dialog is not open to", () => {
-    const html = slot([space("spc_a", true), space("spc_b", true)], null, {
-      onOpenAudience: undefined,
+  it("says « Toutes » where it runs in every team space, those created later included", () => {
+    const html = slot([space("spc_a", true), space("spc_b", false)], null, {
+      everyTeamSpace: true,
     });
+    expect(html).toContain(`</svg>${settingsFr["catalogue.allTeamsShort"]}</span>`);
+    expect(html).toContain(`<span class="sr-only">${settingsFr["catalogue.addedAllTeams"]}</span>`);
+  });
+
+  it("draws no state where it runs in no team space, its personal reach left to the dialog", () => {
+    const html = slot([space("spc_me", true, true), space("spc_a", false)], null);
+    expect(html).toContain(`>${manage}</button>`);
+    expect(html).not.toContain("sr-only");
+  });
+
+  it("draws the state alone for a reader the dialog is not open to", () => {
+    const none = { onOpenAudience: undefined };
+    const html = slot([space("spc_a", true), space("spc_b", true)], null, none);
     expect(html).toContain(addedCount(2));
     expect(html).not.toContain("<button");
-  });
-
-  it("draws nothing where it runs nowhere and cannot be added", () => {
-    expect(slot([], null)).toBe("");
+    expect(slot([space("spc_a", false)], null, { ...none, everyTeamSpace: true })).toContain(
+      settingsFr["catalogue.addedAllTeams"],
+    );
+    expect(slot([space("spc_me", true, true)], null, none)).toBe("");
   });
 });
