@@ -15,7 +15,7 @@ import { roleI18nKey, usePermissions } from "../../hooks/use-permissions";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
 import { Modal } from "../../components/modal";
 import { ConfirmModal } from "../../components/confirm-modal";
-import { EmptyState, NoMatchState } from "../../components/page-states";
+import { EmptyState, EmptyStateAction, NoMatchState } from "../../components/page-states";
 import { DataTable } from "../../components/data-table";
 import { ListFooter, ListToolbar } from "../../components/list-toolbar";
 import { useListParams } from "../../lib/list-params";
@@ -191,7 +191,9 @@ export function OrgSettingsMembersPage() {
               hint={t("orgSettings.noMembersHint")}
               icon={Users}
               compact
-            />
+            >
+              <EmptyStateAction action={inviteAction} />
+            </EmptyState>
           ) : undefined
         }
       />
