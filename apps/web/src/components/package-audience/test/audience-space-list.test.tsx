@@ -2,9 +2,10 @@
 
 /**
  * The team spaces of « Qui peut utiliser »: a row with a verb is a live checkbox reporting its
- * tick, a row without one is locked and says why, a listed space is drawn with its tile, no row
- * carries a status line, and a removable placement offers « Retirer », whatever its state, its
- * checkbox locked once marked. « Tous les espaces d'équipe » stands its summary for the list. Rendered as markup, and walked for the handlers.
+ * tick, a row without one is locked and says why, a listed space is drawn with its tile, a row
+ * notes only the state its tick cannot say, and a removable placement offers « Retirer »,
+ * whatever its state, its checkbox locked once marked. « Tous les espaces d'équipe » stands its
+ * summary for the list. Rendered as markup, and walked for the handlers.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -106,20 +107,56 @@ describe("AudienceSpaceList", () => {
     expect(html).toContain("spc_far");
   });
 
-  it("carries no status line: the tick says the state", () => {
-    const html = render(<AudienceSpaceList {...props({ hint: undefined, hereSpaceId: null })} />);
-    for (const label of [
-      settingsFr["catalogue.filter.active"],
-      settingsFr["catalogue.filter.inactive"],
-      "Non partagé",
-      "Placé, à activer par ses membres",
-      "offert à l'organisation",
-      "chez son propriétaire",
-    ]) {
-      expect(html).not.toContain(label);
+  const NOTES = [
+    "audience.space.awaitingMembers",
+    "audience.space.switchedOff",
+    "audience.space.switchedOff_integration",
+    "audience.space.removedOnSave",
+    "audience.space.removedOnSave_integration",
+  ] as const;
+  const noteOf = (row: AudienceSpaceRow, feminine = false) =>
+    render(<AudienceSpaceList {...props({ rows: [row], hint: () => "hint", feminine })} />);
+
+  it("notes the state a tick cannot say: waiting for its members, off, removed on save", () => {
+    expect(noteOf(ROWS[2]!)).toContain(settingsFr["audience.space.awaitingMembers"]);
+    expect(noteOf(ROWS[4]!)).toContain(settingsFr["audience.space.switchedOff"]);
+    expect(noteOf(ROWS[5]!)).toContain(settingsFr["audience.space.removedOnSave"]);
+    // A running row just unticked is off too.
+    expect(
+      noteOf(space("spc_unticked", { after: "off", verb: "deactivate", write: "deactivate" })),
+    ).toContain(settingsFr["audience.space.switchedOff"]);
+  });
+
+  it("agrees the notes in the feminine for an integration", () => {
+    expect(noteOf(ROWS[2]!, true)).toContain(settingsFr["audience.space.awaitingMembers"]);
+    expect(noteOf(ROWS[4]!, true)).toContain(settingsFr["audience.space.switchedOff_integration"]);
+    expect(noteOf(ROWS[5]!, true)).toContain(
+      settingsFr["audience.space.removedOnSave_integration"],
+    );
+  });
+
+  it("puts the state before the refusal of a locked row, keeping both", () => {
+    const lockedOff = space("spc_locked_off", {
+      after: "off",
+      verb: null,
+      refusal: "runtimeBound",
+    });
+    expect(noteOf(lockedOff)).toContain(
+      `${settingsFr["audience.space.switchedOff"]} · ${commonFr["library.runtimeBound"]}`,
+    );
+  });
+
+  it("notes nothing on a row not placed, and only the hint on a running one", () => {
+    const notPlaced = noteOf(ROWS[0]!);
+    const running = noteOf(space("spc_on", { after: "active", verb: "deactivate" }));
+    for (const key of NOTES) {
+      expect(notPlaced).not.toContain(settingsFr[key]);
+      expect(running).not.toContain(settingsFr[key]);
     }
-    // The refusal of the locked row is a reason, not a status: it stays.
-    expect(html).toContain(commonFr["library.notOffered"]);
+    expect(notPlaced).not.toContain(">hint<");
+    expect(running).toContain(">hint<");
+    // The refusal of a locked row is a reason, not a status: it stays.
+    expect(noteOf(ROWS[1]!)).toContain(commonFr["library.notOffered"]);
   });
 
   it("marks the working space « ici » and puts the hint under a space it will run in", () => {

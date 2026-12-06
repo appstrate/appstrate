@@ -266,6 +266,7 @@ export function PackageAudienceDialog({
                 hereSpaceId={workingSpaceId}
                 disabled={pending}
                 hint={declared.length > 0 ? missingIn : undefined}
+                feminine={feminine}
                 onToggle={(spaceId, active) => {
                   setError(null);
                   setTicks((prev) => ({ ...prev, [spaceId]: active }));

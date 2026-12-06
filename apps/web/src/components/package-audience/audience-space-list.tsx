@@ -3,10 +3,10 @@
 /**
  * The team spaces of « Qui peut utiliser » (`TeamSpacesPicker`): every one through the offer, or
  * one checkbox per space, each drawn with its tile, ticked where the package will run (or wait for
- * its members) once saved. The tick is the state: a row says only why the reader may not change
- * it, or, where an agent will run, the integrations it still misses there. Unticking switches a
- * space off; a placement the reader may take away offers « Retirer », undone by « Annuler » until
- * the save, its checkbox locked meanwhile.
+ * its members) once saved. A row notes what the tick cannot say (waiting for its members, off
+ * with its settings kept, removed on save), else why it is locked, else what an agent still misses
+ * where it will run. Unticking switches a space off; a placement the reader may take away offers
+ * « Retirer », undone by « Annuler » until the save, its checkbox locked meanwhile.
  */
 
 import type { ReactNode } from "react";
@@ -22,6 +22,7 @@ export function AudienceSpaceList({
   hereSpaceId,
   disabled,
   hint,
+  feminine,
   onToggle,
   onMarkRemoval,
   all,
@@ -35,6 +36,8 @@ export function AudienceSpaceList({
   disabled?: boolean;
   /** A line under a space the package will run in (what an agent still misses there). */
   hint?: (spaceId: string) => string | null;
+  /** The package is an integration: its notes agree in the feminine. */
+  feminine?: boolean;
   onToggle: (spaceId: string, active: boolean) => void;
   /** Marks (`true`) or unmarks a removable placement for removal at save. */
   onMarkRemoval: (spaceId: string, marked: boolean) => void;
@@ -46,12 +49,24 @@ export function AudienceSpaceList({
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const running = (row: AudienceSpaceRow) => row.after === "active" || row.after === "viaOffer";
-  const noteOf = (row: AudienceSpaceRow) =>
-    !row.verb && row.refusal
-      ? t(ACTIVATION_REFUSAL_KEY[row.refusal], { ns: "common" })
-      : running(row)
-        ? (hint?.(row.id) ?? null)
-        : null;
+  const noteOf = (row: AudienceSpaceRow) => {
+    const refusal =
+      !row.verb && row.refusal ? t(ACTIVATION_REFUSAL_KEY[row.refusal], { ns: "common" }) : null;
+    if (row.after === "awaitingMembers") return t("audience.space.awaitingMembers");
+    if (row.after === "off") {
+      const off = t(
+        feminine ? "audience.space.switchedOff_integration" : "audience.space.switchedOff",
+      );
+      // Locked too: the reader still learns why.
+      return refusal ? `${off} · ${refusal}` : off;
+    }
+    if (row.write === "remove") {
+      return t(
+        feminine ? "audience.space.removedOnSave_integration" : "audience.space.removedOnSave",
+      );
+    }
+    return refusal ?? (running(row) ? (hint?.(row.id) ?? null) : null);
+  };
   return (
     <TeamSpacesPicker
       testId="audience-space"
