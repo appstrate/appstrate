@@ -4,16 +4,15 @@ import { Card } from "@appstrate/ui/components/card";
 import { Fragment, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { Unplug, Pencil, RefreshCw, Trash2 } from "lucide-react";
+import { Boxes, Unplug, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { DropdownMenuLabel } from "@appstrate/ui/components/dropdown-menu";
-import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { SkeletonLine } from "../../components/skeleton-line";
 import { useMyConnections, useRenameMeConnection } from "../../hooks/use-me-connections";
 import { useConnectionShareAllSpaces, useConnectionShare } from "../../hooks/use-integrations";
 import { formatDateField } from "../../lib/format-date";
-import { EmptyState } from "../../components/page-states";
+import { EmptyState, EmptyStateAction } from "../../components/page-states";
 import { ItemList } from "../../components/item-list";
 import { PackageIcon } from "../../components/package-icon";
 import { InlineEditableLabel } from "../../components/inline-editable-label";
@@ -402,11 +401,14 @@ export function PreferencesConnectionsPage() {
             hint={t("connections.noConnectionsHint")}
             icon={Unplug}
           >
-            {canBrowseIntegrations && (
-              <Link to="/integrations">
-                <Button variant="outline">{t("connections.goToConnections")}</Button>
-              </Link>
-            )}
+            <EmptyStateAction
+              action={{
+                label: t("connections.goToConnections"),
+                icon: Boxes,
+                to: "/integrations",
+                hidden: !canBrowseIntegrations,
+              }}
+            />
           </EmptyState>
         }
         renderItem={(group) => {

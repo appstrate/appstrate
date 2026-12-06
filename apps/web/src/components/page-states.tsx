@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import { Plus, SearchX, TriangleAlert, type LucideIcon } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
@@ -14,7 +15,7 @@ import {
 } from "@appstrate/ui/components/empty";
 import { errorDetail } from "../lib/mutation-error";
 import { ApiError } from "../api/errors";
-import type { MenuAction } from "../lib/menu-action";
+import { replacingNavigation, type MenuAction } from "../lib/menu-action";
 import { SpaceChoiceDropdown } from "./space-choice-menu";
 
 /** The request failed, drawn like the empty state (a bare sentence would read as a rendering failure). Offers no Retry. */
@@ -161,26 +162,47 @@ export function SpaceFilterEmpty({ message, showAll }: { message: string; showAl
 }
 
 /**
- * The creation button of an empty collection: it does what the page's Actions menu entry
- * does (one `MenuAction`, handed to both). A `hidden` action renders nothing; a `to` or
- * `href` action has no button here; one asking for its space opens the menu of them.
+ * The way out of an empty collection: it does what the page's Actions menu entry does (one
+ * `MenuAction`, handed to both). `onSelect` acts in place, `to` goes to an app route (`onSelect`
+ * replacing the navigation when both are given); a `hidden` action renders nothing, an `href` one
+ * has no button here, and one asking for its space opens the menu of them. Drawn with the action's
+ * icon, the creation `+` when it names none.
  */
 export function EmptyStateAction({
   action,
 }: {
-  action: Pick<MenuAction, "label" | "onSelect" | "hidden" | "inSpaces">;
+  action: Pick<MenuAction, "label" | "onSelect" | "hidden" | "inSpaces"> &
+    Partial<Pick<MenuAction, "icon" | "to" | "testId">>;
 }) {
   if (action.hidden) return null;
+  const Icon = action.icon ?? Plus;
+  const content = (
+    <>
+      <Icon />
+      {action.label}
+    </>
+  );
+  if (action.to !== undefined && !action.inSpaces)
+    return (
+      <Button
+        variant="outline"
+        size="sm"
+        data-testid={action.testId}
+        render={<Link to={action.to} onClick={replacingNavigation(action.onSelect)} />}
+      >
+        {content}
+      </Button>
+    );
   return (
     <SpaceChoiceDropdown choice={action.inSpaces}>
       <Button
         type="button"
         variant="outline"
         size="sm"
+        data-testid={action.testId}
         onClick={action.inSpaces ? undefined : action.onSelect}
       >
-        <Plus />
-        {action.label}
+        {content}
       </Button>
     </SpaceChoiceDropdown>
   );

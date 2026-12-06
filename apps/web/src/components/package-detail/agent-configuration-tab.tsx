@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
-import { Globe, Plus } from "lucide-react";
-import { Button } from "@appstrate/ui/components/button";
+import { Globe } from "lucide-react";
 import { Checkbox } from "@appstrate/ui/components/checkbox";
 import { Label } from "@appstrate/ui/components/label";
 import { OptionSelect } from "@/components/app-ui/option-select";
@@ -20,7 +18,7 @@ import { ModelSelect } from "../model-select";
 import { useProxies, useAgentProxy, useSetAgentProxy } from "../../hooks/use-proxies";
 import { useCanReach } from "../../hooks/use-can-reach";
 import { usePermissions } from "../../hooks/use-permissions";
-import { EmptyState } from "../page-states";
+import { EmptyState, EmptyStateAction } from "../page-states";
 import { usePackageDetail } from "../../hooks/use-packages";
 import { useSaveInputSettings } from "../../hooks/use-mutations";
 import { useSettingDraft } from "../../hooks/use-setting-draft";
@@ -303,12 +301,13 @@ function NoProxyState() {
       message={t("detail.configuration.proxyEmpty")}
       hint={t("detail.configuration.proxyEmptyHint")}
     >
-      {canReach("/org-settings/proxies") && can("proxies:write") && (
-        <Button variant="outline" size="sm" render={<Link to="/org-settings/proxies?newProxy=1" />}>
-          <Plus />
-          {t("proxies.add", { ns: "settings" })}
-        </Button>
-      )}
+      <EmptyStateAction
+        action={{
+          label: t("proxies.add", { ns: "settings" }),
+          to: "/org-settings/proxies?newProxy=1",
+          hidden: !canReach("/org-settings/proxies") || !can("proxies:write"),
+        }}
+      />
     </EmptyState>
   );
 }
