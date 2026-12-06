@@ -7,6 +7,10 @@ import { KeyRound } from "lucide-react";
 import { RadioGroup } from "@appstrate/ui/components/radio-group";
 import { render } from "../../../test/render.tsx";
 import { ChoiceTile } from "../choice-tile.tsx";
+import { i18nReady } from "../../../i18n.ts";
+
+// `render` mounts the translated design-system labels, which suspend until the bundle is loaded.
+await i18nReady;
 
 const tile = (extra?: string) =>
   render(
