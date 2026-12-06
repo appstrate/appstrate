@@ -124,7 +124,7 @@ beforeEach(async () => {
       },
     }) as unknown as Record<string, unknown>,
   });
-  await seedOrgOffer(olivia.orgId, INTEGRATION, { personalSpaces: "all", allTeamSpaces: true });
+  await seedOrgOffer(olivia.orgId, INTEGRATION);
   // Org-wide (`space_id` null): a connection confined to one space cannot be shared out of it.
   const [connection] = await db
     .insert(integrationConnections)

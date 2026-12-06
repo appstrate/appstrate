@@ -289,10 +289,7 @@ describe("GET /api/model-configs", () => {
       personalSpaces: "admins",
       allTeamSpaces: false,
     });
-    await seedOrgOffer(owner.orgId, offeredEverywhere.id, {
-      personalSpaces: "all",
-      allTeamSpaces: true,
-    });
+    await seedOrgOffer(owner.orgId, offeredEverywhere.id);
     const unplaced = await seedPackage({ orgId: owner.orgId, id: "@configs/unplaced" });
     for (const pkg of [offeredToAdmins, offeredEverywhere, system, unplaced])
       await schedule(owner.orgId, owner.defaultSpaceId, pkg.id, owner.user.id);

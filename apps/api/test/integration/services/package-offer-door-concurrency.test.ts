@@ -7,11 +7,12 @@
  */
 
 import { beforeEach, expect, it } from "bun:test";
-import { and, eq, sql } from "drizzle-orm";
-import { db, toRows } from "@appstrate/db/client";
+import { and, eq } from "drizzle-orm";
+import { db } from "@appstrate/db/client";
 import { organizationMembers, spacePackages, spaces } from "@appstrate/db/schema";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
+import { backendPid, waitsOn } from "../../helpers/pg-locks.ts";
 import { seedOrgOffer, seedPackage, seedSpace } from "../../helpers/seed.ts";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
 import { lockOrganizationRow, type Tx } from "../../../src/lib/db-helpers.ts";
@@ -48,24 +49,6 @@ describeRequiresPostgres("an activation door serializes with a shrinking reach",
     });
   });
 
-  /** Some lock request of another backend waits on `blockerPid`. */
-  async function waitsOn(blockerPid: number) {
-    const deadline = Date.now() + 5000;
-    while (Date.now() < deadline) {
-      const rows = toRows<{ waiting: boolean }>(
-        await db.execute(
-          sql`SELECT EXISTS (
-            SELECT 1 FROM pg_locks
-            WHERE NOT granted AND ${blockerPid} = ANY(pg_blocking_pids(pid))
-          ) AS waiting`,
-        ),
-      );
-      if (rows[0]!.waiting) return;
-      await Bun.sleep(10);
-    }
-    throw new Error("the door never waited on the blocker");
-  }
-
   /** `shrink` runs under the organization row lock, held open while the door runs. */
   async function raceDoor(shrink: (tx: Tx) => Promise<unknown>, refusal: number) {
     const locked = Promise.withResolvers<number>();
@@ -73,9 +56,7 @@ describeRequiresPostgres("an activation door serializes with a shrinking reach",
     const blocker = db.transaction(async (tx) => {
       await lockOrganizationRow(tx, ctx.orgId);
       await shrink(tx);
-      locked.resolve(
-        toRows<{ pid: number }>(await tx.execute(sql`SELECT pg_backend_pid() AS pid`))[0]!.pid,
-      );
+      locked.resolve(await backendPid(tx));
       await release.promise;
     });
     const blockerPid = await locked.promise;

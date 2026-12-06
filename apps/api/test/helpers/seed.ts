@@ -262,11 +262,17 @@ export async function seedOAuthClient(opts: {
   return row!.id;
 }
 
-/** Offer a package to its organization (`org_package_offers`) with `reach`, bypassing the door. */
+/**
+ * Offer a package to its organization (`org_package_offers`), bypassing the door. `reach`
+ * defaults to everywhere (every personal space, every team space).
+ */
 export async function seedOrgOffer(
   orgId: string,
   packageId: string,
-  reach: { personalSpaces: OfferPersonalSpaces; allTeamSpaces: boolean },
+  reach: { personalSpaces: OfferPersonalSpaces; allTeamSpaces: boolean } = {
+    personalSpaces: "all",
+    allTeamSpaces: true,
+  },
 ): Promise<void> {
   await db
     .insert(orgPackageOffers)

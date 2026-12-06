@@ -10,20 +10,21 @@
  * drift between them is not a cosmetic bug: it is a package the library shows
  * as off and the run gate lets through, or the reverse.
  *
- * The table below is every cell of the rule: three package types × three row
- * states (no row, a row saying `false`, a row saying `true`) × two provenances
- * (org-local, and the deployment's own — `source = "system"`, plus the
- * `SYSTEM_INTEGRATIONS` membership that decides an integration's default) ×
- * the offer's two axes (personal spaces × all team spaces) × the kind of space
- * asked about (a team space, an admin's and a member's personal space, the home).
+ * The grid below is every cell of the rule in one team space: three package types × three
+ * row states (no row, a row saying `false`, a row saying `true`) × two provenances (org-local,
+ * and the deployment's own — `source = "system"`, plus the `SYSTEM_INTEGRATIONS` membership
+ * that decides an integration's default) × every reach of an offer. The reach depends only on
+ * the offer and the kind of space, so the kinds (a team space, an admin's and a member's
+ * personal space, the home) are asked once, in their own test.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
-import { offerPersonalSpacesValues, packages, spacePackages } from "@appstrate/db/schema";
+import { packages, spacePackages } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
-import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
+import { createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { OFFERS, seedSpaceKinds } from "../../helpers/offer-reach-fixtures.ts";
 import { seedOrgOffer, seedPackage, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
 import {
   activeHereSql,
@@ -37,7 +38,6 @@ import {
   placementReadFilter,
   placementRowJoin,
   type OfferSpaceKind,
-  type OrgOffer,
 } from "../../../src/services/package-placement.ts";
 import {
   initSystemIntegrations,
@@ -58,37 +58,6 @@ const ROWS = [
   { label: "a row saying false", row: { enabled: false } },
   { label: "a row saying true", row: { enabled: true } },
 ] as const;
-
-/** No offer, then every reach the two axes allow (`none` + `false` is no offer at all). */
-const OFFERS: { label: string; offer: OrgOffer | null }[] = [
-  { label: "not offered", offer: null },
-  ...offerPersonalSpacesValues.flatMap((personalSpaces) =>
-    [false, true]
-      .filter((allTeamSpaces) => personalSpaces !== "none" || allTeamSpaces)
-      .map((allTeamSpaces) => ({
-        label: `offered personal=${personalSpaces} teams=${allTeamSpaces}`,
-        offer: { personalSpaces, allTeamSpaces },
-      })),
-  ),
-];
-
-/** Where the question is asked, and the kind of space the offer's reach reads it as. */
-const SPACES = {
-  "a team space": "team",
-  "an admin's personal space": "admin_personal",
-  "a member's personal space": "member_personal",
-  "the home": "team",
-} as const satisfies Record<string, OfferSpaceKind>;
-
-async function spaceOf(kind: keyof typeof SPACES): Promise<string> {
-  if (kind === "a team space") return ctx.defaultSpaceId;
-  if (kind === "the home") return elsewhere;
-  const ownerUserId =
-    kind === "an admin's personal space"
-      ? ctx.user.id
-      : (await memberContext(ctx, "member")).user.id;
-  return (await seedSpace({ orgId: ctx.orgId, name: kind, ownerUserId, visibility: "private" })).id;
-}
 
 /** Ship one platform client for the integration: it offers a client, it activates nothing. */
 function seedSystemClient(integrationId: string): void {
@@ -140,64 +109,98 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
     for (const source of ["local", "system"] as const) {
       for (const { label: offerLabel, offer } of OFFERS) {
         for (const { label, row } of ROWS) {
-          for (const space of Object.keys(SPACES) as (keyof typeof SPACES)[]) {
-            it(`${type} / ${source} / ${offerLabel} / ${label} / ${space}`, async () => {
-              const spaceId = await spaceOf(space);
-              const kind = SPACES[space];
-              // The admin's personal spaces as production reads them, against what this test knows.
-              const adminPersonal = (await listAdminPersonalSpaceIds(ctx.orgId)).has(spaceId);
-              expect(adminPersonal).toBe(kind === "admin_personal");
-              const offerReachesHere = offer !== null && offerReaches(offer, kind);
-              const id = `@parity/${type}-${source}`;
-              await seedPackage({
-                id,
-                orgId: source === "system" ? null : ctx.orgId,
-                type,
-                source,
-                homeSpaceId: source === "system" ? null : elsewhere,
-                draftManifest: { name: id, version: "0.1.0", type },
-              });
-              // Naming the integration in SYSTEM_INTEGRATIONS (it OFFERS a client) must
-              // change nothing: both twins ignore it, so seed it in every integration cell.
-              if (type === "integration") seedSystemClient(id);
-              if (offer) await seedOrgOffer(ctx.orgId, id, offer);
-              // The reach in SQL and its in-memory twin agree on this space.
-              expect((await listOffersReachingSpace(spaceId, [id])).has(id)).toBe(offerReachesHere);
-              if (row) await seedSpacePackage(spaceId, id, { enabled: row.enabled });
-
-              const fromSql = await sqlSaysActive(spaceId, id);
-              const fromTs = isActiveHere({ id, type, source, offerReachesHere }, row);
-              expect(fromTs).toBe(fromSql);
-
-              // Placement agrees too: `placementVia` names a provenance exactly where
-              // `placementReadFilter` places the package.
-              const homeSpaceId = source === "system" ? null : elsewhere;
-              const pkg = { id, type, source, homeSpaceId, offerReachesHere };
-              // Both kinds of row: a placement of the space's own, and one left by the offer.
-              const placed = await sqlSaysPlaced(spaceId, id);
-              for (const placedByOffer of [false, true]) {
-                const via = placementVia(pkg, spaceId, row && { placedByOffer });
-                expect(via !== null).toBe(placed);
-              }
-
-              // And the rule itself: the row wins, and the default or an offer
-              // reaching the space only decide where the space has said nothing.
-              // A system integration is NOT on by default (only the runtime-bound ones
-              // are, none here): the catalog entries a space activates deliberately.
-              const onByDefault = source === "system" && type !== "integration";
-              const reached =
-                offer !== null &&
-                (kind === "team"
-                  ? offer.allTeamSpaces
-                  : offer.personalSpaces === "all" ||
-                    (offer.personalSpaces === "admins" && kind === "admin_personal"));
-              expect(fromSql).toBe(row ? row.enabled : onByDefault || reached);
+          it(`${type} / ${source} / ${offerLabel} / ${label}`, async () => {
+            // The default space is a team space: only the team axis reaches it.
+            const spaceId = ctx.defaultSpaceId;
+            const offerReachesHere = offer !== null && offerReaches(offer, "team");
+            const id = `@parity/${type}-${source}`;
+            await seedPackage({
+              id,
+              orgId: source === "system" ? null : ctx.orgId,
+              type,
+              source,
+              homeSpaceId: source === "system" ? null : elsewhere,
+              draftManifest: { name: id, version: "0.1.0", type },
             });
-          }
+            // Naming the integration in SYSTEM_INTEGRATIONS (it OFFERS a client) must
+            // change nothing: both twins ignore it, so seed it in every integration cell.
+            if (type === "integration") seedSystemClient(id);
+            if (offer) await seedOrgOffer(ctx.orgId, id, offer);
+            // The reach in SQL and its in-memory twin agree on this space.
+            expect((await listOffersReachingSpace(spaceId, [id])).has(id)).toBe(offerReachesHere);
+            if (row) await seedSpacePackage(spaceId, id, { enabled: row.enabled });
+
+            const fromSql = await sqlSaysActive(spaceId, id);
+            const fromTs = isActiveHere({ id, type, source, offerReachesHere }, row);
+            expect(fromTs).toBe(fromSql);
+
+            // Placement agrees too: `placementVia` names a provenance exactly where
+            // `placementReadFilter` places the package.
+            const homeSpaceId = source === "system" ? null : elsewhere;
+            const pkg = { id, type, source, homeSpaceId, offerReachesHere };
+            // Both kinds of row: a placement of the space's own, and one left by the offer.
+            const placed = await sqlSaysPlaced(spaceId, id);
+            for (const placedByOffer of [false, true]) {
+              const via = placementVia(pkg, spaceId, row && { placedByOffer });
+              expect(via !== null).toBe(placed);
+            }
+
+            // And the rule itself: the row wins, and the default or an offer
+            // reaching the space only decide where the space has said nothing.
+            // A system integration is NOT on by default (only the runtime-bound ones
+            // are, none here): the catalog entries a space activates deliberately.
+            const onByDefault = source === "system" && type !== "integration";
+            expect(fromSql).toBe(row ? row.enabled : onByDefault || offerReachesHere);
+          });
         }
       }
     }
   }
+
+  it("every reach answers the same in each kind of space, in SQL and in memory", async () => {
+    const spaces = { ...(await seedSpaceKinds(ctx)), home: elsewhere };
+    const adminPersonal = await listAdminPersonalSpaceIds(ctx.orgId);
+    expect(
+      Object.entries(spaces).map(([kind, spaceId]) => [kind, adminPersonal.has(spaceId)]),
+    ).toEqual([
+      ["team", false],
+      ["admin_personal", true],
+      ["member_personal", false],
+      ["home", false],
+    ]);
+
+    for (const [index, { label, offer }] of OFFERS.entries()) {
+      const id = `@parity/kinds-${index}`;
+      await seedPackage({
+        id,
+        orgId: ctx.orgId,
+        type: "skill",
+        homeSpaceId: elsewhere,
+        draftManifest: { name: id, version: "0.1.0", type: "skill" },
+      });
+      if (offer) await seedOrgOffer(ctx.orgId, id, offer);
+      for (const [space, spaceId] of Object.entries(spaces)) {
+        const kind: OfferSpaceKind = space === "home" ? "team" : (space as OfferSpaceKind);
+        const offerReachesHere = offer !== null && offerReaches(offer, kind);
+        const cell = `${label} / ${space}`;
+        expect({
+          cell,
+          reach: (await listOffersReachingSpace(spaceId, [id])).has(id),
+        }).toEqual({ cell, reach: offerReachesHere });
+        const fromSql = await sqlSaysActive(spaceId, id);
+        const pkg = { id, type: "skill", source: "local", homeSpaceId: elsewhere } as const;
+        expect({ cell, active: fromSql }).toEqual({
+          cell,
+          active: isActiveHere({ ...pkg, offerReachesHere }, null),
+        });
+        expect({ cell, active: fromSql }).toEqual({ cell, active: offerReachesHere });
+        expect({
+          cell,
+          placed: placementVia({ ...pkg, offerReachesHere }, spaceId, null) !== null,
+        }).toEqual({ cell, placed: await sqlSaysPlaced(spaceId, id) });
+      }
+    }
+  });
 
   it("an offer reaches only the organization it is made to", async () => {
     const other = await createTestContext({ orgSlug: "otherorg" });
@@ -209,7 +212,7 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
       homeSpaceId: elsewhere,
       draftManifest: { name: id, version: "0.1.0", type: "skill" },
     });
-    await seedOrgOffer(ctx.orgId, id, { personalSpaces: "all", allTeamSpaces: true });
+    await seedOrgOffer(ctx.orgId, id);
     expect(await sqlSaysActive(ctx.defaultSpaceId, id)).toBe(true);
     expect(await sqlSaysActive(other.defaultSpaceId, id)).toBe(false);
   });
@@ -229,7 +232,7 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
       isActiveHere({ id, type: "integration", source: "system", offerReachesHere: false }, null),
     ).toBe(false);
 
-    await seedOrgOffer(ctx.orgId, id, { personalSpaces: "all", allTeamSpaces: true });
+    await seedOrgOffer(ctx.orgId, id);
     expect(await sqlSaysActive(ctx.defaultSpaceId, id)).toBe(true);
     expect(
       isActiveHere(

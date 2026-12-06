@@ -95,10 +95,7 @@ describe("integration activation precedence", () => {
   });
 
   it("activates it through an org offer reaching the space, with no row", async () => {
-    await seedOrgOffer(ctx.orgId, SYSTEM_INTEGRATION, {
-      personalSpaces: "all",
-      allTeamSpaces: true,
-    });
+    await seedOrgOffer(ctx.orgId, SYSTEM_INTEGRATION);
     expect(await isIntegrationActive(SYSTEM_INTEGRATION, ctx.defaultSpaceId)).toBe(true);
     // Not offered → still off.
     expect(await isIntegrationActive(DCR_INTEGRATION, ctx.defaultSpaceId)).toBe(false);
@@ -116,7 +113,7 @@ describe("integration activation precedence", () => {
     await installRow(SYSTEM_INTEGRATION, true);
     expect(await isIntegrationActive(SYSTEM_INTEGRATION, ctx.defaultSpaceId)).toBe(true);
 
-    await seedOrgOffer(ctx.orgId, DCR_INTEGRATION, { personalSpaces: "all", allTeamSpaces: true });
+    await seedOrgOffer(ctx.orgId, DCR_INTEGRATION);
     await installRow(DCR_INTEGRATION, false);
     expect(await isIntegrationActive(DCR_INTEGRATION, ctx.defaultSpaceId)).toBe(false);
   });
@@ -143,7 +140,7 @@ describe("integration activation precedence", () => {
 
   it("batched listActiveIntegrationIds applies the same precedence", async () => {
     // named in env + no row → inactive; plain + no row → inactive; offered to every space → active.
-    await seedOrgOffer(ctx.orgId, DCR_INTEGRATION, { personalSpaces: "all", allTeamSpaces: true });
+    await seedOrgOffer(ctx.orgId, DCR_INTEGRATION);
     const first = await listActiveIntegrationIds(
       [SYSTEM_INTEGRATION, PLAIN_INTEGRATION, DCR_INTEGRATION],
       ctx.defaultSpaceId,
@@ -166,7 +163,7 @@ describe("integration activation precedence", () => {
   it("resolveIntegrationActivations applies the same precedence + carries block flag", async () => {
     // The shared resolver feeding BOTH the settings list endpoint and the
     // agent-editor detail endpoint. No row: env-named → inactive, offered → active.
-    await seedOrgOffer(ctx.orgId, DCR_INTEGRATION, { personalSpaces: "all", allTeamSpaces: true });
+    await seedOrgOffer(ctx.orgId, DCR_INTEGRATION);
     const map = await resolveIntegrationActivations(
       [SYSTEM_INTEGRATION, DCR_INTEGRATION, PLAIN_INTEGRATION],
       ctx.defaultSpaceId,

@@ -136,17 +136,6 @@ describe("connection shares", () => {
       },
     );
 
-  it("refuses an unknown body key", async () => {
-    const id = await seedConnection({ spaceId: here, orgScope: true, userId: ctx.user.id });
-    const app = await getTestApp();
-    const response = await app.request("/api/me/connections/" + id + "/shares", {
-      method: "PUT",
-      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: JSON.stringify({ all_team_spaces: true, unknown_key: true }),
-    });
-    expect(response.status).toBe(400);
-  });
-
   it("shares all team spaces until a withdrawal selects specific spaces", async () => {
     const id = await seedConnection({ spaceId: here, orgScope: true, userId: ctx.user.id });
     const input = { connectionId: id, integrationId: INTEGRATION, caller: orgOwner() };

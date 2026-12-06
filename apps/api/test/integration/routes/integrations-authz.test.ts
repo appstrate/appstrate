@@ -374,7 +374,7 @@ describe("block_user_connections — system integration active without a row", (
   });
 
   it("materializes a row (enabled stays true) when toggling block on a system integration with no row", async () => {
-    await seedOrgOffer(ctx.orgId, "@myorg/gmail", { personalSpaces: "all", allTeamSpaces: true });
+    await seedOrgOffer(ctx.orgId, "@myorg/gmail");
     const res = await app.request("/api/integrations/@myorg/gmail/settings", {
       method: "PATCH",
       headers: { ...authHeaders(ctx), "Content-Type": "application/json" },

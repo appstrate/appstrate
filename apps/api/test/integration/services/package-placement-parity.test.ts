@@ -38,16 +38,12 @@ import { beforeEach, describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { eq, sql } from "drizzle-orm";
-import {
-  offerPersonalSpacesValues,
-  orgPackageOffers,
-  packages,
-  spacePackages,
-} from "@appstrate/db/schema";
+import { orgPackageOffers, packages, spacePackages } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { grepFiles, REPO_ROOT } from "../../helpers/source-grep.ts";
-import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
+import { createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { OFFERS, seedSpaceKinds } from "../../helpers/offer-reach-fixtures.ts";
 import { seedOrgOffer, seedPackage, seedPackageShare, seedSpace } from "../../helpers/seed.ts";
 import {
   offerReaches,
@@ -55,7 +51,6 @@ import {
   placementReadFilter,
   placementRowJoin,
   type OfferSpaceKind,
-  type OrgOffer,
 } from "../../../src/services/package-placement.ts";
 import { isPackageReadableInSpace, placementGrantsRead } from "../../../src/lib/package-access.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
@@ -75,19 +70,6 @@ const ROWS = [
   { label: "a row here", row: true },
   { label: "no row", row: false },
 ] as const;
-/** No offer, then every reach the two axes allow (`none` + `false` is no offer at all). */
-const OFFERS: { label: string; offer: OrgOffer | null }[] = [
-  { label: "not offered", offer: null },
-  ...offerPersonalSpacesValues.flatMap((personalSpaces) =>
-    [false, true]
-      .filter((allTeamSpaces) => personalSpaces !== "none" || allTeamSpaces)
-      .map((allTeamSpaces) => ({
-        label: `offered personal=${personalSpaces} teams=${allTeamSpaces}`,
-        offer: { personalSpaces, allTeamSpaces },
-      })),
-  ),
-];
-
 /**
  * The SQL form, asked about ONE package in ONE space — with the
  * `spacePackages` LEFT JOIN the filter documents.
@@ -185,13 +167,7 @@ describe("the four statements of PLACED answer the same, cell for cell", () => {
       homeSpaceId: elsewhere,
       draftManifest: { name: id, version: "0.1.0", type: "agent" },
     });
-    const personal = (ownerUserId: string) =>
-      seedSpace({ orgId: ctx.orgId, name: "Personal", ownerUserId, visibility: "private" });
-    const spaceOf: Record<OfferSpaceKind, string> = {
-      team: ctx.defaultSpaceId,
-      admin_personal: (await personal(ctx.user.id)).id,
-      member_personal: (await personal((await memberContext(ctx, "member")).user.id)).id,
-    };
+    const spaceOf = await seedSpaceKinds(ctx);
 
     for (const { label, offer } of OFFERS) {
       if (offer === null) continue;

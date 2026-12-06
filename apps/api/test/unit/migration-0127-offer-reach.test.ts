@@ -2,22 +2,24 @@
 
 /**
  * `0127_offer_reach.sql` on a database at `0126`: an `on_by_default` offer becomes `all` personal
- * spaces + all team spaces, `mode` is gone, and the two CHECKs refuse an unknown `personal_spaces`
- * and an offer reaching nothing. The connection flag `share_all_spaces` is renamed
- * `all_team_spaces`, value kept. An `available` offer, which script `0069` turns `on_by_default`
+ * spaces + all team spaces, and the CHECKs refuse an unknown `personal_spaces` and an offer
+ * reaching nothing. The connection flag `share_all_spaces` is renamed `all_team_spaces`, value
+ * kept (the resulting columns, defaults and constraint names are `migration-schema-parity`'s). An `available` offer, which script `0069` turns `on_by_default`
  * first, makes the whole migration fail.
  */
 
 import { expect, it } from "bun:test";
 import { journalPGlite } from "../helpers/journal.ts";
 
-/** The SQLSTATE `sql` fails with; null if it lands. */
-async function errorCode(run: () => Promise<unknown>): Promise<string | null> {
+/** What `run` fails with; null if it lands. */
+async function refusal(
+  run: () => Promise<unknown>,
+): Promise<{ code?: string; message: string } | null> {
   try {
     await run();
     return null;
   } catch (error) {
-    return (error as { code?: string }).code ?? "unknown";
+    return error as { code?: string; message: string };
   }
 }
 
@@ -40,12 +42,7 @@ it("refuses to apply while an `available` offer remains, and applies nothing", a
         ('${org}','@offer/a','available'), ('${org}','@offer/b','on_by_default');
     `);
     const sql = await migration();
-    let message = "";
-    try {
-      await pg.transaction((tx) => tx.exec(sql));
-    } catch (error) {
-      message = (error as Error).message;
-    }
+    const message = (await refusal(() => pg.transaction((tx) => tx.exec(sql))))?.message;
     expect(message).toContain("1 offer(s) in the retired mode available");
     expect(message).toContain("scripts/migration/0069-prepare-offer-reach.ts");
     expect(
@@ -75,12 +72,7 @@ it("refuses to apply while a system offer row in a personal space is not flagged
         ('spc_0127_mine', '@sys/plain', true, false), ('spc_0127_mine', '@sys/bound', true, false);
     `);
     const sql = await migration();
-    let message = "";
-    try {
-      await pg.transaction((tx) => tx.exec(sql));
-    } catch (error) {
-      message = (error as Error).message;
-    }
+    const message = (await refusal(() => pg.transaction((tx) => tx.exec(sql))))?.message;
     expect(message).toContain("1 system offer row(s) not flagged placed_by_offer");
     await pg.exec(
       `UPDATE space_packages SET placed_by_offer = true WHERE package_id = '@sys/plain'`,
@@ -121,53 +113,17 @@ it("gives an `on_by_default` offer the whole organization and refuses an offer r
       { package_id: "@offer/a", personal_spaces: "all", all_team_spaces: true },
       { package_id: "@offer/b", personal_spaces: "all", all_team_spaces: true },
     ]);
-    const connectionColumns = (
-      await pg.query<{ column_name: string }>(
-        `SELECT column_name FROM information_schema.columns WHERE table_name = 'integration_connections'`,
-      )
-    ).rows.map((c) => c.column_name);
-    expect(connectionColumns).toContain("all_team_spaces");
-    expect(connectionColumns).not.toContain("share_all_spaces");
-    const connectionChecks = (
-      await pg.query<{ conname: string }>(
-        `SELECT conname FROM pg_constraint WHERE conrelid = 'integration_connections'::regclass`,
-      )
-    ).rows.map((c) => c.conname);
-    expect(connectionChecks).toContain("integration_connections_all_team_spaces_org_scoped_user");
-    expect(connectionChecks).not.toContain(
-      "integration_connections_share_all_spaces_org_scoped_user",
-    );
     expect((await pg.query("SELECT all_team_spaces FROM integration_connections")).rows).toEqual([
       { all_team_spaces: true },
     ]);
-    const columns = (
-      await pg.query<{ column_name: string; column_default: string | null }>(
-        `SELECT column_name, column_default FROM information_schema.columns
-         WHERE table_name = 'org_package_offers' ORDER BY column_name`,
-      )
-    ).rows;
-    expect(columns.map((c) => c.column_name)).not.toContain("mode");
-    // The DEFAULTs only carried the existing rows: every later insert states its reach.
-    for (const name of ["personal_spaces", "all_team_spaces"]) {
-      expect(columns.find((c) => c.column_name === name)).toEqual({
-        column_name: name,
-        column_default: null,
-      });
-    }
 
     const insert = (pkg: string, personal: string, team: boolean) => () =>
       pg.exec(`INSERT INTO org_package_offers (org_id,package_id,personal_spaces,all_team_spaces)
         VALUES ('${org}','${pkg}','${personal}',${team})`);
-    expect(await errorCode(insert("@offer/c", "none", false))).toBe("23514");
-    expect(await errorCode(insert("@offer/c", "members", true))).toBe("23514");
-    expect(
-      await errorCode(() =>
-        pg.exec(`INSERT INTO org_package_offers (org_id,package_id,all_team_spaces)
-      VALUES ('${org}','@offer/c',true)`),
-      ),
-    ).toBe("23502");
-    expect(await errorCode(insert("@offer/c", "admins", false))).toBeNull();
-    expect(await errorCode(insert("@offer/d", "none", true))).toBeNull();
+    expect((await refusal(insert("@offer/c", "none", false)))?.code).toBe("23514");
+    expect((await refusal(insert("@offer/c", "members", true)))?.code).toBe("23514");
+    expect(await refusal(insert("@offer/c", "admins", false))).toBeNull();
+    expect(await refusal(insert("@offer/d", "none", true))).toBeNull();
   } finally {
     await pg.close();
   }

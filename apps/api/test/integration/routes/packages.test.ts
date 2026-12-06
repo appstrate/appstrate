@@ -918,7 +918,7 @@ describe("Packages API", () => {
     });
 
     it("includes it once an org offer reaching the space or an explicit row activates it", async () => {
-      await seedOrgOffer(ctx.orgId, ENV_SYSTEM, { personalSpaces: "all", allTeamSpaces: true });
+      await seedOrgOffer(ctx.orgId, ENV_SYSTEM);
       expect((await activeIds()).has(ENV_SYSTEM)).toBe(true);
     });
 
@@ -938,7 +938,7 @@ describe("Packages API", () => {
     });
 
     it("excludes a SYSTEM integration with a sticky explicit disable, offer or not", async () => {
-      await seedOrgOffer(ctx.orgId, ENV_SYSTEM, { personalSpaces: "all", allTeamSpaces: true });
+      await seedOrgOffer(ctx.orgId, ENV_SYSTEM);
       await seedSpacePackage(ctx.defaultSpaceId, ENV_SYSTEM, { enabled: false });
       const ids = await activeIds();
       expect(ids.has(ENV_SYSTEM)).toBe(false);

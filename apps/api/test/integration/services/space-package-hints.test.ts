@@ -238,7 +238,7 @@ describe("the hints and the type index render one set", () => {
 
     expect(await indexIds("/api/packages/integrations")).toEqual([]);
 
-    await seedOrgOffer(ctx.orgId, SYS_ON, { personalSpaces: "all", allTeamSpaces: true });
+    await seedOrgOffer(ctx.orgId, SYS_ON);
     expect(await indexIds("/api/packages/integrations")).toEqual([SYS_ON]);
   });
 });
