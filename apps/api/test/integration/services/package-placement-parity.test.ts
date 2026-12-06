@@ -177,7 +177,7 @@ describe("the four statements of PLACED answer the same, cell for cell", () => {
       await seedOrgOffer(ctx.orgId, id, offer);
       const placed = await placedSpaceIds(ctx.orgId, id);
       for (const [kind, spaceId] of Object.entries(spaceOf) as [OfferSpaceKind, string][]) {
-        const expected = offerReaches(offer, kind);
+        const placedHere = offerReaches(offer, kind);
         expect({
           label,
           kind,
@@ -188,10 +188,10 @@ describe("the four statements of PLACED answer the same, cell for cell", () => {
         }).toEqual({
           label,
           kind,
-          fromSql: expected,
-          fromQuery: expected,
-          fromMemory: expected,
-          fromDoor: expected,
+          fromSql: placedHere,
+          fromQuery: placedHere,
+          fromMemory: placedHere,
+          fromDoor: placedHere,
         });
       }
     }

@@ -2,8 +2,8 @@
 
 /**
  * An activation door writing in a personal space an offer reaches, racing what takes that space
- * out of the reach (a demotion, a personal-to-team conversion): the door waits on the organization
- * row lock and re-reads the reach, so no row standing on the offer outlives the retraction.
+ * out of the reach: the door waits on the organization row lock and re-reads the reach, so no row
+ * standing on the offer outlives the retraction.
  */
 
 import { beforeEach, expect, it } from "bun:test";
@@ -27,20 +27,19 @@ const AGENT = "@door-race/agent";
 describeRequiresPostgres("an activation door serializes with a shrinking reach", () => {
   let ctx: TestContext;
   let ownerId: string;
-  let personalSpaceId: string;
+  let spaceId: string;
 
   beforeEach(async () => {
     await truncateAll();
     ctx = await createTestContext({ orgSlug: "door-race" });
     ownerId = (await memberContext(ctx, "admin")).user.id;
-    personalSpaceId = (
-      await seedSpace({
-        orgId: ctx.orgId,
-        name: "Personal",
-        ownerUserId: ownerId,
-        visibility: "private",
-      })
-    ).id;
+    const personal = {
+      orgId: ctx.orgId,
+      name: "Personal",
+      ownerUserId: ownerId,
+      visibility: "private",
+    } as const;
+    spaceId = (await seedSpace(personal)).id;
     await seedPackage({
       id: AGENT,
       orgId: ctx.orgId,
@@ -49,54 +48,48 @@ describeRequiresPostgres("an activation door serializes with a shrinking reach",
     });
   });
 
-  /** `shrink` runs under the organization row lock, held open while the door runs. */
-  async function raceDoor(shrink: (tx: Tx) => Promise<unknown>, refusal: number) {
-    const locked = Promise.withResolvers<number>();
-    const release = Promise.withResolvers<void>();
-    const blocker = db.transaction(async (tx) => {
-      await lockOrganizationRow(tx, ctx.orgId);
-      await shrink(tx);
-      locked.resolve(await backendPid(tx));
-      await release.promise;
+  const demote = async (tx: Tx) => {
+    const member = and(
+      eq(organizationMembers.orgId, ctx.orgId),
+      eq(organizationMembers.userId, ownerId),
+    );
+    await tx.update(organizationMembers).set({ role: "member" }).where(member);
+    await retractAdminOffersFromPersonalSpace(tx, ctx.orgId, ownerId);
+  };
+  const convert = async (tx: Tx) => {
+    await tx
+      .update(spaces)
+      .set({ ownerUserId: null, orphanedAt: null })
+      .where(eq(spaces.id, spaceId));
+    await retractPersonalOffersFromConvertedSpace(tx, ctx.orgId, spaceId);
+  };
+
+  for (const [name, offer, shrink, refusal] of [
+    ["a demotion", { personalSpaces: "admins", allTeamSpaces: false }, demote, 409],
+    ["a conversion to a team space", { personalSpaces: "all", allTeamSpaces: false }, convert, 404],
+  ] as const) {
+    it(`a door racing ${name} sees the reach it leaves`, async () => {
+      await seedOrgOffer(ctx.orgId, AGENT, offer);
+      const locked = Promise.withResolvers<number>();
+      const release = Promise.withResolvers<void>();
+      // `shrink` runs under the organization row lock, held open while the door runs.
+      const blocker = db.transaction(async (tx) => {
+        await lockOrganizationRow(tx, ctx.orgId);
+        await shrink(tx);
+        locked.resolve(await backendPid(tx));
+        await release.promise;
+      });
+      const blockerPid = await locked.promise;
+      const door = activatePackage({ orgId: ctx.orgId, spaceId }, AGENT);
+      door.catch(() => {});
+      try {
+        await waitsOn(blockerPid);
+      } finally {
+        release.resolve();
+        await blocker;
+      }
+      await expect(door).rejects.toMatchObject({ status: refusal });
+      expect(await db.select().from(spacePackages)).toEqual([]);
     });
-    const blockerPid = await locked.promise;
-    const door = activatePackage({ orgId: ctx.orgId, spaceId: personalSpaceId }, AGENT);
-    door.catch(() => {});
-    try {
-      await waitsOn(blockerPid);
-    } finally {
-      release.resolve();
-      await blocker;
-    }
-    await expect(door).rejects.toMatchObject({ status: refusal });
-    const rows = await db
-      .select()
-      .from(spacePackages)
-      .where(and(eq(spacePackages.spaceId, personalSpaceId), eq(spacePackages.packageId, AGENT)));
-    expect(rows).toEqual([]);
   }
-
-  it("a door racing a demotion sees the reach the demotion leaves", async () => {
-    await seedOrgOffer(ctx.orgId, AGENT, { personalSpaces: "admins", allTeamSpaces: false });
-    await raceDoor(async (tx) => {
-      await tx
-        .update(organizationMembers)
-        .set({ role: "member" })
-        .where(
-          and(eq(organizationMembers.orgId, ctx.orgId), eq(organizationMembers.userId, ownerId)),
-        );
-      await retractAdminOffersFromPersonalSpace(tx, ctx.orgId, ownerId);
-    }, 409);
-  });
-
-  it("a door racing a conversion to a team space sees the reach the conversion leaves", async () => {
-    await seedOrgOffer(ctx.orgId, AGENT, { personalSpaces: "all", allTeamSpaces: false });
-    await raceDoor(async (tx) => {
-      await tx
-        .update(spaces)
-        .set({ ownerUserId: null, orphanedAt: null })
-        .where(eq(spaces.id, personalSpaceId));
-      await retractPersonalOffersFromConvertedSpace(tx, ctx.orgId, personalSpaceId);
-    }, 404);
-  });
 });

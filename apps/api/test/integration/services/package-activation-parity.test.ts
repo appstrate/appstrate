@@ -179,23 +179,32 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
       if (offer) await seedOrgOffer(ctx.orgId, id, offer);
       for (const [space, spaceId] of Object.entries(spaces)) {
         const kind: OfferSpaceKind = space === "home" ? "team" : (space as OfferSpaceKind);
-        const offerReachesHere = offer !== null && offerReaches(offer, kind);
+        const reaches = offer !== null && offerReaches(offer, kind);
+        const pkg = {
+          id,
+          type: "skill",
+          source: "local",
+          homeSpaceId: elsewhere,
+          offerReachesHere: reaches,
+        } as const;
         const cell = `${label} / ${space}`;
+        // The home is placed whatever the offer; everywhere else only a reach places it.
+        const placed = space === "home" || reaches;
         expect({
           cell,
           reach: (await listOffersReachingSpace(spaceId, [id])).has(id),
-        }).toEqual({ cell, reach: offerReachesHere });
-        const fromSql = await sqlSaysActive(spaceId, id);
-        const pkg = { id, type: "skill", source: "local", homeSpaceId: elsewhere } as const;
-        expect({ cell, active: fromSql }).toEqual({
+          sqlActive: await sqlSaysActive(spaceId, id),
+          tsActive: isActiveHere(pkg, null),
+          sqlPlaced: await sqlSaysPlaced(spaceId, id),
+          tsPlaced: placementVia(pkg, spaceId, null) !== null,
+        }).toEqual({
           cell,
-          active: isActiveHere({ ...pkg, offerReachesHere }, null),
+          reach: reaches,
+          sqlActive: reaches,
+          tsActive: reaches,
+          sqlPlaced: placed,
+          tsPlaced: placed,
         });
-        expect({ cell, active: fromSql }).toEqual({ cell, active: offerReachesHere });
-        expect({
-          cell,
-          placed: placementVia({ ...pkg, offerReachesHere }, spaceId, null) !== null,
-        }).toEqual({ cell, placed: await sqlSaysPlaced(spaceId, id) });
       }
     }
   });
