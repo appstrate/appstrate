@@ -6,7 +6,8 @@
 import type { LibraryPackageItem, LibraryPlacement, OrgOffer } from "../hooks/use-library";
 import { activationGate, type ActivationRefusal } from "./catalogue-gates";
 import type { TeamSpace } from "./team-space";
-import { NO_OFFER, offerNarrows, offerToWrite, sameOffer } from "./org-offer-change";
+import { NO_OFFER, offerNarrows, offerToWrite } from "./org-offer-change";
+import { sameAxes } from "./reach-summary";
 
 type AudienceRow = Pick<
   LibraryPackageItem,
@@ -173,7 +174,7 @@ export function audiencePlan(
     /** Spaces that switched the package off while the offer reaches every team space. */
     switchedOff: rows.filter((entry) => entry.after === "off").length,
     steps: [
-      ...(sameOffer(current, chosen)
+      ...(sameAxes(current, chosen)
         ? []
         : [{ kind: "offer" as const, offer: offerToWrite(chosen) }]),
       ...writes.map((change) => ({ kind: "space" as const, ...change })),

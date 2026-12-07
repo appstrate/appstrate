@@ -4,6 +4,7 @@
 // reaches every team space.
 
 import type { LibraryPackageItem, OrgOffer } from "../hooks/use-library";
+import { sameAxes } from "./reach-summary";
 
 export type PersonalSpacesChoice = OrgOffer["personal_spaces"];
 
@@ -31,15 +32,11 @@ export const PERSONAL_SPACES_KEYS: Record<PersonalSpacesChoice, { label: string;
 
 export const NO_OFFER: OrgOffer = { personal_spaces: "none", all_team_spaces: false };
 
-export function sameOffer(a: OrgOffer, b: OrgOffer): boolean {
-  return a.personal_spaces === b.personal_spaces && a.all_team_spaces === b.all_team_spaces;
-}
-
 /**
  * What the save sends: `null` withdraws the offer (`DELETE`), which an offer reaching nothing is.
  */
 export function offerToWrite(offer: OrgOffer): OrgOffer | null {
-  return sameOffer(offer, NO_OFFER) ? null : offer;
+  return sameAxes(offer, NO_OFFER) ? null : offer;
 }
 
 /** The offer reaching every space either one reaches: an offer is replaced, never added to. */

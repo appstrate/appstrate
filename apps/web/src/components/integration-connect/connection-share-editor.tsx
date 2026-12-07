@@ -8,7 +8,8 @@ import { Button } from "@appstrate/ui/components/button";
 import { Checkbox } from "@appstrate/ui/components/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@appstrate/ui/components/popover";
 import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
-import { TeamSpacesPicker, type TeamSpace } from "../team-spaces-picker";
+import { ReachEditor, type TeamSpace } from "../reach-editor";
+import { reachSummary, reachSummaryText } from "../../lib/reach-summary";
 
 /**
  * The spaces a connection is shared into. Which controls show is decided by the caller from the
@@ -117,24 +118,32 @@ export function ConnectionShareEditor({
           }
         >
           <span className="truncate">
-            {allTeamSpaces
-              ? t("teamSpaces.all")
-              : sharedSpaceIds.length === 0
-                ? t("integration.connection.share.none")
-                : t("integration.connection.share.count", { count: sharedSpaceIds.length })}
+            {reachSummaryText(
+              t,
+              reachSummary(
+                { personal_spaces: "none", all_team_spaces: allTeamSpaces },
+                sharedSpaceIds,
+                null,
+              ),
+              t("integration.connection.share.none"),
+            )}
           </span>
           <ChevronsUpDown className="shrink-0 opacity-50" />
         </PopoverTrigger>
         <PopoverContent className="flex w-80 flex-col gap-3 p-3" align="start">
           <p className="text-muted-foreground text-xs">{t("integration.connection.share.help")}</p>
-          <TeamSpacesPicker
-            rows={targets.map((space) => ({ space, checked: sharedSpaceIds.includes(space.id) }))}
-            onToggle={(spaceId, checked) => (checked ? onShare(spaceId) : onUnshare(spaceId))}
-            all={allTeamSpaces}
-            onAllChange={canShareAllTeamSpaces ? onShareAllTeamSpacesChange : undefined}
-            allSummary={t("integration.connection.share.allSummary")}
-            disabled={pending}
-            testId={`share-target-${connectionId}`}
+          <ReachEditor
+            team={{
+              all: allTeamSpaces,
+              onAllChange: canShareAllTeamSpaces ? onShareAllTeamSpacesChange : undefined,
+              allHelp: t("integration.connection.share.allSummary"),
+              // Each change is saved as it is made: opening to every team space is asked first.
+              confirmAll: true,
+              rows: targets.map((space) => ({ space, checked: sharedSpaceIds.includes(space.id) })),
+              onToggle: (spaceId, checked) => (checked ? onShare(spaceId) : onUnshare(spaceId)),
+              disabled: pending,
+              testId: `share-target-${connectionId}`,
+            }}
           />
         </PopoverContent>
       </Popover>

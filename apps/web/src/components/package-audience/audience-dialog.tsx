@@ -18,6 +18,7 @@ import { RemovalConfirm } from "../remove-from-space-confirm";
 import { libraryRow, useCatalogueLibrary, type OrgOffer } from "../../hooks/use-library";
 import { packageDetailQueryOptions, useCreateVersion } from "../../hooks/use-packages";
 import { useSpaces } from "../../hooks/use-spaces";
+import { useTeamSpaceTargets } from "../../hooks/use-team-space-targets";
 import { useSpaceSwitcher } from "../../hooks/use-current-space";
 import { useHereSpaceId } from "../../hooks/use-overview-mode";
 import { useCurrentOrgId } from "../../hooks/use-org";
@@ -27,11 +28,10 @@ import { errorMessage } from "../../lib/mutation-error";
 import { isOwnPersonalSpace } from "../../lib/own-personal-space";
 import { grantsRoute } from "../../lib/route-access";
 import { isSpaceEnterable } from "../../lib/space-lists";
-import { audiencePlan, type AudienceSpace } from "../../lib/audience-spaces";
+import { audiencePlan } from "../../lib/audience-spaces";
 import type { OfferWarning } from "../../lib/org-offer-closure";
 import { AudienceOwner } from "./audience-owner";
-import { AudiencePersonalSpaces } from "./audience-personal-spaces";
-import { AudienceSpaceList } from "./audience-space-list";
+import { AudienceReach } from "./audience-reach";
 import { useAudienceSave } from "./use-audience-save";
 import { spaceLabel } from "../../lib/space-label";
 
@@ -69,6 +69,7 @@ export function PackageAudienceDialog({
   const orgId = useCurrentOrgId();
   const library = useCatalogueLibrary();
   const listing = useSpaces();
+  const { targets } = useTeamSpaceTargets();
   const hereSpaceId = useHereSpaceId();
   // Listed first and marked « ici »: the space an activation opened the dialog for, else the
   // working one.
@@ -125,19 +126,10 @@ export function PackageAudienceDialog({
 
   const name = item.name || item.id;
   const listed = new Map((listing.data ?? []).map((entry) => [entry.id, entry]));
-  // Every space but the reader's own personal one: an orphaned one an administrator is shown stays.
-  const teamSpaces: AudienceSpace[] = (library.data?.spaces ?? []).flatMap<AudienceSpace>(
-    (space) => {
-      const entry = listed.get(space.id);
-      if (!entry) return [{ id: space.id, name: space.name, member: false }];
-      // Listed, it carries what its tile and label read.
-      return isOwnPersonalSpace(entry) ? [] : [{ ...entry, member: isSpaceEnterable(entry) }];
-    },
-  );
   const workingEntry = activation && listed.get(activation.spaceId);
   const plan =
     loaded &&
-    audiencePlan(loaded, teamSpaces, {
+    audiencePlan(loaded, targets, {
       choice,
       ticks,
       removals,
@@ -247,62 +239,33 @@ export function PackageAudienceDialog({
                 onManageMembers={manageMembers}
               />
             )}
-            {plan.offerShown && (
-              <AudiencePersonalSpaces
-                value={plan.chosen.personal_spaces}
-                onValueChange={(next) => {
-                  edit();
-                  setChoice({ ...plan.chosen, personal_spaces: next });
-                }}
-                disabled={pending || !loaded.org_offerable}
-                type={loaded.type}
-                noneRefusal={
-                  plan.offerOnly ? t("audience.personal.activationNeedsOffer") : undefined
-                }
-              />
-            )}
-            {plan.warnings.personal && (
-              <Alert size="sm" variant="warning">
-                <AlertDescription>
-                  {t("audience.personal.narrowWarning", { name, context })}
-                </AlertDescription>
-              </Alert>
-            )}
-            <section className="flex flex-col gap-2">
-              <h3 className="text-sm font-medium">{t("audience.teams.title")}</h3>
-              <AudienceSpaceList
-                plan={plan}
-                type={loaded.type}
-                disabled={pending}
-                hint={declared.length > 0 ? missingIn : undefined}
-                onToggle={(spaceId, active) => {
-                  edit();
-                  setTicks((prev) => ({ ...prev, [spaceId]: active }));
-                }}
-                onMarkRemoval={(spaceId, marked) => {
-                  edit();
-                  if (marked) {
-                    setConfirming(spaceId);
-                    setConfirmOpen(true);
-                  } else setRemovals((prev) => new Set([...prev].filter((id) => id !== spaceId)));
-                }}
-                onAllChange={
-                  plan.offerShown && loaded.org_offerable
-                    ? (all) => {
-                        edit();
-                        setChoice({ ...plan.chosen, all_team_spaces: all });
-                      }
-                    : undefined
-                }
-              />
-            </section>
-            {plan.warnings.teams && (
-              <Alert size="sm" variant="warning">
-                <AlertDescription>
-                  {t("audience.teams.narrowWarning", { name, context })}
-                </AlertDescription>
-              </Alert>
-            )}
+            <AudienceReach
+              plan={plan}
+              type={loaded.type}
+              name={name}
+              disabled={pending}
+              offerEditable={loaded.org_offerable}
+              hint={declared.length > 0 ? missingIn : undefined}
+              onPersonalChange={(next) => {
+                edit();
+                setChoice({ ...plan.chosen, personal_spaces: next });
+              }}
+              onAllChange={(all) => {
+                edit();
+                setChoice({ ...plan.chosen, all_team_spaces: all });
+              }}
+              onToggle={(spaceId, active) => {
+                edit();
+                setTicks((prev) => ({ ...prev, [spaceId]: active }));
+              }}
+              onMarkRemoval={(spaceId, marked) => {
+                edit();
+                if (marked) {
+                  setConfirming(spaceId);
+                  setConfirmOpen(true);
+                } else setRemovals((prev) => new Set([...prev].filter((id) => id !== spaceId)));
+              }}
+            />
             {needsVersion && (
               <Alert
                 size="sm"

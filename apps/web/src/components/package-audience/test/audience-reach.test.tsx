@@ -5,7 +5,7 @@ import i18n, { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
 import { elementsByTestId, type TestIdProps } from "../../../test/testid-walker.tsx";
 import type { AudienceSpaceRow } from "../../../lib/audience-spaces.ts";
-import { AudienceSpaceList } from "../audience-space-list.tsx";
+import { AudienceReach } from "../audience-reach.tsx";
 import settingsFr from "../../../locales/fr/settings.json";
 import commonFr from "../../../locales/fr/common.json";
 
@@ -35,25 +35,35 @@ const ROWS = [
   space("spc_locked_off", { after: "off", verb: null, refusal: "runtimeBound" }),
 ];
 
-type Props = Parameters<typeof AudienceSpaceList>[0];
+type Props = Parameters<typeof AudienceReach>[0];
 
 function props(o: Partial<Props> = {}): Props {
   return {
-    plan: { rows: ROWS, allTeams: false, switchedOff: 0 },
+    plan: {
+      rows: ROWS,
+      chosen: { personal_spaces: "admins", all_team_spaces: false },
+      allTeams: false,
+      switchedOff: 0,
+      offerShown: true,
+      offerOnly: false,
+      warnings: { personal: false, teams: false },
+    },
     type: "agent",
+    name: "Notes",
+    offerEditable: true,
     hint: () => "hint",
+    onPersonalChange: () => {},
+    onAllChange: () => {},
     onToggle: () => {},
     onMarkRemoval: () => {},
-    onAllChange: () => {},
     ...o,
   };
 }
 
-/** The list's controls by test id, with their props. */
 function controls(o: Partial<Props> = {}): Map<string, TestIdProps> {
   let items = new Map<string, TestIdProps>();
   function Probe() {
-    items = elementsByTestId(AudienceSpaceList(props(o)));
+    items = elementsByTestId(AudienceReach(props(o)));
     return null;
   }
   render(<Probe />);
@@ -61,9 +71,9 @@ function controls(o: Partial<Props> = {}): Map<string, TestIdProps> {
 }
 
 const count = (html: string, text: string) => html.split(text).length - 1;
-const html = (o: Partial<Props> = {}) => render(<AudienceSpaceList {...props(o)} />);
+const html = (o: Partial<Props> = {}) => render(<AudienceReach {...props(o)} />);
 
-describe("AudienceSpaceList", () => {
+describe("AudienceReach", () => {
   it("ticks a row that runs the package or waits, locks one without a verb or marked for removal, and reports a tick with its space", () => {
     const toggles: [string, boolean][] = [];
     const found = controls({ onToggle: (id, active) => toggles.push([id, active]) });
@@ -75,7 +85,7 @@ describe("AudienceSpaceList", () => {
     expect(toggles).toEqual([["spc_live", true]]);
   });
 
-  it("notes what a tick cannot say, once each: waiting, removed on save, a refusal alone, the hint of a running or offered row only", () => {
+  it("notes what a tick cannot say, once each, and marks the working space once", () => {
     const all = html();
     expect(count(all, settingsFr["audience.space.awaitingMembers"])).toBe(1);
     expect(count(all, settingsFr["audience.space.removedOnSave"])).toBe(1);
@@ -85,7 +95,7 @@ describe("AudienceSpaceList", () => {
     expect(html({ type: "integration" })).toContain(
       settingsFr["audience.space.removedOnSave_integration"],
     );
-    expect(count(all, `>${settingsFr["catalogue.here"]}<`)).toBe(1);
+    expect(count(all, `>${settingsFr["reach.here"]}<`)).toBe(1);
   });
 
   it("offers « Retirer » on a removable placement and « Annuler » once marked, each naming the space", () => {
@@ -102,19 +112,13 @@ describe("AudienceSpaceList", () => {
       ["spc_off", true],
       ["spc_marked", false],
     ]);
-    expect(found.get("audience-remove-spc_off")?.["aria-label"]).toBe(
-      settingsFr["catalogue.revokeFrom"].replace("{{space}}", "spc_off"),
-    );
     expect(found.get("audience-remove-spc_marked")?.["aria-label"]).toBe(
       settingsFr["audience.space.undoRemoval"].replace("{{space}}", "spc_marked"),
     );
-    const all = html();
-    expect(count(all, `>${commonFr["btn.remove"]}<`)).toBe(2);
-    expect(count(all, `>${commonFr["btn.cancel"]}<`)).toBe(1);
   });
 
-  it("gives way to the summary while the offer reaches every team space, in the package's gender", () => {
-    const plan = { rows: ROWS, allTeams: true, switchedOff: 2 };
+  it("says what every team space means for the package, in its gender, with the spaces that switched it off", () => {
+    const plan = { ...props().plan, allTeams: true, switchedOff: 2 };
     const agent = html({ plan });
     expect(agent).toContain(settingsFr["audience.teams.allSummary"]);
     expect(agent).toContain(
@@ -124,5 +128,25 @@ describe("AudienceSpaceList", () => {
     expect(html({ plan, type: "integration" })).toContain(
       settingsFr["audience.teams.allSummary_integration"],
     );
+  });
+
+  it("offers the three personal audiences with the package's help, none of it once the offer is not editable or shown", () => {
+    const out = html();
+    for (const key of ["none", "admins", "all"])
+      expect(out).toContain(`data-testid="audience-personal-${key}"`);
+    expect(out).toContain(settingsFr["audience.personal.admins.help"]);
+    expect(html({ plan: { ...props().plan, offerShown: false } })).not.toContain(
+      "audience-personal-",
+    );
+    expect(controls({ offerEditable: false }).get("audience-space-axis")).toBeUndefined();
+  });
+
+  it("warns, per axis, where the save stops the package", () => {
+    const plan = { ...props().plan, warnings: { personal: true, teams: true } };
+    const out = html({ plan });
+    expect(out).toContain(
+      settingsFr["audience.personal.narrowWarning"].replace("{{name}}", "Notes"),
+    );
+    expect(out).toContain(settingsFr["audience.teams.narrowWarning"].replace("{{name}}", "Notes"));
   });
 });

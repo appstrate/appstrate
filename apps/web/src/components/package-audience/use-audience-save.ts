@@ -7,13 +7,14 @@ import {
   useSetPackageActive,
   type OrgOffer,
 } from "../../hooks/use-library";
+import { invalidateSchedules } from "../../hooks/use-schedules";
 import { removePackageFromSpace, sharePackage } from "../../hooks/use-package-shares";
 import type { SaveStep } from "../../lib/audience-spaces";
 import type { OfferWarning } from "../../lib/org-offer-closure";
 
 /**
  * Writes a save's steps in order, then refreshes once, failed or not; resolves to the offer's
- * warnings. A `beforeActivate` that returns `true` takes that activation over. The dialog shows
+ * warnings (the schedules caches too: a save can disable schedules). A `beforeActivate` that returns `true` takes that activation over. The dialog shows
  * the refusal.
  */
 export function useAudienceSave(
@@ -44,6 +45,8 @@ export function useAudienceSave(
         }
         return offered;
       } finally {
+        // A narrowed offer or a removed placement disables the schedules it served.
+        invalidateSchedules(qc);
         await invalidatePackageActivation(qc);
       }
     },

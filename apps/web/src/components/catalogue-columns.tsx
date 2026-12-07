@@ -8,6 +8,7 @@ import { placementIn, type CataloguePlacement } from "../lib/catalogue-placement
 import type { CatalogueDeeds } from "../lib/catalogue-gates";
 import type { DataColumn } from "./data-table";
 import { CatalogueRowMenu } from "./catalogue-row";
+import { HereBadge } from "./here-badge";
 import { rowActionsColumn } from "./row-actions-column";
 import { CellEmpty, CellText } from "./table-cells";
 import { MetaBadge } from "./status-badge";
@@ -182,9 +183,7 @@ export function useCatalogueSpaceColumns({
         space.id === currentSpaceId ? (
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="truncate">{space.name}</span>
-            <span className="bg-primary/15 text-primary rounded px-1 text-[10px] leading-4 font-medium">
-              {t("catalogue.here")}
-            </span>
+            <HereBadge />
           </span>
         ) : undefined,
       // The pinned first column also carries the "ici" pill.

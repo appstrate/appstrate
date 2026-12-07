@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * « Accès », unticking « Tous les espaces d'équipe »: spaces the offer reached stay as they stand,
+ * « Accès », choosing « Seulement ceux choisis » over « Tous les espaces d'équipe »: spaces the offer reached stay as they stand,
  * « Retirer » drops the switched-off one, and the personal radio group widens in the same save.
  */
 
@@ -41,8 +41,8 @@ test("unticking every team space keeps the spaces the offer reached, and one is 
   await page.getByRole("menuitem", { name: /Gérer l'accès…|Manage access…/ }).click();
   await page.getByRole("dialog").getByText("Tous les membres", { exact: true }).click();
 
-  // Unticked: every space stays as the offer left it, running or switched off.
-  await page.getByTestId("audience-space-all").click();
+  // Chosen only: every space stays as the offer left it, running or switched off.
+  await page.getByTestId("audience-space-chosen").click();
   await expect(page.getByTestId(`audience-space-${running.id}`)).toBeChecked();
   await expect(page.getByTestId(`audience-space-${switchedOff.id}`)).not.toBeChecked();
 

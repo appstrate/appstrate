@@ -4,7 +4,7 @@
  * The share editor reports one space per action: `onShare(spaceId)` or `onUnshare(spaceId)`. The
  * caller decides which controls a row gets from its `allowed_actions`, and the editor lists the
  * `targets` it is given without filtering them. Covered here: what the owner's popover hands its
- * team-space picker (`team-spaces-picker.test.tsx` covers the picker itself), a
+ * team-space picker (`reach-editor.test.tsx` covers the editor itself), a
  * space-scoped row's single toggle, a governor's "remove from this space", a plain member's read
  * only state, and the scope badge.
  */
@@ -103,25 +103,28 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
     expect([...found.keys()].filter((id) => id.startsWith(`${PICKER}-s`))).toHaveLength(2);
   });
 
-  it("toggles all-team-spaces sharing as one server policy, even when no space exists yet", () => {
+  it("leaves the all-team-spaces axis in one step, and asks before opening to every team space", () => {
     for (const enabled of [false, true]) {
       const changes: boolean[] = [];
-      const all = controls({
+      const axis = controls({
         ...base,
         targets: [],
         allTeamSpaces: enabled,
         onShareAllTeamSpacesChange: (value) => changes.push(value),
-      }).get(`${PICKER}-all`)!;
-      expect(all.disabled).toBe(false);
-      expect(all.checked).toBe(enabled);
-      (all.onCheckedChange as (value: boolean) => void)(!enabled);
-      expect(changes).toEqual([!enabled]);
+      }).get(`${PICKER}-axis`)!;
+      expect(axis.disabled).toBe(false);
+      expect(axis.value).toBe(enabled ? "all" : "chosen");
+      const choose = axis.onValueChange as (value: string) => void;
+      choose("chosen");
+      choose("all");
+      // « chosen » is reported at once; « all » waits for its confirmation.
+      expect(changes).toEqual([false]);
     }
   });
 
   it("only offers organization consent when the server allows it", () => {
     expect(controls({ ...base, canShareAllTeamSpaces: false }).has(`${PICKER}-all`)).toBe(false);
-    expect(controls({ ...base, pending: true }).get(`${PICKER}-all`)?.disabled).toBe(true);
+    expect(controls({ ...base, pending: true }).get(`${PICKER}-axis`)?.disabled).toBe(true);
   });
 
   it("names all team spaces instead of counting the shared ones, whatever the targets", () => {
@@ -130,10 +133,10 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
     const html = render(<ConnectionShareEditor {...props} />);
     expect(html).toContain("Tous les espaces d'équipe");
     expect(html).not.toContain("+ futurs");
-    expect(controls(props).get(`${PICKER}-all`)?.checked).toBe(true);
+    expect(controls(props).get(`${PICKER}-axis`)?.value).toBe("all");
     const bare = { ...props, targets: [], sharedSpaceIds: [HERE] };
     expect(render(<ConnectionShareEditor {...bare} allTeamSpaces={false} />)).toContain(
-      "1 espace d'équipe",
+      i18n.t("settings:reach.summary.teams", { count: 1 }),
     );
   });
 
@@ -153,14 +156,14 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
 
   it("leaves removing a space enabled under a lock: the owner's edits ignore it", () => {
     const found = controls({ ...base, sharedSpaceIds: [HERE], lockHint: "épinglée" });
-    expect(found.get(`${PICKER}-all`)?.disabled).toBe(false);
+    expect(found.get(`${PICKER}-axis`)?.disabled).toBe(false);
     expect(found.get(`${PICKER}-${HERE}`)?.disabled).toBeFalsy();
   });
 
   it("renders the multi-select trigger with the count", () => {
     const html = render(<ConnectionShareEditor {...base} sharedSpaceIds={[HERE, "spc_other"]} />);
     expect(html).toContain(`share-editor-${CONN}`);
-    expect(html).toContain(i18n.t("settings:integration.connection.share.count", { count: 2 }));
+    expect(html).toContain(i18n.t("settings:reach.summary.teams", { count: 2 }));
   });
 });
 

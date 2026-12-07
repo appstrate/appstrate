@@ -26,42 +26,48 @@ const EVERYONE = { personal_spaces: "all", all_team_spaces: true } as const;
 
 describe("the audience line", () => {
   const EDIT = settingsFr["audience.editAction"];
-  const line = (personal: string, teams: string) =>
-    `${settingsFr[personal as keyof typeof settingsFr]} · ${teams}`;
+  const summary = (...parts: string[]) => parts.join(" · ");
+  const teams = (count: number) =>
+    settingsFr[`reach.summary.teams_${count === 1 ? "one" : "other"}`].replace(
+      "{{count}}",
+      String(count),
+    );
+  const place = (id: string, via: "home" | "shared", state: "active" | "inactive") =>
+    ({ space_id: id, via, state, shared_by: null }) as const;
 
   it("names both axes and offers « Modifier » to a reader who may change it", () => {
     const html = render(<OrgOfferRow item={pkg()} />);
     expect(html).toContain(settingsFr["audience.label"]);
-    // Its home is a team space: one team space holds it, no personal space.
-    expect(html).toContain(
-      line(
-        "audience.personal.none.label",
-        settingsFr["audience.teams.count_one"].replace("{{count}}", "1"),
-      ),
-    );
+    // Only its home holds it: nothing beyond it, and no « Personne ».
+    expect(html).toContain(settingsFr["reach.summary.homeOnly"]);
+    expect(html).not.toContain(settingsFr["audience.personal.none.label"]);
     expect(html).toContain(EDIT);
   });
 
-  it("names the personal spaces reached and every team space, or how many hold it", () => {
-    expect(render(<OrgOfferRow item={pkg({ org_offer: ADMINS_ALL_TEAMS })} />)).toContain(
-      line("audience.personal.admins.label", settingsFr["teamSpaces.all"]),
-    );
+  it("says an offer reaching only team spaces reaches people, and counts the home out", () => {
+    const offer = { personal_spaces: "none", all_team_spaces: true } as const;
+    const html = render(<OrgOfferRow item={pkg({ org_offer: offer })} />);
+    expect(html).toContain(settingsFr["reach.team.all"]);
+    expect(html).not.toContain(settingsFr["audience.personal.none.label"]);
     const placed = pkg({
       org_offer: { personal_spaces: "all", all_team_spaces: false },
       placements: [
-        { space_id: "spc_a", via: "home", state: "active", shared_by: null },
-        { space_id: "spc_b", via: "shared", state: "inactive", shared_by: null },
+        place("spc_a", "home", "active"),
+        place("spc_b", "shared", "inactive"),
+        place("spc_c", "shared", "active"),
       ],
     });
     expect(render(<OrgOfferRow item={placed} />)).toContain(
-      line(
-        "audience.personal.all.label",
-        settingsFr["audience.teams.count_other"].replace("{{count}}", "2"),
-      ),
+      summary(settingsFr["reach.summary.personalAll"], teams(2)),
     );
-    const nowhere = pkg({ home_space_id: null, placements: [] });
-    expect(render(<OrgOfferRow item={nowhere} />)).toContain(
-      line("audience.personal.none.label", settingsFr["audience.teams.count_zero"]),
+  });
+
+  it("names the personal spaces an offer reaches, or everywhere", () => {
+    expect(render(<OrgOfferRow item={pkg({ org_offer: ADMINS_ALL_TEAMS })} />)).toContain(
+      summary(settingsFr["reach.summary.personalAdmins"], settingsFr["reach.team.all"]),
+    );
+    expect(render(<OrgOfferRow item={pkg({ org_offer: EVERYONE })} />)).toContain(
+      settingsFr["reach.summary.everywhere"],
     );
   });
 
@@ -85,7 +91,7 @@ describe("the audience line", () => {
         })}
       />,
     );
-    expect(html).toContain(settingsFr["audience.personal.none.label"]);
+    expect(html).toContain(settingsFr["reach.summary.homeOnly"]);
     expect(html).toContain(EDIT);
   });
 
@@ -137,7 +143,7 @@ describe("the audience line", () => {
         })}
       />,
     );
-    expect(html).toContain(line("audience.personal.all.label", settingsFr["teamSpaces.all"]));
+    expect(html).toContain(settingsFr["reach.summary.everywhere"]);
     expect(html).not.toContain(EDIT);
   });
 });

@@ -4,7 +4,12 @@ import { useTranslation } from "react-i18next";
 import { Badge } from "@appstrate/ui/components/badge";
 import { CellEmpty, CellText } from "../table-cells";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
-import { accessSummary, type ClientRow, type DefaultBadge } from "../../lib/integration-clients";
+import {
+  clientReachSummary,
+  type ClientRow,
+  type DefaultBadge,
+} from "../../lib/integration-clients";
+import { reachSummaryText } from "../../lib/reach-summary";
 
 /** A space's badge in the « Par défaut dans » column; the working space's carries the success tint. */
 function SpaceDefaultBadge({ spaceId, working }: { spaceId: string; working: boolean }) {
@@ -57,26 +62,12 @@ export function OwnerCell({ row }: { row: ClientRow }) {
   );
 }
 
-/** Where the client serves: « Tous les espaces », its home alone, or the axes and chosen spaces. */
+/** Where the client serves: the one summary of `reach-summary`, or its source when the platform provides it. */
 export function AccessCell({ row }: { row: ClientRow }) {
   const { t } = useTranslation("settings");
-  const summary = accessSummary(row.client);
   const text = row.client.auto_provisioned
     ? t("source.autoProvisioned")
-    : summary.kind === "everywhere"
-      ? t("integration.clients.access.everywhere")
-      : summary.kind === "home"
-        ? t("integration.clients.access.home")
-        : [
-            summary.personal ? t("integration.clients.access.personal") : null,
-            summary.allTeams
-              ? t("integration.clients.access.allTeams")
-              : summary.teamCount > 0
-                ? t("integration.clients.access.teams", { count: summary.teamCount })
-                : null,
-          ]
-            .filter(Boolean)
-            .join(" · ");
+    : reachSummaryText(t, clientReachSummary(row.client), t("reach.summary.homeOnly"));
   return (
     <span className="min-w-0" data-testid={`oauth-client-access-${row.client.client_ref}`}>
       <CellText title={text}>{text}</CellText>

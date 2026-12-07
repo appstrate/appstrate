@@ -9,6 +9,7 @@
  * (`org_default_ref`), which reaches every space. What the caller may do to a row is its `actions`.
  */
 
+import { reachSummary, sameAxes, type ReachSummary } from "./reach-summary";
 import type {
   IntegrationClient,
   IntegrationClientDefault,
@@ -171,10 +172,7 @@ export function clientAccessRequests(
   teamSpaceIds: readonly string[],
 ): ClientAccessRequest[] {
   const requests: ClientAccessRequest[] = [];
-  if (
-    current.personal_spaces !== next.personal_spaces ||
-    current.all_team_spaces !== next.all_team_spaces
-  ) {
+  if (!sameAxes(current, next)) {
     requests.push({
       kind: "axes",
       body: { personal_spaces: next.personal_spaces, all_team_spaces: next.all_team_spaces },
@@ -199,23 +197,31 @@ export function accessNarrows(current: ClientAccess, next: ClientAccess): boolea
   return current.space_ids.some((id) => !next.space_ids.includes(id));
 }
 
-/** How the « Accès » column sums a client up. */
-export type AccessSummary =
-  | { kind: "everywhere" }
-  | { kind: "home" }
-  | { kind: "parts"; personal: boolean; allTeams: boolean; teamCount: number };
+/** How the « Accès » column sums a client up: the one rule of `reach-summary`. */
+export function clientReachSummary(client: IntegrationClient): ReachSummary {
+  return reachSummary(client, client.space_ids, client.home_space_id);
+}
 
-export function accessSummary(client: IntegrationClient): AccessSummary {
-  if (reachesEverySpace(client)) return { kind: "everywhere" };
-  const personal = client.personal_spaces === "all";
-  if (!personal && !client.all_team_spaces && client.space_ids.length === 0)
-    return { kind: "home" };
-  return {
-    kind: "parts",
-    personal,
-    allTeams: client.all_team_spaces,
-    teamCount: client.space_ids.length,
-  };
+/**
+ * What the dialog's list shows of one team space: ticked when chosen, and locked from what is
+ * STORED, never from the draft: a space the client already serves is the governor's to remove (and
+ * to put back); one it does not serve needs `integrations:configure` there.
+ */
+export function clientSpaceRow(
+  stored: readonly string[],
+  chosen: readonly string[],
+  spaceId: string,
+  governs: boolean,
+): { checked: boolean; disabled: boolean } {
+  return { checked: chosen.includes(spaceId), disabled: !stored.includes(spaceId) && !governs };
+}
+
+/** The team spaces the client serves one by one as stored: every one under the team axis. */
+export function storedClientSpaceIds(
+  current: ClientAccess,
+  teamSpaceIds: readonly string[],
+): readonly string[] {
+  return current.all_team_spaces ? teamSpaceIds : current.space_ids;
 }
 
 // ─────────────────────────────────────────────

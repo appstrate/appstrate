@@ -7,7 +7,6 @@ import {
   offerNarrows,
   offerToWrite,
   placedTeamSpaces,
-  sameOffer,
   teamSpacePredicate,
   widenOffer,
 } from "../org-offer-change.ts";
@@ -20,19 +19,13 @@ const ADMINS_TEAMS: OrgOffer = { personal_spaces: "admins", all_team_spaces: tru
 const OFFERS = [NO_OFFER, ADMINS, TEAMS, EVERYONE];
 const NOTHING = { personal: false, teams: false };
 
-describe("offerToWrite, sameOffer", () => {
+describe("offerToWrite", () => {
   it("sends an offer reaching something as is, and withdraws one reaching nothing", () => {
     expect([offerToWrite(ADMINS), offerToWrite(TEAMS), offerToWrite(NO_OFFER)]).toEqual([
       ADMINS,
       TEAMS,
       null,
     ]);
-  });
-
-  it("compares offers by both axes", () => {
-    expect(sameOffer(EVERYONE, { ...EVERYONE })).toBe(true);
-    expect(sameOffer(EVERYONE, { ...EVERYONE, all_team_spaces: false })).toBe(false);
-    expect(sameOffer(EVERYONE, { ...EVERYONE, personal_spaces: "admins" })).toBe(false);
   });
 });
 

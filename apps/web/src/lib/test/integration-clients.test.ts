@@ -6,7 +6,9 @@ import {
   INHERIT_ORG_DEFAULT,
   WHOLE_ORGANIZATION_ACCESS,
   accessNarrows,
-  accessSummary,
+  clientReachSummary,
+  clientSpaceRow,
+  storedClientSpaceIds,
   adoptableSystemClientRefs,
   clientAccessOf,
   clientAccessRequests,
@@ -628,34 +630,40 @@ describe("access", () => {
     });
   });
 
-  describe("accessSummary", () => {
-    it("sums a client reaching every space up as everywhere", () => {
-      expect(accessSummary(everywhere("a"))).toEqual({ kind: "everywhere" });
+  describe("clientReachSummary", () => {
+    it("counts the chosen team spaces, the home aside", () => {
+      expect(clientReachSummary(client("a"))).toEqual({ personal: "none", teams: 0 });
+      expect(clientReachSummary(everywhere("a"))).toEqual({ personal: "all", teams: "all" });
+      const own = client("a", { space_ids: ["spc_1", "spc_2"] });
+      expect(clientReachSummary(own)).toEqual({ personal: "none", teams: 2 });
+      expect(clientReachSummary(client("a", { space_ids: [own.home_space_id, "spc_1"] }))).toEqual({
+        personal: "none",
+        teams: 1,
+      });
+    });
+  });
+
+  describe("clientSpaceRow, storedClientSpaceIds", () => {
+    it("locks a space from what is stored, never from the draft", () => {
+      // Stored and unticked in the draft: still the governor's to put back.
+      expect(clientSpaceRow(["spc_1"], [], "spc_1", false)).toEqual({
+        checked: false,
+        disabled: false,
+      });
+      // Not stored: ticking it needs the permission there, and the tick does not unlock it.
+      expect(clientSpaceRow(["spc_1"], ["spc_2"], "spc_2", false)).toEqual({
+        checked: true,
+        disabled: true,
+      });
+      expect(clientSpaceRow([], [], "spc_2", true).disabled).toBe(false);
     });
 
-    it("sums a client reaching only its home up as home", () => {
-      expect(accessSummary(client("a"))).toEqual({ kind: "home" });
-    });
-
-    it("sums up the parts otherwise, counting the chosen team spaces", () => {
-      expect(accessSummary(client("a", { personal_spaces: "all" }))).toEqual({
-        kind: "parts",
-        personal: true,
-        allTeams: false,
-        teamCount: 0,
-      });
-      expect(accessSummary(client("a", { all_team_spaces: true }))).toEqual({
-        kind: "parts",
-        personal: false,
-        allTeams: true,
-        teamCount: 0,
-      });
-      expect(accessSummary(client("a", { space_ids: ["spc_1", "spc_2"] }))).toEqual({
-        kind: "parts",
-        personal: false,
-        allTeams: false,
-        teamCount: 2,
-      });
+    it("stores every team space under the team axis, else the chosen ones", () => {
+      expect(storedClientSpaceIds(access({ all_team_spaces: true }), ["a", "b"])).toEqual([
+        "a",
+        "b",
+      ]);
+      expect(storedClientSpaceIds(access({ space_ids: ["a"] }), ["a", "b"])).toEqual(["a"]);
     });
   });
 });

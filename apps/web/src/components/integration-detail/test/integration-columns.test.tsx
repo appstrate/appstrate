@@ -250,11 +250,11 @@ describe("the owner and access columns", () => {
     expect(access({ personal_spaces: "all", all_team_spaces: true })).toContain("Tous les espaces");
     expect(access({})).toContain("Son espace seulement");
     expect(access({ personal_spaces: "all", space_ids: ["spc_1", "spc_2"] })).toContain(
-      "Espaces personnels · 2 autres espaces d’équipe",
+      "Tous les espaces personnels · 2 espaces d'équipe",
     );
-    expect(access({ personal_spaces: "all" })).toContain("Espaces personnels");
-    expect(access({ all_team_spaces: true })).toContain("Tous les espaces d’équipe");
-    expect(access({ space_ids: ["spc_1"] })).toContain("1 autre espace d’équipe");
+    expect(access({ personal_spaces: "all" })).toContain("Tous les espaces personnels");
+    expect(access({ all_team_spaces: true })).toContain("Tous les espaces d'équipe");
+    expect(access({ space_ids: ["spc_1"] })).toContain("1 espace d'équipe");
   });
 
   it("calls an auto-provisioned client what it is, whatever it reaches", async () => {

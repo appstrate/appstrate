@@ -49,6 +49,12 @@ afterAll(() => stubs.forEach((stub) => stub.mockRestore()));
 
 function harness(beforeActivate?: (spaceId: string) => Promise<boolean>) {
   const qc = new QueryClient();
+  invalidated.length = 0;
+  const invalidate = qc.invalidateQueries.bind(qc);
+  qc.invalidateQueries = (filters?: { queryKey?: readonly unknown[] }) => {
+    if (filters?.queryKey) invalidated.push(filters.queryKey[0] as string);
+    return invalidate(filters);
+  };
   const key = ["get", "/api/library", {}];
   const library = { spaces: [], packages: { agent: [], skill: [], integration: [] } };
   let fetches = 0;
@@ -69,6 +75,7 @@ function Probe({ use }: { use: () => void }) {
   return null;
 }
 
+const invalidated: string[] = [];
 const OFFER = "PUT /api/packages/{scope}/{name}/org-offer";
 const ACTIVATE = "POST /api/spaces/{id}/packages spc_3";
 const DEACTIVATE = "DELETE /api/spaces/{id}/packages/{scope}/{name} spc_4";
@@ -85,6 +92,16 @@ describe("useAudienceSave", () => {
       DEACTIVATE,
     ]);
     expect(fetches()).toBe(1);
+  });
+
+  it("refreshes the schedules caches, whether the save went through or stopped", async () => {
+    await harness().save(STEPS);
+    expect(invalidated).toContain("schedules");
+    expect(invalidated).toContain("schedule");
+    refuse.add(REMOVE_SHARE);
+    const stopped = harness();
+    await expect(stopped.save(STEPS)).rejects.toBeInstanceOf(ApiError);
+    expect(invalidated).toContain("schedules");
   });
 
   it("leaves an activation `beforeActivate` takes over unwritten", async () => {

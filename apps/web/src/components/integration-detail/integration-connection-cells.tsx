@@ -46,7 +46,8 @@ import { useCurrentOrgId } from "../../hooks/use-org";
 import type { ConnectionRow } from "../../lib/connection-rows";
 import { spaceHeader } from "../../lib/scoping-headers";
 import { connectionShareTargets } from "../../lib/connection-share-targets";
-import { useOrgSpaces, useSpaceLabelOf } from "../../hooks/use-spaces";
+import { useSpaceLabelOf } from "../../hooks/use-spaces";
+import { useTeamSpaceTargets } from "../../hooks/use-team-space-targets";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useCanReach } from "../../hooks/use-can-reach";
 import { packageDetailPath } from "../../lib/package-paths";
@@ -182,12 +183,11 @@ export function SharingCell({
   const shareConnection = useConnectionShare("share", packageId, spaceId);
   const allTeamSpacesSharing = useConnectionShareAllTeamSpaces(packageId, spaceId);
   const unshareConnection = useConnectionShare("unshare", packageId, spaceId);
-  const orgId = useCurrentOrgId();
   const { text: lockText } = useLockText(connection, packageId, isAdmin, lockKey);
   const { on } = useOverviewMode();
   const labelOf = useSpaceLabelOf();
   // Only the owner carries either list.
-  const { data: orgSpaces } = useOrgSpaces(canShare ? orgId : null);
+  const { targets: orgSpaces } = useTeamSpaceTargets({ enabled: canShare });
   const shareTargets = useMemo(
     () =>
       connectionShareTargets(
