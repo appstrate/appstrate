@@ -7,14 +7,12 @@ import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
-import type {
-  IntegrationClient,
-  IntegrationManifestView,
-} from "../../../hooks/use-integrations.ts";
+import type { IntegrationManifestView } from "../../../hooks/use-integrations.ts";
 import type { ConnectionRow } from "../../../lib/connection-rows.ts";
 import type { ClientRow } from "../../../lib/integration-clients.ts";
 import type { DataColumn } from "../../data-table.tsx";
 import { useConnectionColumns, useIntegrationClientColumns } from "../integration-columns.tsx";
+import { integrationClient, type ClientOverrides } from "../../../test/integration-client.ts";
 
 await i18nReady;
 afterAll(() => i18n.changeLanguage("fr"));
@@ -56,31 +54,8 @@ describe("the connection expiry column", () => {
   });
 });
 
-function clientRow(
-  over: Partial<IntegrationClient> = {},
-  rowOver: Partial<ClientRow> = {},
-): ClientRow {
-  const client: IntegrationClient = {
-    client_ref: "icl_a",
-    home_space_id: "spc_home",
-    all_personal_spaces: false,
-    all_team_spaces: false,
-    space_ids: [],
-    actions: { edit: true, delete: true, manage_access: true },
-    client_id: "icl_a.apps.example.com",
-    client_id_fingerprint: null,
-    last_refresh_error: null,
-    last_refresh_error_at: null,
-    auto_provisioned: false,
-    has_client_secret: true,
-    token_endpoint_auth_method: null,
-    redirect_uri: null,
-    system_client_ref: null,
-    available: true,
-    connection_count: 0,
-    createdAt: "2026-01-01T00:00:00.000Z",
-    ...over,
-  };
+function clientRow(over: ClientOverrides = {}, rowOver: Partial<ClientRow> = {}): ClientRow {
+  const client = integrationClient("icl_a", over);
   return {
     client,
     reachesHere: true,
@@ -159,23 +134,29 @@ describe("the client table's columns", () => {
 });
 
 describe("what may be done to an OAuth client follows the server's verdict", () => {
-  it("offers each action the client's `actions` grants", () => {
+  it("offers each action the client's `allowed_actions` grants", () => {
     expect(offeredActions(clientRow())).toEqual({ edit: true, access: true, delete: true });
-    expect(
-      offeredActions(clientRow({ actions: { edit: false, delete: false, manage_access: true } })),
-    ).toEqual({ edit: false, access: true, delete: false });
-    expect(
-      offeredActions(clientRow({ actions: { edit: true, delete: true, manage_access: false } })),
-    ).toEqual({ edit: true, access: false, delete: true });
-    expect(
-      offeredActions(clientRow({ actions: { edit: false, delete: false, manage_access: false } })),
-    ).toEqual({ edit: false, access: false, delete: false });
+    expect(offeredActions(clientRow({ allowed_actions: ["manage_access"] }))).toEqual({
+      edit: false,
+      access: true,
+      delete: false,
+    });
+    expect(offeredActions(clientRow({ allowed_actions: ["edit", "delete"] }))).toEqual({
+      edit: true,
+      access: false,
+      delete: true,
+    });
+    expect(offeredActions(clientRow({ allowed_actions: [] }))).toEqual({
+      edit: false,
+      access: false,
+      delete: false,
+    });
   });
 
   it("offers an adopted platform client's server-granted actions, not an edit the server withholds", () => {
     const row = clientRow({
       ...ADOPTED,
-      actions: { edit: false, delete: true, manage_access: true },
+      allowed_actions: ["delete", "manage_access"],
     });
     expect(offeredActions(row)).toEqual({ edit: false, access: true, delete: true });
   });
@@ -244,7 +225,7 @@ describe("the owner and access columns", () => {
 
   it("sums the access up in words, in French", async () => {
     await i18n.changeLanguage("fr");
-    const access = (over: Partial<IntegrationClient>) =>
+    const access = (over: ClientOverrides) =>
       render(<>{clientColumnCell("access")(clientRow(over))}</>);
 
     expect(access({ all_personal_spaces: true, all_team_spaces: true })).toContain(
@@ -277,7 +258,7 @@ describe("the default-in and connections columns", () => {
     await i18n.changeLanguage("fr");
     expect(render(<>{clientColumnCell("defaultIn")(orgRow)}</>)).toContain("Organisation");
     expect(render(<>{clientColumnCell("connections")(orgRow)}</>)).toContain(
-      "3 dans l’organisation",
+      "3 dans l'organisation",
     );
   });
 
@@ -292,9 +273,9 @@ describe("the default-in and connections columns", () => {
     await i18n.changeLanguage("fr");
     expect(
       render(<>{clientColumnCell("connections")(clientRow({ connection_count: 1 }))}</>),
-    ).toContain("1 dans l’organisation");
+    ).toContain("1 dans l'organisation");
     expect(render(<>{clientColumnCell("connections")(clientRow())}</>)).toContain(
-      "Aucune dans l’organisation",
+      "Aucune dans l'organisation",
     );
   });
 });

@@ -20,6 +20,7 @@ const STEPS: SaveStep[] = [
   {
     kind: "access",
     access: { all_personal_spaces: true, all_team_spaces: false, space_ids: ["spc_2"] },
+    activating: [],
   },
   { kind: "space", spaceId: "spc_3", verb: "activate" },
   { kind: "space", spaceId: "spc_4", verb: "deactivate" },
@@ -28,6 +29,7 @@ const STEPS: SaveStep[] = [
 /** Records each write as « METHOD path target »; a call in `refuse` rejects, once. */
 const calls: string[] = [];
 const refuse = new Set<string>();
+let warnings: unknown[] = [];
 const stubs = (["PUT", "POST", "DELETE"] as const).map((method) =>
   spyOn(client, method).mockImplementation(((path: string, init: unknown) => {
     const { params, body } = init as {
@@ -38,16 +40,17 @@ const stubs = (["PUT", "POST", "DELETE"] as const).map((method) =>
     calls.push([method, path, target].filter(Boolean).join(" "));
     if (refuse.delete(`${method} ${path}`))
       return Promise.reject(new ApiError("forbidden", "refused", 403));
-    return Promise.resolve({ data: { warnings: [] }, response: new Response() });
+    return Promise.resolve({ data: { warnings }, response: new Response() });
   }) as never),
 );
 afterEach(() => {
   calls.length = 0;
   refuse.clear();
+  warnings = [];
 });
 afterAll(() => stubs.forEach((stub) => stub.mockRestore()));
 
-function harness(beforeActivate?: (spaceId: string) => Promise<boolean>) {
+function harness(options?: Parameters<typeof useAudienceSave>[1]) {
   const qc = new QueryClient();
   invalidated.length = 0;
   const invalidate = qc.invalidateQueries.bind(qc);
@@ -65,7 +68,7 @@ function harness(beforeActivate?: (spaceId: string) => Promise<boolean>) {
     staleTime: Infinity,
   }).subscribe(() => {});
   let save!: ReturnType<typeof useAudienceSave>;
-  render(<Probe use={() => (save = useAudienceSave("@acme/notes", beforeActivate))} />, {
+  render(<Probe use={() => (save = useAudienceSave("@acme/notes", options))} />, {
     queryClient: qc,
   });
   return { save: (steps: readonly SaveStep[]) => save.mutateAsync(steps), fetches: () => fetches };
@@ -99,9 +102,20 @@ describe("useAudienceSave", () => {
   });
 
   it("leaves an activation `beforeActivate` takes over unwritten", async () => {
-    await harness(async (spaceId) => spaceId === "spc_3").save(STEPS);
+    await harness({ beforeActivate: async (spaceId) => spaceId === "spc_3" }).save(STEPS);
     expect(calls).not.toContain(ACTIVATE);
     expect(calls).toContain(DEACTIVATE);
+  });
+
+  it("hands over the offer's warnings even when a later step is refused", async () => {
+    warnings = [{ package_id: "@acme/gmail" }];
+    const heard: unknown[] = [];
+    refuse.add("POST /api/spaces/{id}/packages");
+    const { save } = harness({ onOffered: (offered) => heard.push(offered) });
+    await expect(save(STEPS)).rejects.toBeInstanceOf(ApiError);
+    expect(heard).toEqual([
+      { offer: { all_personal_spaces: true, all_team_spaces: false }, warnings },
+    ]);
   });
 
   it("stops at a refused step with its ApiError, and still refreshes once", async () => {

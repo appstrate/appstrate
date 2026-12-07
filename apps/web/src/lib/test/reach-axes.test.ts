@@ -2,30 +2,14 @@
 
 import { describe, expect, it } from "bun:test";
 import {
+  accessAfterAxis,
+  accessAfterToggle,
   chosenWhenTeamAxisOff,
   sameAccess,
-  sameAxes,
   sameIds,
   type ReachAccess,
-  type ReachAxes,
   type SubjectAccess,
 } from "../reach-axes.ts";
-
-const axes = (over: Partial<ReachAxes> = {}): ReachAxes => ({
-  all_personal_spaces: false,
-  all_team_spaces: false,
-  ...over,
-});
-
-describe("sameAxes", () => {
-  it("compares both axes", () => {
-    expect(sameAxes(axes({ all_personal_spaces: true }), axes({ all_personal_spaces: true }))).toBe(
-      true,
-    );
-    expect(sameAxes(axes(), axes({ all_team_spaces: true }))).toBe(false);
-    expect(sameAxes(axes(), axes({ all_personal_spaces: true }))).toBe(false);
-  });
-});
 
 describe("sameIds", () => {
   it("compares the ids in order", () => {
@@ -72,5 +56,54 @@ describe("chosenWhenTeamAxisOff", () => {
 
   it("lists the chosen first", () => {
     expect(chosenWhenTeamAxisOff(["b"], ["a", "b"])).toEqual(["b", "a"]);
+  });
+});
+
+describe("accessAfterAxis", () => {
+  const TEAMS = ["spc_1", "spc_2", "spc_3"];
+  const client = (over: Partial<ReachAccess> = {}): ReachAccess => ({
+    all_personal_spaces: true,
+    all_team_spaces: false,
+    space_ids: [],
+    ...over,
+  });
+
+  it("empties the chosen list when the axis goes on, keeping the personal axis", () => {
+    const draft = client({ space_ids: ["spc_2"] });
+    expect(accessAfterAxis(draft, draft, true, TEAMS)).toEqual(
+      client({ all_team_spaces: true, space_ids: [] }),
+    );
+  });
+
+  it("chooses every team space the stored axis reached when it goes off", () => {
+    const stored = client({ all_team_spaces: true });
+    expect(accessAfterAxis(stored, stored, false, TEAMS)).toEqual(client({ space_ids: TEAMS }));
+  });
+
+  it("returns to the stored list, not the draft, when an axis turned on in the draft goes off", () => {
+    const stored = client({ space_ids: ["spc_2"] });
+    const draft = accessAfterAxis(client({ space_ids: ["spc_1"] }), stored, true, TEAMS);
+    expect(accessAfterAxis(draft, stored, false, TEAMS)).toEqual(stored);
+  });
+
+  it("keeps a connection's shape: no personal axis appears", () => {
+    const stored: SubjectAccess = { all_team_spaces: true, space_ids: [] };
+    expect(accessAfterAxis(stored, stored, false, ["spc_1"])).toEqual({
+      all_team_spaces: false,
+      space_ids: ["spc_1"],
+    });
+  });
+});
+
+describe("accessAfterToggle", () => {
+  it("adds a ticked space last and drops an unticked one, the axes untouched", () => {
+    const draft: ReachAccess = {
+      all_personal_spaces: true,
+      all_team_spaces: false,
+      space_ids: ["a", "b"],
+    };
+    expect(accessAfterToggle(draft, "c", true)).toEqual({ ...draft, space_ids: ["a", "b", "c"] });
+    expect(accessAfterToggle(draft, "a", false)).toEqual({ ...draft, space_ids: ["b"] });
+    expect(accessAfterToggle(draft, "a", true)).toEqual({ ...draft, space_ids: ["b", "a"] });
   });
 });

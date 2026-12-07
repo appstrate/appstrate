@@ -16,6 +16,7 @@ const [TITLE, CHANGE] = [t("audience.owner.title"), t("audience.owner.change")] 
 const TEAM = t("packages.homeTeam");
 const ORG = t("packages.homeOrg");
 const PERSONAL = t("packages.homePersonal");
+const TEAM_INTEGRATION = i18n.t("settings:packages.homeTeam", { context: "integration" });
 
 const space = (overrides: Partial<Extract<OwnerSpace, { personal: boolean }>> = {}) => ({
   ...{ id: "spc_team", name: "Studio", personal: false, icon: null, color: null },
@@ -45,6 +46,8 @@ const CASES: [string, OwnerSpace, object, string[], string[]][] = [
     [MEMBERS],
   ],
   ["no members link without access to the home", team, {}, [], [MEMBERS]],
+  ["an integration's pronoun", team, { type: "integration" }, [TEAM_INTEGRATION], [TEAM]],
+  ["no editors sentence for a subject that is no package", team, { type: undefined }, [], [TEAM]],
   [
     "a name alone: no editors, no members",
     { name: "Coffre" },
@@ -66,7 +69,7 @@ const CASES: [string, OwnerSpace, object, string[], string[]][] = [
 describe("AudienceOwner", () => {
   for (const [name, owner, callbacks, yes, no] of CASES) {
     it(name, () => {
-      const html = render(<AudienceOwner space={owner} {...callbacks} />);
+      const html = render(<AudienceOwner space={owner} type="agent" {...callbacks} />);
       for (const text of yes) expect(html).toContain(text);
       for (const text of no) expect(html).not.toContain(text);
     });

@@ -106,12 +106,21 @@ type AudienceFacts = Pick<
 >;
 
 /**
- * Whether « Accès » is the reader's to open: they may set the organization offer, share the
- * package, move its home, or hold a placement deed in one of the library's spaces. The dialog
- * enables only what they may change.
+ * The facts a package's detail also carries that open « Accès » on their own: the reader may set
+ * the organization offer, share the package or move its home.
+ */
+export function homeOpensAudience(
+  pkg: Pick<LibraryPackageItem, "org_offerable" | "home_shareable" | "home_writable">,
+): boolean {
+  return pkg.org_offerable || pkg.home_shareable || pkg.home_writable;
+}
+
+/**
+ * Whether « Accès » is the reader's to open: {@link homeOpensAudience}, or a placement deed in one
+ * of the library's spaces. The dialog enables only what they may change.
  */
 export function mayOpenAudience(pkg: AudienceFacts): boolean {
-  if (pkg.org_offerable || pkg.home_shareable || pkg.home_writable) return true;
+  if (homeOpensAudience(pkg)) return true;
   return pkg.activation.some(({ spaceId }) => {
     return (
       activationGate(pkg, spaceId, !runsIn(pkg, spaceId)).allowed ||
@@ -139,6 +148,23 @@ export function catalogueDeeds(
     // An offer reaching every team space places the package again where it is removed.
     revokeHere: !pkg.org_offer?.all_team_spaces && mayRemoveFromSpace(pkg, currentSpaceId),
   };
+}
+
+/**
+ * What « Ajouter » does in a team space for a package not running there: `audience` opens « Accès »
+ * when activating asks the audience first ({@link audienceAsked}), `activate` switches it on,
+ * `null` when the reader may do neither.
+ */
+export function catalogueAdd(
+  pkg: Pick<
+    LibraryPackageItem,
+    "org_offer" | "org_offerable" | "active_by_default" | "activation" | "placements"
+  >,
+  spaceId: string,
+): "activate" | "audience" | null {
+  const gate = activationGate(pkg, spaceId, true);
+  if (audienceAsked(pkg, gate, pkg)) return "audience";
+  return gate.allowed ? "activate" : null;
 }
 
 type PagePlacement = Pick<CataloguePlacement, "here" | "activeIn" | "inactiveIn" | "homeSpaceId">;

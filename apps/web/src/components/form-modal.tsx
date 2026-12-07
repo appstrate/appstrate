@@ -48,7 +48,9 @@ interface FormBodyProps {
   /** Left of Cancel, for an action that belongs to the form (a connection test). */
   secondaryActions?: ReactNode;
   /** The form attributes a caller needs; a `className` replaces the default `flex flex-col gap-4`. */
-  formProps?: Pick<ComponentProps<"form">, "noValidate" | "onChange" | "className">;
+  formProps?: Pick<ComponentProps<"form">, "noValidate" | "onChange" | "className"> & {
+    "data-testid"?: string;
+  };
   children: ReactNode;
 }
 

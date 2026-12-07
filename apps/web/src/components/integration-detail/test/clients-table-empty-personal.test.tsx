@@ -49,6 +49,16 @@ function renderEmpty({
     }).queryKey,
     { object: "list", hasMore: false, default: null, org_default_ref: null, data: [] },
   );
+  // An organization integrations administrator reads the organization's list too.
+  queryClient.setQueryData(
+    $api.queryOptions("get", "/api/org-integrations/{scope}/{name}/auths/{authKey}/clients", {
+      params: {
+        path: { scope: "@acme", name: "gmail", authKey: "primary" },
+        header: { "X-Org-Id": "org_1" },
+      },
+    }).queryKey,
+    { object: "list", hasMore: false, default: null, org_default_ref: null, data: [] },
+  );
   return renderInSpace(
     <ClientsTable
       packageId={PACKAGE}
@@ -63,6 +73,7 @@ function renderEmpty({
 const TITLE = "integration.clients.emptyPersonal";
 const REGISTER = "integration.clients.emptyPersonalHintRegister";
 const ASK = "integration.clients.emptyPersonalHintAsk";
+const ADMIN = "integration.clients.emptyPersonalHintAdmin";
 
 describe("the clients table's empty state", () => {
   it("offers registering or asking an administrator to a caller who may register", () => {
@@ -71,6 +82,18 @@ describe("the clients table's empty state", () => {
     expect(html).toContain(tr(REGISTER));
     expect(html).not.toContain(tr(ASK));
     expect(html).not.toContain(tr("integration.clients.empty"));
+  });
+
+  it("tells an organization integrations administrator they may open an organization client", () => {
+    const permissions = [
+      "integrations:read",
+      "integrations:configure",
+      "org-integrations:configure",
+    ];
+    const html = renderEmpty({ personal: true, permissions });
+    expect(html).toContain(tr(ADMIN));
+    expect(html).not.toContain(tr(REGISTER));
+    expect(html).not.toContain(tr(ASK));
   });
 
   it("only says to ask an administrator to a caller who may not register", () => {

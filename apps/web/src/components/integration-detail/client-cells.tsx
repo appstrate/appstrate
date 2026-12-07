@@ -3,7 +3,8 @@
 import { useTranslation } from "react-i18next";
 import { Badge } from "@appstrate/ui/components/badge";
 import { CellEmpty, CellText } from "../table-cells";
-import { useSpaceLabelOf } from "../../hooks/use-spaces";
+import { OwnerSpaceName } from "../owner-space-name";
+import { useSpaceLabelOf, useSpaces } from "../../hooks/use-spaces";
 import type { ClientRow, DefaultBadge } from "../../lib/integration-clients";
 import { reachSummaryText } from "../../lib/reach-summary";
 
@@ -45,15 +46,18 @@ export function DefaultInCell({
   );
 }
 
-/** The space a client lives in; one the reader's listing does not resolve (a member's personal space) is said so. */
+/** The client's owner, named as « Accès » names it; a home the reader's listing lacks (a member's personal space) is said so. */
 export function OwnerCell({ row }: { row: ClientRow }) {
   const { t } = useTranslation("settings");
-  const label = useSpaceLabelOf()(row.client.home_space_id);
+  const { data: spaces } = useSpaces();
+  const home = spaces?.find((space) => space.id === row.client.home_space_id);
   return (
     <span className="min-w-0" data-testid={`oauth-client-owner-${row.client.client_ref}`}>
-      <CellText title={label ?? undefined} className="text-sm">
-        {label ?? t("integration.clients.owner.hidden")}
-      </CellText>
+      {home ? (
+        <OwnerSpaceName space={home} />
+      ) : (
+        <CellText className="text-sm">{t("integration.clients.owner.hidden")}</CellText>
+      )}
     </span>
   );
 }
@@ -65,8 +69,8 @@ export function AccessCell({ row }: { row: ClientRow }) {
     ? t("source.autoProvisioned")
     : reachSummaryText(
         t,
-        row.client,
-        row.client.space_ids,
+        row.client.access,
+        row.client.access.space_ids,
         row.client.home_space_id,
         t("reach.summary.homeOnly"),
       );

@@ -16,8 +16,8 @@ import type { ReachAccess } from "../lib/reach-axes";
 import {
   activationGate,
   audienceAsked,
+  catalogueDeeds,
   mayOpenAudience,
-  mayRemoveFromSpace,
   offerUnset,
   runsIn,
   type ActivationGate,
@@ -228,12 +228,14 @@ export function libraryRow(
 /**
  * What `/api/library` says to the reader across spaces: `audience`, « Gérer l'accès… » is theirs
  * (`mayOpenAudience`, the one criterion of the page's menu and its availability card);
- * `activatable`, somewhere it does not run they may switch it on.
+ * `activatable`, somewhere it does not run they may switch it on. `enabled: false` reads nothing:
+ * both are `false`.
  */
 export function usePackageAcrossSpaces(packageId: string, { enabled = true } = {}) {
-  const { data } = useCatalogueLibrary({ enabled });
+  const { data, isLoading } = useCatalogueLibrary({ enabled });
   const row = enabled ? libraryRow(data, packageId) : undefined;
   return {
+    loading: isLoading,
     audience: !!row && mayOpenAudience(row),
     activatable:
       !!row &&
@@ -245,8 +247,8 @@ export function usePackageAcrossSpaces(packageId: string, { enabled = true } = {
 
 /**
  * The working space's deeds on one package, from its library: `deactivatable` (runs here and may
- * be switched off) and `removable` (a share the reader may take out). `setActive` performs a
- * switch.
+ * be switched off) and `removable` (the catalogue's « Retirer »: a share the reader may take out,
+ * unless an offer would place it again). `setActive` performs a switch.
  */
 export function usePackagePlacement(packageId: string, { enabled = true } = {}) {
   const setActive = useSetPackageActive();
@@ -255,7 +257,7 @@ export function usePackagePlacement(packageId: string, { enabled = true } = {}) 
   const row = enabled ? libraryRow(data, packageId) : undefined;
   return {
     deactivatable: !!row && !!here && runsIn(row, here) && activationGate(row, here, false).allowed,
-    removable: !!row && mayRemoveFromSpace(row, here),
+    removable: !!row && catalogueDeeds(row, here).revokeHere,
     setActive: (spaceId: string, active: boolean, options?: { onSuccess?: () => void }) =>
       setActive.mutate({ spaceId, packageId, active }, options),
     pending: setActive.isPending,

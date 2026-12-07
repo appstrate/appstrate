@@ -11,14 +11,18 @@ import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
 import { ReachEditor } from "../reach-editor";
 import type { TeamSpace } from "../../lib/team-space";
 import { reachSummaryText } from "../../lib/reach-summary";
-import { reachNarrowing } from "../../lib/reach-narrowing";
-import { accessAfterAxis, accessAfterToggle } from "../../lib/connection-share-targets";
-import type { ConnectionAccess } from "../../lib/reach-axes";
-import { ReachNarrowingConfirm } from "../reach-narrowing-confirm";
+import { useNarrowingGate } from "../../hooks/use-narrowing-gate";
+import {
+  accessAfterAxis,
+  accessAfterToggle,
+  sameAccess,
+  type ConnectionAccess,
+} from "../../lib/reach-axes";
 
 /**
  * The spaces a connection is shared into. Which controls show is decided by the caller from the
- * row's `allowed_actions`; the editor only renders them and reports the space to share or withdraw.
+ * row's `allowed_actions`; the editor only renders them and reports the space to share or withdraw,
+ * or, from the owner's popover, the whole access to save (confirmed first when it narrows).
  */
 export function ConnectionShareEditor({
   connectionId,
@@ -72,7 +76,18 @@ export function ConnectionShareEditor({
     return space ? t(naming, { space }) : t(plain);
   };
   const [open, setOpen] = useState(false);
-  const [asking, setAsking] = useState<ConnectionAccess | null>(null);
+  const stored = { all_team_spaces: allTeamSpaces, space_ids: sharedSpaceIds };
+  // `null`: the popover shows what is stored. Reset each time it opens.
+  const [draft, setDraft] = useState<ConnectionAccess | null>(null);
+  const gate = useNarrowingGate(
+    stored,
+    targets,
+    (next: ConnectionAccess) => {
+      setOpen(false);
+      onAccessChange(next);
+    },
+    { consequence: t("integration.connection.share.narrowing"), pending },
+  );
 
   if (canShare && scope === "space") {
     if (!targets.some((space) => space.id === rowSpaceId))
@@ -110,21 +125,16 @@ export function ConnectionShareEditor({
   }
 
   if (canShare) {
-    const current = { all_team_spaces: allTeamSpaces, space_ids: sharedSpaceIds };
-    const teamSpaceIds = targets.map((space) => space.id);
-    // A save that leaves spaces it reached is confirmed first, with what it leaves.
-    const save = (next: ConnectionAccess) => {
-      const { teamSpaceIds: left, personal } = reachNarrowing(current, next, teamSpaceIds);
-      if (left.length > 0 || personal) setAsking(next);
-      else onAccessChange(next);
-    };
-    const narrowing = asking
-      ? reachNarrowing(current, asking, teamSpaceIds)
-      : { teamSpaceIds: [], personal: false };
     const names = targets.filter((s) => sharedSpaceIds.includes(s.id)).map((s) => s.name);
     return (
       <>
-        <Popover open={open} onOpenChange={setOpen}>
+        <Popover
+          open={open}
+          onOpenChange={(next) => {
+            setOpen(next);
+            if (next) setDraft(null);
+          }}
+        >
           <PopoverTrigger
             render={
               <Button
@@ -149,40 +159,19 @@ export function ConnectionShareEditor({
             <ChevronsUpDown className="shrink-0 opacity-50" />
           </PopoverTrigger>
           <PopoverContent className="flex w-80 flex-col gap-3 p-3" align="start">
-            <p className="text-muted-foreground text-xs">
-              {t("integration.connection.share.help")}
-            </p>
-            <ReachEditor
-              team={{
-                all: allTeamSpaces,
-                onAllChange: canShareAllTeamSpaces
-                  ? (all) => save(accessAfterAxis(current, all, teamSpaceIds))
-                  : undefined,
-                allHelp: t("integration.connection.share.allSummary"),
-                // Each change is saved as it is made: opening to every team space is asked first.
-                confirmAll: true,
-                rows: targets.map((space) => ({
-                  space,
-                  checked: sharedSpaceIds.includes(space.id),
-                })),
-                onToggle: (spaceId, checked) => save(accessAfterToggle(current, spaceId, checked)),
-                disabled: pending,
-                testId: `share-target-${connectionId}`,
-              }}
+            <ConnectionAccessForm
+              connectionId={connectionId}
+              stored={stored}
+              draft={draft ?? stored}
+              onDraftChange={setDraft}
+              targets={targets}
+              canShareAllTeamSpaces={canShareAllTeamSpaces}
+              pending={pending}
+              onSave={gate.request}
             />
           </PopoverContent>
         </Popover>
-        <ReachNarrowingConfirm
-          open={asking !== null}
-          narrowing={narrowing}
-          spaceName={(id) => targets.find((space) => space.id === id)?.name ?? id}
-          pending={pending}
-          onConfirm={() => {
-            if (asking) onAccessChange(asking);
-            setAsking(null);
-          }}
-          onCancel={() => setAsking(null)}
-        />
+        {gate.confirm}
       </>
     );
   }
@@ -227,5 +216,70 @@ export function ConnectionShareEditor({
           )
         : "—"}
     </span>
+  );
+}
+
+/** Ids compared as sets: a draft lists them in the order they were ticked. */
+const sorted = (access: ConnectionAccess) => ({
+  ...access,
+  space_ids: [...access.space_ids].sort(),
+});
+
+/**
+ * The owner's popover body: the draft on the reach editor, then « Enregistrer », which hands the
+ * whole access to `onSave`. Leaving « Tous les espaces d'équipe » ticks every team space the
+ * stored axis reached. The caller holds the draft.
+ */
+export function ConnectionAccessForm({
+  connectionId,
+  stored,
+  draft,
+  onDraftChange,
+  targets,
+  canShareAllTeamSpaces,
+  pending,
+  onSave,
+}: {
+  connectionId: string;
+  stored: ConnectionAccess;
+  draft: ConnectionAccess;
+  onDraftChange: (next: ConnectionAccess) => void;
+  targets: readonly TeamSpace[];
+  canShareAllTeamSpaces: boolean;
+  pending: boolean;
+  onSave: (next: ConnectionAccess) => void;
+}) {
+  const { t } = useTranslation(["settings", "common"]);
+  const teamSpaceIds = targets.map((space) => space.id);
+  return (
+    <>
+      <p className="text-muted-foreground text-xs">{t("integration.connection.share.help")}</p>
+      <ReachEditor
+        team={{
+          all: draft.all_team_spaces,
+          onAllChange: canShareAllTeamSpaces
+            ? (all) => onDraftChange(accessAfterAxis(draft, stored, all, teamSpaceIds))
+            : undefined,
+          allHelp: t("integration.connection.share.allSummary"),
+          rows: targets.map((space) => ({
+            space,
+            checked: draft.all_team_spaces || draft.space_ids.includes(space.id),
+          })),
+          onToggle: (spaceId, checked) => onDraftChange(accessAfterToggle(draft, spaceId, checked)),
+          disabled: pending,
+          testId: `share-target-${connectionId}`,
+        }}
+      />
+      <Button
+        type="button"
+        size="sm"
+        className="self-end"
+        disabled={pending || sameAccess(sorted(draft), sorted(stored))}
+        onClick={() => onSave(draft)}
+        data-testid={`share-save-${connectionId}`}
+      >
+        {t("btn.save", { ns: "common" })}
+      </Button>
+    </>
   );
 }

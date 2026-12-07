@@ -166,15 +166,15 @@ export function useIntegrationClientColumns({
               label: t("integration.oauthClient.btnEdit"),
               icon: Pencil,
               onSelect: () => onEdit(row),
-              hidden: !client.actions.edit,
+              hidden: !client.allowed_actions.includes("edit"),
               testId: `oauth-client-edit-${client.client_ref}`,
             },
             {
               id: "access",
-              label: t("integration.clients.manageAccess"),
+              label: t("packages.access"),
               icon: Share2,
               onSelect: () => onManageAccess(row),
-              hidden: !client.actions.manage_access,
+              hidden: !client.allowed_actions.includes("manage_access"),
               testId: `oauth-client-manage-access-${client.client_ref}`,
             },
             {
@@ -185,7 +185,7 @@ export function useIntegrationClientColumns({
               disabled: pendingClientRef === client.client_ref,
               reason: deleteLockReason(row),
               destructive: true,
-              hidden: !client.actions.delete,
+              hidden: !client.allowed_actions.includes("delete"),
               testId: `oauth-client-delete-${client.client_ref}`,
             },
           ]}

@@ -56,6 +56,7 @@ import {
 } from "../hooks/use-library";
 import {
   activationGate,
+  catalogueAdd,
   catalogueDeeds,
   catalogueOpenPage,
   mayOpenAudience,
@@ -68,7 +69,7 @@ import {
   type CataloguePlacement,
   type PlacementState,
 } from "../lib/catalogue-placement";
-import { useUrlModal, useUrlModalTarget } from "../hooks/use-url-modal";
+import { useUrlModalTarget } from "../hooks/use-url-modal";
 import { useListParams } from "../lib/list-params";
 import { INTEGRATION_SOURCES } from "../lib/integration-collection";
 import { IntegrationSourceLabel } from "./integration-source-label";
@@ -96,7 +97,7 @@ import { RailGroup, RailHeader } from "./settings/rail-shell";
 import { RailCount } from "./settings/rail-link";
 import { SettingsHeading } from "./settings/settings-heading";
 import {
-  placedTeamSpaces,
+  placedTeamSpaceIds,
   reachesEveryTeamSpace,
   teamSpacePredicate,
 } from "../lib/org-offer-change";
@@ -274,24 +275,23 @@ export function OrgCatalogueModal({
     return !!placement && !placement.unplaced;
   });
   const rowOf = (item: Pick<CardItem, "id">) => ofKind.find((row) => row.id === item.id);
-  /** A row joins a bulk activation only when there is something the reader may switch on here. */
-  const canActivate = (item: CardItem) => {
+  /** « Ajouter » here, by `catalogueAdd`: `null` once it runs here or with no working space. */
+  const addOf = (item: CardItem) => {
     const row = rowOf(item);
-    return (
-      !!row &&
-      !!spaceId &&
-      placementById.get(item.id)?.here !== "active" &&
-      activationGate(row, spaceId, true).allowed
-    );
+    return row && spaceId && placementById.get(item.id)?.here !== "active"
+      ? catalogueAdd(row, spaceId)
+      : null;
   };
+  /** A row joins a bulk activation only when « Ajouter » switches it on: « Accès » asks one at a time. */
+  const canActivate = (item: CardItem) => addOf(item) === "activate";
   /**
    * « Tous les espaces »: `"all"` when it reaches every team space, else the team spaces holding
-   * it (`placedTeamSpaces`).
+   * it (`placedTeamSpaceIds`).
    */
   const teamReachOf = (pkg: LibraryPackageItem): "all" | number =>
-    reachesEveryTeamSpace(pkg) ? "all" : placedTeamSpaces(pkg.placements, isTeamSpace);
+    reachesEveryTeamSpace(pkg) ? "all" : placedTeamSpaceIds(pkg.placements, isTeamSpace).length;
   const addStateOf = (item: CardItem) =>
-    placementById.get(item.id)?.here === "active" ? "added" : canActivate(item) ? "addable" : null;
+    placementById.get(item.id)?.here === "active" ? "added" : addOf(item) ? "addable" : null;
   const deedsOf = (item: Pick<CardItem, "id">) => {
     const row = rowOf(item);
     return row ? catalogueDeeds(row, spaceId) : undefined;
@@ -301,9 +301,14 @@ export function OrgCatalogueModal({
   const [closures, setClosures] = useState<Closure[]>([]);
   const closure = closures[0];
   const nextClosure = () => setClosures((queue) => queue.slice(1));
-  const access = useUrlModal(ACCESS_PARAM);
-  // « Accès » on the package the URL names.
-  const accessRow = access.value ? rowOf({ id: access.value }) : undefined;
+  // « Accès » on the package the URL names, of any kind, when it is the reader's to open.
+  const access = useUrlModalTarget(
+    ACCESS_PARAM,
+    library
+      ? CATALOGUE_KINDS.flatMap((kind) => library.packages[kind]).filter(mayOpenAudience)
+      : undefined,
+  );
+  const accessRow = access.target;
   const [removing, setRemoving] = useState<RemovalTarget | null>(null);
   // « Retirer » acts in the current space only (`revokeHere`).
   const revokeHere = (item: CardItem) => {
@@ -380,7 +385,11 @@ export function OrgCatalogueModal({
         <CatalogueAddButton
           state={spaceId ? { space: addStateOf(row) } : { reach: teamReachOf(item) }}
           busy={activate.isPending}
-          onAdd={() => spaceId && void onSetActive(row, spaceId, true)}
+          onAdd={() => {
+            if (!spaceId) return;
+            if (addOf(row) === "audience") access.open(item.id);
+            else void onSetActive(row, spaceId, true);
+          }}
           onOpenAudience={mayOpenAudience(item) ? () => access.open(item.id) : undefined}
         />
       ),
@@ -761,7 +770,7 @@ export function OrgCatalogueModal({
       )}
 
       <RemoveFromSpaceConfirm removal={removing} onClose={() => setRemoving(null)} />
-      {accessRow && mayOpenAudience(accessRow) && (
+      {accessRow && (
         <PackageAudienceDialog
           item={accessRow}
           beforeActivate={(targetSpaceId) => askClosure(toCardItem(accessRow), targetSpaceId)}

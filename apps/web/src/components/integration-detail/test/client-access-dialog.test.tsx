@@ -6,11 +6,12 @@
  * locks read from what is stored, the skeleton while the spaces load.
  */
 
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 import type { IntegrationClient } from "../../../hooks/use-integrations.ts";
 import type { TestIdProps } from "../../../test/testid-walker.tsx";
+import { integrationClient, type ClientOverrides } from "../../../test/integration-client.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
@@ -20,7 +21,7 @@ const { render } = await import("../../../test/render.tsx");
 const { useSetIntegrationOAuthClientAccess } = await import("../../../hooks/use-integrations.ts");
 const { renderInSpace, testSpace } = await import("../../../test/space-context.ts");
 const { elementsByTestId } = await import("../../../test/testid-walker.tsx");
-const { $api } = await import("../../../api/client.ts");
+const { $api, client: api } = await import("../../../api/client.ts");
 const i18nModule = await import("../../../i18n.ts");
 const settingsFr = (await import("../../../locales/fr/settings.json")).default;
 
@@ -30,27 +31,8 @@ await i18nModule.default.changeLanguage("fr");
 const HOME = "spc_a";
 const HEADER = { "X-Org-Id": "org_1" };
 
-const client = (over: Partial<IntegrationClient> = {}): IntegrationClient => ({
-  client_ref: "icl_1",
-  home_space_id: HOME,
-  all_personal_spaces: false,
-  all_team_spaces: false,
-  space_ids: [],
-  actions: { edit: true, delete: true, manage_access: true },
-  client_id: "id.apps.example.com",
-  client_id_fingerprint: null,
-  last_refresh_error: null,
-  last_refresh_error_at: null,
-  auto_provisioned: false,
-  has_client_secret: true,
-  token_endpoint_auth_method: null,
-  redirect_uri: null,
-  system_client_ref: null,
-  available: true,
-  connection_count: 0,
-  createdAt: "2026-01-01T00:00:00.000Z",
-  ...over,
-});
+const client = (over: ClientOverrides = {}) =>
+  integrationClient("icl_1", { home_space_id: HOME, client_id: "id.apps.example.com", ...over });
 
 /** The org's spaces; `listed` are the ones the caller's own listing carries, with their grants. */
 function cache({
@@ -95,31 +77,68 @@ function cache({
   return qc;
 }
 
-function Harness({ client: row }: { client: IntegrationClient }) {
+type Draft = Parameters<typeof ClientAccessForm>[0]["draft"];
+type Extra = { draft?: Draft; orgDefault?: boolean; orgDefaultLocked?: boolean };
+const drafts: Draft[] = [];
+
+/** The form on `draft` (the stored access when absent); a draft change is recorded, not shown. */
+function Harness({ client: row, draft, ...over }: { client: IntegrationClient } & Extra) {
   const setAccess = useSetIntegrationOAuthClientAccess();
   return (
     <ClientAccessForm
       packageId="@acme/gmail"
       client={row}
+      orgDefault={false}
       orgDefaultLocked={false}
+      draft={draft ?? row.access}
+      onDraftChange={(next) => drafts.push(next)}
       setAccess={setAccess}
       onClose={() => {}}
+      {...over}
     />
   );
 }
 
-const page = (row: IntegrationClient, qc = cache()) =>
-  renderInSpace(<Harness client={row} />, { queryClient: qc, overview: false, spaceId: HOME });
+const page = (row: IntegrationClient, qc = cache(), extra: Extra = {}) =>
+  renderInSpace(<Harness client={row} {...extra} />, {
+    queryClient: qc,
+    overview: false,
+    spaceId: HOME,
+  });
 
-function rows(row: IntegrationClient, qc = cache()) {
+function rows(row: IntegrationClient, qc = cache(), extra: Extra = {}) {
   const items = new Map<string, TestIdProps>();
   function Probe() {
-    for (const [id, props] of elementsByTestId(<Harness client={row} />)) items.set(id, props);
+    for (const [id, props] of elementsByTestId(<Harness client={row} {...extra} />))
+      items.set(id, props);
     return null;
   }
   renderInSpace(<Probe />, { queryClient: qc, overview: false, spaceId: HOME });
   return items;
 }
+
+const puts: unknown[] = [];
+const putSpy = spyOn(api, "PUT").mockImplementation(((_path: string, init: { body: unknown }) => {
+  puts.push(init.body);
+  return Promise.resolve({ data: {}, response: new Response() });
+}) as never);
+afterEach(() => {
+  puts.length = 0;
+  drafts.length = 0;
+});
+
+/** Submits the form as the save button does, then lets the mutation start. */
+async function submit(row: IntegrationClient, extra: Extra) {
+  const form = rows(row, cache(), extra).get("oauth-client-access-form-icl_1");
+  (form?.onSubmit as (event: { preventDefault: () => void }) => void)({ preventDefault() {} });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+const access = (space_ids: string[], over: Partial<Draft> = {}): Draft => ({
+  all_personal_spaces: false,
+  all_team_spaces: false,
+  space_ids,
+  ...over,
+});
 
 const ROW = (id: string) => `oauth-client-access-team-icl_1-${id}`;
 
@@ -177,7 +196,47 @@ describe("ClientAccessForm", () => {
     const found = rows(client());
     expect(found.get("oauth-client-access-save-icl_1")?.disabled).toBe(true);
   });
+
+  it("saves a wider access at once, as one normalised body", async () => {
+    await submit(client({ space_ids: ["spc_b"] }), { draft: access(["spc_c", HOME, "spc_b"]) });
+    expect(puts).toEqual([access(["spc_b", "spc_c"])]);
+  });
+
+  it("asks before a save that withdraws a space", async () => {
+    await submit(client({ space_ids: ["spc_b", "spc_c"] }), { draft: access(["spc_b"]) });
+    expect(puts).toEqual([]);
+  });
+
+  it("holds the save, and says why, while the locked org default would stop reaching every space", () => {
+    const everywhere = client({ all_personal_spaces: true, all_team_spaces: true });
+    const narrowed = { draft: access([], { all_team_spaces: true }), orgDefaultLocked: true };
+    const found = rows(everywhere, cache(), narrowed);
+    expect(found.get("oauth-client-access-save-icl_1")?.disabled).toBe(true);
+    expect(found.has("oauth-client-access-default-locked-icl_1")).toBe(true);
+    expect(
+      rows(everywhere, cache(), { orgDefaultLocked: true }).has(
+        "oauth-client-access-default-locked-icl_1",
+      ),
+    ).toBe(false);
+  });
+
+  it("leaving a stored team axis ticks every team space it reached, keyed on what is stored", () => {
+    const axis = client({ all_team_spaces: true });
+    const found = rows(axis);
+    (found.get("oauth-client-access-team-icl_1-axis")?.onValueChange as (v: string) => void)(
+      "chosen",
+    );
+    expect(drafts).toEqual([access(["spc_b", "spc_c", "spc_hidden"])]);
+  });
+
+  it("opens on the owner, with no way to move it", () => {
+    const html = page(client());
+    expect(html).toContain('data-testid="audience-owner"');
+    expect(html).not.toContain(settingsFr["audience.owner.change"]);
+  });
 });
+
+putSpy.mockClear();
 
 describe("AccessCell", () => {
   it("sums the client's reach with its home aside: serving only its home reads as such", () => {

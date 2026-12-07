@@ -6,7 +6,11 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { offerClosureEntries } from "../org-offer-closure.ts";
+import {
+  closureAccess,
+  offerClosureEntries,
+  type OfferClosureEntry,
+} from "../org-offer-closure.ts";
 
 describe("offerClosureEntries", () => {
   it("reads the integration id from the warning's field and keeps the required flag", () => {
@@ -34,5 +38,29 @@ describe("offerClosureEntries", () => {
       },
       { id: "@acme/gmail", name: "@acme/gmail", required: false, offer: null, spaceIds: [] },
     ]);
+  });
+});
+
+describe("closureAccess", () => {
+  const entry = (offer: OfferClosureEntry["offer"]): OfferClosureEntry => ({
+    id: "@acme/slack",
+    name: "Slack",
+    required: true,
+    offer,
+    spaceIds: ["spc_x"],
+  });
+  const PERSONAL = { all_personal_spaces: true, all_team_spaces: false };
+  const TEAMS = { all_personal_spaces: false, all_team_spaces: true };
+
+  it("widens the integration's offer to the agent's, keeping its spaces chosen one by one", () => {
+    expect(closureAccess(entry(null), PERSONAL)).toEqual({ ...PERSONAL, space_ids: ["spc_x"] });
+  });
+
+  it("chooses no space once the team axis covers them all", () => {
+    expect(closureAccess(entry(PERSONAL), TEAMS)).toEqual({
+      all_personal_spaces: true,
+      all_team_spaces: true,
+      space_ids: [],
+    });
   });
 });

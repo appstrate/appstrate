@@ -1,19 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The audience line of a package on its sheet (who may change it, and the « Modifier » it offers)
- * and the `PUT …/access` request behind the dialog.
- */
+/** The audience line of a package on its sheet: who may change it, and the « Modifier » it offers. */
 
-import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 import { libraryItem as pkg } from "../../test/library-item.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { OrgOfferRow } = await import("../org-offer-row.tsx");
-const { setPackageAccess } = await import("../../hooks/use-library.ts");
-const { client } = await import("../../api/client.ts");
 const { render } = await import("../../test/render.tsx");
 const i18nModule = await import("../../i18n.ts");
 const settingsFr = (await import("../../locales/fr/settings.json")).default;
@@ -145,25 +140,5 @@ describe("the audience line", () => {
     );
     expect(html).toContain(settingsFr["reach.summary.everywhere"]);
     expect(html).not.toContain(EDIT);
-  });
-});
-
-describe("setPackageAccess", () => {
-  afterEach(() => mock.restore());
-
-  it("writes the whole access with one PUT …/access and answers the flat response", async () => {
-    const access = { ...EVERYONE, space_ids: ["spc_b"], warnings: [] };
-    const put = spyOn(client, "PUT").mockResolvedValue({
-      data: access,
-      response: new Response(),
-    });
-    const del = spyOn(client, "DELETE");
-    const answer = await setPackageAccess("@acme/notes", { ...EVERYONE, space_ids: ["spc_b"] });
-    expect(put).toHaveBeenCalledWith("/api/packages/{scope}/{name}/access", {
-      params: { path: { scope: "@acme", name: "notes" } },
-      body: { all_personal_spaces: true, all_team_spaces: true, space_ids: ["spc_b"] },
-    });
-    expect(answer).toEqual(access);
-    expect(del).not.toHaveBeenCalled();
   });
 });

@@ -28,7 +28,7 @@ import { usePermissions } from "../../hooks/use-permissions";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
 import { useOverviewMode, useWorkingSpaceWording } from "../../hooks/use-overview-mode";
 import { useCurrentSpaceId, useInOwnPersonalSpace } from "../../hooks/use-current-space";
-import { useSpaceLabelOf, useSpaces } from "../../hooks/use-spaces";
+import { usePackageOwnerOf, useSpaces } from "../../hooks/use-spaces";
 import { SettingsGroup } from "../settings/setting-row";
 import { DefaultClientField, type DefaultClientOption } from "./default-client-field";
 import { ClientAccessDialog } from "./client-access-dialog";
@@ -40,9 +40,8 @@ import {
   clientDisplayName,
   clientRows,
   defaultClient,
-  inheritRefused,
   adoptableSystemClientRefs,
-  inheritedOrgDefaultName,
+  inheritedDefaultName,
   orgDefaultChoices,
   spaceDefaultBody,
   spaceDefaultChoices,
@@ -185,7 +184,7 @@ function OAuthClientModal({
   const { mode } = target;
   const existing = target.mode === "edit" ? target.existing : undefined;
   const access = target.mode === "create" ? target.access : undefined;
-  const homeLabel = useSpaceLabelOf()(target.mode === "create" ? target.homeSpaceId : null);
+  const owner = usePackageOwnerOf()(target.mode === "create" ? target.homeSpaceId : null);
   const create = useCreateIntegrationOAuthClient();
   const update = useUpdateIntegrationOAuthClient();
   const mutation = mode === "create" ? create : update;
@@ -275,13 +274,16 @@ function OAuthClientModal({
           : t("integration.oauthClient.btnEdit")
       }
       description={
-        mode !== "create"
-          ? undefined
-          : access
-            ? t("integration.oauthClient.createFor.org")
-            : t("integration.oauthClient.createFor.space", {
-                space: homeLabel ?? t("integration.clients.owner.hidden"),
-              })
+        mode === "create" && owner
+          ? t(
+              access
+                ? "integration.oauthClient.createFor.org"
+                : "integration.oauthClient.createFor.space",
+              {
+                owner,
+              },
+            )
+          : undefined
       }
       onSubmit={submit}
       isPending={pending}
@@ -393,8 +395,9 @@ function useDefaultClientOptions(
  * The admin hub for an auth's OAuth clients, in ONE table. In a space it lists the clients
  * reaching that space; in « Tous les espaces », for an org integrations admin, every client of the
  * organization. Each row names the space the client lives in and where it serves; what may be done
- * to it is the server's verdict (`actions`): edit, « Gérer l'accès… », delete. Two fields above the
- * table choose the defaults: the working space's (its own pick, or the organization's) and, with
+ * to it is the server's verdict (`allowed_actions`): edit, « Gérer l'accès… », delete. Two fields
+ * above the table choose the defaults: the working space's (its own pick, or the one the server
+ * resolves without) and, with
  * `org-integrations:configure`, the organization's, among the clients reaching every space. A
  * registration lives in the working space and serves it alone until its access is widened, or, for
  * the whole organization, lives in the default space and serves every space. Auto-provisioned
@@ -458,23 +461,16 @@ export function ClientsTable({
   const inUse = defaultClient(spaceList);
   const spaceChoices = spaceDefaultChoices(rows);
   const orgChoices = orgDefaultChoices(rows);
-  const orgDefaultName = inheritedOrgDefaultName(rows);
+  const inheritedName = inheritedDefaultName(rows, spaceDefault);
   const spaceOptions = useDefaultClientOptions(
     spaceChoices,
     rows.find((row) => row.spaceChoice),
-    // With no org default, the server refuses « inherit » once a client reaches the space.
-    inheritRefused(rows)
-      ? {
-          value: INHERIT_ORG_DEFAULT,
-          label: t("integration.clients.inheritRefused"),
-          disabled: true,
-        }
-      : {
-          value: INHERIT_ORG_DEFAULT,
-          label: t("integration.clients.inheritFrom", {
-            client: orgDefaultName ?? t("integration.clients.inheritNone"),
-          }),
-        },
+    {
+      value: INHERIT_ORG_DEFAULT,
+      label: t("integration.clients.inheritFrom", {
+        client: inheritedName ?? t("integration.clients.inheritNone"),
+      }),
+    },
   );
   const orgDefaultRow = rows.find((row) => row.orgDefault);
   const orgOptions = useDefaultClientOptions(orgChoices, orgDefaultRow);
@@ -494,7 +490,7 @@ export function ClientsTable({
   // A parameter typed in the URL opens only what the table itself would offer.
   const editClient = useUrlModalTarget(
     EDIT_OAUTH_CLIENT_PARAM,
-    !loading ? rows.filter((row) => row.client.actions.edit) : undefined,
+    !loading ? rows.filter((row) => row.client.allowed_actions.includes("edit")) : undefined,
     (row) => integrationClientModalValue(authKey, row.client.client_ref),
     { ownsValue: (value) => integrationClientModalRef(authKey, value) !== null },
   );
@@ -652,9 +648,11 @@ export function ClientsTable({
                 </span>
               ) : personalEmpty ? (
                 t(
-                  canRegister && registerTargets.length > 0
-                    ? "integration.clients.emptyPersonalHintRegister"
-                    : "integration.clients.emptyPersonalHintAsk",
+                  registerTargets.includes("org")
+                    ? "integration.clients.emptyPersonalHintAdmin"
+                    : canRegister && registerTargets.length > 0
+                      ? "integration.clients.emptyPersonalHintRegister"
+                      : "integration.clients.emptyPersonalHintAsk",
                 )
               ) : undefined
             }
@@ -707,6 +705,7 @@ export function ClientsTable({
           key={accessRow.client.client_ref}
           packageId={packageId}
           client={accessRow.client}
+          orgDefault={accessRow.orgDefault}
           orgDefaultLocked={accessRow.client.client_ref === lockedOrgRef}
           onClose={() => setAccessRow(null)}
         />

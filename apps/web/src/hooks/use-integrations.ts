@@ -43,7 +43,7 @@ type RawIntegrationDetail =
 export type IntegrationDetailWire = Omit<RawIntegrationDetail, "manifest"> & {
   manifest: IntegrationManifestView;
 };
-/** The client a connect uses by default at a tier; `inherited` when a space follows the org's. */
+/** The client a connect uses by default at a level; `inherited` when the server resolved it for a space without a pick. */
 export type IntegrationClientDefault =
   paths["/api/integrations/{packageId}/auths/{authKey}/clients"]["get"]["responses"]["200"]["content"]["application/json"]["default"];
 /** One OAuth client offered for an integration auth: an org or space client, own credentials or an adopted platform client. Secrets never present. */
@@ -529,11 +529,29 @@ type SetSpaceDefaultClientBody =
 type SetOrgDefaultClientBody =
   paths["/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client"]["put"]["requestBody"]["content"]["application/json"];
 
-/** Refreshes both lists (a change re-badges the other). No toast when the table already shows the effect. */
+/**
+ * Refreshes both lists (a change re-badges the other) and the readiness a client can unblock. No
+ * toast when the table already shows the effect.
+ */
 function useClientMutationSuccess() {
   const qc = useQueryClient();
   return () => {
-    void invalidatePaths(qc, [SPACE_CLIENTS, ORG_CLIENTS, "/api/integrations/{packageId}"]);
+    void invalidatePaths(qc, [
+      SPACE_CLIENTS,
+      ORG_CLIENTS,
+      "/api/integrations/{packageId}",
+      "/api/agents/{scope}/{name}/connection-readiness",
+    ]);
+  };
+}
+
+/** A client write that moves its connections: every integration read, the org list, the schedules. */
+function useClientConnectionsChanged() {
+  const qc = useQueryClient();
+  return () => {
+    void invalidateIntegrationQueries(qc);
+    void invalidatePaths(qc, [ORG_CLIENTS]);
+    invalidateSchedules(qc);
   };
 }
 
@@ -665,8 +683,7 @@ export function useUpdateIntegrationOAuthClient() {
  * left and disables the schedules naming them there.
  */
 export function useSetIntegrationOAuthClientAccess() {
-  const qc = useQueryClient();
-  const clientsChanged = useClientMutationSuccess();
+  const connectionsChanged = useClientConnectionsChanged();
   return useMutation({
     // The access dialog shows a refusal above its buttons.
     meta: { errorHandledByCaller: true },
@@ -677,11 +694,7 @@ export function useSetIntegrationOAuthClientAccess() {
       );
       return data;
     },
-    onSettled: () => {
-      clientsChanged();
-      void invalidateIntegrationQueries(qc);
-      invalidateSchedules(qc);
-    },
+    onSettled: connectionsChanged,
   });
 }
 
@@ -717,17 +730,12 @@ export function useSetOrgDefaultIntegrationClient() {
 
 /** Also deletes the connections it minted, in every space. */
 export function useDeleteIntegrationOAuthClient() {
-  const qc = useQueryClient();
-  const clientsChanged = useClientMutationSuccess();
+  const connectionsChanged = useClientConnectionsChanged();
   return useMutation({
     mutationFn: async (vars: { params: ClientPath }) => {
       await client.DELETE("/api/integrations/{packageId}/oauth-clients/{clientId}", vars);
     },
-    onSuccess: () => {
-      clientsChanged();
-      // Deleting the connections it minted disables schedules naming them.
-      invalidateSchedules(qc);
-    },
+    onSuccess: connectionsChanged,
   });
 }
 

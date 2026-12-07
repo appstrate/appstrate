@@ -14,14 +14,13 @@ import { Checkbox } from "@appstrate/ui/components/checkbox";
 import { Input } from "@appstrate/ui/components/input";
 import { RadioGroup, RadioGroupItem } from "@appstrate/ui/components/radio-group";
 import { CheckboxField } from "./app-ui/checkbox-field";
-import { ConfirmModal } from "./confirm-modal";
 import { TextSkeleton } from "./loading-skeletons";
 import { SpaceName } from "./space-name";
 import { spaceLabel } from "../lib/space-label";
 import { isListedSpace, type TeamSpace } from "../lib/team-space";
 
 /** One team space of the chosen list. */
-export interface ReachRow {
+interface ReachRow {
   space: TeamSpace;
   checked: boolean;
   /** This row alone cannot be changed (a space the reader may not act in). */
@@ -34,7 +33,7 @@ export interface ReachRow {
   action?: ReactNode;
 }
 
-export interface ReachPersonal {
+interface ReachPersonal {
   title?: string;
   /** Every personal space is reached. */
   value: boolean;
@@ -52,18 +51,13 @@ export interface ReachPersonal {
   blocked?: { reason: string };
 }
 
-export interface ReachTeam {
+interface ReachTeam {
   title?: string;
   all: boolean;
   /** Absent for a reader who may not change the axis: it then only shows where it stands. */
   onAllChange?: (all: boolean) => void;
-  /** What « every team space » means for this subject, one sentence. Also the confirmation's body. */
+  /** What « every team space » means for this subject, one sentence. */
   allHelp: string;
-  /**
-   * The axis applies at once, with no Save behind it: opening to every team space is asked first. A
-   * subject edited as a draft confirms with its own Save.
-   */
-  confirmAll?: boolean;
   rows: readonly ReachRow[];
   onToggle: (spaceId: string, checked: boolean) => void;
   /** The spaces are still being read: the list is a skeleton, never an empty text. */
@@ -98,7 +92,6 @@ function PersonalAxis({
   blocked,
 }: ReachPersonal) {
   const id = useId();
-  const titleId = useId();
   const helpId = useId();
   const reasonId = useId();
   const described = [help ? helpId : null, blocked ? reasonId : null].filter(Boolean).join(" ");
@@ -106,11 +99,7 @@ function PersonalAxis({
   return (
     <>
       <section className="flex flex-col gap-2">
-        {title && (
-          <h3 id={titleId} className="text-sm font-medium">
-            {title}
-          </h3>
-        )}
+        {title && <h3 className="text-sm font-medium">{title}</h3>}
         <div className="flex items-start gap-2">
           <Checkbox
             id={id}
@@ -154,7 +143,6 @@ function TeamAxis({
   all,
   onAllChange,
   allHelp,
-  confirmAll = false,
   rows,
   onToggle,
   loading = false,
@@ -166,13 +154,13 @@ function TeamAxis({
   const idPrefix = useId();
   const titleId = useId();
   const [query, setQuery] = useState("");
-  const [confirming, setConfirming] = useState(false);
   const needle = query.trim().toLocaleLowerCase();
   const shown = needle
     ? rows.filter((row) => spaceLabel(row.space, t).toLocaleLowerCase().includes(needle))
     : rows;
   // The axis shows where it stands even for a reader who cannot move it, but not an empty choice.
   const axisShown = !!onAllChange || all;
+  const axisLocked = disabled || !onAllChange;
 
   return (
     <>
@@ -189,10 +177,8 @@ function TeamAxis({
               aria-label={title ? undefined : t("reach.team.title")}
               className="flex flex-col gap-2"
               value={all ? "all" : "chosen"}
-              onValueChange={(next) =>
-                next === "all" && confirmAll ? setConfirming(true) : onAllChange?.(next === "all")
-              }
-              disabled={disabled || !onAllChange}
+              onValueChange={(next) => onAllChange?.(next === "all")}
+              disabled={axisLocked}
               data-testid={`${testId}-axis`}
             >
               {(["all", "chosen"] as const).map((axis) => (
@@ -205,7 +191,7 @@ function TeamAxis({
                   />
                   <label
                     htmlFor={`${idPrefix}-${axis}`}
-                    className="grid cursor-pointer gap-1 leading-none"
+                    className={cn("grid gap-1 leading-none", !axisLocked && "cursor-pointer")}
                   >
                     <span className="text-sm font-medium">
                       {axis === "all" ? t("reach.team.all") : t("reach.team.chosen")}
@@ -277,20 +263,6 @@ function TeamAxis({
         </div>
       </section>
       {note}
-      {confirmAll && (
-        <ConfirmModal
-          open={confirming}
-          onClose={() => setConfirming(false)}
-          variant="default"
-          title={t("reach.confirmAll.title")}
-          description={allHelp}
-          confirmLabel={t("reach.confirmAll.confirm")}
-          onConfirm={() => {
-            setConfirming(false);
-            onAllChange?.(true);
-          }}
-        />
-      )}
     </>
   );
 }

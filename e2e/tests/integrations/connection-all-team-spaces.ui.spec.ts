@@ -3,7 +3,7 @@
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { createIntegration } from "../../helpers/seed.ts";
 
-test("an owner shares a connection with every team space from the connection picker, after confirming", async ({
+test("an owner shares a connection with every team space from the connection picker, then saves", async ({
   apiClient,
   browserCtx,
   authedPage: page,
@@ -24,8 +24,8 @@ test("an owner shares a connection with every team space from the connection pic
       new URL(r.url()).pathname === `/api/me/connections/${connectionId}/access`,
   );
   await page.getByTestId(`share-target-${connectionId}-all`).click();
-  // Opening to every team space is asked once before it is written.
-  await page.getByRole("button", { name: "Ouvrir à tous", exact: true }).click();
+  // The popover edits a draft: nothing is written until « Enregistrer ».
+  await page.getByTestId(`share-save-${connectionId}`).click();
   const response = await shared;
   expect(response.status()).toBe(200);
   expect(response.request().postDataJSON()).toEqual({ all_team_spaces: true, space_ids: [] });

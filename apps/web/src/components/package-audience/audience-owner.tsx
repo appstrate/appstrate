@@ -2,6 +2,8 @@
 
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
+import type { PackageType } from "@appstrate/core/validation";
 import { Button } from "@appstrate/ui/components/button";
 import type { SpaceListed } from "../space-name";
 import { OwnerSpaceName } from "../owner-space-name";
@@ -13,20 +15,28 @@ import { isOwnPersonalSpace } from "../../lib/own-personal-space";
 export type OwnerSpace =
   (SpaceListed & { isDefault: boolean; access: "member" | "none" }) | { name: string };
 
-const WHO_EDITS = {
-  organization: "packages.homeOrg",
-  team: "packages.homeTeam",
-  personal: "packages.homePersonal",
-} as const;
+const WHO_EDITS: Record<
+  NonNullable<ReturnType<typeof homeOwnerKind>>,
+  (t: TFunction, context?: PackageType) => string
+> = {
+  organization: (t, context) => t("packages.homeOrg", { context }),
+  team: (t, context) => t("packages.homeTeam", { context }),
+  personal: (t) => t("packages.homePersonal"),
+};
 
-/** The top of « Accès »: the owner, named as the move dialog names it; « Changer… » moves the home. */
+/**
+ * The top of « Accès »: the owner, named as the move dialog names it; « Changer… » moves the home.
+ * Who may edit it is said for a package (`type`), its pronoun agreeing with the type.
+ */
 export function AudienceOwner({
   space,
+  type,
   onMoveHome,
   disabled,
   onManageMembers,
 }: {
   space: OwnerSpace;
+  type?: PackageType;
   /** Passed by the caller only for a reader who may move the home. */
   onMoveHome?: () => void;
   /** « Changer… » is held (a save is running). */
@@ -39,7 +49,7 @@ export function AudienceOwner({
   const kind = listed && homeOwnerKind(listed);
   // A personal home that is not the reader's own gets no sentence: « yours » would be false.
   const whoEdits =
-    kind && (kind !== "personal" || isOwnPersonalSpace(listed)) ? WHO_EDITS[kind] : null;
+    type && kind && (kind !== "personal" || isOwnPersonalSpace(listed)) ? WHO_EDITS[kind] : null;
   // A personal space takes no other member (`personal_space_has_no_members`).
   const members = kind && kind !== "personal" ? onManageMembers : undefined;
   return (
@@ -52,14 +62,14 @@ export function AudienceOwner({
           ) : (
             <span className="truncate text-sm">{space.name}</span>
           )}
-          {whoEdits && <p className="text-muted-foreground text-xs">{t(whoEdits)}</p>}
+          {whoEdits && <p className="text-muted-foreground text-xs">{whoEdits(t, type)}</p>}
           {members && (
             <Link
               to="/workspace-settings/members"
               onClick={members}
               className="self-start text-xs underline"
             >
-              {t("packages.homeManageMembers")}
+              {t("packages.homeManageMembers", { context: type })}
             </Link>
           )}
         </div>

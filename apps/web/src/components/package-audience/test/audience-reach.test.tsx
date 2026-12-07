@@ -17,7 +17,7 @@ const space = (id: string, o: Partial<AudienceSpaceRow> = {}): AudienceSpaceRow 
   const after = o.after ?? "absent";
   return {
     ...{ id, name: id, member: true, after, verb: "activate", refusal: null },
-    ...{ write: null, removable: false, here: id === "spc_live" },
+    ...{ write: null, joins: false, removable: false, here: id === "spc_live" },
     checked: after === "active" || after === "viaOffer" || after === "awaitingMembers",
     ...o,
   };
@@ -46,10 +46,8 @@ function props(o: Partial<Props> = {}): Props {
       switchedOff: 0,
       offerShown: true,
       offerOnly: false,
-      warnings: { personal: false, teams: false },
     },
     type: "agent",
-    name: "Notes",
     offerEditable: true,
     hint: () => "hint",
     onPersonalChange: () => {},
@@ -152,14 +150,5 @@ describe("AudienceReach", () => {
     const plan = { ...props().plan, offerOnly: true };
     expect(controls({ plan }).get("audience-personal")?.disabled).toBe(true);
     expect(html({ plan })).toContain(settingsFr["audience.personal.activationNeedsOffer"]);
-  });
-
-  it("warns, per axis, where the save stops the package", () => {
-    const plan = { ...props().plan, warnings: { personal: true, teams: true } };
-    const out = html({ plan });
-    expect(out).toContain(
-      settingsFr["audience.personal.narrowWarning"].replace("{{name}}", "Notes"),
-    );
-    expect(out).toContain(settingsFr["audience.teams.narrowWarning"].replace("{{name}}", "Notes"));
   });
 });

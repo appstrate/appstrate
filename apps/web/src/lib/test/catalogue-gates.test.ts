@@ -10,8 +10,10 @@
 import { describe, expect, it } from "bun:test";
 import {
   activationGate,
+  catalogueAdd,
   catalogueDeeds,
   catalogueOpenPage,
+  homeOpensAudience,
   mayOpenAudience,
   mayRemoveFromSpace,
   pageSpace,
@@ -330,5 +332,63 @@ describe("mayOpenAudience", () => {
         }),
       ),
     ).toBe(false);
+  });
+});
+
+describe("homeOpensAudience", () => {
+  it("opens for each home verdict alone, and for none without one", () => {
+    expect(homeOpensAudience(packageRow("agent", [], { org_offerable: true }))).toBe(true);
+    expect(homeOpensAudience(packageRow("agent", [], { home_shareable: true }))).toBe(true);
+    expect(homeOpensAudience(packageRow("agent", [], { home_writable: true }))).toBe(true);
+    expect(homeOpensAudience(packageRow("agent", []))).toBe(false);
+  });
+});
+
+describe("catalogueAdd", () => {
+  const verdict = (activate: LibraryPackageItem["activation"][number]["activate"]) => [
+    { spaceId: "spc_new", activate, deactivate: "forbidden" as const },
+  ];
+  const running = [placement("spc_home", "home", "active")];
+
+  it("asks the audience of an offerer while no offer is set: on a refusal, or before a first use", () => {
+    const offerer = { org_offerable: true };
+    expect(
+      catalogueAdd(
+        packageRow("agent", running, { ...offerer, activation: verdict("not_offered") }),
+        "spc_new",
+      ),
+    ).toBe("audience");
+    expect(
+      catalogueAdd(
+        packageRow("agent", [], { ...offerer, activation: verdict("allowed") }),
+        "spc_new",
+      ),
+    ).toBe("audience");
+  });
+
+  it("activates where the switch is allowed and the audience is settled or already in use", () => {
+    expect(
+      catalogueAdd(
+        packageRow("agent", running, { org_offerable: true, activation: verdict("allowed") }),
+        "spc_new",
+      ),
+    ).toBe("activate");
+    expect(
+      catalogueAdd(
+        packageRow("agent", [], {
+          org_offerable: true,
+          org_offer: { all_personal_spaces: false, all_team_spaces: true },
+          activation: verdict("allowed"),
+        }),
+        "spc_new",
+      ),
+    ).toBe("activate");
+  });
+
+  it("offers nothing to a reader who may neither switch it on nor set the offer", () => {
+    expect(
+      catalogueAdd(packageRow("agent", running, { activation: verdict("not_offered") }), "spc_new"),
+    ).toBeNull();
+    expect(catalogueAdd(packageRow("agent", running, { activation: [] }), "spc_new")).toBeNull();
   });
 });

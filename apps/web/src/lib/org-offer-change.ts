@@ -15,17 +15,6 @@ export function widenOffer(own: OrgOffer | null, agent: OrgOffer): OrgOffer {
   };
 }
 
-/** Which axis reaches fewer spaces going from `current` to `next`. */
-export function offerNarrows(
-  current: OrgOffer,
-  next: OrgOffer,
-): { personal: boolean; teams: boolean } {
-  return {
-    personal: current.all_personal_spaces && !next.all_personal_spaces,
-    teams: current.all_team_spaces && !next.all_team_spaces,
-  };
-}
-
 /** The spaces a package is placed in one by one (`via: "shared"`): the `space_ids` of its access. */
 export function explicitSpaceIds(placements: LibraryPackageItem["placements"]): string[] {
   return placements
@@ -49,14 +38,6 @@ export function placedTeamSpaceIds(
         placement.via !== "home" && placement.state !== "none" && isTeamSpace(placement.space_id),
     )
     .map((placement) => placement.space_id);
-}
-
-/** How many team spaces {@link placedTeamSpaceIds} names. */
-export function placedTeamSpaces(
-  placements: LibraryPackageItem["placements"],
-  isTeamSpace: (spaceId: string) => boolean,
-): number {
-  return placedTeamSpaceIds(placements, isTeamSpace).length;
 }
 
 /**

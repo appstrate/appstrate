@@ -13,8 +13,7 @@ import {
   clientRows,
   defaultBadges,
   defaultClient,
-  inheritRefused,
-  inheritedOrgDefaultName,
+  inheritedDefaultName,
   initialClientOrigin,
   integrationClientModalRef,
   integrationClientModalValue,
@@ -29,6 +28,7 @@ import {
   spaceDefaultValue,
   type OAuthClientFormInput,
 } from "../integration-clients";
+import { integrationClient, type ClientOverrides } from "../../test/integration-client.ts";
 
 /** Creation dates interleaving the two lists; any other ref was created first. */
 const CREATED: Record<string, string> = {
@@ -39,37 +39,16 @@ const CREATED: Record<string, string> = {
 };
 
 /** A client homed in `spc_home` reaching nothing else, unless `over` widens it. */
-function client(
-  ref: string,
-  over: Partial<IntegrationClient> = {},
-  spaceIds?: string[],
-): IntegrationClient {
-  return {
-    client_ref: ref,
-    home_space_id: "spc_home",
-    all_personal_spaces: false,
-    all_team_spaces: false,
-    space_ids: [],
-    actions: { edit: true, delete: true, manage_access: true },
-    client_id: `${ref}.apps.example.com`,
-    client_id_fingerprint: null,
-    last_refresh_error: null,
-    last_refresh_error_at: null,
-    auto_provisioned: false,
-    has_client_secret: true,
-    token_endpoint_auth_method: null,
-    redirect_uri: null,
-    system_client_ref: null,
-    available: true,
-    connection_count: 0,
+function client(ref: string, over: ClientOverrides = {}, spaceIds?: string[]): IntegrationClient {
+  return integrationClient(ref, {
     ...(spaceIds ? { default_in_space_ids: spaceIds } : {}),
     createdAt: CREATED[ref] ?? "2026-01-01T00:00:00.000Z",
     ...over,
-  };
+  });
 }
 
 /** A client reaching every space of the organization, present and future. */
-function everywhere(ref: string, over: Partial<IntegrationClient> = {}, spaceIds?: string[]) {
+function everywhere(ref: string, over: ClientOverrides = {}, spaceIds?: string[]) {
   return client(ref, { all_personal_spaces: true, all_team_spaces: true, ...over }, spaceIds);
 }
 
@@ -337,12 +316,13 @@ describe("the space field's value and request body", () => {
   });
 });
 
-describe("inheritedOrgDefaultName", () => {
+describe("inheritedDefaultName", () => {
   it("names the org default, even for a space that chose its own, without the org list", () => {
-    const rows = clientRows(
-      { clients: [client("here_1"), everywhere("every_a")], ...DEFS("here_1", false, "every_a") },
-      undefined,
-    );
+    const list = {
+      clients: [client("here_1"), everywhere("every_a")],
+      ...DEFS("here_1", false, "every_a"),
+    };
+    const rows = clientRows(list, undefined);
 
     expect(rows.find((r) => r.client.client_ref === "every_a")).toMatchObject({
       orgDefault: true,
@@ -352,17 +332,31 @@ describe("inheritedOrgDefaultName", () => {
       orgDefault: false,
       spaceChoice: true,
     });
-    expect(inheritedOrgDefaultName(rows)).toBe("every_a.apps.example.com");
+    expect(inheritedDefaultName(rows, list.default)).toBe("every_a.apps.example.com");
   });
 
-  it("says none when the org has no default", () => {
-    const rows = clientRows(
-      { clients: [client("here_1")], ...DEFS("here_1", false, null) },
-      undefined,
+  it("names the default the server resolved when the space follows it, whatever else is listed", () => {
+    // The server counts only the clients a default may be: the auto-provisioned one is not.
+    const list = {
+      clients: [client("auto_1", { auto_provisioned: true }), client("here_1")],
+      ...DEFS("here_1", true, null),
+    };
+    expect(inheritedDefaultName(clientRows(list, undefined), list.default)).toBe(
+      "here_1.apps.example.com",
     );
+  });
 
-    expect(inheritedOrgDefaultName(rows)).toBeNull();
-    expect(inheritedOrgDefaultName([])).toBeNull();
+  it("names the one client reaching a space that chose its own, and none among several", () => {
+    const one = { clients: [client("here_1")], ...DEFS("here_1", false, null) };
+    expect(inheritedDefaultName(clientRows(one, undefined), one.default)).toBe(
+      "here_1.apps.example.com",
+    );
+    const several = {
+      clients: [client("here_1"), client("here_2")],
+      ...DEFS("here_1", false, null),
+    };
+    expect(inheritedDefaultName(clientRows(several, undefined), several.default)).toBeNull();
+    expect(inheritedDefaultName([], null)).toBeNull();
   });
 });
 
@@ -422,34 +416,6 @@ describe("defaultClient", () => {
   });
 });
 
-describe("inheritRefused", () => {
-  const space = [everywhere("every_a"), client("here_1"), client("here_2")];
-  const rows = (orgRef: string | null, clients = space) =>
-    clientRows({ clients, ...DEFS("here_1", false, orgRef) }, undefined);
-
-  it("refuses inherit while the org has no default and a usable client reaches the space", () => {
-    expect(inheritRefused(rows(null))).toBe(true);
-    expect(inheritRefused(rows("every_a"))).toBe(false);
-  });
-
-  it("allows inherit when no usable client reaches the space", () => {
-    expect(inheritRefused(rows(null, []))).toBe(false);
-    const gone = [client("here_1", { system_client_ref: "gmail", available: false })];
-    expect(inheritRefused(rows(null, gone))).toBe(false);
-    const auto = [client("here_1", { auto_provisioned: true })];
-    expect(inheritRefused(rows(null, auto))).toBe(false);
-  });
-
-  it("ignores a usable client the space list does not carry", () => {
-    const orgOnlyRows = clientRows(undefined, {
-      clients: [everywhere("every_a")],
-      default: null,
-      org_default_ref: null,
-    });
-    expect(inheritRefused(orgOnlyRows)).toBe(false);
-  });
-});
-
 describe("clientDisplayName", () => {
   it("names an own client by its client_id", () => {
     expect(clientDisplayName(client("a"))).toBe("a.apps.example.com");
@@ -474,14 +440,6 @@ describe("access", () => {
     ...over,
   });
 
-  it("registers a whole-organization client with every space", () => {
-    expect(WHOLE_ORGANIZATION_ACCESS).toEqual({
-      all_personal_spaces: true,
-      all_team_spaces: true,
-      space_ids: [],
-    });
-  });
-
   it("reaches every space only with the personal and the team axes both open", () => {
     expect(reachesEverySpace(access({ all_personal_spaces: true, all_team_spaces: true }))).toBe(
       true,
@@ -492,17 +450,13 @@ describe("access", () => {
   });
 
   describe("normalizeClientAccess", () => {
-    it("keeps the chosen spaces under all_team_spaces", () => {
+    it("chooses no space under all_team_spaces, which covers them all", () => {
       expect(
         normalizeClientAccess(
           access({ all_team_spaces: true, space_ids: ["spc_1", "spc_2"] }),
           "spc_home",
         ),
-      ).toEqual({
-        all_personal_spaces: false,
-        all_team_spaces: true,
-        space_ids: ["spc_1", "spc_2"],
-      });
+      ).toEqual({ all_personal_spaces: false, all_team_spaces: true, space_ids: [] });
     });
 
     it("removes the home, dedupes and sorts the chosen spaces", () => {

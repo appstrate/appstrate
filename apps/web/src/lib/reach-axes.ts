@@ -5,11 +5,6 @@ import type { components } from "../api/client";
 /** The axes every reach subject has (an org offer, an OAuth client's access); a subject without a personal axis keeps `false`. */
 export type ReachAxes = components["schemas"]["OrgOffer"];
 
-/** Whether a draft's axes are the stored ones. */
-export function sameAxes(a: ReachAxes, b: ReachAxes): boolean {
-  return a.all_personal_spaces === b.all_personal_spaces && a.all_team_spaces === b.all_team_spaces;
-}
-
 /** A package offer's or an OAuth client's whole access; a connection's has no personal axis. */
 export type ReachAccess = components["schemas"]["ReachAccess"];
 export type ConnectionAccess = components["schemas"]["ConnectionAccess"];
@@ -35,4 +30,31 @@ export function chosenWhenTeamAxisOff(
   teamSpaceIds: readonly string[],
 ): string[] {
   return [...new Set([...chosen, ...teamSpaceIds])];
+}
+
+/**
+ * The draft once the team axis moves. On, the chosen list is empty: the axis covers every team
+ * space. Off, it starts from what is STORED: every team space when the stored axis was on, the
+ * stored list otherwise.
+ */
+export function accessAfterAxis<A extends SubjectAccess>(
+  draft: A,
+  stored: SubjectAccess,
+  all: boolean,
+  teamSpaceIds: readonly string[],
+): A {
+  const kept = stored.all_team_spaces
+    ? chosenWhenTeamAxisOff(stored.space_ids, teamSpaceIds)
+    : [...stored.space_ids];
+  return { ...draft, all_team_spaces: all, space_ids: all ? [] : kept };
+}
+
+/** The draft once one team space is ticked or unticked. */
+export function accessAfterToggle<A extends SubjectAccess>(
+  draft: A,
+  spaceId: string,
+  checked: boolean,
+): A {
+  const rest = draft.space_ids.filter((id) => id !== spaceId);
+  return { ...draft, space_ids: checked ? [...rest, spaceId] : rest };
 }

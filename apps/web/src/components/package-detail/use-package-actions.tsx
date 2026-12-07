@@ -26,7 +26,8 @@ import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useSpaceAction, useSpacesFor } from "../../hooks/use-space-action";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
-import { useUrlModal } from "../../hooks/use-url-modal";
+import { useUrlModalTarget } from "../../hooks/use-url-modal";
+import { homeOpensAudience } from "../../lib/catalogue-gates";
 import { catalogueHref } from "../../lib/catalogue-link";
 import { agentCreationWithIntegrationPath } from "../../lib/creation-handoff";
 import { PACKAGE_TYPE_ICON } from "../../lib/package-type-icon";
@@ -55,6 +56,7 @@ type PackageActionsDetail = Pick<
   | "home_shareable"
   | "read_space_ids"
   | "space_ids"
+  | "availability"
 > &
   Partial<Pick<AgentDetail, "running_runs" | "version_count">> &
   Partial<Pick<OrgPackageItemDetail, "name" | "agents">>;
@@ -128,7 +130,6 @@ export function usePackageActions({
   const [deactivating, setDeactivating] = useState<string | null>(null);
   const spaceId = useCurrentSpaceId();
   const spaceLabelOf = useSpaceLabelOf();
-  const access = useUrlModal(ACCESS_PARAM);
   const navigate = useNavigate();
   const catalogue = useCatalogueEntry(type, packageId, catalogueVersion);
   // Keep the target while closing so the confirmation retains its wording during the fade.
@@ -172,7 +173,25 @@ export function usePackageActions({
 
   // The placement deeds act in the working space; in « Tous les espaces » they are the dialog's.
   const placement = usePackagePlacement(packageId, { enabled: !overview });
-  const across = usePackageAcrossSpaces(packageId);
+  // « Gérer l'accès… »: `mayOpenAudience` on the organization library row, as the availability
+  // card's « Modifier ». The detail carries the facts that open it alone (`homeOpensAudience`): the
+  // library is read only when they do not. Access is the package's, not the version's or the
+  // source's: neither `isHistoricalVersion` nor `isOwned` gates it.
+  const homeOpens =
+    !!detail &&
+    homeOpensAudience({
+      org_offerable: detail.availability?.org_offerable === true,
+      home_shareable: detail.home_shareable,
+      home_writable: detail.home_writable,
+    });
+  const across = usePackageAcrossSpaces(packageId, { enabled: !!detail && !homeOpens });
+  const audienceOpen = homeOpens || across.audience;
+  // A catalogue overlaid on this page reads the same parameter for its own package.
+  const access = useUrlModalTarget(
+    ACCESS_PARAM,
+    !detail || across.loading ? undefined : audienceOpen ? [{ id: packageId }] : [],
+    { ownsValue: (value) => value === packageId },
+  );
   const activation = usePackageActivationFlow(packageId, { enabled: !overview });
   const activate: SpaceDeed = {
     offered: !overview && activation.mayActivate,
@@ -189,11 +208,6 @@ export function usePackageActions({
     onSelect: () => setRemoving(spaceId),
     disabled: placement.pending,
   };
-  // « Gérer l'accès… »: `mayOpenAudience` on the organization library row, as the availability
-  // card's « Modifier », or the detail's own verdicts for the same facts (`home_shareable`,
-  // `home_writable`) while the library is not there. Access is the package's, not the version's
-  // or the source's: neither `isHistoricalVersion` nor `isOwned` gates it.
-  const audienceOpen = across.audience || detail?.home_shareable === true || canWrite;
 
   const useInAgentEntry = deedEntry(
     deedOfAction(
@@ -342,7 +356,7 @@ export function usePackageActions({
 
   const dialogs = (
     <>
-      {access.value === packageId && audienceOpen && (
+      {access.target && (
         <PackageAudienceDialog item={{ id: packageId, name: displayName }} onClose={access.close} />
       )}
       {!isOwned && fork.modal}

@@ -5,9 +5,7 @@ import type { LibraryPlacement, OrgOffer } from "../../hooks/use-library.ts";
 import {
   NO_OFFER,
   explicitSpaceIds,
-  offerNarrows,
   placedTeamSpaceIds,
-  placedTeamSpaces,
   reachesEveryTeamSpace,
   teamSpacePredicate,
   widenOffer,
@@ -17,7 +15,6 @@ const PERSONAL_ONLY: OrgOffer = { all_personal_spaces: true, all_team_spaces: fa
 const TEAMS: OrgOffer = { all_personal_spaces: false, all_team_spaces: true };
 const EVERYONE: OrgOffer = { all_personal_spaces: true, all_team_spaces: true };
 const OFFERS = [NO_OFFER, PERSONAL_ONLY, TEAMS, EVERYONE];
-const NOTHING = { personal: false, teams: false };
 
 describe("widenOffer", () => {
   it("offers a package not offered yet as the agent is, else keeps every space reached, axis by axis", () => {
@@ -28,31 +25,15 @@ describe("widenOffer", () => {
   });
 
   it("never narrows the integration or the agent, on either axis", () => {
+    const within = (a: OrgOffer, b: OrgOffer) =>
+      (!a.all_personal_spaces || b.all_personal_spaces) &&
+      (!a.all_team_spaces || b.all_team_spaces);
     for (const own of OFFERS) {
       for (const agent of OFFERS) {
         const widened = widenOffer(own, agent);
-        expect(offerNarrows(own, widened)).toEqual(NOTHING);
-        expect(offerNarrows(agent, widened)).toEqual(NOTHING);
+        expect(within(own, widened) && within(agent, widened)).toBe(true);
       }
     }
-  });
-});
-
-describe("offerNarrows", () => {
-  const PERSONAL = { personal: true, teams: false };
-  const TEAM = { personal: false, teams: true };
-
-  it("narrows the personal axis when it goes off, the team axis when every team space is dropped", () => {
-    expect(offerNarrows(EVERYONE, TEAMS)).toEqual(PERSONAL);
-    expect(offerNarrows(PERSONAL_ONLY, NO_OFFER)).toEqual(PERSONAL);
-    expect(offerNarrows(TEAMS, NO_OFFER)).toEqual(TEAM);
-    expect(offerNarrows(EVERYONE, NO_OFFER)).toEqual({ personal: true, teams: true });
-    expect(offerNarrows(PERSONAL_ONLY, EVERYONE)).toEqual(NOTHING);
-    expect(offerNarrows(NO_OFFER, TEAMS)).toEqual(NOTHING);
-  });
-
-  it("narrows nothing when nothing changes", () => {
-    for (const offer of OFFERS) expect(offerNarrows(offer, offer)).toEqual(NOTHING);
   });
 });
 
@@ -69,7 +50,7 @@ describe("explicitSpaceIds", () => {
   });
 });
 
-describe("placedTeamSpaces, teamSpacePredicate", () => {
+describe("placedTeamSpaceIds, teamSpacePredicate", () => {
   const place = (id: string, via: LibraryPlacement["via"], state: LibraryPlacement["state"]) =>
     ({ space_id: id, via, state, shared_by: null }) satisfies LibraryPlacement;
 
@@ -84,7 +65,6 @@ describe("placedTeamSpaces, teamSpacePredicate", () => {
     ];
     const isTeamSpace = (spaceId: string) => spaceId !== "spc_personal";
     expect(placedTeamSpaceIds(placements, isTeamSpace)).toEqual(["spc_shared", "spc_offer"]);
-    expect(placedTeamSpaces(placements, isTeamSpace)).toBe(2);
   });
 
   it("excludes every listed personal space and counts an unresolved one as a team space", () => {

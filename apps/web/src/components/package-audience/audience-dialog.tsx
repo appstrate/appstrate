@@ -14,7 +14,6 @@ import { ApiError } from "../../api/errors";
 import { FormModal } from "../form-modal";
 import { TextSkeleton } from "../loading-skeletons";
 import { OrgOfferClosureDialog } from "../org-offer-closure-dialog";
-import { ReachNarrowingConfirm } from "../reach-narrowing-confirm";
 import { MoveHomeSpaceDialog } from "../package-detail/move-home-space-dialog";
 import { libraryRow, useCatalogueLibrary, type OrgOffer } from "../../hooks/use-library";
 import { packageDetailQueryOptions, useCreateVersion } from "../../hooks/use-packages";
@@ -23,6 +22,7 @@ import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
 import { useSpaceSwitcher } from "../../hooks/use-current-space";
 import { useHereSpaceId } from "../../hooks/use-overview-mode";
 import { useCurrentOrgId } from "../../hooks/use-org";
+import { useNarrowingGate } from "../../hooks/use-narrowing-gate";
 import { missingIntegrations } from "../../lib/activation-closure";
 import { cataloguePlacement, detailSpace } from "../../lib/catalogue-placement";
 import { errorMessage } from "../../lib/mutation-error";
@@ -30,16 +30,14 @@ import { isOwnPersonalSpace } from "../../lib/own-personal-space";
 import { grantsRoute } from "../../lib/route-access";
 import { isSpaceEnterable } from "../../lib/space-lists";
 import { audiencePlan } from "../../lib/audience-spaces";
-import type { OfferWarning } from "../../lib/org-offer-closure";
 import { AudienceOwner } from "./audience-owner";
 import { AudienceReach } from "./audience-reach";
-import { useAudienceSave } from "./use-audience-save";
-import { spaceLabel } from "../../lib/space-label";
+import { useAudienceSave, type OfferedClosure } from "./use-audience-save";
 
 /** The URL parameter that opens the dialog; its value is the package. */
 export const ACCESS_PARAM = "access";
 
-export interface PackageAudienceDialogProps {
+interface PackageAudienceDialogProps {
   item: { id: string; name: string };
   /**
    * Set when « Activer » opened it: the working space is ticked, and `onActivated` runs once a save
@@ -53,6 +51,8 @@ export interface PackageAudienceDialogProps {
   beforeActivate?: (spaceId: string) => Promise<boolean>;
   onClose: () => void;
 }
+
+const NO_ACCESS = { all_personal_spaces: false, all_team_spaces: false, space_ids: [] };
 
 /** The first refusal to show, as its sentence. */
 const errorOf = (...errors: unknown[]) => {
@@ -76,7 +76,9 @@ export function PackageAudienceDialog({
   // working one.
   const workingSpaceId = activation?.spaceId ?? hereSpaceId;
   const { switchSpace } = useSpaceSwitcher();
-  const save = useAudienceSave(item.id, beforeActivate);
+  // Heard as soon as the access is written: a later step's refusal must not lose it.
+  const [offered, setOffered] = useState<OfferedClosure | null>(null);
+  const save = useAudienceSave(item.id, { beforeActivate, onOffered: setOffered });
   const pending = save.isPending;
   const loaded = libraryRow(library.data, item.id);
   const publish = useCreateVersion(loaded?.type ?? "agent", item.id);
@@ -98,11 +100,45 @@ export function PackageAudienceDialog({
   /** The placements the reader marked « Retirer »; the save asks before applying them. */
   const [removals, setRemovals] = useState<ReadonlySet<string>>(() => new Set());
   const [needsVersion, setNeedsVersion] = useState(false);
-  const [closure, setClosure] = useState<{ offer: OrgOffer; warnings: OfferWarning[] } | null>(
-    null,
-  );
+  const [closure, setClosure] = useState<OfferedClosure | null>(null);
   const [moving, setMoving] = useState(false);
-  const [narrowingOpen, setNarrowingOpen] = useState(false);
+
+  const listed = new Map((listing.data ?? []).map((entry) => [entry.id, entry]));
+  const workingEntry = activation && listed.get(activation.spaceId);
+  const plan =
+    loaded &&
+    audiencePlan(loaded, targets, {
+      choice,
+      ticks,
+      removals,
+      workingSpaceId,
+      activation: activation && {
+        spaceId: activation.spaceId,
+        personal: !!workingEntry && isOwnPersonalSpace(workingEntry),
+      },
+    });
+
+  const submit = () => {
+    if (!plan) return;
+    setNeedsVersion(false);
+    save.mutate(plan.steps, {
+      onSuccess: (written) => {
+        if (plan.activates) activation?.onActivated?.();
+        // A retry after a refused step writes no access: the first attempt's offer still stands.
+        const left = written ?? offered;
+        if (left) setClosure(left);
+        else onClose();
+      },
+      // Outside its home a package runs its latest published version: none yet is a step to offer.
+      onError: (err) => {
+        if (err instanceof ApiError && err.code === "package_has_no_version") setNeedsVersion(true);
+      },
+    });
+  };
+  const gate = useNarrowingGate(plan?.stored ?? NO_ACCESS, plan?.teamSpaces ?? [], submit, {
+    consequence: t("reach.narrowing.schedules"),
+    pending,
+  });
 
   // Swaps in place: the draft above lives in this component, so « Annuler » returns to it intact.
   if (moving && loaded) {
@@ -123,39 +159,8 @@ export function PackageAudienceDialog({
   }
 
   const name = item.name || item.id;
-  const listed = new Map((listing.data ?? []).map((entry) => [entry.id, entry]));
-  const workingEntry = activation && listed.get(activation.spaceId);
-  const plan =
-    loaded &&
-    audiencePlan(loaded, targets, {
-      choice,
-      ticks,
-      removals,
-      workingSpaceId,
-      activation: activation && {
-        spaceId: activation.spaceId,
-        personal: !!workingEntry && isOwnPersonalSpace(workingEntry),
-      },
-    });
   const context = loaded?.type;
   const loading = library.isLoading || listing.isLoading;
-
-  const submit = () => {
-    if (!plan) return;
-    setNarrowingOpen(false);
-    setNeedsVersion(false);
-    save.mutate(plan.steps, {
-      onSuccess: (offered) => {
-        if (plan.activates) activation?.onActivated?.();
-        if (offered) setClosure(offered);
-        else onClose();
-      },
-      // Outside its home a package runs its latest published version: none yet is a step to offer.
-      onError: (err) => {
-        if (err instanceof ApiError && err.code === "package_has_no_version") setNeedsVersion(true);
-      },
-    });
-  };
 
   /** Publishes the draft, then replays the save. */
   const publishAndRetry = () =>
@@ -173,6 +178,7 @@ export function PackageAudienceDialog({
   const edit = () => {
     save.reset();
     publish.reset();
+    setNeedsVersion(false);
   };
 
   // The members page edits the current space: reaching the home's means standing in it.
@@ -209,8 +215,7 @@ export function PackageAudienceDialog({
         className="sm:max-w-3xl"
         onSubmit={(event) => {
           event.preventDefault();
-          if (plan?.narrows) setNarrowingOpen(true);
-          else submit();
+          if (plan) gate.request(plan.access ?? plan.stored);
         }}
         error={errorOf(needsVersion ? null : save.error, publish.error)}
         isPending={pending || publish.isPending}
@@ -233,6 +238,7 @@ export function PackageAudienceDialog({
             {ownerSpace && (
               <AudienceOwner
                 space={ownerSpace}
+                type={loaded.type}
                 onMoveHome={loaded.home_writable ? () => setMoving(true) : undefined}
                 disabled={pending}
                 onManageMembers={manageMembers}
@@ -241,7 +247,6 @@ export function PackageAudienceDialog({
             <AudienceReach
               plan={plan}
               type={loaded.type}
-              name={name}
               disabled={pending}
               offerEditable={loaded.org_offerable}
               hint={declared.length > 0 ? missingIn : undefined}
@@ -297,19 +302,7 @@ export function PackageAudienceDialog({
           </>
         )}
       </FormModal>
-      {plan && (
-        <ReachNarrowingConfirm
-          open={narrowingOpen}
-          narrowing={plan.narrowing}
-          spaceName={(spaceId) => {
-            const space = plan.rows.find((entry) => entry.id === spaceId);
-            return space ? spaceLabel(space, t) : spaceId;
-          }}
-          onConfirm={submit}
-          onCancel={() => setNarrowingOpen(false)}
-          pending={pending}
-        />
-      )}
+      {gate.confirm}
     </>
   );
 }

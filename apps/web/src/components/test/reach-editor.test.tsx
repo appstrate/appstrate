@@ -1,22 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The editor only reports; the caller owns the state. Personal axis as one checkbox, team axis as a radio, the
-// chosen list (tile when listed, name otherwise), its loading state and its confirmation.
+// chosen list (tile when listed, name otherwise) and its loading state.
 
 import { describe, expect, it } from "bun:test";
 import i18n, { i18nReady } from "../../i18n.ts";
-import { isValidElement, type ReactNode } from "react";
 import { render } from "../../test/render.tsx";
 import { elementsByTestId, type TestIdProps } from "../../test/testid-walker.tsx";
-import { ConfirmModal } from "../confirm-modal.tsx";
-import { ReachEditor, type ReachRow } from "../reach-editor.tsx";
+import { ReachEditor } from "../reach-editor.tsx";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
 
 type Props = Parameters<typeof ReachEditor>[0];
 
-const ROWS: ReachRow[] = [
+const ROWS: Props["team"]["rows"] = [
   {
     space: { id: "spc_studio", name: "Studio", personal: false, icon: null, color: null },
     checked: true,
@@ -51,27 +49,6 @@ function controls(props: Props): Map<string, TestIdProps> {
   render(<Probe />);
   return items;
 }
-/** The props of the `ConfirmModal` the editor mounts, read from its element tree. */
-function confirmation(props: Props): { open: boolean; onConfirm: () => void } | undefined {
-  let found: { open: boolean; onConfirm: () => void } | undefined;
-  const walk = (node: ReactNode): void => {
-    if (Array.isArray(node)) return node.forEach(walk);
-    if (!isValidElement<Record<string, unknown>>(node)) return;
-    if (node.type === ConfirmModal) {
-      found = node.props as unknown as typeof found;
-      return;
-    }
-    if (typeof node.type === "function")
-      return walk((node.type as (p: unknown) => ReactNode)(node.props));
-    walk(node.props.children as ReactNode);
-  };
-  function Probe() {
-    walk(ReachEditor(props));
-    return null;
-  }
-  render(<Probe />);
-  return found;
-}
 const html = (props: Props) => render(<ReachEditor {...props} />);
 const id = (key: string) => `data-testid="pick-${key}"`;
 
@@ -97,29 +74,18 @@ describe("ReachEditor team axis", () => {
     expect(on).not.toContain("Ailleurs");
   });
 
-  it("reports either side at once for a draft; asks before opening to every team space when it applies at once", () => {
+  it("reports either side at once: the caller's save confirms", () => {
     const changes: boolean[] = [];
     const draft = controls(withTeam({ onAllChange: (all) => changes.push(all) }));
-    (draft.get("pick-axis")?.onValueChange as (value: string) => void)("all");
-    expect(changes).toEqual([true]);
-
-    changes.length = 0;
-    const live = controls(withTeam({ confirmAll: true, onAllChange: (all) => changes.push(all) }));
-    const choose = live.get("pick-axis")?.onValueChange as (value: string) => void;
+    const choose = draft.get("pick-axis")?.onValueChange as (value: string) => void;
     choose("all");
-    expect(changes).toEqual([]);
     choose("chosen");
-    expect(changes).toEqual([false]);
+    expect(changes).toEqual([true, false]);
   });
 
-  it("opens to every team space only once the confirmation is accepted", () => {
-    const changes: boolean[] = [];
-    const live = withTeam({ confirmAll: true, onAllChange: (all) => changes.push(all) });
-    const confirm = confirmation(live);
-    expect(confirm?.open).toBe(false);
-    confirm?.onConfirm();
-    expect(changes).toEqual([true]);
-    expect(confirmation(base)).toBeUndefined();
+  it("drops the pointer cursor on an axis the reader cannot move", () => {
+    expect(html(base)).toContain("cursor-pointer");
+    expect(html(withTeam({ all: true, onAllChange: undefined }))).not.toContain("cursor-pointer");
   });
 
   it("names the chosen list and, without a title, the axis", () => {

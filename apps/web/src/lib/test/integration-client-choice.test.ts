@@ -11,34 +11,15 @@ import {
   initialClientChoice,
   selectedClientChoice,
 } from "../integration-client-choice";
+import { integrationClient, type ClientOverrides } from "../../test/integration-client.ts";
 
 /** A client homed in `spc_home`; `over` widens its reach. */
-function client(ref: string, over: Partial<IntegrationClient> = {}): IntegrationClient {
-  return {
-    client_ref: ref,
-    home_space_id: "spc_home",
-    all_personal_spaces: false,
-    all_team_spaces: false,
-    space_ids: [],
-    actions: { edit: true, delete: true, manage_access: true },
-    client_id: `${ref}.apps.example.com`,
-    client_id_fingerprint: null,
-    last_refresh_error: null,
-    last_refresh_error_at: null,
-    auto_provisioned: false,
-    has_client_secret: true,
-    token_endpoint_auth_method: null,
-    redirect_uri: null,
-    system_client_ref: null,
-    available: true,
-    connection_count: 0,
-    createdAt: "2026-01-01T00:00:00.000Z",
-    ...over,
-  };
+function client(ref: string, over: ClientOverrides = {}): IntegrationClient {
+  return integrationClient(ref, over);
 }
 
 /** A client reaching every space of the organization. */
-const everywhere = (ref: string, over: Partial<IntegrationClient> = {}) =>
+const everywhere = (ref: string, over: ClientOverrides = {}) =>
   client(ref, {
     all_personal_spaces: true,
     all_team_spaces: true,
@@ -53,6 +34,25 @@ const list: IntegrationClientList = {
 };
 
 describe("clientChoiceOptions", () => {
+  it("keeps, for a reconnect, the clients reaching every space the connection is used in", () => {
+    const wide = {
+      clients: [
+        client("sp_1", { space_ids: ["spc_team"] }),
+        client("sp_2", { all_team_spaces: true }),
+        client("sp_3", { all_personal_spaces: true, space_ids: ["spc_team"] }),
+      ],
+      default: { client_ref: "sp_1", inherited: false },
+      org_default_ref: null,
+    };
+    const refs = (spaceIds: string[]) =>
+      clientChoiceOptions(wide, { spaceIds, isPersonal: (id) => id === "spc_me" }).choices.map(
+        (choice) => choice.clientRef,
+      );
+    expect(refs(["spc_home", "spc_team"])).toEqual(["sp_1", "sp_2", "sp_3"]);
+    expect(refs(["spc_home", "spc_other"])).toEqual(["sp_2"]);
+    expect(refs(["spc_team", "spc_me"])).toEqual(["sp_3"]);
+  });
+
   it("offers a space target every usable client reaching it, preselecting its effective default", () => {
     const options = clientChoiceOptions(list);
 

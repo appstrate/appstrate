@@ -8,37 +8,52 @@ import {
   type OrgOffer,
 } from "../../hooks/use-library";
 import { invalidateSchedules } from "../../hooks/use-schedules";
-import type { SaveStep } from "../../lib/audience-spaces";
+import { activationsOf, withoutTakenOver, type SaveStep } from "../../lib/audience-spaces";
 import type { OfferWarning } from "../../lib/org-offer-closure";
+
+/** What an access that offers the package left behind: the integrations it does not offer. */
+export type OfferedClosure = { offer: OrgOffer; warnings: OfferWarning[] };
 
 /**
  * Writes a save's steps in order (the access in one `PUT …/access`, then the switches), then
- * refreshes once, failed or not; resolves to the offer's warnings (the schedules caches too: a
- * save can disable schedules). A `beforeActivate` that
- * returns `true` takes that activation over. The dialog shows the refusal.
+ * refreshes once, failed or not (the schedules caches too: a save can disable schedules). Each
+ * space it switches on is first put to `beforeActivate`, which returns `true` when it takes that
+ * activation over: the space drops out of the save. Resolves to the offer's warnings; `onOffered`
+ * hears them as soon as the access is written, so a later step's failure does not lose them. The
+ * dialog shows the refusal.
  */
 export function useAudienceSave(
   packageId: string,
-  beforeActivate?: (spaceId: string) => Promise<boolean>,
+  {
+    beforeActivate,
+    onOffered,
+  }: {
+    beforeActivate?: (spaceId: string) => Promise<boolean>;
+    onOffered?: (offered: OfferedClosure) => void;
+  } = {},
 ) {
   const qc = useQueryClient();
   const setActive = useSetPackageActive({ chained: true });
   return useMutation({
     meta: { errorHandledByCaller: true },
-    mutationFn: async (steps: readonly SaveStep[]) => {
-      let offered: { offer: OrgOffer; warnings: OfferWarning[] } | null = null;
+    mutationFn: async (planned: readonly SaveStep[]) => {
+      let offered: OfferedClosure | null = null;
       try {
-        for (const step of steps) {
+        const takenOver = new Set<string>();
+        if (beforeActivate) {
+          for (const spaceId of activationsOf(planned)) {
+            if (await beforeActivate(spaceId)) takenOver.add(spaceId);
+          }
+        }
+        for (const step of withoutTakenOver(planned, takenOver)) {
           if (step.kind === "access") {
             const written = await setPackageAccess(packageId, step.access);
             const warnings = written?.warnings ?? [];
             const { all_personal_spaces, all_team_spaces } = step.access;
-            offered =
-              (all_personal_spaces || all_team_spaces) && warnings.length > 0
-                ? { offer: { all_personal_spaces, all_team_spaces }, warnings }
-                : null;
-          } else if (step.verb === "activate" && (await beforeActivate?.(step.spaceId))) {
-            continue;
+            if ((all_personal_spaces || all_team_spaces) && warnings.length > 0) {
+              offered = { offer: { all_personal_spaces, all_team_spaces }, warnings };
+              onOffered?.(offered);
+            }
           } else {
             const active = step.verb === "activate";
             await setActive.mutateAsync({ spaceId: step.spaceId, packageId, active });

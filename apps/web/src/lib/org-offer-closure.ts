@@ -10,7 +10,8 @@
 import type { components } from "../api/schema";
 import type { LibraryPackageItem, OrgOffer } from "../hooks/use-library";
 import { integrationIdOfField } from "./connection-choice";
-import { explicitSpaceIds } from "./org-offer-change";
+import { explicitSpaceIds, widenOffer } from "./org-offer-change";
+import type { ReachAccess } from "./reach-axes";
 
 /** The part of an `ActivationWarning` the dialog reads. */
 export type OfferWarning = Pick<components["schemas"]["ActivationWarning"], "field" | "required">;
@@ -44,4 +45,13 @@ export function offerClosureEntries(
       spaceIds: row ? explicitSpaceIds(row.placements) : [],
     };
   });
+}
+
+/**
+ * The access an integration is offered with alongside the agent: its offer widened to reach at
+ * least where the agent's does, its one-by-one spaces kept, none under the team axis.
+ */
+export function closureAccess(entry: OfferClosureEntry, agentOffer: OrgOffer): ReachAccess {
+  const widened = widenOffer(entry.offer, agentOffer);
+  return { ...widened, space_ids: widened.all_team_spaces ? [] : entry.spaceIds };
 }

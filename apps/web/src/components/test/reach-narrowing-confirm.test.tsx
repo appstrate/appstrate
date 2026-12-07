@@ -24,6 +24,7 @@ function modal(props: Partial<Props>) {
       ReachNarrowingConfirm({
         open: true,
         narrowing: { teamSpaceIds: [], personal: false },
+        consequence: "Les planifications seront désactivées.",
         spaceName: (id) => `Espace ${id}`,
         onConfirm: () => {},
         onCancel: () => {},
@@ -50,12 +51,20 @@ describe("ReachNarrowingConfirm", () => {
     );
   });
 
-  it("warns that dependent schedules are disabled", () => {
-    const [schedules] = modal({ narrowing: { teamSpaceIds: ids(1), personal: false } })
-      .children as ReactElement<{ children: string }>[];
-    expect(schedules?.props.children).toBe(
-      "Les planifications qui en dépendent dans ces espaces seront désactivées.",
-    );
+  it("says the subject's consequence, then its note when it has one", () => {
+    const text = (props: Partial<Props>) =>
+      (
+        modal({ narrowing: { teamSpaceIds: ids(1), personal: false }, ...props }).children as (
+          ReactElement<{ children: string }> | false | undefined
+        )[]
+      )
+        .map((child) => (child ? child.props.children : null))
+        .filter((child) => typeof child === "string");
+    expect(text({})).toEqual(["Les planifications seront désactivées."]);
+    expect(text({ note: "Le client ne sera plus celui par défaut." })).toEqual([
+      "Les planifications seront désactivées.",
+      "Le client ne sera plus celui par défaut.",
+    ]);
   });
 
   it("names the spaces up to five, and only counts beyond", () => {

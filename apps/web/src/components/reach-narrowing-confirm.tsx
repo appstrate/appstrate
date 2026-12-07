@@ -9,11 +9,14 @@ const NAMED_UP_TO = 5;
 
 /**
  * Asked before a save that takes reach away (`reachNarrowing`): how many team spaces and whether
- * the personal spaces lose it, the spaces named when there are few.
+ * the personal spaces lose it, the spaces named when there are few, then what the subject stops
+ * doing there. Mounted by `useNarrowingGate`.
  */
 export function ReachNarrowingConfirm({
   open,
   narrowing,
+  consequence,
+  note,
   spaceName,
   onConfirm,
   onCancel,
@@ -21,6 +24,10 @@ export function ReachNarrowingConfirm({
 }: {
   open: boolean;
   narrowing: ReachNarrowing;
+  /** What the subject stops doing in the spaces it leaves. */
+  consequence: string;
+  /** A side effect particular to this subject. */
+  note?: string;
   /** A team space's label. */
   spaceName: (spaceId: string) => string;
   onConfirm: () => void;
@@ -45,8 +52,8 @@ export function ReachNarrowingConfirm({
       description={description}
       confirmLabel={t("reach.narrowing.confirm")}
     >
-      <p className="text-muted-foreground text-sm" data-testid="reach-narrowing-schedules">
-        {t("reach.narrowing.schedules")}
+      <p className="text-muted-foreground text-sm" data-testid="reach-narrowing-consequence">
+        {consequence}
       </p>
       {count > 0 && count <= NAMED_UP_TO && (
         <ul
@@ -57,6 +64,11 @@ export function ReachNarrowingConfirm({
             <li key={spaceId}>{spaceName(spaceId)}</li>
           ))}
         </ul>
+      )}
+      {note && (
+        <p className="text-muted-foreground text-sm" data-testid="reach-narrowing-note">
+          {note}
+        </p>
       )}
     </ConfirmModal>
   );

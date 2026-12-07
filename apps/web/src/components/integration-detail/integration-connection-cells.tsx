@@ -39,14 +39,17 @@ import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import {
   clientChoiceOffered,
   clientChoiceOptions,
+  clientChoiceRef,
   clientListsLoading,
+  initialClientChoice,
 } from "../../lib/integration-client-choice";
 import { OAuthClientChoiceModal } from "../integration-connect/oauth-client-choice-modal";
 import { useCurrentOrgId } from "../../hooks/use-org";
 import type { ConnectionRow } from "../../lib/connection-rows";
 import { spaceHeader } from "../../lib/scoping-headers";
 import { connectionShareTargets } from "../../lib/connection-share-targets";
-import { useSpaceLabelOf } from "../../hooks/use-spaces";
+import { useSpaceLabelOf, useSpaces } from "../../hooks/use-spaces";
+import { teamSpacePredicate } from "../../lib/org-offer-change";
 import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useCanReach } from "../../hooks/use-can-reach";
@@ -274,7 +277,13 @@ export function ConnectionActionsCell({
     authKey,
     spaceId,
   );
-  const clientOptions = clientList.data ? clientChoiceOptions(clientList.data) : null;
+  const isTeamSpace = teamSpacePredicate(useSpaces().data);
+  const clientOptions = clientList.data
+    ? clientChoiceOptions(clientList.data, {
+        spaceIds: [...new Set([...connection.rowSpaceIds, ...(connection.shared_space_ids ?? [])])],
+        isPersonal: (id) => !isTeamSpace(id),
+      })
+    : null;
   // Until the list answers, a click could not ask which client: the reconnect waits.
   const awaitingClients = clientListsLoading(!!mayChooseClient, [clientList]);
   const askClient =
@@ -315,10 +324,20 @@ export function ConnectionActionsCell({
             id: "reconnect",
             label: t("btn.reconnect", { ns: "common" }),
             icon: RefreshCw,
-            onSelect: () =>
-              askClient
-                ? setChoosingClient(true)
-                : void openPopup({ packageId, authKey, connectionId: connection.id, space }),
+            onSelect: () => {
+              if (askClient) return setChoosingClient(true);
+              // The one client left may not be the default: it is named.
+              const clientRef =
+                clientOptions &&
+                clientChoiceRef(initialClientChoice(clientOptions), clientOptions.defaultRef);
+              void openPopup({
+                packageId,
+                authKey,
+                connectionId: connection.id,
+                space,
+                ...(clientRef ? { clientRef } : {}),
+              });
+            },
             disabled: awaitingClients,
             hidden: !canRenew,
             testId: `connection-reconnect-${connection.id}`,

@@ -13,8 +13,7 @@ import { Button } from "@appstrate/ui/components/button";
 import { Modal } from "./modal";
 import { ClosureList } from "./closure-list";
 import { useCatalogueLibrary, useOfferOrgClosure, type OrgOffer } from "../hooks/use-library";
-import { offerClosureEntries, type OfferWarning } from "../lib/org-offer-closure";
-import { widenOffer } from "../lib/org-offer-change";
+import { closureAccess, offerClosureEntries, type OfferWarning } from "../lib/org-offer-closure";
 
 export function OrgOfferClosureDialog({
   warnings,
@@ -47,7 +46,7 @@ export function OrgOfferClosureDialog({
               offerAll.mutate(
                 entries.map((entry) => ({
                   packageId: entry.id,
-                  access: { ...widenOffer(entry.offer, offer), space_ids: entry.spaceIds },
+                  access: closureAccess(entry, offer),
                 })),
                 { onSuccess: onClose },
               )

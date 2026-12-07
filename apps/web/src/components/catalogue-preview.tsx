@@ -4,9 +4,9 @@
  * One package, read inside the catalogue rather than on its own page (which would drop
  * the panel and claim the current space for a package that may not be in it).
  *
- * Answers what it is, where it runs and what it needs; who can use it and the spaces it
- * runs in are changed from the package's Actions menu (« Gérer l'accès… »). Skills are named, never
- * linked: one not shared to the reader's space would 404.
+ * Answers what it is and what it needs; who can use it and the spaces it runs in are read and
+ * changed in « Accès » (« Gérer l'accès… »). Skills are named, never linked: one not shared to the
+ * reader's space would 404.
  */
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import type { ReactNode } from "react";

@@ -111,12 +111,16 @@ export function reachesEverySpace(access: ReachAxes) {
   return access.all_personal_spaces && access.all_team_spaces;
 }
 
-/** The access the dialog asks for, normalised: never the home, sorted, once each. */
+/**
+ * The access the dialog asks for, normalised: never the home, sorted, once each, and none at all
+ * under the team axis, which covers every team space.
+ */
 export function normalizeClientAccess(access: ReachAccess, homeSpaceId: string): ReachAccess {
+  const chosen = access.all_team_spaces ? [] : access.space_ids;
   return {
     all_personal_spaces: access.all_personal_spaces,
     all_team_spaces: access.all_team_spaces,
-    space_ids: [...new Set(access.space_ids)].filter((id) => id !== homeSpaceId).sort(),
+    space_ids: [...new Set(chosen)].filter((id) => id !== homeSpaceId).sort(),
   };
 }
 
@@ -174,7 +178,7 @@ function choiceOf({ client }: ClientRow): DefaultClientChoice {
   return {
     clientRef: client.client_ref,
     name: clientDisplayName(client),
-    everywhere: reachesEverySpace(client),
+    everywhere: reachesEverySpace(client.access),
   };
 }
 
@@ -183,19 +187,11 @@ export function spaceDefaultChoices(rows: readonly ClientRow[]): DefaultClientCh
   return rows.filter((row) => row.reachesHere && mayBeDefault(row)).map(choiceOf);
 }
 
-/**
- * The server refuses « inherit » (`oauth_client_default_missing`) while the org has no default and
- * a usable client reaches the space.
- */
-export function inheritRefused(rows: readonly ClientRow[]): boolean {
-  return (
-    !rows.some((row) => row.orgDefault) && rows.some((row) => row.reachesHere && mayBeDefault(row))
-  );
-}
-
 /** The clients the organization may choose as its default: those reaching every space. */
 export function orgDefaultChoices(rows: readonly ClientRow[]): DefaultClientChoice[] {
-  return rows.filter((row) => reachesEverySpace(row.client) && mayBeDefault(row)).map(choiceOf);
+  return rows
+    .filter((row) => reachesEverySpace(row.client.access) && mayBeDefault(row))
+    .map(choiceOf);
 }
 
 /** The value of the space field's « inherit » option; never sent, see {@link spaceDefaultBody}. */
@@ -211,10 +207,20 @@ export function spaceDefaultBody(value: string): { client_ref: string | null } {
   return { client_ref: value === INHERIT_ORG_DEFAULT ? null : value };
 }
 
-/** The name the « inherit » option shows: the org default's, `null` when the org has none. */
-export function inheritedOrgDefaultName(rows: readonly ClientRow[]): string | null {
-  const orgDefault = rows.find((row) => row.orgDefault);
-  return orgDefault ? clientDisplayName(orgDefault.client) : null;
+/**
+ * The name the « inherit » option shows: the client the server resolves for a space without a
+ * choice. The listed default when it is inherited; otherwise the org default reaching the space,
+ * else the one client reaching it. `null` when several reach it and none of them is the org default.
+ */
+export function inheritedDefaultName(
+  rows: readonly ClientRow[],
+  spaceDefault: IntegrationClientDefault,
+): string | null {
+  const reaching = rows.filter((row) => row.reachesHere);
+  const resolved = spaceDefault?.inherited
+    ? reaching.find((row) => row.client.client_ref === spaceDefault.client_ref)
+    : (reaching.find((row) => row.orgDefault) ?? (reaching.length === 1 ? reaching[0] : undefined));
+  return resolved ? clientDisplayName(resolved.client) : null;
 }
 
 /**
@@ -309,7 +315,8 @@ export function lockedOrgDefaultRef(rows: readonly ClientRow[]): string | null {
   const current = rows.find((row) => row.orgDefault);
   if (!current) return null;
   const other = rows.some(
-    (row) => row !== current && !row.client.auto_provisioned && reachesEverySpace(row.client),
+    (row) =>
+      row !== current && !row.client.auto_provisioned && reachesEverySpace(row.client.access),
   );
   return other ? current.client.client_ref : null;
 }

@@ -7,6 +7,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
+import { integrationClient, type ClientOverrides } from "../../../test/integration-client.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
@@ -24,32 +25,8 @@ const PACKAGE = "@acme/gmail";
 const ORG_MANAGER = ["integrations:read", "integrations:configure", "org-integrations:configure"];
 
 /** A client homed in `home`; `over` widens its reach. */
-function client(
-  ref: string,
-  home: string,
-  over: Partial<IntegrationClient> = {},
-): IntegrationClient {
-  return {
-    client_ref: ref,
-    home_space_id: home,
-    all_personal_spaces: false,
-    all_team_spaces: false,
-    space_ids: [],
-    actions: { edit: true, delete: true, manage_access: true },
-    client_id: `${ref}.apps.example.com`,
-    client_id_fingerprint: null,
-    last_refresh_error: null,
-    last_refresh_error_at: null,
-    auto_provisioned: false,
-    has_client_secret: true,
-    token_endpoint_auth_method: null,
-    redirect_uri: null,
-    system_client_ref: null,
-    available: true,
-    connection_count: 0,
-    createdAt: "2026-01-01T00:00:00.000Z",
-    ...over,
-  };
+function client(ref: string, home: string, over: ClientOverrides = {}): IntegrationClient {
+  return integrationClient(ref, { home_space_id: home, ...over });
 }
 
 /** Reaches every space of the organization. */
@@ -117,9 +94,12 @@ describe("the default-client fields", () => {
     expect(html).toContain("oauth-client-access-org_a");
     expect(html).toContain("oauth-client-access-sp_1");
     expect(html).not.toContain("oauth-client-access-sp_9");
+    // Each owner as « Accès » names it: the default space is the organization's.
     expect(html).toContain('data-testid="oauth-client-owner-org_a"><span');
-    expect(html).toContain('title="Studio"');
-    expect(html).toContain('title="Atelier"');
+    expect(html).toContain(i18nModule.default.t("settings:packages.ownerName.org"));
+    expect(html).toContain(
+      i18nModule.default.t("settings:packages.ownerName.team", { space: "Studio" }),
+    );
     expect(html).toContain('title="Tous les espaces"');
     expect(html).toContain('title="Son espace seulement"');
   });

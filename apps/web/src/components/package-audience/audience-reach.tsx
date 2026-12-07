@@ -6,7 +6,6 @@
 
 import { useTranslation } from "react-i18next";
 import type { PackageType } from "@appstrate/core/validation";
-import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { HereBadge } from "../here-badge";
 import { ReachEditor } from "../reach-editor";
@@ -17,7 +16,6 @@ import { runs, type AudiencePlan, type AudienceSpaceRow } from "../../lib/audien
 export function AudienceReach({
   plan,
   type,
-  name,
   disabled,
   offerEditable,
   hint,
@@ -28,11 +26,10 @@ export function AudienceReach({
 }: {
   plan: Pick<
     AudiencePlan,
-    "rows" | "chosen" | "allTeams" | "switchedOff" | "offerShown" | "offerOnly" | "warnings"
+    "rows" | "chosen" | "allTeams" | "switchedOff" | "offerShown" | "offerOnly"
   >;
   /** The package's type: its notes agree in gender with it. */
   type: PackageType;
-  name: string;
   disabled?: boolean;
   /** The reader may change the offer. */
   offerEditable: boolean;
@@ -51,13 +48,6 @@ export function AudienceReach({
     if (row.write === "remove") return t("audience.space.removedOnSave", { context: type });
     return refusal ?? (runs(row.after) ? (hint?.(row.id) ?? null) : null);
   };
-  const warning = (show: boolean, text: string) =>
-    show && (
-      <Alert size="sm" variant="warning">
-        <AlertDescription>{text}</AlertDescription>
-      </Alert>
-    );
-  const narrowing = { name, context: type };
   const allHelp = [
     t("audience.teams.allSummary", { context: type }),
     plan.switchedOff > 0 &&
@@ -78,10 +68,6 @@ export function AudienceReach({
               blocked: plan.offerOnly
                 ? { reason: t("audience.personal.activationNeedsOffer") }
                 : undefined,
-              note: warning(
-                plan.warnings.personal,
-                t("audience.personal.narrowWarning", narrowing),
-              ),
               testId: "audience-personal",
             }
           : undefined
@@ -93,7 +79,6 @@ export function AudienceReach({
         allHelp,
         disabled,
         onToggle,
-        note: warning(plan.warnings.teams, t("audience.teams.narrowWarning", narrowing)),
         testId: "audience-space",
         rows: plan.rows.map((row) => {
           const removing = row.write === "remove";

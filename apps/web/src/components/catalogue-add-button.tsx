@@ -20,7 +20,7 @@ function Added({ label }: { label: string }) {
   );
 }
 
-export type AddState =
+type AddState =
   /** With a working space: it runs there, the reader may add it there, or neither. */
   | { space: "added" | "addable" | null }
   /** In « Tous les espaces »: `"all"` team spaces, those created later included, or how many. */

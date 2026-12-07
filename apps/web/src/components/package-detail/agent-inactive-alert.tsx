@@ -11,8 +11,8 @@ import { useOverviewMode } from "../../hooks/use-overview-mode";
  * line: only the execution doors refuse a switched-off agent. The button shows only with the
  * `activation` grant from the library row (RBAC spec §3.6); otherwise the banner states the
  * blockage alone. Silent in « Tous les espaces »: the header names the spaces the agent runs in,
- * and Actions › « Activer dans… » asks the space. Stays mounted once the agent runs: the question
- * « Activer » opened (the integrations it still lacks) outlives the line that asked it.
+ * and « Gérer l'accès… » places it. Stays mounted once the agent runs: « Accès », which « Activer »
+ * may open, outlives the line that opened it.
  */
 export function AgentInactiveAlert({
   packageId,

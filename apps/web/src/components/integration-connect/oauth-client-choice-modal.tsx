@@ -85,7 +85,7 @@ export function OAuthClientChoiceField({
       </Select>
       <p className="text-muted-foreground text-xs">{t("integration.clientChoice.hint")}</p>
       {chosen && !chosen.everywhere && (
-        <p className="text-muted-foreground text-xs" data-testid="oauth-client-choice-space-note">
+        <p className="text-muted-foreground text-xs" data-testid="oauth-client-choice-reach-note">
           {t("integration.clientChoice.boundedByClient")}
         </p>
       )}

@@ -371,11 +371,12 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
 - **An auth's default OAuth client** (`DefaultClientField`,
   `integration-detail/default-client-field.tsx`): two select fields above the clients table,
   applied at once with `SaveFeedback`. The space's (« Client par défaut de cet espace »: its own
-  pick, or « Hériter de l’organisation (client) ») shows only inside that space, never in « Tous
-  les espaces »; the organization's sits in its own `SettingsGroup` for whoever holds
-  `org-integrations:configure`. A choice the server would refuse stays listed, disabled, its label
-  saying why (« Hériter de l’organisation (aucun client par défaut) »); a stored default that can
-  no longer be chosen stays listed, disabled, under its name and « Indisponible », never as its id.
+  pick, or « Automatique (client) », the client the server resolves without a pick, read from the
+  list's `default`: the organization default reaching the space, else its one reaching client, else
+  « à choisir à chaque connexion ») shows only inside that space, never in « Tous les espaces »;
+  the organization's sits in its own `SettingsGroup` for whoever holds
+  `org-integrations:configure`. A stored default that can no longer be chosen stays listed,
+  disabled, under its name and « Indisponible », never as its id.
   Picking a default never moves a row of the table.
 - **Choosing connections: text plus a modal, two lists of boxes.** No menu of modes.
   - the **agent's** and a **schedule's** Connexions (`IntegrationConnectionPicker`, fed by the
@@ -439,18 +440,18 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
 - **Connection use and sharing** occupy separate table columns: Use is a read-only scope badge
   naming multi-space or single-space use by the owner; Sharing holds the access picker. The
   sharing control stays visible on narrow tables; the usage column waits for room. The
-  member-access explanation is visible in the popover. The popover edits the share with
-  `ReachEditor` (team axis only: a connection never reaches personal spaces by share): the radio
-  « Tous les espaces d'équipe » (the current and the future ones) or « Seulement ceux choisis »,
-  which reveals the list of spaces to tick. Each change is saved as it is made, and choosing
-  « Tous les espaces d'équipe » asks a confirmation first (`confirmAll`). The trigger summarises
-  the reach with `reachSummaryText` (« Tous les espaces », « N espaces d'équipe », « Vous
-  uniquement » when it reaches nothing). Leaving the team axis keeps every team space as a chosen
-  one, and unsharing one space while it is on keeps the others, both decided by the backend in the
-  same transaction: there is no client-side comparison of space lists. Only an organization
-  administrator owning an org-scoped connection may consent; personal spaces stay private.
-  Sharing targets only team spaces; personal spaces are excluded from the picker and refused by
-  the backend. Stopping all-spaces sharing keeps existing shares.
+  member-access explanation is visible in the popover. The popover edits a draft of the share
+  with `ReachEditor` (team axis only: a connection never reaches personal spaces by share): the
+  radio « Tous les espaces d'équipe » (the current and the future ones) or « Seulement ceux
+  choisis », which reveals the list of spaces to tick. « Enregistrer » writes the whole state in
+  one `PUT …/access`, and stays disabled while the draft equals what is stored. Choosing « Tous les
+  espaces d'équipe » empties the chosen list; leaving it pre-ticks every team space the STORED axis
+  reached (`accessAfterAxis`), so nothing is lost until unticked. A save that takes the connection
+  away from a space is confirmed first (`useNarrowingGate`, naming the spaces and the schedules it
+  disables). The trigger summarises the reach with `reachSummaryText` (« Tous les espaces », « N
+  espaces d'équipe », « Vous uniquement » when it reaches nothing). Only an organization
+  administrator owning an org-scoped connection may choose the axis. Sharing targets only team
+  spaces; personal spaces are excluded from the picker and refused by the backend.
 
 ## 5. Choosing a value
 
