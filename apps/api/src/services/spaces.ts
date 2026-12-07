@@ -50,11 +50,6 @@ import {
   type SpaceRoleRef,
 } from "../lib/space-role.ts";
 
-import {
-  shareConnectionsWithNewSpace,
-  recordAllTeamSpacesShares,
-} from "./connection-all-team-spaces-shares.ts";
-
 type SpaceRow = InferSelectModel<typeof spaces>;
 
 // `.strictObject`, not `.object`: `settings` is written as a TOTAL replacement
@@ -130,7 +125,7 @@ export async function createSpace(
   createdBy?: string,
 ) {
   const id = prefixedId("spc");
-  const result = await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     await lockOrganizationRow(tx, orgId);
     const [space] = await tx
       .insert(spaces)
@@ -144,11 +139,8 @@ export async function createSpace(
       })
       .returning();
 
-    const added = await shareConnectionsWithNewSpace(tx, orgId, id);
-    return { space: space!, added };
+    return space!;
   });
-  await recordAllTeamSpacesShares(orgId, id, result.added);
-  return result.space;
 }
 
 /**
@@ -765,11 +757,9 @@ export async function convertPersonalSpaceToTeam(
       .where(eq(spaces.id, spaceId))
       .returning();
     const disabledScheduleIds = await retractOffersFromSpaces(tx, orgId, eq(spaces.id, spaceId));
-    const added = await shareConnectionsWithNewSpace(tx, orgId, spaceId);
-    return { space: space!, added, disabledScheduleIds };
+    return { space: space!, disabledScheduleIds };
   });
   await removeScheduleJobs(result.disabledScheduleIds);
-  await recordAllTeamSpacesShares(orgId, spaceId, result.added);
   return result.space;
 }
 

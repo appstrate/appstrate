@@ -20,21 +20,14 @@ import {
   sql,
   type SQLWrapper,
 } from "drizzle-orm";
-import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
-import {
-  orgPackageOffers,
-  organizationMembers,
-  packages,
-  schedules,
-  spacePackages,
-  spaces,
-} from "@appstrate/db/schema";
+import { orgPackageOffers, packages, schedules, spacePackages, spaces } from "@appstrate/db/schema";
 import type { OfferPersonalSpaces } from "@appstrate/db/schema";
 import type { OrgOfferWire } from "@appstrate/shared-types";
-import { ORG_ROLES_WITH_FULL_ACCESS } from "@appstrate/core/permissions";
 import { lockOrganizationRow, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import { disableSchedules } from "./schedules-naming-connection.ts";
+import { adminPersonalSpaceSql, reachesKind, reachesSpaceSql, SPACE_KINDS } from "./space-reach.ts";
 
 /** An offer to the organization (`org_package_offers`). Never both `none` and `false`. */
 export type OrgOffer = {
@@ -48,49 +41,10 @@ export function orgOfferWire(offer: OrgOffer | null): OrgOfferWire | null {
     : { personal_spaces: offer.personalSpaces, all_team_spaces: offer.allTeamSpaces };
 }
 
-export type OfferSpaceKind = (typeof offerSpaceKinds)[number];
-const offerSpaceKinds = ["team", "admin_personal", "member_personal"] as const;
-
-const offerSpace = alias(spaces, "offer_space");
-const spaceOwnerMembership = alias(organizationMembers, "space_owner_membership");
-
-/** Is `space` a personal space whose owner is an owner or admin of its organization? */
-function adminPersonalSpaceSql(space: { orgId: AnyPgColumn; ownerUserId: AnyPgColumn }) {
-  return and(
-    isNotNull(space.ownerUserId),
-    exists(
-      db
-        .select({ one: sql`1` })
-        .from(spaceOwnerMembership)
-        .where(
-          and(
-            eq(spaceOwnerMembership.orgId, space.orgId),
-            eq(spaceOwnerMembership.userId, space.ownerUserId),
-            inArray(spaceOwnerMembership.role, [...ORG_ROLES_WITH_FULL_ACCESS]),
-          ),
-        ),
-    ),
-  );
-}
-
-/** The SQL twin of {@link offerReaches}, over `org_package_offers` joined to `offerSpace`. */
-function offerReachesOfferSpaceSql() {
-  return or(
-    and(isNull(offerSpace.ownerUserId), eq(orgPackageOffers.allTeamSpaces, true)),
-    and(isNotNull(offerSpace.ownerUserId), eq(orgPackageOffers.personalSpaces, "all")),
-    and(eq(orgPackageOffers.personalSpaces, "admins"), adminPersonalSpaceSql(offerSpace)),
-  );
-}
-
-export function offerReaches(offer: OrgOffer, kind: OfferSpaceKind): boolean {
-  if (kind === "team") return offer.allTeamSpaces;
-  if (kind === "admin_personal") return offer.personalSpaces !== "none";
-  return offer.personalSpaces === "all";
-}
-
+/** Does `a` reach a kind of space `b` does not? Offers are compared kind by kind. */
 export function offerReachesBeyond(a: OrgOffer | null, b: OrgOffer | null): boolean {
-  return offerSpaceKinds.some(
-    (kind) => a !== null && offerReaches(a, kind) && !(b !== null && offerReaches(b, kind)),
+  return SPACE_KINDS.some(
+    (kind) => a !== null && reachesKind(a, kind) && !(b !== null && reachesKind(b, kind)),
   );
 }
 
@@ -106,12 +60,14 @@ export function offerReachesSpaceSql(
     db
       .select({ one: sql`1` })
       .from(orgPackageOffers)
-      .innerJoin(offerSpace, eq(offerSpace.orgId, orgPackageOffers.orgId))
       .where(
         and(
-          eq(offerSpace.id, spaceId),
           eq(orgPackageOffers.packageId, packageId),
-          offerReachesOfferSpaceSql(),
+          reachesSpaceSql(spaceId, {
+            org: orgPackageOffers.orgId,
+            personal: orgPackageOffers.personalSpaces,
+            team: orgPackageOffers.allTeamSpaces,
+          }),
         ),
       ),
   );

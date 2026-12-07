@@ -1760,7 +1760,17 @@ describe("Me API (/api/me)", () => {
       expect(await sharesOf(id)).toEqual([]);
 
       expect((await shareAll({ Cookie: ctx.cookie })).status).toBe(204);
-      expect(await sharesOf(id)).toEqual([ctx.defaultSpaceId, spaceB.id].toSorted());
+      // Computed from the flag, no share row per team space.
+      expect(await sharesOf(id)).toEqual([]);
+      const listed = await app.request("/api/integrations/@meall/gmail/connections", {
+        headers: authHeaders(ctx),
+      });
+      const mine = (
+        (await listed.json()) as { data: { id: string; shared_space_ids?: string[] }[] }
+      ).data.find((row) => row.id === id);
+      expect([...(mine?.shared_space_ids ?? [])].toSorted()).toEqual(
+        [ctx.defaultSpaceId, spaceB.id].toSorted(),
+      );
     });
 
     it("lets the owner rename an org-scoped connection and share it, without a space header", async () => {

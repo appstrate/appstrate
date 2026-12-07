@@ -46,12 +46,11 @@ import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { OFFERS, seedSpaceKinds } from "../../helpers/offer-reach-fixtures.ts";
 import { seedOrgOffer, seedPackage, seedPackageShare, seedSpace } from "../../helpers/seed.ts";
 import {
-  offerReaches,
   placedSpaceIds,
   placementReadFilter,
   placementRowJoin,
-  type OfferSpaceKind,
 } from "../../../src/services/package-placement.ts";
+import { reachesKind, type SpaceKind } from "../../../src/services/space-reach.ts";
 import { isPackageReadableInSpace, placementGrantsRead } from "../../../src/lib/package-access.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 
@@ -176,8 +175,8 @@ describe("the four statements of PLACED answer the same, cell for cell", () => {
       await db.delete(orgPackageOffers).where(eq(orgPackageOffers.packageId, id));
       await seedOrgOffer(ctx.orgId, id, offer);
       const placed = await placedSpaceIds(ctx.orgId, id);
-      for (const [kind, spaceId] of Object.entries(spaceOf) as [OfferSpaceKind, string][]) {
-        const placedHere = offerReaches(offer, kind);
+      for (const [kind, spaceId] of Object.entries(spaceOf) as [SpaceKind, string][]) {
+        const placedHere = reachesKind(offer, kind);
         expect({
           label,
           kind,

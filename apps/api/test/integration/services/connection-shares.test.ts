@@ -21,7 +21,9 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import {
+  WHOLE_ORG_ACCESS,
   seedEndUser,
+  seedOAuthClient,
   seedPackage,
   seedSpacePackage,
   seedSchedule,
@@ -42,7 +44,12 @@ import {
   shareConnection,
   unshareConnection,
 } from "../../../src/services/connection-shares.ts";
-import type { ConnectionCaller } from "../../../src/services/connection-reach.ts";
+import { sharedInSpace, type ConnectionCaller } from "../../../src/services/connection-reach.ts";
+import {
+  assertReconnectClientReach,
+  loadConnectionShares,
+  setIntegrationOAuthClientAccess,
+} from "../../../src/services/integration-connections.ts";
 
 import { createSpace } from "../../../src/services/spaces.ts";
 import { getTestApp } from "../../helpers/app.ts";
@@ -88,6 +95,20 @@ async function sharesOf(connectionId: string) {
     .select({ spaceId: integrationConnectionShares.spaceId })
     .from(integrationConnectionShares)
     .where(eq(integrationConnectionShares.connectionId, connectionId));
+}
+
+/** Where the row is shared, as every reader computes it: explicit shares and `all_team_spaces`. */
+async function reachOf(connectionId: string): Promise<string[]> {
+  return ((await loadConnectionShares(db, [connectionId])).get(connectionId) ?? []).sort();
+}
+
+/** Does the row serve `spaceId` as a shared row (shared, and inside its minting client's reach)? */
+async function servedIn(connectionId: string, spaceId: string): Promise<boolean> {
+  const rows = await db
+    .select({ id: integrationConnections.id })
+    .from(integrationConnections)
+    .where(and(eq(integrationConnections.id, connectionId), sharedInSpace(spaceId)));
+  return rows.length > 0;
 }
 
 async function seedShare(connectionId: string, spaceId: string): Promise<void> {
@@ -146,24 +167,97 @@ describe("connection shares", () => {
       body: JSON.stringify({ all_team_spaces: true }),
     });
     expect(response.status).toBe(204);
-    expect((await sharesOf(id)).map((s) => s.spaceId).sort()).toEqual([here, other].sort());
+    // The policy is computed: no share row, every team space reached, the future ones too.
+    expect(await sharesOf(id)).toEqual([]);
+    expect(await reachOf(id)).toEqual([here, other].sort());
     const future = await createSpace(ctx.orgId, { name: "Future team" }, ctx.user.id);
-    expect((await sharesOf(id)).some((s) => s.spaceId === future.id)).toBe(true);
+    expect(await sharesOf(id)).toEqual([]);
+    expect(await reachOf(id)).toContain(future.id);
+    expect(await servedIn(id, future.id)).toBe(true);
     // Existing unshare/pin/schedule behavior stays the authority, also with all-spaces sharing on.
     await unshareConnection({ ...input, spaceId: other });
     const specificFuture = await createSpace(ctx.orgId, { name: "Another team" });
-    expect((await sharesOf(id)).some((s) => s.spaceId === other)).toBe(false);
-    expect((await sharesOf(id)).some((s) => s.spaceId === specificFuture.id)).toBe(false);
+    expect(await reachOf(id)).toEqual([here, future.id].sort());
+    expect(await reachOf(id)).not.toContain(specificFuture.id);
     const [specific] = await db
       .select()
       .from(integrationConnections)
       .where(eq(integrationConnections.id, id));
     expect(specific!.allTeamSpaces).toBe(false);
-    const before = await sharesOf(id);
+    const before = await reachOf(id);
     await setConnectionAllTeamSpaces({ ...input, enabled: false });
     const excludedFuture = await createSpace(ctx.orgId, { name: "Not auto-shared" });
-    expect(await sharesOf(id)).toEqual(before);
-    expect((await sharesOf(id)).some((s) => s.spaceId === excludedFuture.id)).toBe(false);
+    expect(await reachOf(id)).toEqual(before);
+    expect(await reachOf(id)).not.toContain(excludedFuture.id);
+  });
+
+  it("leaving the all-team-spaces axis keeps every team space it reached as a share", async () => {
+    const id = await seedConnection({ spaceId: here, orgScope: true, userId: ctx.user.id });
+    const input = { connectionId: id, integrationId: INTEGRATION, caller: orgOwner() };
+    await setConnectionAllTeamSpaces({ ...input, enabled: true });
+    const future = await createSpace(ctx.orgId, { name: "Future team" });
+    const left = await setConnectionAllTeamSpaces({ ...input, enabled: false });
+    expect(left.policyChanged).toBe(true);
+    expect([...left.keptSpaceIds].sort()).toEqual([here, other, future.id].sort());
+    expect((await sharesOf(id)).map((s) => s.spaceId).sort()).toEqual(
+      [here, other, future.id].sort(),
+    );
+    expect(await reachOf(id)).toEqual([here, other, future.id].sort());
+    const later = await createSpace(ctx.orgId, { name: "After leaving" });
+    expect(await reachOf(id)).not.toContain(later.id);
+  });
+
+  it("unsharing one space while the flag is on materializes the others and clears the flag", async () => {
+    const id = await seedConnection({ spaceId: here, orgScope: true, userId: ctx.user.id });
+    const input = { connectionId: id, integrationId: INTEGRATION, caller: orgOwner() };
+    await setConnectionAllTeamSpaces({ ...input, enabled: true });
+    const third = await createSpace(ctx.orgId, { name: "Third" });
+    expect(await sharesOf(id)).toEqual([]);
+    const { removed, connection } = await unshareConnection({ ...input, spaceId: other });
+    expect(removed).toBe(true);
+    expect(connection.allTeamSpaces).toBe(false);
+    expect((await sharesOf(id)).map((s) => s.spaceId).sort()).toEqual([here, third.id].sort());
+    expect(await servedIn(id, other)).toBe(false);
+    expect(await servedIn(id, here)).toBe(true);
+    // Withdrawing it again is a no-op.
+    expect((await unshareConnection({ ...input, spaceId: other })).removed).toBe(false);
+  });
+
+  it("narrowing the minting client drops the space from a flagged connection and a reconnect through it succeeds", async () => {
+    const id = await seedConnection({ spaceId: here, orgScope: true, userId: ctx.user.id });
+    const input = { connectionId: id, integrationId: INTEGRATION, caller: orgOwner() };
+    const clientId = await seedOAuthClient({
+      orgId: ctx.orgId,
+      integrationId: INTEGRATION,
+      authKey: "google",
+      access: WHOLE_ORG_ACCESS,
+    });
+    await db
+      .update(integrationConnections)
+      .set({ clientRef: clientId })
+      .where(eq(integrationConnections.id, id));
+    await setConnectionAllTeamSpaces({ ...input, enabled: true });
+    expect(await servedIn(id, other)).toBe(true);
+
+    await setIntegrationOAuthClientAccess(
+      ctx.orgId,
+      INTEGRATION,
+      clientId,
+      { personalSpaces: "none", allTeamSpaces: false, spaceIds: [] },
+      { configuresOrg: true, configuresSpace: () => true },
+    );
+
+    // The flag stays on, the client no longer reaches `other`: the connection stops serving it.
+    const [row] = await db
+      .select()
+      .from(integrationConnections)
+      .where(eq(integrationConnections.id, id));
+    expect(row!.allTeamSpaces).toBe(true);
+    expect(await servedIn(id, other)).toBe(false);
+    expect(await reachOf(id)).toEqual([here]);
+    await expect(
+      assertReconnectClientReach({ orgId: ctx.orgId, spaceId: here }, id, clientId),
+    ).resolves.toBeUndefined();
   });
 
   it("a governor's withdrawal selects specific spaces and never shares new spaces implicitly", async () => {
@@ -244,7 +338,7 @@ describe("connection shares", () => {
     await setConnectionAllTeamSpaces({ ...input, enabled: false });
     expect((await sharesOf(id)).map((s) => s.spaceId)).toEqual([here]);
     await setConnectionAllTeamSpaces({ ...input, enabled: true });
-    expect((await sharesOf(id)).map((s) => s.spaceId).sort()).toEqual([here, other].sort());
+    expect(await reachOf(id)).toEqual([here, other].sort());
   });
 
   it("unchanged policy requests do not touch the row or add audit events", async () => {
@@ -413,10 +507,9 @@ describe("connection shares", () => {
     });
     const elsewhere = await createTestContext({ orgSlug: "elsewhere" });
     const foreign = await createSpace(elsewhere.orgId, { name: "Foreign" });
-    expect((await sharesOf(id)).map((s) => s.spaceId).sort()).toEqual([here, other].sort());
-    expect(
-      (await sharesOf(id)).some((s) => s.spaceId === personal.id || s.spaceId === foreign.id),
-    ).toBe(false);
+    expect(await reachOf(id)).toEqual([here, other].sort());
+    expect(await reachOf(id)).not.toContain(personal.id);
+    expect(await reachOf(id)).not.toContain(foreign.id);
   });
 
   it("revokes all-spaces sharing when the owner loses org administration", async () => {

@@ -34,13 +34,8 @@ import { sharerView } from "./package-shares.ts";
 import { mayLandInPersonalSpace } from "./space-packages.ts";
 import type { AppEnv } from "../types/index.ts";
 import { callerPersonalOwnerId } from "../lib/view-as.ts";
-import {
-  listAdminPersonalSpaceIds,
-  listOrgOffers,
-  offerReaches,
-  orgOfferWire,
-  type OfferSpaceKind,
-} from "./package-placement.ts";
+import { listAdminPersonalSpaceIds, listOrgOffers, orgOfferWire } from "./package-placement.ts";
+import { reachesKind, type SpaceKind } from "./space-reach.ts";
 
 /** Whether the space RUNS what it was placed. */
 type PlacementState = "active" | "inactive" | "none";
@@ -232,13 +227,13 @@ async function readPackageLibrary(
     .orderBy(packages.id);
 
   const orgOffers = await listOrgOffers(orgId, packageIds);
-  // Each space's kind, the in-memory twin's input (`offerReaches`).
+  // Each space's kind, the in-memory twin's input (`reachesKind`).
   const adminPersonalSpaceIds = [...orgOffers.values()].some(
     (offer) => offer.personalSpaces === "admins",
   )
     ? await listAdminPersonalSpaceIds(orgId)
     : new Set<string>();
-  const kindOf = (spaceId: string): OfferSpaceKind =>
+  const kindOf = (spaceId: string): SpaceKind =>
     !personalSpaceIds.has(spaceId)
       ? "team"
       : adminPersonalSpaceIds.has(spaceId)
@@ -308,7 +303,7 @@ async function readPackageLibrary(
     const pkgIn = (spaceId: string) => ({
       ...row,
       type,
-      offerReachesHere: orgOffer !== null && offerReaches(orgOffer, kindOf(spaceId)),
+      offerReachesHere: orgOffer !== null && reachesKind(orgOffer, kindOf(spaceId)),
     });
     const placements: Placement[] = [];
     for (const space of readable) {

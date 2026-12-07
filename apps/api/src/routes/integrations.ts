@@ -2339,7 +2339,7 @@ export async function applyConnectionRename(
   );
 }
 
-/** Both policy doors: explicit consent plus one audit per newly opened current space. */
+/** Both policy doors: explicit consent, one audit of the change and one per share kept on leaving the axis. */
 export async function applyConnectionAllTeamSpaces(
   c: Context<AppEnv>,
   edit: ConnectionEdit,
@@ -2355,14 +2355,14 @@ export async function applyConnectionAllTeamSpaces(
       orgIdOverride: result.orgId,
       after: { allTeamSpaces: enabled },
     });
-  for (const spaceId of result.addedSpaceIds)
+  for (const spaceId of result.keptSpaceIds)
     await recordAuditFromContext(c, {
       action: "integration.connection.share_added",
       resourceType: "integration_connection",
       resourceId: connectionId,
       orgIdOverride: result.orgId,
       spaceIdOverride: spaceId,
-      after: { spaceId },
+      after: { spaceId, reason: "all_team_spaces_left" },
     });
 }
 

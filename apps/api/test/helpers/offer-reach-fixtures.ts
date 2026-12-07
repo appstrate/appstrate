@@ -3,7 +3,8 @@
 /** Shared fixtures of the parity tests: every reach an offer can have, and one space of each kind. */
 
 import { offerPersonalSpacesValues } from "@appstrate/db/schema";
-import type { OfferSpaceKind, OrgOffer } from "../../src/services/package-placement.ts";
+import type { OrgOffer } from "../../src/services/package-placement.ts";
+import type { SpaceKind } from "../../src/services/space-reach.ts";
 import { memberContext, type TestContext } from "./auth.ts";
 import { seedSpace } from "./seed.ts";
 
@@ -21,7 +22,7 @@ export const OFFERS: { label: string; offer: OrgOffer | null }[] = [
 ];
 
 /** One space of each kind: the default (team) space, an admin's and a member's personal space. */
-export async function seedSpaceKinds(ctx: TestContext): Promise<Record<OfferSpaceKind, string>> {
+export async function seedSpaceKinds(ctx: TestContext): Promise<Record<SpaceKind, string>> {
   const personal = async (name: string, ownerUserId: string) =>
     (await seedSpace({ orgId: ctx.orgId, name, ownerUserId, visibility: "private" })).id;
   return {

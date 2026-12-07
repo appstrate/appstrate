@@ -34,11 +34,10 @@ import {
 import {
   listAdminPersonalSpaceIds,
   listOffersReachingSpace,
-  offerReaches,
   placementReadFilter,
   placementRowJoin,
-  type OfferSpaceKind,
 } from "../../../src/services/package-placement.ts";
+import { reachesKind, type SpaceKind } from "../../../src/services/space-reach.ts";
 import {
   initSystemIntegrations,
   __resetSystemIntegrationsForTest,
@@ -112,7 +111,7 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
           it(`${type} / ${source} / ${offerLabel} / ${label}`, async () => {
             // The default space is a team space: only the team axis reaches it.
             const spaceId = ctx.defaultSpaceId;
-            const offerReachesHere = offer !== null && offerReaches(offer, "team");
+            const offerReachesHere = offer !== null && reachesKind(offer, "team");
             const id = `@parity/${type}-${source}`;
             await seedPackage({
               id,
@@ -178,8 +177,8 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
       });
       if (offer) await seedOrgOffer(ctx.orgId, id, offer);
       for (const [space, spaceId] of Object.entries(spaces)) {
-        const kind: OfferSpaceKind = space === "home" ? "team" : (space as OfferSpaceKind);
-        const reaches = offer !== null && offerReaches(offer, kind);
+        const kind: SpaceKind = space === "home" ? "team" : (space as SpaceKind);
+        const reaches = offer !== null && reachesKind(offer, kind);
         const pkg = {
           id,
           type: "skill",

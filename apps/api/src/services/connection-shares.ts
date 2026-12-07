@@ -4,19 +4,18 @@
  * The edits of a connection: renaming it, sharing it into a space and withdrawing it (one
  * `integration_connection_shares` row per (connection, space)). Each edit authorizes on the locked
  * row by the actions {@link connectionActions} projects, so what a list offers is what an edit
- * accepts. Sharing with all team spaces first locks the org to serialize with space creation.
+ * accepts. Changing the all-team-spaces policy first locks the org, as every reach writer does.
  * Other lock order, as every connection write: the owner's membership and the target
  * space (`assertConnectionShareable`) or the label keys, the connection row, then schedules.
  */
 
 import type { Context } from "hono";
-import { and, asc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
   integrationConnectionShares as shares,
   integrationConnections as c,
   organizationMembers,
-  spaces,
   type IntegrationConnectionRow as ConnectionRow,
 } from "@appstrate/db/schema";
 import type { OrgRole } from "@appstrate/core/permissions";
@@ -26,10 +25,12 @@ import { isUniqueViolation, lockOrganizationRow, type Tx } from "../lib/db-helpe
 import { actorFilter, actorFromIds } from "../lib/actor.ts";
 import {
   connectionActions,
+  keepAllTeamSpaces,
   meConnectionAuthorityFilter,
   ownRowInSpace,
   scopedOrSharedIn,
   shareableIn,
+  sharedInto,
   type ConnectionCaller,
 } from "./connection-reach.ts";
 import {
@@ -205,9 +206,9 @@ export async function shareConnection(
       throw forbidden("Only the connection owner can share it");
     }
     const [existing] = await tx
-      .select({ spaceId: shares.spaceId })
-      .from(shares)
-      .where(shareRow(connectionId, spaceId));
+      .select({ id: c.id })
+      .from(c)
+      .where(and(eq(c.id, connectionId), sharedInto(spaceId)));
     if (existing) return { connection: row, added: false };
     if (refusal) throw refusal;
     // The gate proved the space is of the row's org: the row serves it unless scoped elsewhere.
@@ -233,12 +234,12 @@ export async function unshareConnection(input: ShareInput): Promise<{
 }> {
   const { connectionId, spaceId, caller } = input;
   return db.transaction(async (tx) => {
-    // The row lock orders this with space creation, which re-reads `all_team_spaces` after it.
     const row = await lockVisible(tx, input);
+    // Computed: an explicit share, or `all_team_spaces` covering the space.
     const [existing] = await tx
-      .select({ spaceId: shares.spaceId })
-      .from(shares)
-      .where(shareRow(connectionId, spaceId));
+      .select({ id: c.id })
+      .from(c)
+      .where(and(eq(c.id, connectionId), sharedInto(spaceId)));
     // The owner (`share`) withdraws from anywhere, a governor (`unshare_here`) from here only.
     const here = spaceId === caller.spaceId;
     // Judged as if shared here, so a withdrawal already done stays an idempotent no-op.
@@ -256,8 +257,10 @@ export async function unshareConnection(input: ShareInput): Promise<{
       `Connection cannot be unshared from space '${spaceId}'`,
       spaceId,
     );
+    // Any effective withdrawal chooses specific spaces and stops sharing with all team spaces: the
+    // other team spaces the policy covered stay, as explicit shares.
+    if (row.allTeamSpaces) await keepAllTeamSpaces(tx, row, spaceId);
     await tx.delete(shares).where(shareRow(connectionId, spaceId));
-    // Any effective withdrawal chooses specific spaces and stops sharing with all team spaces atomically.
     const [connection] = await tx
       .update(c)
       .set({ allTeamSpaces: false, updatedAt: new Date() })
@@ -274,8 +277,9 @@ export async function unshareConnection(input: ShareInput): Promise<{
 }
 
 /**
- * Share with all current team spaces and opt into future ones. Turning the policy off keeps
- * existing shares: withdrawing one still uses the ordinary pin/schedule-aware door.
+ * Share with every team space, present and future: the flag alone, the reach is computed
+ * (`sharedInto`). Turning it off keeps every team space the connection reached as an explicit
+ * share; withdrawing one still uses the ordinary pin/schedule-aware door.
  */
 export async function setConnectionAllTeamSpaces(input: EditInput & { enabled: boolean }) {
   const [read] = await db.select({ orgId: c.orgId }).from(c).where(visibleTo(input)).limit(1);
@@ -296,15 +300,6 @@ export async function setConnectionAllTeamSpaces(input: EditInput & { enabled: b
               ),
             )
         : [];
-    // Org administrators reach all team spaces; personal spaces are always isolated.
-    const targets = input.enabled
-      ? await tx
-          .select({ id: spaces.id })
-          .from(spaces)
-          .where(and(eq(spaces.orgId, read.orgId), isNull(spaces.ownerUserId)))
-          .orderBy(asc(spaces.id))
-          .for("share")
-      : [];
     const row = await lockVisible(tx, input);
     if (
       !connectionActions(row, input.caller, false, member?.role).includes("share_all_team_spaces")
@@ -313,23 +308,14 @@ export async function setConnectionAllTeamSpaces(input: EditInput & { enabled: b
         "Sharing with current and future team spaces requires the connection owner to administer the organization with integrations:configure",
       );
     }
-    const added =
-      input.enabled && targets.length > 0
-        ? await tx
-            .insert(shares)
-            .values(
-              targets.map(({ id }) => ({ connectionId: row.id, orgId: row.orgId, spaceId: id })),
-            )
-            .onConflictDoNothing()
-            .returning({ spaceId: shares.spaceId })
-        : [];
     const policyChanged = row.allTeamSpaces !== input.enabled;
-    if (policyChanged || added.length > 0)
+    const keptSpaceIds = policyChanged && !input.enabled ? await keepAllTeamSpaces(tx, row) : [];
+    if (policyChanged)
       await tx
         .update(c)
         .set({ allTeamSpaces: input.enabled, updatedAt: new Date() })
         .where(eq(c.id, row.id));
-    return { orgId: row.orgId, policyChanged, addedSpaceIds: added.map((s) => s.spaceId) };
+    return { orgId: row.orgId, policyChanged, keptSpaceIds };
   });
 }
 

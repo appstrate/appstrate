@@ -49,7 +49,7 @@ import { assertCanGrantSpaceRole, assertCanManageSpaceMember } from "../lib/spac
 import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
 import { actorFromIds } from "../lib/actor.ts";
 import { disableForeignSchedules } from "./schedules-naming-connection.ts";
-import { sharedInto } from "./connection-reach.ts";
+import { keepAllTeamSpaces, sharedInto } from "./connection-reach.ts";
 
 /** Resolve a known email without exposing the organization's member directory. */
 export async function resolveOrgMemberEmail(orgId: string, email: string): Promise<string> {
@@ -468,6 +468,9 @@ export async function unshareConnectionsOfOwnersWithoutAccess(
     const targets = lost
       .filter((share) => share.connectionId === row.id)
       .map((share) => share.spaceId);
+    // Leaving the all-team-spaces axis keeps the team spaces it covered as explicit shares; the
+    // lost ones are then withdrawn below like any other.
+    if (row.allTeamSpaces) await keepAllTeamSpaces(tx, { id: row.id, orgId: scope.orgId });
     // The DELETE is the re-read under the lock: a concurrent unshare may have withdrawn some already.
     const gone = await tx
       .delete(s)
@@ -608,7 +611,8 @@ export async function lockSpacesOfSharedConnections(
     .where(
       and(
         eq(spaces.orgId, orgId),
-        sql`${spaces.id} IN (SELECT ${s.spaceId} FROM ${s} INNER JOIN ${c} ON ${c.id} = ${s.connectionId} WHERE ${c.userId} = ${userId})`,
+        sql`(${spaces.id} IN (SELECT ${s.spaceId} FROM ${s} INNER JOIN ${c} ON ${c.id} = ${s.connectionId} WHERE ${c.userId} = ${userId})
+          OR (${spaces.ownerUserId} IS NULL AND EXISTS (SELECT 1 FROM ${c} WHERE ${c.userId} = ${userId} AND ${c.orgId} = ${spaces.orgId} AND ${c.allTeamSpaces})))`,
       ),
     )
     .orderBy(asc(spaces.id))

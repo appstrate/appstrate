@@ -6,8 +6,9 @@
  * space and `personal_spaces = 'all'`, or X is a team space and it reaches every team space
  * (`all_team_spaces`) or X is one of its chosen spaces (`integration_oauth_client_spaces`).
  *
- * Reach is computed, never materialized: {@link clientReachesSpaceSql} for the queries,
- * {@link clientReaches} for callers holding the rows. Who may change it is {@link clientActions}.
+ * Reach is computed, never materialized, by the one rule of `space-reach.ts`:
+ * {@link clientReachesSpaceSql} for the queries, `reachesSpace` for callers holding the rows. Who
+ * may change it is {@link clientActions}.
  */
 
 import { and, asc, eq, inArray, sql, type SQL, type SQLWrapper } from "drizzle-orm";
@@ -16,10 +17,10 @@ import { db } from "@appstrate/db/client";
 import {
   integrationOauthClientSpaces,
   integrationOauthClients,
-  spaces,
   type OAuthClientPersonalSpaces,
 } from "@appstrate/db/schema";
 import type { DbOrTx } from "../lib/db-helpers.ts";
+import { reachesSpace, reachesSpaceSql, type ReachSpace } from "./space-reach.ts";
 
 /** A client's access: the two axes, and the team spaces chosen one by one. */
 export interface ClientAccess {
@@ -32,18 +33,6 @@ export interface ClientAccess {
 /** A client as its reach reads it. */
 export interface ClientReachRow extends ClientAccess {
   homeSpaceId: string;
-}
-
-/** A space as reach reads it: its id, and whether it is a personal space. */
-export interface ReachSpace {
-  id: string;
-  personal: boolean;
-}
-
-export function clientReaches(client: ClientReachRow, space: ReachSpace): boolean {
-  if (client.homeSpaceId === space.id) return true;
-  if (space.personal) return client.personalSpaces === "all";
-  return client.allTeamSpaces || client.spaceIds.includes(space.id);
 }
 
 /** Every space of the organization, present and future: the org default's and a machine client's reach. */
@@ -64,17 +53,21 @@ export function clientReachesSpaceSql(
   spaceId: string | SQLWrapper,
   client: {
     id: AnyPgColumn;
+    orgId: AnyPgColumn;
     homeSpaceId: AnyPgColumn;
     personalSpaces: AnyPgColumn;
     allTeamSpaces: AnyPgColumn;
   } = integrationOauthClients,
 ): SQL {
-  return sql`(${client.homeSpaceId} = ${spaceId} OR EXISTS (
-    SELECT 1 FROM ${spaces} reach_space WHERE reach_space.id = ${spaceId} AND (
-      (reach_space.owner_user_id IS NOT NULL AND ${client.personalSpaces} = 'all')
-      OR (reach_space.owner_user_id IS NULL AND (${client.allTeamSpaces} OR EXISTS (
-        SELECT 1 FROM ${integrationOauthClientSpaces} reach_chosen
-        WHERE reach_chosen.client_id = ${client.id} AND reach_chosen.space_id = ${spaceId}))))))`;
+  return reachesSpaceSql(spaceId, {
+    org: client.orgId,
+    home: client.homeSpaceId,
+    personal: client.personalSpaces,
+    team: client.allTeamSpaces,
+    chosen: (space) => sql`EXISTS (
+      SELECT 1 FROM ${integrationOauthClientSpaces} reach_chosen
+      WHERE reach_chosen.client_id = ${client.id} AND reach_chosen.space_id = ${space})`,
+  });
 }
 
 /** The chosen team spaces of each client of `clientIds`, sorted. */
@@ -97,19 +90,9 @@ export async function loadChosenSpaces(
   return chosen;
 }
 
-/** The spaces of `orgId` with their kind, for in-memory reach. */
-export async function loadReachSpaces(orgId: string, executor: DbOrTx = db): Promise<ReachSpace[]> {
-  const rows = await executor
-    .select({ id: spaces.id, ownerUserId: spaces.ownerUserId })
-    .from(spaces)
-    .where(eq(spaces.orgId, orgId))
-    .orderBy(asc(spaces.id));
-  return rows.map((row) => ({ id: row.id, personal: row.ownerUserId !== null }));
-}
-
 /** The spaces of `all` that `client` reaches. */
 export function reachedSpaceIds(client: ClientReachRow, all: readonly ReachSpace[]): string[] {
-  return all.filter((space) => clientReaches(client, space)).map((space) => space.id);
+  return all.filter((space) => reachesSpace(client, space)).map((space) => space.id);
 }
 
 /** What the caller holds, as client governance reads it. */

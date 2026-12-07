@@ -73,19 +73,17 @@ import {
 } from "../lib/db-helpers.ts";
 import {
   clientActions,
-  clientReaches,
   clientReachesSpaceSql,
   hasOrgAxis,
   loadChosenSpaces,
-  loadReachSpaces,
   reachedSpaceIds,
   reachesEverySpace,
   type ClientAccess,
   clientInOrg,
   type ClientActions,
   type ClientGovernor,
-  type ReachSpace,
 } from "./oauth-client-reach.ts";
+import { loadReachSpaces, reachesSpace, type ReachSpace } from "./space-reach.ts";
 import { nextScheduleVersion } from "../lib/schedule-version.ts";
 import { logger } from "../lib/logger.ts";
 import {
@@ -112,6 +110,7 @@ import {
 import type { OrgScope, SpaceScope } from "../lib/scope.ts";
 import { actorFromIds, actorInsert, actorFilter, actorOwns } from "../lib/actor.ts";
 import {
+  allTeamSpaceIds,
   connectionActions,
   meConnectionAuthorityFilter,
   OLDEST_FIRST,
@@ -1638,7 +1637,7 @@ function assertAccessShape(
     const space = all.find((s) => s.id === spaceId);
     if (!space)
       throw invalidRequest(`Space '${spaceId}' is not a space of this organization`, "space_ids");
-    if (space.personal) {
+    if (space.kind !== "team") {
       throw invalidRequest(
         `Space '${spaceId}' is a personal space: a client enters personal spaces only through personal_spaces`,
         "space_ids",
@@ -2116,7 +2115,7 @@ async function defaultSpacesToReachingClients(
   const usable = (await projectClients(rows, tx)).filter((c) => !c.systemClientUnavailable);
   if (usable.length === 0) return;
   for (const space of await loadReachSpaces(orgId, tx)) {
-    const oldest = usable.find((c) => clientReaches(reachRow(c), space));
+    const oldest = usable.find((c) => reachesSpace(reachRow(c), space));
     if (!oldest) continue;
     await chooseWhereNoDefault(tx, orgId, integrationId, authKey, [space.id], oldest.id, {
       evenWithOrgDefault: true,
@@ -3245,7 +3244,7 @@ export async function lockMintingClient(
   const all = await loadReachSpaces(orgId, tx);
   const outside = spaceIds.filter((spaceId) => {
     const space = all.find((s) => s.id === spaceId);
-    return space !== undefined && !clientReaches(reach, space);
+    return space !== undefined && !reachesSpace(reach, space);
   });
   if (outside.length > 0) throw clientReachTooNarrow(clientRef, outside);
 }
@@ -3286,7 +3285,8 @@ export async function assertReconnectClientReach(
 
 /**
  * The spaces a connection is used in beyond its owner: its own space when scoped to one, the team
- * spaces it is shared into, every team space when it is shared with all of them.
+ * spaces it is shared into, and, when it is shared with all of them, every team space its minting
+ * client reaches (`all_team_spaces` is computed, so a space the client dropped is not one).
  */
 async function spacesConnectionIsUsedIn(
   tx: Tx,
@@ -3296,9 +3296,7 @@ async function spacesConnectionIsUsedIn(
     .select({ spaceId: integrationConnectionShares.spaceId })
     .from(integrationConnectionShares)
     .where(eq(integrationConnectionShares.connectionId, row.id));
-  const team = row.allTeamSpaces
-    ? (await loadReachSpaces(row.orgId, tx)).filter((s) => !s.personal).map((s) => s.id)
-    : [];
+  const team = row.allTeamSpaces ? await allTeamSpaceIds(tx, row) : [];
   return [
     ...new Set([...(row.spaceId ? [row.spaceId] : []), ...shared.map((s) => s.spaceId), ...team]),
   ];
@@ -4534,7 +4532,10 @@ function compareBinary(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** Each connection's shares, in `(connection_id, space_id)` order; an id with none is absent. */
+/**
+ * Each connection's shares (explicit, and the team spaces `all_team_spaces` covers: `sharedInto`),
+ * in `(connection_id, space_id)` order; an id with none is absent.
+ */
 export async function loadConnectionShares(
   executor: DbOrTx,
   ids: readonly string[],
@@ -4542,16 +4543,17 @@ export async function loadConnectionShares(
   const shares = new Map<string, string[]>();
   if (ids.length === 0) return shares;
   const rows = await executor
-    .select({
-      connectionId: integrationConnectionShares.connectionId,
-      spaceId: integrationConnectionShares.spaceId,
-    })
-    .from(integrationConnectionShares)
-    .where(inArray(integrationConnectionShares.connectionId, [...ids]))
-    .orderBy(
-      asc(integrationConnectionShares.connectionId),
-      asc(integrationConnectionShares.spaceId),
-    );
+    .select({ connectionId: integrationConnections.id, spaceId: spaces.id })
+    .from(integrationConnections)
+    .innerJoin(spaces, eq(spaces.orgId, integrationConnections.orgId))
+    .where(
+      and(
+        inArray(integrationConnections.id, [...ids]),
+        isNull(spaces.ownerUserId),
+        sharedInto(spaces.id),
+      ),
+    )
+    .orderBy(asc(integrationConnections.id), asc(spaces.id));
   for (const row of rows) {
     const list = shares.get(row.connectionId);
     if (list) list.push(row.spaceId);

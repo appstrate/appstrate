@@ -35,6 +35,7 @@ import {
   spacePackages,
   spaces,
 } from "@appstrate/db/schema";
+import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
 import { actorFilter, actorOwns, type Actor } from "../lib/actor.ts";
 import {
   boundSpacesOf,
@@ -44,6 +45,7 @@ import {
 } from "../lib/connection-principal.ts";
 import { hasFullAccess, type Permission } from "../lib/permissions.ts";
 import { clientReachesSpaceSql } from "./oauth-client-reach.ts";
+import { reachesSpaceSql } from "./space-reach.ts";
 
 /**
  * The minting client, aliased so its reach reads inside a query over the connections. Inside `sql`
@@ -55,9 +57,9 @@ const mint = alias(integrationOauthClients, "mint");
  * The row's minting client reaches `spaceId`. A ref naming none of the org's own clients (a
  * metadata document, a system id, no client at all) is bounded by nothing.
  */
-function mintingClientReaches(spaceId: string): SQL {
+function mintingClientReaches(spaceId: string | SQLWrapper): SQL {
   return sql`NOT EXISTS (SELECT 1 FROM ${integrationOauthClients} AS "mint" WHERE ${mint.id}::text = ${c.clientRef}
-    AND NOT ${clientReachesSpaceSql(spaceId, mint)})`;
+    AND ${mint.orgId} = ${c.orgId} AND NOT ${clientReachesSpaceSql(spaceId, mint)})`;
 }
 
 function orgOf(spaceId: string): SQL {
@@ -73,9 +75,58 @@ function connectionInSpace(spaceId: string): SQL {
   )!;
 }
 
-/** The row is shared into `spaceId` (a value, or a column of an outer query). */
+/**
+ * The row is shared into `spaceId` (a value, or a column of an outer query): it holds a share row
+ * for the team space, or `all_team_spaces` is on and the space is a team space of its org that its
+ * minting client reaches. Computed, never copied into one share row per team space.
+ */
 export function sharedInto(spaceId: string | SQLWrapper): SQL {
-  return sql`EXISTS (SELECT 1 FROM ${shares} WHERE ${shares.connectionId} = ${c.id} AND ${shares.spaceId} = ${spaceId})`;
+  return reachesSpaceSql(spaceId, {
+    org: c.orgId,
+    personal: sql`'none'`,
+    team: sql`(${c.allTeamSpaces} AND ${mintingClientReaches(spaceId)})`,
+    chosen: (space) =>
+      sql`EXISTS (SELECT 1 FROM ${shares} WHERE ${shares.connectionId} = ${c.id} AND ${shares.spaceId} = ${space})`,
+  });
+}
+
+/**
+ * The team spaces `all_team_spaces` covers for connection `row`: every team space of its org its
+ * minting client reaches, in id order. What `sharedInto` computes, read as a list.
+ */
+export async function allTeamSpaceIds(
+  tx: DbOrTx,
+  row: { id: string; orgId: string },
+): Promise<string[]> {
+  const found = await tx
+    .select({ id: spaces.id })
+    .from(spaces)
+    .innerJoin(c, eq(c.id, row.id))
+    .where(
+      and(eq(spaces.orgId, row.orgId), isNull(spaces.ownerUserId), mintingClientReaches(spaces.id)),
+    )
+    .orderBy(asc(spaces.id));
+  return found.map((space) => space.id);
+}
+
+/**
+ * The connection leaves the all-team-spaces axis (or loses a space of it): every team space it
+ * covered stays as an explicit share, so nothing a user relied on goes. The caller holds the row
+ * `FOR UPDATE` and clears the flag. Returns the shares it inserted.
+ */
+export async function keepAllTeamSpaces(
+  tx: Tx,
+  row: { id: string; orgId: string },
+  except?: string,
+): Promise<string[]> {
+  const kept = (await allTeamSpaceIds(tx, row)).filter((id) => id !== except);
+  if (kept.length === 0) return [];
+  const added = await tx
+    .insert(shares)
+    .values(kept.map((spaceId) => ({ connectionId: row.id, orgId: row.orgId, spaceId })))
+    .onConflictDoNothing()
+    .returning({ spaceId: shares.spaceId });
+  return added.map((share) => share.spaceId);
 }
 
 /**

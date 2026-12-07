@@ -12,7 +12,8 @@ import {
   usesAutoProvisionedClient,
   type AfpsManifestAuth,
 } from "./integration-manifest-helpers.ts";
-import { clientReaches, loadChosenSpaces, loadReachSpaces } from "./oauth-client-reach.ts";
+import { loadChosenSpaces } from "./oauth-client-reach.ts";
+import { loadReachSpaces, reachesSpace } from "./space-reach.ts";
 
 /**
  * The clients usable in these spaces, one entry per client and space of `spaceIds` it reaches,
@@ -52,7 +53,7 @@ export async function readOAuthClientRegistrations(
   return usable.flatMap((r) => {
     const reach = { ...r, spaceIds: chosen.get(r.id) ?? [] };
     return asked
-      .filter((space) => clientReaches(reach, space))
+      .filter((space) => reachesSpace(reach, space))
       .map((space) => ({
         packageId: r.packageId,
         authKey: r.authKey,
