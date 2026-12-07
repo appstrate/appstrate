@@ -98,7 +98,7 @@ describe("persona-sensitive call sites", () => {
             "including the one a removal reports `access_after` from (#1439)",
         ],
         [
-          "apps/api/src/services/spaces.ts",
+          "apps/api/src/services/space-lookup.ts",
           "the listing's own join, bypassed by the overlay `listSpacesForPrincipal` takes",
         ],
       ],
