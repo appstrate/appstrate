@@ -113,6 +113,7 @@ function readAndConfigureDoors(packageId: string): Record<string, () => Promise<
   return {
     getModel: () => req(`/api/agents/${packageId}/model`, { headers: h }),
     getProxy: () => req(`/api/agents/${packageId}/proxy`, { headers: h }),
+    getRunSize: () => req(`/api/agents/${packageId}/run-size`, { headers: h }),
     getPersistence: () => req(`/api/agents/${packageId}/persistence`, { headers: h }),
     getRuns: () => req(`/api/agents/${packageId}/runs`, { headers: h }),
     getSchedules: () => req(`/api/agents/${packageId}/schedules`, { headers: h }),
@@ -128,6 +129,12 @@ function readAndConfigureDoors(packageId: string): Record<string, () => Promise<
         method: "PUT",
         headers: json,
         body: JSON.stringify({ proxyId: "none" }),
+      }),
+    putRunSize: () =>
+      req(`/api/agents/${packageId}/run-size`, {
+        method: "PUT",
+        headers: json,
+        body: JSON.stringify({ run_size: "s" }),
       }),
     putInputSettings: () =>
       req(`/api/agents/${packageId}/input-settings`, {
@@ -358,12 +365,14 @@ describe("a placed-but-switched-off agent", () => {
     expect(statuses).toEqual({
       getModel: 200,
       getProxy: 200,
+      getRunSize: 200,
       getPersistence: 200,
       getRuns: 200,
       getSchedules: 200,
       getDetail: 200,
       patchModel: 200,
       putProxy: 200,
+      putRunSize: 200,
       putInputSettings: 200,
       putSpacePackage: 200,
       deleteRuns: 200,

@@ -18,11 +18,11 @@ describe("agentAppearancePatch", () => {
 
   it("writes a colour under the Appstrate ui meta, keeping the rest of _meta", () => {
     const manifest = {
-      _meta: { "dev.appstrate/resources": { cpu: 2 }, "dev.appstrate/ui": { other: 1 } },
+      _meta: { "com.example/other": { kept: true }, "dev.appstrate/ui": { other: 1 } },
     };
     expect(agentAppearancePatch(manifest, { color: "blue" })).toStrictEqual({
       _meta: {
-        "dev.appstrate/resources": { cpu: 2 },
+        "com.example/other": { kept: true },
         "dev.appstrate/ui": { other: 1, color: "blue" },
       },
     });
@@ -41,10 +41,10 @@ describe("agentAppearancePatch", () => {
 
   it("keeps the other ui keys and _meta entries when the colour is removed", () => {
     const manifest = {
-      _meta: { "dev.appstrate/resources": { cpu: 2 }, "dev.appstrate/ui": { color: "rose" } },
+      _meta: { "com.example/other": { kept: true }, "dev.appstrate/ui": { color: "rose" } },
     };
     expect(agentAppearancePatch(manifest, { color: null })).toStrictEqual({
-      _meta: { "dev.appstrate/resources": { cpu: 2 } },
+      _meta: { "com.example/other": { kept: true } },
     });
   });
 

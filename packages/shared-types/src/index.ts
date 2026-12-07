@@ -59,6 +59,7 @@ export type { RunArtifactsSummary } from "@appstrate/db/schema";
 import type {
   ModelConfigProvidedBy,
   RunArtifactsSummary,
+  RunSize,
   ScheduleDisabledReason,
 } from "@appstrate/db/schema";
 import type { ModelCredentialOwner, ModelPayer } from "@appstrate/core/model-payer";
@@ -1496,6 +1497,8 @@ export interface SpacePackage {
   generation_config: ModelGenerationSettings | null;
   modelId: string | null;
   proxyId: string | null;
+  /** The run size chosen here, or `null` for the instance's default size. */
+  run_size: RunSize | null;
   /** Whether the space RUNS it. The row and its settings survive a `false`. */
   enabled: boolean;
   /**

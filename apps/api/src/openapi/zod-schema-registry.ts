@@ -64,7 +64,12 @@ import {
 } from "../routes/proxies.ts";
 
 // --- Agent schemas (routes/agents.ts) ---
-import { proxyIdSchema, modelIdSchema, agentInputSettingsSchema } from "../routes/agents.ts";
+import {
+  proxyIdSchema,
+  modelIdSchema,
+  agentInputSettingsSchema,
+  agentRunSizeSchema,
+} from "../routes/agents.ts";
 
 // --- Model Provider Credential schemas (routes/model-provider-credentials.ts) ---
 import {
@@ -377,6 +382,12 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     path: "/api/agents/{scope}/{name}/proxy",
     jsonSchema: toJsonSchema(proxyIdSchema),
     description: "Set agent proxy",
+  },
+  {
+    method: "PUT",
+    path: "/api/agents/{scope}/{name}/run-size",
+    jsonSchema: toJsonSchema(agentRunSizeSchema),
+    description: "Set agent run size",
   },
   {
     method: "PATCH",

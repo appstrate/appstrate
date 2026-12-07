@@ -434,6 +434,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agents/{scope}/{name}/run-size": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get agent run size
+         * @description Returns the run size stored for this agent in the current space, the size a run launched now gets, and every size this instance knows with its memory and CPU allocation and whether the instance ceiling allows it.
+         */
+        get: operations["getAgentRunSize"];
+        /**
+         * Set agent run size
+         * @description Set the run size of this agent in the current space, or null to use the default size. A size above the instance ceiling is a 400 naming `run_size`.
+         */
+        put: operations["setAgentRunSize"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agents/{scope}/{name}/runs": {
         parameters: {
             query?: never;
@@ -8704,6 +8728,11 @@ export interface components {
             modelId: string | null;
             /** @description Proxy override for this space */
             proxyId: string | null;
+            /**
+             * @description Run size chosen for the agent in this space: the memory and CPU its runs get. `null` runs the instance's default size.
+             * @enum {string|null}
+             */
+            run_size: "s" | "m" | "l" | "xl" | null;
             enabled: boolean;
             /** Format: date-time */
             installed_at: string;
@@ -10451,6 +10480,145 @@ export interface operations {
                 };
             };
             503: components["responses"]["RunLaunchUnavailable"];
+        };
+    };
+    getAgentRunSize: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Agent run size */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * @description The size stored for this agent in this space; null = the default size.
+                         * @enum {string|null}
+                         */
+                        run_size: "s" | "m" | "l" | "xl" | null;
+                        /**
+                         * @description The size a run launched now gets: the stored or default size, held under the ceiling.
+                         * @enum {string}
+                         */
+                        effective_size: "s" | "m" | "l" | "xl";
+                        /**
+                         * @description The size a run gets on this instance when nothing is stored: the default size, held under the ceiling.
+                         * @enum {string}
+                         */
+                        default_size: "s" | "m" | "l" | "xl";
+                        /** @description Whether this instance's execution backend applies run sizes; when false the size is stored but changes no run's memory or CPU. */
+                        applied: boolean;
+                        /** @description Every size, smallest first. */
+                        sizes: {
+                            /** @enum {string} */
+                            size: "s" | "m" | "l" | "xl";
+                            /** @description Memory allocated to this size, in MiB. */
+                            memory_mb: number;
+                            /** @description CPUs a run of this size gets on this instance: the size's CPUs, held under the execution backend's own CPU ceiling. */
+                            cpu: number;
+                            /** @description Whether the instance ceiling allows it. */
+                            allowed: boolean;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setAgentRunSize: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description Run size, or null for the default size
+                     * @enum {string|null}
+                     */
+                    run_size: "s" | "m" | "l" | "xl" | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Agent run size updated — returns the same resource as the GET */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * @description The size stored for this agent in this space; null = the default size.
+                         * @enum {string|null}
+                         */
+                        run_size: "s" | "m" | "l" | "xl" | null;
+                        /**
+                         * @description The size a run launched now gets: the stored or default size, held under the ceiling.
+                         * @enum {string}
+                         */
+                        effective_size: "s" | "m" | "l" | "xl";
+                        /**
+                         * @description The size a run gets on this instance when nothing is stored: the default size, held under the ceiling.
+                         * @enum {string}
+                         */
+                        default_size: "s" | "m" | "l" | "xl";
+                        /** @description Whether this instance's execution backend applies run sizes; when false the size is stored but changes no run's memory or CPU. */
+                        applied: boolean;
+                        /** @description Every size, smallest first. */
+                        sizes: {
+                            /** @enum {string} */
+                            size: "s" | "m" | "l" | "xl";
+                            /** @description Memory allocated to this size, in MiB. */
+                            memory_mb: number;
+                            /** @description CPUs a run of this size gets on this instance: the size's CPUs, held under the execution backend's own CPU ceiling. */
+                            cpu: number;
+                            /** @description Whether the instance ceiling allows it. */
+                            allowed: boolean;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listAgentRuns: {
@@ -32592,6 +32760,11 @@ export interface operations {
                     generation_config?: components["schemas"]["ModelGenerationSettings"] | null;
                     modelId?: string | null;
                     proxyId?: string | null;
+                    /**
+                     * @description Run size of the agent in this space. `null` clears it. A size above the instance's largest allowed one (`PLATFORM_RUN_LIMITS.max_run_size`) is a 400.
+                     * @enum {string|null}
+                     */
+                    run_size?: "s" | "m" | "l" | "xl" | null;
                 };
             };
         };

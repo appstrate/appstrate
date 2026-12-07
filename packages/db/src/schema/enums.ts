@@ -53,6 +53,15 @@ export const packageTypeValues = ["agent", "skill", "integration"] as const;
 export const packageTypeEnum = pgEnum("package_type", packageTypeValues);
 export type PackageType = (typeof packageTypeValues)[number];
 
+/**
+ * The sizes a run's workload comes in. A text column held by a CHECK
+ * (`space_packages_run_size_valid`), not a Postgres enum: the allocation behind
+ * each size is platform configuration (`apps/api/src/services/run-limits.ts`),
+ * not data.
+ */
+export const RUN_SIZES = ["s", "m", "l", "xl"] as const;
+export type RunSize = (typeof RUN_SIZES)[number];
+
 export const packageSourceValues = ["local", "system"] as const;
 export const packageSourceEnum = pgEnum("package_source", packageSourceValues);
 

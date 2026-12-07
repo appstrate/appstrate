@@ -36,10 +36,9 @@ PLATFORM_RUN_LIMITS='{"timeout_ceiling_seconds":1800,"per_org_global_rate_per_mi
 | `timeout_ceiling_seconds`     | `1800`  | Maximum runtime of any run. A longer timeout declared by an agent is clamped to it                                                     |
 | `per_org_global_rate_per_min` | `200`   | Run launches per minute per organization. Over the limit: `429` with code `org_run_rate_limited`                                       |
 | `max_concurrent_per_org`      | `50`    | Concurrent runs per organization. Over the limit: `429` with code `org_run_concurrency_exceeded`. The check is atomic per organization |
-| `agent_memory_ceiling_mb`     | `1536`  | Memory ceiling per run, in MiB                                                                                                         |
-| `agent_cpu_ceiling`           | `2`     | vCPU ceiling per run                                                                                                                   |
+| `max_run_size`                | `m`     | Largest run size (`s`, `m`, `l`, `xl`) a space may choose for an agent                                                                 |
 
-The last two bound what an agent manifest may request. See the [resource guide](https://github.com/appstrate/appstrate/blob/main/docs/guides/configuring-agent-resources.md).
+The last one bounds the memory and CPU of a run. See the [run size guide](https://github.com/appstrate/appstrate/blob/main/docs/guides/configuring-run-sizes.md).
 
 ## Inline run limits (`INLINE_RUN_LIMITS`)
 

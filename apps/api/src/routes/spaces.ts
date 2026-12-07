@@ -94,6 +94,7 @@ import { spaceRoleReferenceSchema } from "@appstrate/core/permissions";
 import type { PackageType } from "@appstrate/core/validation";
 import type { SpaceSweepResult } from "@appstrate/shared-types";
 import { auditDiff, recordAuditFromContext } from "../services/audit.ts";
+import { runSizeSchema } from "../services/run-limits.ts";
 import { recordSharesRemoved } from "../services/connection-shares.ts";
 import { listSpaceRoles } from "../services/space-roles.ts";
 import { removeScheduleJobs } from "../services/scheduler.ts";
@@ -250,6 +251,7 @@ export const updatePackageSchema = z
     generation_config: modelGenerationSettingsSchema.nullable().optional(),
     modelId: z.string().nullable().optional(),
     proxyId: z.string().nullable().optional(),
+    run_size: runSizeSchema.nullable().optional(),
   })
   .strict();
 
@@ -967,10 +969,10 @@ export function createSpacesRouter() {
       }
     }
 
-    const { generation_config: _generationConfig, ...rest } = data;
-    void _generationConfig;
     const updates = {
-      ...rest,
+      ...(data.modelId !== undefined ? { modelId: data.modelId } : {}),
+      ...(data.proxyId !== undefined ? { proxyId: data.proxyId } : {}),
+      ...(data.run_size !== undefined ? { runSize: data.run_size } : {}),
       ...(generationConfig !== undefined ? { generationConfig } : {}),
     };
     // An EXISTING placement only: a package not placed here (or not visible
@@ -981,6 +983,7 @@ export function createSpacesRouter() {
     const diff = auditDiff({
       modelId: [placement?.modelId, updated?.modelId ?? null],
       proxyId: [placement?.proxyId, updated?.proxyId ?? null],
+      runSize: [placement?.run_size, updated?.run_size ?? null],
       generationConfig: [placement?.generation_config, updated?.generation_config ?? null],
     });
     if (diff) {

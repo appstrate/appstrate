@@ -136,6 +136,7 @@ describe("agent Paramètres", () => {
       versions: "version.noVersions",
       model: "detail.configuration.modelIntro",
       proxy: "detail.configuration.proxyIntro",
+      size: "detail.configuration.runSizeIntro",
       inputs: "detail.configuration.inputsDescription",
       connections: "detail.configuration.connectionsDescription",
       schedules: "detail.configuration.schedulesDescription",

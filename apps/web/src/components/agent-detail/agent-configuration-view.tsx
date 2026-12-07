@@ -27,6 +27,10 @@ const CONFIGURATION_SECTION_TEXT: Record<
     labelKey: "detail.configSectionProxy",
     descriptionKey: "detail.configuration.proxyIntro",
   },
+  size: {
+    labelKey: "detail.configSectionRunSize",
+    descriptionKey: "detail.configuration.runSizeIntro",
+  },
   inputs: {
     labelKey: "detail.configuration.inputsShort",
     descriptionKey: "detail.configuration.inputsDescription",
@@ -101,7 +105,7 @@ export function AgentConfigurationView({
   };
 
   const sectionBody = (() => {
-    if (section === "model" || section === "proxy" || section === "inputs") {
+    if (section === "model" || section === "proxy" || section === "size" || section === "inputs") {
       return <AgentConfigurationTab {...sharedConfigurationProps} section={section} />;
     }
     // Both are set per space, whatever version is being read.

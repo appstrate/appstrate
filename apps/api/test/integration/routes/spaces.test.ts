@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect, beforeEach } from "bun:test";
+import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll, db } from "../../helpers/db.ts";
@@ -33,6 +33,8 @@ import {
 } from "@appstrate/db/schema";
 import { seedShares } from "../../helpers/connection-shares.ts";
 import { insertShadowPackage } from "../../../src/services/inline-run.ts";
+import { getSpacePackageSettings } from "../../../src/services/space-packages.ts";
+import { _setRunLimitsForTesting } from "../../../src/services/run-limits.ts";
 import type { AgentManifest } from "../../../src/types/index.ts";
 
 const app = getTestApp();
@@ -787,6 +789,58 @@ describe("Spaces API", () => {
         { before: { spaceId, proxyId: null }, after: { spaceId, proxyId: "prx_a" } },
         { before: { spaceId, proxyId: "prx_a" }, after: { spaceId, proxyId: null } },
       ]);
+    });
+
+    describe("run_size", () => {
+      const SIZED = "@testorg/sized-agent";
+
+      beforeEach(async () => {
+        await seedPackage({ id: SIZED, orgId: ctx.orgId, homeSpaceId: ctx.defaultSpaceId });
+        await seedSpacePackage(ctx.defaultSpaceId, SIZED);
+      });
+
+      afterEach(() => {
+        _setRunLimitsForTesting({}, {});
+      });
+
+      const storedSize = async () =>
+        (await getSpacePackageSettings({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, SIZED))
+          .runSize;
+
+      it("stores the size, returns it on the placement, and clears it with null", async () => {
+        expect(await storedSize()).toBeNull();
+
+        const set = await putPackage(SIZED, { run_size: "s" });
+        expect(set.status, await set.clone().text()).toBe(200);
+        expect(await set.json()).toMatchObject({ packageId: SIZED, run_size: "s" });
+        expect(await storedSize()).toBe("s");
+
+        // A patch naming another setting leaves the size as stored.
+        expect((await putPackage(SIZED, { proxyId: null })).status).toBe(200);
+        expect(await storedSize()).toBe("s");
+
+        const cleared = await putPackage(SIZED, { run_size: null });
+        expect(await cleared.json()).toMatchObject({ run_size: null });
+        expect(await storedSize()).toBeNull();
+      });
+
+      it("refuses a size above the instance ceiling and accepts it once the ceiling allows", async () => {
+        const refused = await putPackage(SIZED, { run_size: "l" });
+        expect(refused.status).toBe(400);
+        expect(await refused.json()).toMatchObject({ code: "invalid_request", param: "run_size" });
+        expect(await storedSize()).toBeNull();
+
+        _setRunLimitsForTesting({ max_run_size: "l" }, {});
+        const ok = await putPackage(SIZED, { run_size: "l" });
+        expect(ok.status, await ok.clone().text()).toBe(200);
+        expect(await storedSize()).toBe("l");
+      });
+
+      it("refuses a value outside the size list", async () => {
+        const res = await putPackage(SIZED, { run_size: "huge" });
+        expect(res.status).toBe(400);
+        expect(await storedSize()).toBeNull();
+      });
     });
 
     it("refuses an `enabled` key — activation is not a setting on this body", async () => {

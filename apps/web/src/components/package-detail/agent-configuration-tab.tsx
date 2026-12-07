@@ -16,6 +16,8 @@ import {
 import { isModelPinUnavailable } from "../../lib/model-selectability";
 import { ModelSelect } from "../model-select";
 import { useProxies, useAgentProxy, useSetAgentProxy } from "../../hooks/use-proxies";
+import { useAgentRunSize, useSetAgentRunSize, type RunSize } from "../../hooks/use-run-size";
+import { formatMemoryMb } from "../../lib/format-memory";
 import { useCanReach } from "../../hooks/use-can-reach";
 import { usePermissions } from "../../hooks/use-permissions";
 import { EmptyState, EmptyStateAction } from "../page-states";
@@ -355,6 +357,87 @@ function ProxySection({ packageId }: { packageId: string }) {
   );
 }
 
+// ─── Run Size Section ───────────────────────────────────────────────
+
+const DEFAULT_RUN_SIZE = "__default__";
+
+function RunSizeSection({ packageId }: { packageId: string }) {
+  const { t, i18n } = useTranslation(["agents"]);
+  const { data: agentRunSize, isLoading } = useAgentRunSize(packageId);
+  const setAgentRunSize = useSetAgentRunSize(packageId);
+  if (isLoading) return <SettingsSkeleton rows={1} />;
+  if (!agentRunSize) return null;
+
+  const sizeLabel = (size: RunSize) => {
+    const entry = agentRunSize.sizes.find((s) => s.size === size);
+    return entry
+      ? t("detail.configuration.runSizeOption", {
+          size: size.toUpperCase(),
+          memory: formatMemoryMb(entry.memory_mb, i18n.language),
+          cpu: entry.cpu,
+        })
+      : size.toUpperCase();
+  };
+  // A stored size the instance ceiling lowers. With nothing stored, "Default (X)" already names the
+  // size runs really get.
+  const ceilinged =
+    agentRunSize.run_size !== null && agentRunSize.run_size !== agentRunSize.effective_size;
+
+  return (
+    <SettingRow
+      label={t("detail.configuration.runSize")}
+      description={
+        <>
+          {t("detail.configuration.runSizeDescription")}
+          {!agentRunSize.applied && (
+            <span className="block" data-testid="agent-run-size-not-applied">
+              {t("detail.configuration.runSizeNotApplied")}
+            </span>
+          )}
+          {agentRunSize.applied && ceilinged && (
+            <span className="text-warning block" data-testid="agent-run-size-ceiling">
+              {t("detail.configuration.runSizeCeiling", {
+                size: agentRunSize.effective_size.toUpperCase(),
+              })}
+            </span>
+          )}
+        </>
+      }
+      status={
+        <SaveFeedback
+          pending={setAgentRunSize.isPending}
+          success={setAgentRunSize.isSuccess}
+          error={setAgentRunSize.isError}
+        />
+      }
+    >
+      {(labelId) => (
+        <OptionSelect
+          aria-labelledby={labelId}
+          value={agentRunSize.run_size ?? DEFAULT_RUN_SIZE}
+          onValueChange={(v) =>
+            setAgentRunSize.mutate(v === DEFAULT_RUN_SIZE ? null : (v as RunSize))
+          }
+          disabled={setAgentRunSize.isPending}
+          leading={[
+            {
+              value: DEFAULT_RUN_SIZE,
+              label: t("detail.configuration.runSizeDefault", {
+                size: sizeLabel(agentRunSize.default_size),
+              }),
+            },
+          ]}
+          options={agentRunSize.sizes.map((s) => ({
+            value: s.size,
+            label: sizeLabel(s.size),
+            disabled: !s.allowed && s.size !== agentRunSize.run_size,
+          }))}
+        />
+      )}
+    </SettingRow>
+  );
+}
+
 // ─── Main Tab ───────────────────────────────────────────────────────
 
 export function AgentConfigurationTab({
@@ -368,7 +451,7 @@ export function AgentConfigurationTab({
   inputWrapperOverride?: SchemaWrapper;
   isHistorical?: boolean;
   /** One section per settings entry: the rail decides which, this renders it. */
-  section: "model" | "proxy" | "inputs";
+  section: "model" | "proxy" | "size" | "inputs";
 }) {
   const { t } = useTranslation(["agents"]);
   const { data: detail } = usePackageDetail("agent", packageId);
@@ -378,6 +461,7 @@ export function AgentConfigurationTab({
 
   if (section === "model") return <ModelSection packageId={packageId} />;
   if (section === "proxy") return <ProxySection packageId={packageId} />;
+  if (section === "size") return <RunSizeSection packageId={packageId} />;
 
   // section === "inputs" — a pinned version has no editable defaults: the
   // settings belong to the installation, not to the frozen bundle.

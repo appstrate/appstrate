@@ -30,13 +30,13 @@ import {
   getPlatformRunLimits,
   resolveAgentResources,
 } from "./run-limits.ts";
+import type { RunSize } from "@appstrate/db/schema";
 import type {
   IntegrationManifestCache,
   ResolvedIntegrationVersionMap,
 } from "./integration-service.ts";
 import type { ResolvedConnectionMap, RunIntegrationUnbound } from "@appstrate/core/integration";
 import type { ModelCost } from "@appstrate/core/module";
-import { getAgentResourceHints } from "@appstrate/core/validation";
 import { getExecutionMode } from "../infra/mode.ts";
 import { orchestratorAgentResources } from "./orchestrator/registry.ts";
 import {
@@ -107,6 +107,8 @@ export async function buildRunContext(params: {
   /** Set for a scheduled fire: its stored override is reconciled, not refused. */
   scheduleId?: string;
   proxyId?: string | null;
+  /** Persisted run size; undefined asks this service to load it. */
+  runSize?: RunSize | null;
   overrideVersionLabel?: string;
   /**
    * Per-run dependency version overrides — `{ "@scope/name": "draft"
@@ -168,7 +170,8 @@ export async function buildRunContext(params: {
   const skipSettingsFetch =
     params.modelId !== undefined &&
     params.proxyId !== undefined &&
-    params.generationConfig !== undefined;
+    params.generationConfig !== undefined &&
+    params.runSize !== undefined;
 
   // Resolve any declared `dependencies.integrations` into
   // ready-to-spawn specs (manifest + bundle bytes + delivery env with
@@ -336,9 +339,8 @@ export async function buildRunContext(params: {
     unavailable: unavailableTools,
   } = await integrationSpawnsPromise;
 
-  const resourceHints = getAgentResourceHints(agent.manifest);
   const resources = resolveAgentResources(
-    resourceHints,
+    params.runSize !== undefined ? params.runSize : spaceSettings?.runSize,
     getPlatformRunLimits(),
     orchestratorAgentResources(getExecutionMode()),
   );

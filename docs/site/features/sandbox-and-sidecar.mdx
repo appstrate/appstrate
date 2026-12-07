@@ -32,7 +32,7 @@ For each run, the platform:
 3. Gives the agent the address of its sidecar, its prompt and its model endpoint. The agent's HTTP traffic is pointed at the sidecar's forward proxy.
 4. Runs the agent until it finishes, fails, is cancelled or times out, then removes both containers, the network and the workspace.
 
-Memory and CPU of the agent default to 1536 MiB and 2 vCPU and can be requested per agent within operator ceilings. See [Configuring agent resources](https://github.com/appstrate/appstrate/blob/main/docs/guides/configuring-agent-resources.md). The runtime and sidecar images are pulled at boot and kept warm so a run does not pay a cold pull.
+Memory and CPU of the agent come from its run size: 2048 MiB and 2 vCPU by default, chosen per agent in each space within the operator ceiling. See [Configuring run sizes](https://github.com/appstrate/appstrate/blob/main/docs/guides/configuring-run-sizes.md). The runtime and sidecar images are pulled at boot and kept warm so a run does not pay a cold pull.
 
 ## What the agent can and cannot do
 

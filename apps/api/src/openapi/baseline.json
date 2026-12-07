@@ -1292,6 +1292,224 @@
         }
       }
     },
+    "/api/agents/{scope}/{name}/run-size": {
+      "get": {
+        "operationId": "getAgentRunSize",
+        "tags": ["Agents"],
+        "summary": "Get agent run size",
+        "description": "Returns the run size stored for this agent in the current space, the size a run launched now gets, and every size this instance knows with its memory and CPU allocation and whether the instance ceiling allows it.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/XSpaceId"
+          },
+          {
+            "$ref": "#/components/parameters/PackageScope"
+          },
+          {
+            "$ref": "#/components/parameters/PackageName"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Agent run size",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["run_size", "effective_size", "default_size", "applied", "sizes"],
+                  "properties": {
+                    "run_size": {
+                      "type": ["string", "null"],
+                      "enum": ["s", "m", "l", "xl", null],
+                      "description": "The size stored for this agent in this space; null = the default size."
+                    },
+                    "effective_size": {
+                      "type": "string",
+                      "enum": ["s", "m", "l", "xl"],
+                      "description": "The size a run launched now gets: the stored or default size, held under the ceiling."
+                    },
+                    "default_size": {
+                      "type": "string",
+                      "enum": ["s", "m", "l", "xl"],
+                      "description": "The size a run gets on this instance when nothing is stored: the default size, held under the ceiling."
+                    },
+                    "applied": {
+                      "type": "boolean",
+                      "description": "Whether this instance's execution backend applies run sizes; when false the size is stored but changes no run's memory or CPU."
+                    },
+                    "sizes": {
+                      "type": "array",
+                      "description": "Every size, smallest first.",
+                      "items": {
+                        "type": "object",
+                        "required": ["size", "memory_mb", "cpu", "allowed"],
+                        "properties": {
+                          "size": {
+                            "type": "string",
+                            "enum": ["s", "m", "l", "xl"]
+                          },
+                          "memory_mb": {
+                            "type": "integer",
+                            "description": "Memory allocated to this size, in MiB."
+                          },
+                          "cpu": {
+                            "type": "number",
+                            "description": "CPUs a run of this size gets on this instance: the size's CPUs, held under the execution backend's own CPU ceiling."
+                          },
+                          "allowed": {
+                            "type": "boolean",
+                            "description": "Whether the instance ceiling allows it."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setAgentRunSize",
+        "tags": ["Agents"],
+        "summary": "Set agent run size",
+        "description": "Set the run size of this agent in the current space, or null to use the default size. A size above the instance ceiling is a 400 naming `run_size`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/XSpaceId"
+          },
+          {
+            "$ref": "#/components/parameters/PackageScope"
+          },
+          {
+            "$ref": "#/components/parameters/PackageName"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["run_size"],
+                "properties": {
+                  "run_size": {
+                    "type": ["string", "null"],
+                    "enum": ["s", "m", "l", "xl", null],
+                    "description": "Run size, or null for the default size"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Agent run size updated — returns the same resource as the GET",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["run_size", "effective_size", "default_size", "applied", "sizes"],
+                  "properties": {
+                    "run_size": {
+                      "type": ["string", "null"],
+                      "enum": ["s", "m", "l", "xl", null],
+                      "description": "The size stored for this agent in this space; null = the default size."
+                    },
+                    "effective_size": {
+                      "type": "string",
+                      "enum": ["s", "m", "l", "xl"],
+                      "description": "The size a run launched now gets: the stored or default size, held under the ceiling."
+                    },
+                    "default_size": {
+                      "type": "string",
+                      "enum": ["s", "m", "l", "xl"],
+                      "description": "The size a run gets on this instance when nothing is stored: the default size, held under the ceiling."
+                    },
+                    "applied": {
+                      "type": "boolean",
+                      "description": "Whether this instance's execution backend applies run sizes; when false the size is stored but changes no run's memory or CPU."
+                    },
+                    "sizes": {
+                      "type": "array",
+                      "description": "Every size, smallest first.",
+                      "items": {
+                        "type": "object",
+                        "required": ["size", "memory_mb", "cpu", "allowed"],
+                        "properties": {
+                          "size": {
+                            "type": "string",
+                            "enum": ["s", "m", "l", "xl"]
+                          },
+                          "memory_mb": {
+                            "type": "integer",
+                            "description": "Memory allocated to this size, in MiB."
+                          },
+                          "cpu": {
+                            "type": "number",
+                            "description": "CPUs a run of this size gets on this instance: the size's CPUs, held under the execution backend's own CPU ceiling."
+                          },
+                          "allowed": {
+                            "type": "boolean",
+                            "description": "Whether the instance ceiling allows it."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/api/agents/{scope}/{name}/connection-readiness": {
       "get": {
         "operationId": "getAgentConnectionReadiness",
@@ -32082,6 +32300,11 @@
                   },
                   "proxyId": {
                     "type": ["string", "null"]
+                  },
+                  "run_size": {
+                    "type": ["string", "null"],
+                    "enum": ["s", "m", "l", "xl", null],
+                    "description": "Run size of the agent in this space. `null` clears it. A size above the instance's largest allowed one (`PLATFORM_RUN_LIMITS.max_run_size`) is a 400."
                   }
                 },
                 "additionalProperties": false
@@ -42115,6 +42338,7 @@
           "generation_config",
           "modelId",
           "proxyId",
+          "run_size",
           "enabled",
           "installed_at",
           "updatedAt",
@@ -42148,6 +42372,11 @@
           "proxyId": {
             "type": ["string", "null"],
             "description": "Proxy override for this space"
+          },
+          "run_size": {
+            "type": ["string", "null"],
+            "enum": ["s", "m", "l", "xl", null],
+            "description": "Run size chosen for the agent in this space: the memory and CPU its runs get. `null` runs the instance's default size."
           },
           "enabled": {
             "type": "boolean"

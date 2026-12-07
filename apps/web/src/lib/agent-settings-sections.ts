@@ -22,6 +22,7 @@ export const AGENT_SETTINGS_GROUPS = [
     items: [
       { id: "model", labelKey: "detail.configuration.model" },
       { id: "proxy", labelKey: "detail.configSectionProxy" },
+      { id: "size", labelKey: "detail.configSectionRunSize" },
       { id: "inputs", labelKey: "detail.configuration.inputsShort" },
       { id: "connections", labelKey: "detail.configuration.connections" },
       { id: "schedules", labelKey: "detail.configuration.schedulesShort" },
@@ -99,6 +100,7 @@ const CONNECTIONS_PERMISSION = "integrations:read";
 export const SECTION_PERMISSION: Partial<Record<AgentSettingsSection, string>> = {
   model: "agents:configure",
   proxy: "agents:configure",
+  size: "agents:configure",
   inputs: "agents:configure",
   connections: CONNECTIONS_PERMISSION,
   files: "agents:read",
@@ -108,6 +110,7 @@ export const SECTION_PERMISSION: Partial<Record<AgentSettingsSection, string>> =
 const SPACE_SETTINGS: ReadonlySet<string> = new Set<AgentSettingsSection>([
   "model",
   "proxy",
+  "size",
   "inputs",
   "connections",
 ]);
