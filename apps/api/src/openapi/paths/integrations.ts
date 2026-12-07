@@ -137,7 +137,7 @@ const connectionIdParam = {
   schema: { type: "string", format: "uuid" },
 } as const;
 
-export const clientIdParam = {
+const clientIdParam = {
   name: "clientId",
   in: "path",
   required: true,
@@ -451,7 +451,7 @@ const clientFingerprintAndRefreshErrorProps = {
 } as const;
 
 /** Where a client serves: its home, and beyond it the two axes and the chosen team spaces. */
-export const clientAccessProps = {
+const clientAccessProps = {
   home_space_id: {
     type: "string",
     description:
@@ -476,7 +476,7 @@ export const clientAccessProps = {
 } as const;
 
 /** `PUT .../oauth-clients/{clientId}/access`, and the optional `access` of a creation. */
-export const clientAccessBodySchema = {
+const clientAccessBodySchema = {
   type: "object",
   additionalProperties: false,
   required: ["personal_spaces", "all_team_spaces", "space_ids"],
@@ -606,7 +606,7 @@ export const integrationClientsListSchema = {
   },
 } as const;
 
-export const oauthClientSchema = {
+const oauthClientSchema = {
   type: "object",
   required: [
     "id",
@@ -763,11 +763,11 @@ const oauthClientOwnBodySchema = {
   additionalProperties: false,
 } as const;
 
-export const oauthClientCreateBodySchema = {
+const oauthClientCreateBodySchema = {
   oneOf: [oauthClientAdoptBodySchema, oauthClientOwnBodySchema],
 } as const;
 
-export const oauthClientUpdateBodySchema = {
+const oauthClientUpdateBodySchema = {
   type: "object",
   description:
     "Merge semantics (RFC 7396): an absent field is left unchanged. `client_secret` and `token_endpoint_auth_method` are written together: sending neither keeps both. There is no `client_id`: the connections a client minted refresh only with the `client_id` their tokens were issued to, so a new `client_id` is a new client — register it, make it the default, then delete this one.",

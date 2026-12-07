@@ -58,6 +58,14 @@ export function ClientAccessDialog({
   const current = clientAccessOf(client);
   const [draft, setDraft] = useState<ClientAccess>(current);
   const configuresOrg = can("org-integrations:configure");
+  const personalLabel = {
+    none: t("integration.clients.accessDialog.personal.none"),
+    all: t("integration.clients.accessDialog.personal.all"),
+  };
+  const personalHelp = {
+    none: t("integration.clients.accessDialog.personal.noneHelp"),
+    all: t("integration.clients.accessDialog.personal.allHelp"),
+  };
   const next = clientAccessBody(draft, client.home_space_id);
   const narrows = accessNarrows(current, next);
   const defaultLocked = orgDefaultLocked && !reachesEverySpace(next);
@@ -123,14 +131,12 @@ export function ClientAccessDialog({
                   "peer-focus-visible:ring-ring peer-data-checked:bg-accent peer-data-checked:text-accent-foreground w-full peer-focus-visible:ring-2 peer-focus-visible:ring-offset-2 peer-disabled:opacity-50",
                 )}
               >
-                {t(`integration.clients.accessDialog.personal.${choice}`)}
+                {personalLabel[choice]}
               </span>
             </Label>
           ))}
         </RadioGroup>
-        <p className="text-muted-foreground text-xs">
-          {t(`integration.clients.accessDialog.personal.${draft.personal_spaces}Help`)}
-        </p>
+        <p className="text-muted-foreground text-xs">{personalHelp[draft.personal_spaces]}</p>
       </section>
 
       <section className="flex flex-col gap-2">

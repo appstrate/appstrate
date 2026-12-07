@@ -45,7 +45,10 @@ import {
 import { hasFullAccess, type Permission } from "../lib/permissions.ts";
 import { clientReachesSpaceSql } from "./oauth-client-reach.ts";
 
-/** The minting client, aliased so its reach reads inside a query over the connections. */
+/**
+ * The minting client, aliased so its reach reads inside a query over the connections. Inside `sql`
+ * an alias renders as its name only: the `FROM` clause names the table and the alias itself.
+ */
 const mint = alias(integrationOauthClients, "mint");
 
 /**
@@ -53,7 +56,7 @@ const mint = alias(integrationOauthClients, "mint");
  * metadata document, a system id, no client at all) is bounded by nothing.
  */
 function mintingClientReaches(spaceId: string): SQL {
-  return sql`NOT EXISTS (SELECT 1 FROM ${mint} WHERE ${mint.id}::text = ${c.clientRef}
+  return sql`NOT EXISTS (SELECT 1 FROM ${integrationOauthClients} AS "mint" WHERE ${mint.id}::text = ${c.clientRef}
     AND NOT ${clientReachesSpaceSql(spaceId, mint)})`;
 }
 

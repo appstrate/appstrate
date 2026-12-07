@@ -1497,13 +1497,19 @@ async function insertClient(
   >,
 ): Promise<IntegrationOAuthClientRow> {
   const now = new Date();
+  const answered =
+    governor &&
+    (await answeredGovernor(governor, [
+      ...(isSpaceScope(scope) ? [scope.spaceId] : []),
+      ...(requested?.spaceIds ?? []),
+    ]));
   return db.transaction(async (tx) => {
     await lockOrgClientTier(tx, scope.orgId, packageId, authKey);
     const { homeSpaceId, access } = await newClientPlacement(scope, requested, tx);
     const all = await loadReachSpaces(scope.orgId, tx);
     assertAccessShape(access, homeSpaceId, all);
-    if (governor) {
-      await assertAccessChangeAllowed(governor, homeSpaceId, null, access);
+    if (answered) {
+      await assertAccessChangeAllowed(answered, homeSpaceId, null, access);
     }
     const manual = !values.autoProvisioned;
     const makeOrgDefault =
@@ -1685,6 +1691,23 @@ async function assertAccessChangeAllowed(
       );
     }
   }
+}
+
+/**
+ * `governor`'s answers for `spaceIds`, read before a transaction opens: a space other than the
+ * request's is read from the caller's role there, through the root connection, and on tier 0
+ * (PGlite, one connection) that read would wait forever behind the transaction holding it. A space
+ * not read here counts as not configured.
+ */
+async function answeredGovernor(
+  governor: ClientGovernor,
+  spaceIds: readonly string[],
+): Promise<ClientGovernor> {
+  const held = new Set<string>();
+  for (const spaceId of new Set(spaceIds)) {
+    if (await governor.configuresSpace(spaceId)) held.add(spaceId);
+  }
+  return { configuresOrg: governor.configuresOrg, configuresSpace: (id) => held.has(id) };
 }
 
 async function everyAsync<T>(
@@ -1879,12 +1902,21 @@ export async function setIntegrationOAuthClientAccess(
   governor: ClientGovernor,
 ): Promise<ClientAccessChange> {
   const [read] = await db
-    .select({ authKey: integrationOauthClients.authKey })
+    .select({
+      id: integrationOauthClients.id,
+      authKey: integrationOauthClients.authKey,
+      homeSpaceId: integrationOauthClients.homeSpaceId,
+    })
     .from(integrationOauthClients)
     .where(clientByIdFilter(orgId, packageId, clientId))
     .limit(1);
   if (!read) throw notFound(`OAuth client '${clientId}' not found`);
   const after: ClientAccess = { ...access, spaceIds: [...new Set(access.spaceIds)].sort() };
+  const answered = await answeredGovernor(governor, [
+    read.homeSpaceId,
+    ...((await loadChosenSpaces([read.id])).get(read.id) ?? []),
+    ...after.spaceIds,
+  ]);
   return db.transaction(async (tx) => {
     // The org row orders this with space creation, which reads the axes after it.
     await lockOrganizationRow(tx, orgId);
@@ -1903,7 +1935,7 @@ export async function setIntegrationOAuthClientAccess(
     };
     const all = await loadReachSpaces(orgId, tx);
     assertAccessShape(after, row.homeSpaceId, all);
-    await assertAccessChangeAllowed(governor, row.homeSpaceId, before, after);
+    await assertAccessChangeAllowed(answered, row.homeSpaceId, before, after);
 
     const reachedBefore = reachedSpaceIds({ ...before, homeSpaceId: row.homeSpaceId }, all);
     const reachedAfter = reachedSpaceIds({ ...after, homeSpaceId: row.homeSpaceId }, all);

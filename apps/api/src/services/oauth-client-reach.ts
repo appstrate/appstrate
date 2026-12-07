@@ -149,14 +149,6 @@ export async function clientActions(
   };
 }
 
-/** `integration_oauth_clients` columns a reach read selects. */
-export const clientReachColumns = {
-  id: integrationOauthClients.id,
-  homeSpaceId: integrationOauthClients.homeSpaceId,
-  personalSpaces: integrationOauthClients.personalSpaces,
-  allTeamSpaces: integrationOauthClients.allTeamSpaces,
-};
-
 /** The org-scoped filter of a client by id. */
 export function clientInOrg(orgId: string, clientId: string): SQL {
   return and(eq(integrationOauthClients.orgId, orgId), eq(integrationOauthClients.id, clientId))!;

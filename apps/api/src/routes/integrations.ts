@@ -23,12 +23,12 @@
  *   - `POST   /:packageId/tool-policy/blocks`        — admin, dashboard session: block tools in the space
  *   - `DELETE /:packageId/tool-policy/blocks/:toolName`    — admin, dashboard session: lift a block
  *   - `GET    /:packageId/auths/:authKey/scope-sets` — the organization's scope sets of one auth
- *   - `GET    /:packageId/auths/:authKey/clients`    — admin: list available OAuth clients
- *   - `PUT    /:packageId/auths/:authKey/default-client` — admin: choose the default client
- *   - `POST   /:packageId/auths/:authKey/oauth-clients`  — admin: register a custom OAuth client
- *   - `PATCH  /:packageId/oauth-clients/:clientId`   — admin: update a custom OAuth client
- *   - `DELETE /:packageId/oauth-clients/:clientId`   — admin: delete a custom OAuth client
- *   - `POST   /:packageId/oauth-clients/:clientId/promote` — admin: move it to the org tier
+ *   - `GET    /:packageId/auths/:authKey/clients`    — the OAuth clients reaching the space
+ *   - `PUT    /:packageId/auths/:authKey/default-client` — admin: choose the space's default client
+ *   - `POST   /:packageId/auths/:authKey/oauth-clients`  — admin: register a custom OAuth client, homed in the space
+ *   - `PATCH  /:packageId/oauth-clients/:clientId`   — its governor: update a custom OAuth client
+ *   - `PUT    /:packageId/oauth-clients/:clientId/access` — its governor: set where it serves
+ *   - `DELETE /:packageId/oauth-clients/:clientId`   — its governor: delete an OAuth client
  *   - `POST   /:packageId/auths/:authKey/connect/session` — Porte A: mint a hosted
  *       Connect portal session (interactive, auth-type-agnostic). Primary surface.
  *   - `POST   /:packageId/auths/:authKey/connect/oauth2`  — Porte B (programmatic):
@@ -588,7 +588,7 @@ function assertOAuthClientRowId(clientId: string): string {
  * `integrations:configure` in a space, read for the request space from its permissions and for any
  * other from the caller's role there.
  */
-export function clientGovernor(c: Context<AppEnv>): ClientGovernor {
+function clientGovernor(c: Context<AppEnv>): ClientGovernor {
   const orgId = c.get("orgId");
   const here = c.get("spaceId");
   const seen = new Map<string, Promise<boolean>>();
