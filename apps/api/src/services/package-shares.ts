@@ -10,10 +10,13 @@ import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { organizationMembers, packages, spacePackages, spaces, user } from "@appstrate/db/schema";
 import { forbidden, notFound } from "../lib/errors.ts";
-import { spaceCoveredByAxis } from "./space-reach.ts";
-import { loadPlaceablePackage, placePackage, type PlacementAuthority } from "./space-packages.ts";
-import { listOffersReachingSpace, withdrawPlacements } from "./package-placement.ts";
-import { lockOrganizationRow } from "../lib/db-helpers.ts";
+import {
+  assertNotCoveredByAxis,
+  loadPlaceablePackage,
+  placePackage,
+  type PlacementAuthority,
+} from "./space-packages.ts";
+import { withdrawPlacements } from "./package-placement.ts";
 import { isActiveWithoutRow } from "./package-activation.ts";
 import type { PlacementRemovalAuthority } from "../lib/package-access.ts";
 
@@ -21,7 +24,7 @@ import type { PlacementRemovalAuthority } from "../lib/package-access.ts";
 const sharer = alias(user, "sharer");
 
 /** One entry of `GET /api/packages/{scope}/{name}/shares`. */
-export interface PackageShareView {
+interface PackageShareView {
   /** The team space the package is placed in. */
   spaceId: string;
   space_name: string;
@@ -75,12 +78,13 @@ export async function sharePackage(params: {
 }
 
 /**
- * Withdraw a placement outside the home ({@link withdrawPlacements}).
+ * Withdraw a placement outside the home ({@link withdrawPlacements}), refused as
+ * {@link placePackage} refuses the add for a space the team axis covers.
  *
  * @returns the authority that withdrew it and the disabled schedules, whose
  *   jobs the caller removes once committed.
- * @throws 404 when the space holds no such placement or is a personal space
- *   (a personal space holds no share); 403 when `authorityFor` refuses; 409
+ * @throws 404 when the space is not this organization's, holds no such placement or is a personal
+ *   space (a personal space holds no share); 403 when `authorityFor` refuses; 409
  *   `space_covered_by_axis` when the offer's team axis reaches the space.
  */
 export async function revokePackageShare(params: {
@@ -95,33 +99,15 @@ export async function revokePackageShare(params: {
   return db.transaction(async (tx) => {
     // Authority is judged against the locked home: a concurrent re-home
     // between the route's check and this delete must not slip through.
-    const [pkg] = await tx
-      .select({ homeSpaceId: packages.homeSpaceId })
-      .from(packages)
-      .where(eq(packages.id, packageId))
-      .limit(1)
-      .for("share");
-    if (!pkg) throw notFound(`Package '${packageId}' not found in this organization`);
+    const pkg = await loadPlaceablePackage(tx, { orgId, spaceId }, packageId);
     const authority = authorityFor(pkg.homeSpaceId);
     if (!authority) {
       throw forbidden(
         `Withdrawing a placement of '${packageId}' requires the share permission in its home space — the package moved home while this request was in flight.`,
       );
     }
-    if (pkg.homeSpaceId === spaceId) throw notPlaced();
-    // Org boundary (`space_packages` has no `org_id`).
-    const [target] = await tx
-      .select({ id: spaces.id })
-      .from(spaces)
-      .where(and(eq(spaces.id, spaceId), eq(spaces.orgId, orgId), isNull(spaces.ownerUserId)))
-      .limit(1);
-    if (!target) throw notPlaced();
-    // Behind the organization row, as every reach reader; the package lock above excludes
-    // `PUT …/access` too.
-    await lockOrganizationRow(tx, orgId, "share");
-    if ((await listOffersReachingSpace(spaceId, [packageId], tx)).has(packageId)) {
-      throw spaceCoveredByAxis(spaceId, "PUT /api/packages/{scope}/{name}/access");
-    }
+    if (pkg.homeSpaceId === spaceId || pkg.inPersonalSpace) throw notPlaced();
+    assertNotCoveredByAxis(pkg, spaceId);
     const { removedSpaceIds, disabledScheduleIds } = await withdrawPlacements(tx, packageId, [
       spaceId,
     ]);

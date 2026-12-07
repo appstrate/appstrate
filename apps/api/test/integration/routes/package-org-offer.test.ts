@@ -7,11 +7,12 @@
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import {
   auditEvents,
   integrationConnections,
   orgPackageOffers,
+  packageDistTags,
   packages,
   schedules,
   spacePackages,
@@ -47,7 +48,6 @@ import {
 import { createSchedule } from "../../../src/services/scheduler.ts";
 import { readScheduleGovernance } from "../../../src/services/schedule-connections.ts";
 import { sharePackage } from "../../../src/services/package-shares.ts";
-import { reconcilePlacementsAfterRehome } from "../../../src/services/package-placement.ts";
 import {
   convertPersonalSpaceToTeam,
   emptyAndDeletePersonalSpace,
@@ -60,8 +60,20 @@ import {
   httpHeaderDelivery,
   localIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
+import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { orgPermissions, presetPermissions } from "../../../src/lib/permissions.ts";
 
 const app = getTestApp();
+
+/** The org owner's loopback bearer, capped at the owner's and a space admin's sets minus `drop`. */
+const ownerBearer = (options: { spaceIds?: string[]; drop?: string } = {}) =>
+  loopbackHeaders(ctx, ctx.orgId, {
+    orgRole: "owner",
+    permissions: [...orgPermissions("owner"), ...presetPermissions("admin")].filter(
+      (permission) => permission !== options.drop,
+    ),
+    spaceIds: options.spaceIds,
+  });
 
 const AGENT = "@offers/worker";
 const DRAFT_ONLY = "@offers/draft";
@@ -771,6 +783,71 @@ describe("the spaces chosen one by one", () => {
     expect(where("package.space_left")).toEqual([b]);
   });
 
+  it("records a personal-axis change in each personal space it enters or leaves", async () => {
+    const personal = (
+      await db
+        .select({ id: spaces.id })
+        .from(spaces)
+        .where(and(eq(spaces.orgId, ctx.orgId), isNotNull(spaces.ownerUserId)))
+    )
+      .map((row) => row.id)
+      .sort();
+    expect(personal).toContain(member.personalSpaceId);
+    expect((await offer(admin.headers(teamId), AGENT, PERSONAL)).status).toBe(200);
+    expect((await withdraw(admin.headers(teamId), AGENT)).status).toBe(200);
+    const events = await db.select().from(auditEvents).where(eq(auditEvents.resourceId, AGENT));
+    const where = (action: string) =>
+      events
+        .filter((e) => e.action === action)
+        .map((e) => e.spaceId)
+        .sort();
+    expect(where("package.space_entered")).toEqual(personal);
+    expect(where("package.space_left")).toEqual(personal);
+  });
+
+  it("a credential bound to a set of spaces reads the chosen spaces of its whole set: the access read, written back, removes nothing", async () => {
+    const other = await teamSpace("Other", "closed");
+    await seedPackageShare(other, AGENT, ctx.user.id);
+    const headers = { ...ownerBearer({ spaceIds: [teamId, other] }), "X-Space-Id": teamId };
+    const read = await app.request(`/api/spaces/${teamId}/library`, { headers });
+    expect(read.status, await read.clone().text()).toBe(200);
+    const { packages: listed } = (await read.json()) as {
+      packages: { agent: { id: string; access: Reach & { space_ids: string[] } }[] };
+    };
+    const { access: stored } = listed.agent.find((row) => row.id === AGENT)!;
+    expect(stored).toEqual({ ...NOWHERE, space_ids: [other] });
+
+    const written = await accessRaw(headers, AGENT, stored);
+    expect(written.status, await written.clone().text()).toBe(200);
+    expect(await rowIn(other, AGENT)).toMatchObject({ placedByOffer: false });
+    expect(await auditsOf()).toHaveLength(0);
+  });
+
+  it("turning the team axis off keeps running a pre-ticked space it reached without a row, for a caller who may not activate there", async () => {
+    const a = await teamSpace("A");
+    expect((await offer(admin.headers(teamId), AGENT, TEAMS)).status).toBe(200);
+    expect(await rowIn(a, AGENT)).toBeUndefined();
+    expect(await activeIn(a)).toBe(true);
+
+    const headers = { ...ownerBearer({ drop: "agents:configure" }), "X-Space-Id": teamId };
+    const res = await access(headers, AGENT, NOWHERE, [a]);
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(await rowIn(a, AGENT)).toMatchObject({ enabled: true, placedByOffer: false });
+    expect(await activeIn(a)).toBe(true);
+  });
+
+  it("answers the axis refusal of the item door before its version refusal", async () => {
+    const a = await teamSpace("A");
+    expect((await offer(admin.headers(teamId), AGENT, TEAMS)).status).toBe(200);
+    await db.delete(packageDistTags).where(eq(packageDistTags.packageId, AGENT));
+    const res = await app.request(`/api/packages/${AGENT}/shares`, {
+      method: "POST",
+      headers: { ...admin.headers(teamId), "Content-Type": "application/json" },
+      body: JSON.stringify({ spaceId: a }),
+    });
+    await expectProblem(res, 409, { code: "space_covered_by_axis" });
+  });
+
   it("lands ON where the caller may activate, OFF where they may not", async () => {
     const on = await teamSpace("On");
     const off = await teamSpace("Off");
@@ -1175,6 +1252,12 @@ describe("a row created under the offer is a decision about the offer, not a pla
       headers: { ...teamHeaders(), "Content-Type": "application/json" },
       body: JSON.stringify({ spaceId }),
     });
+  const moveHome = (spaceId: string, keep: boolean) =>
+    app.request(`/api/packages/${AGENT}/home`, {
+      method: "PUT",
+      headers: { ...teamHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify({ home_space_id: spaceId, keep_in_previous_home: keep }),
+    });
   const switchOff = (spaceId: string) =>
     db
       .update(spacePackages)
@@ -1212,15 +1295,32 @@ describe("a row created under the offer is a decision about the offer, not a pla
     expect(await rowIn(third, AGENT)).toMatchObject({ enabled: false, placedByOffer: true });
     expect(await activeIn(third)).toBe(false);
 
-    const outcome = await db.transaction((tx) =>
-      reconcilePlacementsAfterRehome(tx, {
-        orgId: ctx.orgId,
-        packageId: AGENT,
-        newHomeSpaceId: third,
-        previousHome: { spaceId: teamId, keep: false },
-      }),
-    );
-    expect(outcome).toEqual({ kept: false, disabledScheduleIds: [] });
+    expect((await moveHome(third, false)).status).toBe(200);
+    expect(await rowIn(teamId, AGENT)).toMatchObject({ enabled: false, placedByOffer: true });
+  });
+
+  it("a home move keeping the old home under the team axis makes its row an offer row, so the access read is the one written back", async () => {
+    const third = await teamSpace("Third", "closed");
+    const settings = { values: { tone: "dry" }, locked: ["tone"] };
+    await seedSpacePackage(teamId, AGENT, { enabled: false });
+    await db
+      .update(spacePackages)
+      .set({ inputSettings: settings })
+      .where(and(eq(spacePackages.spaceId, teamId), eq(spacePackages.packageId, AGENT)));
+    const schedule = await armedIn(teamId);
+    expect((await offer(teamHeaders(), AGENT, TEAMS)).status).toBe(200);
+
+    expect((await moveHome(third, true)).status).toBe(200);
+
+    expect(await rowIn(teamId, AGENT)).toMatchObject({
+      enabled: false,
+      placedByOffer: true,
+      inputSettings: settings,
+    });
+    expect((await scheduleOf(schedule.id)).enabled).toBe(true);
+    const read = (await libraryPlacement(admin, AGENT, "agent", third))!.access;
+    expect(read).toEqual({ ...TEAMS, space_ids: [] });
+    expect((await accessRaw(admin.headers(third), AGENT, read)).status).toBe(200);
     expect(await rowIn(teamId, AGENT)).toMatchObject({ enabled: false, placedByOffer: true });
   });
 
@@ -1253,15 +1353,7 @@ describe("a row created under the offer is a decision about the offer, not a pla
     await offer(teamHeaders(), AGENT);
     await configure(third, AGENT);
     const schedule = await armedIn(third);
-    await db.transaction((tx) =>
-      reconcilePlacementsAfterRehome(tx, {
-        orgId: ctx.orgId,
-        packageId: AGENT,
-        newHomeSpaceId: third,
-        previousHome: { spaceId: teamId, keep: true },
-      }),
-    );
-    await db.update(packages).set({ homeSpaceId: third }).where(eq(packages.id, AGENT));
+    expect((await moveHome(third, true)).status).toBe(200);
     expect((await rowIn(third, AGENT))?.placedByOffer).toBe(false);
 
     expect((await withdraw(teamHeaders(), AGENT)).status).toBe(200);
@@ -1445,6 +1537,32 @@ describe("offering an agent names the integrations it leaves behind", () => {
     }
     expect(await offerRows(NOT_OFFERED)).toHaveLength(0);
     expect(await offerRows(LISTED)).toHaveLength(0);
+  });
+
+  it("names, for each added space where it lands ON, the integrations the space does not run, as the item door does", async () => {
+    const a = await teamSpace("A");
+    const b = await teamSpace("B");
+    const notActive = (warnings: Warnings["warnings"]) =>
+      warnings
+        .filter((w) => w.code === "integration_not_active")
+        .map((w) => w.field)
+        .sort();
+    const res = await access(admin.headers(teamId), DEPS_AGENT, NOWHERE, [a]);
+    expect(res.status, await res.clone().text()).toBe(200);
+    const added = ((await res.json()) as Warnings).warnings;
+    const shared = await app.request(`/api/packages/${DEPS_AGENT}/shares`, {
+      method: "POST",
+      headers: { ...admin.headers(teamId), "Content-Type": "application/json" },
+      body: JSON.stringify({ spaceId: b }),
+    });
+    expect(shared.status, await shared.clone().text()).toBe(201);
+    const expected = notActive(((await shared.json()) as Warnings).warnings);
+    expect(expected.length).toBeGreaterThan(0);
+    expect(notActive(added)).toEqual(expected);
+
+    // Nothing added: no such warning.
+    const again = await access(admin.headers(teamId), DEPS_AGENT, NOWHERE, [a, b]);
+    expect(notActive(((await again.json()) as Warnings).warnings)).toEqual([]);
   });
 
   it("carries no warning for a skill", async () => {

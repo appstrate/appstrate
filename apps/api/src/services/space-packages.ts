@@ -6,7 +6,7 @@
  *
  * `space_packages` is the placement: one row per (package, space) carrying
  * `enabled`, model, proxy and input settings (RBAC spec §6.10). Outside the home a row is
- * created by {@link placePackage} (a share, and each space `PUT …/access` adds); deactivating keeps it, and the one delete is `withdrawPlacements`.
+ * created by {@link placePackage} (a share, and each space `PUT …/access` adds); deactivating keeps it, and the one delete is `withdrawPlacementPairs`.
  * Lock order: `packages`, the organization row, `space_packages`.
  */
 
@@ -237,15 +237,22 @@ export async function placePackage(
   }
   // A share never lands in a personal space: only the offer reaches it.
   if (pkg.inPersonalSpace) throw personalSpaceTakesOffersOnly(pkg.id);
-  // A team space the offer reaches is the team axis's: none is chosen beside it.
-  if (pkg.offerReachesHere) {
-    throw spaceCoveredByAxis(spaceId, "PUT /api/packages/{scope}/{name}/access");
-  }
+  assertNotCoveredByAxis(pkg, spaceId);
   await assertHasPublishedVersion(pkg.id, tx);
   return upsertPlacement(tx, pkg.id, spaceId, {
     sharedBy: params.sharedBy,
     enabled: params.enabled || isActiveWithoutRow(pkg),
   });
+}
+
+/**
+ * 409 `space_covered_by_axis` for a team space the offer reaches: the team axis's, where the item
+ * doors neither add nor withdraw a placement. `pkg` is {@link loadPlaceablePackage}'s for that space.
+ */
+export function assertNotCoveredByAxis(pkg: { offerReachesHere: boolean }, spaceId: string) {
+  if (pkg.offerReachesHere) {
+    throw spaceCoveredByAxis(spaceId, "PUT /api/packages/{scope}/{name}/access");
+  }
 }
 
 /** {@link placePackage}'s write, preconditions settled by the caller. An existing row not placed by the offer is untouched and not returned. */
@@ -1110,7 +1117,7 @@ export async function getResolvedRunConfig(
 /**
  * Update the per-space settings row: model, proxy, generation settings, input
  * values and an integration's default OAuth client per auth (`clientId: null`
- * removes the auth's entry, so the space inherits the org default). Never
+ * removes the auth's entry: the space's client is then resolved when read). Never
  * `enabled` (activation doors own it). The org check shares the write's
  * transaction.
  *
@@ -1122,7 +1129,8 @@ export async function getResolvedRunConfig(
  * with its default activation, which then holds like any other per-space setting (model, proxy).
  * Clearing a choice there, with no other update, writes nothing. Withdrawing the placement
  * (`withdrawPlacement`) deletes the row and its OAuth client choices with it, like the model and
- * proxy settings: the space then inherits the org default.
+ * proxy settings. A space with no choice has its client resolved when read: the org default
+ * reaching it, else the one client reaching it, else 409 `oauth_client_default_missing`.
  */
 export async function updateSpacePackage(
   scope: SpaceScope,

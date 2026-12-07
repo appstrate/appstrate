@@ -115,6 +115,8 @@ async function libraryIntegrationIds(member: TestContext): Promise<string[]> {
 
 describe("first publish of a team-space integration", () => {
   it("offers it to every personal space, audited as the platform's act", async () => {
+    const member = await memberContext(ctx, "member");
+    const personalIds = [(await personalOf(ctx)).id, (await personalOf(member)).id].sort();
     await createIntegration("1.0.0");
 
     expect(await offerRow()).toMatchObject({
@@ -134,10 +136,20 @@ describe("first publish of a team-space integration", () => {
         allTeamSpaces: false,
         spaceIds: [],
         reason: "first_publish_default",
+        leftSpaceIds: [],
+        enteredSpaceIds: personalIds,
       },
     });
+    // As `PUT …/access` records it: one entry in each personal space the offer entered.
+    const entered = await db
+      .select()
+      .from(auditEvents)
+      .where(and(eq(auditEvents.action, "package.space_entered"), eq(auditEvents.resourceId, ID)));
+    expect(entered.map((event) => event.spaceId).sort()).toEqual(personalIds);
+    for (const event of entered)
+      expect(event).toMatchObject({ actorType: "system", actorId: null });
 
-    expect(await libraryIntegrationIds(await memberContext(ctx, "member"))).toContain(ID);
+    expect(await libraryIntegrationIds(member)).toContain(ID);
   });
 
   it("reaches a guest's personal space and one whose role is overridden below authoring", async () => {

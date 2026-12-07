@@ -28,7 +28,8 @@ import {
 } from "../lib/space-role.ts";
 import type { OrgOffer } from "./package-placement.ts";
 import { listExplicitPlacements } from "./package-org-offers.ts";
-import { recordAudit } from "./audit.ts";
+import { recordSystemReachChange } from "./audit.ts";
+import { loadReachSpaces, reachDiff } from "./space-reach.ts";
 
 const DEFAULT_OFFER: OrgOffer = { allPersonalSpaces: true, allTeamSpaces: false };
 
@@ -38,6 +39,8 @@ export interface DefaultAccess {
   offer: OrgOffer;
   /** The explicit team-space placements standing beside it, as `PUT …/access` reports them. */
   spaceIds: string[];
+  /** The spaces the offer entered: every personal space. */
+  entered: string[];
 }
 
 /**
@@ -101,19 +104,26 @@ export async function applyFirstPublishDefaultAccess(
     source: home.source,
     homeSpaceId,
   });
-  return { orgId, homeSpaceId, offer: DEFAULT_OFFER, spaceIds };
+  const { entered } = reachDiff(
+    { allPersonalSpaces: false, allTeamSpaces: false, spaceIds },
+    { ...DEFAULT_OFFER, spaceIds },
+    await loadReachSpaces(orgId, tx),
+  );
+  return { orgId, homeSpaceId, offer: DEFAULT_OFFER, spaceIds, entered };
 }
 
-/** Audits a written default as `PUT …/access` records an access change; after commit. */
+/** Audits a written default as `PUT …/access` records an access change, the platform acting; after commit. */
 export async function auditFirstPublishDefaultAccess(packageId: string, written: DefaultAccess) {
-  await recordAudit({
-    orgId: written.orgId,
-    spaceId: written.homeSpaceId,
-    actorType: "system",
-    action: "package.access_changed",
+  await recordSystemReachChange({
+    prefix: "package",
     resourceType: "package",
     resourceId: packageId,
+    orgId: written.orgId,
+    homeSpaceId: written.homeSpaceId,
     before: { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: written.spaceIds },
     after: { ...written.offer, spaceIds: written.spaceIds, reason: "first_publish_default" },
+    left: [],
+    entered: written.entered,
+    disabledScheduleIds: [],
   });
 }

@@ -154,14 +154,17 @@ export async function recordAuditFromContext(
   c: Context<AppEnv>,
   input: ContextAuditInput & { orgIdOverride?: string; spaceIdOverride?: string | null },
 ): Promise<void> {
-  const { orgIdOverride, spaceIdOverride, ...auditInput } = input;
-  await recordAuditsFromContext(c, [auditInput], { orgIdOverride, spaceIdOverride });
+  const { orgIdOverride, ...auditInput } = input;
+  await recordAuditsFromContext(c, [auditInput], { orgIdOverride });
 }
 
-/** {@link recordAuditFromContext} for several events of one request, in one insert. */
+/**
+ * {@link recordAuditFromContext} for several events of one request, in one insert. An input's own
+ * `spaceIdOverride` wins over the shared one.
+ */
 export async function recordAuditsFromContext(
   c: Context<AppEnv>,
-  inputs: ContextAuditInput[],
+  inputs: (ContextAuditInput & { spaceIdOverride?: string | null })[],
   overrides: { orgIdOverride?: string; spaceIdOverride?: string | null } = {},
 ): Promise<void> {
   const orgId = overrides.orgIdOverride ?? c.get("orgId");
@@ -185,17 +188,17 @@ export async function recordAuditsFromContext(
   }
 
   const persona = c.get("viewAs");
-  const spaceId =
+  const sharedSpaceId =
     overrides.spaceIdOverride === undefined
       ? (c.get("space")?.id ?? c.get("spaceId") ?? null)
       : overrides.spaceIdOverride;
   const meta = requestAuditMeta(c);
   await recordAudit(
-    inputs.map((input) => ({
+    inputs.map(({ spaceIdOverride, ...input }) => ({
       ...input,
       ...(persona ? { after: { ...(input.after ?? {}), viewAs: viewAsAudit(persona) } } : {}),
       orgId,
-      spaceId,
+      spaceId: spaceIdOverride === undefined ? sharedSpaceId : spaceIdOverride,
       actorType,
       actorId,
       ...meta,
@@ -220,55 +223,73 @@ function requestAuditMeta(c: Context<AppEnv>) {
   };
 }
 
+/** A whole-access change of a subject (a package, an OAuth client, a connection). */
+interface ReachChange {
+  prefix: string;
+  resourceType: string;
+  resourceId: string;
+  /** The subject's organization when the request names none (the account surface). */
+  orgId?: string;
+  homeSpaceId: string | null;
+  before: AuditPayload;
+  after: AuditPayload;
+  left: readonly string[];
+  entered: readonly string[];
+  disabledScheduleIds: readonly string[];
+}
+
 /**
- * Both ends of a whole-access change (`PUT …/access` of a package, an OAuth client, a connection):
- * `<prefix>.access_changed` in the subject's home (the organization when it has none), and
- * `<prefix>.space_entered` / `<prefix>.space_left` in each space it entered or left.
+ * Both ends of a whole-access change: `<prefix>.access_changed` in the subject's home (the
+ * organization when it has none), and `<prefix>.space_entered` / `<prefix>.space_left` in each space
+ * it entered or left.
  */
-export async function recordReachChange(
-  c: Context<AppEnv>,
-  change: {
-    prefix: string;
-    resourceType: string;
-    resourceId: string;
-    /** The subject's organization when the request names none (the account surface). */
-    orgId?: string;
-    homeSpaceId: string | null;
-    before: AuditPayload;
-    after: AuditPayload;
-    left: readonly string[];
-    entered: readonly string[];
-    disabledScheduleIds: readonly string[];
-  },
-): Promise<void> {
-  const { prefix, resourceType, resourceId, orgId, left, entered, disabledScheduleIds } = change;
-  await recordAuditFromContext(c, {
-    action: `${prefix}.access_changed`,
+function reachChangeEvents(
+  change: ReachChange,
+): (ContextAuditInput & { spaceIdOverride: string | null })[] {
+  const { prefix, resourceType, resourceId, left, entered, disabledScheduleIds } = change;
+  const inSpace = (suffix: string, spaceId: string) => ({
+    action: `${prefix}.${suffix}`,
     resourceType,
     resourceId,
-    before: change.before,
-    after: {
-      ...change.after,
-      leftSpaceIds: [...left],
-      enteredSpaceIds: [...entered],
-      ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds: [...disabledScheduleIds] } : {}),
-    },
-    orgIdOverride: orgId,
-    spaceIdOverride: change.homeSpaceId,
+    after: { spaceId },
+    spaceIdOverride: spaceId,
   });
-  for (const [suffix, spaceIds] of [
-    ["space_entered", entered],
-    ["space_left", left],
-  ] as const) {
-    for (const spaceId of spaceIds) {
-      await recordAuditFromContext(c, {
-        action: `${prefix}.${suffix}`,
-        resourceType,
-        resourceId,
-        after: { spaceId },
-        orgIdOverride: orgId,
-        spaceIdOverride: spaceId,
-      });
-    }
-  }
+  return [
+    {
+      action: `${prefix}.access_changed`,
+      resourceType,
+      resourceId,
+      before: change.before,
+      after: {
+        ...change.after,
+        leftSpaceIds: [...left],
+        enteredSpaceIds: [...entered],
+        ...(disabledScheduleIds.length > 0
+          ? { disabledScheduleIds: [...disabledScheduleIds] }
+          : {}),
+      },
+      spaceIdOverride: change.homeSpaceId,
+    },
+    ...entered.map((spaceId) => inSpace("space_entered", spaceId)),
+    ...left.map((spaceId) => inSpace("space_left", spaceId)),
+  ];
+}
+
+/** {@link reachChangeEvents} of a request (`PUT …/access` of a package, an OAuth client, a connection), in one insert. */
+export async function recordReachChange(c: Context<AppEnv>, change: ReachChange): Promise<void> {
+  await recordAuditsFromContext(c, reachChangeEvents(change), { orgIdOverride: change.orgId });
+}
+
+/** {@link reachChangeEvents} of a change the platform made by itself, in one insert. */
+export async function recordSystemReachChange(
+  change: ReachChange & { orgId: string },
+): Promise<void> {
+  await recordAudit(
+    reachChangeEvents(change).map(({ spaceIdOverride, ...event }) => ({
+      ...event,
+      orgId: change.orgId,
+      spaceId: spaceIdOverride,
+      actorType: "system",
+    })),
+  );
 }

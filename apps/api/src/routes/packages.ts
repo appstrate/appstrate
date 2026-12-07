@@ -27,7 +27,6 @@ import {
   activatePackage,
   activatePackageWithin,
   activationWarnings,
-  assertHasPublishedVersion,
 } from "../services/space-packages.ts";
 import { listPackageShares, revokePackageShare, sharePackage } from "../services/package-shares.ts";
 import { offerClosureWarnings, setPackageAccess } from "../services/package-org-offers.ts";
@@ -2096,14 +2095,12 @@ export function createPackagesRouter() {
     if (!destination) throw notFound(`Space '${spaceId}' not found`);
 
     // `sharePackage` re-decides authority under the locked home and refuses a personal
-    // target before anything lands. The row lands ON when the caller holds the activation
-    // grant in the target, OFF otherwise.
+    // target, a space the team axis covers, or a package with nothing published, before
+    // anything lands. The row lands ON when the caller holds the activation grant in the
+    // target, OFF otherwise.
     const enabled =
       destination.ownerUserId === null &&
       destination.permissions.has(spacePackagePermission(pkg.type, "activate"));
-    // Landing ON is an activation: the version refusal the dialog knows how
-    // to answer comes first.
-    if (enabled) await assertHasPublishedVersion(packageId);
     const { placed, activated } = await sharePackage({
       packageId,
       spaceId,
@@ -2242,9 +2239,15 @@ export function createPackagesRouter() {
         disabledScheduleIds: change.disabledScheduleIds,
       });
     }
+    // As `POST …/shares` for each added space that landed ON where the caller may activate.
+    const activation = await Promise.all(
+      change.activatedSpaceIds.map((spaceId) =>
+        activationWarnings({ orgId, spaceId }, packageId, pkg.type),
+      ),
+    );
     return c.json({
       ...reachAccessWire(change.after),
-      warnings: await offerClosureWarnings(orgId, packageId, pkg.type),
+      warnings: [...(await offerClosureWarnings(orgId, packageId, pkg.type)), ...activation.flat()],
     });
   });
 

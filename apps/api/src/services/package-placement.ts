@@ -7,7 +7,7 @@
  * organization (`offerReachesSpaceSql`).
  */
 
-import { and, asc, eq, exists, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, isNotNull, isNull, ne, not, or, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { orgPackageOffers, packages, schedules, spacePackages, spaces } from "@appstrate/db/schema";
@@ -158,8 +158,9 @@ export async function isPlacedElsewhere(
  * home being left is a choice. Runs inside the caller's transaction.
  *
  * @returns `kept`: the previous home keeps a placement row of its own, decided here (false when
- *   `keep` is false, the home is a personal space, it held no row, or it is the new home); and the
- *   schedules {@link withdrawPlacement} disabled, whose jobs the caller removes once committed.
+ *   `keep` is false, the home is a personal space or a space the offer reaches, it held no row, or
+ *   it is the new home); and the schedules {@link withdrawPlacement} disabled, whose jobs the caller
+ *   removes once committed.
  */
 export async function reconcilePlacementsAfterRehome(
   tx: Tx,
@@ -176,8 +177,8 @@ export async function reconcilePlacementsAfterRehome(
   await normalizeHomeRow(tx, packageId, newHomeSpaceId);
   if (previousHome.spaceId === newHomeSpaceId) return { kept: false, disabledScheduleIds: [] };
   if (previousHome.keep) {
-    // A personal space is never kept (outside its home it takes the offer only): the join excludes
-    // it.
+    // Outside its home a personal space takes the offer only, and no space is chosen beside the
+    // offer's reach: there {@link withdrawPlacement} makes the row an offer row.
     const [row] = await tx
       .select({ packageId: spacePackages.packageId })
       .from(spacePackages)
@@ -187,6 +188,7 @@ export async function reconcilePlacementsAfterRehome(
           eq(spacePackages.packageId, packageId),
           eq(spacePackages.spaceId, previousHome.spaceId),
           isNull(spaces.ownerUserId),
+          not(offerReachesSpaceSql(spaces.id, packageId)),
         ),
       )
       .limit(1);

@@ -20,7 +20,12 @@ import {
   spacePackagePermission,
   type CorePermission,
 } from "@appstrate/core/permissions";
-import { callerMayOffer, homeWireForCaller, packageAccessSpaces } from "../lib/package-access.ts";
+import {
+  callerMayOffer,
+  homeWireForCaller,
+  packageAccessSpaces,
+  placementAccessSpaces,
+} from "../lib/package-access.ts";
 import {
   isActiveEverywhereByDefault,
   isActiveHere,
@@ -35,6 +40,7 @@ import { mayLandInPersonalSpace } from "./space-packages.ts";
 import type { AppEnv } from "../types/index.ts";
 import { callerPersonalOwnerId } from "../lib/view-as.ts";
 import { listOrgOffers } from "./package-placement.ts";
+import { isExplicitPlacement } from "./package-org-offers.ts";
 import { reachAccessWire, reachesKind, spaceKind } from "./space-reach.ts";
 
 /** Whether the space RUNS what it was placed. */
@@ -81,7 +87,7 @@ interface LibraryPackage {
   home_shareable: boolean;
   /**
    * Its whole access as `PUT …/access` takes it: the offer's two axes and the team spaces it is
-   * placed in one by one, those the caller can see.
+   * placed in one by one, those that route lets the caller name.
    */
   access: ReachAccessWire;
   /**
@@ -125,6 +131,11 @@ async function readPackageLibrary(
   const packageIds = detail ? [detail.packageId] : undefined;
 
   const accessible = await packageAccessSpaces(c);
+  // `access.space_ids` names what `PUT …/access` can name: a credential bound to a set of spaces
+  // reads in the space it entered but places across its whole set.
+  const nameableKind = new Map(
+    (await placementAccessSpaces(c)).map((space) => [space.id, spaceKind(space)]),
+  );
   // The caller's own personal space takes no activation grant: ownership authorizes
   // (`coarseSpacePackageGate`, `routes/spaces.ts`).
   const personalOwnerId = callerPersonalOwnerId(c);
@@ -158,6 +169,7 @@ async function readPackageLibrary(
     : accessible.filter((space) => space.permissions.has("spaces:read"));
   const visibleIds = new Set(visibleSpaces.map((space) => space.id));
   const accessibleIds = accessible.map((space) => space.id);
+  const joinedIds = [...new Set([...accessibleIds, ...nameableKind.keys()])];
   const orgSpaces = visibleSpaces
     .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
     .map(({ id, name, isDefault }) => ({ id, name, isDefault }));
@@ -208,7 +220,7 @@ async function readPackageLibrary(
       and(
         eq(spacePackages.packageId, packages.id),
         // Scope to org spaces only — never leak placement state from another org.
-        inArray(spacePackages.spaceId, accessibleIds),
+        inArray(spacePackages.spaceId, joinedIds),
       ),
     )
     .leftJoin(
@@ -338,18 +350,13 @@ async function readPackageLibrary(
       access: reachAccessWire({
         allPersonalSpaces: orgOffer?.allPersonalSpaces ?? false,
         allTeamSpaces: orgOffer?.allTeamSpaces ?? false,
-        spaceIds:
-          row.source === "system"
-            ? []
-            : [...(rowsBySpace ?? [])]
-                .filter(
-                  ([space, placement]) =>
-                    !placement.placedByOffer &&
-                    space !== row.homeSpaceId &&
-                    kindOf.get(space) === "team",
-                )
-                .map(([space]) => space)
-                .sort(),
+        spaceIds: [...(rowsBySpace ?? [])]
+          .filter(([spaceId, placement]) => {
+            const kind = nameableKind.get(spaceId);
+            return kind !== undefined && isExplicitPlacement(row, { ...placement, spaceId, kind });
+          })
+          .map(([spaceId]) => spaceId)
+          .sort(),
       }),
       // The axis rule of `PUT …/access`: the role and ceiling (`callerMayOffer`), the home's
       // `share` (`home_shareable`) and, before a homed package's offer reaches a new kind of

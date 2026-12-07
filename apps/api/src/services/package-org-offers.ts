@@ -38,8 +38,10 @@ import {
   loadReachSpaces,
   normalizeAccess,
   reachDiff,
+  reachesKind,
   sameAccess,
   type ReachAccess,
+  type SpaceKind,
 } from "./space-reach.ts";
 
 async function loadOfferablePackage(
@@ -108,7 +110,11 @@ async function retractOffers(
   return { packageIds, disabledScheduleIds };
 }
 
-/** The team spaces outside the home holding a placement of their own (a row not placed by the offer). */
+/**
+ * The team spaces outside the home holding a placement of their own (a row not placed by the offer):
+ * the spaces `PUT …/access` names in `space_ids`. {@link isExplicitPlacement} is the same rule for
+ * one row in memory.
+ */
 export async function listExplicitPlacements(
   tx: Tx,
   orgId: string,
@@ -133,6 +139,19 @@ export async function listExplicitPlacements(
   return rows.map((row) => row.id);
 }
 
+/** {@link listExplicitPlacements}'s rule for one row of the organization; `kind` is its space's. */
+export function isExplicitPlacement(
+  pkg: { source: string | null; homeSpaceId: string | null },
+  row: { spaceId: string; placedByOffer: boolean; kind: SpaceKind },
+): boolean {
+  return (
+    pkg.source !== "system" &&
+    !row.placedByOffer &&
+    row.kind === "team" &&
+    row.spaceId !== pkg.homeSpaceId
+  );
+}
+
 /**
  * The one write of a package's access: the offer's axes AND the explicit placements outside the
  * home become `next`, in one transaction. Idempotent: an identical `next` writes nothing. With the
@@ -143,12 +162,14 @@ export async function listExplicitPlacements(
  * share permission in the home; `null` when the caller is not one); changing `spaceIds` needs
  * `placeAs` (the share permission in the home). A part that does not change needs nothing.
  *
- * @param destinations the spaces the caller can see, with whether a new placement lands on (the
- *   caller may activate there); a chosen space absent from it is a 404, whatever is stored there.
+ * @param destinations the spaces the caller can see, with whether the caller may activate there (a
+ *   new placement lands ON there, and where the team axis being turned off ran it without a row); a
+ *   chosen space absent from it is a 404, whatever is stored there.
  *   With the team axis off, a placement of a space the caller cannot see is outside what the body
  *   can say: it is kept, and never listed.
  * @returns what stood before and what stands now (as the caller sees them), the spaces the package
- *   left and entered, and the schedules disabled, whose jobs the caller removes once committed.
+ *   left and entered, the added spaces where it landed ON and the caller may activate, and the
+ *   schedules disabled, whose jobs the caller removes once committed.
  * @throws 403 without the authority; 400 when an axis is set on a package already active by the
  *   deployment's default, or a system package is given `space_ids`; 404 for a space outside
  *   `destinations`; 409 `package_has_no_version` when the offer reaches a new kind of space; the
@@ -169,6 +190,7 @@ export async function setPackageAccess(params: {
   homeSpaceId: string | null;
   left: string[];
   entered: string[];
+  activatedSpaceIds: string[];
   disabledScheduleIds: string[];
 }> {
   const { orgId, packageId, actor, offerAuthorizeHome, placeAs, destinations } = params;
@@ -205,6 +227,7 @@ export async function setPackageAccess(params: {
       homeSpaceId: pkg.homeSpaceId,
       left: [],
       entered: [],
+      activatedSpaceIds: [],
       disabledScheduleIds: [],
     };
     if (sameAccess(before, after)) return unchanged;
@@ -249,12 +272,18 @@ export async function setPackageAccess(params: {
           .values({ orgId, packageId, offeredBy: actor, ...nextOffer });
       } else await tx.update(orgPackageOffers).set(nextOffer).where(thisOffer);
     }
+    // An added space is a team space (a personal one is refused), placed after the offer is
+    // rewritten: one the team axis reached ran the package without a row, and keeps running it.
+    const wasReached = previous !== null && reachesKind(previous, "team");
+    const activatedSpaceIds: string[] = [];
     for (const spaceId of added) {
+      const mayActivate = destinations.get(spaceId)!.enabled;
       const target = await loadPlaceablePackage(tx, { orgId, spaceId }, packageId);
-      await placePackage(tx, target, spaceId, {
+      const row = await placePackage(tx, target, spaceId, {
         ...placeAs,
-        enabled: destinations.get(spaceId)!.enabled,
+        enabled: mayActivate || wasReached,
       });
+      if (mayActivate && row?.enabled) activatedSpaceIds.push(spaceId);
     }
     // A removed space the new offer reaches keeps its row as an offer row (enabled state, settings
     // and schedules kept): with the team axis on, that is every explicit placement.
@@ -268,8 +297,8 @@ export async function setPackageAccess(params: {
       disabledScheduleIds.push(...retracted.disabledScheduleIds);
     }
     const { left, entered } = reachDiff(
-      before,
-      after,
+      { ...before, spaceIds: explicit },
+      next,
       (await loadReachSpaces(orgId, tx)).filter((space) => space.id !== pkg.homeSpaceId),
     );
     return {
@@ -279,6 +308,7 @@ export async function setPackageAccess(params: {
       homeSpaceId: pkg.homeSpaceId,
       left,
       entered,
+      activatedSpaceIds,
       disabledScheduleIds,
     };
   });
