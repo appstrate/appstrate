@@ -17,11 +17,11 @@ import {
 import { errorMessage } from "../../lib/mutation-error";
 import {
   accessNarrows,
-  clientAccessBody,
   clientAccessOf,
+  clientAccessRequests,
   clientDisplayName,
+  normalizeClientAccess,
   reachesEverySpace,
-  sameAccess,
   type ClientAccess,
 } from "../../lib/integration-clients";
 
@@ -29,7 +29,7 @@ const PERSONAL_CHOICES = ["none", "all"] as const;
 
 /**
  * « Gérer l'accès » of one OAuth client: the personal spaces (none or all) and the team spaces
- * (every one, or those ticked) it serves beside its home, written whole by `PUT .../access`. Both
+ * (every one, or those ticked) it serves beside its home: `PUT .../access` for the axes, then `PUT`/`DELETE .../shares/{spaceId}` per chosen team space. Both
  * axes of the organization are `org-integrations:configure`'s; a team space is added only by whoever
  * configures the integration there. The org default keeps reaching every space while another client could replace it.
  */
@@ -66,11 +66,16 @@ export function ClientAccessDialog({
     none: t("integration.clients.accessDialog.personal.noneHelp"),
     all: t("integration.clients.accessDialog.personal.allHelp"),
   };
-  const next = clientAccessBody(draft, client.home_space_id);
+  const next = normalizeClientAccess(draft, client.home_space_id);
   const narrows = accessNarrows(current, next);
   const defaultLocked = orgDefaultLocked && !reachesEverySpace(next);
   const teamSpaces = (spaces ?? []).filter(
     (space) => !space.personal && space.id !== client.home_space_id,
+  );
+  const requests = clientAccessRequests(
+    current,
+    next,
+    teamSpaces.map((space) => space.id),
   );
   const rows = teamSpaces.map((space) => {
     const checked = draft.space_ids.includes(space.id);
@@ -85,7 +90,7 @@ export function ClientAccessDialog({
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     setAccess.mutate(
-      { params: { path: { packageId, clientId: client.client_ref } }, body: next },
+      { params: { path: { packageId, clientId: client.client_ref } }, requests },
       { onSuccess: onClose },
     );
   };
@@ -101,7 +106,7 @@ export function ClientAccessDialog({
       isPending={setAccess.isPending}
       error={setAccess.error ? errorMessage(setAccess.error) : null}
       submitLabel={t("btn.save", { ns: "common" })}
-      submitDisabled={sameAccess(current, next) || defaultLocked}
+      submitDisabled={requests.length === 0 || defaultLocked}
       submitTestId={`oauth-client-access-save-${client.client_ref}`}
       formProps={{ className: "flex flex-col gap-5" }}
     >

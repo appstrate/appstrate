@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { packageSourceValues } from "@appstrate/db/schema";
+import { oauthClientPersonalSpacesValues, packageSourceValues } from "@appstrate/db/schema";
+import { reachAxesSchema } from "../reach-axes.ts";
 import { SPACE_ID_RE } from "@appstrate/db/ids";
 import { PROXY_STATUS_HEADER, STD_RESPONSE_HEADERS } from "../headers.ts";
 import { MAX_CONNECTIONS_PER_INTEGRATION, SCOPE_TOKEN_RE } from "@appstrate/core/integration";
@@ -450,6 +451,16 @@ const clientFingerprintAndRefreshErrorProps = {
   last_refresh_error_at: { type: ["string", "null"], format: "date-time" },
 } as const;
 
+/** The two axes of a client's access, in the one shape an offer's reach has. */
+const clientAxesSchema = reachAxesSchema(oauthClientPersonalSpacesValues, {
+  description:
+    "The client's two axes. An axis of the organization (`personal_spaces: all` or `all_team_spaces: true`), set or removed, requires `org-integrations:configure`; otherwise `integrations:configure` in the client's home. The team spaces chosen one by one are written by `PUT` and `DELETE /api/integrations/{packageId}/oauth-clients/{clientId}/shares/{spaceId}`.",
+  personal_spaces:
+    "`all`: the client reaches every personal space of the organization; `none`: no personal space but its home.",
+  all_team_spaces:
+    "The client reaches every team space, present and future. Going `true` to `false` keeps every team space it reached as a chosen space (`space_ids`, the home aside), like an offer's and a connection's `all_team_spaces: false`.",
+});
+
 /** Where a client serves: its home, and beyond it the two axes and the chosen team spaces. */
 const clientAccessProps = {
   home_space_id: {
@@ -457,41 +468,18 @@ const clientAccessProps = {
     description:
       "The space the client lives in, always reached. While the client has no axis of the organization, `integrations:configure` there governs it.",
   },
-  personal_spaces: {
-    type: "string",
-    enum: ["none", "all"],
-    description:
-      "`all`: the client reaches every personal space of the organization; `none`: no personal space but its home.",
-  },
-  all_team_spaces: {
-    type: "boolean",
-    description: "The client reaches every team space, present and future.",
-  },
+  personal_spaces: clientAxesSchema.properties.personal_spaces,
+  all_team_spaces: clientAxesSchema.properties.all_team_spaces,
   space_ids: {
     type: "array",
     items: { type: "string" },
     description:
-      "The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true.",
+      "The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. Only the spaces the caller can see are named (an organization administrator sees them all).",
   },
 } as const;
 
 /** `PUT .../oauth-clients/{clientId}/access`, and the optional `access` of a creation. */
-const clientAccessBodySchema = {
-  type: "object",
-  additionalProperties: false,
-  required: ["personal_spaces", "all_team_spaces", "space_ids"],
-  description:
-    "The client's access, the complete state. `space_ids` names team spaces of the organization, never the home nor a personal space, and must be empty when `all_team_spaces` is true. An axis of the organization (`personal_spaces: all` or `all_team_spaces: true`), set or removed, requires `org-integrations:configure`; otherwise `integrations:configure` in the client's home, and in each team space added. A change that only removes chosen spaces may also be made by `integrations:configure` in those spaces.",
-  properties: {
-    personal_spaces: clientAccessProps.personal_spaces,
-    all_team_spaces: clientAccessProps.all_team_spaces,
-    space_ids: {
-      ...clientAccessProps.space_ids,
-      items: { type: "string", minLength: 1 },
-      maxItems: 500,
-    },
-  },
-} as const;
+const clientAccessBodySchema = clientAxesSchema;
 
 // Shared by GET .../clients and PUT .../default-client (space and organization
 // levels) — both return the available-clients list so the UI re-badges the
@@ -1479,6 +1467,29 @@ export const connectionShareEndpoints = {
   },
 } as const;
 
+const clientShareSpaceIdParam = {
+  name: "spaceId",
+  in: "path",
+  required: true,
+  description: "The team space chosen for the client (`spc_…`).",
+  schema: { type: "string", pattern: SPACE_ID_RE.source },
+} as const;
+
+/** The answers of the three doors on a client's access: no body, the refusals they share. */
+const clientAccessResponses = (done: string) =>
+  ({
+    "204": { description: done, headers: STD_RESPONSE_HEADERS },
+    "400": { $ref: "#/components/responses/ValidationError" },
+    "403": { $ref: "#/components/responses/Forbidden" },
+    "404": { $ref: "#/components/responses/NotFound" },
+    "409": {
+      description:
+        "`default_client_in_use`: the client is the organization default and another client reaches every space. `connection_pinned`: a connection it minted is named by an admin pin or an org default of a space it would stop reaching",
+      headers: STD_RESPONSE_HEADERS,
+      content: problemJson,
+    },
+  }) as const;
+
 export const integrationsPaths = {
   "/api/integrations": {
     get: {
@@ -2323,19 +2334,27 @@ export const integrationsPaths = {
     put: {
       operationId: "setIntegrationOAuthClientAccess",
       tags: ["Integrations"],
-      summary: "Set where an OAuth client serves",
+      summary: "Set the axes of an OAuth client's access",
       description:
-        "Replaces a client's access, by id wherever it is homed: the personal spaces and team spaces " +
-        "it reaches beyond its home. Reaching every space with no organization default makes it the " +
-        "default; the organization default narrowed is refused with 409 `default_client_in_use` while " +
-        "another client reaches every space, and otherwise stops being the default. Every space it " +
-        "reaches that has no default to use chooses it. In each space it stops reaching, the choices " +
-        "naming it are cleared (the space inherits, or takes its oldest remaining client), the shares " +
-        "of the connections it minted are withdrawn and other actors' schedules naming them there are " +
-        "disabled (`disabled_reason: connection_unshared`); refused with 409 `connection_pinned` while " +
-        "an admin pin or an org default of such a space names one of them. Its connections serve only " +
-        "where it reaches. Auto-provisioned (DCR) clients reach every space and are rejected with 400. " +
-        "Permissions: see the body. Returns the client.",
+        "Sets the two axes of a client's access, by id wherever it is homed: which personal spaces it " +
+        "reaches and whether it reaches every team space, beside its home. The team spaces chosen one " +
+        "by one are not part of the body: they have their own doors, `PUT` and `DELETE " +
+        "…/shares/{spaceId}`. Turning `all_team_spaces` off KEEPS every team space it reached (the " +
+        "home aside) as a chosen space, in the same transaction, like an offer's or a connection's " +
+        "`all_team_spaces: false`; turning it on absorbs the chosen spaces. Narrowing `personal_spaces` " +
+        "withdraws: in each personal space it stops reaching, the choices naming it are cleared (the " +
+        "space inherits, or takes its oldest remaining client), the shares of the connections it " +
+        "minted are withdrawn and other actors' schedules naming them there are disabled " +
+        "(`disabled_reason: connection_unshared`); refused with 409 `connection_pinned` while an " +
+        "admin pin or an org default of such a space names one of them. Reaching every space with no " +
+        "organization default makes it the default; the organization default narrowed is refused with " +
+        "409 `default_client_in_use` while another client reaches every space, and otherwise stops " +
+        "being the default. Every space it reaches that has no default to use chooses it. Its " +
+        "connections serve only where it reaches. Auto-provisioned (DCR) clients reach every space " +
+        "and are rejected with 400. Idempotent: 204 when the access already is what the body says. " +
+        "Audited as `integration.oauth_client.access_changed` in the client's home, and as " +
+        "`integration.oauth_client.space_entered` / `space_left` in each space it enters or leaves. " +
+        "Permissions: see the body.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2346,26 +2365,58 @@ export const integrationsPaths = {
         required: true,
         content: { "application/json": { schema: clientAccessBodySchema } },
       },
-      responses: {
-        "200": {
-          description: "The client, with its new access",
-          headers: STD_RESPONSE_HEADERS,
-          content: { "application/json": { schema: oauthClientSchema } },
-        },
-        "400": { $ref: "#/components/responses/ValidationError" },
-        "403": { $ref: "#/components/responses/Forbidden" },
-        "404": { $ref: "#/components/responses/NotFound" },
-        "409": {
-          description:
-            "`default_client_in_use`: the client is the organization default and another client reaches every space. `connection_pinned`: a connection it minted is named by an admin pin or an org default of a space it would stop reaching",
-          headers: STD_RESPONSE_HEADERS,
-          content: {
-            "application/problem+json": {
-              schema: { $ref: "#/components/schemas/ProblemDetail" },
-            },
-          },
-        },
-      },
+      responses: clientAccessResponses("The access is set"),
+    },
+  },
+  "/api/integrations/{packageId}/oauth-clients/{clientId}/shares/{spaceId}": {
+    put: {
+      operationId: "addIntegrationOAuthClientSpace",
+      tags: ["Integrations"],
+      summary: "Choose a team space for an OAuth client",
+      description:
+        "Adds `spaceId` to the team spaces the client reaches one by one. Idempotent: 204 when it " +
+        "already reaches the space (every team space, or this one chosen). The space must be a team " +
+        "space of the organization, neither the client's home (always reached) nor a personal space " +
+        "(400, field `spaceId`). Requires `integrations:configure` in the client's home AND in the " +
+        "space added, or `org-integrations:configure` when the client has an axis of the " +
+        "organization. Every space entered that has no default to use chooses the client. Audited as " +
+        "`integration.oauth_client.access_changed` in the client's home and `space_entered` in the " +
+        "space. Auto-provisioned (DCR) clients reach every space and are rejected with 400.",
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
+        packageIdParam,
+        clientIdParam,
+        clientShareSpaceIdParam,
+      ],
+      responses: clientAccessResponses("The space is chosen (or already was reached)"),
+    },
+    delete: {
+      operationId: "removeIntegrationOAuthClientSpace",
+      tags: ["Integrations"],
+      summary: "Withdraw a team space from an OAuth client",
+      description:
+        "Removes `spaceId` from the team spaces the client reaches one by one. Idempotent: 204 when " +
+        "it is not chosen. While `all_team_spaces` is on, the other team spaces it covered (the home " +
+        "aside) become chosen spaces and the flag clears, the way unsharing one space from a " +
+        "connection does: that is a change of the organization axis, requiring " +
+        "`org-integrations:configure`. Otherwise `integrations:configure` in the client's home, or in " +
+        "the space withdrawn. In that space the choices naming the client are cleared (the space " +
+        "inherits, or takes its oldest remaining client), the shares of the connections it minted " +
+        "are withdrawn and other actors' schedules naming them there are disabled " +
+        "(`disabled_reason: connection_unshared`); refused with 409 `connection_pinned` while an " +
+        "admin pin or an org default of the space names one of them. The space must be a team space " +
+        "of the organization, not the client's home nor a personal space (400, field `spaceId`). " +
+        "Audited as `integration.oauth_client.access_changed` in the client's home and `space_left` " +
+        "in the space.",
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
+        packageIdParam,
+        clientIdParam,
+        clientShareSpaceIdParam,
+      ],
+      responses: clientAccessResponses("The space is withdrawn (or was not chosen)"),
     },
   },
   "/api/integrations/{packageId}/auths/{authKey}/scope-sets": {

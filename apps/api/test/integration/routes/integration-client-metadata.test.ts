@@ -1085,10 +1085,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
         });
       const body = { client_id: "admin-app", client_secret: "shh", redirect_uri: reserved };
       // Both a home-only client and a whole-org one.
-      for (const access of [
-        undefined,
-        { personal_spaces: "all", all_team_spaces: true, space_ids: [] },
-      ]) {
+      for (const access of [undefined, { personal_spaces: "all", all_team_spaces: true }]) {
         const res = await send(
           "POST",
           `/api/integrations/${INTEGRATION}/auths/${AUTH_KEY}/oauth-clients`,
@@ -1254,7 +1251,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
         body: JSON.stringify({
           client_id: "admin-app",
           client_secret: "shh",
-          access: { personal_spaces: "all", all_team_spaces: true, space_ids: [] },
+          access: { personal_spaces: "all", all_team_spaces: true },
         }),
       },
     );

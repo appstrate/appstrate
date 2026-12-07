@@ -88,10 +88,9 @@ const manifest = {
 interface Access {
   personal_spaces: "none" | "all";
   all_team_spaces: boolean;
-  space_ids: string[];
 }
-const HOME_ONLY: Access = { personal_spaces: "none", all_team_spaces: false, space_ids: [] };
-const WHOLE_ORG: Access = { personal_spaces: "all", all_team_spaces: true, space_ids: [] };
+const HOME_ONLY: Access = { personal_spaces: "none", all_team_spaces: false };
+const WHOLE_ORG: Access = { personal_spaces: "all", all_team_spaces: true };
 
 interface ListedClient {
   client_ref: string;
@@ -195,6 +194,18 @@ const putAccess = (
     body: JSON.stringify(body),
   });
 
+/** `PUT` (add) or `DELETE` (remove) one chosen team space. */
+const shareDoor = (
+  method: "PUT" | "DELETE",
+  clientId: string,
+  spaceId: string,
+  headers: Record<string, string> = asSpace(ctx.defaultSpaceId),
+) => app.request(`${BASE}/oauth-clients/${clientId}/shares/${spaceId}`, { method, headers });
+const putShare = (clientId: string, spaceId: string, headers?: Record<string, string>) =>
+  shareDoor("PUT", clientId, spaceId, headers);
+const deleteShare = (clientId: string, spaceId: string, headers?: Record<string, string>) =>
+  shareDoor("DELETE", clientId, spaceId, headers);
+
 const clientRow = async (id: string) =>
   (await db.select().from(integrationOauthClients).where(eq(integrationOauthClients.id, id)))[0];
 
@@ -226,30 +237,16 @@ describe("PUT /oauth-clients/{id}/access: the body", () => {
     expect(await chosenOf(client)).toEqual([]);
   });
 
-  it("is the complete state: a missing member is a 400", async () => {
+  it("is the complete state: a missing axis is a 400", async () => {
     const client = await seedClient("app");
-    const res = await putAccess(client, { personal_spaces: "none", all_team_spaces: false });
+    const res = await putAccess(client, { personal_spaces: "none" });
+    await expectRejectedField(res, "all_team_spaces");
+  });
+
+  it("does not take chosen spaces: space_ids is an unknown field (400)", async () => {
+    const client = await seedClient("app");
+    const res = await putAccess(client, { ...HOME_ONLY, space_ids: [spaceB] });
     await expectRejectedField(res, "space_ids");
-  });
-
-  it("refuses chosen spaces together with all_team_spaces (400)", async () => {
-    const client = await seedClient("app");
-    const res = await putAccess(client, {
-      personal_spaces: "none",
-      all_team_spaces: true,
-      space_ids: [spaceB],
-    });
-    expect(res.status).toBe(400);
-    expect(await clientRow(client)).toMatchObject({ allTeamSpaces: false });
-    expect(await chosenOf(client)).toEqual([]);
-  });
-
-  it("refuses the client's home, a personal space or an unknown space among the chosen ones (400)", async () => {
-    const client = await seedClient("app");
-    for (const spaceId of [ctx.defaultSpaceId, "spc_unknown"]) {
-      const res = await putAccess(client, { ...HOME_ONLY, space_ids: [spaceId] });
-      expect([spaceId, res.status]).toEqual([spaceId, 400]);
-    }
     expect(await chosenOf(client)).toEqual([]);
   });
 
@@ -287,13 +284,7 @@ describe("PUT /oauth-clients/{id}/access: who may move it", () => {
     expect(await clientRow(client)).toMatchObject({ personalSpaces: "none", allTeamSpaces: false });
 
     const res = await putAccess(client, WHOLE_ORG);
-    expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({
-      id: client,
-      home_space_id: ctx.defaultSpaceId,
-      personal_spaces: "all",
-      all_team_spaces: true,
-    });
+    expect(res.status).toBe(204);
     expect(await clientRow(client)).toMatchObject({ personalSpaces: "all", allTeamSpaces: true });
   });
 
@@ -321,11 +312,10 @@ describe("PUT /oauth-clients/{id}/access: who may move it", () => {
       createdBy: ctx.user.id,
       scopes: ["integrations:read", "integrations:configure"],
     });
-    const res = await putAccess(
-      client,
-      { ...HOME_ONLY, space_ids: [spaceB] },
-      { Authorization: `Bearer ${key.rawKey}`, "Content-Type": "application/json" },
-    );
+    const res = await putShare(client, spaceB, {
+      Authorization: `Bearer ${key.rawKey}`,
+      "Content-Type": "application/json",
+    });
     expect(res.status).toBe(403);
     expect(await chosenOf(client)).toEqual([]);
   });
@@ -334,40 +324,112 @@ describe("PUT /oauth-clients/{id}/access: who may move it", () => {
     it("is honoured for a space admin of the home who configures it too, and refused for one who does not", async () => {
       const client = await seedClient("app");
       const homeOnly = await configurerOf(ctx.defaultSpaceId);
-      const refused = await putAccess(
-        client,
-        { ...HOME_ONLY, space_ids: [spaceB] },
-        asSpace(ctx.defaultSpaceId, homeOnly),
-      );
+      const refused = await putShare(client, spaceB, asSpace(ctx.defaultSpaceId, homeOnly));
       expect(refused.status).toBe(403);
       expect(await chosenOf(client)).toEqual([]);
 
       const both = await configurerOf(ctx.defaultSpaceId, spaceB);
-      const res = await putAccess(
-        client,
-        { ...HOME_ONLY, space_ids: [spaceB] },
-        asSpace(ctx.defaultSpaceId, both),
-      );
-      expect(res.status).toBe(200);
-      expect(await res.json()).toMatchObject({ id: client, space_ids: [spaceB] });
+      const res = await putShare(client, spaceB, asSpace(ctx.defaultSpaceId, both));
+      expect(res.status).toBe(204);
       expect(await chosenOf(client)).toEqual([spaceB]);
       expect((await clientRow(client))!.personalSpaces).toBe("none");
+      // Again: already reached, an idempotent 204 that records nothing more.
+      expect((await putShare(client, spaceB, asSpace(ctx.defaultSpaceId, both))).status).toBe(204);
+      expect(await chosenOf(client)).toEqual([spaceB]);
     });
 
-    it("lets the governor of a chosen space remove it without governing the home", async () => {
+    it("lets the governor of a chosen space remove it, alone, without governing the home", async () => {
       const client = await seedClient("app", { access: { spaceIds: [spaceB, spaceC] } });
       const ofB = await configurerOf(spaceB);
-      const res = await putAccess(
-        client,
-        { ...HOME_ONLY, space_ids: [spaceC] },
-        asSpace(spaceB, ofB),
-      );
-      expect(res.status).toBe(200);
+      // Not one it does not govern, nor an addition.
+      expect((await deleteShare(client, spaceC, asSpace(spaceB, ofB))).status).toBe(403);
+      expect((await putShare(client, spaceB, asSpace(spaceB, ofB))).status).toBe(403);
+      const res = await deleteShare(client, spaceB, asSpace(spaceB, ofB));
+      expect(res.status).toBe(204);
       expect(await chosenOf(client)).toEqual([spaceC]);
-      // But not add one, nor remove one it does not govern.
-      const other = await putAccess(client, { ...HOME_ONLY, space_ids: [] }, asSpace(spaceB, ofB));
-      expect(other.status).toBe(403);
     });
+  });
+});
+
+describe("PUT and DELETE /oauth-clients/{id}/shares/{spaceId}: the space", () => {
+  it("refuses the client's home, a personal space, an unknown space and another org's (400, field spaceId)", async () => {
+    const client = await seedClient("app");
+    const personal = await seedSpace({
+      orgId: ctx.orgId,
+      name: "Personal",
+      ownerUserId: (await memberContext(ctx, "member")).user.id,
+      visibility: "private",
+    });
+    for (const spaceId of [ctx.defaultSpaceId, personal.id, "spc_unknown"]) {
+      for (const door of [putShare, deleteShare]) {
+        const res = await door(client, spaceId);
+        expect([spaceId, res.status]).toEqual([spaceId, 400]);
+        expect(await res.json()).toMatchObject({ code: "invalid_request", param: "spaceId" });
+      }
+    }
+    expect((await putShare(client, "not-a-space")).status).toBe(400);
+    expect(await chosenOf(client)).toEqual([]);
+  });
+
+  it("answers 404 for an unknown client and 400 for a machine client", async () => {
+    expect((await putShare(crypto.randomUUID(), spaceB)).status).toBe(404);
+    const auto = await seedOAuthClient({
+      orgId: ctx.orgId,
+      integrationId: INTEGRATION,
+      authKey: "google",
+      clientId: "dcr",
+      access: WHOLE_ORG_ACCESS,
+      autoProvisioned: true,
+    });
+    expect((await putShare(auto, spaceB)).status).toBe(400);
+  });
+
+  it("removing a space that is not chosen is an idempotent 204", async () => {
+    const client = await seedClient("app", { access: { spaceIds: [spaceB] } });
+    expect((await deleteShare(client, spaceC)).status).toBe(204);
+    expect(await chosenOf(client)).toEqual([spaceB]);
+  });
+
+  it("removing one space while the team axis is on keeps the others, and needs org-integrations:configure", async () => {
+    const client = await seedClient("app", { access: { allTeamSpaces: true } });
+    const homeAdmin = await memberContext(ctx, "member");
+    await seedSpaceGrant({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      userId: homeAdmin.user.id,
+      permissions: ["integrations:read", "integrations:configure", "integrations:connect"],
+    });
+    const refused = await deleteShare(client, spaceB, asSpace(ctx.defaultSpaceId, homeAdmin));
+    expect(refused.status).toBe(403);
+    expect(await clientRow(client)).toMatchObject({ allTeamSpaces: true });
+
+    expect((await deleteShare(client, spaceB)).status).toBe(204);
+    expect(await clientRow(client)).toMatchObject({ allTeamSpaces: false });
+    expect(await chosenOf(client)).toEqual([spaceC]);
+  });
+
+  it("adding a space while the team axis is on is an idempotent 204 that chooses nothing", async () => {
+    const client = await seedClient("app", { access: { allTeamSpaces: true } });
+    expect((await putShare(client, spaceB)).status).toBe(204);
+    expect(await chosenOf(client)).toEqual([]);
+    expect(await clientRow(client)).toMatchObject({ allTeamSpaces: true });
+  });
+
+  it("records one event in the home and one in the space concerned", async () => {
+    const client = await seedClient("app");
+    expect((await putShare(client, spaceB)).status).toBe(204);
+    expect((await deleteShare(client, spaceB)).status).toBe(204);
+    // A no-op records nothing.
+    expect((await deleteShare(client, spaceB)).status).toBe(204);
+    const events = await db.select().from(auditEvents).where(eq(auditEvents.orgId, ctx.orgId));
+    const where = (action: string) =>
+      events.filter((e) => e.action === action).map((e) => e.spaceId);
+    expect(where("integration.oauth_client.access_changed")).toEqual([
+      ctx.defaultSpaceId,
+      ctx.defaultSpaceId,
+    ]);
+    expect(where("integration.oauth_client.space_entered")).toEqual([spaceB]);
+    expect(where("integration.oauth_client.space_left")).toEqual([spaceB]);
   });
 });
 
@@ -393,8 +455,8 @@ describe("PUT /oauth-clients/{id}/access: narrowing", () => {
       connectionOverrides: { [INTEGRATION]: [minted] },
     });
 
-    const res = await putAccess(client, { ...HOME_ONLY, space_ids: [spaceC] });
-    expect(res.status).toBe(200);
+    const res = await deleteShare(client, spaceB);
+    expect(res.status).toBe(204);
     expect(await chosenOf(client)).toEqual([spaceC]);
     expect(await sharesOf(minted)).toEqual([spaceC]);
     expect(await sharesOf(bystander)).toEqual([spaceB]);
@@ -438,7 +500,7 @@ describe("PUT /oauth-clients/{id}/access: narrowing", () => {
       connectionIds: [minted],
       allowAdditionalConnections: false,
     });
-    const res = await putAccess(client, HOME_ONLY);
+    const res = await deleteShare(client, spaceB);
     expect(res.status).toBe(409);
     expect(((await res.json()) as { code: string }).code).toBe("connection_pinned");
     expect(await chosenOf(client)).toEqual([spaceB]);
@@ -463,14 +525,14 @@ describe("PUT /oauth-clients/{id}/access: narrowing", () => {
       },
     );
     expect(set.status).toBe(200);
-    expect((await putAccess(orgDefault, HOME_ONLY)).status).toBe(200);
+    expect((await putAccess(orgDefault, HOME_ONLY)).status).toBe(204);
     expect(await clientRow(orgDefault)).toMatchObject({ isDefault: false, allTeamSpaces: false });
   });
 
   it("narrowing the only full-reach client drops its org default flag", async () => {
     const orgDefault = await seedClient("default", { access: WHOLE_ORG_ACCESS, isDefault: true });
     const res = await putAccess(orgDefault, HOME_ONLY);
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(204);
     expect(await clientRow(orgDefault)).toMatchObject({
       isDefault: false,
       personalSpaces: "none",
@@ -497,12 +559,12 @@ describe("a member's connection serves only where its minting client reaches", (
     expect(await listIn(spaceB)).toEqual([]);
     expect(await listIn(spaceC)).toEqual([]);
 
-    expect((await putAccess(client, { ...HOME_ONLY, space_ids: [spaceB] })).status).toBe(200);
+    expect((await putShare(client, spaceB)).status).toBe(204);
     expect(await listIn(spaceB)).toEqual([connection]);
     expect(await listIn(spaceC)).toEqual([]);
 
     // And not served again once narrowed back.
-    expect((await putAccess(client, HOME_ONLY)).status).toBe(200);
+    expect((await deleteShare(client, spaceB)).status).toBe(204);
     expect(await listIn(spaceB)).toEqual([]);
     expect(await listIn(ctx.defaultSpaceId)).toEqual([connection]);
   });
@@ -691,6 +753,38 @@ describe("the client lists", () => {
   });
 });
 
+describe("a client's space_ids names only the spaces the caller can see", () => {
+  it("an org admin sees every chosen space; a member sees the ones it is in and not a private one", async () => {
+    const hidden = (await seedSpace({ orgId: ctx.orgId, name: "Hidden", visibility: "private" }))
+      .id;
+    const client = await seedClient("app", { access: { spaceIds: [spaceB, hidden] } });
+    const member = await memberContext(ctx, "member");
+    for (const spaceId of [ctx.defaultSpaceId, spaceB]) {
+      await seedSpaceGrant({
+        orgId: ctx.orgId,
+        spaceId,
+        userId: member.user.id,
+        permissions: ["integrations:read", "integrations:configure", "integrations:connect"],
+      });
+    }
+    const spaceIdsOf = async (who: TestContext) => {
+      const res = await app.request(CLIENTS, { headers: asSpace(ctx.defaultSpaceId, who) });
+      expect(res.status).toBe(200);
+      return ((await res.json()) as ClientList).data.find((c) => c.client_ref === client)!
+        .space_ids;
+    };
+    expect(await spaceIdsOf(ctx)).toEqual([spaceB, hidden].sort());
+    expect(await spaceIdsOf(member)).toEqual([spaceB]);
+    // The org list filters the same way.
+    const orgList = await app.request(`/api/org-integrations/${INTEGRATION}/auths/google/clients`, {
+      headers: orgOnlyHeaders(ctx),
+    });
+    expect(
+      ((await orgList.json()) as ClientList).data.find((c) => c.client_ref === client)!.space_ids,
+    ).toEqual([spaceB, hidden].sort());
+  });
+});
+
 describe("a credential confined to spaces never holds the organization axis", () => {
   const KEY_SCOPES = ["integrations:read", "integrations:configure", "org-integrations:configure"];
   const keyHeaders = async (spaceId: string) => {
@@ -741,19 +835,19 @@ describe("a credential confined to spaces never holds the organization axis", ()
 });
 
 describe("leaving the team axis keeps the team spaces", () => {
-  it("turns every team space the client reached into a chosen one", async () => {
+  it("turns every team space the client reached into a chosen one, whatever else the request holds", async () => {
     const client = await seedClient("app", { access: { allTeamSpaces: true } });
     const res = await putAccess(client, HOME_ONLY);
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(204);
     expect(await clientRow(client)).toMatchObject({ allTeamSpaces: false });
     expect(await chosenOf(client)).toEqual([spaceB, spaceC].sort());
   });
 
-  it("an explicit list in the same request replaces the chosen set", async () => {
-    const client = await seedClient("app", { access: { allTeamSpaces: true } });
-    const res = await putAccess(client, { ...HOME_ONLY, space_ids: [spaceC] });
-    expect(res.status).toBe(200);
-    expect(await chosenOf(client)).toEqual([spaceC]);
+  it("keeps them while the personal axis narrows in the same request", async () => {
+    const client = await seedClient("app", { access: WHOLE_ORG_ACCESS });
+    expect((await putAccess(client, HOME_ONLY)).status).toBe(204);
+    expect(await clientRow(client)).toMatchObject({ personalSpaces: "none", allTeamSpaces: false });
+    expect(await chosenOf(client)).toEqual([spaceB, spaceC].sort());
   });
 });
 
@@ -853,12 +947,10 @@ describe("client writes are audited in the home space", () => {
       body: JSON.stringify({ redirect_uri: "https://example.com/cb" }),
     });
     expect(patch.status, await patch.clone().text()).toBe(200);
-    const change = await putAccess(
-      client,
-      { ...HOME_ONLY, space_ids: [ctx.defaultSpaceId] },
-      headers,
-    );
-    expect(change.status, await change.clone().text()).toBe(200);
+    const added = await putShare(client, ctx.defaultSpaceId, headers);
+    expect(added.status, await added.clone().text()).toBe(204);
+    const removed = await deleteShare(client, spaceC, headers);
+    expect(removed.status, await removed.clone().text()).toBe(204);
     const del = await app.request(`${BASE}/oauth-clients/${client}`, { method: "DELETE", headers });
     expect(del.status, await del.clone().text()).toBeLessThan(300);
 
@@ -866,7 +958,7 @@ describe("client writes are audited in the home space", () => {
     const where = (action: string) =>
       events.filter((e) => e.action === action).map((e) => e.spaceId);
     expect(where("integration.oauth_client.updated")).toEqual([spaceB]);
-    expect(where("integration.oauth_client.access_changed")).toEqual([spaceB]);
+    expect(where("integration.oauth_client.access_changed")).toEqual([spaceB, spaceB]);
     expect(where("integration.oauth_client.deleted")).toEqual([spaceB]);
     expect(where("integration.oauth_client.space_entered")).toEqual([ctx.defaultSpaceId]);
     expect(where("integration.oauth_client.space_left")).toEqual([spaceC]);

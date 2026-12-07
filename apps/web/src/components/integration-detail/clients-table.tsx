@@ -53,7 +53,7 @@ import {
   oauthClientCreateBody,
   oauthClientFormState,
   WHOLE_ORGANIZATION_ACCESS,
-  type ClientAccess,
+  type ClientAxes,
   type ClientOrigin,
   type ClientRow,
   type DefaultClientChoice,
@@ -167,7 +167,7 @@ function OAuthClientModal({
   /** The space a registration lives in (sent as `X-Space-Id`); unused by an edit. */
   homeSpaceId: string;
   /** A registration's access; its home alone when absent. */
-  access?: ClientAccess;
+  access?: ClientAxes;
   packageId: string;
   authKey: string;
   authDecl?: IntegrationManifestAuth;

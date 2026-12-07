@@ -5,7 +5,7 @@
  * (which orders it with space creation and with the access of the OAuth clients), then the space,
  * then cascades to its connections, shares and homed clients. Inserting an org-scoped connection
  * (its `origin_space_id` foreign key share-locks the space) and sharing a row into a space wait on
- * the space; narrowing a client's access (`setIntegrationOAuthClientAccess`, which deletes the
+ * the space; narrowing a client's access (`removeIntegrationOAuthClientSpace`, which deletes the
  * shares and disables the schedules of the spaces it leaves) waits on the organization row. In every
  * case the write must hold none of the connection or client rows while it waits, or it would
  * deadlock against the cascade that locks them next.
@@ -29,7 +29,7 @@ import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
 import { seedOAuthClient, seedPackage, seedSpace } from "../../helpers/seed.ts";
 import { persistCredentialBundle } from "../../../src/services/integration-connections.ts";
-import { setIntegrationOAuthClientAccess } from "../../../src/services/oauth-clients.ts";
+import { removeIntegrationOAuthClientSpace } from "../../../src/services/oauth-clients.ts";
 import { shareConnection } from "../../../src/services/connection-shares.ts";
 import { testCaller } from "../../helpers/connection-shares.ts";
 import type { Permission } from "../../../src/lib/permissions.ts";
@@ -120,13 +120,10 @@ describeRequiresPostgres(
       "narrowing a client's access": {
         hold: holdOrganization,
         write: ({ client }) =>
-          setIntegrationOAuthClientAccess(
-            ctx.orgId,
-            INTEGRATION,
-            client,
-            { personalSpaces: "none", allTeamSpaces: false, spaceIds: [] },
-            { configuresOrg: true, configuresSpace: () => true },
-          ),
+          removeIntegrationOAuthClientSpace(ctx.orgId, INTEGRATION, client, space, {
+            configuresOrg: true,
+            configuresSpace: () => true,
+          }),
         expectDone: async ({ client, connection }) => {
           expect(
             await db
@@ -145,13 +142,10 @@ describeRequiresPostgres(
       "narrowing a client's access, behind the package lock": {
         hold: holdPackage,
         write: ({ client }) =>
-          setIntegrationOAuthClientAccess(
-            ctx.orgId,
-            INTEGRATION,
-            client,
-            { personalSpaces: "none", allTeamSpaces: false, spaceIds: [] },
-            { configuresOrg: true, configuresSpace: () => true },
-          ),
+          removeIntegrationOAuthClientSpace(ctx.orgId, INTEGRATION, client, space, {
+            configuresOrg: true,
+            configuresSpace: () => true,
+          }),
         expectDone: async ({ client }) => {
           expect(
             await db

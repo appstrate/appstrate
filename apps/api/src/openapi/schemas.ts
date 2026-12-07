@@ -13,6 +13,7 @@ import {
 import { MODEL_CREDENTIAL_OWNERS, MODEL_PAYERS } from "@appstrate/core/model-payer";
 import { runStatusValues } from "@appstrate/core/run-status";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "./needs-reconnection-record.ts";
+import { reachAxesSchema } from "./reach-axes.ts";
 import {
   RUN_AND_WAIT_RESUME_INSTRUCTION,
   RUN_RESULT_INLINE_MAX_BYTES,
@@ -3642,24 +3643,14 @@ export const schemas = {
     },
   },
   OrgOffer: {
-    type: "object",
-    description:
-      "The reach of an offer of a package to its organization, on two independent axes. An offer reaching nothing is no offer: `personal_spaces: none` with `all_team_spaces: false` is refused (withdraw instead).",
-    required: ["personal_spaces", "all_team_spaces"],
-    additionalProperties: false,
-    properties: {
-      personal_spaces: {
-        type: "string",
-        enum: [...offerPersonalSpacesValues],
-        description:
-          "The personal spaces the offer reaches: `none`; `admins`, those whose owner is an owner or admin of the organization (a demotion or an exit takes the package away from that space); `all`, every member's. A personal space also receives the packages it owns and the deployment's defaults (system packages active by default), which are no part of an offer.",
-      },
-      all_team_spaces: {
-        type: "boolean",
-        description:
-          "Whether the offer reaches every team space of the organization, present and future. Going `true` to `false` keeps every team space the offer reached as an explicit placement (running or switched off, schedules kept), like a connection's `all_team_spaces: false` keeps its shares; remove a space afterwards with `DELETE /api/packages/{scope}/{name}/shares/{spaceId}`. A team space can also receive the package on its own, by a placement (`POST …/shares`), which is no part of the offer.",
-      },
-    },
+    ...reachAxesSchema(offerPersonalSpacesValues, {
+      description:
+        "The reach of an offer of a package to its organization, on two independent axes. An offer reaching nothing is no offer: `personal_spaces: none` with `all_team_spaces: false` is refused (withdraw instead).",
+      personal_spaces:
+        "The personal spaces the offer reaches: `none`; `admins`, those whose owner is an owner or admin of the organization (a demotion or an exit takes the package away from that space); `all`, every member's. A personal space also receives the packages it owns and the deployment's defaults (system packages active by default), which are no part of an offer.",
+      all_team_spaces:
+        "Whether the offer reaches every team space of the organization, present and future. Going `true` to `false` keeps every team space the offer reached as an explicit placement (running or switched off, schedules kept), like a connection's `all_team_spaces: false` keeps its shares; remove a space afterwards with `DELETE /api/packages/{scope}/{name}/shares/{spaceId}`. A team space can also receive the package on its own, by a placement (`POST …/shares`), which is no part of the offer.",
+    }),
     not: {
       required: ["personal_spaces", "all_team_spaces"],
       properties: { personal_spaces: { const: "none" }, all_team_spaces: { const: false } },

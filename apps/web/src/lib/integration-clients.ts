@@ -106,18 +106,21 @@ export function defaultBadges(row: ClientRow, workingSpaceId: string | null): De
 // Access
 // ─────────────────────────────────────────────
 
-/** A client's access as the wire carries it: `PUT .../access`'s body, the complete state. */
-export interface ClientAccess {
+/** The two axes of a client's access: `PUT .../access`'s body, and the optional `access` of a registration. */
+export interface ClientAxes {
   personal_spaces: "none" | "all";
   all_team_spaces: boolean;
+}
+
+/** A client's access as the dialog edits it: the axes, and the team spaces chosen one by one. */
+export interface ClientAccess extends ClientAxes {
   space_ids: string[];
 }
 
 /** The access of a client registered for the whole organization: every space, present and future. */
-export const WHOLE_ORGANIZATION_ACCESS: ClientAccess = {
+export const WHOLE_ORGANIZATION_ACCESS: ClientAxes = {
   personal_spaces: "all",
   all_team_spaces: true,
-  space_ids: [],
 };
 
 export function clientAccessOf(client: IntegrationClient): ClientAccess {
@@ -136,10 +139,10 @@ export function reachesEverySpace(
 }
 
 /**
- * The body `PUT .../access` is sent: chosen spaces only without the team axis, never the home,
- * sorted and once each (the server refuses chosen spaces beside `all_team_spaces`).
+ * The access the dialog asks for, normalised: chosen spaces only without the team axis (every team
+ * space is reached then), never the home, sorted and once each.
  */
-export function clientAccessBody(access: ClientAccess, homeSpaceId: string): ClientAccess {
+export function normalizeClientAccess(access: ClientAccess, homeSpaceId: string): ClientAccess {
   return {
     personal_spaces: access.personal_spaces,
     all_team_spaces: access.all_team_spaces,
@@ -149,22 +152,51 @@ export function clientAccessBody(access: ClientAccess, homeSpaceId: string): Cli
   };
 }
 
+/** One request of an access change: the axes (`PUT …/access`), or one chosen team space (`PUT`/`DELETE …/shares/{spaceId}`). */
+export type ClientAccessRequest =
+  | { kind: "axes"; body: ClientAxes }
+  | { kind: "add"; spaceId: string }
+  | { kind: "remove"; spaceId: string };
+
+/**
+ * The requests that move a client from `current` to `next` (both normalised), in the order they
+ * are sent. The axes go first when they differ; leaving the team axis keeps every team space the
+ * client reached as a chosen space (`teamSpaceIds`, the home aside, are those), so the spaces
+ * `next` does not tick are then removed one by one. With the team axis on in `next`, no space is
+ * named: every one is reached.
+ */
+export function clientAccessRequests(
+  current: ClientAccess,
+  next: ClientAccess,
+  teamSpaceIds: readonly string[],
+): ClientAccessRequest[] {
+  const requests: ClientAccessRequest[] = [];
+  if (
+    current.personal_spaces !== next.personal_spaces ||
+    current.all_team_spaces !== next.all_team_spaces
+  ) {
+    requests.push({
+      kind: "axes",
+      body: { personal_spaces: next.personal_spaces, all_team_spaces: next.all_team_spaces },
+    });
+  }
+  if (next.all_team_spaces) return requests;
+  const afterAxes = current.all_team_spaces ? teamSpaceIds : current.space_ids;
+  for (const spaceId of next.space_ids) {
+    if (!afterAxes.includes(spaceId)) requests.push({ kind: "add", spaceId });
+  }
+  for (const spaceId of afterAxes) {
+    if (!next.space_ids.includes(spaceId)) requests.push({ kind: "remove", spaceId });
+  }
+  return requests;
+}
+
 /** Whether `next` leaves spaces `current` reached: their connections through it stop serving there. */
 export function accessNarrows(current: ClientAccess, next: ClientAccess): boolean {
   if (current.personal_spaces === "all" && next.personal_spaces !== "all") return true;
   if (next.all_team_spaces) return false;
   if (current.all_team_spaces) return true;
   return current.space_ids.some((id) => !next.space_ids.includes(id));
-}
-
-/** Whether two accesses are the same state (the dialog's « Enregistrer » is off until they differ). */
-export function sameAccess(a: ClientAccess, b: ClientAccess): boolean {
-  return (
-    a.personal_spaces === b.personal_spaces &&
-    a.all_team_spaces === b.all_team_spaces &&
-    a.space_ids.length === b.space_ids.length &&
-    [...a.space_ids].sort().every((id, i) => id === [...b.space_ids].sort()[i])
-  );
 }
 
 /** How the « Accès » column sums a client up. */
@@ -324,7 +356,7 @@ export type OAuthClientCreateInput =
  * else (the server refuses any other field); own credentials send a secret, or declare the client
  * public and send none, never a blank the server would have to interpret.
  */
-export function oauthClientCreateBody(input: OAuthClientCreateInput, access?: ClientAccess) {
+export function oauthClientCreateBody(input: OAuthClientCreateInput, access?: ClientAxes) {
   const reach = access ? { access } : {};
   if (input.origin === "platform") return { system_client_ref: input.systemClientRef, ...reach };
   const common = {

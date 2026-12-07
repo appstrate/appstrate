@@ -115,7 +115,7 @@ interface Descriptor {
 }
 
 /** The access that reaches every space of the organization: the org-default-eligible reach. */
-const WHOLE_ORG = { personal_spaces: "all", all_team_spaces: true, space_ids: [] } as const;
+const WHOLE_ORG = { personal_spaces: "all", all_team_spaces: true } as const;
 
 interface ClientList {
   data: Descriptor[];

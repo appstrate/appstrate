@@ -9337,7 +9337,7 @@
                       "access": {
                         "type": "object",
                         "additionalProperties": false,
-                        "required": ["personal_spaces", "all_team_spaces", "space_ids"],
+                        "required": ["personal_spaces", "all_team_spaces"],
                         "description": "Optional: where the client serves beyond this space, its home (see PUT .../oauth-clients/{clientId}/access for the rules). Omitted, it serves this space alone.",
                         "properties": {
                           "personal_spaces": {
@@ -9347,16 +9347,7 @@
                           },
                           "all_team_spaces": {
                             "type": "boolean",
-                            "description": "The client reaches every team space, present and future."
-                          },
-                          "space_ids": {
-                            "type": "array",
-                            "items": {
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            "description": "The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true.",
-                            "maxItems": 500
+                            "description": "The client reaches every team space, present and future. Going `true` to `false` keeps every team space it reached as a chosen space (`space_ids`, the home aside), like an offer's and a connection's `all_team_spaces: false`."
                           }
                         }
                       }
@@ -9389,7 +9380,7 @@
                       "access": {
                         "type": "object",
                         "additionalProperties": false,
-                        "required": ["personal_spaces", "all_team_spaces", "space_ids"],
+                        "required": ["personal_spaces", "all_team_spaces"],
                         "description": "Optional: where the client serves beyond this space, its home (see PUT .../oauth-clients/{clientId}/access for the rules). Omitted, it serves this space alone.",
                         "properties": {
                           "personal_spaces": {
@@ -9399,16 +9390,7 @@
                           },
                           "all_team_spaces": {
                             "type": "boolean",
-                            "description": "The client reaches every team space, present and future."
-                          },
-                          "space_ids": {
-                            "type": "array",
-                            "items": {
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            "description": "The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true.",
-                            "maxItems": 500
+                            "description": "The client reaches every team space, present and future. Going `true` to `false` keeps every team space it reached as a chosen space (`space_ids`, the home aside), like an offer's and a connection's `all_team_spaces: false`."
                           }
                         }
                       }
@@ -9471,14 +9453,14 @@
                     },
                     "all_team_spaces": {
                       "type": "boolean",
-                      "description": "The client reaches every team space, present and future."
+                      "description": "The client reaches every team space, present and future. Going `true` to `false` keeps every team space it reached as a chosen space (`space_ids`, the home aside), like an offer's and a connection's `all_team_spaces: false`."
                     },
                     "space_ids": {
                       "type": "array",
                       "items": {
                         "type": "string"
                       },
-                      "description": "The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true."
+                      "description": "The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. Only the spaces the caller can see are named (an organization administrator sees them all)."
                     },
                     "integration_package_id": {
                       "type": "string"
@@ -9673,14 +9655,14 @@
                     },
                     "all_team_spaces": {
                       "type": "boolean",
-                      "description": "The client reaches every team space, present and future."
+                      "description": "The client reaches every team space, present and future. Going `true` to `false` keeps every team space it reached as a chosen space (`space_ids`, the home aside), like an offer's and a connection's `all_team_spaces: false`."
                     },
                     "space_ids": {
                       "type": "array",
                       "items": {
                         "type": "string"
                       },
-                      "description": "The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true."
+                      "description": "The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. Only the spaces the caller can see are named (an organization administrator sees them all)."
                     },
                     "integration_package_id": {
                       "type": "string"
@@ -9819,8 +9801,8 @@
       "put": {
         "operationId": "setIntegrationOAuthClientAccess",
         "tags": ["Integrations"],
-        "summary": "Set where an OAuth client serves",
-        "description": "Replaces a client's access, by id wherever it is homed: the personal spaces and team spaces it reaches beyond its home. Reaching every space with no organization default makes it the default; the organization default narrowed is refused with 409 `default_client_in_use` while another client reaches every space, and otherwise stops being the default. Every space it reaches that has no default to use chooses it. In each space it stops reaching, the choices naming it are cleared (the space inherits, or takes its oldest remaining client), the shares of the connections it minted are withdrawn and other actors' schedules naming them there are disabled (`disabled_reason: connection_unshared`); refused with 409 `connection_pinned` while an admin pin or an org default of such a space names one of them. Its connections serve only where it reaches. Auto-provisioned (DCR) clients reach every space and are rejected with 400. Permissions: see the body. Returns the client.",
+        "summary": "Set the axes of an OAuth client's access",
+        "description": "Sets the two axes of a client's access, by id wherever it is homed: which personal spaces it reaches and whether it reaches every team space, beside its home. The team spaces chosen one by one are not part of the body: they have their own doors, `PUT` and `DELETE …/shares/{spaceId}`. Turning `all_team_spaces` off KEEPS every team space it reached (the home aside) as a chosen space, in the same transaction, like an offer's or a connection's `all_team_spaces: false`; turning it on absorbs the chosen spaces. Narrowing `personal_spaces` withdraws: in each personal space it stops reaching, the choices naming it are cleared (the space inherits, or takes its oldest remaining client), the shares of the connections it minted are withdrawn and other actors' schedules naming them there are disabled (`disabled_reason: connection_unshared`); refused with 409 `connection_pinned` while an admin pin or an org default of such a space names one of them. Reaching every space with no organization default makes it the default; the organization default narrowed is refused with 409 `default_client_in_use` while another client reaches every space, and otherwise stops being the default. Every space it reaches that has no default to use chooses it. Its connections serve only where it reaches. Auto-provisioned (DCR) clients reach every space and are rejected with 400. Idempotent: 204 when the access already is what the body says. Audited as `integration.oauth_client.access_changed` in the client's home, and as `integration.oauth_client.space_entered` / `space_left` in each space it enters or leaves. Permissions: see the body.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -9856,8 +9838,8 @@
               "schema": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["personal_spaces", "all_team_spaces", "space_ids"],
-                "description": "The client's access, the complete state. `space_ids` names team spaces of the organization, never the home nor a personal space, and must be empty when `all_team_spaces` is true. An axis of the organization (`personal_spaces: all` or `all_team_spaces: true`), set or removed, requires `org-integrations:configure`; otherwise `integrations:configure` in the client's home, and in each team space added. A change that only removes chosen spaces may also be made by `integrations:configure` in those spaces.",
+                "required": ["personal_spaces", "all_team_spaces"],
+                "description": "The client's two axes. An axis of the organization (`personal_spaces: all` or `all_team_spaces: true`), set or removed, requires `org-integrations:configure`; otherwise `integrations:configure` in the client's home. The team spaces chosen one by one are written by `PUT` and `DELETE /api/integrations/{packageId}/oauth-clients/{clientId}/shares/{spaceId}`.",
                 "properties": {
                   "personal_spaces": {
                     "type": "string",
@@ -9866,16 +9848,7 @@
                   },
                   "all_team_spaces": {
                     "type": "boolean",
-                    "description": "The client reaches every team space, present and future."
-                  },
-                  "space_ids": {
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "description": "The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true.",
-                    "maxItems": 500
+                    "description": "The client reaches every team space, present and future. Going `true` to `false` keeps every team space it reached as a chosen space (`space_ids`, the home aside), like an offer's and a connection's `all_team_spaces: false`."
                   }
                 }
               }
@@ -9883,8 +9856,28 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "The client, with its new access",
+          "204": {
+            "description": "The access is set",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`default_client_in_use`: the client is the organization default and another client reaches every space. `connection_pinned`: a connection it minted is named by an admin pin or an org default of a space it would stop reaching",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -9894,101 +9887,153 @@
               }
             },
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "id",
-                    "home_space_id",
-                    "personal_spaces",
-                    "all_team_spaces",
-                    "space_ids",
-                    "integration_package_id",
-                    "auth_key",
-                    "system_client_ref",
-                    "client_id",
-                    "client_id_fingerprint",
-                    "last_refresh_error",
-                    "last_refresh_error_at",
-                    "has_client_secret",
-                    "token_endpoint_auth_method",
-                    "redirect_uri",
-                    "createdAt",
-                    "updatedAt"
-                  ],
-                  "properties": {
-                    "id": {
-                      "type": "string",
-                      "format": "uuid",
-                      "description": "Row UUID — the `client_ref` handle passed to the update / delete / default-client routes."
-                    },
-                    "home_space_id": {
-                      "type": "string",
-                      "description": "The space the client lives in, always reached. While the client has no axis of the organization, `integrations:configure` there governs it."
-                    },
-                    "personal_spaces": {
-                      "type": "string",
-                      "enum": ["none", "all"],
-                      "description": "`all`: the client reaches every personal space of the organization; `none`: no personal space but its home."
-                    },
-                    "all_team_spaces": {
-                      "type": "boolean",
-                      "description": "The client reaches every team space, present and future."
-                    },
-                    "space_ids": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "description": "The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true."
-                    },
-                    "integration_package_id": {
-                      "type": "string"
-                    },
-                    "auth_key": {
-                      "type": "string"
-                    },
-                    "system_client_ref": {
-                      "type": ["string", "null"],
-                      "description": "The id of the platform client this client adopts, or `null` for a client registered with its own credentials."
-                    },
-                    "client_id": {
-                      "type": ["string", "null"],
-                      "description": "The registered OAuth client_id; `null` for a client that adopts a platform client (a deployment secret, see `client_id_fingerprint`)."
-                    },
-                    "client_id_fingerprint": {
-                      "type": ["string", "null"],
-                      "description": "For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client."
-                    },
-                    "last_refresh_error": {
-                      "type": ["string", "null"],
-                      "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
-                    },
-                    "last_refresh_error_at": {
-                      "type": ["string", "null"],
-                      "format": "date-time"
-                    },
-                    "has_client_secret": {
-                      "type": "boolean"
-                    },
-                    "token_endpoint_auth_method": {
-                      "type": ["string", "null"],
-                      "enum": ["client_secret_post", "client_secret_basic", "none", null],
-                      "description": "Client-authentication method declared for THIS client, overriding the integration manifest's. `none` means a PUBLIC client: the app is registered at the provider without a secret and authenticates by `client_id` alone. `null` means undeclared — the manifest's value applies."
-                    },
-                    "redirect_uri": {
-                      "type": ["string", "null"]
-                    },
-                    "createdAt": {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    "updatedAt": {
-                      "type": "string",
-                      "format": "date-time"
-                    }
-                  }
+                  "$ref": "#/components/schemas/ProblemDetail"
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/integrations/{packageId}/oauth-clients/{clientId}/shares/{spaceId}": {
+      "put": {
+        "operationId": "addIntegrationOAuthClientSpace",
+        "tags": ["Integrations"],
+        "summary": "Choose a team space for an OAuth client",
+        "description": "Adds `spaceId` to the team spaces the client reaches one by one. Idempotent: 204 when it already reaches the space (every team space, or this one chosen). The space must be a team space of the organization, neither the client's home (always reached) nor a personal space (400, field `spaceId`). Requires `integrations:configure` in the client's home AND in the space added, or `org-integrations:configure` when the client has an axis of the organization. Every space entered that has no default to use chooses the client. Audited as `integration.oauth_client.access_changed` in the client's home and `space_entered` in the space. Auto-provisioned (DCR) clients reach every space and are rejected with 400.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/XSpaceId"
+          },
+          {
+            "name": "packageId",
+            "in": "path",
+            "required": true,
+            "description": "Integration package id (e.g. `@official/gmail`).",
+            "schema": {
+              "type": "string",
+              "pattern": "^@[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$"
+            }
+          },
+          {
+            "name": "clientId",
+            "in": "path",
+            "required": true,
+            "description": "Custom OAuth client id (`integration_oauth_clients.id`, UUID).",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "spaceId",
+            "in": "path",
+            "required": true,
+            "description": "The team space chosen for the client (`spc_…`).",
+            "schema": {
+              "type": "string",
+              "pattern": "^spc_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The space is chosen (or already was reached)",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`default_client_in_use`: the client is the organization default and another client reaches every space. `connection_pinned`: a connection it minted is named by an admin pin or an org default of a space it would stop reaching",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeIntegrationOAuthClientSpace",
+        "tags": ["Integrations"],
+        "summary": "Withdraw a team space from an OAuth client",
+        "description": "Removes `spaceId` from the team spaces the client reaches one by one. Idempotent: 204 when it is not chosen. While `all_team_spaces` is on, the other team spaces it covered (the home aside) become chosen spaces and the flag clears, the way unsharing one space from a connection does: that is a change of the organization axis, requiring `org-integrations:configure`. Otherwise `integrations:configure` in the client's home, or in the space withdrawn. In that space the choices naming the client are cleared (the space inherits, or takes its oldest remaining client), the shares of the connections it minted are withdrawn and other actors' schedules naming them there are disabled (`disabled_reason: connection_unshared`); refused with 409 `connection_pinned` while an admin pin or an org default of the space names one of them. The space must be a team space of the organization, not the client's home nor a personal space (400, field `spaceId`). Audited as `integration.oauth_client.access_changed` in the client's home and `space_left` in the space.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/XSpaceId"
+          },
+          {
+            "name": "packageId",
+            "in": "path",
+            "required": true,
+            "description": "Integration package id (e.g. `@official/gmail`).",
+            "schema": {
+              "type": "string",
+              "pattern": "^@[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$"
+            }
+          },
+          {
+            "name": "clientId",
+            "in": "path",
+            "required": true,
+            "description": "Custom OAuth client id (`integration_oauth_clients.id`, UUID).",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "spaceId",
+            "in": "path",
+            "required": true,
+            "description": "The team space chosen for the client (`spc_…`).",
+            "schema": {
+              "type": "string",
+              "pattern": "^spc_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The space is withdrawn (or was not chosen)",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
               }
             }
           },
@@ -10218,14 +10263,14 @@
                           },
                           "all_team_spaces": {
                             "type": "boolean",
-                            "description": "The client reaches every team space, present and future."
+                            "description": "The client reaches every team space, present and future. Going `true` to `false` keeps every team space it reached as a chosen space (`space_ids`, the home aside), like an offer's and a connection's `all_team_spaces: false`."
                           },
                           "space_ids": {
                             "type": "array",
                             "items": {
                               "type": "string"
                             },
-                            "description": "The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true."
+                            "description": "The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. Only the spaces the caller can see are named (an organization administrator sees them all)."
                           },
                           "actions": {
                             "type": "object",
@@ -10453,14 +10498,14 @@
                           },
                           "all_team_spaces": {
                             "type": "boolean",
-                            "description": "The client reaches every team space, present and future."
+                            "description": "The client reaches every team space, present and future. Going `true` to `false` keeps every team space it reached as a chosen space (`space_ids`, the home aside), like an offer's and a connection's `all_team_spaces: false`."
                           },
                           "space_ids": {
                             "type": "array",
                             "items": {
                               "type": "string"
                             },
-                            "description": "The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true."
+                            "description": "The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. Only the spaces the caller can see are named (an organization administrator sees them all)."
                           },
                           "actions": {
                             "type": "object",
@@ -13801,14 +13846,14 @@
                           },
                           "all_team_spaces": {
                             "type": "boolean",
-                            "description": "The client reaches every team space, present and future."
+                            "description": "The client reaches every team space, present and future. Going `true` to `false` keeps every team space it reached as a chosen space (`space_ids`, the home aside), like an offer's and a connection's `all_team_spaces: false`."
                           },
                           "space_ids": {
                             "type": "array",
                             "items": {
                               "type": "string"
                             },
-                            "description": "The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true."
+                            "description": "The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. Only the spaces the caller can see are named (an organization administrator sees them all)."
                           },
                           "actions": {
                             "type": "object",
@@ -14035,14 +14080,14 @@
                           },
                           "all_team_spaces": {
                             "type": "boolean",
-                            "description": "The client reaches every team space, present and future."
+                            "description": "The client reaches every team space, present and future. Going `true` to `false` keeps every team space it reached as a chosen space (`space_ids`, the home aside), like an offer's and a connection's `all_team_spaces: false`."
                           },
                           "space_ids": {
                             "type": "array",
                             "items": {
                               "type": "string"
                             },
-                            "description": "The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true."
+                            "description": "The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. Only the spaces the caller can see are named (an organization administrator sees them all)."
                           },
                           "actions": {
                             "type": "object",
@@ -46127,9 +46172,9 @@
       },
       "OrgOffer": {
         "type": "object",
-        "description": "The reach of an offer of a package to its organization, on two independent axes. An offer reaching nothing is no offer: `personal_spaces: none` with `all_team_spaces: false` is refused (withdraw instead).",
-        "required": ["personal_spaces", "all_team_spaces"],
         "additionalProperties": false,
+        "required": ["personal_spaces", "all_team_spaces"],
+        "description": "The reach of an offer of a package to its organization, on two independent axes. An offer reaching nothing is no offer: `personal_spaces: none` with `all_team_spaces: false` is refused (withdraw instead).",
         "properties": {
           "personal_spaces": {
             "type": "string",

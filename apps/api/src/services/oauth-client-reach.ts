@@ -29,18 +29,21 @@ export interface ClientAccess {
   spaceIds: string[];
 }
 
+/** The two axes a client's access is written with; its chosen spaces are written one by one. */
+export type ClientAxes = Pick<ClientAccess, "personalSpaces" | "allTeamSpaces">;
+
 /** A client as its reach reads it. */
 export interface ClientReachRow extends ClientAccess {
   homeSpaceId: string;
 }
 
 /** Every space of the organization, present and future: the org default's and a machine client's reach. */
-export function reachesEverySpace(access: Pick<ClientAccess, "personalSpaces" | "allTeamSpaces">) {
+export function reachesEverySpace(access: ClientAxes) {
   return access.personalSpaces === "all" && access.allTeamSpaces;
 }
 
 /** An axis of the whole organization: governed at the organization level (`org-integrations:configure`). */
-export function hasOrgAxis(access: Pick<ClientAccess, "personalSpaces" | "allTeamSpaces">) {
+export function hasOrgAxis(access: ClientAxes) {
   return access.personalSpaces === "all" || access.allTeamSpaces;
 }
 

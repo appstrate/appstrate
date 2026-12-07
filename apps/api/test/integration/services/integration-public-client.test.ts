@@ -532,7 +532,13 @@ describe("public OAuth client is declared, not inferred", () => {
   // not the decrypt result, so the projection keeps the two apart.
   it("never reports an unreadable ciphertext as a public client", async () => {
     const id = await seedUnreadableRow();
-    const { clients } = await listIntegrationClients(scope, INTEGRATION, AUTH_KEY, GOVERNOR);
+    const { clients } = await listIntegrationClients(
+      scope,
+      INTEGRATION,
+      AUTH_KEY,
+      GOVERNOR,
+      new Set<string>(),
+    );
     const custom = clients.find((c) => c.client_ref === id);
     expect(custom?.token_endpoint_auth_method).toBeNull();
     expect(custom?.has_client_secret).toBe(true);
@@ -550,7 +556,13 @@ describe("public OAuth client is declared, not inferred", () => {
       },
       { governor: SYSTEM_GOVERNOR },
     );
-    const { clients } = await listIntegrationClients(scope, INTEGRATION, AUTH_KEY, GOVERNOR);
+    const { clients } = await listIntegrationClients(
+      scope,
+      INTEGRATION,
+      AUTH_KEY,
+      GOVERNOR,
+      new Set<string>(),
+    );
     const custom = clients.find((c) => c.client_id === "cid");
     expect(custom?.token_endpoint_auth_method).toBe("none");
     // The checkbox reads the declaration; `has_client_secret` alone could not

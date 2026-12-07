@@ -25,6 +25,7 @@ import { scopeHeader, spaceHeader } from "../lib/scoping-headers";
 import { splitPackageRef } from "../lib/package-paths";
 import { connectionChoiceBody } from "../lib/integration-server-sync";
 import { clientListsLoading } from "../lib/integration-client-choice";
+import type { ClientAccessRequest } from "../lib/integration-clients";
 
 // Spec-pinned: the generated response shape verbatim (a rename/removal of any non-`manifest`
 // field breaks compilation), narrowing only the freeform AFPS `manifest` to IntegrationManifestView.
@@ -523,8 +524,6 @@ type CreateOAuthClientBody =
   paths["/api/integrations/{packageId}/auths/{authKey}/oauth-clients"]["post"]["requestBody"]["content"]["application/json"];
 type UpdateOAuthClientBody =
   paths["/api/integrations/{packageId}/oauth-clients/{clientId}"]["patch"]["requestBody"]["content"]["application/json"];
-type SetClientAccessBody =
-  paths["/api/integrations/{packageId}/oauth-clients/{clientId}/access"]["put"]["requestBody"]["content"]["application/json"];
 type SetSpaceDefaultClientBody =
   paths["/api/integrations/{packageId}/auths/{authKey}/default-client"]["put"]["requestBody"]["content"]["application/json"];
 type SetOrgDefaultClientBody =
@@ -662,8 +661,9 @@ export function useUpdateIntegrationOAuthClient() {
 }
 
 /**
- * Set where a client serves, the complete state. Narrowing withdraws its connections' shares from
- * the spaces left and disables the schedules naming them there.
+ * Set where a client serves: the axes, then the team spaces one by one (`clientAccessRequests`),
+ * stopping at the first refusal. Narrowing withdraws its connections' shares from the spaces left
+ * and disables the schedules naming them there.
  */
 export function useSetIntegrationOAuthClientAccess() {
   const qc = useQueryClient();
@@ -671,12 +671,26 @@ export function useSetIntegrationOAuthClientAccess() {
   return useMutation({
     // The access dialog shows a refusal above its buttons.
     meta: { errorHandledByCaller: true },
-    mutationFn: async (vars: { params: ClientPath; body: SetClientAccessBody }) => {
-      const { data } = await client.PUT(
-        "/api/integrations/{packageId}/oauth-clients/{clientId}/access",
-        vars,
-      );
-      return data;
+    mutationFn: async ({
+      params,
+      requests,
+    }: {
+      params: ClientPath;
+      requests: ClientAccessRequest[];
+    }) => {
+      for (const request of requests) {
+        if (request.kind === "axes") {
+          await client.PUT("/api/integrations/{packageId}/oauth-clients/{clientId}/access", {
+            params,
+            body: request.body,
+          });
+          continue;
+        }
+        const door = request.kind === "add" ? client.PUT : client.DELETE;
+        await door("/api/integrations/{packageId}/oauth-clients/{clientId}/shares/{spaceId}", {
+          params: { path: { ...params.path, spaceId: request.spaceId } },
+        });
+      }
     },
     onSuccess: () => {
       clientsChanged();

@@ -15,6 +15,7 @@ import { parsePackageZip, PackageZipError, zipArtifact } from "@appstrate/core/z
 import { buildDownloadHeaders } from "@appstrate/core/integrity";
 import { eq, and } from "drizzle-orm";
 import { packages, offerPersonalSpacesValues } from "@appstrate/db/schema";
+import { reachAxesSchema } from "../lib/reach-axes.ts";
 import { db } from "@appstrate/db/client";
 import { parseStrictQuery } from "../lib/list-query.ts";
 import { listResponse } from "@appstrate/core/list-query";
@@ -319,12 +320,7 @@ export const githubImportSchema = z
   })
   .strict();
 
-export const packageOrgOfferSchema = z
-  .object({
-    personal_spaces: z.enum(offerPersonalSpacesValues),
-    all_team_spaces: z.boolean(),
-  })
-  .strict()
+export const packageOrgOfferSchema = reachAxesSchema(offerPersonalSpacesValues)
   // Reaching nothing is no offer: `DELETE …/org-offer` withdraws it.
   .refine((body) => body.personal_spaces !== "none" || body.all_team_spaces, {
     message:

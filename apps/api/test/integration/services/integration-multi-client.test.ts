@@ -561,11 +561,14 @@ describe("integration multi-client", () => {
 
   describe("listIntegrationClients", () => {
     const list = async () =>
-      (await listIntegrationClients(scope, INTEGRATION, AUTH_KEY, GOVERNOR)).clients;
+      (await listIntegrationClients(scope, INTEGRATION, AUTH_KEY, GOVERNOR, new Set<string>()))
+        .clients;
 
     it("lists nothing for an env-declared platform client nobody adopted", async () => {
       seedSystemClient();
-      expect(await listIntegrationClients(scope, INTEGRATION, AUTH_KEY, GOVERNOR)).toEqual({
+      expect(
+        await listIntegrationClients(scope, INTEGRATION, AUTH_KEY, GOVERNOR, new Set<string>()),
+      ).toEqual({
         clients: [],
         default: null,
         org_default_ref: null,
@@ -595,7 +598,13 @@ describe("integration multi-client", () => {
     it("lists a whole-organization adoption to a space, as the inherited default", async () => {
       seedSystemClient();
       const adoptionId = await seedAdoption({ space: false });
-      const listed = await listIntegrationClients(scope, INTEGRATION, AUTH_KEY, GOVERNOR);
+      const listed = await listIntegrationClients(
+        scope,
+        INTEGRATION,
+        AUTH_KEY,
+        GOVERNOR,
+        new Set<string>(),
+      );
       expect(listed.clients).toHaveLength(1);
       expect(listed.clients[0]).toMatchObject({
         client_ref: adoptionId,
@@ -613,7 +622,13 @@ describe("integration multi-client", () => {
       seedSystemClient();
       const adoptionId = await seedAdoption({ space: false });
       const customId = await seedCustomClient("org-client", "org-secret");
-      const listed = await listIntegrationClients(scope, INTEGRATION, AUTH_KEY, GOVERNOR);
+      const listed = await listIntegrationClients(
+        scope,
+        INTEGRATION,
+        AUTH_KEY,
+        GOVERNOR,
+        new Set<string>(),
+      );
       expect(listed.clients).toHaveLength(2);
       const custom = listed.clients.find((c) => c.client_ref === customId);
       const adopted = listed.clients.find((c) => c.client_ref === adoptionId);
@@ -631,7 +646,13 @@ describe("integration multi-client", () => {
       seedSystemClient();
       const adoptionId = await seedAdoption({ space: false });
       const customId = await seedCustomClient("org-client", "org-secret", false);
-      const listed = await listIntegrationClients(scope, INTEGRATION, AUTH_KEY, GOVERNOR);
+      const listed = await listIntegrationClients(
+        scope,
+        INTEGRATION,
+        AUTH_KEY,
+        GOVERNOR,
+        new Set<string>(),
+      );
       expect(listed.clients.map((c) => c.client_ref)).toContain(customId);
       expect(listed.default).toEqual({ client_ref: adoptionId, inherited: true });
     });
@@ -666,8 +687,9 @@ describe("integration multi-client", () => {
 
   describe("setSpaceDefaultIntegrationClient: the space's choice on its placement row", () => {
     async function defaultRef(): Promise<string | undefined> {
-      return (await listIntegrationClients(scope, INTEGRATION, AUTH_KEY, GOVERNOR)).default
-        ?.client_ref;
+      return (
+        await listIntegrationClients(scope, INTEGRATION, AUTH_KEY, GOVERNOR, new Set<string>())
+      ).default?.client_ref;
     }
 
     it("makes an adopting row the default by replacing the space's choice", async () => {

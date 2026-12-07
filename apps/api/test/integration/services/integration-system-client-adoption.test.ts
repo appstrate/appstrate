@@ -160,9 +160,7 @@ describe("platform OAuth client adoption", () => {
       headers: spaceJson,
       body: JSON.stringify({
         ...(typeof ref === "string" ? { system_client_ref: ref } : (ref as object)),
-        ...(tier === "org"
-          ? { access: { personal_spaces: "all", all_team_spaces: true, space_ids: [] } }
-          : {}),
+        ...(tier === "org" ? { access: { personal_spaces: "all", all_team_spaces: true } } : {}),
       }),
     });
 

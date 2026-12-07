@@ -31,7 +31,12 @@ export {
 } from "./member-role-policy.ts";
 
 export type { WebhookInfo, WebhookCreateResponse, WebhookDelivery } from "./webhooks.ts";
-import type { AgentIntegrationEntry, ConnectionAction, ConnectionScope } from "./integrations.ts";
+import type {
+  AgentIntegrationEntry,
+  ConnectionAction,
+  ConnectionScope,
+  ReachAxesWire,
+} from "./integrations.ts";
 export { CONNECTION_ACTIONS, CONNECTION_SCOPES } from "./integrations.ts";
 export type {
   AccessibleIntegrationConnection,
@@ -664,10 +669,7 @@ export interface AgentListItem extends BasePackageListItem {
 }
 
 /** An offer of a package to its organization, on its two reach axes (`null` where there is none). */
-export interface OrgOfferWire {
-  personal_spaces: OfferPersonalSpaces;
-  all_team_spaces: boolean;
-}
+export type OrgOfferWire = ReachAxesWire<OfferPersonalSpaces>;
 
 /**
  * What the library says about one package in the space a detail was read from:

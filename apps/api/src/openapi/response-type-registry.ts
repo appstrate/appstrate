@@ -172,13 +172,6 @@ export const responseTypeRegistry: ResponseTypeEntry[] = [
     sharedTypeName: "IntegrationOAuthClient",
     description: "PATCH .../oauth-clients/{clientId} 200 ↔ IntegrationOAuthClient",
   },
-  {
-    path: "/api/integrations/{packageId}/oauth-clients/{clientId}/access",
-    method: "put",
-    status: "200",
-    sharedTypeName: "IntegrationOAuthClient",
-    description: "PUT .../oauth-clients/{clientId}/access 200 ↔ IntegrationOAuthClient",
-  },
   // Inline connection response (import-connection 200) — the PR added `client_ref`
   // to both the schema and the type; register so they stay locked together.
   {

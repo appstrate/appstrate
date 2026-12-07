@@ -49,7 +49,7 @@ import {
   assertReconnectClientReach,
   loadConnectionShares,
 } from "../../../src/services/integration-connections.ts";
-import { setIntegrationOAuthClientAccess } from "../../../src/services/oauth-clients.ts";
+import { removeIntegrationOAuthClientSpace } from "../../../src/services/oauth-clients.ts";
 
 import { createSpace } from "../../../src/services/spaces.ts";
 import { getTestApp } from "../../helpers/app.ts";
@@ -240,13 +240,11 @@ describe("connection shares", () => {
     expect(await servedIn(id, other)).toBe(true);
 
     const unrelated = await createSpace(ctx.orgId, { name: "Unrelated" });
-    await setIntegrationOAuthClientAccess(
-      ctx.orgId,
-      INTEGRATION,
-      clientId,
-      { personalSpaces: "none", allTeamSpaces: false, spaceIds: [unrelated.id] },
-      { configuresOrg: true, configuresSpace: () => true },
-    );
+    // Withdrawing `other` from a client reaching every team space keeps the others as chosen spaces.
+    await removeIntegrationOAuthClientSpace(ctx.orgId, INTEGRATION, clientId, other, {
+      configuresOrg: true,
+      configuresSpace: () => true,
+    });
 
     // The flag stays on, the client no longer reaches `other`: the connection stops serving it.
     const [row] = await db

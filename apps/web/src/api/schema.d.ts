@@ -1981,12 +1981,36 @@ export interface paths {
         };
         get?: never;
         /**
-         * Set where an OAuth client serves
-         * @description Replaces a client's access, by id wherever it is homed: the personal spaces and team spaces it reaches beyond its home. Reaching every space with no organization default makes it the default; the organization default narrowed is refused with 409 `default_client_in_use` while another client reaches every space, and otherwise stops being the default. Every space it reaches that has no default to use chooses it. In each space it stops reaching, the choices naming it are cleared (the space inherits, or takes its oldest remaining client), the shares of the connections it minted are withdrawn and other actors' schedules naming them there are disabled (`disabled_reason: connection_unshared`); refused with 409 `connection_pinned` while an admin pin or an org default of such a space names one of them. Its connections serve only where it reaches. Auto-provisioned (DCR) clients reach every space and are rejected with 400. Permissions: see the body. Returns the client.
+         * Set the axes of an OAuth client's access
+         * @description Sets the two axes of a client's access, by id wherever it is homed: which personal spaces it reaches and whether it reaches every team space, beside its home. The team spaces chosen one by one are not part of the body: they have their own doors, `PUT` and `DELETE …/shares/{spaceId}`. Turning `all_team_spaces` off KEEPS every team space it reached (the home aside) as a chosen space, in the same transaction, like an offer's or a connection's `all_team_spaces: false`; turning it on absorbs the chosen spaces. Narrowing `personal_spaces` withdraws: in each personal space it stops reaching, the choices naming it are cleared (the space inherits, or takes its oldest remaining client), the shares of the connections it minted are withdrawn and other actors' schedules naming them there are disabled (`disabled_reason: connection_unshared`); refused with 409 `connection_pinned` while an admin pin or an org default of such a space names one of them. Reaching every space with no organization default makes it the default; the organization default narrowed is refused with 409 `default_client_in_use` while another client reaches every space, and otherwise stops being the default. Every space it reaches that has no default to use chooses it. Its connections serve only where it reaches. Auto-provisioned (DCR) clients reach every space and are rejected with 400. Idempotent: 204 when the access already is what the body says. Audited as `integration.oauth_client.access_changed` in the client's home, and as `integration.oauth_client.space_entered` / `space_left` in each space it enters or leaves. Permissions: see the body.
          */
         put: operations["setIntegrationOAuthClientAccess"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/integrations/{packageId}/oauth-clients/{clientId}/shares/{spaceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose a team space for an OAuth client
+         * @description Adds `spaceId` to the team spaces the client reaches one by one. Idempotent: 204 when it already reaches the space (every team space, or this one chosen). The space must be a team space of the organization, neither the client's home (always reached) nor a personal space (400, field `spaceId`). Requires `integrations:configure` in the client's home AND in the space added, or `org-integrations:configure` when the client has an axis of the organization. Every space entered that has no default to use chooses the client. Audited as `integration.oauth_client.access_changed` in the client's home and `space_entered` in the space. Auto-provisioned (DCR) clients reach every space and are rejected with 400.
+         */
+        put: operations["addIntegrationOAuthClientSpace"];
+        post?: never;
+        /**
+         * Withdraw a team space from an OAuth client
+         * @description Removes `spaceId` from the team spaces the client reaches one by one. Idempotent: 204 when it is not chosen. While `all_team_spaces` is on, the other team spaces it covered (the home aside) become chosen spaces and the flag clears, the way unsharing one space from a connection does: that is a change of the organization axis, requiring `org-integrations:configure`. Otherwise `integrations:configure` in the client's home, or in the space withdrawn. In that space the choices naming the client are cleared (the space inherits, or takes its oldest remaining client), the shares of the connections it minted are withdrawn and other actors' schedules naming them there are disabled (`disabled_reason: connection_unshared`); refused with 409 `connection_pinned` while an admin pin or an org default of the space names one of them. The space must be a team space of the organization, not the client's home nor a personal space (400, field `spaceId`). Audited as `integration.oauth_client.access_changed` in the client's home and `space_left` in the space.
+         */
+        delete: operations["removeIntegrationOAuthClientSpace"];
         options?: never;
         head?: never;
         patch?: never;
@@ -15639,9 +15663,9 @@ export interface operations {
                              * @enum {string}
                              */
                             personal_spaces: "none" | "all";
-                            /** @description The client reaches every team space, present and future. */
+                            /** @description The client reaches every team space, present and future. Going `true` to `false` keeps every team space it reached as a chosen space (`space_ids`, the home aside), like an offer's and a connection's `all_team_spaces: false`. */
                             all_team_spaces: boolean;
-                            /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. */
+                            /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. Only the spaces the caller can see are named (an organization administrator sees them all). */
                             space_ids: string[];
                             /** @description What the caller may do with this client, as PATCH, DELETE and PUT .../access judge it: with an axis of the organization `org-integrations:configure`, otherwise `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it. */
                             actions: {
@@ -16100,9 +16124,9 @@ export interface operations {
                              * @enum {string}
                              */
                             personal_spaces: "none" | "all";
-                            /** @description The client reaches every team space, present and future. */
+                            /** @description The client reaches every team space, present and future. Going `true` to `false` keeps every team space it reached as a chosen space (`space_ids`, the home aside), like an offer's and a connection's `all_team_spaces: false`. */
                             all_team_spaces: boolean;
-                            /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. */
+                            /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. Only the spaces the caller can see are named (an organization administrator sees them all). */
                             space_ids: string[];
                             /** @description What the caller may do with this client, as PATCH, DELETE and PUT .../access judge it: with an axis of the organization `org-integrations:configure`, otherwise `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it. */
                             actions: {
@@ -16188,10 +16212,8 @@ export interface operations {
                          * @enum {string}
                          */
                         personal_spaces: "none" | "all";
-                        /** @description The client reaches every team space, present and future. */
+                        /** @description The client reaches every team space, present and future. Going `true` to `false` keeps every team space it reached as a chosen space (`space_ids`, the home aside), like an offer's and a connection's `all_team_spaces: false`. */
                         all_team_spaces: boolean;
-                        /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. */
-                        space_ids: string[];
                     };
                 } | {
                     client_id: string;
@@ -16211,10 +16233,8 @@ export interface operations {
                          * @enum {string}
                          */
                         personal_spaces: "none" | "all";
-                        /** @description The client reaches every team space, present and future. */
+                        /** @description The client reaches every team space, present and future. Going `true` to `false` keeps every team space it reached as a chosen space (`space_ids`, the home aside), like an offer's and a connection's `all_team_spaces: false`. */
                         all_team_spaces: boolean;
-                        /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. */
-                        space_ids: string[];
                     };
                 };
             };
@@ -16241,9 +16261,9 @@ export interface operations {
                          * @enum {string}
                          */
                         personal_spaces: "none" | "all";
-                        /** @description The client reaches every team space, present and future. */
+                        /** @description The client reaches every team space, present and future. Going `true` to `false` keeps every team space it reached as a chosen space (`space_ids`, the home aside), like an offer's and a connection's `all_team_spaces: false`. */
                         all_team_spaces: boolean;
-                        /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. */
+                        /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. Only the spaces the caller can see are named (an organization administrator sees them all). */
                         space_ids: string[];
                         integration_package_id: string;
                         auth_key: string;
@@ -17111,9 +17131,9 @@ export interface operations {
                          * @enum {string}
                          */
                         personal_spaces: "none" | "all";
-                        /** @description The client reaches every team space, present and future. */
+                        /** @description The client reaches every team space, present and future. Going `true` to `false` keeps every team space it reached as a chosen space (`space_ids`, the home aside), like an offer's and a connection's `all_team_spaces: false`. */
                         all_team_spaces: boolean;
-                        /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. */
+                        /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. Only the spaces the caller can see are named (an organization administrator sees them all). */
                         space_ids: string[];
                         integration_package_id: string;
                         auth_key: string;
@@ -17171,64 +17191,112 @@ export interface operations {
                      * @enum {string}
                      */
                     personal_spaces: "none" | "all";
-                    /** @description The client reaches every team space, present and future. */
+                    /** @description The client reaches every team space, present and future. Going `true` to `false` keeps every team space it reached as a chosen space (`space_ids`, the home aside), like an offer's and a connection's `all_team_spaces: false`. */
                     all_team_spaces: boolean;
-                    /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. */
-                    space_ids: string[];
                 };
             };
         };
         responses: {
-            /** @description The client, with its new access */
-            200: {
+            /** @description The access is set */
+            204: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description `default_client_in_use`: the client is the organization default and another client reaches every space. `connection_pinned`: a connection it minted is named by an admin pin or an org default of a space it would stop reaching */
+            409: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
                     "Appstrate-Version": components["headers"]["AppstrateVersion"];
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        /**
-                         * Format: uuid
-                         * @description Row UUID — the `client_ref` handle passed to the update / delete / default-client routes.
-                         */
-                        id: string;
-                        /** @description The space the client lives in, always reached. While the client has no axis of the organization, `integrations:configure` there governs it. */
-                        home_space_id: string;
-                        /**
-                         * @description `all`: the client reaches every personal space of the organization; `none`: no personal space but its home.
-                         * @enum {string}
-                         */
-                        personal_spaces: "none" | "all";
-                        /** @description The client reaches every team space, present and future. */
-                        all_team_spaces: boolean;
-                        /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. */
-                        space_ids: string[];
-                        integration_package_id: string;
-                        auth_key: string;
-                        /** @description The id of the platform client this client adopts, or `null` for a client registered with its own credentials. */
-                        system_client_ref: string | null;
-                        /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (a deployment secret, see `client_id_fingerprint`). */
-                        client_id: string | null;
-                        /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client. */
-                        client_id_fingerprint: string | null;
-                        /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
-                        last_refresh_error: string | null;
-                        /** Format: date-time */
-                        last_refresh_error_at: string | null;
-                        has_client_secret: boolean;
-                        /**
-                         * @description Client-authentication method declared for THIS client, overriding the integration manifest's. `none` means a PUBLIC client: the app is registered at the provider without a secret and authenticates by `client_id` alone. `null` means undeclared — the manifest's value applies.
-                         * @enum {string|null}
-                         */
-                        token_endpoint_auth_method: "client_secret_post" | "client_secret_basic" | "none" | null;
-                        redirect_uri: string | null;
-                        /** Format: date-time */
-                        createdAt: string;
-                        /** Format: date-time */
-                        updatedAt: string;
-                    };
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
+            };
+        };
+    };
+    addIntegrationOAuthClientSpace: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+            };
+            path: {
+                /** @description Integration package id (e.g. `@official/gmail`). */
+                packageId: string;
+                /** @description Custom OAuth client id (`integration_oauth_clients.id`, UUID). */
+                clientId: string;
+                /** @description The team space chosen for the client (`spc_…`). */
+                spaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The space is chosen (or already was reached) */
+            204: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description `default_client_in_use`: the client is the organization default and another client reaches every space. `connection_pinned`: a connection it minted is named by an admin pin or an org default of a space it would stop reaching */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    removeIntegrationOAuthClientSpace: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+            };
+            path: {
+                /** @description Integration package id (e.g. `@official/gmail`). */
+                packageId: string;
+                /** @description Custom OAuth client id (`integration_oauth_clients.id`, UUID). */
+                clientId: string;
+                /** @description The team space chosen for the client (`spc_…`). */
+                spaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The space is withdrawn (or was not chosen) */
+            204: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: components["responses"]["ValidationError"];
             403: components["responses"]["Forbidden"];
@@ -22996,9 +23064,9 @@ export interface operations {
                              * @enum {string}
                              */
                             personal_spaces: "none" | "all";
-                            /** @description The client reaches every team space, present and future. */
+                            /** @description The client reaches every team space, present and future. Going `true` to `false` keeps every team space it reached as a chosen space (`space_ids`, the home aside), like an offer's and a connection's `all_team_spaces: false`. */
                             all_team_spaces: boolean;
-                            /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. */
+                            /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. Only the spaces the caller can see are named (an organization administrator sees them all). */
                             space_ids: string[];
                             /** @description What the caller may do with this client, as PATCH, DELETE and PUT .../access judge it: with an axis of the organization `org-integrations:configure`, otherwise `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it. */
                             actions: {
@@ -23106,9 +23174,9 @@ export interface operations {
                              * @enum {string}
                              */
                             personal_spaces: "none" | "all";
-                            /** @description The client reaches every team space, present and future. */
+                            /** @description The client reaches every team space, present and future. Going `true` to `false` keeps every team space it reached as a chosen space (`space_ids`, the home aside), like an offer's and a connection's `all_team_spaces: false`. */
                             all_team_spaces: boolean;
-                            /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. */
+                            /** @description The team spaces the client reaches one by one, beside its home; empty when `all_team_spaces` is true. Only the spaces the caller can see are named (an organization administrator sees them all). */
                             space_ids: string[];
                             /** @description What the caller may do with this client, as PATCH, DELETE and PUT .../access judge it: with an axis of the organization `org-integrations:configure`, otherwise `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it. */
                             actions: {

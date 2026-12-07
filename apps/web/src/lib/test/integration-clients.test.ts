@@ -8,8 +8,8 @@ import {
   accessNarrows,
   accessSummary,
   adoptableSystemClientRefs,
-  clientAccessBody,
   clientAccessOf,
+  clientAccessRequests,
   clientDisplayName,
   clientRows,
   defaultBadges,
@@ -23,12 +23,13 @@ import {
   oauthClientCreateBody,
   oauthClientFormState,
   orgDefaultChoices,
+  normalizeClientAccess,
   reachesEverySpace,
-  sameAccess,
   spaceDefaultBody,
   spaceDefaultChoices,
   spaceDefaultValue,
   type ClientAccess,
+  type ClientAxes,
   type OAuthClientFormInput,
 } from "../integration-clients";
 
@@ -489,7 +490,6 @@ describe("access", () => {
     expect(WHOLE_ORGANIZATION_ACCESS).toEqual({
       personal_spaces: "all",
       all_team_spaces: true,
-      space_ids: [],
     });
   });
 
@@ -500,10 +500,10 @@ describe("access", () => {
     expect(reachesEverySpace(access())).toBe(false);
   });
 
-  describe("clientAccessBody", () => {
+  describe("normalizeClientAccess", () => {
     it("drops the chosen spaces under all_team_spaces", () => {
       expect(
-        clientAccessBody(
+        normalizeClientAccess(
           access({ all_team_spaces: true, space_ids: ["spc_1", "spc_2"] }),
           "spc_home",
         ),
@@ -512,7 +512,7 @@ describe("access", () => {
 
     it("removes the home, dedupes and sorts the chosen spaces", () => {
       expect(
-        clientAccessBody(
+        normalizeClientAccess(
           access({
             personal_spaces: "all",
             space_ids: ["spc_c", "spc_home", "spc_a", "spc_c", "spc_b"],
@@ -526,8 +526,76 @@ describe("access", () => {
       });
     });
 
-    it("sends the personal axis unchanged and an empty choice as is", () => {
-      expect(clientAccessBody(access(), "spc_home")).toEqual(access());
+    it("keeps the personal axis unchanged and an empty choice as is", () => {
+      expect(normalizeClientAccess(access(), "spc_home")).toEqual(access());
+    });
+  });
+
+  describe("clientAccessRequests", () => {
+    const teams = ["spc_1", "spc_2", "spc_3"];
+
+    it("sends nothing when nothing changes", () => {
+      expect(clientAccessRequests(access(), access(), teams)).toEqual([]);
+      expect(
+        clientAccessRequests(
+          access({ space_ids: ["spc_1"] }),
+          access({ space_ids: ["spc_1"] }),
+          teams,
+        ),
+      ).toEqual([]);
+    });
+
+    it("sends the axes alone when only they change", () => {
+      expect(clientAccessRequests(access(), access({ personal_spaces: "all" }), teams)).toEqual([
+        { kind: "axes", body: { personal_spaces: "all", all_team_spaces: false } },
+      ]);
+    });
+
+    it("adds and removes the chosen team spaces one by one, adds first", () => {
+      expect(
+        clientAccessRequests(
+          access({ space_ids: ["spc_1", "spc_2"] }),
+          access({ space_ids: ["spc_2", "spc_3"] }),
+          teams,
+        ),
+      ).toEqual([
+        { kind: "add", spaceId: "spc_3" },
+        { kind: "remove", spaceId: "spc_1" },
+      ]);
+    });
+
+    it("names no space when the team axis turns on, whatever was chosen", () => {
+      expect(
+        clientAccessRequests(
+          access({ space_ids: ["spc_1"] }),
+          access({ all_team_spaces: true }),
+          teams,
+        ),
+      ).toEqual([{ kind: "axes", body: { personal_spaces: "none", all_team_spaces: true } }]);
+    });
+
+    it("leaving the team axis removes the spaces left unticked from the ones it kept", () => {
+      expect(
+        clientAccessRequests(
+          access({ all_team_spaces: true }),
+          access({ space_ids: ["spc_2"] }),
+          teams,
+        ),
+      ).toEqual([
+        { kind: "axes", body: { personal_spaces: "none", all_team_spaces: false } },
+        { kind: "remove", spaceId: "spc_1" },
+        { kind: "remove", spaceId: "spc_3" },
+      ]);
+    });
+
+    it("leaving the team axis with every space ticked sends the axes alone", () => {
+      expect(
+        clientAccessRequests(
+          access({ all_team_spaces: true }),
+          access({ space_ids: teams }),
+          teams,
+        ),
+      ).toEqual([{ kind: "axes", body: { personal_spaces: "none", all_team_spaces: false } }]);
     });
   });
 
@@ -557,26 +625,6 @@ describe("access", () => {
       expect(
         accessNarrows(access({ space_ids: ["spc_1"] }), access({ space_ids: ["spc_1"] })),
       ).toBe(false);
-    });
-  });
-
-  describe("sameAccess", () => {
-    it("ignores the order of the chosen spaces", () => {
-      expect(
-        sameAccess(
-          access({ space_ids: ["spc_1", "spc_2"] }),
-          access({ space_ids: ["spc_2", "spc_1"] }),
-        ),
-      ).toBe(true);
-    });
-
-    it("differs on any axis or any chosen space", () => {
-      const base = access({ space_ids: ["spc_1"] });
-      expect(sameAccess(base, access({ space_ids: ["spc_1"] }))).toBe(true);
-      expect(sameAccess(base, { ...base, personal_spaces: "all" })).toBe(false);
-      expect(sameAccess(base, { ...base, all_team_spaces: true })).toBe(false);
-      expect(sameAccess(base, access({ space_ids: ["spc_2"] }))).toBe(false);
-      expect(sameAccess(base, access({ space_ids: ["spc_1", "spc_2"] }))).toBe(false);
     });
   });
 
@@ -613,11 +661,7 @@ describe("access", () => {
 });
 
 describe("oauthClientCreateBody", () => {
-  const chosen: ClientAccess = {
-    personal_spaces: "all",
-    all_team_spaces: false,
-    space_ids: ["spc_1"],
-  };
+  const chosen: ClientAxes = { personal_spaces: "all", all_team_spaces: false };
 
   it("sends only the reference when a platform client is adopted", () => {
     expect(oauthClientCreateBody({ origin: "platform", systemClientRef: "sys_a" })).toEqual({

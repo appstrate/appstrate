@@ -13,6 +13,7 @@ import type {
   ConnectionScopeFit,
   IntegrationManifest,
 } from "@appstrate/core/integration";
+import type { OAuthClientPersonalSpaces } from "@appstrate/db/schema";
 import type { ResolutionFieldError } from "@appstrate/core/api-errors";
 import type { CredentialDeathCause } from "@appstrate/core/sidecar-types";
 
@@ -181,16 +182,22 @@ export interface IntegrationSystemClientOption {
   token_endpoint_auth_method: string | null;
 }
 
-export interface IntegrationOAuthClient {
+/**
+ * The two axes of a reach, on the wire: which personal spaces (`P` names the values the subject
+ * takes) and whether every team space, present and future. Shared by an organization offer and an
+ * integration OAuth client.
+ */
+export interface ReachAxesWire<P extends string> {
+  personal_spaces: P;
+  all_team_spaces: boolean;
+}
+
+export interface IntegrationOAuthClient extends ReachAxesWire<OAuthClientPersonalSpaces> {
   /** Row UUID — the `client_ref` handle for rotate / delete / default-client. */
   id: string;
   /** The space it lives in, whose governors govern it while it has no axis of the organization. */
   home_space_id: string;
-  /** `"all"`: it reaches every personal space; `"none"`: no personal space but its home. */
-  personal_spaces: "none" | "all";
-  /** It reaches every team space, present and future. */
-  all_team_spaces: boolean;
-  /** The team spaces it reaches one by one, beside its home. */
+  /** The team spaces it reaches one by one, beside its home; the caller sees the ones it can see. */
   space_ids: string[];
   integration_package_id: string;
   auth_key: string;

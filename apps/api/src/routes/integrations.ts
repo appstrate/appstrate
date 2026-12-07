@@ -165,12 +165,16 @@ import {
   listIntegrationClients,
   resolveClientChoice,
   resolveIntegrationClientById,
+  addIntegrationOAuthClientSpace,
+  removeIntegrationOAuthClientSpace,
   setIntegrationOAuthClientAccess,
   setSpaceDefaultIntegrationClient,
   toPublicClient,
   updateIntegrationOAuthClient,
 } from "../services/oauth-clients.ts";
-import type { ClientAccess } from "../services/oauth-client-reach.ts";
+import type { ClientAxes } from "../services/oauth-client-reach.ts";
+import { reachAxesSchema } from "../lib/reach-axes.ts";
+import { oauthClientPersonalSpacesValues } from "@appstrate/db/schema";
 import { resolveStrategy } from "../services/connect/registry.ts";
 import type {
   ConnectCompleteInput,
@@ -486,23 +490,13 @@ const adoptedOAuthClientCreateSchema = z
   .strict();
 
 /**
- * A client's access, the complete state (`PUT …/access` replaces it): the two axes of the
- * organization and the team spaces chosen one by one. Its home is always reached.
+ * A client's two axes (`PUT …/access` replaces them, a creation may name them). The team spaces
+ * chosen one by one are written by `PUT` and `DELETE …/shares/{spaceId}`. Its home is always reached.
  */
-export const clientAccessSchema = z
-  .object({
-    personal_spaces: z.enum(["none", "all"]),
-    all_team_spaces: z.boolean(),
-    space_ids: z.array(z.string().min(1)).max(500),
-  })
-  .strict();
+export const clientAccessSchema = reachAxesSchema(oauthClientPersonalSpacesValues);
 
-function toClientAccess(body: z.infer<typeof clientAccessSchema>): ClientAccess {
-  return {
-    personalSpaces: body.personal_spaces,
-    allTeamSpaces: body.all_team_spaces,
-    spaceIds: body.space_ids,
-  };
+function toClientAxes(body: z.infer<typeof clientAccessSchema>): ClientAxes {
+  return { personalSpaces: body.personal_spaces, allTeamSpaces: body.all_team_spaces };
 }
 
 /** The audited view of a client's access. */
@@ -614,6 +608,14 @@ function clientGovernor(c: Context<AppEnv>): ClientGovernor {
 }
 
 /**
+ * The spaces of `orgId` the caller can see: a client read names its chosen spaces among them only,
+ * and an organization list the spaces among them that chose it.
+ */
+async function clientSpacesSeen(c: Context<AppEnv>, orgId: string): Promise<Set<string>> {
+  return new Set((await callerSpacesSeen(c, orgId, c.get("orgRole"))).map((s) => s.id));
+}
+
+/**
  * The client list envelope: the clients, the default a connect uses and the org default. An org
  * list names only the choosing spaces the caller can see (a member's personal space is not one).
  */
@@ -623,16 +625,12 @@ async function clientList(
   packageId: string,
   authKey: string,
 ) {
-  const spacesSeen =
-    "spaceId" in scope
-      ? undefined
-      : new Set((await callerSpacesSeen(c, scope.orgId, c.get("orgRole"))).map((s) => s.id));
   const { clients, ...defaults } = await listIntegrationClients(
     scope,
     packageId,
     authKey,
     clientGovernor(c),
-    spacesSeen,
+    await clientSpacesSeen(c, scope.orgId),
   );
   return { ...listResponse(clients), ...defaults };
 }
@@ -680,6 +678,50 @@ export function oauthClientListHandlers(
 }
 
 /**
+ * Both ends of an access change, whichever door made it: the home records the change, and each
+ * space it entered or left records its own side, as a connection share does. Drops the jobs of the
+ * schedules the change disabled. Nothing is recorded when the access was already as asked.
+ */
+async function recordClientAccessChange(
+  c: Context<AppEnv>,
+  packageId: string,
+  {
+    previous,
+    client,
+    changed,
+    leftSpaceIds,
+    enteredSpaceIds,
+    disabledScheduleIds,
+  }: Awaited<ReturnType<typeof setIntegrationOAuthClientAccess>>,
+): Promise<void> {
+  await removeScheduleJobs(disabledScheduleIds);
+  if (!changed) return;
+  const resourceId = `${packageId}#${client.auth_key}#${client.id}`;
+  await recordAuditFromContext(c, {
+    action: "integration.oauth_client.access_changed",
+    resourceType: "integration",
+    resourceId,
+    before: auditedAccess(previous),
+    after: { ...auditedAccess(client), leftSpaceIds, enteredSpaceIds, disabledScheduleIds },
+    spaceIdOverride: client.home_space_id,
+  });
+  for (const [action, spaceIds] of [
+    ["integration.oauth_client.space_entered", enteredSpaceIds],
+    ["integration.oauth_client.space_left", leftSpaceIds],
+  ] as const) {
+    for (const spaceId of spaceIds) {
+      await recordAuditFromContext(c, {
+        action,
+        resourceType: "integration",
+        resourceId,
+        after: { spaceId, clientId: client.id },
+        spaceIdOverride: spaceId,
+      });
+    }
+  }
+}
+
+/**
  * The writes on one client, by id wherever it is homed: registered in the request space (its home),
  * edited, given its access, deleted. Each is judged on the client against the caller
  * ({@link clientGovernor}).
@@ -691,7 +733,7 @@ const oauthClientWriteHandlers = {
     const body = await readJsonBody(c, oauthClientCreateSchema);
     const opts = {
       governor: clientGovernor(c),
-      ...(body.access ? { access: toClientAccess(body.access) } : {}),
+      ...(body.access ? { access: toClientAxes(body.access) } : {}),
     };
     const client =
       "system_client_ref" in body
@@ -715,7 +757,7 @@ const oauthClientWriteHandlers = {
       resourceId: `${packageId}#${authKey}#${client.id}`,
       after: { ...auditedClient(client), ...auditedAccess(client) },
     });
-    return c.json(toPublicClient(client), 201);
+    return c.json(toPublicClient(client, await clientSpacesSeen(c, c.get("orgId"))), 201);
   },
 
   async update(c: Context<AppEnv>) {
@@ -741,48 +783,59 @@ const oauthClientWriteHandlers = {
       // Recorded where the client lives, whatever space the request named.
       spaceIdOverride: client.home_space_id,
     });
-    return c.json(toPublicClient(client));
+    return c.json(toPublicClient(client, await clientSpacesSeen(c, c.get("orgId"))));
   },
 
   async setAccess(c: Context<AppEnv>) {
     const packageId = c.req.param("packageId")!;
     const clientId = assertOAuthClientRowId(c.req.param("clientId")!);
     const body = await readJsonBody(c, clientAccessSchema);
-    const { previous, client, leftSpaceIds, enteredSpaceIds, disabledScheduleIds } =
+    await recordClientAccessChange(
+      c,
+      packageId,
       await setIntegrationOAuthClientAccess(
         c.get("orgId"),
         packageId,
         clientId,
-        toClientAccess(body),
+        toClientAxes(body),
         clientGovernor(c),
-      );
-    await removeScheduleJobs(disabledScheduleIds);
-    await recordAuditFromContext(c, {
-      action: "integration.oauth_client.access_changed",
-      resourceType: "integration",
-      resourceId: `${packageId}#${client.auth_key}#${clientId}`,
-      before: auditedAccess(previous),
-      after: { ...auditedAccess(client), leftSpaceIds, enteredSpaceIds, disabledScheduleIds },
-      // The home records the change; each space it entered or left records its own side of it,
-      // as a connection share does.
-      spaceIdOverride: client.home_space_id,
-    });
-    const resourceId = `${packageId}#${client.auth_key}#${clientId}`;
-    for (const [action, spaceIds] of [
-      ["integration.oauth_client.space_entered", enteredSpaceIds],
-      ["integration.oauth_client.space_left", leftSpaceIds],
-    ] as const) {
-      for (const spaceId of spaceIds) {
-        await recordAuditFromContext(c, {
-          action,
-          resourceType: "integration",
-          resourceId,
-          after: { spaceId, clientId },
-          spaceIdOverride: spaceId,
-        });
-      }
-    }
-    return c.json(toPublicClient(client));
+      ),
+    );
+    return c.body(null, 204);
+  },
+
+  async addSpace(c: Context<AppEnv>) {
+    const packageId = c.req.param("packageId")!;
+    const clientId = assertOAuthClientRowId(c.req.param("clientId")!);
+    await recordClientAccessChange(
+      c,
+      packageId,
+      await addIntegrationOAuthClientSpace(
+        c.get("orgId"),
+        packageId,
+        clientId,
+        readShareSpaceId(c),
+        clientGovernor(c),
+      ),
+    );
+    return c.body(null, 204);
+  },
+
+  async removeSpace(c: Context<AppEnv>) {
+    const packageId = c.req.param("packageId")!;
+    const clientId = assertOAuthClientRowId(c.req.param("clientId")!);
+    await recordClientAccessChange(
+      c,
+      packageId,
+      await removeIntegrationOAuthClientSpace(
+        c.get("orgId"),
+        packageId,
+        clientId,
+        readShareSpaceId(c),
+        clientGovernor(c),
+      ),
+    );
+    return c.body(null, 204);
   },
 
   async remove(c: Context<AppEnv>) {
@@ -1528,6 +1581,16 @@ export function createIntegrationsRouter() {
     "/:packageId{@[^/]+/[^/]+}/oauth-clients/:clientId/access",
     read,
     oauthClientWriteHandlers.setAccess,
+  );
+  router.put(
+    "/:packageId{@[^/]+/[^/]+}/oauth-clients/:clientId/shares/:spaceId",
+    read,
+    oauthClientWriteHandlers.addSpace,
+  );
+  router.delete(
+    "/:packageId{@[^/]+/[^/]+}/oauth-clients/:clientId/shares/:spaceId",
+    read,
+    oauthClientWriteHandlers.removeSpace,
   );
   router.delete(
     "/:packageId{@[^/]+/[^/]+}/oauth-clients/:clientId",
