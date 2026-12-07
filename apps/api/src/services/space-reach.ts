@@ -3,7 +3,9 @@
 /**
  * ONE rule for "does subject X reach space S": X is the home of S, or S is a personal space and the
  * personal axis admits it (`all`; `admins` when the space's owner is an owner or admin of the
- * organization), or S is a team space and the team axis is on or S is one of X's chosen spaces. An
+ * organization), or S is a team space and the team axis is on, or S is one of X's chosen spaces
+ * (which kinds of space may be chosen is the writer's rule: a client or an offer chooses team spaces
+ * only, a connection may be shared into a personal space). An
  * offer (`org_package_offers`), an OAuth client (`integration_oauth_clients`) and a connection
  * (`integration_connections`) all reach spaces this way; none materializes it.
  *
@@ -52,7 +54,7 @@ export function reachesKind(axes: ReachAxes, kind: SpaceKind): boolean {
 export function reachesSpace(subject: ReachSubject, space: ReachSpace): boolean {
   if (subject.homeSpaceId === space.id) return true;
   if (reachesKind(subject, space.kind)) return true;
-  return space.kind === "team" && (subject.spaceIds?.includes(space.id) ?? false);
+  return subject.spaceIds?.includes(space.id) ?? false;
 }
 
 /** The spaces of `orgId` with their kind, for in-memory reach. */
@@ -88,7 +90,7 @@ export interface SqlReachSubject {
   personal: SQLWrapper;
   /** A boolean. */
   team: SQLWrapper;
-  /** The explicit per-team-space rows: does the subject hold one for `space`? */
+  /** The explicit per-space rows: does the subject hold one for `space`? */
   chosen?: (space: SQL) => SQL;
 }
 
@@ -103,5 +105,5 @@ export function reachesSpaceSql(spaceId: string | SQLWrapper, subject: SqlReachS
   return sql`EXISTS (SELECT 1 FROM ${spaces} reach_space
     WHERE reach_space.id = ${spaceId} AND reach_space.org_id = ${subject.org} AND (
       ${home}(${space("owner_user_id")} IS NOT NULL AND (${subject.personal} = 'all' OR (${subject.personal} = 'admins' AND ${adminPersonalSpaceSql({ orgId: space("org_id"), ownerUserId: space("owner_user_id") })})))
-      OR (${space("owner_user_id")} IS NULL AND (${subject.team}${chosen}))))`;
+      OR (${space("owner_user_id")} IS NULL AND ${subject.team})${chosen}))`;
 }

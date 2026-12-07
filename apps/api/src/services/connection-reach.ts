@@ -77,8 +77,8 @@ function connectionInSpace(spaceId: string): SQL {
 
 /**
  * The row is shared into `spaceId` (a value, or a column of an outer query): it holds a share row
- * for the team space, or `all_team_spaces` is on and the space is a team space of its org that its
- * minting client reaches. Computed, never copied into one share row per team space.
+ * for the space (a team space, or a personal space it was shared into), or `all_team_spaces` is on
+ * and the space is a team space of its org that its minting client reaches. Computed, never copied into one share row per team space.
  */
 export function sharedInto(spaceId: string | SQLWrapper): SQL {
   return reachesSpaceSql(spaceId, {
