@@ -572,8 +572,9 @@ function auditedClient(client: IntegrationOAuthClient) {
   };
 }
 
-/** A custom client id is a row UUID: anything else cannot exist → 404. */
-function assertOAuthClientRowId(clientId: string): string {
+/** The `:clientId` path param: a row UUID, anything else cannot exist → 404. */
+function clientIdOf(c: Context<AppEnv>): string {
+  const clientId = c.req.param("clientId")!;
   if (!z.uuid().safeParse(clientId).success) {
     throw notFound(`OAuth client '${clientId}' not found`);
   }
@@ -721,6 +722,22 @@ async function recordClientAccessChange(
   }
 }
 
+/** A door that changes a client's access: runs `change`, records both ends, answers 204. */
+function accessChangeHandler(
+  change: (
+    c: Context<AppEnv>,
+    packageId: string,
+    clientId: string,
+  ) => ReturnType<typeof setIntegrationOAuthClientAccess>,
+) {
+  return async (c: Context<AppEnv>) => {
+    const packageId = c.req.param("packageId")!;
+    const clientId = clientIdOf(c);
+    await recordClientAccessChange(c, packageId, await change(c, packageId, clientId));
+    return c.body(null, 204);
+  };
+}
+
 /**
  * The writes on one client, by id wherever it is homed: registered in the request space (its home),
  * edited, given its access, deleted. Each is judged on the client against the caller
@@ -762,7 +779,7 @@ const oauthClientWriteHandlers = {
 
   async update(c: Context<AppEnv>) {
     const packageId = c.req.param("packageId")!;
-    const clientId = assertOAuthClientRowId(c.req.param("clientId")!);
+    const clientId = clientIdOf(c);
     const body = await readJsonBody(c, oauthClientUpdateSchema);
     const { previous, client } = await updateIntegrationOAuthClient(
       c.get("orgId"),
@@ -786,61 +803,39 @@ const oauthClientWriteHandlers = {
     return c.json(toPublicClient(client, await clientSpacesSeen(c, c.get("orgId"))));
   },
 
-  async setAccess(c: Context<AppEnv>) {
-    const packageId = c.req.param("packageId")!;
-    const clientId = assertOAuthClientRowId(c.req.param("clientId")!);
-    const body = await readJsonBody(c, clientAccessSchema);
-    await recordClientAccessChange(
-      c,
+  setAccess: accessChangeHandler(async (c, packageId, clientId) =>
+    setIntegrationOAuthClientAccess(
+      c.get("orgId"),
       packageId,
-      await setIntegrationOAuthClientAccess(
-        c.get("orgId"),
-        packageId,
-        clientId,
-        toClientAxes(body),
-        clientGovernor(c),
-      ),
-    );
-    return c.body(null, 204);
-  },
+      clientId,
+      toClientAxes(await readJsonBody(c, clientAccessSchema)),
+      clientGovernor(c),
+    ),
+  ),
 
-  async addSpace(c: Context<AppEnv>) {
-    const packageId = c.req.param("packageId")!;
-    const clientId = assertOAuthClientRowId(c.req.param("clientId")!);
-    await recordClientAccessChange(
-      c,
+  addSpace: accessChangeHandler((c, packageId, clientId) =>
+    addIntegrationOAuthClientSpace(
+      c.get("orgId"),
       packageId,
-      await addIntegrationOAuthClientSpace(
-        c.get("orgId"),
-        packageId,
-        clientId,
-        readShareSpaceId(c),
-        clientGovernor(c),
-      ),
-    );
-    return c.body(null, 204);
-  },
+      clientId,
+      readShareSpaceId(c),
+      clientGovernor(c),
+    ),
+  ),
 
-  async removeSpace(c: Context<AppEnv>) {
-    const packageId = c.req.param("packageId")!;
-    const clientId = assertOAuthClientRowId(c.req.param("clientId")!);
-    await recordClientAccessChange(
-      c,
+  removeSpace: accessChangeHandler((c, packageId, clientId) =>
+    removeIntegrationOAuthClientSpace(
+      c.get("orgId"),
       packageId,
-      await removeIntegrationOAuthClientSpace(
-        c.get("orgId"),
-        packageId,
-        clientId,
-        readShareSpaceId(c),
-        clientGovernor(c),
-      ),
-    );
-    return c.body(null, 204);
-  },
+      clientId,
+      readShareSpaceId(c),
+      clientGovernor(c),
+    ),
+  ),
 
   async remove(c: Context<AppEnv>) {
     const packageId = c.req.param("packageId")!;
-    const clientId = assertOAuthClientRowId(c.req.param("clientId")!);
+    const clientId = clientIdOf(c);
     const { client, deletedConnections, disabledScheduleIds } = await deleteIntegrationOAuthClient(
       c.get("orgId"),
       packageId,

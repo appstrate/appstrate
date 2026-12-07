@@ -478,8 +478,12 @@ const clientAccessProps = {
   },
 } as const;
 
-/** `PUT .../oauth-clients/{clientId}/access`, and the optional `access` of a creation. */
-const clientAccessBodySchema = clientAxesSchema;
+/** The optional `access` of a creation (register or adopt). */
+const clientCreateAccessProp = {
+  ...clientAxesSchema,
+  description:
+    "Optional: where the client serves beyond this space, its home (see PUT .../oauth-clients/{clientId}/access for the rules). Omitted, it serves this space alone.",
+} as const;
 
 // Shared by GET .../clients and PUT .../default-client (space and organization
 // levels) — both return the available-clients list so the UI re-badges the
@@ -714,11 +718,7 @@ const oauthClientAdoptBodySchema = {
       description:
         "One of the `system_client_ref` listed in the auth's `system_clients` (`GET /api/integrations/{packageId}`). Any other value is a 400; one this space already adopted is a 409 `system_client_already_adopted`.",
     },
-    access: {
-      ...clientAccessBodySchema,
-      description:
-        "Optional: where the client serves beyond this space, its home (see PUT .../oauth-clients/{clientId}/access for the rules). Omitted, it serves this space alone.",
-    },
+    access: clientCreateAccessProp,
   },
   additionalProperties: false,
 } as const;
@@ -742,11 +742,7 @@ const oauthClientOwnBodySchema = {
         "Explicit client-authentication method for this client, overriding the manifest's. Send `none` to register a PUBLIC client (no secret at the provider), and then send no `client_secret`. Omit to leave it undeclared, in which case the manifest's value applies — and a `client_secret` is then mandatory.",
     },
     redirect_uri: { type: "string", format: "uri" },
-    access: {
-      ...clientAccessBodySchema,
-      description:
-        "Optional: where the client serves beyond this space, its home (see PUT .../oauth-clients/{clientId}/access for the rules). Omitted, it serves this space alone.",
-    },
+    access: clientCreateAccessProp,
   },
   additionalProperties: false,
 } as const;
@@ -2363,7 +2359,7 @@ export const integrationsPaths = {
       ],
       requestBody: {
         required: true,
-        content: { "application/json": { schema: clientAccessBodySchema } },
+        content: { "application/json": { schema: clientAxesSchema } },
       },
       responses: clientAccessResponses("The access is set"),
     },
