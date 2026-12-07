@@ -53,6 +53,7 @@ import type { ConnectOfferPolicy } from "../lib/connect-offer-policy.ts";
 import type { LaunchSpacesLookup } from "../lib/launch-spaces.ts";
 import type { FileReference } from "./run-launcher/types.ts";
 import { preflightGateApiError, runPreflightGates } from "./run-preflight-gates.ts";
+import type { RunSize } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { runWithSpan } from "@appstrate/core/telemetry";
 import {
@@ -119,6 +120,8 @@ interface RunPipelineParams {
   /** Raw manual/schedule invocation layer. */
   generationConfigOverride?: ModelGenerationSettings | null;
   proxyId?: string | null;
+  /** Persisted run size resolved by preflight. */
+  runSize?: RunSize | null;
   overrideVersionLabel?: string;
   /**
    * Per-run dependency version overrides. Threaded into
@@ -547,6 +550,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
         generationConfigOverride: params.generationConfigOverride,
         scheduleId: params.scheduleId,
         proxyId,
+        runSize: params.runSize,
         overrideVersionLabel,
         dependencyOverrides: params.dependencyOverrides ?? null,
         resolvedIntegrationVersions,

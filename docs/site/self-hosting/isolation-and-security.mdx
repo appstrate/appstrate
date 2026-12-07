@@ -53,11 +53,11 @@ To stop the reads, set `MODEL_CATALOG_URL=off`; the instance then runs on the bu
 
 Run containers drop all Linux capabilities (`CapDrop: ALL`), set `no-new-privileges`, and cap the process count (256 for the agent). Memory and CPU come from the run limits and are applied at the Docker API level:
 
-- Without a hint from the agent manifest, a run gets **1536 MiB and 2 vCPU**.
-- `PLATFORM_RUN_LIMITS` sets operator ceilings `agent_memory_ceiling_mb` and `agent_cpu_ceiling` (both default to the values above). A manifest hint above the ceiling is capped.
+- A run gets the memory and CPU of its **run size**: `s` (1024 MiB, 1 vCPU), `m` (2048 MiB, 2 vCPU), `l` (4096 MiB, 2 vCPU) or `xl` (8192 MiB, 4 vCPU). A space chooses the size per agent; without a choice a run gets `m`.
+- `PLATFORM_RUN_LIMITS.max_run_size` (default `m`) is the largest size the instance allows. A larger size is refused when it is set, and a run never gets more than the ceiling.
 - `PLATFORM_RUN_LIMITS.timeout_ceiling_seconds` (default 1800) caps the runtime of any run. A manifest timeout above it is clamped, and a run that hits it ends with the `timeout` status.
 
-See [Rate Limits](/self-hosting/rate-limits) for the other keys and the [resource guide](https://github.com/appstrate/appstrate/blob/main/docs/guides/configuring-agent-resources.md) for the manifest hints.
+See [Rate Limits](/self-hosting/rate-limits) for the other keys and the [resource guide](https://github.com/appstrate/appstrate/blob/main/docs/guides/configuring-agent-resources.md) for the sizes.
 
 A run that stops reporting is failed by the liveness watchdog. Its settings are in [Run Liveness and Timeouts](/features/run-liveness).
 

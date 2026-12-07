@@ -689,6 +689,7 @@ column space_packages.oauth_client_defaults jsonb not null default '{}'::jsonb
 column space_packages.package_id text not null
 column space_packages.placed_by_offer boolean not null default false
 column space_packages.proxy_id text
+column space_packages.run_size text
 column space_packages.shared_by text
 column space_packages.space_id text not null
 column space_packages.updated_at timestamp with time zone not null default now()

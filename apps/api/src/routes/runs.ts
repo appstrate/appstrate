@@ -478,6 +478,7 @@ export function createRunsRouter() {
           generationConfig: packageSettings.generationConfig,
           generationConfigOverride: generationConfigOverride ?? null,
           proxyId: proxyIdOverride ?? packageSettings.proxyId,
+          runSize: packageSettings.runSize,
           overrideVersionLabel,
           dependencyOverrides: dependencyOverrides ?? null,
           spaceId: c.get("spaceId"),

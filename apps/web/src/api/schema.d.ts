@@ -8704,6 +8704,11 @@ export interface components {
             modelId: string | null;
             /** @description Proxy override for this space */
             proxyId: string | null;
+            /**
+             * @description Run size chosen for the agent in this space: the memory and CPU its runs get. `null` runs the instance's default size.
+             * @enum {string|null}
+             */
+            run_size: "s" | "m" | "l" | "xl" | null;
             enabled: boolean;
             /** Format: date-time */
             installed_at: string;
@@ -32592,6 +32597,11 @@ export interface operations {
                     generation_config?: components["schemas"]["ModelGenerationSettings"] | null;
                     modelId?: string | null;
                     proxyId?: string | null;
+                    /**
+                     * @description Run size of the agent in this space. `null` clears it. A size above the instance's largest allowed one (`PLATFORM_RUN_LIMITS.max_run_size`) is a 400.
+                     * @enum {string|null}
+                     */
+                    run_size?: "s" | "m" | "l" | "xl" | null;
                 };
             };
         };

@@ -9,7 +9,7 @@ Self-hosting gives you control over your data, your network and your configurati
 
 [Install](/get-started/install) covers the one-line installer, the tiers and what each needs on the host. To manage the Compose files yourself, see [Docker Compose](/self-hosting/docker-compose). The installer's flags, verification options and lifecycle commands are in the [self-hosting README](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/README.md).
 
-The shipped root `docker-compose.yml` caps the platform container at 8 GiB, PostgreSQL at 1 GiB, Redis at 256 MiB and MinIO at 512 MiB. Agent runs are separate sibling containers, each bounded by the run limits (1536 MiB and 2 vCPU by default). See [Isolation and Security](/self-hosting/isolation-and-security#container-hardening-and-resource-limits).
+The shipped root `docker-compose.yml` caps the platform container at 8 GiB, PostgreSQL at 1 GiB, Redis at 256 MiB and MinIO at 512 MiB. Agent runs are separate sibling containers, each bounded by the run limits (2048 MiB and 2 vCPU by default). See [Isolation and Security](/self-hosting/isolation-and-security#container-hardening-and-resource-limits).
 
 Three things are configured independently: the **tier** (which data services you run), the **execution backend** (where agent runs execute) and the **modules** (optional features loaded from `MODULES`). See [Progressive Infrastructure](/self-hosting/progressive-infrastructure).
 

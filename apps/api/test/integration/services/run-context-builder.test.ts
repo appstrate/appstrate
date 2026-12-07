@@ -37,6 +37,7 @@ import {
   seedSpacePackage,
 } from "../../helpers/seed.ts";
 import { signRunToken, parseSignedToken } from "../../../src/lib/run-token.ts";
+import { updateSpacePackage } from "../../../src/services/space-packages.ts";
 
 // ─── ModelNotConfiguredError ────────────────────────────────
 
@@ -254,6 +255,27 @@ describe("buildRunContext generation settings", () => {
     await expect(build(await flashModel(false), { reasoning_level: "medium" })).rejects.toThrow(
       ModelGenerationError,
     );
+  });
+
+  it("sizes the run from the size stored for the agent in the space, under the ceiling", async () => {
+    const modelId = await flashModel(false);
+    expect((await build(modelId, {})).plan.resources.size).toBe("m");
+
+    await updateSpacePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, agentId, {
+      runSize: "s",
+    });
+    const sized = await build(modelId, {});
+    expect(sized.plan.resources.size).toBe("s");
+    expect(sized.plan.resources.workload).toEqual({
+      memoryBytes: 1024 * 1024 * 1024,
+      nanoCpus: 1_000_000_000,
+    });
+
+    // A stored size the ceiling no longer allows runs at the ceiling.
+    await updateSpacePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, agentId, {
+      runSize: "xl",
+    });
+    expect((await build(modelId, {})).plan.resources.size).toBe("m");
   });
 
   /** A model Pi keeps no record of, declared reasoning by the org (#1736). */

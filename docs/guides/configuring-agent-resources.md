@@ -1,74 +1,68 @@
-# Configuring agent resources
+# Configuring run sizes
 
-Agent manifests can request memory and CPU for each run. These values are hints,
-not entitlements: the deployment and execution backend decide the effective
-allocation.
+Every run gets its memory and CPU from a **run size**. The size is runtime
+configuration: a space chooses it per agent, and the operator bounds the choice
+for the whole instance. An agent package carries no memory or CPU request.
 
-## Operator controls
+## Sizes
 
-Without an agent hint, Appstrate requests **1536 MiB RAM and 2 vCPU**. The
-default operator ceilings are also **1536 MiB and 2 vCPU**, so larger hints are
-capped unless the operator raises the ceilings.
+| Size | Memory   | CPU    |
+| ---- | -------- | ------ |
+| `s`  | 1024 MiB | 1 vCPU |
+| `m`  | 2048 MiB | 2 vCPU |
+| `l`  | 4096 MiB | 2 vCPU |
+| `xl` | 8192 MiB | 4 vCPU |
 
-Configure the ceilings inside the strict `PLATFORM_RUN_LIMITS` JSON object.
-Partial objects are allowed and can be combined with the existing run limits:
+Memory and CPU come as a pair. An agent with no size configured runs at `m`.
+
+## Choosing a size for an agent
+
+The size is a setting of the agent in a space, stored next to its model and
+proxy overrides. Set it on the placement:
+
+```sh
+curl -X PATCH "$APPSTRATE_URL/api/spaces/$SPACE_ID/packages/@acme/report-agent" \
+  -H "Authorization: Bearer $APPSTRATE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"run_size":"l"}'
+```
+
+`null` clears the setting, and the agent runs at the default size again. The
+placement (`GET /api/spaces/{id}/packages`) returns the stored value as
+`run_size`.
+
+The same agent placed in two spaces has one size per space. Manual, scheduled
+and API-triggered runs of the agent in a space all use that space's size. An
+inline run uses the default size.
+
+## Operator ceiling
+
+`max_run_size` in the strict `PLATFORM_RUN_LIMITS` JSON object is the largest
+size the instance allows. It defaults to `m`. Partial objects are allowed and
+combine with the other run limits:
 
 ```dotenv
-PLATFORM_RUN_LIMITS='{"timeout_ceiling_seconds":1800,"max_concurrent_per_org":50,"agent_memory_ceiling_mb":4096,"agent_cpu_ceiling":4}'
+PLATFORM_RUN_LIMITS='{"timeout_ceiling_seconds":1800,"max_concurrent_per_org":50,"max_run_size":"xl"}'
 ```
 
-- `agent_memory_ceiling_mb`: positive integer memory ceiling in MiB; default
-  `1536`.
-- `agent_cpu_ceiling`: positive integer CPU ceiling in vCPU; default `2`.
+Unknown keys or invalid values fail API boot instead of being ignored.
 
-Unknown keys or invalid values fail API boot instead of being ignored. An
-operator must raise these ceilings to honor hints above 1536 MiB or 2 vCPU.
-
-## Authoring a manifest
-
-Put the optional hint in the Appstrate resource namespace:
-
-```json
-{
-  "name": "@acme/report-agent",
-  "version": "1.0.0",
-  "type": "agent",
-  "schema_version": "0.3",
-  "display_name": "Report agent",
-  "author": "Acme",
-  "_meta": {
-    "dev.appstrate/resources": {
-      "memory_mb": 4096,
-      "cpu": 4
-    }
-  }
-}
-```
-
-Both fields are optional, but the resource object must contain at least one:
-
-- `memory_mb`: positive safe integer MiB.
-- `cpu`: positive safe integer vCPU. Fractional CPU values are not supported.
-
-The object is strict; unknown fields are rejected. If a dimension is absent,
-Appstrate uses its default (1536 MiB or 2 vCPU). The hint remains a request,
-never a reservation, host-capacity guarantee, or entitlement.
+- Setting a size above the ceiling is refused with a 400.
+- A stored size that ends up above the ceiling (the operator lowered it) keeps
+  its value, and its runs get the ceiling's size.
+- A ceiling below `m` also holds agents with no configured size.
 
 ## Effective allocation
 
 Appstrate resolves each run once:
 
 ```text
-effective memory = min(requested memory or 1536, operator memory ceiling)
-effective CPU    = min(requested CPU or 2, operator CPU ceiling,
-                       backend CPU maximum when applicable)
+size   = min(configured size or m, max_run_size)
+memory = the size's memory
+CPU    = min(the size's CPU, backend CPU maximum when applicable)
 ```
 
-If an explicitly declared dimension is capped, package import returns a
-non-blocking warning naming that dimension and the effective value. Defaults
-that are reduced without an explicit declaration do not produce author
-warnings. The runtime prompt announces only the effective allocation, never the
-hint or ceiling.
+The runtime prompt announces the effective allocation only.
 
 ## Backend behavior
 
@@ -77,21 +71,18 @@ hint or ceiling.
   tmpfs, its usage counts toward the container RAM limit.
 - **Firecracker:** the values are an agent sizing budget, not a hard
   agent-only cgroup. The microVM adds or shares capacity for system and sidecar
-  overhead, so total visible capacity may be higher. The portable Firecracker
-  agent CPU maximum is 7 vCPU because the VM is capped at 8 and a sidecar may
-  require one. The writable root, including `/workspace`, is a tmpfs capped at
-  50% of guest RAM; all writes consume the same guest RAM shared with the
-  agent, system, and sidecar.
-- **Process:** the backend ignores `WorkloadSpec.resources`; resource hints do
-  not change host-process limits, and the prompt and import warning remain
-  silent.
+  overhead, so total visible capacity may be higher. The writable root,
+  including `/workspace`, is a tmpfs capped at 50% of guest RAM; all writes
+  consume the same guest RAM shared with the agent, system, and sidecar.
+- **Process:** the backend ignores `WorkloadSpec.resources`; the size does not
+  change host-process limits, and the prompt stays silent.
 - **Unknown or undeclared backend:** resource semantics fail closed, so the
-  prompt and warning remain silent. Selecting an unregistered `RUN_ADAPTER`
-  still fails when the platform resolves the backend.
+  prompt stays silent. Selecting an unregistered `RUN_ADAPTER` still fails when
+  the platform resolves the backend.
 
 ## Out of scope
 
-Resource hints do not currently change compute pricing, provide aggregate
-admission control or scheduler capacity guarantees, or guarantee host
-availability. Operators remain responsible for provisioning enough real
-capacity for their configured ceilings.
+Run sizes do not currently change compute pricing, provide aggregate admission
+control or scheduler capacity guarantees, or guarantee host availability.
+Operators remain responsible for provisioning enough real capacity for their
+configured ceiling.

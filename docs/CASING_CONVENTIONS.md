@@ -533,8 +533,6 @@ Authority: `afps-spec/packages/schema/src/schemas.ts`; Appstrate extensions are 
 
 **Agent extras**: `integrations_configuration.{id}.{tools, scopes, auth_key, required}`, `input`, `output`, `timeout`
 
-**Agent resource extension**: `_meta["dev.appstrate/resources"].{memory_mb, cpu}`
-
 **Wrapper (input/output)**: `schema`, `file_constraints`, `ui_hints`, `property_order`
 
 - `file_constraints.{key}`: `accept`, `max_size`
