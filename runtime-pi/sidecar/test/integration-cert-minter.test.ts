@@ -156,8 +156,9 @@ describe("createCertMinter — mint + cache", () => {
     const leaf = await minter.mintForHost("api.example.com");
     expect(leaf.host).toBe("api.example.com");
     expect(leaf.certPem).toMatch(/-----BEGIN CERTIFICATE-----/);
-    expect(leaf.keyPem).toMatch(/-----BEGIN (?:RSA )?PRIVATE KEY-----/);
+    expect(leaf.keyPem).toMatch(/-----BEGIN PRIVATE KEY-----/);
     const dump = await dumpCert(leaf.certPem);
+    expect(dump).toMatch(/Public Key Algorithm: id-ecPublicKey/);
     expect(dump).toMatch(/DNS:api\.example\.com/);
     expect(dump).toMatch(/X509v3 Authority Key Identifier/);
     expect(dump).toMatch(/X509v3 Subject Key Identifier/);

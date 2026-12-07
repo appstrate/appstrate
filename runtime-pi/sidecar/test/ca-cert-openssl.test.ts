@@ -124,9 +124,28 @@ describe("createOpensslCertGenerator — PEM contract", () => {
     const { out } = await genBundle();
     expect(out.caCertPem).toMatch(/-----BEGIN CERTIFICATE-----/);
     expect(out.caCertPem).toMatch(/-----END CERTIFICATE-----/);
-    expect(out.caKeyPem).toMatch(/-----BEGIN PRIVATE KEY-----|-----BEGIN RSA PRIVATE KEY-----/);
+    expect(out.caKeyPem).toMatch(/-----BEGIN PRIVATE KEY-----/);
     expect(out.serverCertPem).toMatch(/-----BEGIN CERTIFICATE-----/);
-    expect(out.serverKeyPem).toMatch(/-----BEGIN PRIVATE KEY-----|-----BEGIN RSA PRIVATE KEY-----/);
+    expect(out.serverKeyPem).toMatch(/-----BEGIN PRIVATE KEY-----/);
+  });
+
+  // RSA key generation is a prime search: it dominated the per-run CA mint on
+  // the boot critical path. Both keys are ECDSA P-256.
+  runIfOpenssl("CA and leaf keys are ECDSA P-256", async () => {
+    const { out } = await genBundle();
+    for (const pem of [out.caCertPem, out.serverCertPem]) {
+      const dump = await opensslDump(pem);
+      expect(dump).toMatch(/Public Key Algorithm: id-ecPublicKey/);
+      expect(dump).toMatch(/prime256v1|P-256/);
+      expect(dump).not.toMatch(/rsaEncryption/);
+    }
+  });
+
+  runIfOpenssl("leaf key usage is digitalSignature only", async () => {
+    const { out } = await genBundle();
+    const dump = await opensslDump(out.serverCertPem);
+    expect(dump).toMatch(/X509v3 Key Usage: critical\s+Digital Signature\s/);
+    expect(dump).not.toMatch(/Key Encipherment/);
   });
 });
 
