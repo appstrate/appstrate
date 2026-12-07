@@ -8,8 +8,9 @@
  *     bun scripts/migration/0065-explicit-oauth-client-defaults.ts [--apply]
  *
  * Run once, at the release (the same window as the boot guard), after drizzle `0125` has applied and BEFORE the app starts (`pg_dump` first): the platform
- * refuses to boot until it has run (the `0065` entry of `PENDING_DATA_SCRIPTS`,
- * `apps/api/src/lib/boot-guards/pending-data-scripts.ts`). Dry run by default (rolled back);
+ * refused to boot until it had run (the `0065` entry of `PENDING_DATA_SCRIPTS`, removed when drizzle
+ * `0128` renamed the column it read; `0128` refuses to apply while a space client is flagged). Dry
+ * run by default (rolled back);
  * `--apply` commits; a second `--apply` writes nothing. Targets `DATABASE_URL` or
  * `PGLITE_DATA_DIR`, exits 2 with neither (`lib/database-target.ts`).
  *
@@ -71,7 +72,7 @@ export interface ExplicitClientDefaults {
 }
 
 /**
- * The `0065` entry of `PENDING_DATA_SCRIPTS`, verbatim (keep the two equal): flagged
+ * What the `0065` entry of `PENDING_DATA_SCRIPTS` counted, while it existed: flagged
  * space rows (steps a and d) and org tiers with manual clients and none flagged (step c).
  */
 export const PENDING = sql`SELECT (

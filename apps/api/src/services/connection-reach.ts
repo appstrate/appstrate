@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Where an `integration_connections` row may be used. A row's scope is the tier of the client that
- * minted it: `space_id` set serves that space only, `space_id` NULL serves every space of its org.
- * Within that reach, an actor uses their own rows and the rows shared into the space;
+ * Where an `integration_connections` row may be used. A member's row is org-scoped (`space_id`
+ * NULL) and serves every space of its org; a delegated or end-user row (`space_id` set) serves its
+ * space only. Either is bounded by the reach of the organization client that minted it
+ * (`client_ref`, `services/oauth-client-reach.ts`): a row never serves a space its client does not
+ * reach. Within that reach, an actor uses their own rows and the rows shared into the space;
  * `block_user_connections` restricts their own rows to the shared ones and those made in the space
  * (`coalesce(space_id, origin_space_id)`: they passed its creation gate, or predate the block).
  *
@@ -25,9 +27,11 @@ import {
 import type { ConnectionAction } from "@appstrate/shared-types";
 import type { OrgRole } from "@appstrate/core/permissions";
 import { displayAccountId } from "@appstrate/core/integration";
+import { alias } from "drizzle-orm/pg-core";
 import {
   integrationConnectionShares as shares,
   integrationConnections as c,
+  integrationOauthClients,
   spacePackages,
   spaces,
 } from "@appstrate/db/schema";
@@ -39,6 +43,22 @@ import {
   type ConnectionPrincipal,
 } from "../lib/connection-principal.ts";
 import { hasFullAccess, type Permission } from "../lib/permissions.ts";
+import { clientReachesSpaceSql } from "./oauth-client-reach.ts";
+
+/**
+ * The minting client, aliased so its reach reads inside a query over the connections. Inside `sql`
+ * an alias renders as its name only: the `FROM` clause names the table and the alias itself.
+ */
+const mint = alias(integrationOauthClients, "mint");
+
+/**
+ * The row's minting client reaches `spaceId`. A ref naming none of the org's own clients (a
+ * metadata document, a system id, no client at all) is bounded by nothing.
+ */
+function mintingClientReaches(spaceId: string): SQL {
+  return sql`NOT EXISTS (SELECT 1 FROM ${integrationOauthClients} AS "mint" WHERE ${mint.id}::text = ${c.clientRef}
+    AND NOT ${clientReachesSpaceSql(spaceId, mint)})`;
+}
 
 function orgOf(spaceId: string): SQL {
   return sql`(SELECT ${spaces.orgId} FROM ${spaces} WHERE ${spaces.id} = ${spaceId})`;
@@ -46,7 +66,11 @@ function orgOf(spaceId: string): SQL {
 
 /** The rows that may serve space `spaceId`, whoever owns them. */
 function connectionInSpace(spaceId: string): SQL {
-  return and(eq(c.orgId, orgOf(spaceId)), or(eq(c.spaceId, spaceId), isNull(c.spaceId)))!;
+  return and(
+    eq(c.orgId, orgOf(spaceId)),
+    or(eq(c.spaceId, spaceId), isNull(c.spaceId)),
+    mintingClientReaches(spaceId),
+  )!;
 }
 
 /** The row is shared into `spaceId` (a value, or a column of an outer query). */

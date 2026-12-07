@@ -76,6 +76,9 @@ const PUBLIC_AUTH = {
   token_endpoint_auth_method: "none",
 } as AfpsManifestAuth;
 
+/** A caller holding every configure permission: governance is not what these tests are about. */
+const GOVERNOR = { configuresOrg: true, configuresSpace: () => true };
+
 describe("public OAuth client is declared, not inferred", () => {
   let ctx: TestContext;
   let scope: SpaceScope;
@@ -112,7 +115,7 @@ describe("public OAuth client is declared, not inferred", () => {
   function seedUnreadableRow(clientId = "corrupt-cid"): Promise<string> {
     return seedOAuthClient({
       orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
+      homeSpaceId: ctx.defaultSpaceId,
       integrationId: INTEGRATION,
       authKey: AUTH_KEY,
       clientId,
@@ -141,7 +144,7 @@ describe("public OAuth client is declared, not inferred", () => {
   function credentialsOf(clientRef: string) {
     return resolveIntegrationClientById(
       clientRef,
-      { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+      { orgId: ctx.orgId },
       INTEGRATION,
       AUTH_KEY,
       "client_secret_post",
@@ -241,7 +244,7 @@ describe("public OAuth client is declared, not inferred", () => {
       // The manifest says client_secret_post; the client's own declaration wins.
       const resolved = await resolveIntegrationClientById(
         client.id,
-        { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        { orgId: ctx.orgId },
         INTEGRATION,
         AUTH_KEY,
         "client_secret_post",
@@ -260,7 +263,7 @@ describe("public OAuth client is declared, not inferred", () => {
       });
       const resolved = await resolveIntegrationClientById(
         client.id,
-        { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        { orgId: ctx.orgId },
         INTEGRATION,
         AUTH_KEY,
         "client_secret_post",
@@ -284,7 +287,7 @@ describe("public OAuth client is declared, not inferred", () => {
         clientSecret: "shh",
       });
       const { client: rotated } = await updateIntegrationOAuthClient(
-        scope,
+        scope.orgId,
         INTEGRATION,
         created.id,
         { redirectUri: "https://example.com/cb" },
@@ -302,7 +305,7 @@ describe("public OAuth client is declared, not inferred", () => {
         clientSecret: "shh",
       });
       const { client: rotated } = await updateIntegrationOAuthClient(
-        scope,
+        scope.orgId,
         INTEGRATION,
         created.id,
         { tokenEndpointAuthMethod: "none" },
@@ -323,7 +326,7 @@ describe("public OAuth client is declared, not inferred", () => {
       });
       const before = (await storedRow(created.id)).clientSecretEncrypted;
       const { client: updated } = await updateIntegrationOAuthClient(
-        scope,
+        scope.orgId,
         INTEGRATION,
         created.id,
         { tokenEndpointAuthMethod: "client_secret_basic" },
@@ -345,7 +348,7 @@ describe("public OAuth client is declared, not inferred", () => {
         tokenEndpointAuthMethod: "client_secret_post",
       });
       const { client: updated } = await updateIntegrationOAuthClient(
-        scope,
+        scope.orgId,
         INTEGRATION,
         created.id,
         { clientSecret: "new-secret" },
@@ -361,7 +364,7 @@ describe("public OAuth client is declared, not inferred", () => {
         tokenEndpointAuthMethod: "none",
       });
       const { client: updated } = await updateIntegrationOAuthClient(
-        scope,
+        scope.orgId,
         INTEGRATION,
         created.id,
         { clientSecret: "shh" },
@@ -377,7 +380,7 @@ describe("public OAuth client is declared, not inferred", () => {
         tokenEndpointAuthMethod: "none",
       });
       await expect(
-        updateIntegrationOAuthClient(scope, INTEGRATION, created.id, {
+        updateIntegrationOAuthClient(scope.orgId, INTEGRATION, created.id, {
           tokenEndpointAuthMethod: "client_secret_post",
         }),
       ).rejects.toThrow(/Send the client_secret together with the method/);
@@ -445,7 +448,7 @@ describe("public OAuth client is declared, not inferred", () => {
   // not the decrypt result, so the projection keeps the two apart.
   it("never reports an unreadable ciphertext as a public client", async () => {
     const id = await seedUnreadableRow();
-    const { clients } = await listIntegrationClients(scope, INTEGRATION, AUTH_KEY);
+    const { clients } = await listIntegrationClients(scope, INTEGRATION, AUTH_KEY, GOVERNOR);
     const custom = clients.find((c) => c.client_ref === id);
     expect(custom?.token_endpoint_auth_method).toBeNull();
     expect(custom?.has_client_secret).toBe(true);
@@ -457,8 +460,8 @@ describe("public OAuth client is declared, not inferred", () => {
       clientSecret: "",
       tokenEndpointAuthMethod: "none",
     });
-    const { clients } = await listIntegrationClients(scope, INTEGRATION, AUTH_KEY);
-    const custom = clients.find((c) => c.source === "space");
+    const { clients } = await listIntegrationClients(scope, INTEGRATION, AUTH_KEY, GOVERNOR);
+    const custom = clients.find((c) => c.client_id === "cid");
     expect(custom?.token_endpoint_auth_method).toBe("none");
     // The checkbox reads the declaration; `has_client_secret` alone could not
     // distinguish this from a confidential client whose secret was not re-typed.

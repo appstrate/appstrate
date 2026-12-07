@@ -23,12 +23,7 @@ import { readCredentialRevision } from "../../helpers/refresh-fixtures.ts";
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll, db } from "../../helpers/db.ts";
-import {
-  createTestContext,
-  authHeaders,
-  orgOnlyHeaders,
-  type TestContext,
-} from "../../helpers/auth.ts";
+import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
 import { seedApiKey, seedPackage, seedPublishedVersion } from "../../helpers/seed.ts";
 import { apiIntegrationManifest, httpHeaderDelivery } from "../../helpers/integration-manifests.ts";
 import {
@@ -45,7 +40,7 @@ import {
   integrationConnections,
   integrationOauthClients,
 } from "@appstrate/db/schema";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { decryptCredentialsToStringMap } from "@appstrate/connect";
 import { refreshConnectionCredential } from "../../../src/services/integration-token-refresh.ts";
 import { readIntegrationAuth } from "../../../src/services/integration-connections.ts";
@@ -84,7 +79,8 @@ async function setup(
     declaresPkce?: boolean;
   },
   client: { clientId: string; clientSecret: string },
-  tier: "space" | "org" = "space",
+  /** `org`: the client reaches every space of the org, not its home alone. */
+  reach: "home" | "org" = "home",
 ): Promise<void> {
   await seedPackage({
     id: INTEGRATION,
@@ -125,18 +121,22 @@ async function setup(
   // missing/blank `client_secret` under any other method rather than inferring
   // "public" from the absence, which is what the admin form's checkbox sends.
   const res = await app.request(
-    `/api/${tier === "space" ? "integrations" : "org-integrations"}/${INTEGRATION}/auths/${AUTH_KEY}/oauth-clients`,
+    `/api/integrations/${INTEGRATION}/auths/${AUTH_KEY}/oauth-clients`,
     {
       method: "POST",
       headers: {
-        ...(tier === "space" ? authHeaders(ctx) : orgOnlyHeaders(ctx)),
+        ...authHeaders(ctx),
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(
-        client.clientSecret === ""
-          ? { client_id: client.clientId, token_endpoint_auth_method: "none" }
-          : { client_id: client.clientId, client_secret: client.clientSecret },
-      ),
+      body: JSON.stringify({
+        client_id: client.clientId,
+        ...(client.clientSecret === ""
+          ? { token_endpoint_auth_method: "none" }
+          : { client_secret: client.clientSecret }),
+        ...(reach === "org"
+          ? { access: { personal_spaces: "all", all_team_spaces: true, space_ids: [] } }
+          : {}),
+      }),
     },
   );
   expect(res.status).toBeLessThan(300);
@@ -632,7 +632,7 @@ describe("integration OAuth2 flow (conformant provider)", () => {
     });
   });
 
-  it("keeps the client secret out of the stored state and resolves an org client at callback", async () => {
+  it("keeps the client secret out of the stored state and resolves a whole-org client at callback", async () => {
     startProvider({
       clientId: "cid",
       clientSecret: "org-secret",
@@ -656,7 +656,7 @@ describe("integration OAuth2 flow (conformant provider)", () => {
     expect(provider.tokenRequests[0]!.status).toBe(200);
   });
 
-  it("scopes to its space a connection an API key began, through an org client", async () => {
+  it("scopes to its space a connection an API key began, through a whole-org client, and never widens it", async () => {
     startProvider({
       clientId: "cid",
       clientSecret: "org-secret",
@@ -691,31 +691,21 @@ describe("integration OAuth2 flow (conformant provider)", () => {
       userId: ctx.user.id,
     });
 
-    // The owner's session reconnecting that row through the same client widens it to the org.
+    // The owner's session reconnecting that row through the same client renews it where it is.
     const scoped = (await storedConnection())!;
     await consentAndCallback(await beginConnect(ctx, { connection_id: scoped.id }));
     expect(await storedConnection()).toMatchObject({
       id: scoped.id,
-      spaceId: null,
-      originSpaceId: ctx.defaultSpaceId,
+      spaceId: ctx.defaultSpaceId,
+      originSpaceId: null,
     });
     const widened = await db
       .select()
       .from(auditEvents)
-      .where(
-        and(
-          eq(auditEvents.resourceId, scoped.id),
-          eq(auditEvents.action, "integration.connection.scope_widened"),
-        ),
-      );
-    expect(widened).toEqual([
-      expect.objectContaining({
-        spaceId: ctx.defaultSpaceId,
-        actorType: "user",
-        actorId: ctx.user.id,
-        before: { spaceId: ctx.defaultSpaceId, label: scoped.label },
-        after: { originSpaceId: ctx.defaultSpaceId, label: scoped.label },
-      }),
+      .where(eq(auditEvents.resourceId, scoped.id));
+    expect(widened.map((audit) => audit.action).sort()).toEqual([
+      "integration.connection.created",
+      "integration.connection.reconnected",
     ]);
 
     // Control: the owner's session, through the same client, connects for the whole org.
@@ -725,69 +715,6 @@ describe("integration OAuth2 flow (conformant provider)", () => {
       spaceId: null,
       originSpaceId: ctx.defaultSpaceId,
     });
-  });
-
-  it("audits one scope_widened when a client promotion widens the row while its reconnect completes", async () => {
-    startProvider({
-      clientId: "cid",
-      clientSecret: "space-secret",
-      acceptedAuthMethods: ["client_secret_post"],
-    });
-    await setup(
-      ctx,
-      provider,
-      { tokenEndpointAuthMethod: "client_secret_post" },
-      { clientId: "cid", clientSecret: "space-secret" },
-    );
-    await consentAndCallback(await beginConnect(ctx));
-    const scoped = (await storedConnection())!;
-    expect(scoped.spaceId).toBe(ctx.defaultSpaceId);
-
-    // The callback fetches userinfo after it read its reconnect target and before it writes:
-    // the promotion lands in between.
-    let promotion: Response | undefined;
-    const userinfo = Bun.serve({
-      port: 0,
-      hostname: "127.0.0.1",
-      async fetch() {
-        promotion = await app.request(
-          `/api/integrations/${INTEGRATION}/oauth-clients/${scoped.clientRef}/promote`,
-          { method: "POST", headers: authHeaders(ctx) },
-        );
-        return Response.json({});
-      },
-    });
-    try {
-      const [pkg] = await db.select().from(packages).where(eq(packages.id, INTEGRATION));
-      const manifest = structuredClone(pkg!.draftManifest) as {
-        auths: Record<string, Record<string, unknown>>;
-      };
-      manifest.auths[AUTH_KEY]!.userinfo_endpoint = `http://127.0.0.1:${userinfo.port}/userinfo`;
-      await db
-        .update(packages)
-        .set({ draftManifest: manifest })
-        .where(eq(packages.id, INTEGRATION));
-
-      await consentAndCallback(await beginConnect(ctx, { connection_id: scoped.id }));
-    } finally {
-      await userinfo.stop(true);
-    }
-
-    expect(promotion?.status).toBe(200);
-    expect(await storedConnection()).toMatchObject({
-      id: scoped.id,
-      spaceId: null,
-      originSpaceId: ctx.defaultSpaceId,
-    });
-    const audits = await db
-      .select({ action: auditEvents.action })
-      .from(auditEvents)
-      .where(eq(auditEvents.resourceId, scoped.id));
-    expect(audits.map((audit) => audit.action).sort()).toEqual([
-      "integration.connection.created",
-      "integration.connection.reconnected",
-      "integration.connection.scope_widened",
-    ]);
   });
 
   it("connects with a manifest-declared public client (none)", async () => {

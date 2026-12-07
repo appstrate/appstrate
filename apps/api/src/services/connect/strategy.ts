@@ -20,7 +20,6 @@ import type {
   IntegrationConnectionSummary,
   PersistTarget,
   ReconnectTarget,
-  WidenedConnection,
 } from "../integration-connections.ts";
 import type { JSONSchemaObject } from "@appstrate/core/form";
 import { ApiError, invalidRequest } from "../../lib/errors.ts";
@@ -46,11 +45,6 @@ export interface ConnectContext {
    * validates them (`resolveConnectionVariables`) before use and persists what that returns.
    */
   variables?: Readonly<Record<string, string>>;
-  /**
-   * Told when the reconnect's write moved the row to org scope. Only a write that re-stamps the
-   * minting client can, so only the strategy passing a `clientRef` forwards it.
-   */
-  onScopeWidened?: (widened: WidenedConnection) => void;
   /**
    * Told once an oauth2 `connect.login` grant may have reached the token endpoint: from then on
    * a refusal may follow a redemption, so the hosted form's single-use page session stays spent.

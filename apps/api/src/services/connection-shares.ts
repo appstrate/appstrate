@@ -37,7 +37,11 @@ import {
   invalidShareTarget,
   type ConnectionShare,
 } from "./space-members.ts";
-import { assertConnectionsUnpinned, lockLabelKeys } from "./integration-connections.ts";
+import {
+  assertConnectionsUnpinned,
+  lockLabelKeys,
+  lockMintingClient,
+} from "./integration-connections.ts";
 import { disableForeignSchedules } from "./schedules-naming-connection.ts";
 import { isUserConnectionCreationBlocked } from "./integration-connection-resolver.ts";
 import { recordAudit, recordAuditFromContext } from "./audit.ts";
@@ -169,7 +173,7 @@ export async function shareConnection(
   const { connectionId, spaceId, caller } = input;
   // The target's permissions and gate resolve outside the transaction, on `db`.
   const [read] = await db
-    .select({ orgId: c.orgId, integrationId: c.integrationId })
+    .select({ orgId: c.orgId, integrationId: c.integrationId, clientRef: c.clientRef })
     .from(c)
     .where(visibleTo(input))
     .limit(1);
@@ -193,6 +197,9 @@ export async function shareConnection(
 
   return db.transaction(async (tx) => {
     await assertConnectionShareable(tx, connectionId, spaceId);
+    // The minting client bounds where the row serves, so it is never shared where the client does
+    // not reach; locked before the row, the order a client delete takes.
+    await lockMintingClient(tx, read.orgId, read.clientRef, [spaceId]);
     const row = await lockVisible(tx, input);
     if (!connectionActions(row, caller, false).includes("share")) {
       throw forbidden("Only the connection owner can share it");

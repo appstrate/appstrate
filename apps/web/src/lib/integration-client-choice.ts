@@ -6,12 +6,7 @@
  */
 
 import type { IntegrationClientList } from "../hooks/use-integrations";
-import {
-  mergeClientTiers,
-  orgDefaultChoices,
-  spaceDefaultChoices,
-  type DefaultClientChoice,
-} from "./integration-clients";
+import { clientRows, spaceDefaultChoices, type DefaultClientChoice } from "./integration-clients";
 
 /**
  * Whether a connect entry waits for its client lists: they are read only by whoever may choose
@@ -31,23 +26,15 @@ export interface ClientChoiceOptions {
 }
 
 /**
- * Clients usable at the connect's target. A space target offers every usable client and defaults to
- * the space's effective default; an organization-level reconnect offers the org's own and defaults
- * to the org default.
+ * Clients usable at the connect's target space: every usable client reaching it, the space's
+ * effective default preselected. On a reconnect the server also asks that the client reach every
+ * space the connection is used in (`client_reach_too_narrow`).
  */
-export function clientChoiceOptions(
-  list: IntegrationClientList,
-  orgLevel: boolean,
-): ClientChoiceOptions {
-  return orgLevel
-    ? {
-        choices: orgDefaultChoices(mergeClientTiers([], list.clients, list)),
-        defaultRef: list.org_default_ref,
-      }
-    : {
-        choices: spaceDefaultChoices(mergeClientTiers(list.clients, undefined, list)),
-        defaultRef: list.default?.client_ref ?? null,
-      };
+export function clientChoiceOptions(list: IntegrationClientList): ClientChoiceOptions {
+  return {
+    choices: spaceDefaultChoices(clientRows(list, undefined)),
+    defaultRef: list.default?.client_ref ?? null,
+  };
 }
 
 /**

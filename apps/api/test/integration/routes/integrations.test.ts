@@ -23,6 +23,7 @@ import {
 } from "../../helpers/auth.ts";
 import {
   seedOAuthClient,
+  WHOLE_ORG_ACCESS,
   seedOrgOffer,
   seedPackage,
   seedPublishedVersion,
@@ -1089,7 +1090,7 @@ describe("OAuth client CRUD", () => {
   }
 
   interface ClientList {
-    data: Array<{ client_ref: string; source: string; client_id: string }>;
+    data: Array<{ client_ref: string; all_team_spaces: boolean; client_id: string }>;
     default: { client_ref: string; inherited: boolean } | null;
     org_default_ref: string | null;
   }
@@ -1110,7 +1111,7 @@ describe("OAuth client CRUD", () => {
   function seedOrgDefault(clientId = "org-default"): Promise<string> {
     return seedOAuthClient({
       orgId: ctx.orgId,
-      spaceId: null,
+      access: WHOLE_ORG_ACCESS,
       integrationId: "@myorg/gmail",
       authKey: "google",
       clientId,
@@ -1133,7 +1134,7 @@ describe("OAuth client CRUD", () => {
 
     // List — the custom client is present and is the default.
     const listed = await listEnvelope();
-    expect(listed.data.find((c) => c.source === "space")).toMatchObject({ client_id: "abc" });
+    expect(listed.data.find((c) => !c.all_team_spaces)).toMatchObject({ client_id: "abc" });
     expect(listed.default).toEqual({ client_ref: created.id, inherited: false });
 
     // Rotate the secret by id
@@ -1144,7 +1145,7 @@ describe("OAuth client CRUD", () => {
     });
     expect(rotate.status).toBe(200);
     const clients = await listClients();
-    expect(clients.find((c) => c.source === "space")?.client_id).toBe("abc");
+    expect(clients.find((c) => !c.all_team_spaces)?.client_id).toBe("abc");
 
     // Delete by id
     const del = await app.request(`/api/integrations/@myorg/gmail/oauth-clients/${created.id}`, {
@@ -1224,7 +1225,7 @@ describe("OAuth client CRUD", () => {
     expect(b.status).toBe(201);
 
     const listed = await listEnvelope();
-    expect(listed.data.filter((c) => c.source === "space")).toHaveLength(2);
+    expect(listed.data.filter((c) => !c.all_team_spaces)).toHaveLength(2);
     // First registered wins the default.
     expect(listed.default).toEqual({ client_ref: a.id, inherited: false });
 
@@ -1267,7 +1268,9 @@ describe("OAuth client CRUD", () => {
       .insert(integrationOauthClients)
       .values({
         orgId: otherCtx.orgId,
-        spaceId: otherCtx.defaultSpaceId,
+        homeSpaceId: otherCtx.defaultSpaceId,
+        personalSpaces: "none",
+        allTeamSpaces: false,
         integrationId: "@myorg/gmail",
         authKey: "google",
         clientId: "foreign",
@@ -1299,7 +1302,7 @@ describe("OAuth client CRUD", () => {
     });
     expect(del.status).toBe(204);
     const listed = await listEnvelope();
-    expect(listed.data.filter((c) => c.source === "space")).toHaveLength(1);
+    expect(listed.data.filter((c) => !c.all_team_spaces)).toHaveLength(1);
     // The space inherits; the remaining client is not promoted to its choice.
     expect(listed.default).toEqual({ client_ref: orgDefault, inherited: true });
     expect(await spaceClientChoice(ctx.defaultSpaceId, "@myorg/gmail", "google")).toBeUndefined();
@@ -1479,9 +1482,17 @@ describe("OAuth client CRUD", () => {
       tokenEndpointAuthMethod: null,
       hasClientSecret: true,
     };
+    // Create and delete also record the client's reach: its home alone unless it says otherwise.
+    const access = {
+      homeSpaceId: ctx.defaultSpaceId,
+      personalSpaces: "none",
+      allTeamSpaces: false,
+      spaceIds: [],
+    };
     expect(byAction("integration.oauth_client.created")?.after).toEqual({
       ...snapshot,
       redirectUri: null,
+      ...access,
     });
     const updated = byAction("integration.oauth_client.updated");
     expect(updated?.before).toEqual({ ...snapshot, redirectUri: null });
@@ -1493,6 +1504,7 @@ describe("OAuth client CRUD", () => {
     expect(byAction("integration.oauth_client.deleted")?.before).toEqual({
       ...snapshot,
       redirectUri: "https://example.com/cb",
+      ...access,
     });
     // One resource id per client, whatever the action.
     for (const action of ["created", "updated", "deleted"]) {
@@ -2182,62 +2194,6 @@ describe("PATCH/PUT/DELETE /api/integrations/:packageId/connections/:connectionI
     const id = await seedConn({ userId: ctx.user.id });
     expect((await patch(authHeaders(ctx), id, {})).status).toBe(400);
   });
-
-  it("promoting a space client that minted a connection audits one scope_widened from that space", async () => {
-    const [client] = await db
-      .insert(integrationOauthClients)
-      .values({
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        integrationId: "@myorg/gmail",
-        authKey: "api",
-        clientId: "byo-app",
-        clientSecretEncrypted: "x",
-      })
-      .returning({ id: integrationOauthClients.id });
-    const [minted] = await db
-      .insert(integrationConnections)
-      .values({
-        integrationId: "@myorg/gmail",
-        authKey: "api",
-        accountId: "acct-minted",
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        originSpaceId: null,
-        userId: ctx.user.id,
-        clientRef: client!.id,
-        credentialsEncrypted: "x",
-        label: "Minted",
-      })
-      .returning({ id: integrationConnections.id });
-
-    const res = await app.request(
-      `/api/integrations/@myorg/gmail/oauth-clients/${client!.id}/promote`,
-      { method: "POST", headers: authHeaders(ctx) },
-    );
-    expect(res.status).toBe(200);
-
-    const widened = await db
-      .select({
-        before: auditEvents.before,
-        after: auditEvents.after,
-        spaceId: auditEvents.spaceId,
-      })
-      .from(auditEvents)
-      .where(
-        and(
-          eq(auditEvents.resourceId, minted!.id),
-          eq(auditEvents.action, "integration.connection.scope_widened"),
-        ),
-      );
-    expect(widened).toEqual([
-      {
-        before: { spaceId: ctx.defaultSpaceId, label: "Minted" },
-        after: { originSpaceId: ctx.defaultSpaceId, label: "Minted" },
-        spaceId: ctx.defaultSpaceId,
-      },
-    ]);
-  });
 });
 
 describe("multi-client: list + platform-client connect", () => {
@@ -2309,7 +2265,7 @@ describe("multi-client: list + platform-client connect", () => {
     const body = (await res.json()) as {
       data: Array<{
         client_ref: string;
-        source: string;
+        all_team_spaces: boolean;
         client_id: string | null;
         client_id_fingerprint: string | null;
         system_client_ref: string | null;
@@ -2320,7 +2276,7 @@ describe("multi-client: list + platform-client connect", () => {
     expect(body.data).toHaveLength(1);
     expect(body.data[0]).toMatchObject({
       client_ref: adopted.id,
-      source: "space",
+      all_team_spaces: false,
       system_client_ref: SYSTEM_ID,
       available: true,
     });
@@ -2344,12 +2300,16 @@ describe("multi-client: list + platform-client connect", () => {
     expect(put.status).toBe(201);
 
     const body = (await (await listClients()).json()) as {
-      data: Array<{ client_ref: string; source: string; system_client_ref: string | null }>;
+      data: Array<{
+        client_ref: string;
+        all_team_spaces: boolean;
+        system_client_ref: string | null;
+      }>;
       default: { client_ref: string; inherited: boolean } | null;
     };
     expect(body.data).toHaveLength(2);
-    // The adoption was registered first, so it is the default; both are of the space tier.
-    expect(body.data.every((c) => c.source === "space")).toBe(true);
+    // The adoption was registered first, so it is the default; both reach their home space only.
+    expect(body.data.every((c) => !c.all_team_spaces)).toBe(true);
     expect(body.data.find((c) => c.system_client_ref === SYSTEM_ID)?.client_ref).toBe(adopted.id);
     expect(body.default).toEqual({ client_ref: adopted.id, inherited: false });
   });

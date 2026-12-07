@@ -9,7 +9,7 @@
 
 import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
-import { integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
+import { integrationConnections } from "@appstrate/db/schema";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedSpace } from "../../helpers/seed.ts";
@@ -79,18 +79,9 @@ describe("integration connection — label minting", () => {
     expect(second.label).toBe("Connexion 2");
   });
 
-  it("numbers the owner's space-scoped rows apart from their org rows", async () => {
-    const [client] = await db
-      .insert(integrationOauthClients)
-      .values({
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        integrationId: INTEGRATION,
-        authKey: "pat",
-        clientId: "space-client",
-        clientSecretEncrypted: "unused",
-      })
-      .returning();
+  it("numbers the owner's space-scoped (delegated) rows apart from their org rows", async () => {
+    // A member's connection is org-scoped whatever client minted it: only a delegated credential
+    // stays bound to its space.
     await connect(ctx.user.id);
     const spaceRow = await saveIntegrationConnection(
       { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
@@ -100,7 +91,7 @@ describe("integration connection — label minting", () => {
         accountId: "default",
         credentials: { token: "t" },
         actor: { type: "user", id: ctx.user.id },
-        clientRef: client!.id,
+        delegated: true,
       },
     );
 

@@ -101,7 +101,9 @@ describe("listMeConnections — reused_by_agents", () => {
   async function seedOwnDefaultClient(spaceId: string): Promise<void> {
     await db.insert(integrationOauthClients).values({
       orgId: ctx.orgId,
-      spaceId,
+      homeSpaceId: spaceId,
+      personalSpaces: "none",
+      allTeamSpaces: false,
       integrationId: INTEGRATION,
       authKey: AUTH,
       clientId: `manual-${spaceId}`,

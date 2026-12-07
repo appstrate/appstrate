@@ -21,12 +21,7 @@ import { _resetCacheForTesting as resetEnvCache } from "@appstrate/env";
 import { eq } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll, db } from "../../helpers/db.ts";
-import {
-  createTestContext,
-  authHeaders,
-  orgOnlyHeaders,
-  type TestContext,
-} from "../../helpers/auth.ts";
+import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage } from "../../helpers/seed.ts";
 import { remoteIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import {
@@ -769,6 +764,9 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       .insert(integrationOauthClients)
       .values({
         orgId: ctx.orgId,
+        homeSpaceId: ctx.defaultSpaceId,
+        personalSpaces: "all",
+        allTeamSpaces: true,
         integrationId: INTEGRATION,
         authKey: AUTH_KEY,
         clientId: "dcr-1",
@@ -842,6 +840,9 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       .insert(integrationOauthClients)
       .values({
         orgId: ctx.orgId,
+        homeSpaceId: ctx.defaultSpaceId,
+        personalSpaces: "all",
+        allTeamSpaces: true,
         integrationId: INTEGRATION,
         authKey: AUTH_KEY,
         clientId: "dcr-1",
@@ -995,7 +996,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
     expect(
       await resolveIntegrationClientById(
         before.picked!.clientRef,
-        { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        { orgId: ctx.orgId },
         INTEGRATION,
         AUTH_KEY,
         "none",
@@ -1079,14 +1080,17 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
           body: JSON.stringify(body),
         });
       const body = { client_id: "admin-app", client_secret: "shh", redirect_uri: reserved };
-      for (const [path, headers] of [
-        [`/api/integrations/${INTEGRATION}/auths/${AUTH_KEY}/oauth-clients`, authHeaders(ctx)],
-        [
-          `/api/org-integrations/${INTEGRATION}/auths/${AUTH_KEY}/oauth-clients`,
-          orgOnlyHeaders(ctx),
-        ],
-      ] as const) {
-        const res = await send("POST", path, headers, body);
+      // Both a home-only client and a whole-org one.
+      for (const access of [
+        undefined,
+        { personal_spaces: "all", all_team_spaces: true, space_ids: [] },
+      ]) {
+        const res = await send(
+          "POST",
+          `/api/integrations/${INTEGRATION}/auths/${AUTH_KEY}/oauth-clients`,
+          authHeaders(ctx),
+          { ...body, ...(access ? { access } : {}) },
+        );
         expect(res.status).toBe(400);
         expect(((await res.json()) as { code: string }).code).toBe("redirect_uri_reserved");
       }
@@ -1166,7 +1170,9 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       .insert(integrationOauthClients)
       .values({
         orgId: ctx.orgId,
-        spaceId: null,
+        homeSpaceId: ctx.defaultSpaceId,
+        personalSpaces: "all",
+        allTeamSpaces: true,
         integrationId: INTEGRATION,
         authKey: AUTH_KEY,
         clientId: "dcr-x",
@@ -1223,24 +1229,34 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
     );
     expect(setDefault.status).toBe(400);
 
-    // A manual org client registered now is the effective default, never the leftover.
+    // A manual whole-org client registered now is the effective default, never the leftover.
     const created = await app.request(
-      `/api/org-integrations/${INTEGRATION}/auths/${AUTH_KEY}/oauth-clients`,
+      `/api/integrations/${INTEGRATION}/auths/${AUTH_KEY}/oauth-clients`,
       {
         method: "POST",
-        headers: { ...orgOnlyHeaders(ctx), "Content-Type": "application/json" },
-        body: JSON.stringify({ client_id: "admin-app", client_secret: "shh" }),
+        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_id: "admin-app",
+          client_secret: "shh",
+          access: { personal_spaces: "all", all_team_spaces: true, space_ids: [] },
+        }),
       },
     );
     expect(created.status).toBe(201);
     const adminApp = ((await created.json()) as { id: string }).id;
     const after = await clientsOf();
+    // The first whole-org client becomes the org default, which the space it was created in inherits.
     expect(after.default).toEqual({ client_ref: adminApp, inherited: true });
+    const [stored] = await db
+      .select({ isDefault: integrationOauthClients.isDefault })
+      .from(integrationOauthClients)
+      .where(eq(integrationOauthClients.id, adminApp));
+    expect(stored?.isDefault).toBe(true);
 
     // And the leftover can be deleted.
     const removed = await app.request(
-      `/api/org-integrations/${INTEGRATION}/oauth-clients/${leftover!.id}`,
-      { method: "DELETE", headers: orgOnlyHeaders(ctx) },
+      `/api/integrations/${INTEGRATION}/oauth-clients/${leftover!.id}`,
+      { method: "DELETE", headers: authHeaders(ctx) },
     );
     expect(removed.status).toBeLessThan(300);
     expect((await clientsOf()).data.map((c) => c.client_id)).toEqual(["admin-app"]);
@@ -1252,10 +1268,16 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
     const tagX = authorizationServerTag("https://honest-x.example.com");
     const row = {
       id: "00000000-0000-4000-8000-000000000001",
-      spaceId: null,
+      home_space_id: ctx.defaultSpaceId,
+      personal_spaces: "all" as const,
+      all_team_spaces: true,
+      space_ids: [],
       integration_package_id: INTEGRATION,
       auth_key: AUTH_KEY,
       client_id: "dcr-x",
+      client_id_fingerprint: null,
+      last_refresh_error: null,
+      last_refresh_error_at: null,
       clientSecret: "",
       has_client_secret: false,
       token_endpoint_auth_method: "none",
@@ -1324,7 +1346,7 @@ describe("a metadata-document client_ref resolves without a row", () => {
     expect(
       await resolveIntegrationClientById(
         documentUrl(issuer),
-        { orgId: "org_unused", spaceId: "spc_unused" },
+        { orgId: "org_unused" },
         INTEGRATION,
         AUTH_KEY,
         undefined,
@@ -1341,7 +1363,7 @@ describe("a metadata-document client_ref resolves without a row", () => {
     expect(
       await resolveIntegrationClientById(
         documentUrl("https://gitlab.example.org", "https://old.example.com"),
-        { orgId: "org_unused", spaceId: "spc_unused" },
+        { orgId: "org_unused" },
         INTEGRATION,
         AUTH_KEY,
         undefined,

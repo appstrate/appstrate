@@ -169,12 +169,13 @@ async function reconnectSpaces(
       const byPackage = Map.groupBy(placements, (p) => p.packageId);
       const methodAvailable = reconnectMethods(manifests, registrations);
       for (const row of connections) {
-        if (!methodAvailable(row.packageId, row.authKey, row.spaceId)) continue;
         const placed = byPackage.get(row.packageId);
         const preferred = row.spaceId ?? row.originSpaceId;
         const home = placed?.find((p) => p.spaceId === preferred);
         const target = home ?? (row.spaceId === null ? placed?.[0] : undefined);
-        if (target) out.set(row.connectionId, target.spaceId);
+        if (target && methodAvailable(row.packageId, row.authKey, target.spaceId)) {
+          out.set(row.connectionId, target.spaceId);
+        }
       }
     }),
   );

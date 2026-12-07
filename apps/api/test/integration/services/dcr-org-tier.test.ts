@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Auto-provisioned (DCR) OAuth clients live at the ORG tier (#1870): the first connect from any
- * space registers one client per (org, integration, auth, authorization server), every other space
- * reuses it, and the connections it mints serve the whole org. Space-tier clients registered before
- * keep refreshing the connections they minted until a reconnect moves those onto the org client.
+ * Auto-provisioned (DCR) OAuth clients serve the whole organization (#1870, #2578): the first
+ * connect from any space registers one client per (org, integration, auth, authorization server),
+ * homed in the default space and reaching every space (a machine client's reach is checked in the
+ * schema), every other space reuses it, and the connections it mints serve the whole org. A client
+ * of narrower reach, a manual one, never shadows it.
  *
  * A loopback server plays the remote MCP server and its authorization server
  * (RFC 9728 → RFC 8414 → RFC 7591) and counts the registrations it receives.
@@ -15,11 +16,10 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from "bun:test"
 import { eq } from "drizzle-orm";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { seedOAuthClient, seedPackage, seedSpace } from "../../helpers/seed.ts";
+import { WHOLE_ORG_ACCESS, seedOAuthClient, seedPackage, seedSpace } from "../../helpers/seed.ts";
 import { integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
 import {
   persistCredentialBundle,
-  promoteIntegrationOAuthClient,
   resolveConnectClient,
   resolveIntegrationClientById,
 } from "../../../src/services/integration-connections.ts";
@@ -111,7 +111,7 @@ function startAuthServer(): AuthServer {
   return handle;
 }
 
-describe("auto-provisioned OAuth clients at the org tier", () => {
+describe("auto-provisioned OAuth clients serving the whole org", () => {
   let as: AuthServer;
   let manifest: IntegrationManifest;
   let auth: AfpsManifestAuth;
@@ -185,31 +185,23 @@ describe("auto-provisioned OAuth clients at the org tier", () => {
   }
 
   /**
-   * A space-tier DCR client as registered before #1870 and before clients were bound to their
-   * server (issuer NULL, the shared callback); `bound` gives it this server's issuer and tag.
+   * A machine client as registered before clients were bound to their server (issuer NULL, the
+   * shared callback); `bound` gives it this server's issuer and tag. Always reaching every space.
    */
-  async function seedLegacySpaceClient(
-    spaceId: string,
-    clientId = "legacy",
-    bound = false,
-  ): Promise<string> {
-    const [row] = await db
-      .insert(integrationOauthClients)
-      .values({
-        orgId: ctx.orgId,
-        spaceId,
-        integrationId: REMOTE,
-        authKey: AUTH_KEY,
-        clientId,
-        clientSecretEncrypted: "",
-        tokenEndpointAuthMethod: "none",
-        autoProvisioned: true,
-        ...(bound
-          ? { issuer: as.base, redirectUri: integrationCallbackUrlFor(as.base) }
-          : { redirectUri: integrationCallbackUrl() }),
-      })
-      .returning({ id: integrationOauthClients.id });
-    return row!.id;
+  function seedLegacyClient(clientId = "legacy", bound = false): Promise<string> {
+    return seedOAuthClient({
+      orgId: ctx.orgId,
+      integrationId: REMOTE,
+      authKey: AUTH_KEY,
+      access: WHOLE_ORG_ACCESS,
+      clientId,
+      clientSecret: null,
+      tokenEndpointAuthMethod: "none",
+      autoProvisioned: true,
+      ...(bound
+        ? { issuer: as.base, redirectUri: integrationCallbackUrlFor(as.base) }
+        : { redirectUri: integrationCallbackUrl() }),
+    });
   }
 
   async function usableIds(spaceId: string): Promise<string[]> {
@@ -228,7 +220,13 @@ describe("auto-provisioned OAuth clients at the org tier", () => {
     const clients = await db.select().from(integrationOauthClients);
     expect(clients).toHaveLength(1);
     // A machine client is found by its issuer, never the default (no flow or picker reads it).
-    expect(clients[0]).toMatchObject({ spaceId: null, autoProvisioned: true, isDefault: false });
+    expect(clients[0]).toMatchObject({
+      homeSpaceId: spaceA.spaceId,
+      personalSpaces: "all",
+      allTeamSpaces: true,
+      autoProvisioned: true,
+      isDefault: false,
+    });
 
     const conns = await db.select().from(integrationConnections);
     expect(conns.find((c) => c.id === fromA)).toMatchObject({
@@ -263,66 +261,16 @@ describe("auto-provisioned OAuth clients at the org tier", () => {
     const refs = await Promise.all([connectClientRef(spaceA), connectClientRef(spaceB)]);
     const clients = await db.select().from(integrationOauthClients);
     expect(clients).toHaveLength(1);
-    expect(clients[0]!.spaceId).toBeNull();
+    expect(clients[0]).toMatchObject({ homeSpaceId: spaceA.spaceId, allTeamSpaces: true });
     expect(refs).toEqual([clients[0]!.id, clients[0]!.id]);
   });
 
-  it("a legacy space client keeps refreshing its connection; a reconnect widens it onto the org client", async () => {
-    const legacy = await seedLegacySpaceClient(spaceA.spaceId);
-    const [old] = await db
-      .insert(integrationConnections)
-      .values({
-        integrationId: REMOTE,
-        authKey: AUTH_KEY,
-        accountId: "alice@a",
-        label: "alice@a",
-        orgId: ctx.orgId,
-        spaceId: spaceA.spaceId,
-        userId: ctx.user.id,
-        credentialsEncrypted: "enc",
-        clientRef: legacy,
-      })
-      .returning({ id: integrationConnections.id });
-
-    expect(await resolveIntegrationClientById(legacy, spaceA, REMOTE, AUTH_KEY, "none")).toEqual({
-      clientId: "legacy",
-      clientSecret: "",
-      tokenEndpointAuthMethod: "none",
-    });
-    expect(await usableIds(spaceB.spaceId)).toEqual([]);
-
-    const clientRef = await connectClientRef(spaceA);
-    expect(as.registrations).toBe(1);
-    expect(clientRef).not.toBe(legacy);
-    await persistCredentialBundle(
-      {
-        kind: "update-owned",
-        scope: spaceA,
-        actor,
-        connectionId: old!.id,
-        packageId: REMOTE,
-        authKey: AUTH_KEY,
-      },
-      { credentials: { token: "at-2" }, accountId: "alice@a", clientRef },
-    );
-
-    const [row] = await db
-      .select()
-      .from(integrationConnections)
-      .where(eq(integrationConnections.id, old!.id));
-    expect(row).toMatchObject({ spaceId: null, originSpaceId: spaceA.spaceId, clientRef });
-    expect(await usableIds(spaceB.spaceId)).toEqual([old!.id]);
-  });
-
-  it("a space client, legacy or manual, excludes no org row from its space", async () => {
+  it("a manual client of narrower reach excludes no org row from its space", async () => {
     const conn = await connect(spaceA, "alice@a");
-    await seedLegacySpaceClient(spaceB.spaceId);
-    expect(await usableIds(spaceB.spaceId)).toEqual([conn]);
-
-    // A manual client the space chose as its default.
+    // A manual client homed in B the space chose as its default.
     await seedOAuthClient({
       orgId: ctx.orgId,
-      spaceId: spaceB.spaceId,
+      homeSpaceId: spaceB.spaceId,
       integrationId: REMOTE,
       authKey: AUTH_KEY,
       clientId: "manual",
@@ -334,27 +282,11 @@ describe("auto-provisioned OAuth clients at the org tier", () => {
     expect(await usableIds(spaceA.spaceId)).toEqual([conn]);
   });
 
-  it("promotes a space client bound to the server to the org, which every space then reuses", async () => {
-    const legacy = await seedLegacySpaceClient(spaceB.spaceId, "legacy", true);
-    expect(await promoteIntegrationOAuthClient(spaceB, REMOTE, legacy)).toMatchObject({
-      client: { id: legacy, spaceId: null, autoProvisioned: true },
-    });
+  it("every space reuses the registered machine client, whatever clients it holds", async () => {
+    const legacy = await seedLegacyClient("legacy", true);
     expect(await connectClientRef(spaceA)).toBe(legacy);
+    expect(await connectClientRef(spaceB)).toBe(legacy);
     expect(as.registrations).toBe(0);
-  });
-
-  it("refuses to promote a bound space client once the org holds its own (409)", async () => {
-    const legacy = await seedLegacySpaceClient(spaceB.spaceId, "legacy", true);
-    await connect(spaceA, "alice@a");
-    await expect(promoteIntegrationOAuthClient(spaceB, REMOTE, legacy)).rejects.toMatchObject({
-      status: 409,
-      code: "auto_client_exists_at_org",
-    });
-    const [row] = await db
-      .select({ spaceId: integrationOauthClients.spaceId })
-      .from(integrationOauthClients)
-      .where(eq(integrationOauthClients.id, legacy));
-    expect(row!.spaceId).toBe(spaceB.spaceId);
   });
 
   /** A refresh of `connectionId` forced by an upstream 401, as the proxy runs it. */
@@ -402,7 +334,7 @@ describe("auto-provisioned OAuth clients at the org tier", () => {
   });
 
   it("a legacy row (issuer NULL, shared callback) refreshes its connection and serves no new flow", async () => {
-    const legacy = await seedLegacySpaceClient(spaceA.spaceId);
+    const legacy = await seedLegacyClient();
     const id = await connectThrough(legacy);
     // Unbound, its server is the manifest's: one declaring an issuer still refreshes it.
     expect((await forceRefresh(id, { ...auth, issuer: as.base })).status).toBe("refreshed");

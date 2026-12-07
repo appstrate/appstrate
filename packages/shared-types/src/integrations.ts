@@ -184,8 +184,14 @@ export interface IntegrationSystemClientOption {
 export interface IntegrationOAuthClient {
   /** Row UUID — the `client_ref` handle for rotate / delete / default-client. */
   id: string;
-  /** `null` for an org-level client, inherited by every space of the org. */
-  spaceId: string | null;
+  /** The space it lives in, whose governors govern it while it has no axis of the organization. */
+  home_space_id: string;
+  /** `"all"`: it reaches every personal space; `"none"`: no personal space but its home. */
+  personal_spaces: "none" | "all";
+  /** It reaches every team space, present and future. */
+  all_team_spaces: boolean;
+  /** The team spaces it reaches one by one, beside its home. */
+  space_ids: string[];
   integration_package_id: string;
   auth_key: string;
   /**

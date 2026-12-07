@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Org-level OAuth clients, inherited by every space, and the organization's tool policy, holding
- * in every space; handlers shared with `routes/integrations.ts`.
+ * The organization's view of the OAuth clients (every client, its default) and the
+ * organization's tool policy, holding in every space; handlers shared with `routes/integrations.ts`.
  */
 
 import { Hono, type Context } from "hono";
@@ -27,7 +27,7 @@ import {
   updateScopeSet,
 } from "../services/integration-scope-sets.ts";
 import {
-  oauthClientHandlers,
+  oauthClientListHandlers,
   setOrgDefaultClientSchema,
   toolPolicyHandlers,
   toolPolicyWriteGuards,
@@ -67,17 +67,17 @@ const descriptionOrNull = (value: string | null | undefined) => value || null;
 export function createOrgIntegrationsRouter() {
   const router = new Hono<AppEnv>();
   const packageIdOf = (c: Context<AppEnv>) => `${c.req.param("scope")!}/${c.req.param("name")!}`;
-  const clients = oauthClientHandlers(getOrgScope, packageIdOf, async (c, packageId, authKey) => {
-    const body = await readJsonBody(c, setOrgDefaultClientSchema);
-    await setOrgDefaultIntegrationClient(getOrgScope(c), packageId, authKey, body.client_ref);
-  });
+  const clients = oauthClientListHandlers(
+    getOrgScope,
+    packageIdOf,
+    async (c, packageId, authKey) => {
+      const body = await readJsonBody(c, setOrgDefaultClientSchema);
+      await setOrgDefaultIntegrationClient(getOrgScope(c), packageId, authKey, body.client_ref);
+    },
+  );
   const configure = requirePermission("org-integrations", "configure");
   router.get("/:scope{@[^/]+}/:name/auths/:authKey/clients", configure, clients.list);
   router.put("/:scope{@[^/]+}/:name/auths/:authKey/default-client", configure, clients.setDefault);
-  router.post("/:scope{@[^/]+}/:name/auths/:authKey/oauth-clients", configure, clients.create);
-  router.patch("/:scope{@[^/]+}/:name/oauth-clients/:clientId", configure, clients.update);
-  // Also deletes every connection the client minted in any space of the org.
-  router.delete("/:scope{@[^/]+}/:name/oauth-clients/:clientId", configure, clients.remove);
 
   const scopeSetsPath = "/:scope{@[^/]+}/:name/auths/:authKey/scope-sets";
   router.get(scopeSetsPath, configure, async (c) => {

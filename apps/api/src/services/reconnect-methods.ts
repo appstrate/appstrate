@@ -3,7 +3,7 @@
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import { db } from "@appstrate/db/client";
 import { integrationOauthClients as clients } from "@appstrate/db/schema";
-import { and, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import {
   listSystemIntegrationClientsFor,
   resolveSystemClientForAuth,
@@ -12,42 +12,60 @@ import {
   usesAutoProvisionedClient,
   type AfpsManifestAuth,
 } from "./integration-manifest-helpers.ts";
+import { clientReaches, loadChosenSpaces, loadReachSpaces } from "./oauth-client-reach.ts";
 
 /**
- * Client tiers usable in these spaces, without reading any client secrets: an adoption of a
- * platform client the deployment does not provide serves no connect, so it is left out.
+ * The clients usable in these spaces, one entry per client and space of `spaceIds` it reaches,
+ * without reading any client secrets: an adoption of a platform client the deployment does not
+ * provide serves no connect, so it is left out.
  */
 export async function readOAuthClientRegistrations(
   orgId: string,
   packageIds: string[],
   spaceIds: string[],
 ) {
+  if (packageIds.length === 0 || spaceIds.length === 0) return [];
   const rows = await db
-    .selectDistinct({
+    .select({
+      id: clients.id,
       packageId: clients.integrationId,
       authKey: clients.authKey,
-      spaceId: clients.spaceId,
+      homeSpaceId: clients.homeSpaceId,
+      personalSpaces: clients.personalSpaces,
+      allTeamSpaces: clients.allTeamSpaces,
       autoProvisioned: clients.autoProvisioned,
       systemClientRef: clients.systemClientRef,
     })
     .from(clients)
-    .where(
-      and(
-        eq(clients.orgId, orgId),
-        inArray(clients.integrationId, packageIds),
-        or(isNull(clients.spaceId), inArray(clients.spaceId, spaceIds)),
-      ),
-    );
-  return rows.filter(
+    .where(and(eq(clients.orgId, orgId), inArray(clients.integrationId, packageIds)));
+  const usable = rows.filter(
     (r) =>
       r.systemClientRef === null ||
       resolveSystemClientForAuth(r.systemClientRef, r.packageId, r.authKey) !== null,
   );
+  if (usable.length === 0) return [];
+  const [chosen, all] = await Promise.all([
+    loadChosenSpaces(usable.map((r) => r.id)),
+    loadReachSpaces(orgId),
+  ]);
+  const asked = all.filter((space) => spaceIds.includes(space.id));
+  return usable.flatMap((r) => {
+    const reach = { ...r, spaceIds: chosen.get(r.id) ?? [] };
+    return asked
+      .filter((space) => clientReaches(reach, space))
+      .map((space) => ({
+        packageId: r.packageId,
+        authKey: r.authKey,
+        spaceId: space.id,
+        autoProvisioned: r.autoProvisioned,
+        systemClientRef: r.systemClientRef,
+      }));
+  });
 }
 
 /**
- * The scopes where each method can renew an existing connection. As on a registered client,
- * `null` serves the whole org. Discovery and provisioning belong to connect itself.
+ * The spaces where each method can renew an existing connection: a manual client reaching the
+ * space, or (`null`) a method needing none. Discovery and provisioning belong to connect itself.
  */
 export function reconnectMethods(
   manifests: ReadonlyMap<string, IntegrationManifest>,
@@ -66,9 +84,10 @@ export function reconnectMethods(
   for (const row of registrations) {
     if (!row.autoProvisioned) methods.get(row.packageId)?.get(row.authKey)?.add(row.spaceId);
   }
-  return (packageId: string, authKey: string, rowSpaceId: string | null): boolean => {
+  /** `spaceId`: the space the reconnect would run from. */
+  return (packageId: string, authKey: string, spaceId: string): boolean => {
     const scopes = methods.get(packageId)?.get(authKey);
-    return scopes !== undefined && (scopes.has(null) || scopes.has(rowSpaceId));
+    return scopes !== undefined && (scopes.has(null) || scopes.has(spaceId));
   };
 }
 

@@ -52,7 +52,8 @@ export async function runClearAutoProvisionedDefaults(options: {
       .select({
         id: integrationOauthClients.id,
         orgId: integrationOauthClients.orgId,
-        spaceId: integrationOauthClients.spaceId,
+        // Renamed `home_space_id` by drizzle `0128`; this script runs before it.
+        spaceId: sql<string | null>`${integrationOauthClients}."space_id"`,
         integrationId: integrationOauthClients.integrationId,
         authKey: integrationOauthClients.authKey,
         clientId: integrationOauthClients.clientId,

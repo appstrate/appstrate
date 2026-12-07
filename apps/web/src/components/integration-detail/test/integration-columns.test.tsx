@@ -14,12 +14,7 @@ import type {
 import type { ConnectionRow } from "../../../lib/connection-rows.ts";
 import type { ClientRow } from "../../../lib/integration-clients.ts";
 import type { DataColumn } from "../../data-table.tsx";
-import {
-  clientDeeds,
-  clientLevelKey,
-  useConnectionColumns,
-  useIntegrationClientColumns,
-} from "../integration-columns.tsx";
+import { useConnectionColumns, useIntegrationClientColumns } from "../integration-columns.tsx";
 
 await i18nReady;
 afterAll(() => i18n.changeLanguage("fr"));
@@ -62,18 +57,21 @@ describe("the connection expiry column", () => {
 });
 
 function clientRow(
-  level: ClientRow["level"],
-  autoProvisioned = false,
   over: Partial<IntegrationClient> = {},
+  rowOver: Partial<ClientRow> = {},
 ): ClientRow {
   const client: IntegrationClient = {
-    client_ref: `${level}_a`,
-    source: level,
-    client_id: `${level}_a.apps.example.com`,
+    client_ref: "icl_a",
+    home_space_id: "spc_home",
+    personal_spaces: "none",
+    all_team_spaces: false,
+    space_ids: [],
+    actions: { edit: true, delete: true, manage_access: true },
+    client_id: "icl_a.apps.example.com",
     client_id_fingerprint: null,
     last_refresh_error: null,
     last_refresh_error_at: null,
-    auto_provisioned: autoProvisioned,
+    auto_provisioned: false,
     has_client_secret: true,
     token_endpoint_auth_method: null,
     redirect_uri: null,
@@ -85,186 +83,195 @@ function clientRow(
   };
   return {
     client,
-    level,
+    reachesHere: true,
     spaceChoice: false,
     orgDefault: false,
     defaultSpaceIds: [],
-    inSpaceList: true,
-    inOrgList: false,
-    connectionCount: client.connection_count,
+    ...rowOver,
   };
 }
 
 const ADOPTED = { system_client_ref: "sys_a", client_id: null, client_id_fingerprint: "sys_9f2c" };
 const UNAVAILABLE = { system_client_ref: "sys_a", client_id: null, available: false };
 
-describe("an OAuth client's level", () => {
-  it("names the tier, and an auto-provisioned client apart at any tier", () => {
-    expect(clientLevelKey(clientRow("org"))).toBe("source.org");
-    expect(clientLevelKey(clientRow("space"))).toBe("source.space");
-    expect(clientLevelKey(clientRow("space", true))).toBe("source.autoProvisioned");
-    expect(clientLevelKey(clientRow("org", true))).toBe("source.autoProvisioned");
-  });
-});
+interface ColumnHandlers {
+  pendingClientRef?: string | null;
+  deleteLockReason?: (row: ClientRow) => string | undefined;
+  onEdit?: (row: ClientRow) => void;
+  onManageAccess?: (row: ClientRow) => void;
+  onDelete?: (row: ClientRow) => void;
+}
 
-describe("what may be done to an OAuth client", () => {
-  it("edits a space's own client, an org one only for an org admin", () => {
-    expect(clientDeeds(clientRow("space"), false)).toMatchObject({
-      ownLevel: true,
-      editable: true,
-    });
-    expect(clientDeeds(clientRow("org"), false)).toMatchObject({
-      ownLevel: false,
-      editable: false,
-    });
-    expect(clientDeeds(clientRow("org"), true)).toMatchObject({ ownLevel: true, editable: true });
-  });
-
-  it("deletes an adopted platform client but never edits it", () => {
-    expect(clientDeeds(clientRow("space", false, ADOPTED), true)).toEqual({
-      ownLevel: true,
-      editable: false,
-      deletable: true,
-    });
-  });
-
-  it("deletes an auto-provisioned client but never edits it", () => {
-    expect(clientDeeds(clientRow("space", true), true)).toEqual({
-      ownLevel: true,
-      editable: false,
-      deletable: true,
-    });
-  });
-
-  it("lets an org integrations admin delete the org's auto-provisioned client of an auto auth", () => {
-    // An auto-provisioned auth grants no `canManageOrg`; deletion of its org machine client rides
-    // on `org-integrations:configure` alone — and on nothing for a manual org client.
-    expect(clientDeeds(clientRow("org", true), false, true)).toEqual({
-      ownLevel: false,
-      editable: false,
-      deletable: true,
-    });
-    expect(clientDeeds(clientRow("org", true), false, false).deletable).toBe(false);
-    expect(clientDeeds(clientRow("org"), false, true).deletable).toBe(false);
-  });
-});
-
-function clientColumnCell(id: string): DataColumn<ClientRow>["cell"] {
+function clientColumns(handlers: ColumnHandlers = {}): DataColumn<ClientRow>[] {
   let columns: DataColumn<ClientRow>[] = [];
   function Probe(): ReactElement | null {
     columns = useIntegrationClientColumns({
-      canManageOrg: true,
-      canDeleteOrgMachineClients: true,
       pendingClientRef: null,
       deleteLockReason: () => undefined,
       onEdit: () => {},
-      onPromote: () => {},
+      onManageAccess: () => {},
       onDelete: () => {},
+      ...handlers,
     });
     return null;
   }
   render(<Probe />);
-  return columns.find((column) => column.id === id)!.cell;
+  return columns;
+}
+
+function clientColumnCell(id: string): DataColumn<ClientRow>["cell"] {
+  return clientColumns().find((column) => column.id === id)!.cell;
 }
 const clientCell = () => clientColumnCell("client");
 
-/** The row's action menu entries, by id, with whether each is offered. */
-function offeredActions(
-  row: ClientRow,
-  flags: { canManageOrg: boolean; canDeleteOrgMachineClients: boolean },
-) {
-  let columns: DataColumn<ClientRow>[] = [];
-  function Probe(): ReactElement | null {
-    columns = useIntegrationClientColumns({
-      pendingClientRef: null,
-      deleteLockReason: () => undefined,
-      onEdit: () => {},
-      onPromote: () => {},
-      onDelete: () => {},
-      ...flags,
-    });
-    return null;
-  }
-  render(<Probe />);
-  const cell = columns.find((column) => column.id === "actions")!.cell(row);
-  const actions = (cell as ReactElement<{ actions: Array<{ id: string; hidden?: boolean }> }>).props
-    .actions;
-  return Object.fromEntries(actions.map((a) => [a.id, !a.hidden]));
+interface ActionProps {
+  id: string;
+  hidden?: boolean;
+  disabled?: boolean;
+  reason?: string;
+  onSelect: () => void;
 }
 
-describe("the actions of an auto-provisioned org client, for an org integrations admin", () => {
-  it("offers Delete, never edit or promote", () => {
-    const row = { ...clientRow("org", true), inSpaceList: true, inOrgList: true };
-    expect(offeredActions(row, { canManageOrg: false, canDeleteOrgMachineClients: true })).toEqual({
-      promote: false,
-      edit: false,
-      delete: true,
-    });
+/** The row's action menu entries, by id. */
+function actionsOf(row: ClientRow, handlers: ColumnHandlers = {}): ActionProps[] {
+  const cell = clientColumns(handlers)
+    .find((column) => column.id === "actions")!
+    .cell(row);
+  return (cell as ReactElement<{ actions: ActionProps[] }>).props.actions;
+}
+
+/** The row's action menu entries, by id, with whether each is offered. */
+function offeredActions(row: ClientRow) {
+  return Object.fromEntries(actionsOf(row).map((a) => [a.id, !a.hidden]));
+}
+
+describe("the client table's columns", () => {
+  it("lists client, owner, access, default-in, connections and actions, in that order", () => {
+    expect(clientColumns().map((column) => column.id)).toEqual([
+      "client",
+      "owner",
+      "access",
+      "defaultIn",
+      "connections",
+      "actions",
+    ]);
+  });
+});
+
+describe("what may be done to an OAuth client follows the server's verdict", () => {
+  it("offers each action the client's `actions` grants", () => {
+    expect(offeredActions(clientRow())).toEqual({ edit: true, access: true, delete: true });
+    expect(
+      offeredActions(clientRow({ actions: { edit: false, delete: false, manage_access: true } })),
+    ).toEqual({ edit: false, access: true, delete: false });
+    expect(
+      offeredActions(clientRow({ actions: { edit: true, delete: true, manage_access: false } })),
+    ).toEqual({ edit: true, access: false, delete: true });
+    expect(
+      offeredActions(clientRow({ actions: { edit: false, delete: false, manage_access: false } })),
+    ).toEqual({ edit: false, access: false, delete: false });
   });
 
-  it("CONTROL: offers nothing to a caller without org-integrations:configure", () => {
-    const row = clientRow("org", true);
+  it("offers an adopted platform client's server-granted actions, not an edit the server withholds", () => {
+    const row = clientRow({
+      ...ADOPTED,
+      actions: { edit: false, delete: true, manage_access: true },
+    });
+    expect(offeredActions(row)).toEqual({ edit: false, access: true, delete: true });
+  });
+
+  it("calls each handler with the row, and carries the delete lock reason", () => {
+    const calls: string[] = [];
+    const row = clientRow();
+    const actions = actionsOf(row, {
+      onEdit: (r) => calls.push(`edit:${r.client.client_ref}`),
+      onManageAccess: (r) => calls.push(`access:${r.client.client_ref}`),
+      onDelete: (r) => calls.push(`delete:${r.client.client_ref}`),
+      deleteLockReason: () => "locked",
+    });
+    for (const action of actions) action.onSelect();
+
+    expect(calls).toEqual(["edit:icl_a", "access:icl_a", "delete:icl_a"]);
+    expect(actions.find((a) => a.id === "delete")).toMatchObject({ reason: "locked" });
+    expect(actions.find((a) => a.id === "edit")!.reason).toBeUndefined();
+  });
+
+  it("disables Delete only on the row with a write in flight", () => {
+    const row = clientRow();
     expect(
-      offeredActions(row, { canManageOrg: false, canDeleteOrgMachineClients: false }).delete,
+      actionsOf(row, { pendingClientRef: "icl_a" }).find((a) => a.id === "delete")!.disabled,
+    ).toBe(true);
+    expect(
+      actionsOf(row, { pendingClientRef: "icl_other" }).find((a) => a.id === "delete")!.disabled,
     ).toBe(false);
   });
 });
 
 describe("an adopted platform client", () => {
-  const flags = { canManageOrg: true, canDeleteOrgMachineClients: true };
-
-  it("keeps its real level and is badged Platform next to its name", () => {
-    const row = clientRow("space", false, ADOPTED);
-    expect(clientLevelKey(row)).toBe("source.space");
-    expect(renderToStaticMarkup(<>{clientCell()(row)}</>)).toContain(
+  it("is badged Platform next to its name", () => {
+    expect(renderToStaticMarkup(<>{clientCell()(clientRow(ADOPTED))}</>)).toContain(
       i18n.t("integration.clients.platformBadge", { ns: "settings" }),
     );
   });
 
-  it("offers promotion and delete, never edit", () => {
-    const row = { ...clientRow("space", false, ADOPTED), inSpaceList: true };
-    expect(offeredActions(row, flags)).toMatchObject({
-      promote: true,
-      edit: false,
-      delete: true,
-    });
-  });
-
   it("carries no Platform badge on a client with its own credentials", () => {
-    const html = renderToStaticMarkup(<>{clientCell()(clientRow("space"))}</>);
+    const html = renderToStaticMarkup(<>{clientCell()(clientRow())}</>);
     expect(html).not.toContain(i18n.t("integration.clients.platformBadge", { ns: "settings" }));
   });
 });
 
 describe("an adopted platform client the deployment no longer provides", () => {
-  it("is badged Unavailable and only offers delete", () => {
-    const row = { ...clientRow("space", false, UNAVAILABLE), inSpaceList: true };
-    expect(offeredActions(row, { canManageOrg: true, canDeleteOrgMachineClients: true })).toEqual({
-      promote: false,
-      edit: false,
-      delete: true,
-    });
-    expect(renderToStaticMarkup(<>{clientCell()(row)}</>)).toContain(
+  it("is badged Unavailable", () => {
+    expect(renderToStaticMarkup(<>{clientCell()(clientRow(UNAVAILABLE))}</>)).toContain(
       i18n.t("integration.clients.unavailable", { ns: "settings" }),
     );
   });
 
   it("CONTROL: an available client shows no Unavailable badge", () => {
+    expect(renderToStaticMarkup(<>{clientCell()(clientRow(ADOPTED))}</>)).not.toContain(
+      i18n.t("integration.clients.unavailable", { ns: "settings" }),
+    );
+  });
+});
+
+describe("the owner and access columns", () => {
+  it("names the owner space, or says it is not visible when the listing lacks it", async () => {
+    await i18n.changeLanguage("fr");
+    const html = render(<>{clientColumnCell("owner")(clientRow())}</>);
+    expect(html).toContain("oauth-client-owner-icl_a");
+    expect(html).toContain("Espace non visible");
+  });
+
+  it("sums the access up in words, in French", async () => {
+    await i18n.changeLanguage("fr");
+    const access = (over: Partial<IntegrationClient>) =>
+      render(<>{clientColumnCell("access")(clientRow(over))}</>);
+
+    expect(access({ personal_spaces: "all", all_team_spaces: true })).toContain("Tous les espaces");
+    expect(access({})).toContain("Son espace seulement");
+    expect(access({ personal_spaces: "all", space_ids: ["spc_1", "spc_2"] })).toContain(
+      "Espaces personnels · 2 autres espaces d’équipe",
+    );
+    expect(access({ personal_spaces: "all" })).toContain("Espaces personnels");
+    expect(access({ all_team_spaces: true })).toContain("Tous les espaces d’équipe");
+    expect(access({ space_ids: ["spc_1"] })).toContain("1 autre espace d’équipe");
+  });
+
+  it("calls an auto-provisioned client what it is, whatever it reaches", async () => {
+    await i18n.changeLanguage("fr");
     expect(
-      renderToStaticMarkup(<>{clientCell()(clientRow("space", false, ADOPTED))}</>),
-    ).not.toContain(i18n.t("integration.clients.unavailable", { ns: "settings" }));
+      render(<>{clientColumnCell("access")(clientRow({ auto_provisioned: true }))}</>),
+    ).toContain("Auto-enregistré");
   });
 });
 
 describe("the default-in and connections columns", () => {
-  const orgRow: ClientRow = {
-    ...clientRow("org"),
-    orgDefault: true,
-    inOrgList: true,
-    connectionCount: 3,
-  };
+  const orgRow: ClientRow = clientRow(
+    { personal_spaces: "all", all_team_spaces: true, connection_count: 3 },
+    { orgDefault: true },
+  );
 
-  it("badges the org default and counts an org row in the organization", async () => {
+  it("badges the org default and counts the connections in the organization", async () => {
     await i18n.changeLanguage("fr");
     expect(render(<>{clientColumnCell("defaultIn")(orgRow)}</>)).toContain("Organisation");
     expect(render(<>{clientColumnCell("connections")(orgRow)}</>)).toContain(
@@ -274,15 +281,19 @@ describe("the default-in and connections columns", () => {
 
   it("CONTROL: draws nothing for a client that is no default", async () => {
     await i18n.changeLanguage("fr");
-    const html = render(<>{clientColumnCell("defaultIn")(clientRow("space"))}</>);
+    const html = render(<>{clientColumnCell("defaultIn")(clientRow())}</>);
     expect(html).not.toContain("Organisation");
     expect(html).not.toContain("oauth-client-default-in-");
   });
 
-  it("counts a space row in the working space", async () => {
+  it("counts a client's connections org-wide, none included", async () => {
     await i18n.changeLanguage("fr");
-    const row = { ...clientRow("space"), connectionCount: 1 };
-    expect(render(<>{clientColumnCell("connections")(row)}</>)).toContain("1 dans cet espace");
+    expect(
+      render(<>{clientColumnCell("connections")(clientRow({ connection_count: 1 }))}</>),
+    ).toContain("1 dans l’organisation");
+    expect(render(<>{clientColumnCell("connections")(clientRow())}</>)).toContain(
+      "Aucune dans l’organisation",
+    );
   });
 });
 
@@ -294,8 +305,8 @@ describe("an OAuth client whose last refresh the provider refused", () => {
 
   it("shows a warning naming the code", async () => {
     await i18n.changeLanguage("fr");
-    const html = renderToStaticMarkup(<>{clientCell()(clientRow("space", false, REFUSED))}</>);
-    expect(html).toContain("oauth-client-refresh-error-space_a");
+    const html = renderToStaticMarkup(<>{clientCell()(clientRow(REFUSED))}</>);
+    expect(html).toContain("oauth-client-refresh-error-icl_a");
     expect(html).toContain(
       i18n.t("integration.clients.refreshError", { ns: "settings", code: "invalid_client" }),
     );
@@ -319,7 +330,7 @@ describe("an OAuth client whose last refresh the provider refused", () => {
 
   it("CONTROL: a client with no recorded refusal shows no warning", async () => {
     await i18n.changeLanguage("fr");
-    expect(renderToStaticMarkup(<>{clientCell()(clientRow("space"))}</>)).not.toContain(
+    expect(renderToStaticMarkup(<>{clientCell()(clientRow())}</>)).not.toContain(
       "oauth-client-refresh-error",
     );
   });

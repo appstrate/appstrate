@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * One table for an auth's OAuth clients, merged from the two API lists. A new connection uses the
- * space's choice, else the org default; an adopted platform client is a client of one of those two
- * levels. The SPACE list holds the space's clients plus the org's usable in it, its `default` the
- * effective one; the ORG list the org's, `default_in_space_ids` naming the spaces that chose each.
- * Both name the org default (`org_default_ref`). Shown separately the two repeat each other.
+ * One table for an auth's OAuth clients. A client lives in a space (its home) and reaches, beyond
+ * it, the personal spaces (`personal_spaces`) and the team spaces (`all_team_spaces`, else the
+ * chosen `space_ids`). The SPACE list holds the clients reaching the working space, its `default`
+ * the effective one; the ORG list (read with `org-integrations:configure`) every client of the
+ * organization, `default_in_space_ids` naming the spaces that chose each. Both name the org default
+ * (`org_default_ref`), which reaches every space. What the caller may do to a row is its `actions`.
  */
 
-import type { TFunction } from "i18next";
 import type {
   IntegrationClient,
   IntegrationClientDefault,
@@ -29,29 +29,19 @@ export function integrationClientModalRef(authKey: string, value: string | null)
   return boundary >= 0 && value.slice(0, boundary) === authKey ? value.slice(boundary + 1) : null;
 }
 
-export type ClientLevel = IntegrationClient["source"];
-
 export interface ClientRow {
   client: IntegrationClient;
-  level: ClientLevel;
+  /** It reaches the working space (the space list lists it). */
+  reachesHere: boolean;
   /** The working space chose it itself. */
   spaceChoice: boolean;
-  /** It is the organization default (read from the org list, else from what the space inherits). */
+  /** It is the organization default. */
   orgDefault: boolean;
   /** The spaces that chose it, as the org list reads them; empty when the caller cannot read it. */
   defaultSpaceIds: readonly string[];
-  /** The space may choose it. */
-  inSpaceList: boolean;
-  /** An org admin may choose it. */
-  inOrgList: boolean;
-  /**
-   * The connections it minted that serve the level its actions act on: the org list's count when
-   * the caller reads it (an org client is deleted there, in every space), else the space's.
-   */
-  connectionCount: number;
 }
 
-/** The client a list's tier connects through by default, when it lists it. */
+/** The client a list's level connects through by default, when it lists it. */
 export function defaultClient(
   list: IntegrationClientList | undefined,
 ): IntegrationClient | undefined {
@@ -60,50 +50,27 @@ export function defaultClient(
 }
 
 /**
- * One row per client, in creation order across both levels: neither choosing a default nor
- * sharing a space client with the organization (which keeps its creation date) moves a row.
- * `orgClients` is undefined when the caller may not read the org tier.
+ * One row per client, in creation order: neither choosing a default nor changing an access moves a
+ * row. `orgList` is undefined when the caller may not read the organization's list; the space list
+ * is undefined in « Tous les espaces », where no space is the working one.
  */
-export function mergeClientTiers(
-  spaceClients: readonly IntegrationClient[],
-  orgClients: readonly IntegrationClient[] | undefined,
-  defaults: Pick<IntegrationClientList, "default" | "org_default_ref"> = {
-    default: null,
-    org_default_ref: null,
-  },
+export function clientRows(
+  spaceList: IntegrationClientList | undefined,
+  orgList: IntegrationClientList | undefined,
 ): ClientRow[] {
-  const spaceChoiceRef = defaults.default?.inherited ? null : defaults.default?.client_ref;
+  const here = new Set((spaceList?.clients ?? []).map((client) => client.client_ref));
+  const spaceChoiceRef = spaceList?.default?.inherited ? null : spaceList?.default?.client_ref;
+  const orgDefaultRef = (orgList ?? spaceList)?.org_default_ref ?? null;
   const rows = new Map<string, ClientRow>();
-  for (const client of spaceClients) {
+  for (const client of [...(orgList?.clients ?? []), ...(spaceList?.clients ?? [])]) {
+    if (rows.has(client.client_ref)) continue;
     rows.set(client.client_ref, {
       client,
-      level: client.source,
+      reachesHere: here.has(client.client_ref),
       spaceChoice: client.client_ref === spaceChoiceRef,
-      orgDefault: client.client_ref === defaults.org_default_ref,
-      defaultSpaceIds: [],
-      inSpaceList: true,
-      inOrgList: false,
-      connectionCount: client.connection_count,
+      orgDefault: client.client_ref === orgDefaultRef,
+      defaultSpaceIds: client.default_in_space_ids ?? [],
     });
-  }
-  for (const client of orgClients ?? []) {
-    const row = rows.get(client.client_ref);
-    if (row) {
-      row.inOrgList = true;
-      row.defaultSpaceIds = client.default_in_space_ids ?? [];
-      row.connectionCount = client.connection_count;
-    } else {
-      rows.set(client.client_ref, {
-        client,
-        level: client.source,
-        spaceChoice: false,
-        orgDefault: client.client_ref === defaults.org_default_ref,
-        defaultSpaceIds: client.default_in_space_ids ?? [],
-        inSpaceList: false,
-        inOrgList: true,
-        connectionCount: client.connection_count,
-      });
-    }
   }
   return [...rows.values()].sort(
     (a, b) =>
@@ -135,6 +102,94 @@ export function defaultBadges(row: ClientRow, workingSpaceId: string | null): De
   ];
 }
 
+// ─────────────────────────────────────────────
+// Access
+// ─────────────────────────────────────────────
+
+/** A client's access as the wire carries it: `PUT .../access`'s body, the complete state. */
+export interface ClientAccess {
+  personal_spaces: "none" | "all";
+  all_team_spaces: boolean;
+  space_ids: string[];
+}
+
+/** The access of a client registered for the whole organization: every space, present and future. */
+export const WHOLE_ORGANIZATION_ACCESS: ClientAccess = {
+  personal_spaces: "all",
+  all_team_spaces: true,
+  space_ids: [],
+};
+
+export function clientAccessOf(client: IntegrationClient): ClientAccess {
+  return {
+    personal_spaces: client.personal_spaces,
+    all_team_spaces: client.all_team_spaces,
+    space_ids: [...client.space_ids],
+  };
+}
+
+/** It reaches every space of the organization, present and future: what an org default must. */
+export function reachesEverySpace(
+  access: Pick<ClientAccess, "personal_spaces" | "all_team_spaces">,
+) {
+  return access.personal_spaces === "all" && access.all_team_spaces;
+}
+
+/**
+ * The body `PUT .../access` is sent: chosen spaces only without the team axis, never the home,
+ * sorted and once each (the server refuses chosen spaces beside `all_team_spaces`).
+ */
+export function clientAccessBody(access: ClientAccess, homeSpaceId: string): ClientAccess {
+  return {
+    personal_spaces: access.personal_spaces,
+    all_team_spaces: access.all_team_spaces,
+    space_ids: access.all_team_spaces
+      ? []
+      : [...new Set(access.space_ids)].filter((id) => id !== homeSpaceId).sort(),
+  };
+}
+
+/** Whether `next` leaves spaces `current` reached: their connections through it stop serving there. */
+export function accessNarrows(current: ClientAccess, next: ClientAccess): boolean {
+  if (current.personal_spaces === "all" && next.personal_spaces !== "all") return true;
+  if (next.all_team_spaces) return false;
+  if (current.all_team_spaces) return true;
+  return current.space_ids.some((id) => !next.space_ids.includes(id));
+}
+
+/** Whether two accesses are the same state (the dialog's « Enregistrer » is off until they differ). */
+export function sameAccess(a: ClientAccess, b: ClientAccess): boolean {
+  return (
+    a.personal_spaces === b.personal_spaces &&
+    a.all_team_spaces === b.all_team_spaces &&
+    a.space_ids.length === b.space_ids.length &&
+    [...a.space_ids].sort().every((id, i) => id === [...b.space_ids].sort()[i])
+  );
+}
+
+/** How the « Accès » column sums a client up. */
+export type AccessSummary =
+  | { kind: "everywhere" }
+  | { kind: "home" }
+  | { kind: "parts"; personal: boolean; allTeams: boolean; teamCount: number };
+
+export function accessSummary(client: IntegrationClient): AccessSummary {
+  if (reachesEverySpace(client)) return { kind: "everywhere" };
+  const personal = client.personal_spaces === "all";
+  if (!personal && !client.all_team_spaces && client.space_ids.length === 0)
+    return { kind: "home" };
+  return {
+    kind: "parts",
+    personal,
+    allTeams: client.all_team_spaces,
+    teamCount: client.space_ids.length,
+  };
+}
+
+// ─────────────────────────────────────────────
+// Defaults
+// ─────────────────────────────────────────────
+
 /** A client a default may be: registered by hand or adopted from the platform, and still served. */
 function mayBeDefault({ client }: ClientRow): boolean {
   return !client.auto_provisioned && client.available;
@@ -143,36 +198,36 @@ function mayBeDefault({ client }: ClientRow): boolean {
 export interface DefaultClientChoice {
   clientRef: string;
   name: string;
-  level: ClientLevel;
+  /** It reaches every space: a connection it mints serves wherever it is shared. */
+  everywhere: boolean;
 }
 
-function choiceOf({ client, level }: ClientRow): DefaultClientChoice {
-  return { clientRef: client.client_ref, name: clientDisplayName(client), level };
+function choiceOf({ client }: ClientRow): DefaultClientChoice {
+  return {
+    clientRef: client.client_ref,
+    name: clientDisplayName(client),
+    everywhere: reachesEverySpace(client),
+  };
 }
 
-/** The clients the working space may choose as its default: every usable one, in table order. */
+/** The clients the working space may choose as its default: every usable one reaching it. */
 export function spaceDefaultChoices(rows: readonly ClientRow[]): DefaultClientChoice[] {
-  return rows.filter((row) => row.inSpaceList && mayBeDefault(row)).map(choiceOf);
-}
-
-/** A usable client of the working space's own, other than `except`. */
-function hasOwnUsableClient(rows: readonly ClientRow[], except?: ClientRow): boolean {
-  return rows.some(
-    (row) => row !== except && row.level === "space" && row.inSpaceList && mayBeDefault(row),
-  );
+  return rows.filter((row) => row.reachesHere && mayBeDefault(row)).map(choiceOf);
 }
 
 /**
  * The server refuses « inherit » (`oauth_client_default_missing`) while the org has no default and
- * the space has a usable client of its own.
+ * a usable client reaches the space.
  */
 export function inheritRefused(rows: readonly ClientRow[]): boolean {
-  return !rows.some((row) => row.orgDefault) && hasOwnUsableClient(rows);
+  return (
+    !rows.some((row) => row.orgDefault) && rows.some((row) => row.reachesHere && mayBeDefault(row))
+  );
 }
 
-/** The clients the organization may choose as its default, in table order. */
+/** The clients the organization may choose as its default: those reaching every space. */
 export function orgDefaultChoices(rows: readonly ClientRow[]): DefaultClientChoice[] {
-  return rows.filter((row) => row.inOrgList && mayBeDefault(row)).map(choiceOf);
+  return rows.filter((row) => reachesEverySpace(row.client) && mayBeDefault(row)).map(choiceOf);
 }
 
 /** The value of the space field's « inherit » option; never sent, see {@link spaceDefaultBody}. */
@@ -206,17 +261,17 @@ export function clientDisplayName(client: IntegrationClient): string {
 export type ClientOrigin = "platform" | "own";
 
 /**
- * The platform clients a registration at `tier` may still adopt: the server refuses one the tier
- * already holds (`system_client_already_adopted`), so it is not offered.
+ * The platform clients a registration homed in `homeSpaceId` may still adopt: a space adopts each
+ * once (`system_client_already_adopted`), so one it holds is not offered.
  */
 export function adoptableSystemClientRefs(
   offeredRefs: readonly string[],
   clients: readonly IntegrationClient[],
-  tier: ClientLevel,
+  homeSpaceId: string | null,
 ): string[] {
   const adopted = new Set(
     clients
-      .filter((c) => c.source === tier && c.system_client_ref !== null)
+      .filter((c) => c.home_space_id === homeSpaceId && c.system_client_ref !== null)
       .map((c) => c.system_client_ref),
   );
   return offeredRefs.filter((ref) => !adopted.has(ref));
@@ -269,40 +324,27 @@ export type OAuthClientCreateInput =
  * else (the server refuses any other field); own credentials send a secret, or declare the client
  * public and send none, never a blank the server would have to interpret.
  */
-export function oauthClientCreateBody(input: OAuthClientCreateInput) {
-  if (input.origin === "platform") return { system_client_ref: input.systemClientRef };
+export function oauthClientCreateBody(input: OAuthClientCreateInput, access?: ClientAccess) {
+  const reach = access ? { access } : {};
+  if (input.origin === "platform") return { system_client_ref: input.systemClientRef, ...reach };
   const common = {
     client_id: input.clientId,
     ...(input.publicClient ? { token_endpoint_auth_method: "none" as const } : {}),
     ...(input.redirectUri ? { redirect_uri: input.redirectUri } : {}),
+    ...reach,
   };
   return input.publicClient ? common : { ...common, client_secret: input.clientSecret };
 }
 
 /**
- * The org default the server refuses to delete (`default_client_in_use`): only while the org list
- * is read and another manual org client could take its place.
+ * The org default the server refuses to delete or narrow (`default_client_in_use`): while another
+ * manual client reaching every space could take its place.
  */
 export function lockedOrgDefaultRef(rows: readonly ClientRow[]): string | null {
-  const org = rows.filter((row) => row.inOrgList && !row.client.auto_provisioned);
-  const current = org.find((row) => row.orgDefault);
-  return current && org.length > 1 ? current.client.client_ref : null;
-}
-
-/**
- * The working space's choice the server refuses to delete (`default_client_in_use`): while the org
- * has no default to fall back to and another usable client of the space's own could replace it.
- */
-export function lockedSpaceChoiceRef(rows: readonly ClientRow[]): string | null {
-  const current = rows.find((row) => row.spaceChoice);
-  if (!current || rows.some((row) => row.orgDefault)) return null;
-  return hasOwnUsableClient(rows, current) ? current.client.client_ref : null;
-}
-
-/** A client as a choice names it: « name · Organisation » or « name · Espace ». */
-export function clientChoiceLabel(
-  choice: Pick<DefaultClientChoice, "name" | "level">,
-  t: TFunction<"settings">,
-): string {
-  return `${choice.name} · ${t(choice.level === "org" ? "source.org" : "source.space")}`;
+  const current = rows.find((row) => row.orgDefault);
+  if (!current) return null;
+  const other = rows.some(
+    (row) => row !== current && !row.client.auto_provisioned && reachesEverySpace(row.client),
+  );
+  return other ? current.client.client_ref : null;
 }

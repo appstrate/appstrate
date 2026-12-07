@@ -286,7 +286,9 @@ describe("realtime — connection_update channel (actor + tenant filter)", () =>
     const { id: spaceB } = await seedSpace({ orgId: ctx.orgId, name: "Own client" });
     await db.insert(integrationOauthClients).values({
       orgId: ctx.orgId,
-      spaceId: spaceB,
+      homeSpaceId: spaceB,
+      personalSpaces: "none",
+      allTeamSpaces: false,
       integrationId: INTEG,
       authKey: "primary",
       clientId: "byo-app",

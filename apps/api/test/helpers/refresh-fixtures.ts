@@ -69,7 +69,9 @@ export async function seedPinnedClient(ctx: TestContext, tokenUrl: string): Prom
     .insert(integrationOauthClients)
     .values({
       orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
+      homeSpaceId: ctx.defaultSpaceId,
+      personalSpaces: "none",
+      allTeamSpaces: false,
       integrationId: GMAIL_PACKAGE_ID,
       authKey: "primary",
       clientId: "cid",

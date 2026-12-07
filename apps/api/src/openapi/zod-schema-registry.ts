@@ -136,6 +136,7 @@ import {
   setOrgDefaultSchema,
   oauthClientCreateSchema,
   oauthClientUpdateSchema,
+  clientAccessSchema,
   updateConnectionSchema,
   connectionAllTeamSpacesSchema,
   connectSessionSchema,
@@ -736,16 +737,10 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     description: "Select the default OAuth client for an integration auth",
   },
   {
-    method: "POST",
-    path: "/api/org-integrations/{scope}/{name}/auths/{authKey}/oauth-clients",
-    jsonSchema: toJsonSchema(oauthClientCreateSchema),
-    description: "Register an org-level integration OAuth client",
-  },
-  {
-    method: "PATCH",
-    path: "/api/org-integrations/{scope}/{name}/oauth-clients/{clientId}",
-    jsonSchema: toJsonSchema(oauthClientUpdateSchema),
-    description: "Update an org-level integration OAuth client",
+    method: "PUT",
+    path: "/api/integrations/{packageId}/oauth-clients/{clientId}/access",
+    jsonSchema: toJsonSchema(clientAccessSchema),
+    description: "Set where an integration OAuth client serves",
   },
   {
     method: "PUT",

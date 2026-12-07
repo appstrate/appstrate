@@ -120,7 +120,9 @@ describe("org-scope connections across spaces", () => {
   async function seedSpaceClient(spaceId: string): Promise<void> {
     await db.insert(integrationOauthClients).values({
       orgId: ctx.orgId,
-      spaceId,
+      homeSpaceId: spaceId,
+      personalSpaces: "none",
+      allTeamSpaces: false,
       integrationId: INTEGRATION,
       authKey: AUTH,
       clientId: "byo-app",
