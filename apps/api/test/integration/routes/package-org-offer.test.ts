@@ -38,7 +38,12 @@ import {
   seedSpace,
   seedSpacePackage,
 } from "../../helpers/seed.ts";
-import { isPackageActiveHere, updateSpacePackage } from "../../../src/services/space-packages.ts";
+import {
+  activatePackage,
+  deactivatePackage,
+  isPackageActiveHere,
+  updateSpacePackage,
+} from "../../../src/services/space-packages.ts";
 import { createSchedule } from "../../../src/services/scheduler.ts";
 import { readScheduleGovernance } from "../../../src/services/schedule-connections.ts";
 import { sharePackage } from "../../../src/services/package-shares.ts";
@@ -919,6 +924,7 @@ describe("a row created under the offer is a decision about the offer, not a pla
 
     const outcome = await db.transaction((tx) =>
       reconcilePlacementsAfterRehome(tx, {
+        orgId: ctx.orgId,
         packageId: AGENT,
         newHomeSpaceId: third,
         previousHome: { spaceId: teamId, keep: false },
@@ -928,6 +934,30 @@ describe("a row created under the offer is a decision about the offer, not a pla
     expect(await rowIn(teamId, AGENT)).toMatchObject({ enabled: false, placedByOffer: true });
   });
 
+  it("the doors refuse a space outside the organization, or none, as a 404", async () => {
+    const foreign = await createTestContext({ orgSlug: "foreign" });
+    for (const spaceId of [foreign.defaultSpaceId, "spc_missing"]) {
+      const scope = { orgId: ctx.orgId, spaceId };
+      await expect(activatePackage(scope, AGENT)).rejects.toMatchObject({ status: 404 });
+      await expect(deactivatePackage(scope, AGENT)).rejects.toMatchObject({ status: 404 });
+      await expect(updateSpacePackage(scope, AGENT, { proxyId: null })).rejects.toMatchObject({
+        status: 404,
+      });
+      await expect(
+        sharePackage({
+          packageId: AGENT,
+          spaceId,
+          orgId: ctx.orgId,
+          placeAs: { sharedBy: ctx.user.id, authorizeHome: () => true },
+          enabled: true,
+        }),
+      ).rejects.toMatchObject({ status: 404 });
+    }
+    expect(await db.select().from(spacePackages).where(eq(spacePackages.packageId, AGENT))).toEqual(
+      [],
+    );
+  });
+
   it("a row of the new home is no offer row: withdrawing the offer after the move keeps it", async () => {
     const third = await teamSpace("Third", "closed");
     await offer(teamHeaders(), AGENT);
@@ -935,6 +965,7 @@ describe("a row created under the offer is a decision about the offer, not a pla
     const schedule = await armedIn(third);
     await db.transaction((tx) =>
       reconcilePlacementsAfterRehome(tx, {
+        orgId: ctx.orgId,
         packageId: AGENT,
         newHomeSpaceId: third,
         previousHome: { spaceId: teamId, keep: true },

@@ -26,7 +26,7 @@ import { decrementOrgFileBytes, storageKeyToDeletionJob } from "./files.ts";
 import { runWorkspaceDeletionJobs } from "./run-workspace-storage.ts";
 import { packageStorageDeletionJobs } from "./package-storage-deletion.ts";
 import { isPlacedElsewhere } from "./package-placement.ts";
-import { retractPersonalOffersFromConvertedSpace } from "./package-org-offers.ts";
+import { retractOffersFromSpaces } from "./package-org-offers.ts";
 import { removeScheduleJobs } from "./scheduler.ts";
 import { countInProgressRuns } from "./state/runs.ts";
 import {
@@ -717,7 +717,7 @@ export async function orphanPersonalSpaces(
  *
  * A team space is outside the reach of an offer that takes no team space
  * (`all_team_spaces = false`, RBAC spec §6.10), so the space loses what stood on
- * such an offer, in the same transaction (`retractPersonalOffersFromConvertedSpace`);
+ * such an offer, in the same transaction (`retractOffersFromSpaces`);
  * a real share and a system package's own row stay.
  *
  * The 404-vs-409 decision belongs to {@link assertSpaceAdminAct}, which the
@@ -759,7 +759,7 @@ export async function convertPersonalSpaceToTeam(
       .set({ ownerUserId: null, orphanedAt: null, updatedAt: new Date() })
       .where(eq(spaces.id, spaceId))
       .returning();
-    const disabledScheduleIds = await retractPersonalOffersFromConvertedSpace(tx, orgId, spaceId);
+    const disabledScheduleIds = await retractOffersFromSpaces(tx, orgId, eq(spaces.id, spaceId));
     const added = await shareConnectionsWithNewSpace(tx, orgId, spaceId);
     return { space: space!, added, disabledScheduleIds };
   });
@@ -891,7 +891,7 @@ export async function emptyAndDeletePersonalSpace(
     for (const pkg of homed) {
       // PLACED elsewhere — the ONE placement rule, asked of every space but the
       // one being emptied, by the module that owns it.
-      if (await isPlacedElsewhere(tx, { packageId: pkg.id, exceptSpaceId: spaceId })) {
+      if (await isPlacedElsewhere(tx, { orgId, packageId: pkg.id, exceptSpaceId: spaceId })) {
         if (!defaultSpace) {
           throw conflict(
             "organization_has_no_default_space",

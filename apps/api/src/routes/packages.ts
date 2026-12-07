@@ -1932,6 +1932,7 @@ export function createPackagesRouter() {
         // `locked`, not `pkg`: the space left is the one this transaction holds.
         const rehome = locked.homeSpaceId
           ? await reconcilePlacementsAfterRehome(tx, {
+              orgId,
               packageId,
               newHomeSpaceId: target,
               previousHome: { spaceId: locked.homeSpaceId, keep: body.keep_in_previous_home },

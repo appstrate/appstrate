@@ -17,10 +17,8 @@ import { seedOrgOffer, seedPackage, seedSpace } from "../../helpers/seed.ts";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
 import { lockOrganizationRow, type Tx } from "../../../src/lib/db-helpers.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
-import {
-  retractAdminOffersFromPersonalSpace,
-  retractPersonalOffersFromConvertedSpace,
-} from "../../../src/services/package-org-offers.ts";
+import { reconcilePlacementsAfterRehome } from "../../../src/services/package-placement.ts";
+import { retractOffersFromSpaces } from "../../../src/services/package-org-offers.ts";
 
 const AGENT = "@door-race/agent";
 
@@ -54,14 +52,14 @@ describeRequiresPostgres("an activation door serializes with a shrinking reach",
       eq(organizationMembers.userId, ownerId),
     );
     await tx.update(organizationMembers).set({ role: "member" }).where(member);
-    await retractAdminOffersFromPersonalSpace(tx, ctx.orgId, ownerId);
+    await retractOffersFromSpaces(tx, ctx.orgId, eq(spaces.ownerUserId, ownerId));
   };
   const convert = async (tx: Tx) => {
     await tx
       .update(spaces)
       .set({ ownerUserId: null, orphanedAt: null })
       .where(eq(spaces.id, spaceId));
-    await retractPersonalOffersFromConvertedSpace(tx, ctx.orgId, spaceId);
+    await retractOffersFromSpaces(tx, ctx.orgId, eq(spaces.id, spaceId));
   };
 
   for (const [name, offer, shrink, refusal] of [
@@ -92,4 +90,33 @@ describeRequiresPostgres("an activation door serializes with a shrinking reach",
       expect(await db.select().from(spacePackages)).toEqual([]);
     });
   }
+
+  it("a home move reads the reach behind the organization row lock", async () => {
+    const teamId = (await seedSpace({ orgId: ctx.orgId, name: "Team" })).id;
+    await seedOrgOffer(ctx.orgId, AGENT, { personalSpaces: "admins", allTeamSpaces: false });
+    const locked = Promise.withResolvers<number>();
+    const release = Promise.withResolvers<void>();
+    const blocker = db.transaction(async (tx) => {
+      await lockOrganizationRow(tx, ctx.orgId);
+      locked.resolve(await backendPid(tx));
+      await release.promise;
+    });
+    const blockerPid = await locked.promise;
+    const move = db.transaction((tx) =>
+      reconcilePlacementsAfterRehome(tx, {
+        orgId: ctx.orgId,
+        packageId: AGENT,
+        newHomeSpaceId: teamId,
+        previousHome: { spaceId: ctx.defaultSpaceId, keep: false },
+      }),
+    );
+    move.catch(() => {});
+    try {
+      await waitsOn(blockerPid);
+    } finally {
+      release.resolve();
+      await blocker;
+    }
+    await move;
+  });
 });

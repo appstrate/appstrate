@@ -53,16 +53,25 @@ export type DbOrTx = typeof db | Tx;
 
 /**
  * Locks the organization row: the one lock that orders writes to the org's owner set and roles,
- * the creation or conversion of its team spaces, and all-spaces sharing consent, so each
- * of these sees the others' committed rows. NO KEY UPDATE: child inserts take FOR KEY SHARE on
- * this row and must not queue behind it.
+ * the creation or conversion of its team spaces, all-spaces sharing consent and package offers'
+ * reach, so each of these sees the others' committed rows.
+ *
+ * `"no key update"` (the default) is the reach writers' mode: child inserts take FOR KEY SHARE on
+ * this row and must not queue behind it. `"share"` is for transactions that only read the reach
+ * (the package doors): they exclude the writers and run alongside one another. A transaction that
+ * holds `"share"` never asks for `"no key update"` afterwards: two such transactions would
+ * deadlock on the upgrade.
  */
-export async function lockOrganizationRow(tx: Tx, orgId: string): Promise<void> {
+export async function lockOrganizationRow(
+  tx: Tx,
+  orgId: string,
+  mode: "share" | "no key update" = "no key update",
+): Promise<void> {
   const [org] = await tx
     .select({ id: organizations.id })
     .from(organizations)
     .where(eq(organizations.id, orgId))
-    .for("no key update");
+    .for(mode);
   if (!org) throw notFound("Organization not found");
 }
 

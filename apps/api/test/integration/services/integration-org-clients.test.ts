@@ -1139,7 +1139,9 @@ describe("org-level integration OAuth clients", () => {
       await seedSpacePackage(spaceB.spaceId, INTEGRATION, { enabled: true });
       await setSpaceDefaultIntegrationClient(spaceB, INTEGRATION, AUTH_KEY, orgClient);
       expect(await choiceOf(spaceB)).toBe(orgClient);
-      await db.transaction((tx) => withdrawPlacement(tx, INTEGRATION, spaceB.spaceId));
+      await db.transaction((tx) =>
+        withdrawPlacement(tx, spaceB.orgId, INTEGRATION, spaceB.spaceId),
+      );
       expect(await choiceOf(spaceB)).toBeUndefined();
       expect((await listIntegrationClients(spaceB, INTEGRATION, AUTH_KEY)).default).toEqual({
         client_ref: orgClient,

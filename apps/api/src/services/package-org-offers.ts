@@ -105,21 +105,24 @@ async function keepTeamSpaces(
   return kept.map((row) => row.spaceId);
 }
 
-const NO_RETRACTION = { disabledScheduleIds: [], keptSpaceIds: [] };
+type Retraction = { disabledScheduleIds: string[]; keptSpaceIds: string[] };
+
+function noRetraction(): Retraction {
+  return { disabledScheduleIds: [], keptSpaceIds: [] };
+}
 
 /**
- * The tail of every reach change: under the organization row lock, keep the team spaces when the
- * team axis is left (`leavesTeamAxis`), then retract the offer from the spaces it no longer
- * reaches.
+ * The tail of a reach change that narrows: under the organization row lock, keep the team spaces
+ * when the team axis is left (`leavesTeamAxis`), then retract the offer from the spaces it no
+ * longer reaches.
  */
 async function changeReach(
   tx: Tx,
   orgId: string,
   pkg: { id: string; homeSpaceId: string | null },
   actor: string,
-  leavesTeamAxis: boolean,
-): Promise<{ disabledScheduleIds: string[]; keptSpaceIds: string[] }> {
-  await lockOrganizationRow(tx, orgId);
+  { leavesTeamAxis }: { leavesTeamAxis: boolean },
+): Promise<Retraction> {
   const keptSpaceIds = leavesTeamAxis ? await keepTeamSpaces(tx, orgId, pkg, actor) : [];
   return {
     disabledScheduleIds: await retractOfferFromSpaces(tx, pkg, eq(spaces.orgId, orgId)),
@@ -127,10 +130,71 @@ async function changeReach(
   };
 }
 
+type OfferWrite = Retraction & {
+  outcome: "created" | "changed" | "unchanged" | "removed";
+  /** The offer before this write: set for `changed` and `removed`. */
+  previous: OrgOffer | null;
+};
+
 /**
- * Offer `packageId` with the reach `offer`, idempotently. A narrower reach retracts, except on the
- * team axis.
+ * The one offer write: set the reach to `next`, or withdraw the offer (`null`), idempotently. A
+ * change takes the organization row lock; the retraction runs only when the reach narrows.
  */
+async function setOrgOffer(
+  params: {
+    orgId: string;
+    packageId: string;
+    actor: string;
+    authorizeHome: PlacementAuthority["authorizeHome"];
+  },
+  next: OrgOffer | null,
+): Promise<OfferWrite> {
+  const { orgId, packageId, actor, authorizeHome } = params;
+  return db.transaction(async (tx): Promise<OfferWrite> => {
+    const pkg = await loadOfferablePackage(tx, orgId, packageId, authorizeHome);
+    const previous = pkg.orgOffer;
+    const unchanged = { outcome: "unchanged", previous: null, ...noRetraction() } as const;
+    if (
+      previous?.personalSpaces === next?.personalSpaces &&
+      previous?.allTeamSpaces === next?.allTeamSpaces
+    ) {
+      return unchanged;
+    }
+    const activeEverywhere = isActiveEverywhereByDefault(pkg);
+    if (next !== null && activeEverywhere) {
+      throw invalidRequest(
+        `'${packageId}' is already active in every space by the deployment's default: an offer would change nothing.`,
+      );
+    }
+    const thisOffer = and(
+      eq(orgPackageOffers.orgId, orgId),
+      eq(orgPackageOffers.packageId, packageId),
+    );
+    if (previous === null) {
+      if (pkg.homeSpaceId !== null) await assertHasPublishedVersion(pkg.id, tx);
+      const inserted = await tx
+        .insert(orgPackageOffers)
+        .values({ orgId, packageId, offeredBy: actor, ...next! })
+        .onConflictDoNothing()
+        .returning({ packageId: orgPackageOffers.packageId });
+      return inserted.length > 0 ? { ...unchanged, outcome: "created" } : unchanged;
+    }
+    if (next === null) await tx.delete(orgPackageOffers).where(thisOffer);
+    else await tx.update(orgPackageOffers).set(next).where(thisOffer);
+    const outcome = next === null ? "removed" : "changed";
+    // A reach change serializes with the doors, which read the reach under this row.
+    await lockOrganizationRow(tx, orgId);
+    if (activeEverywhere || !offerReachesBeyond(previous, next)) {
+      return { outcome, previous, ...noRetraction() };
+    }
+    const retraction = await changeReach(tx, orgId, pkg, actor, {
+      leavesTeamAxis: previous.allTeamSpaces && next?.allTeamSpaces !== true,
+    });
+    return { outcome, previous, ...retraction };
+  });
+}
+
+/** Offer `packageId` with the reach `offer`, idempotently. A narrower reach retracts. */
 export async function offerPackageToOrg(params: {
   orgId: string;
   packageId: string;
@@ -143,46 +207,9 @@ export async function offerPackageToOrg(params: {
   disabledScheduleIds: string[];
   keptSpaceIds: string[];
 }> {
-  const { orgId, packageId, offeredBy, offer, authorizeHome } = params;
-  return db.transaction(async (tx) => {
-    const pkg = await loadOfferablePackage(tx, orgId, packageId, authorizeHome);
-    if (
-      pkg.orgOffer !== null &&
-      pkg.orgOffer.personalSpaces === offer.personalSpaces &&
-      pkg.orgOffer.allTeamSpaces === offer.allTeamSpaces
-    ) {
-      return { created: false, previous: null, ...NO_RETRACTION };
-    }
-    if (isActiveEverywhereByDefault(pkg)) {
-      throw invalidRequest(
-        `'${packageId}' is already active in every space by the deployment's default: an offer would change nothing.`,
-      );
-    }
-    if (pkg.orgOffer !== null) {
-      await tx
-        .update(orgPackageOffers)
-        .set(offer)
-        .where(and(eq(orgPackageOffers.orgId, orgId), eq(orgPackageOffers.packageId, packageId)));
-      return {
-        created: false,
-        previous: pkg.orgOffer,
-        ...(await changeReach(
-          tx,
-          orgId,
-          pkg,
-          offeredBy,
-          pkg.orgOffer.allTeamSpaces && !offer.allTeamSpaces,
-        )),
-      };
-    }
-    if (pkg.homeSpaceId !== null) await assertHasPublishedVersion(pkg.id, tx);
-    const inserted = await tx
-      .insert(orgPackageOffers)
-      .values({ orgId, packageId, offeredBy, ...offer })
-      .onConflictDoNothing()
-      .returning({ packageId: orgPackageOffers.packageId });
-    return { created: inserted.length > 0, previous: null, ...NO_RETRACTION };
-  });
+  const { offeredBy, offer, ...rest } = params;
+  const { outcome, ...written } = await setOrgOffer({ ...rest, actor: offeredBy }, offer);
+  return { created: outcome === "created", ...written };
 }
 
 /**
@@ -225,8 +252,7 @@ export async function offerClosureWarnings(
 
 /**
  * Withdraw the offer, idempotently. The team spaces are kept, the rest lose what stood on the
- * offer.
- * The caller removes the disabled schedules' jobs once committed.
+ * offer. The caller removes the disabled schedules' jobs once committed.
  */
 export async function withdrawOrgOffer(params: {
   orgId: string;
@@ -234,70 +260,34 @@ export async function withdrawOrgOffer(params: {
   withdrawnBy: string;
   authorizeHome: PlacementAuthority["authorizeHome"];
 }): Promise<{ removed: boolean; disabledScheduleIds: string[]; keptSpaceIds: string[] }> {
-  const { orgId, packageId, withdrawnBy, authorizeHome } = params;
-  return db.transaction(async (tx) => {
-    const pkg = await loadOfferablePackage(tx, orgId, packageId, authorizeHome);
-    const removed = await tx
-      .delete(orgPackageOffers)
-      .where(and(eq(orgPackageOffers.orgId, orgId), eq(orgPackageOffers.packageId, packageId)))
-      .returning({ packageId: orgPackageOffers.packageId });
-    if (removed.length === 0) return { removed: false, ...NO_RETRACTION };
-    if (isActiveEverywhereByDefault(pkg)) return { removed: true, ...NO_RETRACTION };
-    return {
-      removed: true,
-      ...(await changeReach(tx, orgId, pkg, withdrawnBy, pkg.orgOffer?.allTeamSpaces === true)),
-    };
-  });
-}
-
-/**
- * A demoted or departed admin's personal space leaves the `admins` offers. Under the organization
- * row lock.
- */
-export async function retractAdminOffersFromPersonalSpace(
-  tx: Tx,
-  orgId: string,
-  userId: string,
-): Promise<string[]> {
-  return retractOffersFromSpaces(
-    tx,
-    orgId,
-    eq(orgPackageOffers.personalSpaces, "admins"),
-    and(eq(spaces.orgId, orgId), eq(spaces.ownerUserId, userId)),
+  const { withdrawnBy, ...rest } = params;
+  const { outcome, disabledScheduleIds, keptSpaceIds } = await setOrgOffer(
+    { ...rest, actor: withdrawnBy },
+    null,
   );
+  return { removed: outcome === "removed", disabledScheduleIds, keptSpaceIds };
 }
 
 /**
- * A personal space turned team space leaves the offers that take no team space. Under the
+ * Retract every offer of `orgId` from the spaces matching `spaceFilter` it no longer reaches
+ * (a demoted or departed admin's personal space, a personal space turned team space). Under the
  * organization row lock.
  */
-export async function retractPersonalOffersFromConvertedSpace(
+export async function retractOffersFromSpaces(
   tx: Tx,
   orgId: string,
-  spaceId: string,
-): Promise<string[]> {
-  return retractOffersFromSpaces(
-    tx,
-    orgId,
-    eq(orgPackageOffers.allTeamSpaces, false),
-    and(eq(spaces.orgId, orgId), eq(spaces.id, spaceId)),
-  );
-}
-
-async function retractOffersFromSpaces(
-  tx: Tx,
-  orgId: string,
-  offers: SQL,
-  lost: SQL | undefined,
+  spaceFilter: SQL,
 ): Promise<string[]> {
   const offered = await tx
     .select({ id: packages.id, homeSpaceId: packages.homeSpaceId })
     .from(orgPackageOffers)
     .innerJoin(packages, eq(packages.id, orgPackageOffers.packageId))
-    .where(and(eq(orgPackageOffers.orgId, orgId), offers));
+    .where(eq(orgPackageOffers.orgId, orgId));
   const disabled: string[] = [];
   for (const pkg of offered) {
-    disabled.push(...(await retractOfferFromSpaces(tx, pkg, lost)));
+    disabled.push(
+      ...(await retractOfferFromSpaces(tx, pkg, and(eq(spaces.orgId, orgId), spaceFilter))),
+    );
   }
   return disabled;
 }

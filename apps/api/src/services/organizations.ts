@@ -93,7 +93,7 @@ import type { ConnectionShare, RevokedSpaceAssignment } from "./space-members.ts
 import { assignableRolesForMember, canRemoveMember } from "@appstrate/shared-types";
 import { endOAuthAccessInOrg } from "./oauth-token-revocation.ts";
 import { emitEvent } from "../lib/modules/module-loader.ts";
-import { retractAdminOffersFromPersonalSpace } from "./package-org-offers.ts";
+import { retractOffersFromSpaces } from "./package-org-offers.ts";
 
 interface OrgResult {
   id: string;
@@ -724,7 +724,7 @@ async function removeMemberInTx(
   // The orphaned personal space leaves the admins' offers, after the disable above so the member's
   // own schedules keep `actor_left_org`.
   const offerSchedules = hasFullAccess(role)
-    ? await retractAdminOffersFromPersonalSpace(tx, orgId, userId)
+    ? await retractOffersFromSpaces(tx, orgId, eq(spaces.ownerUserId, userId))
     : [];
 
   return {
@@ -950,7 +950,7 @@ export async function updateMemberRole(
     });
     const offerSchedules =
       hasFullAccess(target.role) && !fullAccess
-        ? await retractAdminOffersFromPersonalSpace(tx, orgId, targetUserId)
+        ? await retractOffersFromSpaces(tx, orgId, eq(spaces.ownerUserId, targetUserId))
         : [];
     return {
       previousRole: target.role,

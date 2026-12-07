@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { OrgOfferWire } from "@appstrate/shared-types";
 import type { Context } from "hono";
 import { eq, and, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
@@ -87,7 +88,7 @@ interface LibraryPackage {
    * The offer to the organization, placed and active in the spaces it reaches that hold no row of
    * their own, on its two axes.
    */
-  org_offer: ReturnType<typeof orgOfferWire>;
+  org_offer: OrgOfferWire | null;
   /** Whether THIS caller may offer it or withdraw the offer (`PUT|DELETE …/org-offer`). */
   org_offerable: boolean;
   /** Active in every space by the deployment's default: an offer would change nothing. */
@@ -232,7 +233,11 @@ async function readPackageLibrary(
 
   const orgOffers = await listOrgOffers(orgId, packageIds);
   // Each space's kind, the in-memory twin's input (`offerReaches`).
-  const adminPersonalSpaceIds = await listAdminPersonalSpaceIds(orgId);
+  const adminPersonalSpaceIds = [...orgOffers.values()].some(
+    (offer) => offer.personalSpaces === "admins",
+  )
+    ? await listAdminPersonalSpaceIds(orgId)
+    : new Set<string>();
   const kindOf = (spaceId: string): OfferSpaceKind =>
     !personalSpaceIds.has(spaceId)
       ? "team"

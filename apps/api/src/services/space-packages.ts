@@ -5,9 +5,10 @@
  * packages within a space context.
  *
  * `space_packages` is the placement: one row per (package, space) carrying
- * `enabled`, model, proxy and input settings (RBAC spec §6.10). The doors here
- * create rows; outside the home only {@link placePackage} does. Deactivating
- * keeps the row; only `withdrawPlacement` deletes it.
+ * `enabled`, model, proxy and input settings (RBAC spec §6.10). Outside the home a row is
+ * created by {@link placePackage} (a share) and by the offer writer's `upsertPlacements`
+ * (`keepTeamSpaces`); deactivating keeps it, and the one delete is `withdrawPlacements`.
+ * Lock order: `packages`, the organization row, `space_packages`.
  */
 
 import { eq, and, getTableColumns, inArray, sql, type SQL } from "drizzle-orm";
@@ -45,7 +46,7 @@ import {
 import type { PackageType } from "@appstrate/core/validation";
 import type { ResolvedRunConfig } from "@appstrate/shared-types";
 import type { OrgScope, SpaceScope } from "../lib/scope.ts";
-import { assertSpaceInScope, spaceListingOrder } from "./spaces.ts";
+import { spaceListingOrder } from "./spaces.ts";
 import {
   offerReachesSpaceSql,
   placementReadFilter,
@@ -119,7 +120,11 @@ export async function lockPlaceablePackage(
   return pkg;
 }
 
-/** {@link lockPlaceablePackage}, then the space's reach; a personal space's reach is re-read behind the organization row lock. */
+/**
+ * {@link lockPlaceablePackage}, then the space's reach; a personal space's reach is re-read behind
+ * the organization row lock (shared: it excludes the reach writers only). 404 when the space is
+ * not in the organization.
+ */
 export async function loadPlaceablePackage(tx: Tx, scope: SpaceScope, packageId: string) {
   const pkg = await lockPlaceablePackage(tx, scope.orgId, packageId, "share");
   const readSpace = async () => {
@@ -131,11 +136,12 @@ export async function loadPlaceablePackage(tx: Tx, scope: SpaceScope, packageId:
       .from(spaces)
       .where(and(eq(spaces.id, scope.spaceId), eq(spaces.orgId, scope.orgId)))
       .limit(1);
-    return space ?? { inPersonalSpace: false, offerReachesHere: false };
+    if (!space) throw notFound(`Space '${scope.spaceId}' not found in this organization`);
+    return space;
   };
   let space = await readSpace();
   if (space.inPersonalSpace && space.offerReachesHere && pkg.homeSpaceId !== scope.spaceId) {
-    await lockOrganizationRow(tx, scope.orgId);
+    await lockOrganizationRow(tx, scope.orgId, "share");
     space = await readSpace();
   }
   return { ...pkg, ...space };
@@ -311,15 +317,13 @@ export async function activatePackage(
   packageId: string,
   opts?: { placeAs?: PlacementAuthority },
 ): Promise<PackageActivation> {
-  await assertSpaceInScope(scope);
-
   // One transaction: the org-visibility check is atomic with the write.
   return db.transaction((tx) => activatePackageWithin(tx, scope, packageId, opts));
 }
 
 /**
  * {@link activatePackage}'s body inside the caller's transaction, for the home
- * move; the caller has already run {@link assertSpaceInScope}. `keepExistingDecision` leaves a
+ * move. `keepExistingDecision` leaves a
  * destination's existing on/off verdict alone (a move transfers authority, not
  * what a space runs).
  */
@@ -440,15 +444,13 @@ export async function deactivatePackage(
   scope: SpaceScope,
   packageId: string,
 ): Promise<{ changed: boolean }> {
-  await assertSpaceInScope(scope);
-  if (listRuntimeBoundSystemIntegrationIds().includes(packageId)) {
-    throw invalidRequest(
-      `'${packageId}' serves the run's own tools and stays active in every space.`,
-    );
-  }
-
   return db.transaction(async (tx) => {
     const pkg = await loadPlaceablePackage(tx, scope, packageId);
+    if (listRuntimeBoundSystemIntegrationIds().includes(packageId)) {
+      throw invalidRequest(
+        `'${packageId}' serves the run's own tools and stays active in every space.`,
+      );
+    }
     const existing = await currentPlacement(tx, packageId, scope.spaceId);
     const wasActive = isActiveHere(pkg, existing);
 

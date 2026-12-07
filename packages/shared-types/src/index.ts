@@ -663,6 +663,12 @@ export interface AgentListItem extends BasePackageListItem {
   scope: string | null;
 }
 
+/** An offer of a package to its organization, on its two reach axes (`null` where there is none). */
+export interface OrgOfferWire {
+  personal_spaces: OfferPersonalSpaces;
+  all_team_spaces: boolean;
+}
+
 /**
  * What the library says about one package in the space a detail was read from:
  * why it is placed there (`via`), whether the space runs it (`state`), who
@@ -674,7 +680,7 @@ export interface PackageAvailability {
   state: "active" | "inactive" | "none";
   shared_by: { user_id: string; name: string } | null;
   /** The offer to the organization on its two axes, `null` when there is none. */
-  org_offer: { personal_spaces: OfferPersonalSpaces; all_team_spaces: boolean } | null;
+  org_offer: OrgOfferWire | null;
   org_offerable: boolean;
   /** A system package the deployment activates in every space: it takes no offer. */
   active_by_default: boolean;

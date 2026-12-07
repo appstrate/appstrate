@@ -119,7 +119,7 @@ export async function revokePackageShare(params: {
       .where(and(eq(spaces.id, spaceId), eq(spaces.orgId, orgId), isNull(spaces.ownerUserId)))
       .limit(1);
     if (!target) throw notPlaced();
-    const { removed, disabledScheduleIds } = await withdrawPlacement(tx, packageId, spaceId);
+    const { removed, disabledScheduleIds } = await withdrawPlacement(tx, orgId, packageId, spaceId);
     // Thrown so the schedules' disable rolls back too.
     if (!removed) throw notPlaced();
     return { authority, disabledScheduleIds };

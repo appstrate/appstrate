@@ -31,8 +31,9 @@ import {
   spaces,
 } from "@appstrate/db/schema";
 import type { OfferPersonalSpaces } from "@appstrate/db/schema";
+import type { OrgOfferWire } from "@appstrate/shared-types";
 import { ORG_ROLES_WITH_FULL_ACCESS } from "@appstrate/core/permissions";
-import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
+import { lockOrganizationRow, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import { disableSchedules } from "./schedules-naming-connection.ts";
 
 /** An offer to the organization (`org_package_offers`). Never both `none` and `false`. */
@@ -41,7 +42,7 @@ export type OrgOffer = {
   allTeamSpaces: boolean;
 };
 
-export function orgOfferWire(offer: OrgOffer | null) {
+export function orgOfferWire(offer: OrgOffer | null): OrgOfferWire | null {
   return offer === null
     ? null
     : { personal_spaces: offer.personalSpaces, all_team_spaces: offer.allTeamSpaces };
@@ -138,6 +139,21 @@ export async function listOrgOffers(
   return new Map<string, OrgOffer>(rows.map(({ packageId, ...offer }) => [packageId, offer]));
 }
 
+/** Does an offer of `packageId` reach `spaceId`? One {@link offerReachesSpaceSql} read. */
+export async function offerReachesSpace(
+  spaceId: string,
+  packageId: string,
+  executor: DbOrTx = db,
+): Promise<boolean> {
+  const [row] = await executor
+    .select({ id: packages.id })
+    .from(packages)
+    .where(and(eq(packages.id, packageId), offerReachesSpaceSql(spaceId)))
+    .limit(1);
+  return row !== undefined;
+}
+
+/** The subset of `packageIds` an offer reaches `spaceId` with. */
 export async function listOffersReachingSpace(
   spaceId: string,
   packageIds: readonly string[],
@@ -145,24 +161,14 @@ export async function listOffersReachingSpace(
 ): Promise<Set<string>> {
   if (packageIds.length === 0) return new Set();
   const rows = await executor
-    .select({ packageId: orgPackageOffers.packageId })
-    .from(orgPackageOffers)
-    .innerJoin(offerSpace, eq(offerSpace.orgId, orgPackageOffers.orgId))
-    .where(
-      and(
-        eq(offerSpace.id, spaceId),
-        inArray(orgPackageOffers.packageId, [...packageIds]),
-        offerReachesOfferSpaceSql(),
-      ),
-    );
-  return new Set(rows.map((row) => row.packageId));
+    .select({ id: packages.id })
+    .from(packages)
+    .where(and(inArray(packages.id, [...packageIds]), offerReachesSpaceSql(spaceId)));
+  return new Set(rows.map((row) => row.id));
 }
 
-export async function listAdminPersonalSpaceIds(
-  orgId: string,
-  executor: DbOrTx = db,
-): Promise<Set<string>> {
-  const rows = await executor
+export async function listAdminPersonalSpaceIds(orgId: string): Promise<Set<string>> {
+  const rows = await db
     .select({ id: spaces.id })
     .from(spaces)
     .where(and(eq(spaces.orgId, orgId), adminPersonalSpaceSql(spaces)));
@@ -219,28 +225,21 @@ export function placementRowJoin(packageId: string | AnyPgColumn, spaceId: strin
 }
 
 /**
- * Is the package placed in any space other than `exceptSpaceId`? The personal-space sweeper
- * (`services/spaces.ts`) re-homes rather than deletes; an offer counts whatever its reach.
- * The org boundary is the caller's.
+ * Is the package placed in any space of `orgId` other than `exceptSpaceId`? The personal-space
+ * sweeper (`services/spaces.ts`) re-homes rather than deletes; an offer counts whatever its reach.
  */
 export async function isPlacedElsewhere(
   tx: DbOrTx,
-  params: { packageId: string; exceptSpaceId: string },
+  params: { orgId: string; packageId: string; exceptSpaceId: string },
 ): Promise<boolean> {
-  const { packageId, exceptSpaceId } = params;
+  const { orgId, packageId, exceptSpaceId } = params;
   const [row] = await tx
     .select({ spaceId: spacePackages.spaceId })
     .from(spacePackages)
     .where(and(eq(spacePackages.packageId, packageId), ne(spacePackages.spaceId, exceptSpaceId)))
     .limit(1);
   if (row) return true;
-  const [offer] = await tx
-    .select({ packageId: orgPackageOffers.packageId })
-    .from(orgPackageOffers)
-    .innerJoin(offerSpace, eq(offerSpace.orgId, orgPackageOffers.orgId))
-    .where(and(eq(offerSpace.id, exceptSpaceId), eq(orgPackageOffers.packageId, packageId)))
-    .limit(1);
-  return offer !== undefined;
+  return (await listOrgOffers(orgId, [packageId], tx)).has(packageId);
 }
 
 /**
@@ -254,12 +253,15 @@ export async function isPlacedElsewhere(
 export async function reconcilePlacementsAfterRehome(
   tx: Tx,
   params: {
+    orgId: string;
     packageId: string;
     newHomeSpaceId: string;
     previousHome: { spaceId: string; keep: boolean };
   },
 ): Promise<{ kept: boolean; disabledScheduleIds: string[] }> {
-  const { packageId, newHomeSpaceId, previousHome } = params;
+  const { orgId, packageId, newHomeSpaceId, previousHome } = params;
+  // Before any row lock: a reach writer holds the organization row while it edits rows.
+  await lockOrganizationRow(tx, orgId, "share");
   // A row in the home is never an offer row: it is the home's own, whatever it was before the move.
   await tx
     .update(spacePackages)
@@ -283,24 +285,32 @@ export async function reconcilePlacementsAfterRehome(
       .limit(1);
     if (row) return { kept: true, disabledScheduleIds: [] };
   }
-  const { disabledScheduleIds } = await withdrawPlacement(tx, packageId, previousHome.spaceId);
+  const { disabledScheduleIds } = await withdrawPlacement(
+    tx,
+    orgId,
+    packageId,
+    previousHome.spaceId,
+  );
   return { kept: false, disabledScheduleIds };
 }
 
 /**
- * Withdraw `packageId` from `spaceId`. Where an offer still reaches it, the row becomes an offer
- * row
- * (`enabled` and settings kept) and schedules stay armed. The org boundary is the caller's.
+ * Withdraw `packageId` from `spaceId` of `orgId`. The reach is read under the organization row
+ * lock (shared), so a concurrent reach change has committed or waits. Where an offer still
+ * reaches the space, the row becomes an offer row (`enabled` and settings kept) and schedules
+ * stay armed.
  *
  * @returns whether a placement went, and the disabled schedules, whose jobs the
  *   caller removes once committed.
  */
 export async function withdrawPlacement(
   tx: Tx,
+  orgId: string,
   packageId: string,
   spaceId: string,
 ): Promise<{ removed: boolean; disabledScheduleIds: string[] }> {
-  if ((await listOffersReachingSpace(spaceId, [packageId], tx)).has(packageId)) {
+  await lockOrganizationRow(tx, orgId, "share");
+  if (await offerReachesSpace(spaceId, packageId, tx)) {
     const kept = await tx
       .update(spacePackages)
       .set({ placedByOffer: true, sharedBy: null })
