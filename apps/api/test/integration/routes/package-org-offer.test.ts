@@ -628,17 +628,21 @@ describe("the offer reach", () => {
     expect(changed?.after).toMatchObject({ disabledScheduleIds: [armed.id] });
   });
 
-  it("a row a space writes with no offer reaching it is its own, and outlives a later offer", async () => {
-    await configure(member.personalSpaceId, CATALOG_SSH);
-    expect(await rowIn(member.personalSpaceId, CATALOG_SSH)).toMatchObject({
-      placedByOffer: false,
-    });
+  it("a row a team space writes with no offer reaching it is its own, and outlives a later offer", async () => {
+    const a = await teamSpace("A");
+    await configure(a, CATALOG_SSH);
+    expect(await rowIn(a, CATALOG_SSH)).toMatchObject({ placedByOffer: false });
     const headers = admin.headers(teamId);
-    expect((await offer(headers, CATALOG_SSH, PERSONAL)).status).toBe(200);
+    expect((await offer(headers, CATALOG_SSH, EVERYWHERE)).status).toBe(200);
     expect((await withdraw(headers, CATALOG_SSH)).status).toBe(200);
-    expect(await rowIn(member.personalSpaceId, CATALOG_SSH)).toMatchObject({
-      placedByOffer: false,
-    });
+    expect(await rowIn(a, CATALOG_SSH)).toMatchObject({ placedByOffer: false });
+  });
+
+  it("a personal space no offer reaches writes no row of a catalog integration", async () => {
+    let refusal: unknown;
+    await configure(member.personalSpaceId, CATALOG_SSH).catch((err: unknown) => (refusal = err));
+    expect(refusal).toMatchObject({ status: 409, code: "personal_space_takes_offers_only" });
+    expect(await rowIn(member.personalSpaceId, CATALOG_SSH)).toBeUndefined();
   });
 
   describe("when the owner of a personal space changes role or leaves", () => {
@@ -823,7 +827,39 @@ describe("the spaces chosen one by one", () => {
     expect(await auditsOf()).toHaveLength(0);
   });
 
-  it("turning the team axis off keeps running a pre-ticked space it reached without a row, for a caller who may not activate there", async () => {
+  it("turning the team axis off keeps running a pre-ticked space it reached without a row, for a caller who may not activate there, and names nothing of that space", async () => {
+    // The agent declares an integration `a` does not run: a caller allowed to activate would be told.
+    const needed = "@offers/needed";
+    await seedPackage({
+      id: needed,
+      orgId: ctx.orgId,
+      type: "integration",
+      homeSpaceId: teamId,
+      draftManifest: localIntegrationManifest({
+        name: needed,
+        auths: {
+          primary: {
+            type: "api_key",
+            authorizedUris: ["https://api.example.com/**"],
+            credentialFields: ["api_key"],
+            delivery: httpHeaderDelivery({ name: "Authorization", field: "api_key" }),
+          },
+        },
+        tools_policy: { search: {} },
+      }),
+    });
+    await seedPublishedVersion(needed, "1.0.0");
+    await seedPublishedVersion(AGENT, "0.2.0", {
+      manifest: {
+        name: AGENT,
+        version: "0.2.0",
+        type: "agent",
+        schema_version: "0.2",
+        dependencies: { integrations: { [needed]: "^1.0.0" } },
+        integrations_configuration: { [needed]: { tools: ["search"], required: true } },
+      },
+      content: "Do the thing.",
+    });
     const a = await teamSpace("A");
     expect((await offer(admin.headers(teamId), AGENT, TEAMS)).status).toBe(200);
     expect(await rowIn(a, AGENT)).toBeUndefined();
@@ -834,6 +870,8 @@ describe("the spaces chosen one by one", () => {
     expect(res.status, await res.clone().text()).toBe(200);
     expect(await rowIn(a, AGENT)).toMatchObject({ enabled: true, placedByOffer: false });
     expect(await activeIn(a)).toBe(true);
+    const { warnings } = (await res.json()) as { warnings: { code: string }[] };
+    expect(warnings.filter((w) => w.code === "integration_not_active")).toEqual([]);
   });
 
   it("answers the axis refusal of the item door before its version refusal", async () => {
@@ -1539,9 +1577,11 @@ describe("offering an agent names the integrations it leaves behind", () => {
     expect(await offerRows(LISTED)).toHaveLength(0);
   });
 
-  it("names, for each added space where it lands ON, the integrations the space does not run, as the item door does", async () => {
+  it("names, for each added space where it lands ON, the integrations that space does not run, as the item door does", async () => {
     const a = await teamSpace("A");
     const b = await teamSpace("B");
+    // `a` and `b` run one integration the home does not: the warnings are read in each added space.
+    for (const spaceId of [a, b]) await seedSpacePackage(spaceId, NOT_OFFERED);
     const notActive = (warnings: Warnings["warnings"]) =>
       warnings
         .filter((w) => w.code === "integration_not_active")
@@ -1557,12 +1597,23 @@ describe("offering an agent names the integrations it leaves behind", () => {
     });
     expect(shared.status, await shared.clone().text()).toBe(201);
     const expected = notActive(((await shared.json()) as Warnings).warnings);
-    expect(expected.length).toBeGreaterThan(0);
+    expect(expected).toEqual([`integrations.${LISTED}`]);
     expect(notActive(added)).toEqual(expected);
 
     // Nothing added: no such warning.
     const again = await access(admin.headers(teamId), DEPS_AGENT, NOWHERE, [a, b]);
     expect(notActive(((await again.json()) as Warnings).warnings)).toEqual([]);
+  });
+
+  it("names nothing of a space the agent lands ON in only because the team axis ran it there, for a caller who may not activate there", async () => {
+    const c = await teamSpace("C");
+    expect((await offer(admin.headers(teamId), DEPS_AGENT, TEAMS)).status).toBe(200);
+    const headers = { ...ownerBearer({ drop: "agents:configure" }), "X-Space-Id": teamId };
+    const res = await access(headers, DEPS_AGENT, NOWHERE, [c]);
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(await rowIn(c, DEPS_AGENT)).toMatchObject({ enabled: true });
+    const { warnings } = (await res.json()) as Warnings;
+    expect(warnings.filter((w) => w.code === "integration_not_active")).toEqual([]);
   });
 
   it("carries no warning for a skill", async () => {

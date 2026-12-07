@@ -36,7 +36,6 @@ const DEFAULT_OFFER: OrgOffer = { allPersonalSpaces: true, allTeamSpaces: false 
 export interface DefaultAccess {
   orgId: string;
   homeSpaceId: string;
-  offer: OrgOffer;
   /** The explicit team-space placements standing beside it, as `PUT …/access` reports them. */
   spaceIds: string[];
   /** The spaces the offer entered: every personal space. */
@@ -109,7 +108,7 @@ export async function applyFirstPublishDefaultAccess(
     { ...DEFAULT_OFFER, spaceIds },
     await loadReachSpaces(orgId, tx),
   );
-  return { orgId, homeSpaceId, offer: DEFAULT_OFFER, spaceIds, entered };
+  return { orgId, homeSpaceId, spaceIds, entered };
 }
 
 /** Audits a written default as `PUT …/access` records an access change, the platform acting; after commit. */
@@ -121,7 +120,7 @@ export async function auditFirstPublishDefaultAccess(packageId: string, written:
     orgId: written.orgId,
     homeSpaceId: written.homeSpaceId,
     before: { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: written.spaceIds },
-    after: { ...written.offer, spaceIds: written.spaceIds, reason: "first_publish_default" },
+    after: { ...DEFAULT_OFFER, spaceIds: written.spaceIds, reason: "first_publish_default" },
     left: [],
     entered: written.entered,
     disabledScheduleIds: [],

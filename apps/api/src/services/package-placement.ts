@@ -157,10 +157,11 @@ export async function isPlacedElsewhere(
  * What a home move (`PUT …/home`) does to the placement it leaves; only the
  * home being left is a choice. Runs inside the caller's transaction.
  *
- * @returns `kept`: the previous home keeps a placement row of its own, decided here (false when
- *   `keep` is false, the home is a personal space or a space the offer reaches, it held no row, or
- *   it is the new home); and the schedules {@link withdrawPlacement} disabled, whose jobs the caller
- *   removes once committed.
+ * @returns `kept`: `true` when the previous home keeps a placement row of its own (only with `keep`,
+ *   in a team space the offer does not reach, holding a row); `"offer"` when an offer reaches it, so
+ *   it keeps the package through the offer (its row, if any, an offer row); otherwise `false`, a
+ *   withdrawal. And the schedules {@link withdrawPlacement} disabled, whose jobs the caller removes
+ *   once committed.
  */
 export async function reconcilePlacementsAfterRehome(
   tx: Tx,
@@ -170,7 +171,7 @@ export async function reconcilePlacementsAfterRehome(
     newHomeSpaceId: string;
     previousHome: { spaceId: string; keep: boolean };
   },
-): Promise<{ kept: boolean; disabledScheduleIds: string[] }> {
+): Promise<{ kept: boolean | "offer"; disabledScheduleIds: string[] }> {
   const { orgId, packageId, newHomeSpaceId, previousHome } = params;
   // Before any row lock: a reach writer holds the organization row while it edits rows.
   await lockOrganizationRow(tx, orgId, "share");
@@ -194,10 +195,10 @@ export async function reconcilePlacementsAfterRehome(
       .limit(1);
     if (row) return { kept: true, disabledScheduleIds: [] };
   }
-  const { disabledScheduleIds } = await withdrawPlacement(tx, orgId, packageId, [
+  const { offerSpaceIds, disabledScheduleIds } = await withdrawPlacement(tx, orgId, packageId, [
     previousHome.spaceId,
   ]);
-  return { kept: false, disabledScheduleIds };
+  return { kept: offerSpaceIds.length > 0 ? "offer" : false, disabledScheduleIds };
 }
 
 /** A row in the home is never an offer row: it is the home's own, whatever it was before the move. */
@@ -214,16 +215,18 @@ export async function normalizeHomeRow(tx: Tx, packageId: string, homeSpaceId: s
  * reaches a space, its row becomes an offer row (`enabled` and settings kept) and its schedules
  * stay armed; elsewhere {@link withdrawPlacements}.
  *
- * @returns the spaces that lost a placement of their own, and the disabled schedules, whose jobs
- *   the caller removes once committed.
+ * @returns the spaces that lost a placement of their own, those of `spaceIds` an offer still
+ *   reaches, and the disabled schedules, whose jobs the caller removes once committed.
  */
 export async function withdrawPlacement(
   tx: Tx,
   orgId: string,
   packageId: string,
   spaceIds: readonly string[],
-): Promise<{ removedSpaceIds: string[]; disabledScheduleIds: string[] }> {
-  if (spaceIds.length === 0) return { removedSpaceIds: [], disabledScheduleIds: [] };
+): Promise<{ removedSpaceIds: string[]; offerSpaceIds: string[]; disabledScheduleIds: string[] }> {
+  if (spaceIds.length === 0) {
+    return { removedSpaceIds: [], offerSpaceIds: [], disabledScheduleIds: [] };
+  }
   await lockOrganizationRow(tx, orgId, "share");
   const reached = await tx
     .select({ id: spaces.id })
@@ -251,6 +254,7 @@ export async function withdrawPlacement(
   );
   return {
     removedSpaceIds: [...kept.map((row) => row.spaceId), ...withdrawn.removedSpaceIds],
+    offerSpaceIds: reachedIds,
     disabledScheduleIds: withdrawn.disabledScheduleIds,
   };
 }

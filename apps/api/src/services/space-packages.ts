@@ -214,9 +214,8 @@ export interface PlacementAuthority {
  * no longer governs the package learns nothing), 409 `share_target_is_home`,
  * 409 `personal_space_takes_offers_only` for any personal target, 409
  * `package_has_no_version`. `pkg` comes from `loadPlaceablePackage` for `spaceId` in this
- * transaction. A new row lands ON where the package already runs without one (the default or an
- * offer), else as `params.enabled` says. Returns `null` when a row already existed (left
- * untouched).
+ * transaction. A new row lands as `params.enabled` says. Returns `null` when a row already existed
+ * (left untouched).
  */
 export async function placePackage(
   tx: Tx,
@@ -239,10 +238,7 @@ export async function placePackage(
   if (pkg.inPersonalSpace) throw personalSpaceTakesOffersOnly(pkg.id);
   assertNotCoveredByAxis(pkg, spaceId);
   await assertHasPublishedVersion(pkg.id, tx);
-  return upsertPlacement(tx, pkg.id, spaceId, {
-    sharedBy: params.sharedBy,
-    enabled: params.enabled || isActiveWithoutRow(pkg),
-  });
+  return upsertPlacement(tx, pkg.id, spaceId, params);
 }
 
 /**
@@ -1123,7 +1119,8 @@ export async function getResolvedRunConfig(
  *
  *   - `requirePlacement: true`: a local row or an organization offer must already exist.
  *   - default: update the row; with none, create it only where the package is
- *     placed without one (home, system or organization offer), preserving the default activation.
+ *     placed without one (home, system or organization offer), preserving the default activation;
+ *     in a personal space only where it may run (409 `personal_space_takes_offers_only`).
  *
  * Recording an OAuth client choice where the integration is placed without a row creates the row
  * with its default activation, which then holds like any other per-space setting (model, proxy).
@@ -1199,6 +1196,10 @@ export async function updateSpacePackage(
       Object.values(updates).filter((v) => v !== undefined).length === 1
     )
       return;
+    // A personal space holds a row only of what may run there: the deployment's catalog is not offered to it.
+    if (pkg.inPersonalSpace && !mayLandInPersonalSpace(pkg, scope.spaceId)) {
+      throw personalSpaceTakesOffersOnly(packageId);
+    }
     await tx
       .insert(spacePackages)
       .values({

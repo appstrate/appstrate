@@ -928,6 +928,13 @@ export function holdsHomeAuthority(
   return home?.permissions.has(permission) ?? false;
 }
 
+/** Does a placement the caller adds to `space` land ON: a team space where they hold `<type>:activate`. */
+export function placementLandsOn(space: PackageAccessSpace, type: PackageType): boolean {
+  return (
+    space.ownerUserId === null && space.permissions.has(spacePackagePermission(type, "activate"))
+  );
+}
+
 /**
  * Does READING this package let the caller COPY it out (plan decision 12)?
  *

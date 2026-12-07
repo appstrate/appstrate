@@ -160,12 +160,12 @@ export async function recordAuditFromContext(
 
 /**
  * {@link recordAuditFromContext} for several events of one request, in one insert. An input's own
- * `spaceIdOverride` wins over the shared one.
+ * `spaceIdOverride` wins over the request's space.
  */
 export async function recordAuditsFromContext(
   c: Context<AppEnv>,
   inputs: (ContextAuditInput & { spaceIdOverride?: string | null })[],
-  overrides: { orgIdOverride?: string; spaceIdOverride?: string | null } = {},
+  overrides: { orgIdOverride?: string } = {},
 ): Promise<void> {
   const orgId = overrides.orgIdOverride ?? c.get("orgId");
   if (!orgId || inputs.length === 0) return;
@@ -188,17 +188,14 @@ export async function recordAuditsFromContext(
   }
 
   const persona = c.get("viewAs");
-  const sharedSpaceId =
-    overrides.spaceIdOverride === undefined
-      ? (c.get("space")?.id ?? c.get("spaceId") ?? null)
-      : overrides.spaceIdOverride;
+  const requestSpaceId = c.get("space")?.id ?? c.get("spaceId") ?? null;
   const meta = requestAuditMeta(c);
   await recordAudit(
     inputs.map(({ spaceIdOverride, ...input }) => ({
       ...input,
       ...(persona ? { after: { ...(input.after ?? {}), viewAs: viewAsAudit(persona) } } : {}),
       orgId,
-      spaceId: spaceIdOverride === undefined ? sharedSpaceId : spaceIdOverride,
+      spaceId: spaceIdOverride === undefined ? requestSpaceId : spaceIdOverride,
       actorType,
       actorId,
       ...meta,

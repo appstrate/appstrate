@@ -17,7 +17,6 @@ import {
   type PlacementAuthority,
 } from "./space-packages.ts";
 import { withdrawPlacements } from "./package-placement.ts";
-import { isActiveWithoutRow } from "./package-activation.ts";
 import type { PlacementRemovalAuthority } from "../lib/package-access.ts";
 
 /** Alias: the sharer and the personal-space owner are two `user` rows in one query. */
@@ -72,7 +71,7 @@ export async function sharePackage(params: {
     const row = await placePackage(tx, pkg, spaceId, { ...placeAs, enabled });
     return {
       placed: row !== null,
-      activated: row !== null && row.inserted && row.enabled && !isActiveWithoutRow(pkg),
+      activated: row !== null && row.inserted && row.enabled,
     };
   });
 }

@@ -7,7 +7,6 @@ import {
   PACKAGE_WRITE_PERMISSIONS,
   packagePermission,
   reportPermissionDenial,
-  spacePackagePermission,
 } from "@appstrate/core/permissions";
 import type { Context } from "hono";
 import type { AppEnv } from "../types/index.ts";
@@ -108,6 +107,7 @@ import {
   placementAccessSpaces,
   packageDetailSpaces,
   holdsHomeAuthority,
+  placementLandsOn,
   requireAgentRead,
   resolvePackageHome,
 } from "../lib/package-access.ts";
@@ -1943,7 +1943,8 @@ export function createPackagesRouter() {
           previousHomeOwnerId === null
             ? { homeSpaceId: pkg.homeSpaceId }
             : { homeSpaceId: null, homeOwnerUserId: previousHomeOwnerId },
-        // `keptInPreviousHome: false` is a withdrawal of access; it rides on this event (one act, one entry).
+        // `keptInPreviousHome`: `true` its own row, `"offer"` an offer still reaches it, `false` a withdrawal
+        // of access riding on this event (one act, one entry).
         after: {
           homeSpaceId: target,
           keptInPreviousHome: activation.kept,
@@ -2096,11 +2097,8 @@ export function createPackagesRouter() {
 
     // `sharePackage` re-decides authority under the locked home and refuses a personal
     // target, a space the team axis covers, or a package with nothing published, before
-    // anything lands. The row lands ON when the caller holds the activation grant in the
-    // target, OFF otherwise.
-    const enabled =
-      destination.ownerUserId === null &&
-      destination.permissions.has(spacePackagePermission(pkg.type, "activate"));
+    // anything lands. ON or OFF as `placementLandsOn` says.
+    const enabled = placementLandsOn(destination, pkg.type);
     const { placed, activated } = await sharePackage({
       packageId,
       spaceId,
@@ -2204,13 +2202,8 @@ export function createPackagesRouter() {
     }
     const body = await readJsonBody(c, reachAccessSchema);
 
-    const activate = spacePackagePermission(pkg.type, "activate");
-    // A new placement lands ON where the caller may activate, OFF otherwise (as `POST …/shares`).
     const destinations = new Map(
-      accessible.map((space) => [
-        space.id,
-        { enabled: space.ownerUserId === null && space.permissions.has(activate) },
-      ]),
+      accessible.map((space) => [space.id, { enabled: placementLandsOn(space, pkg.type) }]),
     );
     const placeAs = await callerPlacementAuthority(c, pkg, {
       visibleSpaceId: null,

@@ -27,6 +27,7 @@ import {
 import {
   seedAgent,
   seedApiKey,
+  seedOrgOffer,
   seedSpacePackage,
   seedPackageShare,
   seedPackage,
@@ -1153,6 +1154,26 @@ describe("what becomes of the space the move LEAVES", () => {
       homeSpaceId: betaId,
       keptInPreviousHome: false,
     });
+  });
+
+  it("keeps an old home an offer reaches through the offer, whatever the flag says, and records it apart from a withdrawal", async () => {
+    await seedOrgOffer(ctx.orgId, ID, { allPersonalSpaces: false, allTeamSpaces: true });
+    expect((await move(owner(), betaId, false)).status).toBe(200);
+
+    expect(
+      await getDbRow(
+        spacePackages,
+        and(eq(spacePackages.packageId, ID), eq(spacePackages.spaceId, alphaId))!,
+      ),
+    ).toMatchObject({ placedByOffer: true, sharedBy: null });
+    const shares = await app.request(`/api/packages/${ID}/shares`, { headers: owner() });
+    expect(shares.status, await shares.clone().text()).toBe(200);
+    expect(((await shares.json()) as { data: unknown[] }).data).toEqual([]);
+    const [entry] = await db
+      .select({ after: auditEvents.after })
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "package.home_space_changed"));
+    expect(entry!.after).toMatchObject({ homeSpaceId: betaId, keptInPreviousHome: "offer" });
   });
 
   it("refuses a non-boolean rather than coercing it", async () => {

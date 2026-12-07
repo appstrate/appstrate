@@ -3,6 +3,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   keepUnnameable,
+  normalizeAccess,
   reachAccessFromBody,
   reachDiff,
   reachesKind,
@@ -27,9 +28,18 @@ describe("reachesKind", () => {
 });
 
 describe("reachAccessFromBody", () => {
-  it("sorts and dedupes the chosen spaces", () => {
+  it("sorts the chosen spaces", () => {
+    expect(reachAccessFromBody({ all_team_spaces: false, space_ids: ["spc_b", "spc_a"] })).toEqual({
+      allTeamSpaces: false,
+      spaceIds: ["spc_a", "spc_b"],
+    });
+  });
+});
+
+describe("normalizeAccess", () => {
+  it("keeps each chosen space once, sorted, for the stored lists a setter merges", () => {
     expect(
-      reachAccessFromBody({ all_team_spaces: false, space_ids: ["spc_b", "spc_a", "spc_b"] }),
+      normalizeAccess({ allTeamSpaces: false, spaceIds: ["spc_b", "spc_a", "spc_b"] }),
     ).toEqual({ allTeamSpaces: false, spaceIds: ["spc_a", "spc_b"] });
   });
 });
