@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { useRemovePackageFromSpace } from "../hooks/use-package-shares";
@@ -15,37 +14,7 @@ export interface RemovalTarget {
   targetLabel: string;
 }
 
-/** The question before a package leaves a space: its settings there go, its schedules stop. */
-export function RemovalConfirm({
-  open,
-  name,
-  space,
-  isPending,
-  onClose,
-  onConfirm,
-}: {
-  open: boolean;
-  name: string;
-  space: string;
-  isPending?: boolean;
-  onClose: () => void;
-  onConfirm: () => void;
-}) {
-  const { t } = useTranslation("settings");
-  return (
-    <ConfirmModal
-      open={open}
-      onClose={onClose}
-      title={t("catalogue.revokeTitle", { space })}
-      description={t("catalogue.revokeConfirm", { name, space })}
-      confirmLabel={t("catalogue.revokeAction")}
-      isPending={isPending}
-      onConfirm={onConfirm}
-    />
-  );
-}
-
-/** Asks before taking a package out of a space, and removes it: its settings there go, its schedules stop. */
+/** Asks before taking a package out of a space: its settings there go, its schedules stop. */
 export function RemoveFromSpaceConfirm({
   removal,
   onClose,
@@ -58,18 +27,20 @@ export function RemoveFromSpaceConfirm({
 }) {
   const { t } = useTranslation("settings");
   const removing = useRemovePackageFromSpace();
-  // The last target, kept while the dialog fades out after the caller clears `removal`.
-  const [shown, setShown] = useState(removal);
-  if (removal && removal !== shown) setShown(removal);
   return (
-    <RemovalConfirm
+    <ConfirmModal
       open={removal !== null}
-      name={shown?.name ?? ""}
-      space={shown?.targetLabel ?? ""}
-      isPending={removing.isPending}
       onClose={onClose}
-      onConfirm={() => {
-        if (!removal) return;
+      title={removal ? t("catalogue.revokeTitle", { space: removal.targetLabel }) : ""}
+      description={
+        removal
+          ? t("catalogue.revokeConfirm", { name: removal.name, space: removal.targetLabel })
+          : ""
+      }
+      confirmLabel={t("catalogue.revokeAction")}
+      isPending={removing.isPending}
+      onConfirm={() =>
+        removal &&
         removing.remove(removal, {
           leavesPage: onRemoved !== undefined,
           onSuccess: () => {
@@ -78,8 +49,8 @@ export function RemoveFromSpaceConfirm({
             onClose();
             onRemoved?.();
           },
-        });
-      }}
+        })
+      }
     />
   );
 }

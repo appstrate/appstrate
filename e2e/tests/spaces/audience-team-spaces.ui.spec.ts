@@ -49,7 +49,6 @@ test("unticking every team space keeps the spaces the offer reached, and one is 
   await expect(page.getByTestId(`audience-space-${switchedOff.id}`)).not.toBeChecked();
 
   await page.getByTestId(`audience-remove-${switchedOff.id}`).click();
-  await page.getByRole("button", { name: "Retirer", exact: true }).last().click();
   await expect(page.getByTestId(`audience-remove-${switchedOff.id}`)).toHaveText("Annuler");
 
   const sent = (method: string, suffix: string) =>

@@ -1755,6 +1755,7 @@
   "reach.narrowing.title": "Narrow access?",
   "reach.narrowing.confirm": "Narrow access",
   "reach.narrowing.personal": "Access will be removed from the personal spaces.",
+  "reach.narrowing.schedules": "Schedules that depend on it in those spaces will be disabled.",
   "reach.narrowing.teams_one": "Access will be removed from {{count}} team space.",
   "reach.narrowing.teams_other": "Access will be removed from {{count}} team spaces.",
   "reach.narrowing.teamsAndPersonal_one": "Access will be removed from {{count}} team space and from the personal spaces.",

@@ -45,6 +45,9 @@ export function ReachNarrowingConfirm({
       description={description}
       confirmLabel={t("reach.narrowing.confirm")}
     >
+      <p className="text-muted-foreground text-sm" data-testid="reach-narrowing-schedules">
+        {t("reach.narrowing.schedules")}
+      </p>
       {count > 0 && count <= NAMED_UP_TO && (
         <ul
           className="text-muted-foreground list-disc pl-5 text-sm"

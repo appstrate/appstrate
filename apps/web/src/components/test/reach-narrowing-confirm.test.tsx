@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { isValidElement, type ReactNode } from "react";
+import { isValidElement, type ReactElement, type ReactNode } from "react";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { render } from "../../test/render.tsx";
 import { ConfirmModal } from "../confirm-modal.tsx";
@@ -50,8 +50,18 @@ describe("ReachNarrowingConfirm", () => {
     );
   });
 
+  it("warns that dependent schedules are disabled", () => {
+    const [schedules] = modal({ narrowing: { teamSpaceIds: ids(1), personal: false } })
+      .children as ReactElement<{ children: string }>[];
+    expect(schedules?.props.children).toBe(
+      "Les planifications qui en dépendent dans ces espaces seront désactivées.",
+    );
+  });
+
   it("names the spaces up to five, and only counts beyond", () => {
-    expect(modal({ narrowing: { teamSpaceIds: ids(5), personal: false } }).children).toBeTruthy();
-    expect(modal({ narrowing: { teamSpaceIds: ids(6), personal: false } }).children).toBeFalsy();
+    const list = (n: number) =>
+      (modal({ narrowing: { teamSpaceIds: ids(n), personal: false } }).children as ReactNode[])[1];
+    expect(list(5)).toBeTruthy();
+    expect(list(6)).toBeFalsy();
   });
 });

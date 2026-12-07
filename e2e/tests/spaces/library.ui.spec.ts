@@ -5,7 +5,7 @@
  * from the browser. Where a package runs changes in « Accès »; the map has to follow each act:
  *
  *   - ticking a package ON in a space it never reached shares it there and activates it;
- *   - « Retirer » in « Accès », once confirmed, revokes the share and the cell falls back to « — »;
+ *   - « Retirer » in « Accès », once saved, revokes the share and the cell falls back to « — »;
  *   - unticking a package at home keeps the row and everything on it;
  *   - moving the home moves the Provenance column and leaves the source space reading it.
  */
@@ -97,17 +97,16 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
 
   // ── Revoking the share takes the placement away with it ──
   const revoked = page.waitForResponse(
-    (response) =>
-      response.request().method() === "DELETE" && response.url().includes(`/shares/${target.id}`),
+    (response) => response.request().method() === "PUT" && response.url().endsWith("/access"),
   );
   await openAccess(page, row, displayName);
-  // Unticking would only switch it off there; « Retirer » takes the share away once confirmed.
+  // Unticking would only switch it off there; « Retirer » takes the share away on save.
   await expect(page.getByTestId(`audience-space-${target.id}`)).toBeChecked();
   await page.getByTestId(`audience-remove-${target.id}`).click();
-  await page.getByRole("button", { name: "Retirer", exact: true }).last().click();
   await expect(page.getByTestId(`audience-remove-${target.id}`)).toHaveText("Annuler");
   await page.getByTestId("audience-submit").click();
-  expect((await revoked).status()).toBe(204);
+  await page.getByRole("button", { name: "Réduire l'accès", exact: true }).click();
+  expect((await revoked).status()).toBe(200);
   await expect(page.getByTestId("audience-submit")).toHaveCount(0);
   // Taken away, not switched off: neither « Actif » nor « Inactif », the cell is empty again.
   await expect(targetCell).not.toContainText("Actif");

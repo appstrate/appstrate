@@ -16,7 +16,6 @@ import { TextSkeleton } from "../loading-skeletons";
 import { OrgOfferClosureDialog } from "../org-offer-closure-dialog";
 import { ReachNarrowingConfirm } from "../reach-narrowing-confirm";
 import { MoveHomeSpaceDialog } from "../package-detail/move-home-space-dialog";
-import { RemovalConfirm } from "../remove-from-space-confirm";
 import { libraryRow, useCatalogueLibrary, type OrgOffer } from "../../hooks/use-library";
 import { packageDetailQueryOptions, useCreateVersion } from "../../hooks/use-packages";
 import { useSpaces } from "../../hooks/use-spaces";
@@ -96,13 +95,8 @@ export function PackageAudienceDialog({
   const [ticks, setTicks] = useState<Record<string, boolean>>(() =>
     activation ? { [activation.spaceId]: true } : {},
   );
-  /** The placements the reader marked « Retirer », once confirmed. */
+  /** The placements the reader marked « Retirer »; the save asks before applying them. */
   const [removals, setRemovals] = useState<ReadonlySet<string>>(() => new Set());
-  /**
-   * The space whose « Retirer » awaits its confirmation, kept while the confirmation fades out.
-   */
-  const [confirming, setConfirming] = useState<string | null>(null);
-  const [confirmOpen, setConfirmOpen] = useState(false);
   const [needsVersion, setNeedsVersion] = useState(false);
   const [closure, setClosure] = useState<{ offer: OrgOffer; warnings: OfferWarning[] } | null>(
     null,
@@ -144,8 +138,6 @@ export function PackageAudienceDialog({
       },
     });
   const context = loaded?.type;
-  const confirmingRow = plan?.rows.find((entry) => entry.id === confirming);
-  const confirmingLabel = confirmingRow ? spaceLabel(confirmingRow, t) : "";
   const loading = library.isLoading || listing.isLoading;
 
   const submit = () => {
@@ -267,10 +259,12 @@ export function PackageAudienceDialog({
               }}
               onMarkRemoval={(spaceId, marked) => {
                 edit();
-                if (marked) {
-                  setConfirming(spaceId);
-                  setConfirmOpen(true);
-                } else setRemovals((prev) => new Set([...prev].filter((id) => id !== spaceId)));
+                setRemovals((prev) => {
+                  const next = new Set(prev);
+                  if (marked) next.add(spaceId);
+                  else next.delete(spaceId);
+                  return next;
+                });
               }}
             />
             {needsVersion && (
@@ -316,17 +310,6 @@ export function PackageAudienceDialog({
           pending={pending}
         />
       )}
-      {/* A removal takes the space's settings and schedules: confirmed before it is marked. */}
-      <RemovalConfirm
-        open={confirmOpen}
-        name={name}
-        space={confirmingLabel}
-        onClose={() => setConfirmOpen(false)}
-        onConfirm={() => {
-          if (confirming) setRemovals((prev) => new Set(prev).add(confirming));
-          setConfirmOpen(false);
-        }}
-      />
     </>
   );
 }
