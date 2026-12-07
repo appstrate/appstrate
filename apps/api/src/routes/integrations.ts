@@ -159,6 +159,8 @@ import {
 } from "../services/integration-connections.ts";
 import {
   type ClientGovernor,
+  auditedAccess,
+  auditedClient,
   createIntegrationOAuthClient,
   adoptSystemIntegrationClient,
   deleteIntegrationOAuthClient,
@@ -169,7 +171,6 @@ import {
   setSpaceDefaultIntegrationClient,
   publicClient,
   updateIntegrationOAuthClient,
-  type IntegrationOAuthClientWithSecret,
 } from "../services/oauth-clients.ts";
 import { reachAccessSchema, teamReachAccessSchema } from "../lib/reach-axes.ts";
 import { reachAccessFromBody, reachAccessWire } from "../services/space-reach.ts";
@@ -485,11 +486,6 @@ const adoptedOAuthClientCreateSchema = z
   })
   .strict();
 
-/** The audited view of a client's access: every chosen space, seen or not. */
-function auditedAccess(client: IntegrationOAuthClientWithSecret) {
-  return { homeSpaceId: client.home_space_id, ...client.access };
-}
-
 /** A client is registered with its own credentials, or by adopting a platform client. */
 export const oauthClientCreateSchema = z.union([
   adoptedOAuthClientCreateSchema,
@@ -538,18 +534,6 @@ function toOAuthClientUpdateInput(body: z.infer<typeof oauthClientUpdateSchema>)
       ? { tokenEndpointAuthMethod: body.token_endpoint_auth_method }
       : {}),
     ...(body.redirect_uri !== undefined ? { redirectUri: body.redirect_uri } : {}),
-  };
-}
-
-/** The audited view of a client: never the secret, only whether one is stored. */
-function auditedClient(client: IntegrationOAuthClientWithSecret) {
-  return {
-    // An adopted platform client's `client_id` is a deployment secret: its id stands for it.
-    clientId: client.system_client_ref === null ? client.client_id : null,
-    systemClientRef: client.system_client_ref,
-    tokenEndpointAuthMethod: client.token_endpoint_auth_method,
-    redirectUri: client.redirect_uri,
-    hasClientSecret: client.has_client_secret,
   };
 }
 

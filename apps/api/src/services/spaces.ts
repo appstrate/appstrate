@@ -25,7 +25,7 @@ import { runWorkspaceDeletionJobs } from "./run-workspace-storage.ts";
 import { packageStorageDeletionJobs } from "./package-storage-deletion.ts";
 import {
   lockPackagesOfClients,
-  lockPackagesOfClientsHomedIn,
+  lockClientsHomedIn,
   rehomeOrDeleteClientsOf,
   withdrawClientsFromConvertedSpace,
   type HomedClientsOutcome,
@@ -265,10 +265,11 @@ async function deleteSpaceInTx(
   spaceId: string,
   actor: "request" | "sweeper",
 ): Promise<{ removedShares: ConnectionShare[]; clients: HomedClientsOutcome }> {
-  // The integrations' `packages` rows come before the organization row, the order every client
-  // writer takes (`oauth-clients.ts`): the clients homed here are merged or deleted below, under
-  // the exclusive organization lock, and reach `loadPlaceablePackage` through the defaults.
-  await lockPackagesOfClientsHomedIn(tx as Tx, orgId, spaceId);
+  // Before the organization row: the integrations' `packages` rows, the order every client writer
+  // takes (`oauth-clients.ts`), and the governance an armed schedule write takes before its insert
+  // key-shares the organization and space rows. The clients homed here are merged or deleted
+  // below, under the exclusive organization lock.
+  await lockClientsHomedIn(tx as Tx, orgId, spaceId);
   // Use the same org-first lock order as file/upload writes, then lock the
   // parent space before enumerating its children. The parent lock
   // prevents a concurrent FK insert from being cascade-deleted without a
@@ -667,7 +668,7 @@ export async function emptyAndDeletePersonalSpace(
       .where(and(eq(packages.orgId, orgId), eq(packages.homeSpaceId, spaceId)))
       .orderBy(asc(packages.id))
       .for("update");
-    await lockPackagesOfClientsHomedIn(tx, orgId, spaceId);
+    await lockClientsHomedIn(tx, orgId, spaceId);
     const [org] = await tx
       .select({ id: organizations.id })
       .from(organizations)

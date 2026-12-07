@@ -40,6 +40,7 @@ import {
   saveIntegrationConnection,
 } from "../../../src/services/integration-connections.ts";
 import {
+  createAutoProvisionedClient,
   createIntegrationOAuthClient,
   resolveConnectClient,
   resolveIntegrationClientById,
@@ -482,7 +483,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
 
   /** A DCR client of the metadata server, as an earlier connect registered it. */
   async function seedDcrClient(): Promise<string> {
-    const row = await createIntegrationOAuthClient(
+    const row = await createAutoProvisionedClient(
       { orgId: ctx.orgId },
       INTEGRATION,
       AUTH_KEY,
@@ -492,7 +493,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
         tokenEndpointAuthMethod: "none",
         redirectUri: integrationCallbackUrlFor(meta.base),
       },
-      { governor: SYSTEM_GOVERNOR, autoProvisioned: true, issuer: meta.base },
+      meta.base,
     );
     return row.id;
   }

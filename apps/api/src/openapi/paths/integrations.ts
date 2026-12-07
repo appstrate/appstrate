@@ -337,6 +337,14 @@ export const sharedSpaceIdsSchema = {
     "Owner only: every space whose members may use the connection by an explicit pick, the team axis included — every one, or to a credential bound to a space, that space at most. Absent for anyone else.",
 } as const;
 
+/** The owner only, on the connection list (absent otherwise). */
+const usedSpaceIdsSchema = {
+  type: "array",
+  items: { type: "string" },
+  description:
+    "Owner only, on the integration's connection list: the spaces the connection is used in, in id order — its own space, the team spaces it is shared into (the team axis included), and those where the owner's schedules or member pins name it — of those, only the ones it still reaches, and to a credential bound to a space, that space at most. A renewal's OAuth client must reach each of them. Absent for anyone else and from the write responses.",
+} as const;
+
 /** The owner only (absent otherwise). */
 export const originSpaceIdSchema = {
   type: ["string", "null"],
@@ -423,6 +431,7 @@ export const integrationConnectionSchema = {
     shared_space_ids: sharedSpaceIdsSchema,
     access: connectionAccessPropSchema,
     origin_space_id: originSpaceIdSchema,
+    used_space_ids: usedSpaceIdsSchema,
     allowed_actions: {
       ...connectionActionsSchema,
       description: `${connectionActionsSchema.description} List surfaces only.`,
@@ -2465,7 +2474,8 @@ export const integrationsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`system_client_unavailable`: the client adopts a platform client this deployment no longer provides.",
+            "`system_client_unavailable`: the client adopts a platform client this deployment no longer provides. " +
+            "`personal_space_takes_offers_only`: the integration is a deployment catalog entry that no offer of the organization brings to this personal space (never for `client_ref: null`).",
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/problem+json": {
@@ -2917,7 +2927,7 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "List the connections the caller can use for an integration",
       description:
-        "Returns the connections the caller can use from this space — the same set the runtime resolver picks from: the caller's own that reach the space (space-scoped ones of this space, and every org-scoped one), unless the space blocks member connections for this integration (`block_user_connections`), in which case only those shared into it; **plus** every connection another member shares into the space. Oldest first. Rows the caller does not own carry `owner_name` and have `identity_claims` redacted to `null`. Every row carries `spaceId` and `shared_here`, and the owner's own rows also carry `shared_space_ids`, `origin_space_id` and `shareable_spaces`. Rows on this list carry `allowed_actions`.",
+        "Returns the connections the caller can use from this space — the same set the runtime resolver picks from: the caller's own that reach the space (space-scoped ones of this space, and every org-scoped one), unless the space blocks member connections for this integration (`block_user_connections`), in which case only those shared into it; **plus** every connection another member shares into the space. Oldest first. Rows the caller does not own carry `owner_name` and have `identity_claims` redacted to `null`. Every row carries `spaceId` and `shared_here`, and the owner's own rows also carry `shared_space_ids`, `origin_space_id`, `used_space_ids` and `shareable_spaces`. Rows on this list carry `allowed_actions`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

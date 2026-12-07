@@ -12,10 +12,13 @@
  *      "share" for one that only reads it (create, adopt, delete, a default);
  *   3. the per-(org, integration, auth) advisory lock ({@link lockAuthClients}), which serialises
  *      the org default flag;
- *   4. the client row(s);
- *   5. their children: chosen spaces, `space_packages` choices, connections.
- * A deletion of a whole space takes the organization row exclusively, so it locks its clients'
- * packages BEFORE it (`lockPackagesOfClientsHomedIn`).
+ *   4. the client row(s), without which no writer touches their chosen spaces;
+ *   5. the governance of each (space, integration) where a member pin names a connection they
+ *      minted (`lockGovernanceOfPinsNaming`): an armed schedule write takes it before its rows;
+ *   6. those connections, then the `space_packages` choices naming the client.
+ * A deletion of a whole space takes the organization row exclusively, while an armed schedule
+ * write key-shares it after its governance: it takes its clients' packages and that governance
+ * BEFORE the organization row ({@link lockClientsHomedIn}).
  *
  * A space's default client is resolved at read time ({@link resolveSpaceDefault}); no writer
  * materializes one. Governance fails closed: every write takes a `ClientGovernor`; the platform's
@@ -112,7 +115,7 @@ import {
 import { schedulesNamingAny } from "./schedules-naming-connection.ts";
 import { assertSpaceInScope } from "./space-lookup.ts";
 import { lockPlaceablePackage, updateSpacePackage } from "./space-packages.ts";
-import { recordAudit, recordAuditFromContext } from "./audit.ts";
+import { recordAudit, recordAuditsFromContext } from "./audit.ts";
 import type { Context } from "hono";
 import type { AppEnv } from "../types/index.ts";
 
@@ -659,9 +662,37 @@ export async function lockPackagesOfClients(tx: Tx, orgId: string, where: SQL): 
     .for("share");
 }
 
-/** {@link lockPackagesOfClients} for the clients homed in `spaceId`: a space deletion's. */
-export function lockPackagesOfClientsHomedIn(tx: Tx, orgId: string, spaceId: string) {
-  return lockPackagesOfClients(tx, orgId, eq(integrationOauthClients.homeSpaceId, spaceId));
+/**
+ * What a deletion of space `spaceId` locks before the organization row, for the clients homed
+ * there: their integrations' `packages` rows ({@link lockPackagesOfClients}), then the governance
+ * of the member pins naming the connections they minted. An armed schedule write takes that
+ * governance before its insert key-shares the organization and space rows, so the deletion,
+ * which locks both exclusively, takes it first. A pin created after this read is locked late, as
+ * {@link lockGovernanceOfPinsNaming} says.
+ */
+export async function lockClientsHomedIn(tx: Tx, orgId: string, spaceId: string): Promise<void> {
+  const homed = eq(integrationOauthClients.homeSpaceId, spaceId);
+  await lockPackagesOfClients(tx, orgId, homed);
+  const minted = await tx
+    .select({ id: integrationConnections.id, userId: integrationConnections.userId })
+    .from(integrationConnections)
+    .where(
+      and(
+        eq(integrationConnections.orgId, orgId),
+        inArray(
+          integrationConnections.clientRef,
+          tx
+            .select({ id: sql<string>`${integrationOauthClients.id}::text` })
+            .from(integrationOauthClients)
+            .where(and(eq(integrationOauthClients.orgId, orgId), homed)),
+        ),
+      ),
+    );
+  await lockGovernanceOfPinsNaming(
+    tx,
+    minted.map((c) => c.id),
+    [...new Set(minted.flatMap((c) => (c.userId ? [c.userId] : [])))],
+  );
 }
 
 /** The org default of the auth, if any. */
@@ -713,7 +744,7 @@ export function encodeClientAuthForStorage(input: {
   };
 }
 
-/** The access of a client created for the whole organization: every space. */
+/** The access of an auto-provisioned client: every space. */
 const WHOLE_ORGANIZATION: ReachAccess = {
   allPersonalSpaces: true,
   allTeamSpaces: true,
@@ -722,60 +753,67 @@ const WHOLE_ORGANIZATION: ReachAccess = {
 /** The access of a client created in a space with none named: that space alone. */
 const HOME_ONLY: ReachAccess = { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [] };
 
-/** Where a new client lives: a space (its home, with the access named or itself alone), or the org's default space reaching all. */
-async function newClientPlacement(
-  scope: ClientListScope,
-  requested: ReachAccess | undefined,
-  executor: DbOrTx,
-): Promise<{ homeSpaceId: string; access: ReachAccess }> {
-  if (!isSpaceScope(scope)) {
-    return { homeSpaceId: await defaultSpaceOf(scope.orgId, executor), access: WHOLE_ORGANIZATION };
-  }
-  return { homeSpaceId: scope.spaceId, access: requested ?? HOME_ONLY };
+/** A new client's credentials; `tokenEndpointAuthMethod: "none"` registers a public one. */
+interface NewClientInput {
+  clientId: string;
+  clientSecret: string;
+  redirectUri?: string;
+  tokenEndpointAuthMethod?: string;
 }
 
 /**
- * Register a new custom OAuth2 client (N coexist). `scope` names its home, `opts.access` its reach;
- * `opts.autoProvisioned` marks a DCR machine client (one per auth and issuer, `idx_ioc_one_auto`).
+ * Register a new custom OAuth2 client (N coexist), homed in `scope`'s space and reaching
+ * `opts.access` beyond it (that space alone by default).
  */
 export async function createIntegrationOAuthClient(
-  scope: ClientListScope,
+  scope: SpaceScope,
   packageId: string,
   authKey: string,
-  input: {
-    clientId: string;
-    clientSecret: string;
-    redirectUri?: string;
-    /** `"none"` = public. */
-    tokenEndpointAuthMethod?: string;
-  },
-  opts: {
-    governor: ClientGovernor;
-    autoProvisioned?: boolean;
-    issuer?: string | null;
-    access?: ReachAccess;
-  },
+  input: NewClientInput,
+  opts: { governor: ClientGovernor; access?: ReachAccess },
 ): Promise<IntegrationOAuthClientWithSecret> {
-  if (isSpaceScope(scope)) await assertSpaceInScope(scope);
-  if (!isSpaceScope(scope) && opts.access) {
-    throw invalidRequest(
-      "A client created for the organization reaches every space: it takes no access",
-      "access",
-    );
-  }
-  const autoProvisioned = opts.autoProvisioned ?? false;
-  assertRedirectUriNotReserved(input.redirectUri, autoProvisioned);
-  const issuer = opts.issuer ?? null;
-  assertClientAuth(await loadManifestOrThrow(scope, packageId), authKey, autoProvisioned);
+  await assertSpaceInScope(scope);
+  assertRedirectUriNotReserved(input.redirectUri, false);
+  assertClientAuth(await loadManifestOrThrow(scope, packageId), authKey);
+  const home = { homeSpaceId: scope.spaceId, access: opts.access ?? HOME_ONLY };
+  return insertNewClient(scope.orgId, packageId, authKey, home, opts.governor, input, null);
+}
 
+/**
+ * Register the DCR machine client of `(packageId, authKey, issuer)`, one per auth and issuer
+ * (`idx_ioc_one_auto`): homed in the org's default space, reaching every space.
+ */
+export async function createAutoProvisionedClient(
+  org: OrgScope,
+  packageId: string,
+  authKey: string,
+  input: NewClientInput,
+  issuer: string | null,
+): Promise<IntegrationOAuthClientWithSecret> {
+  assertRedirectUriNotReserved(input.redirectUri, true);
+  assertClientAuth(await loadManifestOrThrow(org, packageId), authKey, true);
+  const home = { homeSpaceId: await defaultSpaceOf(org.orgId, db), access: WHOLE_ORGANIZATION };
+  return insertNewClient(org.orgId, packageId, authKey, home, SYSTEM_GOVERNOR, input, { issuer });
+}
+
+/** Store a new client's credentials; `auto` for an auto-provisioned one, with its issuer. */
+async function insertNewClient(
+  orgId: string,
+  packageId: string,
+  authKey: string,
+  home: { homeSpaceId: string; access: ReachAccess },
+  governor: ClientGovernor,
+  input: NewClientInput,
+  auto: { issuer: string | null } | null,
+): Promise<IntegrationOAuthClientWithSecret> {
   const clientAuth = encodeClientAuthForStorage(input)!;
-  const row = await insertClient(scope, packageId, authKey, opts.access, opts.governor, {
+  const row = await insertClient(orgId, packageId, authKey, home, governor, {
     clientId: input.clientId,
     clientSecretEncrypted: clientAuth.clientSecretEncrypted,
     tokenEndpointAuthMethod: clientAuth.tokenEndpointAuthMethod,
     redirectUri: input.redirectUri ?? null,
-    autoProvisioned,
-    issuer,
+    autoProvisioned: auto !== null,
+    issuer: auto?.issuer ?? null,
   });
   return projectClient(row, db);
 }
@@ -785,10 +823,10 @@ export async function createIntegrationOAuthClient(
  * default when the auth has none; an auto-provisioned one never does: connect finds it by issuer.
  */
 async function insertClient(
-  scope: ClientListScope,
+  orgId: string,
   packageId: string,
   authKey: string,
-  requested: ReachAccess | undefined,
+  { homeSpaceId, access: requested }: { homeSpaceId: string; access: ReachAccess },
   governor: ClientGovernor,
   values: Omit<
     typeof integrationOauthClients.$inferInsert,
@@ -804,30 +842,21 @@ async function insertClient(
   >,
 ): Promise<IntegrationOAuthClientRow> {
   const now = new Date();
-  const answered = await answeredGovernor(
-    governor,
-    isSpaceScope(scope) ? [scope.spaceId, ...(requested?.spaceIds ?? [])] : [],
-  );
+  const answered = await answeredGovernor(governor, [homeSpaceId, ...requested.spaceIds]);
   return db.transaction(async (tx) => {
     // Shared org row: the reach read below holds until commit.
-    await lockClientWriteScope(tx, scope.orgId, packageId, authKey, "share");
-    const placement = await newClientPlacement(scope, requested, tx);
-    const { homeSpaceId } = placement;
-    const access = checkedAccess(
-      placement.access,
-      homeSpaceId,
-      await loadReachSpaces(scope.orgId, tx),
-    );
+    await lockClientWriteScope(tx, orgId, packageId, authKey, "share");
+    const access = checkedAccess(requested, homeSpaceId, await loadReachSpaces(orgId, tx));
     await assertAccessChangeAllowed(answered, homeSpaceId, null, access);
     const makeOrgDefault =
       !values.autoProvisioned &&
       reachesEverySpace(access) &&
-      (await orgDefaultId(scope.orgId, packageId, authKey, tx)) === null;
+      (await orgDefaultId(orgId, packageId, authKey, tx)) === null;
     const [row] = await tx
       .insert(integrationOauthClients)
       .values({
         ...values,
-        orgId: scope.orgId,
+        orgId,
         homeSpaceId,
         allPersonalSpaces: access.allPersonalSpaces,
         allTeamSpaces: access.allTeamSpaces,
@@ -839,7 +868,7 @@ async function insertClient(
       })
       .returning();
     if (!row) throw new Error("insertClient: insert returned no row");
-    await writeChosenSpaces(tx, row.id, scope.orgId, [], access.spaceIds);
+    await writeChosenSpaces(tx, row.id, orgId, [], access.spaceIds);
     return row;
   });
 }
@@ -998,7 +1027,8 @@ export async function adoptSystemIntegrationClient(
       "system_client_ref",
     );
   }
-  const row = await insertClient(scope, packageId, authKey, opts.access, opts.governor, {
+  const home = { homeSpaceId: scope.spaceId, access: opts.access ?? HOME_ONLY };
+  const row = await insertClient(scope.orgId, packageId, authKey, home, opts.governor, {
     systemClientRef,
     clientId: null,
     clientSecretEncrypted: "",
@@ -1281,7 +1311,6 @@ async function leaveSpaces(
   spaceIds: readonly string[],
 ): Promise<string[]> {
   if (spaceIds.length === 0) return [];
-  await clearChoicesNaming(tx, orgId, client, spaceIds);
   const mintedBy = and(
     eq(integrationConnections.orgId, orgId),
     eq(integrationConnections.clientRef, client.id),
@@ -1290,7 +1319,6 @@ async function leaveSpaces(
     .select({ id: integrationConnections.id, userId: integrationConnections.userId })
     .from(integrationConnections)
     .where(mintedBy);
-  if (read.length === 0) return [];
   await lockGovernanceOfPinsNaming(
     tx,
     read.map((c) => c.id),
@@ -1307,6 +1335,8 @@ async function leaveSpaces(
     .where(mintedBy)
     .orderBy(asc(integrationConnections.id))
     .for("update");
+  await clearChoicesNaming(tx, orgId, client, spaceIds);
+  if (minted.length === 0) return [];
   const left = await tx
     .select({ id: spaces.id, ownerUserId: spaces.ownerUserId })
     .from(spaces)
@@ -1347,7 +1377,7 @@ async function leaveSpaces(
         ),
       );
   }
-  return forgetConnectionsInSpaces(tx, leaving, "connection_unshared", { ownerLost: true });
+  return forgetConnectionsInSpaces(tx, leaving, "connection_unshared");
 }
 
 /**
@@ -1979,14 +2009,14 @@ export async function deleteIntegrationOAuthClient(
   const answered = await answeredGovernor(governor, [read.homeSpaceId]);
   return db.transaction(async (tx) => {
     await lockClientWriteScope(tx, orgId, packageId, read.authKey, "share");
-    return deleteClientInTx(tx, orgId, packageId, clientId, answered);
+    return deleteClientInTx(tx, orgId, packageId, clientId, answered, true);
   });
 }
 
 /**
  * {@link deleteIntegrationOAuthClient} in a transaction already holding {@link lockClientWriteScope}'s
- * locks. `doomedSpaceId`: a space deleted in the same transaction, whose pins and org defaults go
- * with it and so refuse nothing.
+ * locks. `refusePinned` false: a space deletion, whose client's connections serve that space alone,
+ * so its pins and org defaults go with it.
  */
 async function deleteClientInTx(
   tx: Tx,
@@ -1994,8 +2024,16 @@ async function deleteClientInTx(
   packageId: string,
   clientId: string,
   governor: ClientGovernor,
-  doomedSpaceId?: string,
+  refusePinned: boolean,
 ): Promise<ClientDeletion> {
+  const [client] = await tx
+    .select()
+    .from(integrationOauthClients)
+    .where(clientByIdFilter(orgId, packageId, clientId))
+    .for("update");
+  if (!client) throw notFound(`OAuth client '${clientId}' not found`);
+  await assertClientAction(client, governor, "delete");
+  if (client.isDefault) await assertNoOtherFullReach(tx, orgId, packageId, client, clientId);
   const minted = and(
     eq(integrationConnections.orgId, orgId),
     eq(integrationConnections.clientRef, clientId),
@@ -2009,15 +2047,6 @@ async function deleteClientInTx(
     mintedBefore.map((c) => c.id),
     mintedBefore.flatMap((c) => (c.userId ? [c.userId] : [])),
   );
-  // The client, then its rows — the order a connect takes.
-  const [client] = await tx
-    .select()
-    .from(integrationOauthClients)
-    .where(clientByIdFilter(orgId, packageId, clientId))
-    .for("update");
-  if (!client) throw notFound(`OAuth client '${clientId}' not found`);
-  await assertClientAction(client, governor, "delete");
-  if (client.isDefault) await assertNoOtherFullReach(tx, orgId, packageId, client, clientId);
   // Locked as read, in id order: the rows checked below are exactly the rows deleted.
   const lockedMinted = await tx
     .select({ id: integrationConnections.id })
@@ -2025,12 +2054,13 @@ async function deleteClientInTx(
     .where(minted)
     .orderBy(asc(integrationConnections.id))
     .for("update");
-  await assertConnectionsUnpinned(
-    tx,
-    lockedMinted.map((c) => c.id),
-    "A connection this OAuth client minted cannot be deleted",
-    { outside: doomedSpaceId },
-  );
+  if (refusePinned) {
+    await assertConnectionsUnpinned(
+      tx,
+      lockedMinted.map((c) => c.id),
+      "A connection this OAuth client minted cannot be deleted",
+    );
+  }
   const [deleted] = await tx
     .delete(integrationOauthClients)
     .where(eq(integrationOauthClients.id, client.id))
@@ -2092,7 +2122,7 @@ async function deleteClientInTx(
 }
 
 /** A client the deletion of its home space merged into another one: for the audit. */
-export interface MergedClient {
+interface MergedClient {
   mergedClientId: string;
   keptClientId: string;
   /** The kept adoption's home: where the event is recorded. */
@@ -2149,7 +2179,7 @@ export async function rehomeOrDeleteClientsOf(
     ].find((id) => id !== spaceId);
     if (target === undefined) {
       outcome.deleted.push(
-        await deleteClientInTx(tx, orgId, row.integrationId, row.id, SYSTEM_GOVERNOR, spaceId),
+        await deleteClientInTx(tx, orgId, row.integrationId, row.id, SYSTEM_GOVERNOR, false),
       );
       continue;
     }
@@ -2264,6 +2294,23 @@ async function mergeAdoption(
   await writeChosenSpaces(tx, kept.id, kept.orgId, keptSpaceIds, chosenAfter);
 }
 
+/** The audited view of a client: never the secret, only whether one is stored. */
+export function auditedClient(client: IntegrationOAuthClientWithSecret) {
+  return {
+    // An adopted platform client's `client_id` is a deployment secret: its id stands for it.
+    clientId: client.system_client_ref === null ? client.client_id : null,
+    systemClientRef: client.system_client_ref,
+    tokenEndpointAuthMethod: client.token_endpoint_auth_method,
+    redirectUri: client.redirect_uri,
+    hasClientSecret: client.has_client_secret,
+  };
+}
+
+/** The audited view of a client's access: every chosen space, seen or not. */
+export function auditedAccess(client: IntegrationOAuthClientWithSecret) {
+  return { homeSpaceId: client.home_space_id, ...client.access };
+}
+
 /**
  * Record, after a space deletion, what it did to the clients homed there: one merge event in the
  * home of the adoption that absorbed the other, one deletion event in the deleted home with the
@@ -2286,20 +2333,19 @@ export async function recordHomedClients(
       action: "integration.oauth_client.deleted",
       resourceType: "integration",
       resourceId: `${client.integration_package_id}#${client.auth_key}#${client.id}`,
+      before: { ...auditedClient(client), ...auditedAccess(client) },
       after: { deletedConnections, disabledScheduleIds, reason: "space_deleted" },
       spaceId: client.home_space_id,
     })),
   ];
-  for (const { spaceId, ...event } of events) {
-    if (ctx) {
-      await recordAuditFromContext(ctx, {
-        ...event,
-        orgIdOverride: orgId,
-        spaceIdOverride: spaceId,
-      });
-    } else {
-      await recordAudit({ ...event, orgId, spaceId, actorType: "system" });
-    }
+  if (ctx) {
+    await recordAuditsFromContext(
+      ctx,
+      events.map(({ spaceId, ...event }) => ({ ...event, spaceIdOverride: spaceId })),
+      { orgIdOverride: orgId },
+    );
+  } else {
+    await recordAudit(events.map((event) => ({ ...event, orgId, actorType: "system" as const })));
   }
 }
 

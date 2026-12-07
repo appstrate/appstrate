@@ -22,6 +22,7 @@ import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import {
   seedOAuthClient,
   seedPackage,
+  seedSpace,
   seedSpaceClientChoice,
   WHOLE_ORG_ACCESS,
   spaceClientChoice,
@@ -39,6 +40,8 @@ import {
   resolveIntegrationClientById,
   resolveConnectClient,
   loadConnectDefaults,
+  deleteIntegrationOAuthClient,
+  setIntegrationOAuthClientAccess,
   setSpaceDefaultIntegrationClient,
 } from "../../../src/services/oauth-clients.ts";
 import { ensureIntegrationOAuthClient } from "../../../src/services/integration-oauth-provisioning.ts";
@@ -985,16 +988,48 @@ describe("integration multi-client", () => {
     });
   });
 
-  describe("loadConnectDefaults on a dangling choice", () => {
-    it("ignores a stored choice naming a client that does not reach the space", async () => {
-      const only = await seedCustomClient("a", "sa", false);
-      await seedSpaceClientChoice(
-        ctx.defaultSpaceId,
+  describe("no dangling choice", () => {
+    it("a client narrowed out of a space, or deleted, leaves no space choosing it", async () => {
+      const team = await seedSpace({ orgId: ctx.orgId, name: "Team" });
+      const teamScope = { orgId: ctx.orgId, spaceId: team.id };
+      const narrowed = await seedOAuthClient({
+        orgId: ctx.orgId,
+        homeSpaceId: ctx.defaultSpaceId,
+        access: { spaceIds: [team.id] },
+        integrationId: INTEGRATION,
+        authKey: AUTH_KEY,
+      });
+      const deleted = await seedOrgClient("deleted", false);
+      const kept = await seedOrgClient("kept", true);
+      await seedSpaceClientChoice(team.id, INTEGRATION, AUTH_KEY, narrowed);
+      await chooseForSpace(deleted);
+
+      await setIntegrationOAuthClientAccess(
+        ctx.orgId,
         INTEGRATION,
-        AUTH_KEY,
-        "00000000-0000-4000-8000-000000000000",
+        narrowed,
+        { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [] },
+        GOVERNOR,
+        new Set([ctx.defaultSpaceId, team.id]),
       );
-      expect((await loadConnectDefaults(scope, INTEGRATION, AUTH_KEY)).spaceDefault?.id).toBe(only);
+      await deleteIntegrationOAuthClient(
+        ctx.orgId,
+        INTEGRATION,
+        deleted,
+        GOVERNOR,
+        new Set([ctx.defaultSpaceId]),
+      );
+
+      const choices = await db
+        .select({ choices: spacePackages.oauthClientDefaults })
+        .from(spacePackages)
+        .where(eq(spacePackages.packageId, INTEGRATION));
+      expect(choices.map((row) => row.choices[AUTH_KEY]).filter(Boolean)).toEqual([]);
+      for (const space of [scope, teamScope]) {
+        expect((await loadConnectDefaults(space, INTEGRATION, AUTH_KEY)).spaceDefault?.id).toBe(
+          kept,
+        );
+      }
     });
   });
 

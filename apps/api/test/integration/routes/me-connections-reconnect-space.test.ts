@@ -11,7 +11,7 @@ import { db } from "@appstrate/db/client";
 import type { MeConnectionSourceGroup } from "@appstrate/shared-types";
 import { integrationConnections } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
-import { truncateAll } from "../../helpers/db.ts";
+import { countTestSelects, truncateAll } from "../../helpers/db.ts";
 import {
   authHeaders,
   createTestContext,
@@ -123,6 +123,28 @@ describe("GET /api/me/connections: where a renewal starts", () => {
     await seedPackageShare(gestion.id, packageId);
     await expectRenewal(authHeaders(owner), id, gestion.id);
   });
+
+  it.skipIf(process.env.TEST_TIER !== "0")(
+    "reads where the row serves in as many statements for six placements as for one",
+    async () => {
+      const spaceIds: string[] = [];
+      for (let i = 0; i < 6; i++) {
+        spaceIds.push((await seedSpace({ orgId: owner.orgId, name: `Placed ${i}` })).id);
+      }
+      const id = await seedConnection(
+        { userId: owner.user.id },
+        { spaceId: null, originSpaceId: spaceIds[0]! },
+      );
+      const reads = async () => {
+        await listed(authHeaders(owner), id);
+        return countTestSelects(() => listed(authHeaders(owner), id));
+      };
+      await seedPackageShare(spaceIds[0]!, packageId);
+      const one = await reads();
+      for (const spaceId of spaceIds.slice(1)) await seedPackageShare(spaceId, packageId);
+      expect(await reads()).toBe(one);
+    },
+  );
 
   it("withholds reconnect where its owner may connect in no space the row serves", async () => {
     const viewer = await memberContext(owner, "member", "viewer");

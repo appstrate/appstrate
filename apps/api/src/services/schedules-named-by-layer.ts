@@ -204,16 +204,44 @@ export async function schedulesLayerMayName(
   layer: NamingLayer,
   executor: DbOrTx = db,
 ): Promise<string[]> {
-  const candidates = await executor.select().from(schedules).where(inLayerScope(layer));
+  return (await schedulesLayersMayName([layer], executor))[0]!;
+}
+
+/** The schedule row is in `layer`'s scope: {@link inLayerScope} on a read row. */
+function rowInLayerScope(schedule: ScheduleRow, layer: NamingLayer): boolean {
+  if (schedule.spaceId !== layer.spaceId) return false;
+  if (layer.kind === "org_default") return true;
+  if (schedule.packageId !== layer.agentPackageId) return false;
+  return layer.kind === "admin_pin" || schedule.userId === layer.userId;
+}
+
+/**
+ * {@link schedulesLayerMayName} for each of `layers`, in order: the candidates in one statement,
+ * each distinct fire resolved once across them.
+ */
+export async function schedulesLayersMayName(
+  layers: readonly NamingLayer[],
+  executor: DbOrTx = db,
+): Promise<string[][]> {
+  if (layers.length === 0) return [];
+  const candidates = await executor
+    .select()
+    .from(schedules)
+    .where(or(...layers.map(inLayerScope)));
+  const fireKey = (schedule: ScheduleRow) =>
+    JSON.stringify([schedule.packageId, schedule.versionOverride, schedule.dependencyOverrides]);
   const fired = new Map<string, string[]>();
-  const using: string[] = [];
   for (const schedule of candidates) {
-    const { packageId, versionOverride, dependencyOverrides } = schedule;
-    const fire = JSON.stringify([packageId, versionOverride, dependencyOverrides]);
+    const fire = fireKey(schedule);
     if (!fired.has(fire)) fired.set(fire, await integrationsFired(schedule, executor));
-    if (fired.get(fire)!.includes(layer.integrationId)) using.push(schedule.id);
   }
-  return using;
+  return layers.map((layer) =>
+    candidates
+      .filter(
+        (s) => rowInLayerScope(s, layer) && fired.get(fireKey(s))!.includes(layer.integrationId),
+      )
+      .map((s) => s.id),
+  );
 }
 
 /** The schedules removing `layer` would disable, read while it stands. */
@@ -231,16 +259,36 @@ export async function disableSchedulesLeftUnnamed(
   scheduleIds: readonly string[],
   reason: ScheduleDisabledReason,
 ): Promise<string[]> {
-  if (scheduleIds.length === 0) return [];
+  return disableSchedulesLeftUnnamedByLayers(tx, [{ layer, scheduleIds }], reason);
+}
+
+/** {@link disableSchedulesLeftUnnamed} for several removed layers at once, in a bounded number of statements. */
+export async function disableSchedulesLeftUnnamedByLayers(
+  tx: Tx,
+  judged: readonly { layer: NamingLayer; scheduleIds: readonly string[] }[],
+  reason: ScheduleDisabledReason,
+): Promise<string[]> {
+  const judgedSome = judged.filter((item) => item.scheduleIds.length > 0);
+  if (judgedSome.length === 0) return [];
   // Locked, then read by a second statement: under READ COMMITTED only a statement that starts
   // once the locks are granted sees the commit of a concurrent removal it waited on.
   await tx
     .select({ id: schedules.id })
     .from(schedules)
-    .where(inArray(schedules.id, [...scheduleIds]))
+    .where(inArray(schedules.id, [...new Set(judgedSome.flatMap((item) => item.scheduleIds))]))
     .orderBy(asc(schedules.id))
     .for("update");
-  const ids = await unnamedAmong(tx, layer, scheduleIds);
+  const rows = await tx
+    .select({ id: schedules.id })
+    .from(schedules)
+    .where(
+      or(
+        ...judgedSome.map(({ layer, scheduleIds }) =>
+          and(inArray(schedules.id, [...scheduleIds]), inLayerScope(layer), leftUnnamed(layer)),
+        ),
+      ),
+    );
+  const ids = rows.map((row) => row.id);
   await disableSchedules(tx, ids, reason);
   return ids;
 }

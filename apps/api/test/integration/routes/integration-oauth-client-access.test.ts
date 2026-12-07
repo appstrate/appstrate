@@ -827,6 +827,13 @@ describe("deleting a space", () => {
     expect(deleted[0]).toMatchObject({
       spaceId: spaceB,
       resourceId: `${INTEGRATION}#google#${homeOnly}`,
+      before: {
+        hasClientSecret: true,
+        homeSpaceId: spaceB,
+        allPersonalSpaces: false,
+        allTeamSpaces: false,
+        spaceIds: [],
+      },
       after: { deletedConnections: 1, disabledScheduleIds: [schedule.id], reason: "space_deleted" },
     });
 
@@ -1078,7 +1085,7 @@ describe("space deletion: the other branches", () => {
 });
 
 describe("converting a personal space to a team space", () => {
-  it("withdraws a client that reached it only through all_personal_spaces", async () => {
+  it("withdraws a client that reached it only through all_personal_spaces, and the space's choice of it", async () => {
     const owner = await memberContext(ctx, "member");
     const personal = await seedSpace({
       orgId: ctx.orgId,
@@ -1095,10 +1102,12 @@ describe("converting a personal space to a team space", () => {
       sharedSpaceIds: [personal.id],
     });
     expect(await sharesOf(connection)).toEqual([personal.id]);
+    await seedSpaceClientChoice(personal.id, INTEGRATION, "google", client);
 
     await convertPersonalSpaceToTeam(ctx.orgId, personal.id);
 
     expect(await sharesOf(connection)).toEqual([]);
+    expect(await spaceClientChoice(personal.id, INTEGRATION, "google")).toBeUndefined();
     expect(await clientRow(client)).toMatchObject({ allPersonalSpaces: true });
   });
 });

@@ -58,6 +58,7 @@ import {
   loadConnectionShares,
   planConnectionForget,
   spacesConnectionsAreUsedIn,
+  spacesWhereConnections,
 } from "./integration-connections.ts";
 import { pinLayer, schedulesLeftUnnamedWithout } from "./schedules-named-by-layer.ts";
 import {
@@ -182,17 +183,11 @@ async function reconnectSpaces(
         const manifest = governingIntegrationManifest(id, published, drafts.get(id));
         if (manifest) manifests.set(id, manifest);
       }
-      const ids = connections.map((r) => r.connectionId);
-      const servedIn = new Map<string, Set<string>>();
-      await Promise.all(
-        [...new Set(placements.map((p) => p.spaceId))].map(async (spaceId) => {
-          const usable = await db
-            .select({ id: integrationConnections.id })
-            .from(integrationConnections)
-            .where(and(inArray(integrationConnections.id, ids), ownUsableInSpace(spaceId, actor)));
-          for (const { id } of usable)
-            servedIn.set(id, (servedIn.get(id) ?? new Set()).add(spaceId));
-        }),
+      const servedIn = await spacesWhereConnections(
+        db,
+        connections.map((r) => r.connectionId),
+        [...new Set(placements.map((p) => p.spaceId))],
+        (spaceId) => ownUsableInSpace(spaceId, actor),
       );
       const byPackage = Map.groupBy(placements, (p) => p.packageId);
       const methodAvailable = reconnectMethods(manifests, registrations);
@@ -221,7 +216,7 @@ async function reconnectSpaces(
         const spaceId = (byPackage.get(row.packageId) ?? [])
           .map((p) => p.spaceId)
           .filter((spaceId) => {
-            if (!servedIn.get(row.connectionId)?.has(spaceId)) return false;
+            if (!servedIn.get(row.connectionId)?.includes(spaceId)) return false;
             if (!methodAvailable(row.packageId, row.authKey, spaceId)) return false;
             if (!needsClient) return true;
             const client = defaults.get(`${spaceId} ${row.connectionId}`);

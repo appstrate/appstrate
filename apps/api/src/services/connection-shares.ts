@@ -41,7 +41,6 @@ import {
   type ConnectionShare,
 } from "./space-members.ts";
 import {
-  assertConnectionsUnpinned,
   assertUnpinnedWhereLeaving,
   forgetConnectionsInSpaces,
   lockGovernanceOfPinsNaming,
@@ -289,11 +288,13 @@ export async function unshareConnection(input: ShareInput): Promise<{
     if (!existing) return { connection: row, removed: false, disabledScheduleIds: [] };
     // With the axis on, a reached space is the axis's: it holds no share of its own.
     if (row.allTeamSpaces) throw spaceCoveredByAxis(spaceId, "PUT …/access");
-    await assertConnectionsUnpinned(
+    const leaving = [
+      { id: connectionId, owner: actorFromIds(row.userId, row.endUserId)!, inSpaceId: spaceId },
+    ];
+    await assertUnpinnedWhereLeaving(
       tx,
-      [connectionId],
-      `Connection cannot be unshared from space '${spaceId}'`,
-      { in: spaceId },
+      leaving,
+      () => `Connection cannot be unshared from space '${spaceId}'`,
     );
     await tx.delete(shares).where(shareRow(connectionId, spaceId));
     const [connection] = await tx
@@ -301,12 +302,7 @@ export async function unshareConnection(input: ShareInput): Promise<{
       .set({ updatedAt: new Date() })
       .where(eq(c.id, connectionId))
       .returning();
-    const owner = actorFromIds(connection!.userId, connection!.endUserId)!;
-    const disabledScheduleIds = await forgetConnectionsInSpaces(
-      tx,
-      [{ id: connectionId, owner, inSpaceId: spaceId }],
-      "connection_unshared",
-    );
+    const disabledScheduleIds = await forgetConnectionsInSpaces(tx, leaving, "connection_unshared");
     return { connection: connection!, removed: true, disabledScheduleIds };
   });
 }

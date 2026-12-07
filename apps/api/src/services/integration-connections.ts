@@ -20,12 +20,11 @@ import {
   inArray,
   isNotNull,
   isNull,
-  ne,
   or,
   sql,
   type SQL,
 } from "drizzle-orm";
-import type { AnyPgColumn, PgUpdateSetSource } from "drizzle-orm/pg-core";
+import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { MAX_REQUIRED_SCOPES, sanitiseRequiredScopes } from "@appstrate/core/www-authenticate";
 import { settleReconnectionNotices, settleScopeRequestNotices } from "./state/notifications.ts";
@@ -138,10 +137,16 @@ import {
 } from "./schedules-naming-connection.ts";
 import {
   disableSchedulesLeftUnnamed,
+  disableSchedulesLeftUnnamedByLayers,
   pinLayer,
   schedulesLayerMayName,
+  schedulesLayersMayName,
 } from "./schedules-named-by-layer.ts";
-import { lockIntegrationGovernance } from "./integration-pins-service.ts";
+import {
+  lockIntegrationGovernance,
+  codeUnitOrder,
+  lockIntegrationGovernances,
+} from "./integration-pins-service.ts";
 import {
   actorIdentityOf,
   candidateOf,
@@ -1237,8 +1242,9 @@ interface UsedConnection {
  * Per connection of `rows`, the spaces it is used in, in id order: its own space when scoped to
  * one, the team spaces it is shared into (`sharedInto`, its all-team-spaces axis included), and
  * the spaces where its owner's schedules or member pins name it; of those, only the spaces it
- * still serves its owner in ({@link usableInSpace}): a schedule a narrowing disabled, overrides
- * kept, names a space the connection left.
+ * still reaches ({@link ownRowInSpace}): a schedule a narrowing disabled, overrides kept, names a
+ * space the connection left. A space's block on member connections narrows nothing: lifted, the
+ * schedule binds the row again.
  */
 export async function spacesConnectionsAreUsedIn(
   executor: DbOrTx,
@@ -1297,11 +1303,11 @@ export async function spacesConnectionsAreUsedIn(
   for (const group of Map.groupBy(rows, (row) => row.userId ?? `eu:${row.endUserId}`).values()) {
     const owner = actorFromIds(group[0]!.userId, group[0]!.endUserId)!;
     const spaceIds = [...new Set(group.flatMap((row) => [...candidates.get(row.id)!]))];
-    const served = await spacesServingOwner(
+    const served = await spacesWhereConnections(
       executor,
-      owner,
       group.map((row) => row.id),
       spaceIds,
+      (spaceId) => ownRowInSpace(spaceId, owner),
     );
     for (const row of group) {
       used.set(
@@ -1313,18 +1319,16 @@ export async function spacesConnectionsAreUsedIn(
   return used;
 }
 
-/** Per connection of `ids` (all owned by `owner`), those of `spaceIds` it serves its owner in: one statement. */
-async function spacesServingOwner(
+/** Per connection of `ids`, those of `spaceIds` where `predicate` holds for it: one statement. */
+export async function spacesWhereConnections(
   executor: DbOrTx,
-  owner: Actor,
   ids: readonly string[],
   spaceIds: readonly string[],
+  predicate: (spaceId: string) => SQL,
 ): Promise<Map<string, string[]>> {
-  if (spaceIds.length === 0) return new Map();
+  if (ids.length === 0 || spaceIds.length === 0) return new Map();
   const cases = sql.join(
-    spaceIds.map(
-      (spaceId) => sql`CASE WHEN ${usableInSpace(spaceId, owner)} THEN ${spaceId}::text END`,
-    ),
+    spaceIds.map((spaceId) => sql`CASE WHEN ${predicate(spaceId)} THEN ${spaceId}::text END`),
     sql`, `,
   );
   const rows = await executor
@@ -2037,12 +2041,14 @@ export async function listIntegrationConnections(
     methodAvailable,
   );
   const ownerName = await resolveConnectionOwnerNames(rows);
-  const own = rows.filter((row) => actorOwns(actor, row)).map((row) => row.id);
+  const ownRows = rows.filter((row) => actorOwns(actor, row));
+  const own = ownRows.map((row) => row.id);
   const others = rows.filter((row) => !actorOwns(actor, row)).map((row) => row.id);
   const locks = new Map([
     ...(await connectionLocks(db, own)),
-    ...(await connectionLocks(db, others, { in: scope.spaceId })),
+    ...(await connectionLocks(db, others, scope.spaceId)),
   ]);
+  const usedIn = await spacesConnectionsAreUsedIn(db, ownRows);
   const shares = await loadConnectionShares(
     db,
     rows.map((row) => row.id),
@@ -2054,7 +2060,13 @@ export async function listIntegrationConnections(
   );
   return rows.map((row) => {
     const rowShares = shares.get(row.id) ?? [];
-    const view = connectionViewOf(caller.principal, row, scope.spaceId, rowShares);
+    const view = connectionViewOf(
+      caller.principal,
+      row,
+      scope.spaceId,
+      rowShares,
+      usedIn.get(row.id) ?? [],
+    );
     return {
       ...serializeIntegrationConnection(row, view),
       owner_name: ownerName(row),
@@ -2215,27 +2227,15 @@ export async function listUsableIntegrationsForActor(
 
 type ConnectionLock = NonNullable<IntegrationConnectionSummary["locked_by"]>;
 
-/** Which spaces a lock read looks in: one (`in`), every one but one (`outside`), or all. */
-interface LockSpaces {
-  in?: string;
-  outside?: string;
-}
-
-function inLockSpaces(column: AnyPgColumn, where: LockSpaces): SQL | undefined {
-  return and(
-    where.in === undefined ? undefined : eq(column, where.in),
-    where.outside === undefined ? undefined : ne(column, where.outside),
-  );
-}
-
 /**
- * Which of `ids` an admin pin or an org default names (the pin wins): each binds whole, so neither
- * may lose a member. A member pin never locks — its owner's next run reports the loss.
+ * Which of `ids` an admin pin or an org default names (the pin wins), in `inSpaceId` when given,
+ * else anywhere: each binds whole, so neither may lose a member. A member pin never locks — its
+ * owner's next run reports the loss.
  */
 export async function connectionLocks(
   executor: DbOrTx,
   ids: readonly string[],
-  where: LockSpaces = {},
+  inSpaceId?: string,
 ): Promise<Map<string, ConnectionLock>> {
   const locks = new Map<string, ConnectionLock>();
   if (ids.length === 0) return locks;
@@ -2245,7 +2245,7 @@ export async function connectionLocks(
     .where(
       and(
         isNull(integrationPins.userId),
-        inLockSpaces(integrationPins.spaceId, where),
+        inSpaceId === undefined ? undefined : eq(integrationPins.spaceId, inSpaceId),
         arrayOverlaps(integrationPins.connectionIds, [...ids]),
       ),
     );
@@ -2254,7 +2254,7 @@ export async function connectionLocks(
     .from(integrationOrgDefaults)
     .where(
       and(
-        inLockSpaces(integrationOrgDefaults.spaceId, where),
+        inSpaceId === undefined ? undefined : eq(integrationOrgDefaults.spaceId, inSpaceId),
         arrayOverlaps(integrationOrgDefaults.connectionIds, [...ids]),
       ),
     );
@@ -2269,14 +2269,13 @@ export async function connectionLocks(
   return locks;
 }
 
-/** 409 `connection_pinned` while {@link connectionLocks} locks one of `ids`. */
+/** 409 `connection_pinned` while {@link connectionLocks} locks one of `ids` in any space. */
 export async function assertConnectionsUnpinned(
   tx: Tx,
   ids: readonly string[],
   refused: string,
-  where: LockSpaces = {},
 ): Promise<void> {
-  const locks = new Set((await connectionLocks(tx, ids, where)).values());
+  const locks = new Set((await connectionLocks(tx, ids)).values());
   if (locks.has("admin_pin")) throw connectionPinned(refused, "admin_pin");
   if (locks.has("org_default")) throw connectionPinned(refused, "org_default");
 }
@@ -2353,60 +2352,52 @@ export async function schedulesByPinNaming(
   connectionIds: string[],
   ownerIds: string[],
 ): Promise<Map<string, PinNaming>> {
-  const schedulesByPin = new Map<string, PinNaming>();
-  if (connectionIds.length === 0 || ownerIds.length === 0) return schedulesByPin;
-  const pins = await tx
-    .select({ ...pinForgetColumns, userId: integrationPins.userId })
-    .from(integrationPins)
-    .where(
-      and(
-        inArray(integrationPins.userId, ownerIds),
-        arrayOverlaps(integrationPins.connectionIds, connectionIds),
-      ),
-    );
+  const pins = await lockGovernanceOfPinsNaming(tx, connectionIds, ownerIds);
+  const schedulesByPin = new Map<string, PinNaming>(
+    pins.map(({ id, spaceId, integrationId }) => [id, { spaceId, integrationId, scheduleIds: [] }]),
+  );
+  if (pins.length === 0) return schedulesByPin;
+  const scopes = pins.map((pin) => ({
+    space_id: pin.spaceId,
+    package_id: pin.agentPackageId,
+    user_id: pin.userId,
+  }));
+  const rows = await tx
+    .select({
+      id: schedules.id,
+      spaceId: schedules.spaceId,
+      packageId: schedules.packageId,
+      userId: schedules.userId,
+    })
+    .from(schedules)
+    .where(inPinScopes(scopes));
   for (const pin of pins) {
-    const { spaceId, integrationId } = pin;
-    schedulesByPin.set(pin.id, { spaceId, integrationId, scheduleIds: [] });
-  }
-  await lockPinsGovernance(tx, schedulesByPin);
-  for (const pin of pins) {
-    const rows = await tx
-      .select({ id: schedules.id })
-      .from(schedules)
-      .where(
-        and(
-          eq(schedules.spaceId, pin.spaceId),
-          eq(schedules.packageId, pin.agentPackageId),
-          eq(schedules.userId, pin.userId!),
-        ),
-      );
-    schedulesByPin.get(pin.id)!.scheduleIds = rows.map((row) => row.id);
+    schedulesByPin.get(pin.id)!.scheduleIds = rows
+      .filter(
+        (row) =>
+          row.spaceId === pin.spaceId &&
+          row.packageId === pin.agentPackageId &&
+          row.userId === pin.userId,
+      )
+      .map((row) => row.id);
   }
   return schedulesByPin;
+}
+
+/** The schedules of a member pin of `scopes` (its space, agent and member): one bind parameter. */
+function inPinScopes(
+  scopes: readonly { space_id: string; package_id: string; user_id: string | null }[],
+): SQL {
+  return sql`EXISTS (SELECT 1 FROM jsonb_to_recordset(${JSON.stringify(scopes)}::jsonb)
+    AS lp(space_id text, package_id text, user_id text)
+    WHERE lp.space_id = ${schedules.spaceId} AND lp.package_id = ${schedules.packageId}
+    AND lp.user_id = ${schedules.userId})`;
 }
 
 /** The schedules `schedulesByPin` holds, as a lock filter; `undefined` for none. */
 export function schedulesIn(schedulesByPin: ReadonlyMap<string, PinNaming>): SQL | undefined {
   const ids = [...schedulesByPin.values()].flatMap((pin) => pin.scheduleIds);
   return ids.length > 0 ? inArray(schedules.id, ids) : undefined;
-}
-
-/**
- * `lockIntegrationGovernance` for each (space, integration), sorted, before any row lock: an armed
- * schedule write takes it before its row, so taken after, it would deadlock.
- */
-async function lockPinsGovernance(
-  tx: Tx,
-  schedulesByPin: ReadonlyMap<string, PinNaming>,
-): Promise<void> {
-  const pairs = new Map(
-    [...schedulesByPin.values()].map((pin) => [`${pin.spaceId}:${pin.integrationId}`, pin]),
-  );
-  const sorted = [...pairs.values()].sort(
-    (a, b) =>
-      compareBinary(a.spaceId, b.spaceId) || compareBinary(a.integrationId, b.integrationId),
-  );
-  for (const pin of sorted) await lockIntegrationGovernance(tx, pin.spaceId, pin.integrationId);
 }
 
 /**
@@ -2521,7 +2512,7 @@ export async function assertUnpinnedWhereLeaving(
 }
 
 /**
- * {@link lockPinsGovernance} for the member pins of `ownerIds` naming one of `connectionIds`, in
+ * {@link lockIntegrationGovernances} for the member pins of `ownerIds` naming one of `connectionIds`, in
  * any space: a writer about to lock those connections takes it first, the order a connection delete
  * takes ({@link schedulesByPinNaming}). A pin created after this read is locked late by
  * {@link forgetConnectionsInSpaces}: a deadlock with a schedule write is then detected by Postgres.
@@ -2530,10 +2521,10 @@ export async function lockGovernanceOfPinsNaming(
   tx: Tx,
   connectionIds: readonly string[],
   ownerIds: readonly string[],
-): Promise<void> {
-  if (connectionIds.length === 0 || ownerIds.length === 0) return;
+) {
+  if (connectionIds.length === 0 || ownerIds.length === 0) return [];
   const pins = await tx
-    .select(pinForgetColumns)
+    .select({ ...pinForgetColumns, userId: integrationPins.userId })
     .from(integrationPins)
     .where(
       and(
@@ -2541,7 +2532,8 @@ export async function lockGovernanceOfPinsNaming(
         arrayOverlaps(integrationPins.connectionIds, [...connectionIds]),
       ),
     );
-  await lockPinsGovernance(tx, new Map(pins.map((pin) => [pin.id, { ...pin, scheduleIds: [] }])));
+  await lockIntegrationGovernances(tx, pins);
+  return pins;
 }
 
 /** Of `leaving`, the items whose owner still reaches the connection in the space, in one statement. */
@@ -2566,19 +2558,18 @@ async function ownerStillReaches(
 /**
  * Connections stop serving spaces (withdrawn from them, or their minting client narrowed), the reach
  * already written. In each space: the other actors' enabled schedules naming it are disabled, their
- * overrides kept; when its owner no longer reaches it there either (always, with `ownerLost`: the
- * minting client left the space), so are the owner's, and it leaves the owner's member pins there
- * (an emptied pin goes, disabling the schedules it leaves unnamed, as a delete does). Set-based:
- * the statements do not grow with `leaving` but for the emptied pins. Returns the schedules disabled.
+ * overrides kept; when its owner no longer reaches it there either, so are the owner's, and it
+ * leaves the owner's member pins there (an emptied pin goes, disabling the schedules it leaves
+ * unnamed, as a delete does). Set-based: the statements do not grow with `leaving` or the pins.
+ * Returns the schedules disabled.
  */
 export async function forgetConnectionsInSpaces(
   tx: Tx,
   leaving: readonly ConnectionLeavingSpace[],
   reason: ScheduleDisabledReason,
-  { ownerLost = false }: { ownerLost?: boolean } = {},
 ): Promise<string[]> {
   if (leaving.length === 0) return [];
-  const kept = ownerLost ? new Set<ConnectionLeavingSpace>() : await ownerStillReaches(tx, leaving);
+  const kept = await ownerStillReaches(tx, leaving);
   const lost = leaving.filter((item) => !kept.has(item));
   const lostOfUsers = lost.filter((item) => item.owner.type === "user");
   const pinWhere =
@@ -2590,10 +2581,7 @@ export async function forgetConnectionsInSpaces(
   const pinColumns = { ...pinForgetColumns, userId: integrationPins.userId };
   const pinKeys = pinWhere ? await tx.select(pinColumns).from(integrationPins).where(pinWhere) : [];
   // Governance before the pin and schedule locks, as `schedulesByPinNaming` takes it.
-  await lockPinsGovernance(
-    tx,
-    new Map(pinKeys.map((pin) => [pin.id, { ...pin, scheduleIds: [] }])),
-  );
+  await lockIntegrationGovernances(tx, pinKeys);
   const pins = pinWhere
     ? await tx
         .select(pinColumns)
@@ -2628,12 +2616,7 @@ export async function forgetConnectionsInSpaces(
         sql`EXISTS (SELECT 1 FROM ${leavingRows(leaving)} WHERE lv.space_id = ${schedules.spaceId}
           AND jsonb_path_exists(${schedules.connectionOverrides}, '$.*[*] ? (@ == $id)',
             jsonb_build_object('id', lv.id::text)))`,
-        pinScopes.length > 0
-          ? sql`EXISTS (SELECT 1 FROM jsonb_to_recordset(${JSON.stringify(pinScopes)}::jsonb)
-              AS lp(space_id text, package_id text, user_id text)
-              WHERE lp.space_id = ${schedules.spaceId} AND lp.package_id = ${schedules.packageId}
-              AND lp.user_id = ${schedules.userId})`
-          : undefined,
+        pinScopes.length > 0 ? inPinScopes(pinScopes) : undefined,
       ),
     )
     .orderBy(asc(schedules.id))
@@ -2676,11 +2659,15 @@ export async function forgetConnectionsInSpaces(
       ),
     );
   }
-  for (const pin of emptied) {
-    const layer = pinLayer(pin, pin.userId);
-    const judged = await schedulesLayerMayName(layer, tx);
-    disabled.push(...(await disableSchedulesLeftUnnamed(tx, layer, judged, reason)));
-  }
+  const layers = emptied.map((pin) => pinLayer(pin, pin.userId));
+  const mayName = await schedulesLayersMayName(layers, tx);
+  disabled.push(
+    ...(await disableSchedulesLeftUnnamedByLayers(
+      tx,
+      layers.map((layer, index) => ({ layer, scheduleIds: mayName[index]! })),
+      reason,
+    )),
+  );
   return [...new Set(disabled)];
 }
 
@@ -2781,9 +2768,9 @@ export async function planConnectionForget(
     .filter((row) => scheduleActorIs(row, owner))
     .sort(
       (a, b) =>
-        compareBinary(a.agentPackageId, b.agentPackageId) ||
+        codeUnitOrder(a.agentPackageId, b.agentPackageId) ||
         a.createdAt.getTime() - b.createdAt.getTime() ||
-        compareBinary(a.id, b.id),
+        codeUnitOrder(a.id, b.id),
     );
   return {
     pins: pinRows.map((pin) => ({
@@ -2813,11 +2800,6 @@ export async function planConnectionForget(
       .filter((row) => isForeignNaming(row, connection))
       .map((row) => row.id),
   };
-}
-
-/** Code-unit order: the same on every host, where `localeCompare` follows a locale. */
-function compareBinary(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /**
@@ -2854,8 +2836,11 @@ export async function loadConnectionShares(
 interface ConnectionView {
   here: string | null;
   shares: readonly string[];
-  /** Set for the row's owner only; `boundSpaceIds` `null`: a credential bound to no space. */
-  owner: { boundSpaceIds: readonly string[] | null } | null;
+  /**
+   * Set for the row's owner only; `boundSpaceIds` `null`: a credential bound to no space.
+   * `usedSpaceIds`: where it is used ({@link spacesConnectionsAreUsedIn}), on the lists that read it.
+   */
+  owner: { boundSpaceIds: readonly string[] | null; usedSpaceIds?: readonly string[] } | null;
 }
 
 /** `principal`'s {@link ConnectionView} of `row`. */
@@ -2864,11 +2849,14 @@ export function connectionViewOf(
   row: { userId: string | null; endUserId: string | null },
   here: string | null,
   shares: readonly string[],
+  usedSpaceIds?: readonly string[],
 ): ConnectionView {
   return {
     here,
     shares,
-    owner: actorOwns(principal.actor, row) ? { boundSpaceIds: boundSpacesOf(principal) } : null,
+    owner: actorOwns(principal.actor, row)
+      ? { boundSpaceIds: boundSpacesOf(principal), usedSpaceIds }
+      : null,
   };
 }
 
@@ -2896,6 +2884,7 @@ export function connectionReach(
             space_ids: row.allTeamSpaces ? [] : seen(view.shares),
           },
           origin_space_id: seen([row.originSpaceId])[0] ?? null,
+          ...(view.owner.usedSpaceIds ? { used_space_ids: seen(view.owner.usedSpaceIds) } : {}),
         }
       : {}),
   };

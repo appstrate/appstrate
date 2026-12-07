@@ -669,7 +669,7 @@ describe("OAuth2Strategy — connect.login acquisition", () => {
       }),
     );
     const client = await createIntegrationOAuthClient(
-      { orgId: ctx.orgId },
+      { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
       ORG_CLIENT,
       "primary",
       {

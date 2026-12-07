@@ -59,8 +59,7 @@ import {
   type AfpsManifestAuth,
 } from "./integration-manifest-helpers.ts";
 import {
-  SYSTEM_GOVERNOR,
-  createIntegrationOAuthClient,
+  createAutoProvisionedClient,
   getAutoProvisionedClient,
   loadConnectDefaults,
   orgAuthClients,
@@ -684,7 +683,7 @@ async function registerAutoProvisionedClient(
     }
     let client: IntegrationOAuthClientWithSecret;
     try {
-      client = await createIntegrationOAuthClient(
+      client = await createAutoProvisionedClient(
         org,
         packageId,
         authKey,
@@ -694,7 +693,7 @@ async function registerAutoProvisionedClient(
           tokenEndpointAuthMethod: "none",
           redirectUri,
         },
-        { governor: SYSTEM_GOVERNOR, autoProvisioned: true, issuer },
+        issuer,
       );
     } catch (insertErr) {
       // A parallel Connect won the race past `racedClient`: `idx_ioc_one_auto` refuses the second

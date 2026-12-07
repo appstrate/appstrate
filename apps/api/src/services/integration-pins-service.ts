@@ -396,9 +396,33 @@ export async function lockIntegrationGovernance(
   spaceId: string,
   integrationId: string,
 ): Promise<void> {
-  await tx.execute(
-    sql`SELECT pg_advisory_xact_lock(hashtext(${`integration-governance:${spaceId}:${integrationId}`})::bigint)`,
-  );
+  await lockIntegrationGovernances(tx, [{ spaceId, integrationId }]);
+}
+
+/**
+ * {@link lockIntegrationGovernance} for every pair of `pairs`, deduplicated, in one statement and
+ * in (space, integration) code-unit order, the order every multi-pair writer takes them in.
+ */
+export async function lockIntegrationGovernances(
+  tx: Tx,
+  pairs: readonly { spaceId: string; integrationId: string }[],
+): Promise<void> {
+  const unique = new Map(pairs.map((pair) => [`${pair.spaceId}\0${pair.integrationId}`, pair]));
+  const keys = [...unique.values()]
+    .sort(
+      (a, b) =>
+        codeUnitOrder(a.spaceId, b.spaceId) || codeUnitOrder(a.integrationId, b.integrationId),
+    )
+    .map((pair) => `integration-governance:${pair.spaceId}:${pair.integrationId}`);
+  if (keys.length === 0) return;
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(k.key)::bigint)
+    FROM (SELECT key FROM jsonb_array_elements_text(${JSON.stringify(keys)}::jsonb)
+      WITH ORDINALITY AS t(key, n) ORDER BY n) AS k`);
+}
+
+/** Code-unit order: the same on every host, where `localeCompare` follows a locale. */
+export function codeUnitOrder(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /**
