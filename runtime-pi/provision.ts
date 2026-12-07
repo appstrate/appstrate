@@ -33,6 +33,24 @@ import { getErrorMessage } from "@appstrate/core/errors";
 const PROVISION_MAX_ATTEMPTS = 9;
 
 /**
+ * Tight poll while NOTHING answers. A thrown, non-timeout `fetch` error means
+ * no HTTP hop was reached: at boot that is the sidecar forward proxy still
+ * binding, and the only thing a retry touches is a refused local connect. The
+ * exponential schedule above is sized for a platform that answers 5xx; applied
+ * to a proxy that is simply not up yet it overshoots by up to one doubled
+ * sleep — measured as 3 attempts / ~430 ms for a proxy up after ~250 ms on a
+ * fast host, and seconds on a slow one. So these failures poll flat and do not
+ * spend the attempt budget; 100 polls (>= 5 s) later they fall back to it.
+ * Count-based, not time-based, so an injected no-op `sleep` cannot spin.
+ */
+const PROVISION_CONNECT_POLL_MS = 50;
+const PROVISION_CONNECT_POLLS = 100;
+
+function isHeadersTimeout(err: unknown): boolean {
+  return err instanceof DOMException && err.name === "TimeoutError";
+}
+
+/**
  * Per-attempt deadline on the platform's RESPONSE HEADERS.
  *
  * Without it the budget above is unreachable: a platform that accepts the
@@ -108,7 +126,9 @@ export async function signedGetWithRetry(url: string, deps: ProvisionDeps): Prom
   const sleep = deps.sleep ?? defaultSleep;
   let lastError = "unknown error";
   const startedAt = performance.now();
+  let connectPolls = 0;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    let unanswered = false;
     try {
       const headers: Record<string, string> = {
         ...signFresh({ body: "", secret: deps.sinkSecret }),
@@ -144,12 +164,23 @@ export async function signedGetWithRetry(url: string, deps: ProvisionDeps): Prom
       // Success, or a deterministic 4xx (404 missing, 401 bad signature, 410
       // closed/expired sink) that retrying cannot fix — hand back either way.
       if (res.ok || !isRetryableHttpStatus(res.status)) {
-        deps.onResponse?.({ url, attempts: attempt, elapsedMs: performance.now() - startedAt });
+        deps.onResponse?.({
+          url,
+          attempts: attempt + connectPolls,
+          elapsedMs: performance.now() - startedAt,
+        });
         return res;
       }
       lastError = `HTTP ${res.status}`;
     } catch (err) {
       lastError = getErrorMessage(err);
+      unanswered = !isHeadersTimeout(err);
+    }
+    if (unanswered && connectPolls < PROVISION_CONNECT_POLLS) {
+      connectPolls++;
+      attempt--;
+      await sleep(PROVISION_CONNECT_POLL_MS);
+      continue;
     }
     if (attempt < maxAttempts) {
       await sleep(computeBackoffDelayMs(attempt, { baseMs: 120, capMs: 2000 }));
