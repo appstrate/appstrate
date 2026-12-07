@@ -543,12 +543,12 @@ export async function convertPersonalSpaceToTeam(
 ): Promise<SpaceRow> {
   const result = await db.transaction(async (tx) => {
     // `packages` before the organization row, the order every client writer takes: the clients that
-    // reached this space through `personal_spaces = 'all'` are withdrawn from it below.
+    // reached this space through `all_personal_spaces` are withdrawn from it below.
     await lockPackagesOfClients(
       tx,
       orgId,
       and(
-        eq(integrationOauthClients.personalSpaces, "all"),
+        eq(integrationOauthClients.allPersonalSpaces, true),
         eq(integrationOauthClients.allTeamSpaces, false),
       )!,
     );
@@ -580,7 +580,7 @@ export async function convertPersonalSpaceToTeam(
       .where(eq(spaces.id, spaceId))
       .returning();
     const retracted = await retractOffersFromSpaces(tx, orgId, eq(spaces.id, spaceId));
-    // A client that reached it only through `personal_spaces = 'all'` stops reaching it: withdrawn
+    // A client that reached it only through `all_personal_spaces` stops reaching it: withdrawn
     // as an access change withdraws it, in this same transaction.
     const withdrawn = await withdrawClientsFromConvertedSpace(tx, orgId, spaceId);
     return { space: space!, disabledScheduleIds: [...retracted, ...withdrawn] };

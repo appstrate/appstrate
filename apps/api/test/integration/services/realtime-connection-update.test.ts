@@ -287,7 +287,7 @@ describe("realtime — connection_update channel (actor + tenant filter)", () =>
     await db.insert(integrationOauthClients).values({
       orgId: ctx.orgId,
       homeSpaceId: spaceB,
-      personalSpaces: "none",
+      allPersonalSpaces: false,
       allTeamSpaces: false,
       integrationId: INTEG,
       authKey: "primary",

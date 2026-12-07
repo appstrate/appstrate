@@ -186,6 +186,7 @@ column integration_oauth_client_spaces.client_id uuid not null
 column integration_oauth_client_spaces.created_at timestamp with time zone not null default now()
 column integration_oauth_client_spaces.org_id uuid not null
 column integration_oauth_client_spaces.space_id text not null
+column integration_oauth_clients.all_personal_spaces boolean not null
 column integration_oauth_clients.all_team_spaces boolean not null
 column integration_oauth_clients.auth_key text not null
 column integration_oauth_clients.auto_provisioned boolean not null default false
@@ -200,7 +201,6 @@ column integration_oauth_clients.issuer text
 column integration_oauth_clients.last_refresh_error text
 column integration_oauth_clients.last_refresh_error_at timestamp with time zone
 column integration_oauth_clients.org_id uuid not null
-column integration_oauth_clients.personal_spaces text not null
 column integration_oauth_clients.redirect_uri text
 column integration_oauth_clients.system_client_ref text
 column integration_oauth_clients.token_endpoint_auth_method text
@@ -491,12 +491,12 @@ column org_models.provider_id text
 column org_models.reasoning boolean
 column org_models.source text not null default 'custom'::text
 column org_models.updated_at timestamp with time zone not null default now()
+column org_package_offers.all_personal_spaces boolean not null
 column org_package_offers.all_team_spaces boolean not null
 column org_package_offers.created_at timestamp with time zone not null default now()
 column org_package_offers.offered_by text
 column org_package_offers.org_id uuid not null
 column org_package_offers.package_id text not null
-column org_package_offers.personal_spaces text not null
 column org_proxies.created_at timestamp with time zone not null default now()
 column org_proxies.created_by text
 column org_proxies.enabled boolean not null default true
@@ -889,11 +889,10 @@ constraint integration_oauth_clients integration_oauth_clients_integration_packa
 constraint integration_oauth_clients integration_oauth_clients_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint integration_oauth_clients integration_oauth_clients_pkey PRIMARY KEY (id)
 constraint integration_oauth_clients ioc_auth_method_values CHECK (((token_endpoint_auth_method IS NULL) OR (token_endpoint_auth_method = ANY (ARRAY['client_secret_post'::text, 'client_secret_basic'::text, 'none'::text]))))
-constraint integration_oauth_clients ioc_auto_reaches_all CHECK (((NOT auto_provisioned) OR ((personal_spaces = 'all'::text) AND all_team_spaces)))
-constraint integration_oauth_clients ioc_default_reaches_all CHECK (((NOT is_default) OR ((personal_spaces = 'all'::text) AND all_team_spaces)))
+constraint integration_oauth_clients ioc_auto_reaches_all CHECK (((NOT auto_provisioned) OR (all_personal_spaces AND all_team_spaces)))
+constraint integration_oauth_clients ioc_default_reaches_all CHECK (((NOT is_default) OR (all_personal_spaces AND all_team_spaces)))
 constraint integration_oauth_clients ioc_home_space_org_fk FOREIGN KEY (home_space_id, org_id) REFERENCES spaces(id, org_id) ON DELETE RESTRICT
 constraint integration_oauth_clients ioc_issuer_is_auto CHECK (((issuer IS NULL) OR (auto_provisioned AND (issuer <> ''::text))))
-constraint integration_oauth_clients ioc_personal_spaces_known CHECK ((personal_spaces = ANY (ARRAY['none'::text, 'all'::text])))
 constraint integration_oauth_clients ioc_public_iff_no_secret CHECK (((system_client_ref IS NOT NULL) OR ((token_endpoint_auth_method = 'none'::text) AND (client_secret_encrypted = ''::text)) OR ((token_endpoint_auth_method IS DISTINCT FROM 'none'::text) AND (client_secret_encrypted <> ''::text))))
 constraint integration_oauth_clients ioc_refresh_error_dated CHECK (((last_refresh_error IS NULL) = (last_refresh_error_at IS NULL)))
 constraint integration_oauth_clients ioc_system_xor_own CHECK ((((system_client_ref IS NULL) AND (client_id IS NOT NULL) AND (client_id <> ''::text)) OR ((system_client_ref IS NOT NULL) AND (client_id IS NULL) AND (client_secret_encrypted = ''::text) AND (token_endpoint_auth_method IS NULL) AND (redirect_uri IS NULL) AND (NOT auto_provisioned))))
@@ -1027,8 +1026,7 @@ constraint org_package_offers org_package_offers_offered_by_user_id_fk FOREIGN K
 constraint org_package_offers org_package_offers_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint org_package_offers org_package_offers_org_id_package_id_pk PRIMARY KEY (org_id, package_id)
 constraint org_package_offers org_package_offers_package_id_packages_id_fk FOREIGN KEY (package_id) REFERENCES packages(id) ON DELETE CASCADE
-constraint org_package_offers org_package_offers_personal_spaces_known CHECK ((personal_spaces = ANY (ARRAY['none'::text, 'admins'::text, 'all'::text])))
-constraint org_package_offers org_package_offers_reaches_a_space CHECK (((personal_spaces <> 'none'::text) OR all_team_spaces))
+constraint org_package_offers org_package_offers_reaches_a_space CHECK ((all_personal_spaces OR all_team_spaces))
 constraint org_proxies org_proxies_created_by_user_id_fk FOREIGN KEY (created_by) REFERENCES "user"(id) ON DELETE SET NULL
 constraint org_proxies org_proxies_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint org_proxies org_proxies_pkey PRIMARY KEY (id)

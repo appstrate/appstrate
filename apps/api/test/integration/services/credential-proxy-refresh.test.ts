@@ -101,7 +101,7 @@ async function setup(
     .values({
       orgId: ctx.orgId,
       homeSpaceId: ctx.defaultSpaceId,
-      personalSpaces: "none",
+      allPersonalSpaces: false,
       allTeamSpaces: false,
       integrationId: packageId,
       authKey: "google",
@@ -160,7 +160,7 @@ async function setupSystemPinned(
     .values({
       orgId: ctx.orgId,
       homeSpaceId: ctx.defaultSpaceId,
-      personalSpaces: "none",
+      allPersonalSpaces: false,
       allTeamSpaces: false,
       integrationId: packageId,
       authKey: "google",

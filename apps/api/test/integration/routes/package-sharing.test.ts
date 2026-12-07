@@ -158,23 +158,23 @@ async function principal(opts: {
   };
 }
 
-/** `PUT …/org-offer` by the organization owner — how a package reaches a personal space. */
+/** `PUT …/access` by the organization owner, choosing no space: how a package reaches a personal space. */
 const offerToOrg = (
   packageId: string,
-  reach: { personal_spaces: "admins" | "all"; all_team_spaces: boolean } = {
-    personal_spaces: "all",
+  reach: { all_personal_spaces: boolean; all_team_spaces: boolean } = {
+    all_personal_spaces: true,
     all_team_spaces: true,
   },
 ) =>
-  app.request(`/api/packages/${packageId}/org-offer`, {
+  app.request(`/api/packages/${packageId}/access`, {
     method: "PUT",
     headers: { ...owner(), "Content-Type": "application/json" },
-    body: JSON.stringify(reach),
+    body: JSON.stringify({ ...reach, space_ids: [] }),
   });
 
-/** `DELETE …/org-offer` by the organization owner. */
+/** `PUT …/access` reaching no space and choosing none, by the organization owner. */
 const withdrawOffer = (packageId: string) =>
-  app.request(`/api/packages/${packageId}/org-offer`, { method: "DELETE", headers: owner() });
+  offerToOrg(packageId, { all_personal_spaces: false, all_team_spaces: false });
 
 /** `POST …/shares` into a space. */
 const shareWithSpace = (headers: Headers, packageId: string, spaceId: string) =>
@@ -588,7 +588,7 @@ describe("an offer a space switched off is not activated there", () => {
   // the one way a package offered to them is placed in their space and off.
   beforeEach(async () => {
     const offered = await offerToOrg(AGENT);
-    expect(offered.status, await offered.clone().text()).toBe(201);
+    expect(offered.status, await offered.clone().text()).toBe(200);
     for (const who of [recipient, guest]) {
       const off = await switchOff(who);
       expect(off.status, await off.clone().text()).toBe(204);
@@ -843,8 +843,7 @@ describe("an offer a space switched off is not activated there", () => {
   it("withdrawing the offer removes the personal spaces' placements, settings and all", async () => {
     expect((await takeUpOffer(recipient.headers(), AGENT)).status).toBe(201);
     const withdrawn = await withdrawOffer(AGENT);
-    expect(withdrawn.status, await withdrawn.clone().text()).toBe(204);
-    // The team spaces keep it as placements of their own (`keepTeamSpaces`).
+    expect(withdrawn.status, await withdrawn.clone().text()).toBe(200);
     const personal = [recipient, guest, viewer].map((who) => who.personalSpaceId);
     for (const row of await placementsOutside(AGENT, homeId)) {
       expect(personal).not.toContain(row.spaceId);
@@ -860,7 +859,11 @@ describe("an offer a space switched off is not activated there", () => {
     await expectProblem(await runAsRecipient(recipient), 404);
   });
 
-  it("answers 404 on a revoke of a target that holds no share", async () => {
+  it("answers 404 on a revoke of a target that holds no share, and 409 while the team axis covers it", async () => {
+    await expectProblem(await revokeShare(author.headers(homeId), AGENT, teamId), 409, {
+      code: "space_covered_by_axis",
+    });
+    expect((await withdrawOffer(AGENT)).status).toBe(200);
     await expectProblem(await revokeShare(author.headers(homeId), AGENT, teamId), 404);
   });
 
@@ -966,11 +969,9 @@ describe("an offer a space switched off is not activated there", () => {
     // backs. Racing the two is not reproducible in-process; what is asserted is
     // the property the single transaction guarantees — after the withdrawal,
     // the activation finds no offer and writes nothing.
-    expect((await withdrawOffer(AGENT)).status).toBe(204);
-    // The team spaces kept it, so the recipient reads it, but their personal space takes offers only.
-    await expectProblem(await takeUpOffer(recipient.headers(), AGENT), 409, {
-      code: "personal_space_takes_offers_only",
-    });
+    expect((await withdrawOffer(AGENT)).status).toBe(200);
+    // Nothing reaches the recipient any more: the package is not even readable to them.
+    await expectProblem(await takeUpOffer(recipient.headers(), AGENT), 404);
     await assertDbMissing(
       spacePackages,
       and(
@@ -1010,17 +1011,17 @@ describe("a personal space takes only the offer", () => {
   });
 
   it("takes the catalogue integration once the organization offers it", async () => {
-    expect((await offerToOrg(CATALOGUE)).status).toBe(201);
+    expect((await offerToOrg(CATALOGUE)).status).toBe(200);
     expect(await activeByRule(recipient.personalSpaceId, CATALOGUE)).toBe(true);
     // Already on: the door answers 200 and records the decision as an offer row.
     expect((await takeUpOffer(recipient.headers(), CATALOGUE)).status).toBe(200);
   });
 
-  it("offered to the admins, it is active in an admin's personal space and still refused in a member's", async () => {
+  it("offered to the team spaces alone, it is active in no personal space and refused in a member's", async () => {
     expect(
-      (await offerToOrg(CATALOGUE, { personal_spaces: "admins", all_team_spaces: false })).status,
-    ).toBe(201);
-    expect(await activeByRule(admin.personalSpaceId, CATALOGUE)).toBe(true);
+      (await offerToOrg(CATALOGUE, { all_personal_spaces: false, all_team_spaces: true })).status,
+    ).toBe(200);
+    expect(await activeByRule(admin.personalSpaceId, CATALOGUE)).toBe(false);
     expect(await activeByRule(recipient.personalSpaceId, CATALOGUE)).toBe(false);
     await expectProblem(await takeUpOffer(recipient.headers(), CATALOGUE), 409, {
       code: "personal_space_takes_offers_only",
@@ -1061,7 +1062,7 @@ describe("a personal space takes only the offer", () => {
   });
 
   it("lets the owner switch off what no longer qualifies", async () => {
-    expect((await offerToOrg(AGENT)).status).toBe(201);
+    expect((await offerToOrg(AGENT)).status).toBe(200);
     expect(await agentIndexIds(recipient.headers())).toContain(AGENT);
     const off = await app.request(`/api/spaces/${recipient.personalSpaceId}/packages/${AGENT}`, {
       method: "DELETE",
@@ -1117,7 +1118,7 @@ describe("a personal space takes only the offer", () => {
         ?.activation.find((entry) => entry.spaceId === recipient.personalSpaceId)?.activate;
     expect(cell(await library(recipient.headers()), CATALOGUE)).toBe("not_offered");
 
-    expect((await offerToOrg(CATALOGUE)).status).toBe(201);
+    expect((await offerToOrg(CATALOGUE)).status).toBe(200);
     expect(cell(await library(recipient.headers()), CATALOGUE)).toBe("allowed");
   });
 });
@@ -1128,7 +1129,7 @@ describe("an offer whose version disappeared after it was made", () => {
   // The placement then names nothing to run, and the launch must say so rather
   // than fall back to the author's draft.
   it("stays active, then answers 404 `no_published_version` at launch — never the draft", async () => {
-    expect((await offerToOrg(AGENT)).status).toBe(201);
+    expect((await offerToOrg(AGENT)).status).toBe(200);
     expect(await activeByRule(recipient.personalSpaceId, AGENT)).toBe(true);
 
     await db.delete(packageDistTags).where(eq(packageDistTags.packageId, AGENT));
@@ -1240,7 +1241,7 @@ describe("activating is the fourth door closed: it needs `share`, or a placement
     // `operator` preset in their own space, which carries no
     // `integrations:uninstall` and no `<type>:write`. Ownership is the
     // authorization, both ways.
-    expect((await offerToOrg(AGENT)).status).toBe(201);
+    expect((await offerToOrg(AGENT)).status).toBe(200);
     expect((await takeUpOffer(guest.headers(), AGENT)).status).toBe(200);
 
     const removed = await app.request(`/api/spaces/${guest.personalSpaceId}/packages/${AGENT}`, {
@@ -1659,7 +1660,7 @@ describe("copy control — `org_settings.restrict_package_copy`", () => {
 
   it("on: a run is unaffected — a bundle is assembled server-side, never copied", async () => {
     await setRestrictCopy(true);
-    expect((await offerToOrg(AGENT)).status).toBe(201);
+    expect((await offerToOrg(AGENT)).status).toBe(200);
     const launched = await app.request(`/api/agents/${AGENT}/run`, {
       method: "POST",
       headers: { ...viewer.headers(), "Content-Type": "application/json" },

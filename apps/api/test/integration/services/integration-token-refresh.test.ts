@@ -182,7 +182,7 @@ describe("refreshConnectionCredential — the refresh and its write-back", () =>
       .values({
         orgId: ctx.orgId,
         homeSpaceId: ctx.defaultSpaceId,
-        personalSpaces: "all",
+        allPersonalSpaces: true,
         allTeamSpaces: true,
         integrationId: GMAIL_PACKAGE_ID,
         authKey: "primary",
@@ -221,7 +221,7 @@ describe("refreshConnectionCredential — the refresh and its write-back", () =>
         .values({
           orgId: scope.orgId,
           homeSpaceId: scope.spaceId,
-          personalSpaces: "none",
+          allPersonalSpaces: false,
           allTeamSpaces: false,
           integrationId: GMAIL_PACKAGE_ID,
           authKey: "primary",

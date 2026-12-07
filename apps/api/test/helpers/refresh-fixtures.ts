@@ -70,7 +70,7 @@ export async function seedPinnedClient(ctx: TestContext, tokenUrl: string): Prom
     .values({
       orgId: ctx.orgId,
       homeSpaceId: ctx.defaultSpaceId,
-      personalSpaces: "none",
+      allPersonalSpaces: false,
       allTeamSpaces: false,
       integrationId: GMAIL_PACKAGE_ID,
       authKey: "primary",

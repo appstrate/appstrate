@@ -38,8 +38,7 @@ describe("space_packages writers", () => {
   });
 
   it("are exactly these four functions, and only placePackage's write places outside the home", () => {
-    // `upsertPlacements` is the share door's write, also used when an offer drops its team
-    // axis and leaves every team space a placement of its own. The other three create a row only where
+    // `upsertPlacements` is the share door's write (`placePackage`). The other three create a row only where
     // the package is already placed without one: `activatePackageWithin` at
     // home or for a system package, `deactivatePackage` for the opt-out of a
     // default-on package, `updateSpacePackage` with the default's `enabled`.

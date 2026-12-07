@@ -275,7 +275,7 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
   LaunchWarnings:
     "`warnings` envelope merged by allOf into the launch success bodies; its items are ConnectionResolutionWarning, no shared-type",
   ActivationWarnings:
-    "`warnings` envelope merged by allOf into the activation, share and org-offer success bodies; its items are ActivationWarning, no shared-type",
+    "`warnings` envelope merged by allOf into the activation and share success bodies (PackageAccess carries it inline); its items are ActivationWarning, no shared-type",
   ActivationWarning:
     "ResolutionFieldError narrowed to `integration_not_active` | `integration_not_offered` plus the agent's `required` flag; built by activationWarnings in services/space-packages.ts and offerClosureWarnings in services/package-org-offers.ts, no shared-type",
   RunAndWaitResult:
@@ -313,8 +313,12 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
     "package detail sub-object (integration, agent, skill); mirrored by the optional `availability` of the AgentDetail / OrgPackageItemDetail shared-types",
   PackageShare:
     "share-audience wire projected by `listPackageShares` (team spaces only); no persisted row shape and no shared-type — the SPA consumes the generated spec type",
-  PackageOrgOffer:
-    "offer acknowledgement of `PUT …/org-offer`; no persisted row shape and no shared-type — the SPA consumes the generated spec type",
+  ReachAccess:
+    "body and answer of `PUT …/access` for a package or an OAuth client; no persisted row shape and no shared-type — the SPA consumes the generated spec type",
+  ConnectionAccess:
+    "body and answer of a connection's `PUT …/access`; no persisted row shape and no shared-type — the SPA consumes the generated spec type",
+  PackageAccess:
+    "flat answer of `PUT …/access` (ReachAccess + warnings); no persisted row shape and no shared-type — the SPA consumes the generated spec type",
   OrgDetail: "composite org-detail response (members+invitations+settings); no single shared-type",
   // Drizzle-derived types whose shared-type shape intentionally diverges from
   // the wire (Date vs ISO string / joined-resource shape) — the SPA consumes

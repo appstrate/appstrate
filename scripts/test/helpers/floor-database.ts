@@ -80,3 +80,22 @@ export async function inspectDataDir<T>(
 }
 
 export const rows = async <R>(pg: PGlite, query: string) => (await pg.query<R>(query)).rows;
+
+/**
+ * Run `script` on `dataDir` as an operator does, a failing exit included: its exit code and stdout
+ * lines, for a script that refuses to run.
+ */
+export function runMigrationScriptRefused(
+  script: string,
+  dataDir: string,
+  options: { apply: boolean; cwd: string },
+): { exitCode: number | null; lines: string[] } {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => k !== "DATABASE_URL" && k !== "PGLITE_DATA_DIR"),
+  );
+  const proc = Bun.spawnSync(["bun", script, ...(options.apply ? ["--apply"] : [])], {
+    cwd: options.cwd,
+    env: { ...env, PGLITE_DATA_DIR: dataDir },
+  });
+  return { exitCode: proc.exitCode, lines: proc.stdout.toString().trimEnd().split("\n") };
+}

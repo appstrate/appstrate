@@ -2,14 +2,14 @@
 
 /**
  * An activation door writing in a personal space an offer reaches, racing what takes that space
- * out of the reach: the door waits on the organization row lock and re-reads the reach, so no row
+ * out of the reach (a narrowing of the personal axis, a conversion): the door waits on the organization row lock and re-reads the reach, so no row
  * standing on the offer outlives the retraction.
  */
 
 import { beforeEach, expect, it } from "bun:test";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { organizationMembers, spacePackages, spaces } from "@appstrate/db/schema";
+import { orgPackageOffers, spacePackages, spaces } from "@appstrate/db/schema";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
 import { backendPid, waitsOn } from "../../helpers/pg-locks.ts";
@@ -21,6 +21,7 @@ import { reconcilePlacementsAfterRehome } from "../../../src/services/package-pl
 import { retractOffersFromSpaces } from "../../../src/services/package-org-offers.ts";
 
 const AGENT = "@door-race/agent";
+const PERSONAL_ONLY = { allPersonalSpaces: true, allTeamSpaces: false } as const;
 
 describeRequiresPostgres("an activation door serializes with a shrinking reach", () => {
   let ctx: TestContext;
@@ -46,13 +47,12 @@ describeRequiresPostgres("an activation door serializes with a shrinking reach",
     });
   });
 
-  const demote = async (tx: Tx) => {
-    const member = and(
-      eq(organizationMembers.orgId, ctx.orgId),
-      eq(organizationMembers.userId, ownerId),
-    );
-    await tx.update(organizationMembers).set({ role: "member" }).where(member);
-    await retractOffersFromSpaces(tx, ctx.orgId, eq(spaces.ownerUserId, ownerId));
+  const narrow = async (tx: Tx) => {
+    await tx
+      .update(orgPackageOffers)
+      .set({ allPersonalSpaces: false, allTeamSpaces: true })
+      .where(eq(orgPackageOffers.packageId, AGENT));
+    await retractOffersFromSpaces(tx, ctx.orgId, eq(spaces.id, spaceId));
   };
   const convert = async (tx: Tx) => {
     await tx
@@ -63,8 +63,8 @@ describeRequiresPostgres("an activation door serializes with a shrinking reach",
   };
 
   for (const [name, offer, shrink, refusal] of [
-    ["a demotion", { personalSpaces: "admins", allTeamSpaces: false }, demote, 409],
-    ["a conversion to a team space", { personalSpaces: "all", allTeamSpaces: false }, convert, 404],
+    ["a narrowing of the personal axis", PERSONAL_ONLY, narrow, 409],
+    ["a conversion to a team space", PERSONAL_ONLY, convert, 404],
   ] as const) {
     it(`a door racing ${name} sees the reach it leaves`, async () => {
       await seedOrgOffer(ctx.orgId, AGENT, offer);
@@ -93,7 +93,7 @@ describeRequiresPostgres("an activation door serializes with a shrinking reach",
 
   it("a home move reads the reach behind the organization row lock", async () => {
     const teamId = (await seedSpace({ orgId: ctx.orgId, name: "Team" })).id;
-    await seedOrgOffer(ctx.orgId, AGENT, { personalSpaces: "admins", allTeamSpaces: false });
+    await seedOrgOffer(ctx.orgId, AGENT, PERSONAL_ONLY);
     const locked = Promise.withResolvers<number>();
     const release = Promise.withResolvers<void>();
     const blocker = db.transaction(async (tx) => {

@@ -102,7 +102,7 @@ describe("listMeConnections — reused_by_agents", () => {
     await db.insert(integrationOauthClients).values({
       orgId: ctx.orgId,
       homeSpaceId: spaceId,
-      personalSpaces: "none",
+      allPersonalSpaces: false,
       allTeamSpaces: false,
       integrationId: INTEGRATION,
       authKey: AUTH,

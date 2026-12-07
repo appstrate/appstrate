@@ -9,9 +9,9 @@ import { and, eq, ne, or, isNull } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { organizationMembers, packages, spacePackages, spaces, user } from "@appstrate/db/schema";
-import { forbidden, notFound } from "../lib/errors.ts";
+import { conflict, forbidden, notFound } from "../lib/errors.ts";
 import { loadPlaceablePackage, placePackage, type PlacementAuthority } from "./space-packages.ts";
-import { withdrawPlacement } from "./package-placement.ts";
+import { listOrgOffers, withdrawPlacement } from "./package-placement.ts";
 import { isActiveWithoutRow } from "./package-activation.ts";
 import type { PlacementRemovalAuthority } from "../lib/package-access.ts";
 
@@ -78,7 +78,8 @@ export async function sharePackage(params: {
  * @returns the authority that withdrew it and the disabled schedules, whose
  *   jobs the caller removes once committed.
  * @throws 404 when the space holds no such placement or is a personal space
- *   (a personal space holds no share); 403 when `authorityFor` refuses.
+ *   (a personal space holds no share); 403 when `authorityFor` refuses; 409
+ *   `space_covered_by_axis` when the offer's team axis reaches the space.
  */
 export async function revokePackageShare(params: {
   packageId: string;
@@ -113,6 +114,13 @@ export async function revokePackageShare(params: {
       .where(and(eq(spaces.id, spaceId), eq(spaces.orgId, orgId), isNull(spaces.ownerUserId)))
       .limit(1);
     if (!target) throw notPlaced();
+    // The package lock held above excludes `PUT …/access`, which reads the axis under it.
+    if ((await listOrgOffers(orgId, [packageId], tx)).get(packageId)?.allTeamSpaces) {
+      throw conflict(
+        "space_covered_by_axis",
+        "The offer's team axis reaches this space. Turn the axis off with PUT /api/packages/{scope}/{name}/access to choose spaces one by one.",
+      );
+    }
     const { removed, disabledScheduleIds } = await withdrawPlacement(tx, orgId, packageId, spaceId);
     // Thrown so the schedules' disable rolls back too.
     if (!removed) throw notPlaced();

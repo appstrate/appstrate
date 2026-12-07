@@ -8,24 +8,18 @@
 
 import { and, asc, eq, inArray, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
-import {
-  integrationOauthClientSpaces,
-  integrationOauthClients,
-  type OAuthClientPersonalSpaces,
-} from "@appstrate/db/schema";
+import { integrationOauthClientSpaces, integrationOauthClients } from "@appstrate/db/schema";
 import type { DbOrTx } from "../lib/db-helpers.ts";
-import { reachesSpace, reachesSpaceSql, type ReachSpace } from "./space-reach.ts";
+import { reachesSpace, reachesSpaceSql, type ReachAxes, type ReachSpace } from "./space-reach.ts";
 
 /** A client's access: the two axes, and the team spaces chosen one by one. */
-export interface ClientAccess {
-  personalSpaces: OAuthClientPersonalSpaces;
-  allTeamSpaces: boolean;
+export interface ClientAccess extends ReachAxes {
   /** Chosen team spaces, never the home nor a personal space; sorted. */
   spaceIds: string[];
 }
 
-/** The two axes a client's access is written with; its chosen spaces are written one by one. */
-export type ClientAxes = Pick<ClientAccess, "personalSpaces" | "allTeamSpaces">;
+/** The two axes of a client's access. */
+export type ClientAxes = ReachAxes;
 
 /** A client as its reach reads it. */
 interface ClientReachRow extends ClientAccess {
@@ -34,12 +28,12 @@ interface ClientReachRow extends ClientAccess {
 
 /** Every space of the organization, present and future: the org default's and a machine client's reach. */
 export function reachesEverySpace(access: ClientAxes) {
-  return access.personalSpaces === "all" && access.allTeamSpaces;
+  return access.allPersonalSpaces && access.allTeamSpaces;
 }
 
 /** An axis of the whole organization: governed at the organization level (`org-integrations:configure`). */
 export function hasOrgAxis(access: ClientAxes) {
-  return access.personalSpaces === "all" || access.allTeamSpaces;
+  return access.allPersonalSpaces || access.allTeamSpaces;
 }
 
 /**
@@ -52,14 +46,14 @@ export function clientReachesSpaceSql(
     id: AnyPgColumn;
     orgId: AnyPgColumn;
     homeSpaceId: AnyPgColumn;
-    personalSpaces: AnyPgColumn;
+    allPersonalSpaces: AnyPgColumn;
     allTeamSpaces: AnyPgColumn;
   } = integrationOauthClients,
 ): SQL {
   return reachesSpaceSql(spaceId, {
     org: client.orgId,
     home: client.homeSpaceId,
-    personal: client.personalSpaces,
+    personal: client.allPersonalSpaces,
     team: client.allTeamSpaces,
     chosen: (space) => sql`EXISTS (
       SELECT 1 FROM ${integrationOauthClientSpaces} reach_chosen

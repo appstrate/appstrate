@@ -82,8 +82,8 @@ beforeAll(async () => {
     ],
     [
       `INSERT INTO integration_oauth_clients
-         (org_id, home_space_id, personal_spaces, all_team_spaces, integration_package_id, auth_key, client_id, client_secret_encrypted, token_endpoint_auth_method)
-       VALUES ($1, $4, 'none', false, $2, 'primary', 'confidential', $3, NULL), ($1, $4, 'none', false, $2, 'other', 'public', '', 'none')`,
+         (org_id, home_space_id, all_personal_spaces, all_team_spaces, integration_package_id, auth_key, client_id, client_secret_encrypted, token_endpoint_auth_method)
+       VALUES ($1, $4, false, false, $2, 'primary', 'confidential', $3, NULL), ($1, $4, false, false, $2, 'other', 'public', '', 'none')`,
       [ORG, GMAIL, OLD.client, SPACE],
     ],
     [

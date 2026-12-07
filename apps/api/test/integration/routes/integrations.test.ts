@@ -1269,7 +1269,7 @@ describe("OAuth client CRUD", () => {
       .values({
         orgId: otherCtx.orgId,
         homeSpaceId: otherCtx.defaultSpaceId,
-        personalSpaces: "none",
+        allPersonalSpaces: false,
         allTeamSpaces: false,
         integrationId: "@myorg/gmail",
         authKey: "google",
@@ -1485,7 +1485,7 @@ describe("OAuth client CRUD", () => {
     // Create and delete also record the client's reach: its home alone unless it says otherwise.
     const access = {
       homeSpaceId: ctx.defaultSpaceId,
-      personalSpaces: "none",
+      allPersonalSpaces: false,
       allTeamSpaces: false,
       spaceIds: [],
     };
@@ -2054,6 +2054,57 @@ describe("PATCH/PUT/DELETE /api/integrations/:packageId/connections/:connectionI
     expect(res.status).toBe(400);
     expect(((await res.json()) as { code: string }).code).toBe("validation_failed");
     expect(await sharesOf(id)).toEqual([]);
+  });
+
+  it("PUT …/access replaces the axis and the chosen spaces together (200), audited access_changed; the identical body records nothing", async () => {
+    const id = await seedConn({ userId: ctx.user.id });
+    const put = (body: unknown) =>
+      app.request(`/api/integrations/@myorg/gmail/connections/${id}/access`, {
+        method: "PUT",
+        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    const first = await put({ all_team_spaces: false, space_ids: [spaceB] });
+    expect(first.status, await first.clone().text()).toBe(200);
+    expect(await first.json()).toEqual({ all_team_spaces: false, space_ids: [spaceB] });
+    expect(await sharesOf(id)).toEqual([spaceB]);
+    expect((await put({ all_team_spaces: false, space_ids: [spaceB] })).status).toBe(200);
+    const changed = (await shareAudits(id)).filter(
+      (e) => e.action === "integration.connection.access_changed",
+    );
+    expect(changed).toHaveLength(1);
+
+    // Leaving the axis keeps exactly the spaces named.
+    expect((await put({ all_team_spaces: true, space_ids: [] })).status).toBe(200);
+    expect(await sharesOf(id)).toEqual([]);
+    expect((await put({ all_team_spaces: false, space_ids: [spaceB] })).status).toBe(200);
+    expect(await sharesOf(id)).toEqual([spaceB]);
+
+    // Strict, complete body; the retired axis door does not exist.
+    expect((await put({ all_team_spaces: false })).status).toBe(400);
+    expect(
+      (await put({ all_team_spaces: false, space_ids: [], personal_spaces: "all" })).status,
+    ).toBe(400);
+    const retired = await app.request(`/api/integrations/@myorg/gmail/connections/${id}/shares`, {
+      method: "PUT",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({ all_team_spaces: true }),
+    });
+    expect(retired.status).toBeGreaterThanOrEqual(400);
+  });
+
+  it("DELETE of a team space the axis covers is a 409 space_covered_by_axis", async () => {
+    const id = await seedConn({ userId: ctx.user.id });
+    const on = await app.request(`/api/integrations/@myorg/gmail/connections/${id}/access`, {
+      method: "PUT",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({ all_team_spaces: true, space_ids: [] }),
+    });
+    expect(on.status, await on.clone().text()).toBe(200);
+    const res = await share("DELETE", authHeaders(ctx), id, spaceB);
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { code: string }).code).toBe("space_covered_by_axis");
   });
 
   it("PUT shares into a space with 204, audited in that space; a repeat is idempotent", async () => {

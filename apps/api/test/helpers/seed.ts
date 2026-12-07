@@ -33,7 +33,7 @@ import {
   spaceRoles,
   user as userTable,
 } from "@appstrate/db/schema";
-import type { ModelConfigProvidedBy, OfferPersonalSpaces } from "@appstrate/db/schema";
+import type { ModelConfigProvidedBy } from "@appstrate/db/schema";
 import { and, eq, sql, type InferInsertModel, type InferSelectModel } from "drizzle-orm";
 import { zipArtifact } from "@appstrate/core/zip";
 import type { CredentialDeathCause } from "@appstrate/core/sidecar-types";
@@ -211,13 +211,13 @@ export async function spaceClientChoice(
 
 /** A seeded client's reach: the two axes and the chosen team spaces. */
 export interface SeedClientAccess {
-  personalSpaces?: "none" | "all";
+  allPersonalSpaces?: boolean;
   allTeamSpaces?: boolean;
   spaceIds?: string[];
 }
 
 /** Every space of the organization, present and future: what an org default and a machine client reach. */
-export const WHOLE_ORG_ACCESS = { personalSpaces: "all", allTeamSpaces: true } as const;
+export const WHOLE_ORG_ACCESS = { allPersonalSpaces: true, allTeamSpaces: true } as const;
 
 /**
  * Insert an integration OAuth client row directly; returns its id. It lives in `homeSpaceId` (the
@@ -250,15 +250,15 @@ export async function seedOAuthClient(opts: {
   const secret = opts.clientSecret === undefined ? `${clientId}-secret` : opts.clientSecret;
   const homeSpaceId = opts.homeSpaceId ?? (await defaultSpaceIdOf(opts.orgId));
   if (!homeSpaceId) throw new Error(`org ${opts.orgId} has no default space`);
-  const personalSpaces = opts.access?.personalSpaces ?? "none";
+  const allPersonalSpaces = opts.access?.allPersonalSpaces ?? false;
   const allTeamSpaces = opts.access?.allTeamSpaces ?? false;
-  const everywhere = personalSpaces === "all" && allTeamSpaces;
+  const everywhere = allPersonalSpaces && allTeamSpaces;
   const [row] = await db
     .insert(integrationOauthClients)
     .values({
       orgId: opts.orgId,
       homeSpaceId,
-      personalSpaces,
+      allPersonalSpaces,
       allTeamSpaces,
       integrationId: opts.integrationId,
       authKey: opts.authKey,
@@ -295,8 +295,8 @@ export async function seedOAuthClient(opts: {
 export async function seedOrgOffer(
   orgId: string,
   packageId: string,
-  reach: { personalSpaces: OfferPersonalSpaces; allTeamSpaces: boolean } = {
-    personalSpaces: "all",
+  reach: { allPersonalSpaces: boolean; allTeamSpaces: boolean } = {
+    allPersonalSpaces: true,
     allTeamSpaces: true,
   },
 ): Promise<void> {

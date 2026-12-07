@@ -64,7 +64,7 @@ interface Availability {
   via: string;
   state: string;
   shared_by: { user_id: string; name: string } | null;
-  org_offer: { personal_spaces: string; all_team_spaces: boolean } | null;
+  org_offer: { all_personal_spaces: boolean; all_team_spaces: boolean } | null;
   org_offerable: boolean;
   active_by_default: boolean;
 }
@@ -83,7 +83,7 @@ async function read(as: TestContext, id: string) {
     packages: {
       integration: {
         id: string;
-        org_offer: { personal_spaces: string; all_team_spaces: boolean } | null;
+        org_offer: { all_personal_spaces: boolean; all_team_spaces: boolean } | null;
         org_offerable: boolean;
         active_by_default: boolean;
         placements: {
@@ -152,7 +152,7 @@ describe("GET /api/integrations/{packageId} — availability", () => {
     expect(a).toMatchObject({
       via: "organization",
       state: "active",
-      org_offer: { personal_spaces: "all", all_team_spaces: true },
+      org_offer: { all_personal_spaces: true, all_team_spaces: true },
     });
   });
 

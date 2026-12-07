@@ -490,7 +490,7 @@ describe("authorization server chosen per connection (AFPS §7.3)", () => {
     expect(client!.autoProvisioned).toBe(true);
     // A machine client reaches every space, homed in the default space.
     expect(client!.homeSpaceId).toBe(ctx.defaultSpaceId);
-    expect([client!.personalSpaces, client!.allTeamSpaces]).toEqual(["all", true]);
+    expect([client!.allPersonalSpaces, client!.allTeamSpaces]).toEqual([true, true]);
 
     const callback = await authorize(redirect_url);
     expect(callback.pathname).toBe(`/api/integrations/callback/${tag}`);
@@ -556,7 +556,7 @@ describe("authorization server chosen per connection (AFPS §7.3)", () => {
     // The machine client reaches every space, homed in the default one.
     expect(clients[0]).toMatchObject({
       homeSpaceId: ctx.defaultSpaceId,
-      personalSpaces: "all",
+      allPersonalSpaces: true,
       allTeamSpaces: true,
       issuer: base,
     });

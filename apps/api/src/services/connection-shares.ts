@@ -4,7 +4,8 @@
  * The edits of a connection: renaming it, sharing it into a space and withdrawing it (one
  * `integration_connection_shares` row per (connection, space)). Each edit authorizes on the locked
  * row by the actions {@link connectionActions} projects, so what a list offers is what an edit
- * accepts. Changing the all-team-spaces policy first locks the org, as every reach writer does.
+ * accepts. Changing the access (the all-team-spaces flag and the shares, as one) first locks the org,
+ * as every reach writer does.
  * Other lock order, as every connection write: the owner's membership and the target
  * space (`assertConnectionShareable`) or the label keys, the connection row, then schedules.
  */
@@ -16,6 +17,7 @@ import {
   integrationConnectionShares as shares,
   integrationConnections as c,
   organizationMembers,
+  spaces,
   type IntegrationConnectionRow as ConnectionRow,
 } from "@appstrate/db/schema";
 import type { OrgRole } from "@appstrate/core/permissions";
@@ -24,8 +26,8 @@ import { ApiError, conflict, forbidden, notFound } from "../lib/errors.ts";
 import { isUniqueViolation, lockOrganizationRow, type Tx } from "../lib/db-helpers.ts";
 import { actorFilter, actorFromIds } from "../lib/actor.ts";
 import {
+  allTeamSpaceIds,
   connectionActions,
-  keepAllTeamSpaces,
   meConnectionAuthorityFilter,
   ownRowInSpace,
   scopedOrSharedIn,
@@ -99,6 +101,35 @@ function assertAdmittedTarget(caller: ConnectionCaller, spaceId: string): void {
   if (!caller.admitsSpace(spaceId)) {
     throw forbidden(`Credential scope does not include space '${spaceId}'`);
   }
+}
+
+/**
+ * Why the caller may not share into `spaceId` (`integrations:connect` there, and the space not
+ * blocking personal connections of the integration unless the caller configures it), or `null`.
+ * Read on `db`: the target's permissions and gate resolve outside the transaction.
+ */
+async function shareRefusal(
+  caller: ConnectionCaller,
+  orgId: string,
+  integrationId: string,
+  spaceId: string,
+): Promise<ApiError | null> {
+  const permissions = await caller.permissionsIn(spaceId, orgId);
+  if (!permissions.has("integrations:connect")) {
+    return forbidden(`Sharing into space '${spaceId}' requires integrations:connect there`);
+  }
+  if (
+    !permissions.has("integrations:configure") &&
+    (await isUserConnectionCreationBlocked(spaceId, integrationId))
+  ) {
+    return new ApiError({
+      status: 403,
+      code: "connection_blocked_by_admin",
+      title: "Connection Blocked by Admin",
+      detail: `Personal connections to '${integrationId}' are disabled in space '${spaceId}': only a principal with integrations:configure there may share one into it.`,
+    });
+  }
+  return null;
 }
 
 function shareRow(connectionId: string, spaceId: string): SQL {
@@ -180,21 +211,7 @@ export async function shareConnection(
     .limit(1);
   if (!read) throw connectionNotFound(connectionId);
   assertAdmittedTarget(caller, spaceId);
-  const permissions = await caller.permissionsIn(spaceId, read.orgId);
-  let refusal: ApiError | null = null;
-  if (!permissions.has("integrations:connect")) {
-    refusal = forbidden(`Sharing into space '${spaceId}' requires integrations:connect there`);
-  } else if (
-    !permissions.has("integrations:configure") &&
-    (await isUserConnectionCreationBlocked(spaceId, read.integrationId))
-  ) {
-    refusal = new ApiError({
-      status: 403,
-      code: "connection_blocked_by_admin",
-      title: "Connection Blocked by Admin",
-      detail: `Personal connections to '${read.integrationId}' are disabled in space '${spaceId}': only a principal with integrations:configure there may share one into it.`,
-    });
-  }
+  const refusal = await shareRefusal(caller, read.orgId, read.integrationId, spaceId);
 
   return db.transaction(async (tx) => {
     await assertConnectionShareable(tx, connectionId, spaceId);
@@ -251,19 +268,23 @@ export async function unshareConnection(input: ShareInput): Promise<{
     }
     assertAdmittedTarget(caller, spaceId);
     if (!existing) return { connection: row, removed: false, disabledScheduleIds: [] };
+    // The axis reaches the space: it is withdrawn by turning the axis off (`PUT …/access`).
+    if (row.allTeamSpaces && (await allTeamSpaceIds(tx, row)).includes(spaceId)) {
+      throw conflict(
+        "space_covered_by_axis",
+        `Space '${spaceId}' is reached by all_team_spaces: turn the axis off with PUT …/access to choose spaces one by one`,
+      );
+    }
     await assertConnectionsUnpinned(
       tx,
       [connectionId],
       `Connection cannot be unshared from space '${spaceId}'`,
       spaceId,
     );
-    // Any effective withdrawal chooses specific spaces and stops sharing with all team spaces: the
-    // other team spaces the policy covered stay, as explicit shares.
-    if (row.allTeamSpaces) await keepAllTeamSpaces(tx, row, spaceId);
     await tx.delete(shares).where(shareRow(connectionId, spaceId));
     const [connection] = await tx
       .update(c)
-      .set({ allTeamSpaces: false, updatedAt: new Date() })
+      .set({ updatedAt: new Date() })
       .where(eq(c.id, connectionId))
       .returning();
     const owner = actorFromIds(connection!.userId, connection!.endUserId)!;
@@ -276,18 +297,68 @@ export async function unshareConnection(input: ShareInput): Promise<{
   });
 }
 
+/** A connection's access: every team space its client reaches, and the team spaces chosen one by one. */
+export interface ConnectionAccess {
+  allTeamSpaces: boolean;
+  /** Sorted, unique; kept whatever `allTeamSpaces` says. */
+  spaceIds: string[];
+}
+
+/** The outcome of {@link setConnectionAccess}. */
+export interface ConnectionAccessChange {
+  orgId: string;
+  before: ConnectionAccess;
+  after: ConnectionAccess;
+  /** False when the access was already as asked: nothing was written. */
+  changed: boolean;
+  /** Spaces the connection stopped serving, and those it began to serve. */
+  leftSpaceIds: string[];
+  enteredSpaceIds: string[];
+  /** Other actors' schedules disabled in the spaces left (the caller removes their jobs). */
+  disabledScheduleIds: string[];
+}
+
+function difference(a: readonly string[], b: readonly string[]): string[] {
+  return a.filter((id) => !b.includes(id));
+}
+
 /**
- * Share with every team space, present and future: the flag alone, the reach is computed
- * (`sharedInto`). Turning it off keeps every team space the connection reached as an explicit
- * share; withdrawing one still uses the ordinary pin/schedule-aware door.
+ * Replace the whole access of a connection (the owner's `share` action): the all-team-spaces flag
+ * and the team spaces shared one by one, in one transaction. The flag needs the connection owner
+ * to administer the organization (`share_all_team_spaces`); each space added needs the item door's
+ * gates; a space the change stops serving is refused (409 `connection_pinned`) while an admin pin
+ * names the row there, and the schedules of other actors there are disabled. The shares are stored
+ * as given, whatever the flag says; a share the credential cannot name stays.
  */
-export async function setConnectionAllTeamSpaces(input: EditInput & { enabled: boolean }) {
-  const [read] = await db.select({ orgId: c.orgId }).from(c).where(visibleTo(input)).limit(1);
-  if (!read) throw connectionNotFound(input.connectionId);
+export async function setConnectionAccess(
+  input: EditInput & { access: ConnectionAccess },
+): Promise<ConnectionAccessChange> {
+  const { caller, connectionId } = input;
+  const requested = [...new Set(input.access.spaceIds)].sort();
+  const [read] = await db
+    .select({ orgId: c.orgId, integrationId: c.integrationId, clientRef: c.clientRef })
+    .from(c)
+    .where(visibleTo(input))
+    .limit(1);
+  if (!read) throw connectionNotFound(connectionId);
+  // Resolved outside the transaction, on `db`: for each space the request would add.
+  const current = await db
+    .select({ spaceId: shares.spaceId })
+    .from(shares)
+    .where(eq(shares.connectionId, connectionId));
+  const refusals = new Map<string, ApiError | null>();
+  for (const spaceId of difference(
+    requested,
+    current.map((share) => share.spaceId),
+  )) {
+    assertAdmittedTarget(caller, spaceId);
+    refusals.set(spaceId, await shareRefusal(caller, read.orgId, read.integrationId, spaceId));
+  }
+
   return db.transaction(async (tx) => {
     await lockOrganizationRow(tx, read.orgId);
     // Role writers take the org lock first, so this read is stable without a member lock.
-    const actor = input.caller.principal.actor;
+    const actor = caller.principal.actor;
     const [member] =
       actor.type === "user"
         ? await tx
@@ -300,22 +371,141 @@ export async function setConnectionAllTeamSpaces(input: EditInput & { enabled: b
               ),
             )
         : [];
+    // Every space named is a team space of the connection's organization.
+    if (requested.length > 0) {
+      const found = await tx
+        .select({ id: spaces.id })
+        .from(spaces)
+        .where(
+          and(
+            inArray(spaces.id, requested),
+            eq(spaces.orgId, read.orgId),
+            sql`${spaces.ownerUserId} IS NULL`,
+          ),
+        );
+      const missing = requested.find((id) => !found.some((space) => space.id === id));
+      if (missing !== undefined) {
+        throw invalidShareTarget(`'${missing}' is not a team space of this organization`);
+      }
+    }
+    // The gates of an added share, in the item door's lock order, before the row.
+    const gated = new Set<string>();
+    const gate = async (spaceId: string) => {
+      if (gated.has(spaceId)) return;
+      gated.add(spaceId);
+      await assertConnectionShareable(tx, connectionId, spaceId);
+      await lockMintingClient(tx, read.orgId, read.clientRef, [spaceId]);
+    };
+    for (const spaceId of refusals.keys()) await gate(spaceId);
     const row = await lockVisible(tx, input);
+    const actions = connectionActions(row, caller, false, member?.role);
+    if (!actions.includes("share")) {
+      throw forbidden("Only the connection owner can set its access");
+    }
+
+    const sharedBefore = (
+      await tx
+        .select({ spaceId: shares.spaceId })
+        .from(shares)
+        .where(eq(shares.connectionId, connectionId))
+    )
+      .map((share) => share.spaceId)
+      .sort();
+    const covered = await allTeamSpaceIds(tx, row);
+    const before: ConnectionAccess = { allTeamSpaces: row.allTeamSpaces, spaceIds: sharedBefore };
+    const after: ConnectionAccess = {
+      allTeamSpaces: input.access.allTeamSpaces,
+      // A share the credential cannot name (`admitsSpace`) is outside what the body can say: it stays.
+      spaceIds: [
+        ...new Set([...sharedBefore.filter((id) => !caller.admitsSpace(id)), ...requested]),
+      ].sort(),
+    };
+    const reached = (access: ConnectionAccess) =>
+      [...new Set([...(access.allTeamSpaces ? covered : []), ...access.spaceIds])].sort();
+    const unchanged =
+      before.allTeamSpaces === after.allTeamSpaces &&
+      before.spaceIds.join() === after.spaceIds.join();
+    if (unchanged) {
+      return {
+        orgId: row.orgId,
+        before,
+        after,
+        changed: false,
+        leftSpaceIds: [],
+        enteredSpaceIds: [],
+        disabledScheduleIds: [],
+      };
+    }
+
     if (
-      !connectionActions(row, input.caller, false, member?.role).includes("share_all_team_spaces")
+      before.allTeamSpaces !== after.allTeamSpaces &&
+      !actions.includes("share_all_team_spaces")
     ) {
       throw forbidden(
         "Sharing with current and future team spaces requires the connection owner to administer the organization with integrations:configure",
       );
     }
-    const policyChanged = row.allTeamSpaces !== input.enabled;
-    const keptSpaceIds = policyChanged && !input.enabled ? await keepAllTeamSpaces(tx, row) : [];
-    if (policyChanged)
+    const added = difference(after.spaceIds, before.spaceIds);
+    const removed = difference(before.spaceIds, after.spaceIds);
+    for (const spaceId of added) {
+      // A concurrent withdrawal may have turned a kept share into an added one.
+      if (!refusals.has(spaceId)) {
+        assertAdmittedTarget(caller, spaceId);
+        refusals.set(spaceId, await shareRefusal(caller, read.orgId, read.integrationId, spaceId));
+        await gate(spaceId);
+      }
+      const refusal = refusals.get(spaceId);
+      if (refusal) throw refusal;
+      if (row.spaceId !== null && row.spaceId !== spaceId) {
+        throw invalidShareTarget(
+          `This connection cannot serve space '${spaceId}': it is confined to its own space`,
+        );
+      }
+    }
+    for (const spaceId of removed) assertAdmittedTarget(caller, spaceId);
+
+    const reachedBefore = reached(before);
+    const reachedAfter = reached(after);
+    const leftSpaceIds = difference(reachedBefore, reachedAfter);
+    const enteredSpaceIds = difference(reachedAfter, reachedBefore);
+    for (const spaceId of leftSpaceIds) {
+      await assertConnectionsUnpinned(
+        tx,
+        [connectionId],
+        `Connection cannot be unshared from space '${spaceId}'`,
+        spaceId,
+      );
+    }
+    if (removed.length > 0) {
       await tx
-        .update(c)
-        .set({ allTeamSpaces: input.enabled, updatedAt: new Date() })
-        .where(eq(c.id, row.id));
-    return { orgId: row.orgId, policyChanged, keptSpaceIds };
+        .delete(shares)
+        .where(and(eq(shares.connectionId, connectionId), inArray(shares.spaceId, removed)));
+    }
+    if (added.length > 0) {
+      await tx
+        .insert(shares)
+        .values(added.map((spaceId) => ({ connectionId, spaceId, orgId: row.orgId })));
+    }
+    const [connection] = await tx
+      .update(c)
+      .set({ allTeamSpaces: after.allTeamSpaces, updatedAt: new Date() })
+      .where(eq(c.id, connectionId))
+      .returning();
+    const owner = actorFromIds(connection!.userId, connection!.endUserId)!;
+    const disabledScheduleIds = await disableForeignSchedules(
+      tx,
+      leftSpaceIds.map((inSpaceId) => ({ id: connectionId, owner, inSpaceId })),
+      "connection_unshared",
+    );
+    return {
+      orgId: row.orgId,
+      before,
+      after,
+      changed: true,
+      leftSpaceIds,
+      enteredSpaceIds,
+      disabledScheduleIds,
+    };
   });
 }
 

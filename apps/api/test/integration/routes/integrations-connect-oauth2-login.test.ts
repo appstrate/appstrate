@@ -173,7 +173,7 @@ describe("oauth2 acquired by connect.login — connect routes", () => {
       .values({
         orgId: ctx.orgId,
         homeSpaceId: ctx.defaultSpaceId,
-        personalSpaces: "all",
+        allPersonalSpaces: true,
         allTeamSpaces: true,
         integrationId: INTEGRATION_ID,
         authKey: "account",

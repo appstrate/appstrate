@@ -3,7 +3,6 @@
 import { MODEL_ERROR_CATEGORIES, MODEL_ERROR_REASONS } from "@appstrate/core/model-error";
 import {
   MODEL_CONFIG_PROVIDED_BY,
-  offerPersonalSpacesValues,
   orgRoleEnum,
   packageSourceValues,
   packageTypeValues,
@@ -14,7 +13,7 @@ import {
 import { MODEL_CREDENTIAL_OWNERS, MODEL_PAYERS } from "@appstrate/core/model-payer";
 import { runStatusValues } from "@appstrate/core/run-status";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "./needs-reconnection-record.ts";
-import { reachAxesSchema } from "./reach-axes.ts";
+import { connectionAccessSchema, reachAccessSchema, reachAxesSchema } from "./reach-axes.ts";
 import {
   RUN_AND_WAIT_RESUME_INSTRUCTION,
   RUN_RESULT_INLINE_MAX_BYTES,
@@ -71,6 +70,28 @@ const MODEL_CONFIG_CONNECTION_STATES = [
 ] as const;
 
 /** Custom space-role id pattern, the server's own `srl_`+UUID rule. */
+const REACH_ACCESS_TEXT = {
+  description:
+    "The complete access of a package or an OAuth client: the two axes of its reach and the team spaces chosen one by one. `PUT …/access` takes and answers exactly this; every field is required.",
+  all_personal_spaces: "Whether every member's personal space is reached.",
+  all_team_spaces: "Whether every team space is reached, present and future.",
+  space_ids:
+    "The team spaces chosen one by one (`spc_…`): sorted, unique, never the home. A space the caller cannot see is not listed in a read.",
+};
+
+const activationWarningsSchema = {
+  type: "object",
+  required: ["warnings"],
+  properties: {
+    warnings: {
+      type: "array",
+      description:
+        "Always present. On the access of an AGENT offered to the organization (`PUT …/access`): one item per integration it declares whose own offer reaches fewer spaces than the agent's and that is not active by default (`code: integration_not_offered`), `[]` for any other type. Otherwise, when the package is an AGENT left switched ON in the space: one item per integration it declares that is not active there, judged on the definition a launch with `version` omitted runs (see `inactive_required_integrations` on `GET /api/agents`). `[]` when every declared integration is active, for any other package type, for a placement left OFF, and on a share whose caller may not activate in the target (a row a recipient switched on reports nothing of their space). Nothing was activated in its place and the activation stands: activating an integration opens its credentials to the space, so it is a decision of its own — `POST /api/spaces/{id}/packages` with the integration's `packageId`, or leave the agent on without it.",
+      items: { $ref: "#/components/schemas/ActivationWarning" },
+    },
+  },
+} as const;
+
 export const SPACE_ROLE_ID_PATTERN = SPACE_ROLE_ID_REGEX.source;
 
 /** The wire reference to one space role: exactly one of `preset_role` / `custom_role_id`, never a bare string. */
@@ -681,18 +702,7 @@ export const schemas = {
     },
   },
   // `allOf`-merged into the success bodies of the two doors that switch a package on in a space.
-  ActivationWarnings: {
-    type: "object",
-    required: ["warnings"],
-    properties: {
-      warnings: {
-        type: "array",
-        description:
-          "Always present. On an organization offer of an AGENT (`PUT …/org-offer`): one item per integration it declares whose own offer reaches fewer spaces than the agent's and that is not active by default (`code: integration_not_offered`), `[]` for any other type. Otherwise, when the package is an AGENT left switched ON in the space: one item per integration it declares that is not active there, judged on the definition a launch with `version` omitted runs (see `inactive_required_integrations` on `GET /api/agents`). `[]` when every declared integration is active, for any other package type, for a placement left OFF, and on a share whose caller may not activate in the target (a row a recipient switched on reports nothing of their space). Nothing was activated in its place and the activation stands: activating an integration opens its credentials to the space, so it is a decision of its own — `POST /api/spaces/{id}/packages` with the integration's `packageId`, or leave the agent on without it.",
-        items: { $ref: "#/components/schemas/ActivationWarning" },
-      },
-    },
-  },
+  ActivationWarnings: activationWarningsSchema,
   ActivationWarning: {
     description:
       "A declared integration of the agent that is not active in the space (`code: integration_not_active`) or, on an organization offer, not offered as widely as the agent (`code: integration_not_offered`), in the launch `warnings[]` vocabulary (`field: integrations.<id>`). `required: true` — a launch of the agent in this space is refused (`409`, `errors[].code: integration_not_active`) until the integration is activated there; `false` — runs start without it (the launch `warnings[]` item).",
@@ -3542,12 +3552,12 @@ export const schemas = {
         org_offerable: {
           type: "boolean",
           description:
-            "Whether THIS caller may offer it, or withdraw the offer, through `PUT|DELETE /api/packages/{scope}/{name}/org-offer`: an owner or admin user credential unconfined to spaces whose scope ceiling leaves the type's `share`, and for a package homed in a space the type's `share` permission in that home. Creating an offer also requires a published version for a homed package. The route stays the authority; this is its verdict served in advance.",
+            "Whether THIS caller may change the offer's axes through `PUT /api/packages/{scope}/{name}/access`: an owner or admin user credential unconfined to spaces whose scope ceiling leaves the type's `share`, and for a package homed in a space the type's `share` permission in that home. Turning an axis on also requires a published version for a homed package. The route stays the authority; this is its verdict served in advance.",
         },
         active_by_default: {
           type: "boolean",
           description:
-            "Active in every space by the deployment's default alone (a system-source package the deployment switches on: an agent or a skill it ships, or an integration bound to the runtime): an offer would change nothing, so `PUT …/org-offer` refuses to create one (400) while an existing offer can still be withdrawn.",
+            "Active in every space by the deployment's default alone (a system-source package the deployment switches on: an agent or a skill it ships, or an integration bound to the runtime): an offer would change nothing, so `PUT …/access` refuses to turn an axis on (400) while an existing offer can still be turned off.",
         },
         activation: {
           type: "array",
@@ -3650,34 +3660,36 @@ export const schemas = {
       },
     },
   },
-  OrgOffer: {
-    ...reachAxesSchema(offerPersonalSpacesValues, {
-      description:
-        "The reach of an offer of a package to its organization, on two independent axes. An offer reaching nothing is no offer: `personal_spaces: none` with `all_team_spaces: false` is refused (withdraw instead).",
-      personal_spaces:
-        "The personal spaces the offer reaches: `none`; `admins`, those whose owner is an owner or admin of the organization (a demotion or an exit takes the package away from that space); `all`, every member's. A personal space also receives the packages it owns and the deployment's defaults (system packages active by default), which are no part of an offer.",
-      all_team_spaces:
-        "Whether the offer reaches every team space of the organization, present and future. Going `true` to `false` keeps every team space the offer reached as an explicit placement (running or switched off, schedules kept), like a connection's `all_team_spaces: false` keeps its shares; remove a space afterwards with `DELETE /api/packages/{scope}/{name}/shares/{spaceId}`. A team space can also receive the package on its own, by a placement (`POST …/shares`), which is no part of the offer.",
-    }),
-    not: {
-      required: ["personal_spaces", "all_team_spaces"],
-      properties: { personal_spaces: { const: "none" }, all_team_spaces: { const: false } },
-    },
-  },
-  PackageOrgOffer: {
-    type: "object",
+  OrgOffer: reachAxesSchema({
     description:
-      "The offer of a package to its organization, as it stands after `PUT …/org-offer`.",
-    required: ["object", "packageId", "org_offer"],
-    properties: {
-      object: { type: "string", enum: ["package_org_offer"] },
-      packageId: { type: "string", description: "Package id (`@scope/name`)." },
-      org_offer: {
-        allOf: [{ $ref: "#/components/schemas/OrgOffer" }],
-        description: "The reach the offer now has.",
+      "The reach of an offer of a package to its organization, on two independent boolean axes. An offer reaching nothing is no offer: `org_offer` is `null` then.",
+    all_personal_spaces:
+      "Whether the offer reaches every member's personal space. A personal space also receives the packages it owns and the deployment's defaults (system packages active by default), which are no part of an offer.",
+    all_team_spaces:
+      "Whether the offer reaches every team space of the organization, present and future. A team space can also receive the package on its own, by a placement (`space_ids` of `PUT …/access`, `POST …/shares`), which is no part of the offer.",
+  }),
+  ReachAccess: reachAccessSchema(REACH_ACCESS_TEXT),
+  ConnectionAccess: connectionAccessSchema({
+    description:
+      "The complete access of a connection: the team axis and the team spaces it is shared with one by one. A connection has no personal axis. `PUT …/access` takes and answers exactly this; every field is required.",
+    all_team_spaces: "Whether the connection is shared with every team space, present and future.",
+    space_ids: "The team spaces shared one by one (`spc_…`): sorted, unique.",
+  }),
+  PackageAccess: (() => {
+    const access = reachAccessSchema({
+      ...REACH_ACCESS_TEXT,
+      description:
+        "The access of a package to its organization as it stands after `PUT …/access`: the `ReachAccess` fields and the activation `warnings`.",
+    });
+    return {
+      ...access,
+      required: [...access.required, "warnings"],
+      properties: {
+        ...access.properties,
+        warnings: activationWarningsSchema.properties.warnings,
       },
-    },
-  },
+    };
+  })(),
   PackageHome: {
     type: "object",
     description:

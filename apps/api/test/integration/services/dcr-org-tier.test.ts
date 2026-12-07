@@ -222,7 +222,7 @@ describe("auto-provisioned OAuth clients serving the whole org", () => {
     // A machine client is found by its issuer, never the default (no flow or picker reads it).
     expect(clients[0]).toMatchObject({
       homeSpaceId: spaceA.spaceId,
-      personalSpaces: "all",
+      allPersonalSpaces: true,
       allTeamSpaces: true,
       autoProvisioned: true,
       isDefault: false,

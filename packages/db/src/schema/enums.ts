@@ -66,21 +66,6 @@ export const packageSourceValues = ["local", "system"] as const;
 export const packageSourceEnum = pgEnum("package_source", packageSourceValues);
 
 /**
- * Which personal spaces an offer to the organization reaches
- * (`org_package_offers.personal_spaces`): `none`, `admins` (those whose owner is an owner or admin
- * of the organization) or `all`. A text column guarded by a CHECK, not a `pgEnum`.
- */
-export const offerPersonalSpacesValues = ["none", "admins", "all"] as const;
-export type OfferPersonalSpaces = (typeof offerPersonalSpacesValues)[number];
-
-/**
- * Which personal spaces an integration OAuth client reaches
- * (`integration_oauth_clients.personal_spaces`): `none` or `all`. A text column guarded by a CHECK.
- */
-export const oauthClientPersonalSpacesValues = ["none", "all"] as const;
-export type OAuthClientPersonalSpaces = (typeof oauthClientPersonalSpacesValues)[number];
-
-/**
  * Source discriminator for `llm_usage` rows. Each source has its own
  * dedup key: `proxy` rows dedup on `request_id`, `runner` rows dedup on
  * `(run_id, sequence)`.

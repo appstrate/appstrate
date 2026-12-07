@@ -14,8 +14,7 @@
  * row states (no row, a row saying `false`, a row saying `true`) × two provenances (org-local,
  * and the deployment's own — `source = "system"`, plus the `SYSTEM_INTEGRATIONS` membership
  * that decides an integration's default) × every reach of an offer. The reach depends only on
- * the offer and the kind of space, so the kinds (a team space, an admin's and a member's
- * personal space, the home) are asked once, in their own test.
+ * the offer and the kind of space, so the kinds (a team space, a personal space, the home) are asked once, in their own test.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
@@ -32,7 +31,6 @@ import {
   placementVia,
 } from "../../../src/services/package-activation.ts";
 import {
-  listAdminPersonalSpaceIds,
   listOffersReachingSpace,
   placementReadFilter,
   placementRowJoin,
@@ -156,16 +154,6 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
 
   it("every reach answers the same in each kind of space, in SQL and in memory", async () => {
     const spaces = { ...(await seedSpaceKinds(ctx)), home: elsewhere };
-    const adminPersonal = await listAdminPersonalSpaceIds(ctx.orgId);
-    expect(
-      Object.entries(spaces).map(([kind, spaceId]) => [kind, adminPersonal.has(spaceId)]),
-    ).toEqual([
-      ["team", false],
-      ["admin_personal", true],
-      ["member_personal", false],
-      ["home", false],
-    ]);
-
     for (const [index, { label, offer }] of OFFERS.entries()) {
       const id = `@parity/kinds-${index}`;
       await seedPackage({

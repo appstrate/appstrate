@@ -90,7 +90,7 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Set the organization default OAuth client of an integration auth",
       description:
-        "Flags a manual client reaching every space (`personal_spaces: all` and `all_team_spaces: true`) " +
+        "Flags a manual client reaching every space (`all_personal_spaces: true` and `all_team_spaces: true`) " +
         "the organization default, which every space that has not chosen its own default inherits. The " +
         "default cannot be cleared. Any other `client_ref` is a 400. " +
         "Returns the refreshed client list. " +

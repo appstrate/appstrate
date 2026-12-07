@@ -1644,7 +1644,7 @@ describe("the typed tools of a remote MCP integration", () => {
             .values({
               orgId: ctx.orgId,
               homeSpaceId: ctx.defaultSpaceId,
-              personalSpaces: "none",
+              allPersonalSpaces: false,
               allTeamSpaces: false,
               integrationId: ID,
               authKey: "oauth",

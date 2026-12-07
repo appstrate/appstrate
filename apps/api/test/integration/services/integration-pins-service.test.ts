@@ -395,7 +395,7 @@ describe("integration-pins-service — DB access/ownership", () => {
         .values({
           orgId: scope.orgId,
           homeSpaceId: scope.spaceId,
-          personalSpaces: "none",
+          allPersonalSpaces: false,
           allTeamSpaces: false,
           integrationId: INTEGRATION,
           authKey: "google",
@@ -1675,7 +1675,7 @@ describe("integration-pins-service — DB access/ownership", () => {
       await db.insert(integrationOauthClients).values({
         orgId: ctx.orgId,
         homeSpaceId: scope.spaceId,
-        personalSpaces: "none",
+        allPersonalSpaces: false,
         allTeamSpaces: false,
         integrationId: INTEGRATION,
         authKey: "google",
@@ -1691,7 +1691,7 @@ describe("integration-pins-service — DB access/ownership", () => {
       await db.insert(integrationOauthClients).values({
         orgId: ctx.orgId,
         homeSpaceId: other,
-        personalSpaces: "none",
+        allPersonalSpaces: false,
         allTeamSpaces: false,
         integrationId: INTEGRATION,
         authKey: "google",

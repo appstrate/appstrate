@@ -37,7 +37,7 @@ describe("integration OAuth client adoption constraints", () => {
   let base: {
     orgId: string;
     homeSpaceId: string;
-    personalSpaces: "none" | "all";
+    allPersonalSpaces: false | "all";
     allTeamSpaces: boolean;
     integrationId: string;
     authKey: string;
@@ -62,7 +62,7 @@ describe("integration OAuth client adoption constraints", () => {
     base = {
       orgId: ctx.orgId,
       homeSpaceId: ctx.defaultSpaceId,
-      personalSpaces: "none",
+      allPersonalSpaces: false,
       allTeamSpaces: false,
       integrationId: INTEGRATION,
       authKey: "google",
@@ -93,7 +93,7 @@ describe("integration OAuth client adoption constraints", () => {
       { tokenEndpointAuthMethod: "none" as const },
       { redirectUri: "https://example.test/cb" },
       // An auto-provisioned row must reach every space, so only the adoption rule can refuse it.
-      { autoProvisioned: true, personalSpaces: "all" as const, allTeamSpaces: true },
+      { autoProvisioned: true, allPersonalSpaces: true, allTeamSpaces: true },
     ]) {
       expect(await violation(insert(extra))).toEqual({ code: "23514", name: "ioc_system_xor_own" });
     }
@@ -135,7 +135,7 @@ describe("integration OAuth client adoption constraints", () => {
     await insert({});
     expect(await violation(insert({}))).toEqual({ code: "23505", name: "idx_ioc_one_adoption" });
     // Reach does not matter: the same ref adopted whole-org from the same home is still a duplicate.
-    expect(await violation(insert({ personalSpaces: "all", allTeamSpaces: true }))).toEqual({
+    expect(await violation(insert({ allPersonalSpaces: true, allTeamSpaces: true }))).toEqual({
       code: "23505",
       name: "idx_ioc_one_adoption",
     });
@@ -145,7 +145,7 @@ describe("integration OAuth client adoption constraints", () => {
     const other = await seedSpace({ orgId: ctx.orgId, name: "Other" });
     await insert({});
     await insert({ homeSpaceId: other.id });
-    await insert({ personalSpaces: "all", allTeamSpaces: true, systemClientRef: "gmail-sys-3" });
+    await insert({ allPersonalSpaces: true, allTeamSpaces: true, systemClientRef: "gmail-sys-3" });
     await insert({ systemClientRef: "gmail-sys-2" });
     const rows = await db.select().from(integrationOauthClients);
     expect(rows).toHaveLength(4);

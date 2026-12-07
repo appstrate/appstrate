@@ -610,7 +610,7 @@ describe("integration multi-client", () => {
         client_ref: adoptionId,
         home_space_id: ctx.defaultSpaceId,
         all_team_spaces: true,
-        personal_spaces: "all",
+        all_personal_spaces: true,
         system_client_ref: SYSTEM_ID,
       });
       expect(listed.clients[0]).not.toHaveProperty("default_in_space_ids");
@@ -767,7 +767,7 @@ describe("integration multi-client", () => {
       return {
         id,
         home_space_id: homeSpaceId,
-        personal_spaces: wholeOrg ? ("all" as const) : ("none" as const),
+        all_personal_spaces: wholeOrg,
         all_team_spaces: wholeOrg,
         space_ids: [] as string[],
         integration_package_id: INTEGRATION,

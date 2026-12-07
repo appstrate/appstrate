@@ -759,7 +759,7 @@ describe("removing the layer that names a schedule's connection set", () => {
         .values({
           orgId: ctx.orgId,
           homeSpaceId: ctx.defaultSpaceId,
-          personalSpaces: "none",
+          allPersonalSpaces: false,
           allTeamSpaces: false,
           integrationId: INTEGRATION,
           authKey: "primary",

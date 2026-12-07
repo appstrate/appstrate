@@ -32,7 +32,7 @@ export async function readOAuthClientRegistrations(
       packageId: clients.integrationId,
       authKey: clients.authKey,
       homeSpaceId: clients.homeSpaceId,
-      personalSpaces: clients.personalSpaces,
+      allPersonalSpaces: clients.allPersonalSpaces,
       allTeamSpaces: clients.allTeamSpaces,
       autoProvisioned: clients.autoProvisioned,
       systemClientRef: clients.systemClientRef,

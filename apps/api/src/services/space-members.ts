@@ -49,7 +49,7 @@ import { assertCanGrantSpaceRole, assertCanManageSpaceMember } from "../lib/spac
 import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
 import { actorFromIds } from "../lib/actor.ts";
 import { disableForeignSchedules } from "./schedules-naming-connection.ts";
-import { keepAllTeamSpaces, sharedInto } from "./connection-reach.ts";
+import { materializeTeamAxis, sharedInto } from "./connection-reach.ts";
 
 /** Resolve a known email without exposing the organization's member directory. */
 export async function resolveOrgMemberEmail(orgId: string, email: string): Promise<string> {
@@ -463,14 +463,17 @@ export async function unshareConnectionsOfOwnersWithoutAccess(
           )
           .orderBy(asc(c.id))
           .for("update");
+  // No client states the access here: the team spaces the axis reached stay as shares, the lost
+  // ones are then withdrawn below like any other.
+  await materializeTeamAxis(
+    tx,
+    locked.filter((row) => row.allTeamSpaces).map((row) => ({ id: row.id, orgId: scope.orgId })),
+  );
   const withdrawn: ConnectionShare[] = [];
   for (const row of locked) {
     const targets = lost
       .filter((share) => share.connectionId === row.id)
       .map((share) => share.spaceId);
-    // Leaving the all-team-spaces axis keeps the team spaces it covered as explicit shares; the
-    // lost ones are then withdrawn below like any other.
-    if (row.allTeamSpaces) await keepAllTeamSpaces(tx, { id: row.id, orgId: scope.orgId });
     // The DELETE is the re-read under the lock: a concurrent unshare may have withdrawn some already.
     const gone = await tx
       .delete(s)

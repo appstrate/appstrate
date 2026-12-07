@@ -14,8 +14,9 @@ import type { AppEnv } from "../types/index.ts";
 import { parsePackageZip, PackageZipError, zipArtifact } from "@appstrate/core/zip";
 import { buildDownloadHeaders } from "@appstrate/core/integrity";
 import { eq, and } from "drizzle-orm";
-import { packages, offerPersonalSpacesValues } from "@appstrate/db/schema";
-import { reachAxesSchema } from "../lib/reach-axes.ts";
+import { packages } from "@appstrate/db/schema";
+import { reachAccessSchema } from "../lib/reach-axes.ts";
+import { recordDispatchSpaces } from "../lib/internal-dispatch.ts";
 import { db } from "@appstrate/db/client";
 import { parseStrictQuery } from "../lib/list-query.ts";
 import { listResponse } from "@appstrate/core/list-query";
@@ -31,10 +32,10 @@ import {
 import { listPackageShares, revokePackageShare, sharePackage } from "../services/package-shares.ts";
 import {
   offerClosureWarnings,
-  offerPackageToOrg,
-  withdrawOrgOffer,
+  packageAccessWire,
+  setPackageAccess,
 } from "../services/package-org-offers.ts";
-import { orgOfferWire, reconcilePlacementsAfterRehome } from "../services/package-placement.ts";
+import { reconcilePlacementsAfterRehome } from "../services/package-placement.ts";
 import { removeScheduleJobs } from "../services/scheduler.ts";
 import { getAllPackageIds } from "../services/package-catalog.ts";
 import { isSystemPackage } from "../services/system-packages.ts";
@@ -319,14 +320,6 @@ export const githubImportSchema = z
     }),
   })
   .strict();
-
-export const packageOrgOfferSchema = reachAxesSchema(offerPersonalSpacesValues)
-  // Reaching nothing is no offer: `DELETE …/org-offer` withdraws it.
-  .refine((body) => body.personal_spaces !== "none" || body.all_team_spaces, {
-    message:
-      "An offer must reach some space: set `personal_spaces` to `admins` or `all`, or `all_team_spaces` to true. To withdraw the offer, DELETE it.",
-    path: ["all_team_spaces"],
-  });
 
 export const forkSchema = z
   .object({
@@ -2189,81 +2182,70 @@ export function createPackagesRouter() {
     return c.body(null, 204);
   });
 
-  // --- Offer to the organization (RBAC spec §6.10) ---
+  // --- A package's complete access (RBAC spec §6.10) ---
   //
-  // An owner/admin session, plus `<type>:share` in the home of a homed package
-  // (`assertPackageOfferAccess`). Both verbs are idempotent.
+  // The body is the whole state (RFC 9110 PUT): the offer's two axes and the team spaces chosen one
+  // by one. Changing an axis takes an owner/admin session plus `<type>:share` in the home of a homed
+  // package (`assertPackageOfferAccess`); changing the chosen spaces takes `<type>:share` in the
+  // home. A part that does not change needs neither. Idempotent.
 
-  router.put(`/${SCOPED_PACKAGE_ROUTE}/org-offer`, async (c) => {
+  router.put(`/${SCOPED_PACKAGE_ROUTE}/access`, async (c) => {
     const packageId = getItemId(c);
     const orgId = c.get("orgId");
-    const { pkg, authorizeHome } = await assertPackageOfferAccess(c, packageId);
-    const body = await readJsonBody(c, packageOrgOfferSchema);
-    const offer = { personalSpaces: body.personal_spaces, allTeamSpaces: body.all_team_spaces };
-    const { created, previous, disabledScheduleIds, keptSpaceIds } = await offerPackageToOrg({
-      orgId,
-      packageId,
-      offeredBy: c.get("user").id,
-      offer,
-      authorizeHome,
-    });
-    await removeScheduleJobs(disabledScheduleIds);
-    if (created) {
-      await recordAuditFromContext(c, {
-        action: "package.offered_to_org",
-        resourceType: "package",
-        resourceId: packageId,
-        after: { orgId, ...offer },
-      });
-    } else if (previous !== null) {
-      await recordAuditFromContext(c, {
-        action: "package.offer_changed",
-        resourceType: "package",
-        resourceId: packageId,
-        before: previous,
-        after: {
-          orgId,
-          ...offer,
-          ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
-          keptSpaceIds,
-        },
-      });
+    // The offer door first: it alone admits a system package. Whoever fails it falls back to the
+    // share door, whose 404/403 split answers an unreachable id.
+    let offerAccess: Awaited<ReturnType<typeof assertPackageOfferAccess>> | null = null;
+    try {
+      offerAccess = await assertPackageOfferAccess(c, packageId);
+    } catch (err) {
+      if (!(err instanceof ApiError)) throw err;
     }
-    return c.json(
-      {
-        object: "package_org_offer",
-        packageId,
-        org_offer: orgOfferWire(offer),
-        warnings: await offerClosureWarnings(orgId, packageId, pkg.type),
-      },
-      created ? 201 : 200,
+    const pkg = offerAccess?.pkg ?? (await assertPackageShareAccessForPlacement(c, packageId));
+    const body = await readJsonBody(c, reachAccessSchema);
+
+    const accessible = await placementAccessSpaces(c);
+    const activate = spacePackagePermission(pkg.type, "activate");
+    // A new placement lands ON where the caller may activate, OFF otherwise (as `POST …/shares`).
+    const destinations = new Map(
+      accessible.map((space) => [
+        space.id,
+        { enabled: space.ownerUserId === null && space.permissions.has(activate) },
+      ]),
     );
-  });
-
-  router.delete(`/${SCOPED_PACKAGE_ROUTE}/org-offer`, async (c) => {
-    const packageId = getItemId(c);
-    const orgId = c.get("orgId");
-    const { authorizeHome } = await assertPackageOfferAccess(c, packageId);
-    const { removed, disabledScheduleIds, keptSpaceIds } = await withdrawOrgOffer({
+    const placeAs = await callerPlacementAuthority(c, pkg, {
+      visibleSpaceId: null,
+      record: (ids) => recordDispatchSpaces(c, [...ids, ...body.space_ids]),
+    });
+    const { before, after, changed, disabledScheduleIds } = await setPackageAccess({
       orgId,
       packageId,
-      withdrawnBy: c.get("user").id,
-      authorizeHome,
+      actor: c.get("user").id,
+      next: {
+        allPersonalSpaces: body.all_personal_spaces,
+        allTeamSpaces: body.all_team_spaces,
+        spaceIds: body.space_ids,
+      },
+      offerAuthorizeHome: offerAccess?.authorizeHome ?? null,
+      placeAs,
+      destinations,
     });
     await removeScheduleJobs(disabledScheduleIds);
-    if (removed) {
+    if (changed) {
       await recordAuditFromContext(c, {
-        action: "package.offer_withdrawn",
+        action: "package.access_changed",
         resourceType: "package",
         resourceId: packageId,
+        before: { ...before },
         after: {
-          orgId,
+          ...after,
           ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
-          keptSpaceIds,
         },
       });
     }
-    return c.body(null, 204);
+    return c.json({
+      ...packageAccessWire(after),
+      warnings: await offerClosureWarnings(orgId, packageId, pkg.type),
+    });
   });
 
   // --- Package import/download/publish routes ---

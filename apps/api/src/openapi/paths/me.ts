@@ -10,7 +10,7 @@ import { DEFAULT_PACKAGE_HINT_LIMIT } from "../../services/space-packages.ts";
 import {
   agentPackageIdParam,
   connectionActionsSchema,
-  connectionAllTeamSpacesOperation,
+  connectionAccessOperation,
   connectionIdSetJsonSchema,
   connectionScopeSchema,
   allTeamSpacesSchema,
@@ -503,13 +503,13 @@ export const mePaths = {
       },
     },
   },
-  "/api/me/connections/{connectionId}/shares": {
+  "/api/me/connections/{connectionId}/access": {
     put: {
-      ...connectionAllTeamSpacesOperation,
-      operationId: "setMeConnectionAllTeamSpaces",
+      ...connectionAccessOperation,
+      operationId: "setMeConnectionAccess",
       "x-appstrate-space": { kind: "organization" },
       tags: ["Me"],
-      summary: "Share an owned connection with current and future team spaces",
+      summary: "Replace the access of an owned connection",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XViewAs" },
@@ -521,10 +521,10 @@ export const mePaths = {
         },
       ],
       responses: {
-        ...connectionAllTeamSpacesOperation.responses,
+        ...connectionAccessOperation.responses,
         "400": {
           $ref: "#/components/responses/ViewAsRefused",
-          description: "Invalid sharing request, or a refused persona switch.",
+          description: "Invalid access request, or a refused persona switch.",
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
       },

@@ -44,7 +44,6 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { CREDENTIAL_DEATH_CAUSES, type CredentialDeathCause } from "@appstrate/core/sidecar-types";
-import { oauthClientPersonalSpacesValues, type OAuthClientPersonalSpaces } from "./enums.ts";
 import { user } from "./auth.ts";
 import { organizations } from "./organizations.ts";
 import { spaces, endUsers } from "./spaces.ts";
@@ -304,7 +303,7 @@ export const integrationConnectionShares = pgTable(
 /**
  * OAuth2 clients of integration auths. A client belongs to one space, its HOME
  * (`home_space_id`, in the client's org: composite FK), and REACHES the spaces of
- * its org on two axes: `personal_spaces` (`none` | `all`) and the team spaces,
+ * its org on two axes: `all_personal_spaces` and the team spaces,
  * every one (`all_team_spaces`) or those chosen in `integration_oauth_client_spaces`.
  * The one reach rule is `clientReachesSpaceSql` (apps/api `services/oauth-client-reach.ts`).
  * A row either holds its own credentials (BYO-app) or ADOPTS a client the deployment
@@ -321,8 +320,8 @@ export const integrationOauthClients = pgTable(
       .references(() => organizations.id, { onDelete: "cascade" }),
     /** The space the client belongs to (composite FK below keeps it in the client's org). */
     homeSpaceId: text("home_space_id").notNull(),
-    /** Personal spaces the client reaches: `none`, or `all` (every member's). */
-    personalSpaces: text("personal_spaces").$type<OAuthClientPersonalSpaces>().notNull(),
+    /** Every personal space of the org, current and future. */
+    allPersonalSpaces: boolean("all_personal_spaces").notNull(),
     /** Every team space of the org, current and future; otherwise the chosen ones only. */
     allTeamSpaces: boolean("all_team_spaces").notNull(),
     integrationId: text("integration_package_id")
@@ -414,19 +413,15 @@ export const integrationOauthClients = pgTable(
     uniqueIndex("idx_ioc_one_auto")
       .on(table.orgId, table.integrationId, table.authKey, sql`coalesce(${table.issuer}, '')`)
       .where(sql`${table.autoProvisioned}`),
-    check(
-      "ioc_personal_spaces_known",
-      sql`personal_spaces IN (${sql.raw(oauthClientPersonalSpacesValues.map((v) => `'${v}'`).join(", "))})`,
-    ),
     // The default every space inherits reaches every space.
     check(
       "ioc_default_reaches_all",
-      sql`NOT ${table.isDefault} OR (${table.personalSpaces} = 'all' AND ${table.allTeamSpaces})`,
+      sql`NOT ${table.isDefault} OR (${table.allPersonalSpaces} AND ${table.allTeamSpaces})`,
     ),
     // A machine client serves the whole organization; its reach is not edited.
     check(
       "ioc_auto_reaches_all",
-      sql`NOT ${table.autoProvisioned} OR (${table.personalSpaces} = 'all' AND ${table.allTeamSpaces})`,
+      sql`NOT ${table.autoProvisioned} OR (${table.allPersonalSpaces} AND ${table.allTeamSpaces})`,
     ),
     // The refresh error and its date are written and cleared together.
     check(

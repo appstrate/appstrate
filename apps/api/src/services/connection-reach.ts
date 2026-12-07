@@ -35,7 +35,7 @@ import {
   spacePackages,
   spaces,
 } from "@appstrate/db/schema";
-import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
+import type { DbOrTx } from "../lib/db-helpers.ts";
 import { actorFilter, actorOwns, type Actor } from "../lib/actor.ts";
 import {
   boundSpacesOf,
@@ -76,7 +76,7 @@ function connectionInSpace(spaceId: string): SQL {
 export function sharedInto(spaceId: string | SQLWrapper): SQL {
   return reachesSpaceSql(spaceId, {
     org: c.orgId,
-    personal: sql`'none'`,
+    personal: sql`FALSE`,
     team: sql`(${c.allTeamSpaces} AND ${mintingClientReaches(spaceId)})`,
     chosen: (space) =>
       sql`EXISTS (SELECT 1 FROM ${shares} WHERE ${shares.connectionId} = ${c.id} AND ${shares.spaceId} = ${space})`,
@@ -100,22 +100,22 @@ export async function allTeamSpaceIds(
 }
 
 /**
- * The connection leaves the all-team-spaces axis: every team space it covered stays as an explicit
- * share. The caller holds the row `FOR UPDATE` and clears the flag. Returns the shares inserted.
+ * The system turns `all_team_spaces` off for rows (their owner lost the right to hold it): every
+ * team space each reached stays as an explicit share, since no client states the access then.
+ * The caller holds the rows `FOR UPDATE` and clears the flag.
  */
-export async function keepAllTeamSpaces(
-  tx: Tx,
-  row: { id: string; orgId: string },
-  except?: string,
-): Promise<string[]> {
-  const kept = (await allTeamSpaceIds(tx, row)).filter((id) => id !== except);
-  if (kept.length === 0) return [];
-  const added = await tx
-    .insert(shares)
-    .values(kept.map((spaceId) => ({ connectionId: row.id, orgId: row.orgId, spaceId })))
-    .onConflictDoNothing()
-    .returning({ spaceId: shares.spaceId });
-  return added.map((share) => share.spaceId);
+export async function materializeTeamAxis(
+  tx: DbOrTx,
+  rows: readonly { id: string; orgId: string }[],
+): Promise<void> {
+  for (const row of rows) {
+    const kept = await allTeamSpaceIds(tx, row);
+    if (kept.length === 0) continue;
+    await tx
+      .insert(shares)
+      .values(kept.map((spaceId) => ({ connectionId: row.id, orgId: row.orgId, spaceId })))
+      .onConflictDoNothing();
+  }
 }
 
 /**

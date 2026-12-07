@@ -121,7 +121,7 @@ describe("org-scope connections across spaces", () => {
     await db.insert(integrationOauthClients).values({
       orgId: ctx.orgId,
       homeSpaceId: spaceId,
-      personalSpaces: "none",
+      allPersonalSpaces: false,
       allTeamSpaces: false,
       integrationId: INTEGRATION,
       authKey: AUTH,

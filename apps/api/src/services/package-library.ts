@@ -34,7 +34,7 @@ import { sharerView } from "./package-shares.ts";
 import { mayLandInPersonalSpace } from "./space-packages.ts";
 import type { AppEnv } from "../types/index.ts";
 import { callerPersonalOwnerId } from "../lib/view-as.ts";
-import { listAdminPersonalSpaceIds, listOrgOffers, orgOfferWire } from "./package-placement.ts";
+import { listOrgOffers, orgOfferWire } from "./package-placement.ts";
 import { reachesKind, type SpaceKind } from "./space-reach.ts";
 
 /** Whether the space RUNS what it was placed. */
@@ -84,7 +84,7 @@ interface LibraryPackage {
    * their own, on its two axes.
    */
   org_offer: OrgOfferWire | null;
-  /** Whether THIS caller may offer it or withdraw the offer (`PUT|DELETE …/org-offer`). */
+  /** Whether THIS caller may offer it or withdraw the offer (`PUT …/access`). */
   org_offerable: boolean;
   /** Active in every space by the deployment's default: an offer would change nothing. */
   active_by_default: boolean;
@@ -228,17 +228,8 @@ async function readPackageLibrary(
 
   const orgOffers = await listOrgOffers(orgId, packageIds);
   // Each space's kind, the in-memory twin's input (`reachesKind`).
-  const adminPersonalSpaceIds = [...orgOffers.values()].some(
-    (offer) => offer.personalSpaces === "admins",
-  )
-    ? await listAdminPersonalSpaceIds(orgId)
-    : new Set<string>();
   const kindOf = (spaceId: string): SpaceKind =>
-    !personalSpaceIds.has(spaceId)
-      ? "team"
-      : adminPersonalSpaceIds.has(spaceId)
-        ? "admin_personal"
-        : "member_personal";
+    personalSpaceIds.has(spaceId) ? "personal" : "team";
 
   /** packageId → spaceId → the row's switches, for the rows the caller's spaces hold. */
   const placementRows = new Map<

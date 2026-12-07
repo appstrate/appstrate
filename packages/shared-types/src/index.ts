@@ -7,7 +7,6 @@ import {
   type ModelErrorReason,
 } from "@appstrate/core/model-error";
 import type { z } from "zod";
-import type { OfferPersonalSpaces } from "@appstrate/db/schema";
 import type { ModelCost, ModelInputModality } from "@appstrate/core/module";
 import type { TokenUsage } from "@appstrate/core/token-usage";
 import type {
@@ -670,7 +669,7 @@ export interface AgentListItem extends BasePackageListItem {
 }
 
 /** An offer of a package to its organization, on its two reach axes (`null` where there is none). */
-export type OrgOfferWire = ReachAxesWire<OfferPersonalSpaces>;
+export type OrgOfferWire = ReachAxesWire;
 
 /**
  * What the library says about one package in the space a detail was read from:

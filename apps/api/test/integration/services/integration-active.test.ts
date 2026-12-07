@@ -103,7 +103,7 @@ describe("integration activation precedence", () => {
 
   it("an offer to the admins' personal spaces only does not reach a team space", async () => {
     await seedOrgOffer(ctx.orgId, SYSTEM_INTEGRATION, {
-      personalSpaces: "admins",
+      allPersonalSpaces: true,
       allTeamSpaces: false,
     });
     expect(await isIntegrationActive(SYSTEM_INTEGRATION, ctx.defaultSpaceId)).toBe(false);

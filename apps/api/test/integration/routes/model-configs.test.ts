@@ -284,9 +284,9 @@ describe("GET /api/model-configs", () => {
       orgId: null,
       source: "system",
     });
-    // Offered to the admins only: it reaches their personal spaces, not this team space.
+    // Offered to the personal spaces only: it reaches none of the team spaces.
     await seedOrgOffer(owner.orgId, offeredToAdmins.id, {
-      personalSpaces: "admins",
+      allPersonalSpaces: true,
       allTeamSpaces: false,
     });
     await seedOrgOffer(owner.orgId, offeredEverywhere.id);

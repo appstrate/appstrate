@@ -201,7 +201,7 @@ describe("resolveLiveIntegrationCredentials", () => {
       .values({
         orgId: ctx.orgId,
         homeSpaceId: ctx.defaultSpaceId,
-        personalSpaces: "none",
+        allPersonalSpaces: false,
         allTeamSpaces: false,
         integrationId: INTEGRATION_ID,
         authKey: "primary",

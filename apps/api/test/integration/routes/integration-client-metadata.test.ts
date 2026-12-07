@@ -769,7 +769,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       .values({
         orgId: ctx.orgId,
         homeSpaceId: ctx.defaultSpaceId,
-        personalSpaces: "all",
+        allPersonalSpaces: true,
         allTeamSpaces: true,
         integrationId: INTEGRATION,
         authKey: AUTH_KEY,
@@ -845,7 +845,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       .values({
         orgId: ctx.orgId,
         homeSpaceId: ctx.defaultSpaceId,
-        personalSpaces: "all",
+        allPersonalSpaces: true,
         allTeamSpaces: true,
         integrationId: INTEGRATION,
         authKey: AUTH_KEY,
@@ -1085,7 +1085,10 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
         });
       const body = { client_id: "admin-app", client_secret: "shh", redirect_uri: reserved };
       // Both a home-only client and a whole-org one.
-      for (const access of [undefined, { personal_spaces: "all", all_team_spaces: true }]) {
+      for (const access of [
+        undefined,
+        { all_personal_spaces: true, all_team_spaces: true, space_ids: [] },
+      ]) {
         const res = await send(
           "POST",
           `/api/integrations/${INTEGRATION}/auths/${AUTH_KEY}/oauth-clients`,
@@ -1184,7 +1187,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       .values({
         orgId: ctx.orgId,
         homeSpaceId: ctx.defaultSpaceId,
-        personalSpaces: "all",
+        allPersonalSpaces: true,
         allTeamSpaces: true,
         integrationId: INTEGRATION,
         authKey: AUTH_KEY,
@@ -1251,7 +1254,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
         body: JSON.stringify({
           client_id: "admin-app",
           client_secret: "shh",
-          access: { personal_spaces: "all", all_team_spaces: true },
+          access: { all_personal_spaces: true, all_team_spaces: true, space_ids: [] },
         }),
       },
     );
@@ -1282,7 +1285,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
     const row = {
       id: "00000000-0000-4000-8000-000000000001",
       home_space_id: ctx.defaultSpaceId,
-      personal_spaces: "all" as const,
+      all_personal_spaces: true,
       all_team_spaces: true,
       space_ids: [],
       integration_package_id: INTEGRATION,

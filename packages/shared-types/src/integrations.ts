@@ -13,7 +13,6 @@ import type {
   ConnectionScopeFit,
   IntegrationManifest,
 } from "@appstrate/core/integration";
-import type { OAuthClientPersonalSpaces } from "@appstrate/db/schema";
 import type { ResolutionFieldError } from "@appstrate/core/api-errors";
 import type { CredentialDeathCause } from "@appstrate/core/sidecar-types";
 
@@ -183,16 +182,15 @@ export interface IntegrationSystemClientOption {
 }
 
 /**
- * The two axes of a reach, on the wire: which personal spaces (`P` names the values the subject
- * takes) and whether every team space, present and future. Shared by an organization offer and an
- * integration OAuth client.
+ * The two axes of a reach, on the wire: whether every personal space and whether every team space,
+ * present and future. Shared by an organization offer and an integration OAuth client.
  */
-export interface ReachAxesWire<P extends string> {
-  personal_spaces: P;
+export interface ReachAxesWire {
+  all_personal_spaces: boolean;
   all_team_spaces: boolean;
 }
 
-export interface IntegrationOAuthClient extends ReachAxesWire<OAuthClientPersonalSpaces> {
+export interface IntegrationOAuthClient extends ReachAxesWire {
   /** Row UUID — the `client_ref` handle for rotate / delete / default-client. */
   id: string;
   /** The space it lives in, whose governors govern it while it has no axis of the organization. */

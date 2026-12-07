@@ -117,7 +117,7 @@ function registerPlatformClients(): void {
 interface Descriptor {
   client_ref: string;
   home_space_id: string;
-  personal_spaces: "none" | "all";
+  all_personal_spaces: boolean;
   all_team_spaces: boolean;
   client_id: string;
   system_client_ref: string | null;
@@ -160,7 +160,9 @@ describe("platform OAuth client adoption", () => {
       headers: spaceJson,
       body: JSON.stringify({
         ...(typeof ref === "string" ? { system_client_ref: ref } : (ref as object)),
-        ...(tier === "org" ? { access: { personal_spaces: "all", all_team_spaces: true } } : {}),
+        ...(tier === "org"
+          ? { access: { all_personal_spaces: true, all_team_spaces: true, space_ids: [] } }
+          : {}),
       }),
     });
 
@@ -213,7 +215,7 @@ describe("platform OAuth client adoption", () => {
         expect(row).toMatchObject({
           orgId: ctx.orgId,
           homeSpaceId: ctx.defaultSpaceId,
-          personalSpaces: tier === "org" ? "all" : "none",
+          allPersonalSpaces: tier === "org",
           allTeamSpaces: tier === "org",
           integrationId: GMAIL,
           authKey: "google",
@@ -408,25 +410,25 @@ describe("platform OAuth client adoption", () => {
         "home-only": {
           orgId: ctx.orgId,
           homeSpaceId: ctx.defaultSpaceId,
-          personalSpaces: "none" as const,
+          allPersonalSpaces: false,
           allTeamSpaces: false,
         },
         "whole-org": {
           orgId: ctx.orgId,
           homeSpaceId: ctx.defaultSpaceId,
-          personalSpaces: "all" as const,
+          allPersonalSpaces: true,
           allTeamSpaces: true,
         },
         "other-space": {
           orgId: ctx.orgId,
           homeSpaceId: otherSpace.id,
-          personalSpaces: "none" as const,
+          allPersonalSpaces: false,
           allTeamSpaces: false,
         },
         "other-org": {
           orgId: otherOrg.orgId,
           homeSpaceId: otherOrg.defaultSpaceId,
-          personalSpaces: "all" as const,
+          allPersonalSpaces: true,
           allTeamSpaces: true,
         },
       }[where];

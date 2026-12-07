@@ -1022,7 +1022,7 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
         .values({
           orgId: ctx.orgId,
           homeSpaceId: ctx.defaultSpaceId,
-          personalSpaces: "none",
+          allPersonalSpaces: false,
           allTeamSpaces: false,
           integrationId: INTEGRATION,
           authKey: "primary",

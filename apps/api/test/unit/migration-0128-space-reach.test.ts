@@ -114,24 +114,23 @@ it("gives an `on_by_default` offer the whole organization and refuses an offer r
       expect(
         (
           await pg.query(
-            "SELECT package_id, personal_spaces, all_team_spaces FROM org_package_offers ORDER BY package_id",
+            "SELECT package_id, all_personal_spaces, all_team_spaces FROM org_package_offers ORDER BY package_id",
           )
         ).rows,
       ).toEqual([
-        { package_id: "@offer/a", personal_spaces: "all", all_team_spaces: true },
-        { package_id: "@offer/b", personal_spaces: "all", all_team_spaces: true },
+        { package_id: "@offer/a", all_personal_spaces: true, all_team_spaces: true },
+        { package_id: "@offer/b", all_personal_spaces: true, all_team_spaces: true },
       ]);
       expect((await pg.query("SELECT all_team_spaces FROM integration_connections")).rows).toEqual([
         { all_team_spaces: true },
       ]);
 
-      const insert = (pkg: string, personal: string, team: boolean) =>
-        pg.exec(`INSERT INTO org_package_offers (org_id,package_id,personal_spaces,all_team_spaces)
-          VALUES ('${org}','${pkg}','${personal}',${team})`);
-      await expect(insert("@offer/c", "none", false)).rejects.toMatchObject({ code: "23514" });
-      await expect(insert("@offer/c", "members", true)).rejects.toMatchObject({ code: "23514" });
-      await insert("@offer/c", "admins", false);
-      await insert("@offer/d", "none", true);
+      const insert = (pkg: string, personal: boolean, team: boolean) =>
+        pg.exec(`INSERT INTO org_package_offers (org_id,package_id,all_personal_spaces,all_team_spaces)
+          VALUES ('${org}','${pkg}',${personal},${team})`);
+      await expect(insert("@offer/c", false, false)).rejects.toMatchObject({ code: "23514" });
+      await insert("@offer/c", true, false);
+      await insert("@offer/d", false, true);
     },
   ));
 
@@ -237,21 +236,21 @@ it("homes an org client in the default space with the whole organization as reac
     expect(
       (
         await pg.query(
-          "SELECT client_id, home_space_id, personal_spaces, all_team_spaces, is_default FROM integration_oauth_clients ORDER BY client_id",
+          "SELECT client_id, home_space_id, all_personal_spaces, all_team_spaces, is_default FROM integration_oauth_clients ORDER BY client_id",
         )
       ).rows,
     ).toEqual([
       {
         client_id: "org-app",
         home_space_id: "spc_0128_default",
-        personal_spaces: "all",
+        all_personal_spaces: true,
         all_team_spaces: true,
         is_default: true,
       },
       {
         client_id: "team-app",
         home_space_id: "spc_0128_team",
-        personal_spaces: "none",
+        all_personal_spaces: false,
         all_team_spaces: false,
         is_default: false,
       },
@@ -259,7 +258,7 @@ it("homes an org client in the default space with the whole organization as reac
 
     const insert = (values: string) => () =>
       pg.exec(`INSERT INTO integration_oauth_clients
-        (org_id, home_space_id, personal_spaces, all_team_spaces, integration_package_id, auth_key,
+        (org_id, home_space_id, all_personal_spaces, all_team_spaces, integration_package_id, auth_key,
          client_id, client_secret_encrypted, is_default, auto_provisioned)
         VALUES ${values}`);
     // A default that does not reach every space.
@@ -267,7 +266,7 @@ it("homes an org client in the default space with the whole organization as reac
       (
         await refusal(
           insert(
-            `('${oauthOrg}', 'spc_0128_team', 'all', false, '@ioc/gmail', 'primary', 'd', 'x', true, false)`,
+            `('${oauthOrg}', 'spc_0128_team', true, false, '@ioc/gmail', 'primary', 'd', 'x', true, false)`,
           ),
         )
       )?.code,
@@ -277,7 +276,7 @@ it("homes an org client in the default space with the whole organization as reac
       (
         await refusal(
           insert(
-            `('${oauthOrg}', 'spc_0128_team', 'none', false, '@ioc/gmail', 'primary', 'm', 'x', false, true)`,
+            `('${oauthOrg}', 'spc_0128_team', false, false, '@ioc/gmail', 'primary', 'm', 'x', false, true)`,
           ),
         )
       )?.code,
@@ -287,21 +286,11 @@ it("homes an org client in the default space with the whole organization as reac
       (
         await refusal(
           insert(
-            `('${oauthOrg}', 'spc_0128_other', 'none', false, '@ioc/gmail', 'primary', 'h', 'x', false, false)`,
+            `('${oauthOrg}', 'spc_0128_other', false, false, '@ioc/gmail', 'primary', 'h', 'x', false, false)`,
           ),
         )
       )?.code,
     ).toBe("23503");
-    // An unknown personal-spaces value.
-    expect(
-      (
-        await refusal(
-          insert(
-            `('${oauthOrg}', 'spc_0128_team', 'admins', false, '@ioc/gmail', 'primary', 'p', 'x', false, false)`,
-          ),
-        )
-      )?.code,
-    ).toBe("23514");
     // A chosen space must be of the client's org.
     expect(
       (

@@ -6,8 +6,7 @@
  *
  * `space_packages` is the placement: one row per (package, space) carrying
  * `enabled`, model, proxy and input settings (RBAC spec §6.10). Outside the home a row is
- * created by {@link placePackage} (a share) and by the offer writer's `upsertPlacements`
- * (`keepTeamSpaces`); deactivating keeps it, and the one delete is `withdrawPlacements`.
+ * created by {@link placePackage} (a share, and each space `PUT …/access` adds); deactivating keeps it, and the one delete is `withdrawPlacements`.
  * Lock order: `packages`, the organization row, `space_packages`.
  */
 
@@ -241,7 +240,7 @@ export async function placePackage(
 }
 
 /** {@link placePackage}'s write, preconditions settled by the caller. An existing row not placed by the offer is untouched and not returned. */
-export async function upsertPlacements(
+async function upsertPlacements(
   tx: Tx,
   packageId: string,
   spaceIds: readonly string[],

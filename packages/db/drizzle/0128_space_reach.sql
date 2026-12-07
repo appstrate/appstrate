@@ -1,6 +1,6 @@
--- Offers and OAuth clients name their reach on the same two axes (#2569): `personal_spaces` and
+-- Offers and OAuth clients name their reach on the same two axes (#2569): `all_personal_spaces` and
 -- `all_team_spaces`, a client also reaching the team spaces it chose one by one.
--- An offer: `on_by_default` maps to `all` + `all_team_spaces`, so no row is rewritten; the
+-- An offer: `on_by_default` maps to both axes true, so no row is rewritten; the
 -- `available` mode has no image under the new rule. A connection's `share_all_spaces` becomes
 -- `all_team_spaces`. An org-tier client (space_id NULL) is homed in its org's default space and
 -- reaches every space, which is what it served.
@@ -55,7 +55,7 @@ BEGIN
       duplicate_adoptions;
   END IF;
   IF space_auto_clients > 0 THEN
-    RAISE EXCEPTION '% auto-provisioned OAuth client(s) still in a space tier, and an auto-provisioned client reaches every space: run scripts/migration/0043-promote-auto-clients-to-org.ts --apply with the previous release (v1.0.0-beta.74, app stopped; this release no longer carries the script), then migrate again',
+    RAISE EXCEPTION '% auto-provisioned OAuth client(s) still in a space tier, and an auto-provisioned client reaches every space: run scripts/migration/0043-promote-auto-clients-to-org.ts --apply with this release (app stopped), then migrate again',
       space_auto_clients;
   END IF;
   IF space_default_clients > 0 THEN
@@ -63,14 +63,13 @@ BEGIN
       space_default_clients;
   END IF;
 END $$;--> statement-breakpoint
-ALTER TABLE "org_package_offers" ADD COLUMN "personal_spaces" text DEFAULT 'all' NOT NULL;--> statement-breakpoint
+ALTER TABLE "org_package_offers" ADD COLUMN "all_personal_spaces" boolean DEFAULT true NOT NULL;--> statement-breakpoint
 ALTER TABLE "org_package_offers" ADD COLUMN "all_team_spaces" boolean DEFAULT true NOT NULL;--> statement-breakpoint
-ALTER TABLE "org_package_offers" ALTER COLUMN "personal_spaces" DROP DEFAULT;--> statement-breakpoint
+ALTER TABLE "org_package_offers" ALTER COLUMN "all_personal_spaces" DROP DEFAULT;--> statement-breakpoint
 ALTER TABLE "org_package_offers" ALTER COLUMN "all_team_spaces" DROP DEFAULT;--> statement-breakpoint
 ALTER TABLE "org_package_offers" DROP CONSTRAINT "org_package_offers_mode_known";--> statement-breakpoint
 ALTER TABLE "org_package_offers" DROP COLUMN "mode";--> statement-breakpoint
-ALTER TABLE "org_package_offers" ADD CONSTRAINT "org_package_offers_personal_spaces_known" CHECK (personal_spaces IN ('none', 'admins', 'all'));--> statement-breakpoint
-ALTER TABLE "org_package_offers" ADD CONSTRAINT "org_package_offers_reaches_a_space" CHECK (personal_spaces <> 'none' OR all_team_spaces);--> statement-breakpoint
+ALTER TABLE "org_package_offers" ADD CONSTRAINT "org_package_offers_reaches_a_space" CHECK (all_personal_spaces OR all_team_spaces);--> statement-breakpoint
 ALTER TABLE "integration_connections" RENAME COLUMN "share_all_spaces" TO "all_team_spaces";--> statement-breakpoint
 ALTER TABLE "integration_connections" RENAME CONSTRAINT "integration_connections_share_all_spaces_org_scoped_user" TO "integration_connections_all_team_spaces_org_scoped_user";--> statement-breakpoint
 ALTER TABLE "integration_oauth_clients" DROP CONSTRAINT "integration_oauth_clients_space_id_spaces_id_fk";--> statement-breakpoint
@@ -79,18 +78,17 @@ DROP INDEX "idx_ioc_one_auto";--> statement-breakpoint
 DROP INDEX "idx_ioc_one_adoption";--> statement-breakpoint
 DROP INDEX "idx_integration_oauth_clients_lookup";--> statement-breakpoint
 ALTER TABLE "integration_oauth_clients" RENAME COLUMN "space_id" TO "home_space_id";--> statement-breakpoint
-ALTER TABLE "integration_oauth_clients" ADD COLUMN "personal_spaces" text DEFAULT 'none' NOT NULL;--> statement-breakpoint
+ALTER TABLE "integration_oauth_clients" ADD COLUMN "all_personal_spaces" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE "integration_oauth_clients" ADD COLUMN "all_team_spaces" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 UPDATE "integration_oauth_clients" c
-SET "home_space_id" = s.id, "personal_spaces" = 'all', "all_team_spaces" = true
+SET "home_space_id" = s.id, "all_personal_spaces" = true, "all_team_spaces" = true
 FROM "spaces" s
 WHERE c."home_space_id" IS NULL AND s.org_id = c.org_id AND s.is_default;--> statement-breakpoint
 ALTER TABLE "integration_oauth_clients" ALTER COLUMN "home_space_id" SET NOT NULL;--> statement-breakpoint
-ALTER TABLE "integration_oauth_clients" ALTER COLUMN "personal_spaces" DROP DEFAULT;--> statement-breakpoint
+ALTER TABLE "integration_oauth_clients" ALTER COLUMN "all_personal_spaces" DROP DEFAULT;--> statement-breakpoint
 ALTER TABLE "integration_oauth_clients" ALTER COLUMN "all_team_spaces" DROP DEFAULT;--> statement-breakpoint
-ALTER TABLE "integration_oauth_clients" ADD CONSTRAINT "ioc_personal_spaces_known" CHECK (personal_spaces IN ('none', 'all'));--> statement-breakpoint
-ALTER TABLE "integration_oauth_clients" ADD CONSTRAINT "ioc_default_reaches_all" CHECK (NOT "integration_oauth_clients"."is_default" OR ("integration_oauth_clients"."personal_spaces" = 'all' AND "integration_oauth_clients"."all_team_spaces"));--> statement-breakpoint
-ALTER TABLE "integration_oauth_clients" ADD CONSTRAINT "ioc_auto_reaches_all" CHECK (NOT "integration_oauth_clients"."auto_provisioned" OR ("integration_oauth_clients"."personal_spaces" = 'all' AND "integration_oauth_clients"."all_team_spaces"));--> statement-breakpoint
+ALTER TABLE "integration_oauth_clients" ADD CONSTRAINT "ioc_default_reaches_all" CHECK (NOT "integration_oauth_clients"."is_default" OR ("integration_oauth_clients"."all_personal_spaces" AND "integration_oauth_clients"."all_team_spaces"));--> statement-breakpoint
+ALTER TABLE "integration_oauth_clients" ADD CONSTRAINT "ioc_auto_reaches_all" CHECK (NOT "integration_oauth_clients"."auto_provisioned" OR ("integration_oauth_clients"."all_personal_spaces" AND "integration_oauth_clients"."all_team_spaces"));--> statement-breakpoint
 ALTER TABLE "integration_oauth_clients" ADD CONSTRAINT "ioc_home_space_org_fk" FOREIGN KEY ("home_space_id","org_id") REFERENCES "public"."spaces"("id","org_id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "uq_ioc_id_org_id" ON "integration_oauth_clients" USING btree ("id","org_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "idx_ioc_one_org_default" ON "integration_oauth_clients" USING btree ("org_id","integration_package_id","auth_key") WHERE "integration_oauth_clients"."is_default";--> statement-breakpoint

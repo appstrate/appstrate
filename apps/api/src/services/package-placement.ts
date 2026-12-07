@@ -14,21 +14,15 @@ import { orgPackageOffers, packages, schedules, spacePackages, spaces } from "@a
 import type { OrgOfferWire } from "@appstrate/shared-types";
 import { lockOrganizationRow, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import { disableSchedules } from "./schedules-naming-connection.ts";
-import {
-  adminPersonalSpaceSql,
-  reachesKind,
-  reachesSpaceSql,
-  SPACE_KINDS,
-  type ReachAxes,
-} from "./space-reach.ts";
+import { reachesKind, reachesSpaceSql, SPACE_KINDS, type ReachAxes } from "./space-reach.ts";
 
-/** An offer to the organization (`org_package_offers`). Never both `none` and `false`. */
+/** An offer to the organization (`org_package_offers`). Never both axes false. */
 export type OrgOffer = ReachAxes;
 
 export function orgOfferWire(offer: OrgOffer | null): OrgOfferWire | null {
   return offer === null
     ? null
-    : { personal_spaces: offer.personalSpaces, all_team_spaces: offer.allTeamSpaces };
+    : { all_personal_spaces: offer.allPersonalSpaces, all_team_spaces: offer.allTeamSpaces };
 }
 
 /** Does `a` reach a kind of space `b` does not? Offers are compared kind by kind. */
@@ -55,7 +49,7 @@ export function offerReachesSpaceSql(
           eq(orgPackageOffers.packageId, packageId),
           reachesSpaceSql(spaceId, {
             org: orgPackageOffers.orgId,
-            personal: orgPackageOffers.personalSpaces,
+            personal: orgPackageOffers.allPersonalSpaces,
             team: orgPackageOffers.allTeamSpaces,
           }),
         ),
@@ -72,7 +66,7 @@ export async function listOrgOffers(
   const rows = await executor
     .select({
       packageId: orgPackageOffers.packageId,
-      personalSpaces: orgPackageOffers.personalSpaces,
+      allPersonalSpaces: orgPackageOffers.allPersonalSpaces,
       allTeamSpaces: orgPackageOffers.allTeamSpaces,
     })
     .from(orgPackageOffers)
@@ -96,14 +90,6 @@ export async function listOffersReachingSpace(
     .select({ id: packages.id })
     .from(packages)
     .where(and(inArray(packages.id, [...packageIds]), offerReachesSpaceSql(spaceId)));
-  return new Set(rows.map((row) => row.id));
-}
-
-export async function listAdminPersonalSpaceIds(orgId: string): Promise<Set<string>> {
-  const rows = await db
-    .select({ id: spaces.id })
-    .from(spaces)
-    .where(and(eq(spaces.orgId, orgId), adminPersonalSpaceSql(spaces)));
   return new Set(rows.map((row) => row.id));
 }
 

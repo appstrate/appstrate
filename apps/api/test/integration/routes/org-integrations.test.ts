@@ -109,13 +109,13 @@ interface Descriptor {
   client_ref: string;
   client_id: string;
   home_space_id: string;
-  personal_spaces: "none" | "all";
+  all_personal_spaces: boolean;
   all_team_spaces: boolean;
   default_in_space_ids?: string[];
 }
 
 /** The access that reaches every space of the organization: the org-default-eligible reach. */
-const WHOLE_ORG = { personal_spaces: "all", all_team_spaces: true } as const;
+const WHOLE_ORG = { all_personal_spaces: true, all_team_spaces: true, space_ids: [] } as const;
 
 interface ClientList {
   data: Descriptor[];
@@ -209,10 +209,10 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
           client_ref: a,
           client_id: "org-a",
           home_space_id: ctx.defaultSpaceId,
-          personal_spaces: "all",
+          all_personal_spaces: true,
           all_team_spaces: true,
         },
-        { client_ref: b, client_id: "org-b", personal_spaces: "all", all_team_spaces: true },
+        { client_ref: b, client_id: "org-b", all_personal_spaces: true, all_team_spaces: true },
       ],
       default: { client_ref: a, inherited: false },
       org_default_ref: a,

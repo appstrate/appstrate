@@ -7,15 +7,10 @@ import {
 } from "../headers.ts";
 import { ORG_READ_REACH } from "../parameters.ts";
 
-/** The body of both successes of `PUT …/org-offer`: the offer and what its activation warns of. */
-const ORG_OFFER_CONTENT = {
+/** The body of `PUT …/access`: the access now in force and what the offer's activation warns of. */
+const PACKAGE_ACCESS_CONTENT = {
   "application/json": {
-    schema: {
-      allOf: [
-        { $ref: "#/components/schemas/PackageOrgOffer" },
-        { $ref: "#/components/schemas/ActivationWarnings" },
-      ],
-    },
+    schema: { $ref: "#/components/schemas/PackageAccess" },
   },
 };
 
@@ -2170,7 +2165,7 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Share a package with a team space",
       description:
-        "Place the package in a space outside its home — one `space_packages` row, the same placement `POST /api/spaces/{id}/packages` creates when it activates a package that is not there yet. The row lands switched ON when the caller holds the type's activation grant in the target and OFF otherwise: the package runs with the target's credentials, so its members switch it on themselves through `POST /api/spaces/{id}/packages`. Requires the package type's `share` permission in the package's home space; `share` is carried by the `admin` and `builder` presets and by no API key. The target is a team space the caller can reach (`spaceId`). A PERSONAL space is never a target: `409 personal_space_takes_offers_only` (a personal space receives packages only through the organization offer, `PUT …/org-offer`; another member's personal space still answers 404). Sharing a package with the space it already lives in is `409 share_target_is_home`. EVERY target requires the package to have a published version (`409 package_has_no_version`): outside its home a package runs its latest published version, so a placement with nothing published places nothing runnable. A share landing ON is an activation: the row it creates is audited `package.activated` as the activation door audits one. Idempotent: sharing the same pair twice answers 201 with the same entry and leaves an existing row's state as it stands. `warnings[]` follows `ActivationWarnings`: an AGENT whose row is ON in the target, when the caller may activate there (the row's state alone is not enough: a recipient may have switched it on themselves), carries, in `warnings[]`, each integration it declares that is not active there (`code: integration_not_active`, `required` saying whether a launch there is refused until it is activated, or starts without it): the share activates nothing else — the remedy is `POST /api/spaces/{id}/packages` with the integration's `packageId`.",
+        "Place the package in a space outside its home — one `space_packages` row, the same placement `POST /api/spaces/{id}/packages` creates when it activates a package that is not there yet. The row lands switched ON when the caller holds the type's activation grant in the target and OFF otherwise: the package runs with the target's credentials, so its members switch it on themselves through `POST /api/spaces/{id}/packages`. Requires the package type's `share` permission in the package's home space; `share` is carried by the `admin` and `builder` presets and by no API key. The target is a team space the caller can reach (`spaceId`). A PERSONAL space is never a target: `409 personal_space_takes_offers_only` (a personal space receives packages only through the organization offer, `PUT …/access`; another member's personal space still answers 404). Sharing a package with the space it already lives in is `409 share_target_is_home`. EVERY target requires the package to have a published version (`409 package_has_no_version`): outside its home a package runs its latest published version, so a placement with nothing published places nothing runnable. A share landing ON is an activation: the row it creates is audited `package.activated` as the activation door audits one. Idempotent: sharing the same pair twice answers 201 with the same entry and leaves an existing row's state as it stands. `warnings[]` follows `ActivationWarnings`: an AGENT whose row is ON in the target, when the caller may activate there (the row's state alone is not enough: a recipient may have switched it on themselves), carries, in `warnings[]`, each integration it declares that is not active there (`code: integration_not_active`, `required` saying whether a launch there is refused until it is activated, or starts without it): the share activates nothing else — the remedy is `POST /api/spaces/{id}/packages` with the integration's `packageId`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2188,7 +2183,7 @@ export const packagesPaths = {
                 spaceId: {
                   type: "string",
                   description:
-                    "Team space id (`spc_…`) the caller can reach. A personal space is `409 personal_space_takes_offers_only`: it receives packages through the organization offer (`PUT …/org-offer`) only.",
+                    "Team space id (`spc_…`) the caller can reach. A personal space is `409 personal_space_takes_offers_only`: it receives packages through the organization offer (`PUT …/access`) only.",
                 },
               },
               additionalProperties: false,
@@ -2233,7 +2228,7 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Withdraw a package share",
       description:
-        "Remove the placement: the target's `space_packages` row is deleted, its settings with it, and the package is no longer readable or runnable there. In the same transaction, every enabled schedule of the package in that space is disabled (`disabled_reason: package_removed`, jobs removed). Either side may withdraw: the home side, holding the package type's `share` in its home space, or the recipient side, holding the type's deactivation permission in the target space. 404 when the package is not placed in that team space outside its home, or when the target is a personal space. Audited as `package.unshared`, with `authority` (`home` or `recipient`) naming the side that withdrew it.",
+        "Remove the placement: the target's `space_packages` row is deleted, its settings with it, and the package is no longer readable or runnable there. In the same transaction, every enabled schedule of the package in that space is disabled (`disabled_reason: package_removed`, jobs removed). Either side may withdraw: the home side, holding the package type's `share` in its home space, or the recipient side, holding the type's deactivation permission in the target space. 404 when the package is not placed in that team space outside its home, or when the target is a personal space. `409 space_covered_by_axis` while the offer has `all_team_spaces`: the axis reaches the space, turn it off with `PUT …/access` to choose spaces one by one. Audited as `package.unshared`, with `authority` (`home` or `recipient`) naming the side that withdrew it.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2256,16 +2251,25 @@ export const packagesPaths = {
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
+        "409": {
+          description:
+            "The offer's team axis reaches the space (`space_covered_by_axis`). RFC 9457 problem+json.",
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+            },
+          },
+        },
       },
     },
   },
-  "/api/packages/{scope}/{name}/org-offer": {
+  "/api/packages/{scope}/{name}/access": {
     put: {
-      operationId: "offerPackageToOrg",
+      operationId: "setPackageAccess",
       tags: ["Packages"],
-      summary: "Offer a package to the organization",
+      summary: "Set a package's complete access",
       description:
-        "Offer the package to its organization with the reach in the body, on two independent axes: `personal_spaces` (`none`, `admins`: the personal spaces of the organization's owners and admins, `all`: every member's) and `all_team_spaces` (every team space, present and future). The package is then PLACED and ACTIVE in every space the offer reaches that holds no `space_packages` row of its own. A personal space also receives the packages it owns and the deployment's defaults, which are no part of an offer; a team space can also receive the package on its own, by a placement (`POST …/shares`), which is no part of the offer. A space's own row always wins, so a space keeps the package off with an `enabled = false` row (sticky opt-out); with no offer and no row the deployment's default is unchanged. Both fields are required; `personal_spaces: none` with `all_team_spaces: false` reaches nothing and is a `400` (withdraw with `DELETE`). Requires an owner or admin user credential of the organization whose scope ceiling leaves the type's `share`, never a credential confined to spaces; for a package homed in a space it ALSO requires the package type's `share` permission in that home, re-judged under lock like a placement (a system package has no home, so the organization role alone decides). A package homed in a space needs a published version (`409 package_has_no_version`): outside its home it runs its latest published version. A package already active by the deployment's default (`active_by_default`) takes no new offer: `400`. Answers 201 when the offer is created; offering again with the same reach answers 200 and leaves the offer as it is, and another reach rewrites it (200). A wider reach takes effect at once. Leaving the team axis, by going `all_team_spaces` from true to false here or by `DELETE …/org-offer` of an offer that had it true, keeps every team space (the home excepted) as an explicit placement in the same transaction (offer rows converted, enabled kept, a space with no row gets an enabled one, schedules stay armed), like a connection's `all_team_spaces: false` keeps its shares; removing a space afterwards is `DELETE …/shares/{spaceId}`. Narrowing `personal_spaces`, like the withdrawal, removes the package from the personal spaces outside the new reach (rows that stood on the offer deleted, armed schedules disabled with `package_removed`, the audit carrying their `disabledScheduleIds`), while a space's own placement stays. `warnings[]` follows `ActivationWarnings`: for an AGENT, one item per integration it declares whose own offer does not reach, on either axis, every space the agent's offer reaches (not offered at all included) and that is not active by default (`code: integration_not_offered`, `required` saying whether a launch where the integration is not active is refused, or proceeds without it); `[]` for any other type. Nothing is offered in their place: offering the integrations is a decision of its own, one `PUT …/org-offer` each. Audited as `package.offered_to_org` when the offer is created and as `package.offer_changed` (`before`: the previous reach; `after.keptSpaceIds`: team spaces whose row became an explicit placement, `[]` when none) when its reach changes.",
+        "Replace the package's whole access in one transaction (RFC 9110 PUT: every field is required, the body is the complete state). Three parts: `all_personal_spaces` and `all_team_spaces`, the two axes of the offer to the organization (every personal space, every team space, present and future), and `space_ids`, the team spaces chosen one by one (sorted, unique, never the home). An offer places and activates the package in every space it reaches that holds no `space_packages` row of its own; a space's own row always wins, so a space keeps the package off with an `enabled = false` row. With both axes `false` there is no offer. The explicit placements outside the home (rows not placed by the offer) become exactly `space_ids`: a space added is placed as `POST …/shares` places it (ON where the caller may activate there, OFF otherwise; a personal space is `409 personal_space_takes_offers_only`, the home `409 share_target_is_home`, no published version `409 package_has_no_version`), a space removed loses its row (settings with it, its armed schedules disabled with `package_removed`) unless the new team axis covers it. Turning an axis off retracts what stood on the offer: the package leaves every space the offer no longer reaches and that holds no placement of its own (rows the offer placed deleted, armed schedules disabled with `package_removed`), while a space listed in `space_ids` keeps it. Changing an axis requires an owner or admin user credential of the organization whose scope ceiling leaves the type's `share`, never a credential confined to spaces, and for a package homed in a space ALSO the type's `share` permission in that home (a system package has no home, so the organization role alone decides). Changing `space_ids` requires the type's `share` permission in the home. A part that does not change needs neither. A package already active by the deployment's default (`active_by_default`) takes no axis: `400` when one would be set. Idempotent: a body identical to the current access writes and audits nothing. A placement in a team space the caller cannot see is outside what the body can say: it is kept, and `space_ids` of the answer lists only the spaces the caller sees. A space removed from `space_ids` that the new `all_team_spaces: true` still covers is no longer chosen but stays reached (its row becomes an offer row, state and schedules kept). Answers `200` with the access now in force (`all_personal_spaces`, `all_team_spaces`, `space_ids`) and `warnings[]` (`ActivationWarnings`): for an AGENT, one item per integration it declares whose own offer does not reach every space the agent's offer reaches and that is not active by default (`code: integration_not_offered`); `[]` for any other type. Audited as `package.access_changed` (`before` and `after`: `allPersonalSpaces`, `allTeamSpaces`, `spaceIds`; `after.disabledScheduleIds` when schedules were disabled). A single space is added or withdrawn by `POST …/shares` and `DELETE …/shares/{spaceId}`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2276,21 +2280,15 @@ export const packagesPaths = {
         required: true,
         content: {
           "application/json": {
-            schema: { $ref: "#/components/schemas/OrgOffer" },
+            schema: { $ref: "#/components/schemas/ReachAccess" },
           },
         },
       },
       responses: {
         "200": {
-          description:
-            "The package was already offered to the organization: the offer is re-asserted with that reach or its reach changed.",
+          description: "The access now in force and what the offer's activation warns of.",
           headers: STD_RESPONSE_HEADERS,
-          content: ORG_OFFER_CONTENT,
-        },
-        "201": {
-          description: "The offer was created: the package is now offered with that reach.",
-          headers: STD_RESPONSE_HEADERS,
-          content: ORG_OFFER_CONTENT,
+          content: PACKAGE_ACCESS_CONTENT,
         },
         "400": { $ref: "#/components/responses/ValidationError" },
         "401": { $ref: "#/components/responses/Unauthorized" },
@@ -2298,33 +2296,13 @@ export const packagesPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "The package has no published version to offer (`package_has_no_version` — publish one, then offer). RFC 9457 problem+json.",
+            "A space of `space_ids` is the package's home (`share_target_is_home`) or a personal space (`personal_space_takes_offers_only`), or the package has no published version to offer or place (`package_has_no_version` — publish one, then retry). RFC 9457 problem+json.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
             },
           },
         },
-      },
-    },
-    delete: {
-      operationId: "withdrawPackageOrgOffer",
-      tags: ["Packages"],
-      summary: "Withdraw a package's offer to the organization",
-      description:
-        "Remove the offer, whatever its reach. Personal spaces lose the package: only a row the offer placed goes with it (`placed_by_offer`, set when the row was written: the space switched the package off or configured it while it was offered), any other row stays, and every enabled schedule of the package there is disabled (`disabled_reason: package_removed`, jobs removed), in every personal space of the organization, not only those the offer reaches at the time of the withdrawal. TEAM spaces keep the package when the withdrawn offer had `all_team_spaces: true`: every team space except the home becomes an explicit placement in the same transaction (offer rows converted, enabled kept, a space with no row gets an enabled one, schedules stay armed), like going `all_team_spaces` from true to false through `PUT`; removing a space afterwards is `DELETE …/shares/{spaceId}`. A withdrawn offer without `all_team_spaces` leaves the team spaces as they are: a share of a package homed in a space and a system package's row in a team space are real placements, unaffected. The package's home is left alone (still placed, its schedules, like any deactivated package's, fail visibly), and nothing at all changes when the deployment's default still activates the package everywhere. " +
-        "Same authority as `PUT`. Idempotent: answers 204 when there was no offer. Audited as `package.offer_withdrawn`, with the `disabledScheduleIds` when any and the `keptSpaceIds` (team spaces whose row became an explicit placement, `[]` when none).",
-      parameters: [
-        { $ref: "#/components/parameters/XOrgId" },
-        { $ref: "#/components/parameters/XSpaceId" },
-        { $ref: "#/components/parameters/PackageScope" },
-        { $ref: "#/components/parameters/PackageName" },
-      ],
-      responses: {
-        "204": { description: "Offer withdrawn (or there was none)." },
-        "401": { $ref: "#/components/responses/Unauthorized" },
-        "403": { $ref: "#/components/responses/Forbidden" },
-        "404": { $ref: "#/components/responses/NotFound" },
       },
     },
   },

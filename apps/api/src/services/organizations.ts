@@ -93,7 +93,6 @@ import type { ConnectionShare, RevokedSpaceAssignment } from "./space-members.ts
 import { assignableRolesForMember, canRemoveMember } from "@appstrate/shared-types";
 import { endOAuthAccessInOrg } from "./oauth-token-revocation.ts";
 import { emitEvent } from "../lib/modules/module-loader.ts";
-import { retractOffersFromSpaces } from "./package-org-offers.ts";
 
 interface OrgResult {
   id: string;
@@ -608,7 +607,6 @@ async function removeMemberInTx(
   tx: Tx,
   orgId: string,
   userId: string,
-  role: OrgRole,
 ): Promise<MemberExitResult & { disabledScheduleIds: string[] }> {
   await tx.delete(organizationMembers).where(
     scopedWhere(organizationMembers, {
@@ -721,22 +719,13 @@ async function removeMemberInTx(
     })
     .where(departedSchedules)
     .returning({ id: schedules.id });
-  // The orphaned personal space leaves the admins' offers, after the disable above so the member's
-  // own schedules keep `actor_left_org`.
-  const offerSchedules = hasFullAccess(role)
-    ? await retractOffersFromSpaces(tx, orgId, eq(spaces.ownerUserId, userId))
-    : [];
 
   return {
     orphanedSpaceIds,
     revokedApiKeyIds: revokedKeys.map((row) => row.id),
     unsharedShares: unshared.shares,
     deletedModelCredentialIds: deletedModelCredentials.map((row) => row.id),
-    disabledScheduleIds: [
-      ...unshared.disabledScheduleIds,
-      ...disabled.map((row) => row.id),
-      ...offerSchedules,
-    ],
+    disabledScheduleIds: [...unshared.disabledScheduleIds, ...disabled.map((row) => row.id)],
   };
 }
 
@@ -753,7 +742,7 @@ async function exitOrg(
     await authorize(tx, member.role);
     // Runs on every exit; only a leave can fail it (an owner is removed only by another owner).
     if (member.role === "owner") await assertAnotherOwnerRemains(tx, orgId, userId);
-    return removeMemberInTx(tx, orgId, userId, member.role);
+    return removeMemberInTx(tx, orgId, userId);
   });
   // Cached resolutions may still carry the removed member's personal credentials.
   clearResolvedModelCache();
@@ -905,7 +894,7 @@ export async function updateMemberRole(
   unsharedShares: ConnectionShare[];
   /** The member's personal-space override a promotion to owner or admin dropped, if any. */
   personalSpaceRoleCleared: SpaceRoleColumns | null;
-  /** The schedules the change disabled (shares withdrawn, offers to the admins retracted); jobs already removed. */
+  /** The schedules the change disabled (shares withdrawn); jobs already removed. */
   disabledScheduleIds: string[];
 }> {
   const result = await db.transaction(async (tx) => {
@@ -948,16 +937,12 @@ export async function updateMemberRole(
       userId: targetUserId,
       stopSharingAllTeamSpaces: !fullAccess,
     });
-    const offerSchedules =
-      hasFullAccess(target.role) && !fullAccess
-        ? await retractOffersFromSpaces(tx, orgId, eq(spaces.ownerUserId, targetUserId))
-        : [];
     return {
       previousRole: target.role,
       revoked,
       unsharedShares: unshared.shares,
       personalSpaceRoleCleared,
-      disabledScheduleIds: [...unshared.disabledScheduleIds, ...offerSchedules],
+      disabledScheduleIds: unshared.disabledScheduleIds,
     };
   });
   await removeScheduleJobs(result.disabledScheduleIds);

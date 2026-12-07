@@ -2898,9 +2898,9 @@
           "primaryKey": false,
           "notNull": true
         },
-        "personal_spaces": {
-          "name": "personal_spaces",
-          "type": "text",
+        "all_personal_spaces": {
+          "name": "all_personal_spaces",
+          "type": "boolean",
           "primaryKey": false,
           "notNull": true
         },
@@ -3226,17 +3226,13 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "ioc_personal_spaces_known": {
-          "name": "ioc_personal_spaces_known",
-          "value": "personal_spaces IN ('none', 'all')"
-        },
         "ioc_default_reaches_all": {
           "name": "ioc_default_reaches_all",
-          "value": "NOT \"integration_oauth_clients\".\"is_default\" OR (\"integration_oauth_clients\".\"personal_spaces\" = 'all' AND \"integration_oauth_clients\".\"all_team_spaces\")"
+          "value": "NOT \"integration_oauth_clients\".\"is_default\" OR (\"integration_oauth_clients\".\"all_personal_spaces\" AND \"integration_oauth_clients\".\"all_team_spaces\")"
         },
         "ioc_auto_reaches_all": {
           "name": "ioc_auto_reaches_all",
-          "value": "NOT \"integration_oauth_clients\".\"auto_provisioned\" OR (\"integration_oauth_clients\".\"personal_spaces\" = 'all' AND \"integration_oauth_clients\".\"all_team_spaces\")"
+          "value": "NOT \"integration_oauth_clients\".\"auto_provisioned\" OR (\"integration_oauth_clients\".\"all_personal_spaces\" AND \"integration_oauth_clients\".\"all_team_spaces\")"
         },
         "ioc_refresh_error_dated": {
           "name": "ioc_refresh_error_dated",
@@ -7386,9 +7382,9 @@
           "primaryKey": false,
           "notNull": true
         },
-        "personal_spaces": {
-          "name": "personal_spaces",
-          "type": "text",
+        "all_personal_spaces": {
+          "name": "all_personal_spaces",
+          "type": "boolean",
           "primaryKey": false,
           "notNull": true
         },
@@ -7482,13 +7478,9 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "org_package_offers_personal_spaces_known": {
-          "name": "org_package_offers_personal_spaces_known",
-          "value": "personal_spaces IN ('none', 'admins', 'all')"
-        },
         "org_package_offers_reaches_a_space": {
           "name": "org_package_offers_reaches_a_space",
-          "value": "personal_spaces <> 'none' OR all_team_spaces"
+          "value": "all_personal_spaces OR all_team_spaces"
         }
       },
       "isRLSEnabled": false
