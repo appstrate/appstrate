@@ -98,9 +98,9 @@ export function ClientAccessForm({
   const chosen = picked ?? stored;
   const draft: ClientAccess = { ...axes, space_ids: [...chosen] };
   const next = normalizeClientAccess(draft, client.home_space_id);
-  const narrows = accessNarrows(current, next);
-  const defaultLocked = orgDefaultLocked && !reachesEverySpace(next);
   const requests = clientAccessRequests(current, next, teamSpaceIds);
+  const narrows = accessNarrows(current, next, requests);
+  const defaultLocked = orgDefaultLocked && !reachesEverySpace(next);
   const personalLabel = {
     none: t("integration.clients.accessDialog.personal.none"),
     all: t("integration.clients.accessDialog.personal.all"),

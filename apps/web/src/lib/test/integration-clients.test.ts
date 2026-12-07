@@ -602,31 +602,32 @@ describe("access", () => {
   });
 
   describe("accessNarrows", () => {
+    const teams = ["spc_1", "spc_2"];
+    const narrows = (current: ClientAccess, next: ClientAccess) =>
+      accessNarrows(current, next, clientAccessRequests(current, next, teams));
+
     it("is true when the personal spaces are no longer all reached", () => {
-      expect(accessNarrows(access({ personal_spaces: "all" }), access())).toBe(true);
-      expect(accessNarrows(access(), access({ personal_spaces: "all" }))).toBe(false);
+      expect(narrows(access({ personal_spaces: "all" }), access())).toBe(true);
+      expect(narrows(access(), access({ personal_spaces: "all" }))).toBe(false);
     });
 
-    it("is true when all team spaces become a chosen few or none, false the other way round", () => {
-      expect(
-        accessNarrows(access({ all_team_spaces: true }), access({ space_ids: ["spc_1"] })),
-      ).toBe(true);
-      expect(accessNarrows(access({ all_team_spaces: true }), access())).toBe(true);
-      expect(
-        accessNarrows(access({ space_ids: ["spc_1"] }), access({ all_team_spaces: true })),
-      ).toBe(false);
+    it("is true when leaving the team axis drops a team space, false when every one stays ticked", () => {
+      expect(narrows(access({ all_team_spaces: true }), access({ space_ids: ["spc_1"] }))).toBe(
+        true,
+      );
+      expect(narrows(access({ all_team_spaces: true }), access())).toBe(true);
+      expect(narrows(access({ all_team_spaces: true }), access({ space_ids: teams }))).toBe(false);
+      expect(narrows(access({ space_ids: ["spc_1"] }), access({ all_team_spaces: true }))).toBe(
+        false,
+      );
     });
 
     it("is true when a chosen team space is dropped, false when only added", () => {
-      expect(
-        accessNarrows(access({ space_ids: ["spc_1", "spc_2"] }), access({ space_ids: ["spc_2"] })),
-      ).toBe(true);
-      expect(
-        accessNarrows(access({ space_ids: ["spc_1"] }), access({ space_ids: ["spc_1", "spc_2"] })),
-      ).toBe(false);
-      expect(
-        accessNarrows(access({ space_ids: ["spc_1"] }), access({ space_ids: ["spc_1"] })),
-      ).toBe(false);
+      expect(narrows(access({ space_ids: teams }), access({ space_ids: ["spc_2"] }))).toBe(true);
+      expect(narrows(access({ space_ids: ["spc_1"] }), access({ space_ids: teams }))).toBe(false);
+      expect(narrows(access({ space_ids: ["spc_1"] }), access({ space_ids: ["spc_1"] }))).toBe(
+        false,
+      );
     });
   });
 

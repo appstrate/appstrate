@@ -189,12 +189,18 @@ export function clientAccessRequests(
   return requests;
 }
 
-/** Whether `next` leaves spaces `current` reached: their connections through it stop serving there. */
-export function accessNarrows(current: ClientAccess, next: ClientAccess): boolean {
+/**
+ * Whether the change leaves spaces the client reached, so its connections stop serving there: the
+ * personal spaces no longer all reached, or a team space removed. Leaving the team axis alone
+ * leaves none, since every team space stays chosen until `requests` removes it.
+ */
+export function accessNarrows(
+  current: ClientAxes,
+  next: ClientAxes,
+  requests: readonly ClientAccessRequest[],
+): boolean {
   if (current.personal_spaces === "all" && next.personal_spaces !== "all") return true;
-  if (next.all_team_spaces) return false;
-  if (current.all_team_spaces) return true;
-  return current.space_ids.some((id) => !next.space_ids.includes(id));
+  return requests.some((request) => request.kind === "remove");
 }
 
 /** How the « Accès » column sums a client up: the one rule of `reach-summary`. */
