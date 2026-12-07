@@ -13,11 +13,6 @@ import { ReachEditor } from "../reach-editor";
 import { spaceLabel } from "../../lib/space-label";
 import { ACTIVATION_REFUSAL_KEY } from "../../lib/catalogue-gates";
 import { runs, type AudiencePlan, type AudienceSpaceRow } from "../../lib/audience-spaces";
-import {
-  PERSONAL_SPACES,
-  PERSONAL_SPACES_KEYS,
-  type PersonalSpacesChoice,
-} from "../../lib/org-offer-change";
 
 export function AudienceReach({
   plan,
@@ -43,7 +38,7 @@ export function AudienceReach({
   offerEditable: boolean;
   /** A line under a space the package will run in (what an agent still misses there). */
   hint?: (spaceId: string) => string | null;
-  onPersonalChange: (value: PersonalSpacesChoice) => void;
+  onPersonalChange: (all: boolean) => void;
   onAllChange: (all: boolean) => void;
   onToggle: (spaceId: string, active: boolean) => void;
   /** Marks (`true`) or unmarks a removable placement for removal at save. */
@@ -76,16 +71,12 @@ export function AudienceReach({
         plan.offerShown
           ? {
               title: t("reach.personal.title"),
-              choices: PERSONAL_SPACES.map((value) => ({
-                value,
-                label: t(PERSONAL_SPACES_KEYS[value].label),
-              })),
-              value: plan.chosen.personal_spaces,
-              onChange: onPersonalChange,
-              help: t(PERSONAL_SPACES_KEYS[plan.chosen.personal_spaces].help, { context: type }),
-              disabled: disabled || !offerEditable,
+              label: t("reach.personal.label"),
+              value: plan.chosen.all_personal_spaces,
+              onChange: offerEditable && !disabled ? onPersonalChange : undefined,
+              help: t("audience.personal.all.help", { context: type }),
               blocked: plan.offerOnly
-                ? { choice: "none", reason: t("audience.personal.activationNeedsOffer") }
+                ? { reason: t("audience.personal.activationNeedsOffer") }
                 : undefined,
               note: warning(
                 plan.warnings.personal,

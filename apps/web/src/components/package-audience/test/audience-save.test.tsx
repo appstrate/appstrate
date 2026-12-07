@@ -16,11 +16,11 @@ const { ApiError } = await import("../../../api/errors.ts");
 const { render } = await import("../../../test/render.tsx");
 const { useAudienceSave } = await import("../use-audience-save.ts");
 
-const REMOVE_SHARE = "DELETE /api/packages/{scope}/{name}/shares/{spaceId}";
 const STEPS: SaveStep[] = [
-  { kind: "offer", offer: { personal_spaces: "admins", all_team_spaces: false } },
-  { kind: "space", spaceId: "spc_1", verb: "remove" },
-  { kind: "space", spaceId: "spc_2", verb: "share" },
+  {
+    kind: "access",
+    access: { all_personal_spaces: true, all_team_spaces: false, space_ids: ["spc_2"] },
+  },
   { kind: "space", spaceId: "spc_3", verb: "activate" },
   { kind: "space", spaceId: "spc_4", verb: "deactivate" },
 ];
@@ -76,7 +76,7 @@ function Probe({ use }: { use: () => void }) {
 }
 
 const invalidated: string[] = [];
-const OFFER = "PUT /api/packages/{scope}/{name}/org-offer";
+const ACCESS = "PUT /api/packages/{scope}/{name}/access";
 const ACTIVATE = "POST /api/spaces/{id}/packages spc_3";
 const DEACTIVATE = "DELETE /api/spaces/{id}/packages/{scope}/{name} spc_4";
 
@@ -84,13 +84,7 @@ describe("useAudienceSave", () => {
   it("writes the steps in order and refreshes the library once", async () => {
     const { save, fetches } = harness();
     await save(STEPS);
-    expect(calls).toEqual([
-      OFFER,
-      `${REMOVE_SHARE} spc_1`,
-      "POST /api/packages/{scope}/{name}/shares spc_2",
-      ACTIVATE,
-      DEACTIVATE,
-    ]);
+    expect(calls).toEqual([ACCESS, ACTIVATE, DEACTIVATE]);
     expect(fetches()).toBe(1);
   });
 
@@ -98,7 +92,7 @@ describe("useAudienceSave", () => {
     await harness().save(STEPS);
     expect(invalidated).toContain("schedules");
     expect(invalidated).toContain("schedule");
-    refuse.add(REMOVE_SHARE);
+    refuse.add(ACCESS);
     const stopped = harness();
     await expect(stopped.save(STEPS)).rejects.toBeInstanceOf(ApiError);
     expect(invalidated).toContain("schedules");
@@ -111,10 +105,10 @@ describe("useAudienceSave", () => {
   });
 
   it("stops at a refused step with its ApiError, and still refreshes once", async () => {
-    refuse.add(REMOVE_SHARE);
+    refuse.add(ACCESS);
     const { save, fetches } = harness();
     await expect(save(STEPS)).rejects.toBeInstanceOf(ApiError);
-    expect(calls).toEqual([OFFER, `${REMOVE_SHARE} spc_1`]);
+    expect(calls).toEqual([ACCESS]);
     expect(fetches()).toBe(1);
   });
 });

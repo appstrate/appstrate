@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The team spaces of « Accès », the writes of a save and its warnings, diffed from one library
-// snapshot.
+// snapshot. The access (axes and the team spaces chosen one by one) is one write; switching a
+// package on or off in a space is a step of its own.
 
 import type { LibraryPackageItem, LibraryPlacement, OrgOffer } from "../hooks/use-library";
 import {
@@ -11,8 +12,9 @@ import {
   type ActivationRefusal,
 } from "./catalogue-gates";
 import type { TeamSpace } from "./team-space";
-import { NO_OFFER, offerNarrows, offerToWrite } from "./org-offer-change";
-import { sameAxes } from "./reach-axes";
+import { NO_OFFER, explicitSpaceIds, offerNarrows } from "./org-offer-change";
+import { chosenWhenTeamAxisOff, sameAxes, sameIds, type ReachAccess } from "./reach-axes";
+import { reachNarrowing, narrows as narrowsReach, type ReachNarrowing } from "./reach-narrowing";
 
 type AudienceRow = Pick<
   LibraryPackageItem,
@@ -81,10 +83,16 @@ const AFTER_VERB: Record<SpaceVerb, SpaceAfter> = {
   remove: "absent",
 };
 
-const VERB_ORDER: Record<SpaceVerb, number> = { remove: 0, share: 1, activate: 2, deactivate: 2 };
-
+/** What a save writes: the access once, then the switches. */
 export type SaveStep =
-  { kind: "offer"; offer: OrgOffer | null } | { kind: "space"; spaceId: string; verb: SpaceVerb };
+  | { kind: "access"; access: ReachAccess }
+  | { kind: "space"; spaceId: string; verb: "activate" | "deactivate" };
+
+/** The placements that hold the package in a team space apart from its home, an offer's included. */
+const holdsPackage = (placement: LibraryPlacement | undefined) =>
+  !!placement &&
+  placement.state !== "none" &&
+  (placement.via === "shared" || placement.via === "organization");
 
 export interface AudienceInput {
   /** `null` until the reader touches the offer. */
@@ -106,11 +114,11 @@ export function audiencePlan(
   const personal = input.activation?.personal ? input.activation.spaceId : null;
   // The reader's personal space takes a package homed elsewhere through an offer only.
   const offerOnly = !!personal && row.home_space_id !== personal;
-  // Serving the reader's personal space through the offer reaches at least the administrators.
+  // Serving the reader's personal space through the offer reaches every personal space.
   const chosen =
     input.choice ??
-    (offerOnly && current.personal_spaces === "none"
-      ? { ...current, personal_spaces: "admins" as const }
+    (offerOnly && !current.all_personal_spaces
+      ? { ...current, all_personal_spaces: true }
       : current);
   // A package the deployment activates everywhere takes no offer: only its spaces are edited.
   const offerShown = !(row.active_by_default && !row.org_offer);
@@ -149,10 +157,43 @@ export function audiencePlan(
       checked: runs(after) || after === "awaitingMembers",
     };
   });
-  // The writes of a save: the offer, then removals, shares, switches, then the personal home.
-  const writes = rows
-    .flatMap((entry) => (entry.write ? [{ spaceId: entry.id, verb: entry.write }] : []))
-    .sort((a, b) => VERB_ORDER[a.verb] - VERB_ORDER[b.verb]);
+  // The access names the team spaces chosen one by one: the placements it has, the ones a save
+  // adds or removes, and, once the team axis is left, every team space that held the package
+  // through it (nothing is lost unless the reader removes it).
+  const currentIds = explicitSpaceIds(row.placements);
+  const leaving = current.all_team_spaces && !chosen.all_team_spaces;
+  const holders = leaving
+    ? rows
+        .filter(
+          (entry) =>
+            entry.id !== row.home_space_id &&
+            holdsPackage(row.placements.find((candidate) => candidate.space_id === entry.id)),
+        )
+        .map((entry) => entry.id)
+    : [];
+  const nextIds = new Set(chosenWhenTeamAxisOff(currentIds, holders));
+  for (const entry of rows) {
+    if (entry.write === "remove") nextIds.delete(entry.id);
+    if (entry.write === "share") nextIds.add(entry.id);
+  }
+  const spaceIds = [...nextIds].sort();
+  const access: ReachAccess | null =
+    sameAxes(current, chosen) && sameIds(currentIds, spaceIds)
+      ? null
+      : { ...chosen, space_ids: spaceIds };
+  const narrowing: ReachNarrowing = access
+    ? reachNarrowing(
+        { ...current, space_ids: currentIds },
+        access,
+        rows.filter((entry) => entry.id !== row.home_space_id).map((entry) => entry.id),
+      )
+    : { teamSpaceIds: [], personal: false };
+  // The switches of a save, then the personal home.
+  const switches = rows.flatMap((entry) =>
+    entry.write === "activate" || entry.write === "deactivate"
+      ? [{ spaceId: entry.id, verb: entry.write }]
+      : [],
+  );
   // A personal space has no row: its home is switched on directly.
   const home: SaveStep[] =
     personal && !offerOnly && !runsIn(row, personal)
@@ -171,11 +212,15 @@ export function audiencePlan(
     rows,
     /** Spaces whose placement stays switched off once saved. */
     switchedOff: rows.filter((entry) => entry.after === "off").length,
+    /** The access a save writes, `null` when it leaves it as it stands. */
+    access,
+    /** What the access takes away from the team spaces and the personal axis. */
+    narrowing,
+    /** Whether the save takes any reach away. */
+    narrows: narrowsReach(narrowing),
     steps: [
-      ...(sameAxes(current, chosen)
-        ? []
-        : [{ kind: "offer" as const, offer: offerToWrite(chosen) }]),
-      ...writes.map((change) => ({ kind: "space" as const, ...change })),
+      ...(access ? [{ kind: "access" as const, access }] : []),
+      ...switches.map((change) => ({ kind: "space" as const, ...change })),
       ...home,
     ] satisfies SaveStep[],
     /** The save leaves the activation's space running it. */

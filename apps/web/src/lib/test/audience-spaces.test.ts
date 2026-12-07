@@ -8,10 +8,13 @@ import { libraryItem } from "../../test/library-item.ts";
 const [ON, OFF, NEW] = ["spc_on", "spc_off", "spc_new"];
 const SPACES: AudienceSpace[] = [ON, OFF, NEW].map((id) => ({ id, name: id, member: true }));
 
-const ADMINS_TEAMS: OrgOffer = { personal_spaces: "admins", all_team_spaces: true };
-const ADMINS: OrgOffer = { personal_spaces: "admins", all_team_spaces: false };
-const TEAMS: OrgOffer = { personal_spaces: "none", all_team_spaces: true };
-const EVERYONE: OrgOffer = { personal_spaces: "all", all_team_spaces: true };
+const PERSONAL: OrgOffer = { all_personal_spaces: true, all_team_spaces: false };
+const TEAMS: OrgOffer = { all_personal_spaces: false, all_team_spaces: true };
+const EVERYONE: OrgOffer = { all_personal_spaces: true, all_team_spaces: true };
+
+/** The access step a save writes: the axes and the team spaces chosen one by one. */
+const access = (offer: OrgOffer, space_ids: string[] = []) =>
+  ({ kind: "access", access: { ...offer, space_ids } }) as const;
 
 const at = (id: string, via: LibraryPlacement["via"], state: LibraryPlacement["state"]) =>
   ({ space_id: id, via, state, shared_by: null }) satisfies LibraryPlacement;
@@ -26,7 +29,7 @@ const pkg = (overrides: Partial<LibraryPackageItem> = {}) =>
     ...overrides,
   });
 /** Offered to every team space: ON runs it through the offer, OFF switched it off. */
-const offeredToTeams = (offer: OrgOffer = ADMINS_TEAMS) =>
+const offeredToTeams = (offer: OrgOffer = EVERYONE) =>
   pkg({
     org_offer: offer,
     placements: [at(ON, "organization", "active"), at(OFF, "organization", "inactive")],
@@ -35,7 +38,7 @@ const SHARED_ON = pkg({ placements: [at(ON, "shared", "active")] });
 
 const planOf = (row: LibraryPackageItem, more: Partial<AudienceInput> = {}) =>
   audiencePlan(row, SPACES, {
-    choice: ADMINS,
+    choice: PERSONAL,
     ticks: {},
     removals: new Set(),
     workingSpaceId: null,
@@ -53,7 +56,7 @@ describe("the team spaces' rows", () => {
     expect(rows.map((entry) => entry.id)).toEqual([NEW, ON, OFF]);
   });
   it("marks the working space and ticks the rows that run or wait, counting those switched off", () => {
-    const plan = planOf(offeredToTeams(), { choice: ADMINS_TEAMS, workingSpaceId: ON });
+    const plan = planOf(offeredToTeams(), { choice: EVERYONE, workingSpaceId: ON });
     expect(plan.rows.map((entry) => [entry.id, entry.here, entry.checked])).toEqual([
       [ON, true, true],
       [OFF, false, false],
@@ -62,11 +65,7 @@ describe("the team spaces' rows", () => {
     expect(plan.switchedOff).toBe(1);
   });
   it("shows what the chosen offer leaves before it is saved", () => {
-    expect(afters(offeredToTeams(), { choice: ADMINS_TEAMS })).toEqual([
-      "viaOffer",
-      "off",
-      "viaOffer",
-    ]);
+    expect(afters(offeredToTeams(), { choice: EVERYONE })).toEqual(["viaOffer", "off", "viaOffer"]);
     expect(afters(pkg(), { choice: TEAMS })).toEqual(["viaOffer", "viaOffer", "viaOffer"]);
   });
 
@@ -86,7 +85,7 @@ describe("the team spaces' rows", () => {
     });
     const plan = planOf(locked, { ticks: { spc_new: true } });
     expect(plan.rows[2]).toMatchObject({ verb: null, refusal: "activate", after: "absent" });
-    expect(plan.steps).toEqual([{ kind: "offer", offer: ADMINS }]);
+    expect(plan.steps).toEqual([access(PERSONAL)]);
   });
 });
 
@@ -140,41 +139,45 @@ describe("unticking a space, and « Retirer »", () => {
 
   it("keeps a space that switched the offer off « off », with or without the offer", () => {
     const switchedOff = pkg({
-      org_offer: ADMINS_TEAMS,
+      org_offer: EVERYONE,
       placements: [at(OFF, "organization", "inactive")],
       activation: [may(OFF, "forbidden", "allowed")],
     });
-    check(switchedOff, OFF, { choice: ADMINS_TEAMS }, { after: "off" });
+    check(switchedOff, OFF, { choice: EVERYONE }, { after: "off" });
     check(switchedOff, OFF, {}, { after: "off", refusal: "activate" });
   });
 });
 
 describe("unticking « Tous les espaces d'équipe »", () => {
-  it("keeps every space the offer reached as it stands, and writes only the offer", () => {
+  it("keeps every space the offer held as it stands, naming it in the access it writes", () => {
     const plan = planOf(offeredToTeams());
     expect(plan.rows.map((entry) => entry.after)).toEqual(["active", "off", "absent"]);
     expect(plan.rows[1]?.removable).toBe(true);
-    expect(plan.steps).toEqual([{ kind: "offer", offer: ADMINS }]);
+    expect(plan.steps).toEqual([access(PERSONAL, [OFF, ON])]);
+    // NEW held nothing but was reached by the axis: it stops being.
+    expect(plan.narrowing).toEqual({ teamSpaceIds: [NEW], personal: false });
     expect(plan.warnings.teams).toBe(false);
   });
 
-  it("switches a kept space off once unticked, takes one away marked « Retirer », after the offer", () => {
+  it("switches a kept space off once unticked, drops one marked « Retirer » from the access, which goes first", () => {
     const plan = planOf(offeredToTeams(), {
       ticks: { spc_on: false, spc_new: true },
       removals: new Set([OFF]),
     });
     expect(plan.steps).toEqual([
-      { kind: "offer", offer: ADMINS },
-      { kind: "space", spaceId: OFF, verb: "remove" },
+      access(PERSONAL, [ON]),
       { kind: "space", spaceId: ON, verb: "deactivate" },
       { kind: "space", spaceId: NEW, verb: "activate" },
     ]);
     expect(plan.warnings.teams).toBe(true);
+    expect(plan.narrowing).toEqual({ teamSpaceIds: [OFF, NEW], personal: false });
   });
 
-  it("withdraws an offer reaching nothing else, which keeps the spaces it placed", () => {
+  it("writes both axes off for an offer reaching nothing else, keeping the spaces it held", () => {
     const plan = planOf(offeredToTeams(TEAMS), { choice: { ...TEAMS, all_team_spaces: false } });
-    expect(plan.steps).toEqual([{ kind: "offer", offer: null }]);
+    expect(plan.steps).toEqual([
+      access({ all_personal_spaces: false, all_team_spaces: false }, [OFF, ON]),
+    ]);
     expect(plan.rows.map((entry) => entry.after)).toEqual(["active", "off", "absent"]);
     expect(plan.warnings.teams).toBe(false);
   });
@@ -182,24 +185,23 @@ describe("unticking « Tous les espaces d'équipe »", () => {
 
 describe("a retry after a partial save", () => {
   const more = { ticks: { spc_new: true }, removals: new Set([OFF]) };
-  const remove = { kind: "space", spaceId: OFF, verb: "remove" } as const;
   const activate = { kind: "space", spaceId: NEW, verb: "activate" } as const;
 
   it("plans again from the refetched library and sends only what is left", () => {
-    expect(planOf(offeredToTeams(), more).steps).toHaveLength(3);
+    expect(planOf(offeredToTeams(), more).steps).toHaveLength(2);
     // The offer went through; the removal failed.
     const kept = pkg({
-      org_offer: ADMINS,
+      org_offer: PERSONAL,
       placements: [at(ON, "shared", "active"), at(OFF, "shared", "inactive")],
     });
-    expect(planOf(kept, more).steps).toEqual([remove, activate]);
+    expect(planOf(kept, more).steps).toEqual([access(PERSONAL, [ON]), activate]);
     // The removal went through too; the activation failed.
-    const removed = pkg({ org_offer: ADMINS, placements: [at(ON, "shared", "active")] });
+    const removed = pkg({ org_offer: PERSONAL, placements: [at(ON, "shared", "active")] });
     expect(planOf(removed, more).steps).toEqual([activate]);
   });
 
   it("never switches on a space the offer kept switched off", () => {
-    const kept = pkg({ org_offer: ADMINS, placements: [at(OFF, "shared", "inactive")] });
+    const kept = pkg({ org_offer: PERSONAL, placements: [at(OFF, "shared", "inactive")] });
     expect(planOf(kept).steps).toEqual([]);
     expect(rowOf(kept, OFF).after).toBe("off");
   });
@@ -212,12 +214,12 @@ describe("the activation that opened the dialog", () => {
 
   it("from the reader's personal space, offers it to the administrators at least", () => {
     const plan = opened(pkg());
-    expect(plan).toMatchObject({ offerOnly: true, chosen: ADMINS, activates: true });
-    expect(plan.steps).toEqual([{ kind: "offer", offer: ADMINS }]);
+    expect(plan).toMatchObject({ offerOnly: true, chosen: PERSONAL, activates: true });
+    expect(plan.steps).toEqual([access(PERSONAL)]);
   });
 
   it("widens only a standing offer that reaches no personal space", () => {
-    expect(opened(pkg({ org_offer: TEAMS })).chosen).toEqual(ADMINS_TEAMS);
+    expect(opened(pkg({ org_offer: TEAMS })).chosen).toEqual(EVERYONE);
     expect(opened(pkg({ org_offer: EVERYONE })).chosen).toEqual(EVERYONE);
   });
 
@@ -236,6 +238,9 @@ describe("the activation that opened the dialog", () => {
 });
 
 it("warns on the personal axis whenever it narrows", () => {
-  const standing = pkg({ org_offer: { personal_spaces: "all", all_team_spaces: false } });
-  expect(planOf(standing).warnings.personal).toBe(true);
+  const standing = pkg({ org_offer: PERSONAL });
+  const none = { all_personal_spaces: false, all_team_spaces: false };
+  expect(planOf(standing, { choice: none }).warnings.personal).toBe(true);
+  expect(planOf(standing, { choice: none }).narrowing.personal).toBe(true);
+  expect(planOf(standing).warnings.personal).toBe(false);
 });

@@ -3,18 +3,18 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   invalidatePackageActivation,
-  setOrgOffer,
+  setPackageAccess,
   useSetPackageActive,
   type OrgOffer,
 } from "../../hooks/use-library";
 import { invalidateSchedules } from "../../hooks/use-schedules";
-import { removePackageFromSpace, sharePackage } from "../../hooks/use-package-shares";
 import type { SaveStep } from "../../lib/audience-spaces";
 import type { OfferWarning } from "../../lib/org-offer-closure";
 
 /**
- * Writes a save's steps in order, then refreshes once, failed or not; resolves to the offer's
- * warnings (the schedules caches too: a save can disable schedules). A `beforeActivate` that
+ * Writes a save's steps in order (the access in one `PUT …/access`, then the switches), then
+ * refreshes once, failed or not; resolves to the offer's warnings (the schedules caches too: a
+ * save can disable schedules). A `beforeActivate` that
  * returns `true` takes that activation over. The dialog shows the refusal.
  */
 export function useAudienceSave(
@@ -29,13 +29,14 @@ export function useAudienceSave(
       let offered: { offer: OrgOffer; warnings: OfferWarning[] } | null = null;
       try {
         for (const step of steps) {
-          if (step.kind === "offer") {
-            const warnings = await setOrgOffer(packageId, step.offer);
-            offered = step.offer && warnings.length > 0 ? { offer: step.offer, warnings } : null;
-          } else if (step.verb === "share") {
-            await sharePackage(packageId, step.spaceId);
-          } else if (step.verb === "remove") {
-            await removePackageFromSpace(packageId, step.spaceId);
+          if (step.kind === "access") {
+            const written = await setPackageAccess(packageId, step.access);
+            const warnings = written?.warnings ?? [];
+            const { all_personal_spaces, all_team_spaces } = step.access;
+            offered =
+              (all_personal_spaces || all_team_spaces) && warnings.length > 0
+                ? { offer: { all_personal_spaces, all_team_spaces }, warnings }
+                : null;
           } else if (step.verb === "activate" && (await beforeActivate?.(step.spaceId))) {
             continue;
           } else {

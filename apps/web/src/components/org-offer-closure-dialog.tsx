@@ -47,7 +47,7 @@ export function OrgOfferClosureDialog({
               offerAll.mutate(
                 entries.map((entry) => ({
                   packageId: entry.id,
-                  offer: widenOffer(entry.offer, offer),
+                  access: { ...widenOffer(entry.offer, offer), space_ids: entry.spaceIds },
                 })),
                 { onSuccess: onClose },
               )

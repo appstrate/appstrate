@@ -1,50 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The organization offer on its two axes: which personal spaces it reaches, and whether it
-// reaches every team space.
+// The organization offer on its two boolean axes: every personal space, every team space.
 
 import type { LibraryPackageItem, OrgOffer } from "../hooks/use-library";
-import { sameAxes } from "./reach-axes";
 
-export type PersonalSpacesChoice = OrgOffer["personal_spaces"];
-
-/** From the narrowest to the widest. */
-export const PERSONAL_SPACES = [
-  "none",
-  "admins",
-  "all",
-] as const satisfies readonly PersonalSpacesChoice[];
-
-export const PERSONAL_SPACES_KEYS: Record<PersonalSpacesChoice, { label: string; help: string }> = {
-  none: {
-    label: "audience.personal.none.label",
-    help: "audience.personal.none.help",
-  },
-  admins: {
-    label: "audience.personal.admins.label",
-    help: "audience.personal.admins.help",
-  },
-  all: {
-    label: "audience.personal.all.label",
-    help: "audience.personal.all.help",
-  },
-};
-
-export const NO_OFFER: OrgOffer = { personal_spaces: "none", all_team_spaces: false };
-
-/** What the save sends: `null` (`DELETE`) for an offer reaching nothing. */
-export function offerToWrite(offer: OrgOffer): OrgOffer | null {
-  return sameAxes(offer, NO_OFFER) ? null : offer;
-}
+export const NO_OFFER: OrgOffer = { all_personal_spaces: false, all_team_spaces: false };
 
 /** The offer reaching every space either one reaches: an offer is replaced, never added to. */
 export function widenOffer(own: OrgOffer | null, agent: OrgOffer): OrgOffer {
   if (!own) return agent;
   return {
-    personal_spaces:
-      PERSONAL_SPACES.indexOf(own.personal_spaces) > PERSONAL_SPACES.indexOf(agent.personal_spaces)
-        ? own.personal_spaces
-        : agent.personal_spaces,
+    all_personal_spaces: own.all_personal_spaces || agent.all_personal_spaces,
     all_team_spaces: own.all_team_spaces || agent.all_team_spaces,
   };
 }
@@ -55,11 +21,17 @@ export function offerNarrows(
   next: OrgOffer,
 ): { personal: boolean; teams: boolean } {
   return {
-    personal:
-      PERSONAL_SPACES.indexOf(next.personal_spaces) <
-      PERSONAL_SPACES.indexOf(current.personal_spaces),
+    personal: current.all_personal_spaces && !next.all_personal_spaces,
     teams: current.all_team_spaces && !next.all_team_spaces,
   };
+}
+
+/** The spaces a package is placed in one by one (`via: "shared"`): the `space_ids` of its access. */
+export function explicitSpaceIds(placements: LibraryPackageItem["placements"]): string[] {
+  return placements
+    .filter((placement) => placement.via === "shared")
+    .map((placement) => placement.space_id)
+    .sort();
 }
 
 /**

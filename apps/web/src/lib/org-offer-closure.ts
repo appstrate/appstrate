@@ -8,8 +8,9 @@
  */
 
 import type { components } from "../api/schema";
-import type { OrgOffer } from "../hooks/use-library";
+import type { LibraryPackageItem, OrgOffer } from "../hooks/use-library";
 import { integrationIdOfField } from "./connection-choice";
+import { explicitSpaceIds } from "./org-offer-change";
 
 /** The part of an `ActivationWarning` the dialog reads. */
 export type OfferWarning = Pick<components["schemas"]["ActivationWarning"], "field" | "required">;
@@ -23,16 +24,24 @@ export interface OfferClosureEntry {
    * offer always reaches a space they read (every team space, or their own personal space).
    */
   offer: OrgOffer | null;
+  /** The team spaces it is placed in one by one: an access write keeps them. */
+  spaceIds: string[];
 }
 
 /** The integrations a warning list names, with the library's display name and offer when the caller can see the package, else the id. */
 export function offerClosureEntries(
   warnings: readonly OfferWarning[],
-  integrations: readonly { id: string; name: string; org_offer: OrgOffer | null }[],
+  integrations: readonly Pick<LibraryPackageItem, "id" | "name" | "org_offer" | "placements">[],
 ): OfferClosureEntry[] {
   return warnings.map((warning) => {
     const id = integrationIdOfField(warning.field);
     const row = integrations.find((candidate) => candidate.id === id);
-    return { id, name: row?.name || id, required: warning.required, offer: row?.org_offer ?? null };
+    return {
+      id,
+      name: row?.name || id,
+      required: warning.required,
+      offer: row?.org_offer ?? null,
+      spaceIds: row ? explicitSpaceIds(row.placements) : [],
+    };
   });
 }

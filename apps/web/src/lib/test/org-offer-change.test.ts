@@ -4,8 +4,8 @@ import { describe, expect, it } from "bun:test";
 import type { LibraryPlacement, OrgOffer } from "../../hooks/use-library.ts";
 import {
   NO_OFFER,
+  explicitSpaceIds,
   offerNarrows,
-  offerToWrite,
   placedTeamSpaceIds,
   placedTeamSpaces,
   reachesEveryTeamSpace,
@@ -13,30 +13,18 @@ import {
   widenOffer,
 } from "../org-offer-change.ts";
 
-const ADMINS: OrgOffer = { personal_spaces: "admins", all_team_spaces: false };
-const TEAMS: OrgOffer = { personal_spaces: "none", all_team_spaces: true };
-const EVERYONE: OrgOffer = { personal_spaces: "all", all_team_spaces: true };
-const MEMBERS: OrgOffer = { personal_spaces: "all", all_team_spaces: false };
-const ADMINS_TEAMS: OrgOffer = { personal_spaces: "admins", all_team_spaces: true };
-const OFFERS = [NO_OFFER, ADMINS, TEAMS, EVERYONE];
+const PERSONAL_ONLY: OrgOffer = { all_personal_spaces: true, all_team_spaces: false };
+const TEAMS: OrgOffer = { all_personal_spaces: false, all_team_spaces: true };
+const EVERYONE: OrgOffer = { all_personal_spaces: true, all_team_spaces: true };
+const OFFERS = [NO_OFFER, PERSONAL_ONLY, TEAMS, EVERYONE];
 const NOTHING = { personal: false, teams: false };
-
-describe("offerToWrite", () => {
-  it("sends an offer reaching something as is, and withdraws one reaching nothing", () => {
-    expect([offerToWrite(ADMINS), offerToWrite(TEAMS), offerToWrite(NO_OFFER)]).toEqual([
-      ADMINS,
-      TEAMS,
-      null,
-    ]);
-  });
-});
 
 describe("widenOffer", () => {
   it("offers a package not offered yet as the agent is, else keeps every space reached, axis by axis", () => {
-    expect(widenOffer(null, ADMINS)).toEqual(ADMINS);
-    expect(widenOffer(TEAMS, MEMBERS)).toEqual(EVERYONE);
-    expect(widenOffer(EVERYONE, ADMINS)).toEqual(EVERYONE);
-    expect(widenOffer(ADMINS, TEAMS)).toEqual(ADMINS_TEAMS);
+    expect(widenOffer(null, PERSONAL_ONLY)).toEqual(PERSONAL_ONLY);
+    expect(widenOffer(TEAMS, PERSONAL_ONLY)).toEqual(EVERYONE);
+    expect(widenOffer(EVERYONE, PERSONAL_ONLY)).toEqual(EVERYONE);
+    expect(widenOffer(PERSONAL_ONLY, TEAMS)).toEqual(EVERYONE);
   });
 
   it("never narrows the integration or the agent, on either axis", () => {
@@ -54,17 +42,30 @@ describe("offerNarrows", () => {
   const PERSONAL = { personal: true, teams: false };
   const TEAM = { personal: false, teams: true };
 
-  it("narrows the personal axis toward nobody, the team axis when every team space is dropped", () => {
-    expect(offerNarrows(EVERYONE, { ...EVERYONE, personal_spaces: "admins" })).toEqual(PERSONAL);
-    expect(offerNarrows(ADMINS, NO_OFFER)).toEqual(PERSONAL);
+  it("narrows the personal axis when it goes off, the team axis when every team space is dropped", () => {
+    expect(offerNarrows(EVERYONE, TEAMS)).toEqual(PERSONAL);
+    expect(offerNarrows(PERSONAL_ONLY, NO_OFFER)).toEqual(PERSONAL);
     expect(offerNarrows(TEAMS, NO_OFFER)).toEqual(TEAM);
-    expect(offerNarrows(EVERYONE, ADMINS)).toEqual({ personal: true, teams: true });
-    expect(offerNarrows(ADMINS, EVERYONE)).toEqual(NOTHING);
+    expect(offerNarrows(EVERYONE, NO_OFFER)).toEqual({ personal: true, teams: true });
+    expect(offerNarrows(PERSONAL_ONLY, EVERYONE)).toEqual(NOTHING);
     expect(offerNarrows(NO_OFFER, TEAMS)).toEqual(NOTHING);
   });
 
   it("narrows nothing when nothing changes", () => {
     for (const offer of OFFERS) expect(offerNarrows(offer, offer)).toEqual(NOTHING);
+  });
+});
+
+describe("explicitSpaceIds", () => {
+  it("lists, sorted, the spaces a package is placed in one by one, not the home nor an offer's", () => {
+    expect(
+      explicitSpaceIds([
+        { space_id: "spc_home", via: "home", state: "active", shared_by: null },
+        { space_id: "spc_b", via: "shared", state: "inactive", shared_by: null },
+        { space_id: "spc_offer", via: "organization", state: "active", shared_by: null },
+        { space_id: "spc_a", via: "shared", state: "active", shared_by: null },
+      ]),
+    ).toEqual(["spc_a", "spc_b"]);
   });
 });
 
@@ -101,7 +102,9 @@ describe("placedTeamSpaces, teamSpacePredicate", () => {
 describe("reachesEveryTeamSpace", () => {
   it("follows the offer, else the deployment default", () => {
     expect(reachesEveryTeamSpace({ org_offer: TEAMS, active_by_default: false })).toBe(true);
-    expect(reachesEveryTeamSpace({ org_offer: ADMINS, active_by_default: true })).toBe(false);
+    expect(reachesEveryTeamSpace({ org_offer: PERSONAL_ONLY, active_by_default: true })).toBe(
+      false,
+    );
     expect(reachesEveryTeamSpace({ org_offer: null, active_by_default: true })).toBe(true);
     expect(reachesEveryTeamSpace({ org_offer: null, active_by_default: false })).toBe(false);
   });

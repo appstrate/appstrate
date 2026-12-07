@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The editor only reports; the caller owns the state. Personal axis, team axis as a radio, the
+// The editor only reports; the caller owns the state. Personal axis as one checkbox, team axis as a radio, the
 // chosen list (tile when listed, name otherwise), its loading state and its confirmation.
 
 import { describe, expect, it } from "bun:test";
@@ -14,7 +14,7 @@ import { ReachEditor, type ReachRow } from "../reach-editor.tsx";
 await i18nReady;
 await i18n.changeLanguage("fr");
 
-type Props = Parameters<typeof ReachEditor<"none" | "all">>[0];
+type Props = Parameters<typeof ReachEditor>[0];
 
 const ROWS: ReachRow[] = [
   {
@@ -166,35 +166,47 @@ describe("ReachEditor team axis", () => {
 });
 
 describe("ReachEditor personal axis", () => {
-  const personal: Props["personal"] = {
+  const personal: NonNullable<Props["personal"]> = {
     title: "Espaces perso",
-    choices: [
-      { value: "none", label: "Aucun" },
-      { value: "all", label: "Tous" },
-    ],
-    value: "none",
+    label: "Tous les perso",
+    value: false,
     onChange: () => {},
     help: "Aide perso",
     testId: "perso",
   };
 
-  it("is a radio group of the subject's own choices, described by the chosen one's sentence", () => {
+  it("is one labelled checkbox that carries the test id, with the sentence under it", () => {
     const out = html({ ...base, personal });
-    for (const part of ["Espaces perso", "Aucun", "Tous", "Aide perso", 'role="radiogroup"'])
-      expect(out).toContain(part);
-    expect(out).toContain('data-testid="perso-all"');
+    for (const part of ["Espaces perso", "Tous les perso", "Aide perso", 'type="button"'])
+      if (part !== 'type="button"') expect(out).toContain(part);
+    const found = controls({ ...base, personal }).get("perso");
+    expect(found?.checked).toBe(false);
+    expect(found?.disabled).toBeFalsy();
+    expect(
+      controls({ ...base, personal: { ...personal, value: true } }).get("perso")?.checked,
+    ).toBe(true);
+  });
+
+  it("reports the tick as a boolean", () => {
+    const changes: boolean[] = [];
+    const found = controls({
+      ...base,
+      personal: { ...personal, onChange: (v) => changes.push(v) },
+    });
+    (found.get("perso")?.onCheckedChange as (v: boolean) => void)(true);
+    expect(changes).toEqual([true]);
   });
 
   it("is absent for a subject without one", () => {
-    expect(html(base)).not.toContain('data-testid="perso-');
+    expect(html(base)).not.toContain('data-testid="perso"');
   });
 
-  it("disables a choice that cannot serve, and says why", () => {
-    const out = html({
-      ...base,
-      personal: { ...personal, blocked: { choice: "none", reason: "Parce que" } },
-    });
-    expect(out).toContain("Parce que");
-    expect(/<[^>]*data-testid="perso-none"[^>]*>/.exec(out)?.[0]).toContain("disabled");
+  it("is frozen without a handler, or when blocked, and says why", () => {
+    expect(
+      controls({ ...base, personal: { ...personal, onChange: undefined } }).get("perso")?.disabled,
+    ).toBe(true);
+    const blocked = { ...base, personal: { ...personal, blocked: { reason: "Parce que" } } };
+    expect(html(blocked)).toContain("Parce que");
+    expect(controls(blocked).get("perso")?.disabled).toBe(true);
   });
 });

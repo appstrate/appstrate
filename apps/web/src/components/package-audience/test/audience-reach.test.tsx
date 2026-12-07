@@ -41,7 +41,7 @@ function props(o: Partial<Props> = {}): Props {
   return {
     plan: {
       rows: ROWS,
-      chosen: { personal_spaces: "admins", all_team_spaces: false },
+      chosen: { all_personal_spaces: true, all_team_spaces: false },
       allTeams: false,
       switchedOff: 0,
       offerShown: true,
@@ -130,17 +130,28 @@ describe("AudienceReach", () => {
     );
   });
 
-  it("offers the three personal audiences with the package's help, none of it once the offer is not editable or shown", () => {
+  it("offers one personal checkbox with the package's help, none of it once the offer is not shown, frozen when not editable", () => {
     const out = html();
-    for (const key of ["none", "admins", "all"])
-      expect(out).toContain(`data-testid="audience-personal-${key}"`);
-    expect(out).toContain(settingsFr["audience.personal.admins.help"]);
+    expect(out).toContain('data-testid="audience-personal"');
+    expect(out).toContain(settingsFr["audience.personal.all.help"]);
+    expect(out).toContain(settingsFr["reach.personal.label"]);
+    expect(controls().get("audience-personal")?.checked).toBe(true);
     expect(html({ plan: { ...props().plan, offerShown: false } })).not.toContain(
-      "audience-personal-",
+      "audience-personal",
     );
     expect(controls({ offerEditable: false }).get("audience-space-axis")).toBeUndefined();
-    expect(controls({ offerEditable: false }).get("audience-personal-axis")?.disabled).toBe(true);
-    expect(controls().get("audience-personal-axis")?.disabled).toBeFalsy();
+    expect(controls({ offerEditable: false }).get("audience-personal")?.disabled).toBe(true);
+    expect(controls().get("audience-personal")?.disabled).toBeFalsy();
+  });
+
+  it("reports the personal checkbox as a boolean, and holds it, with the reason, when the activation needs the offer", () => {
+    const changes: boolean[] = [];
+    const found = controls({ onPersonalChange: (all) => changes.push(all) });
+    (found.get("audience-personal")?.onCheckedChange as (on: boolean) => void)(false);
+    expect(changes).toEqual([false]);
+    const plan = { ...props().plan, offerOnly: true };
+    expect(controls({ plan }).get("audience-personal")?.disabled).toBe(true);
+    expect(html({ plan })).toContain(settingsFr["audience.personal.activationNeedsOffer"]);
   });
 
   it("warns, per axis, where the save stops the package", () => {

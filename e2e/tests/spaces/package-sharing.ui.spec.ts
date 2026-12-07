@@ -71,11 +71,12 @@ test("a guest activates an offered agent again from the catalogue card", async (
   });
   expect(accepted.status()).toBe(200);
   const guestSpaceId = await personalSpaceOf(request, guest.cookie, orgId);
-  const shared = await apiClient.put(`/packages/${scope}/${name}/org-offer`, {
-    personal_spaces: "all",
+  const shared = await apiClient.put(`/packages/${scope}/${name}/access`, {
+    all_personal_spaces: true,
     all_team_spaces: true,
+    space_ids: [],
   });
-  expect(shared.status(), await shared.text()).toBe(201);
+  expect(shared.status(), await shared.text()).toBe(200);
   // The offer activates the guest's space; the guest deactivates it there, then adds it back below.
   const guestClient = createApiClient(request, {
     cookie: guest.cookie,

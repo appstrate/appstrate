@@ -30,7 +30,7 @@ import { connectionLockHintKey } from "../integration-connect/connection-ownersh
 import {
   useRenameIntegrationConnection,
   useConnectionShare,
-  useConnectionShareAllTeamSpaces,
+  useSetConnectionAccess,
   useAgentsConsumingIntegration,
   useIntegrationPins,
   useIntegrationClients,
@@ -181,7 +181,7 @@ export function SharingCell({
 }) {
   const { spaceId, canShare, canUnshareHere, lockKey } = useRowGrants(connection, isAdmin);
   const shareConnection = useConnectionShare("share", packageId, spaceId);
-  const allTeamSpacesSharing = useConnectionShareAllTeamSpaces(packageId, spaceId);
+  const setAccess = useSetConnectionAccess(packageId, spaceId);
   const unshareConnection = useConnectionShare("unshare", packageId, spaceId);
   const { text: lockText } = useLockText(connection, packageId, isAdmin, lockKey);
   const { on } = useOverviewMode();
@@ -211,9 +211,7 @@ export function SharingCell({
         canShare={canShare}
         canUnshareHere={canUnshareHere}
         lockHint={lockText}
-        pending={
-          shareConnection.isPending || unshareConnection.isPending || allTeamSpacesSharing.isPending
-        }
+        pending={shareConnection.isPending || unshareConnection.isPending || setAccess.isPending}
         onShare={(targetSpaceId) =>
           shareConnection.mutate({ connectionId: connection.id, spaceId: targetSpaceId })
         }
@@ -221,9 +219,7 @@ export function SharingCell({
           connection.allowed_actions?.includes("share_all_team_spaces") ?? false
         }
         allTeamSpaces={connection.all_team_spaces ?? false}
-        onShareAllTeamSpacesChange={(enabled) =>
-          allTeamSpacesSharing.mutate({ connectionId: connection.id, enabled })
-        }
+        onAccessChange={(body) => setAccess.mutate({ connectionId: connection.id, body })}
         onUnshare={(targetSpaceId) =>
           unshareConnection.mutate({ connectionId: connection.id, spaceId: targetSpaceId })
         }

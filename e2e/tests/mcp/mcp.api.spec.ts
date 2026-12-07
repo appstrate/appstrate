@@ -435,9 +435,10 @@ test.describe("MCP over a self-service OAuth client (DCR + PKCE)", () => {
     apiClient,
   }) => {
     const id = "@appstrate/airtable";
-    const offer = await apiClient.put(`/packages/${id}/org-offer`, {
-      personal_spaces: "all",
+    const offer = await apiClient.put(`/packages/${id}/access`, {
+      all_personal_spaces: true,
       all_team_spaces: true,
+      space_ids: [],
     });
     expect(offer.ok(), await offer.text()).toBe(true);
     const detail = await apiClient.get(`/integrations/${id}`);
@@ -445,7 +446,7 @@ test.describe("MCP over a self-service OAuth client (DCR + PKCE)", () => {
     const { availability } = await detail.json();
     expect(availability).toMatchObject({
       state: "active",
-      org_offer: { personal_spaces: "all", all_team_spaces: true },
+      org_offer: { all_personal_spaces: true, all_team_spaces: true },
     });
 
     const anon = await playwright.request.newContext();

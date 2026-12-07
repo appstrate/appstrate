@@ -33,7 +33,7 @@ const HEADER = { "X-Org-Id": "org_1" };
 const client = (over: Partial<IntegrationClient> = {}): IntegrationClient => ({
   client_ref: "icl_1",
   home_space_id: HOME,
-  personal_spaces: "none",
+  all_personal_spaces: false,
   all_team_spaces: false,
   space_ids: [],
   actions: { edit: true, delete: true, manage_access: true },
@@ -157,17 +157,19 @@ describe("ClientAccessForm", () => {
     expect(html).toContain(settingsFr["integration.clients.accessDialog.orgAxisNote"]);
     expect(html).toContain(ROW("spc_b"));
     const found = rows(client(), cache({ orgOwner: false }));
-    expect(found.get("oauth-client-access-personal-axis")?.disabled).toBe(true);
+    expect(found.get("oauth-client-access-personal")?.disabled).toBe(true);
     expect(found.get("oauth-client-access-team-icl_1-axis")).toBeUndefined();
-    expect(rows(client()).get("oauth-client-access-personal-axis")?.disabled).toBeFalsy();
+    expect(rows(client()).get("oauth-client-access-personal")?.disabled).toBeFalsy();
   });
 
   it("unlocks every space for the org administrator once an organization axis is in play", () => {
     // spc_hidden: not served, no grant: locked until the personal axis is open to every space.
     expect(rows(client()).get(ROW("spc_hidden"))?.disabled).toBe(true);
-    expect(rows(client({ personal_spaces: "all" })).get(ROW("spc_hidden"))?.disabled).toBeFalsy();
+    expect(
+      rows(client({ all_personal_spaces: true })).get(ROW("spc_hidden"))?.disabled,
+    ).toBeFalsy();
     // Without the organization permission the axis opens nothing.
-    const found = rows(client({ personal_spaces: "all" }), cache({ orgOwner: false }));
+    const found = rows(client({ all_personal_spaces: true }), cache({ orgOwner: false }));
     expect(found.get(ROW("spc_hidden"))?.disabled).toBe(true);
   });
 

@@ -42,7 +42,7 @@ const base: Props = {
   onShare: () => {},
   canShareAllTeamSpaces: true,
   allTeamSpaces: false,
-  onShareAllTeamSpacesChange: () => {},
+  onAccessChange: () => {},
   onUnshare: () => {},
 };
 
@@ -71,21 +71,23 @@ function actOn(props: Partial<Props>, testId: string, fire: (p: Record<string, u
 
 /** What the owner's picker reports for one tick. */
 function tick(props: Partial<Props>, spaceId: string, checked: boolean) {
-  const { shared, unshared, tree } = reported(props);
+  const { accessed, tree } = reported(props);
   (tree.get(`${PICKER}-${spaceId}`)?.onCheckedChange as (value: boolean) => void)(checked);
-  return { shared, unshared };
+  return accessed;
 }
 
 function reported(props: Partial<Props>) {
   const shared: string[] = [];
   const unshared: string[] = [];
+  const accessed: { all_team_spaces: boolean; space_ids: string[] }[] = [];
   const tree = controls({
     ...base,
     ...props,
     onShare: (id) => shared.push(id),
     onUnshare: (id) => unshared.push(id),
+    onAccessChange: (next) => accessed.push(next),
   });
-  return { shared, unshared, tree };
+  return { shared, unshared, accessed, tree };
 }
 
 describe("ConnectionShareEditor — the owner's org-scoped row", () => {
@@ -105,12 +107,12 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
 
   it("leaves the all-team-spaces axis in one step, and asks before opening to every team space", () => {
     for (const enabled of [false, true]) {
-      const changes: boolean[] = [];
+      const changes: { all_team_spaces: boolean; space_ids: string[] }[] = [];
       const axis = controls({
         ...base,
         targets: [],
         allTeamSpaces: enabled,
-        onShareAllTeamSpacesChange: (value) => changes.push(value),
+        onAccessChange: (next) => changes.push(next),
       }).get(`${PICKER}-axis`)!;
       expect(axis.disabled).toBe(false);
       expect(axis.value).toBe(enabled ? "all" : "chosen");
@@ -118,7 +120,7 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
       choose("chosen");
       choose("all");
       // « chosen » is reported at once; « all » waits for its confirmation.
-      expect(changes).toEqual([false]);
+      expect(changes).toEqual([{ all_team_spaces: false, space_ids: [] }]);
     }
   });
 
@@ -140,18 +142,20 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
     );
   });
 
-  it("shares into a space that is not yet in the set", () => {
-    expect(tick({ sharedSpaceIds: [] }, "spc_other", true)).toEqual({
-      shared: ["spc_other"],
-      unshared: [],
-    });
+  it("states the whole access with a space added", () => {
+    expect(tick({ sharedSpaceIds: [HERE] }, "spc_other", true)).toEqual([
+      { all_team_spaces: false, space_ids: [HERE, "spc_other"] },
+    ]);
   });
 
-  it("withdraws a space that is already in the set", () => {
-    expect(tick({ sharedSpaceIds: [HERE] }, HERE, false)).toEqual({
-      shared: [],
-      unshared: [HERE],
-    });
+  it("asks before saving an access that withdraws a space", () => {
+    expect(tick({ sharedSpaceIds: [HERE] }, HERE, false)).toEqual([]);
+  });
+
+  it("saves at once an access that withdraws nothing", () => {
+    expect(tick({ sharedSpaceIds: [] }, HERE, true)).toEqual([
+      { all_team_spaces: false, space_ids: [HERE] },
+    ]);
   });
 
   it("leaves removing a space enabled under a lock: the owner's edits ignore it", () => {

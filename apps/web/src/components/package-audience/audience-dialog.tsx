@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // « Accès à « {{name}} »»: the owner, the personal spaces the offer reaches and the team spaces.
-// A save writes its steps in order (`audiencePlan`), not atomically: a refusal stays here.
+// A save writes its steps in order (`audiencePlan`): the access in one `PUT …/access`, then the
+// switches; a refusal stays here. A save that narrows the reach asks first.
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -13,6 +14,7 @@ import { ApiError } from "../../api/errors";
 import { FormModal } from "../form-modal";
 import { TextSkeleton } from "../loading-skeletons";
 import { OrgOfferClosureDialog } from "../org-offer-closure-dialog";
+import { ReachNarrowingConfirm } from "../reach-narrowing-confirm";
 import { MoveHomeSpaceDialog } from "../package-detail/move-home-space-dialog";
 import { RemovalConfirm } from "../remove-from-space-confirm";
 import { libraryRow, useCatalogueLibrary, type OrgOffer } from "../../hooks/use-library";
@@ -106,6 +108,7 @@ export function PackageAudienceDialog({
     null,
   );
   const [moving, setMoving] = useState(false);
+  const [narrowingOpen, setNarrowingOpen] = useState(false);
 
   // Swaps in place: the draft above lives in this component, so « Annuler » returns to it intact.
   if (moving && loaded) {
@@ -147,6 +150,7 @@ export function PackageAudienceDialog({
 
   const submit = () => {
     if (!plan) return;
+    setNarrowingOpen(false);
     setNeedsVersion(false);
     save.mutate(plan.steps, {
       onSuccess: (offered) => {
@@ -213,7 +217,8 @@ export function PackageAudienceDialog({
         className="sm:max-w-3xl"
         onSubmit={(event) => {
           event.preventDefault();
-          submit();
+          if (plan?.narrows) setNarrowingOpen(true);
+          else submit();
         }}
         error={errorOf(needsVersion ? null : save.error, publish.error)}
         isPending={pending || publish.isPending}
@@ -250,7 +255,7 @@ export function PackageAudienceDialog({
               hint={declared.length > 0 ? missingIn : undefined}
               onPersonalChange={(next) => {
                 edit();
-                setChoice({ ...plan.chosen, personal_spaces: next });
+                setChoice({ ...plan.chosen, all_personal_spaces: next });
               }}
               onAllChange={(all) => {
                 edit();
@@ -298,6 +303,19 @@ export function PackageAudienceDialog({
           </>
         )}
       </FormModal>
+      {plan && (
+        <ReachNarrowingConfirm
+          open={narrowingOpen}
+          narrowing={plan.narrowing}
+          spaceName={(spaceId) => {
+            const space = plan.rows.find((entry) => entry.id === spaceId);
+            return space ? spaceLabel(space, t) : spaceId;
+          }}
+          onConfirm={submit}
+          onCancel={() => setNarrowingOpen(false)}
+          pending={pending}
+        />
+      )}
       {/* A removal takes the space's settings and schedules: confirmed before it is marked. */}
       <RemovalConfirm
         open={confirmOpen}

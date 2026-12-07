@@ -9,7 +9,7 @@ await i18nReady;
 await i18n.changeLanguage("fr");
 
 const axes = (over: Partial<ReachAxes> = {}): ReachAxes => ({
-  personal_spaces: "none",
+  all_personal_spaces: false,
   all_team_spaces: false,
   ...over,
 });
@@ -18,11 +18,10 @@ const text = (a: ReachAxes, chosen: string[] = [], home: string | null = null) =
 
 describe("reachSummaryText", () => {
   it("says everywhere, or joins the personal and team parts, one rule for every subject", () => {
-    expect(text(axes({ personal_spaces: "all", all_team_spaces: true }))).toBe("Tous les espaces");
-    expect(text(axes({ personal_spaces: "admins", all_team_spaces: true }))).toBe(
-      "Espaces personnels des administrateurs · Tous les espaces d'équipe",
+    expect(text(axes({ all_personal_spaces: true, all_team_spaces: true }))).toBe(
+      "Tous les espaces",
     );
-    expect(text(axes({ personal_spaces: "all" }), ["a", "b"])).toBe(
+    expect(text(axes({ all_personal_spaces: true }), ["a", "b"])).toBe(
       "Tous les espaces personnels · 2 espaces d'équipe",
     );
     expect(text(axes(), ["a"])).toBe("1 espace d'équipe");

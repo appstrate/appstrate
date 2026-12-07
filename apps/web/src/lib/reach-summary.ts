@@ -17,15 +17,13 @@ export function reachSummaryText(
   homeSpaceId: string | null,
   whenEmpty: string,
 ): string {
-  const { personal_spaces: personal } = axes;
+  const personal = axes.all_personal_spaces;
   const chosen = new Set(chosenSpaceIds);
   if (homeSpaceId) chosen.delete(homeSpaceId);
   const teams = axes.all_team_spaces ? "all" : chosen.size;
-  if (personal === "all" && teams === "all")
-    return t("reach.summary.everywhere", { ns: "settings" });
+  if (personal && teams === "all") return t("reach.summary.everywhere", { ns: "settings" });
   const parts = [
-    personal === "admins" ? t("reach.summary.personalAdmins", { ns: "settings" }) : null,
-    personal === "all" ? t("reach.summary.personalAll", { ns: "settings" }) : null,
+    personal ? t("reach.summary.personalAll", { ns: "settings" }) : null,
     teams === "all"
       ? t("reach.team.all", { ns: "settings" })
       : teams > 0

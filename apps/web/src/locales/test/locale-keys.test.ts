@@ -324,21 +324,10 @@ function isReferenced(key: string): boolean {
   return false;
 }
 
-/**
- * Context variants whose base key reaches `t()` through a lookup map, which no literal call site
- * shows: `t(PERSONAL_SPACES_KEYS[value].help, { context: type })` in
- * components/package-audience/audience-reach.tsx.
- */
-const CONTEXT_CALLED_VIA_MAP = new Set([
-  "audience.personal.admins.help",
-  "audience.personal.all.help",
-]);
-
 const SOURCE_TEXTS = SOURCES.map((f) => readFileSync(f, "utf8"));
 
 /** Whether some `t("base", { …context… })` call exists: the only way a `_integration` variant resolves. */
 function isCalledWithContext(base: string): boolean {
-  if (CONTEXT_CALLED_VIA_MAP.has(base)) return true;
   const keyForms = ["", ...[...en.keys()].map((k) => `${k}:`)].map((ns) => ns + base);
   return SOURCE_TEXTS.some((src) =>
     ['"', "'", "`"].some((quote) =>

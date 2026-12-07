@@ -32,7 +32,7 @@ function client(
   return {
     client_ref: ref,
     home_space_id: home,
-    personal_spaces: "none",
+    all_personal_spaces: false,
     all_team_spaces: false,
     space_ids: [],
     actions: { edit: true, delete: true, manage_access: true },
@@ -54,7 +54,7 @@ function client(
 
 /** Reaches every space of the organization. */
 const orgWide = (ref: string, home: string) =>
-  client(ref, home, { personal_spaces: "all", all_team_spaces: true });
+  client(ref, home, { all_personal_spaces: true, all_team_spaces: true });
 
 function renderTable({ overview, loaded = true }: { overview: boolean; loaded?: boolean }) {
   const queryClient = memberSpaceClient([

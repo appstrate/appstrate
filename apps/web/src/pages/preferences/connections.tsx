@@ -10,9 +10,10 @@ import { cn } from "@appstrate/ui/cn";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { SkeletonLine } from "../../components/skeleton-line";
 import { useMyConnections, useRenameMeConnection } from "../../hooks/use-me-connections";
-import { useConnectionShareAllTeamSpaces, useConnectionShare } from "../../hooks/use-integrations";
+import { useSetConnectionAccess, useConnectionShare } from "../../hooks/use-integrations";
 import { formatDateField } from "../../lib/format-date";
 import { connectionShareTargets } from "../../lib/connection-share-targets";
+import type { ConnectionAccess } from "../../lib/reach-axes";
 import { EmptyState, EmptyStateAction } from "../../components/page-states";
 import { ItemList } from "../../components/item-list";
 import { PackageIcon } from "../../components/package-icon";
@@ -43,7 +44,7 @@ function ConnectionRow({
   packageId,
   onRename,
   onShare,
-  onShareAllTeamSpacesChange,
+  onAccessChange,
   onUnshare,
   sharing,
 }: {
@@ -51,7 +52,7 @@ function ConnectionRow({
   packageId: string;
   onRename: (label: string) => Promise<unknown>;
   onShare: (spaceId: string) => void;
-  onShareAllTeamSpacesChange: (enabled: boolean) => void;
+  onAccessChange: (next: ConnectionAccess) => void;
   onUnshare: (spaceId: string) => void;
   sharing: boolean;
 }) {
@@ -178,7 +179,7 @@ function ConnectionRow({
             onShare={onShare}
             canShareAllTeamSpaces={canShareAllTeamSpaces}
             allTeamSpaces={conn.all_team_spaces ?? false}
-            onShareAllTeamSpacesChange={onShareAllTeamSpacesChange}
+            onAccessChange={onAccessChange}
             onUnshare={onUnshare}
           />
           {lockHint && <span className="text-muted-foreground text-[0.65rem]">{lockHint}</span>}
@@ -336,7 +337,7 @@ export function PreferencesConnectionsPage() {
 
   const renameIntegration = useRenameMeConnection();
   const shareIntegration = useConnectionShare("share");
-  const allTeamSpacesSharing = useConnectionShareAllTeamSpaces();
+  const setAccess = useSetConnectionAccess();
   const unshareIntegration = useConnectionShare("unshare");
 
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -422,7 +423,7 @@ export function PreferencesConnectionsPage() {
                   sharing={
                     shareIntegration.isPending ||
                     unshareIntegration.isPending ||
-                    allTeamSpacesSharing.isPending
+                    setAccess.isPending
                   }
                   onRename={(label) =>
                     renameIntegration.mutateAsync({
@@ -433,8 +434,8 @@ export function PreferencesConnectionsPage() {
                   onShare={(spaceId) =>
                     shareIntegration.mutate({ connectionId: conn.connection_id, spaceId })
                   }
-                  onShareAllTeamSpacesChange={(enabled) =>
-                    allTeamSpacesSharing.mutate({ connectionId: conn.connection_id, enabled })
+                  onAccessChange={(body) =>
+                    setAccess.mutate({ connectionId: conn.connection_id, body })
                   }
                   onUnshare={(spaceId) =>
                     unshareIntegration.mutate({ connectionId: conn.connection_id, spaceId })

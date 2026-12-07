@@ -2,7 +2,7 @@
 
 /**
  * The audience line of a package on its sheet (who may change it, and the « Modifier » it offers)
- * and the `PUT`/`DELETE …/org-offer` requests behind the dialog.
+ * and the `PUT …/access` request behind the dialog.
  */
 
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
@@ -12,7 +12,7 @@ import { libraryItem as pkg } from "../../test/library-item.ts";
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { OrgOfferRow } = await import("../org-offer-row.tsx");
-const { setOrgOffer } = await import("../../hooks/use-library.ts");
+const { setPackageAccess } = await import("../../hooks/use-library.ts");
 const { client } = await import("../../api/client.ts");
 const { render } = await import("../../test/render.tsx");
 const i18nModule = await import("../../i18n.ts");
@@ -21,8 +21,8 @@ const settingsFr = (await import("../../locales/fr/settings.json")).default;
 await i18nModule.i18nReady;
 await i18nModule.default.changeLanguage("fr");
 
-const ADMINS_ALL_TEAMS = { personal_spaces: "admins", all_team_spaces: true } as const;
-const EVERYONE = { personal_spaces: "all", all_team_spaces: true } as const;
+const PERSONAL_ONLY = { all_personal_spaces: true, all_team_spaces: false } as const;
+const EVERYONE = { all_personal_spaces: true, all_team_spaces: true } as const;
 
 describe("the audience line", () => {
   const EDIT = settingsFr["audience.editAction"];
@@ -40,17 +40,17 @@ describe("the audience line", () => {
     expect(html).toContain(settingsFr["audience.label"]);
     // Only its home holds it: nothing beyond it, and no « Personne ».
     expect(html).toContain(settingsFr["reach.summary.homeOnly"]);
-    expect(html).not.toContain(settingsFr["audience.personal.none.label"]);
+    expect(html).not.toContain(settingsFr["reach.summary.personalAll"]);
     expect(html).toContain(EDIT);
   });
 
   it("says an offer reaching only team spaces reaches people, and counts the home out", () => {
-    const offer = { personal_spaces: "none", all_team_spaces: true } as const;
+    const offer = { all_personal_spaces: false, all_team_spaces: true } as const;
     const html = render(<OrgOfferRow item={pkg({ org_offer: offer })} />);
     expect(html).toContain(settingsFr["reach.team.all"]);
-    expect(html).not.toContain(settingsFr["audience.personal.none.label"]);
+    expect(html).not.toContain(settingsFr["reach.summary.personalAll"]);
     const placed = pkg({
-      org_offer: { personal_spaces: "all", all_team_spaces: false },
+      org_offer: PERSONAL_ONLY,
       placements: [
         place("spc_a", "home", "active"),
         place("spc_b", "shared", "inactive"),
@@ -63,8 +63,8 @@ describe("the audience line", () => {
   });
 
   it("names the personal spaces an offer reaches, or everywhere", () => {
-    expect(render(<OrgOfferRow item={pkg({ org_offer: ADMINS_ALL_TEAMS })} />)).toContain(
-      summary(settingsFr["reach.summary.personalAdmins"], settingsFr["reach.team.all"]),
+    expect(render(<OrgOfferRow item={pkg({ org_offer: PERSONAL_ONLY })} />)).toContain(
+      settingsFr["reach.summary.personalAll"],
     );
     expect(render(<OrgOfferRow item={pkg({ org_offer: EVERYONE })} />)).toContain(
       settingsFr["reach.summary.everywhere"],
@@ -148,50 +148,22 @@ describe("the audience line", () => {
   });
 });
 
-describe("setOrgOffer", () => {
+describe("setPackageAccess", () => {
   afterEach(() => mock.restore());
-  const ok = { response: new Response(null, { status: 200 }) } as never;
 
-  it("offers with PUT …/org-offer, sending both axes", async () => {
-    for (const offer of [
-      ADMINS_ALL_TEAMS,
-      { personal_spaces: "none", all_team_spaces: true },
-    ] as const) {
-      const put = spyOn(client, "PUT").mockResolvedValue(ok);
-      const del = spyOn(client, "DELETE").mockResolvedValue(ok);
-      await setOrgOffer("@acme/notes", offer);
-      expect(put).toHaveBeenCalledWith("/api/packages/{scope}/{name}/org-offer", {
-        params: { path: { scope: "@acme", name: "notes" } },
-        body: { personal_spaces: offer.personal_spaces, all_team_spaces: offer.all_team_spaces },
-      });
-      expect(del).not.toHaveBeenCalled();
-      mock.restore();
-    }
-  });
-
-  it("answers the warnings of the offer, and none for a withdrawal", async () => {
-    const warning = {
-      field: "integrations.@acme/slack",
-      code: "integration_not_offered" as const,
-      message: "m",
-      required: true,
-    };
-    spyOn(client, "PUT").mockResolvedValue({
-      data: { warnings: [warning] },
+  it("writes the whole access with one PUT …/access and answers the flat response", async () => {
+    const access = { ...EVERYONE, space_ids: ["spc_b"], warnings: [] };
+    const put = spyOn(client, "PUT").mockResolvedValue({
+      data: access,
       response: new Response(),
     });
-    spyOn(client, "DELETE").mockResolvedValue(ok);
-    expect(await setOrgOffer("@acme/agent", ADMINS_ALL_TEAMS)).toEqual([warning]);
-    expect(await setOrgOffer("@acme/agent", null)).toEqual([]);
-  });
-
-  it("withdraws with DELETE …/org-offer", async () => {
-    const put = spyOn(client, "PUT").mockResolvedValue(ok);
-    const del = spyOn(client, "DELETE").mockResolvedValue(ok);
-    await setOrgOffer("@acme/notes", null);
-    expect(del).toHaveBeenCalledWith("/api/packages/{scope}/{name}/org-offer", {
+    const del = spyOn(client, "DELETE");
+    const answer = await setPackageAccess("@acme/notes", { ...EVERYONE, space_ids: ["spc_b"] });
+    expect(put).toHaveBeenCalledWith("/api/packages/{scope}/{name}/access", {
       params: { path: { scope: "@acme", name: "notes" } },
+      body: { all_personal_spaces: true, all_team_spaces: true, space_ids: ["spc_b"] },
     });
-    expect(put).not.toHaveBeenCalled();
+    expect(answer).toEqual(access);
+    expect(del).not.toHaveBeenCalled();
   });
 });

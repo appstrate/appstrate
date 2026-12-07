@@ -11,6 +11,10 @@ import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
 import { ReachEditor } from "../reach-editor";
 import type { TeamSpace } from "../../lib/team-space";
 import { reachSummaryText } from "../../lib/reach-summary";
+import { reachNarrowing } from "../../lib/reach-narrowing";
+import { accessAfterAxis, accessAfterToggle } from "../../lib/connection-share-targets";
+import type { ConnectionAccess } from "../../lib/reach-axes";
+import { ReachNarrowingConfirm } from "../reach-narrowing-confirm";
 
 /**
  * The spaces a connection is shared into. Which controls show is decided by the caller from the
@@ -31,7 +35,7 @@ export function ConnectionShareEditor({
   onShare,
   canShareAllTeamSpaces,
   allTeamSpaces,
-  onShareAllTeamSpacesChange,
+  onAccessChange,
   onUnshare,
   spaceNameOf,
 }: {
@@ -52,10 +56,12 @@ export function ConnectionShareEditor({
   /** Why a governor's withdrawal here is refused; the owner's edits ignore it. */
   lockHint: string | null;
   pending: boolean;
+  /** Shares the one space of a space-scoped row. */
   onShare: (spaceId: string) => void;
   canShareAllTeamSpaces: boolean;
   allTeamSpaces: boolean;
-  onShareAllTeamSpacesChange: (enabled: boolean) => void;
+  /** Saves the whole access the picker now states (`PUT …/access`). */
+  onAccessChange: (next: ConnectionAccess) => void;
   onUnshare: (spaceId: string) => void;
   /** In « Tous les espaces », where « cet espace » is no space on screen: the spaces are named. */
   spaceNameOf?: (spaceId: string | null) => string | undefined;
@@ -66,6 +72,7 @@ export function ConnectionShareEditor({
     return space ? t(naming, { space }) : t(plain);
   };
   const [open, setOpen] = useState(false);
+  const [asking, setAsking] = useState<ConnectionAccess | null>(null);
 
   if (canShare && scope === "space") {
     if (!targets.some((space) => space.id === rowSpaceId))
@@ -103,49 +110,80 @@ export function ConnectionShareEditor({
   }
 
   if (canShare) {
+    const current = { all_team_spaces: allTeamSpaces, space_ids: sharedSpaceIds };
+    const teamSpaceIds = targets.map((space) => space.id);
+    // A save that leaves spaces it reached is confirmed first, with what it leaves.
+    const save = (next: ConnectionAccess) => {
+      const { teamSpaceIds: left, personal } = reachNarrowing(current, next, teamSpaceIds);
+      if (left.length > 0 || personal) setAsking(next);
+      else onAccessChange(next);
+    };
+    const narrowing = asking
+      ? reachNarrowing(current, asking, teamSpaceIds)
+      : { teamSpaceIds: [], personal: false };
     const names = targets.filter((s) => sharedSpaceIds.includes(s.id)).map((s) => s.name);
     return (
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger
-          render={
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 max-w-full min-w-0 justify-between gap-1 px-1.5 text-xs font-normal"
-              disabled={pending}
-              title={names.join(", ") || t("integration.connection.share.help")}
-              data-testid={`share-editor-${connectionId}`}
+      <>
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger
+            render={
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 max-w-full min-w-0 justify-between gap-1 px-1.5 text-xs font-normal"
+                disabled={pending}
+                title={names.join(", ") || t("integration.connection.share.help")}
+                data-testid={`share-editor-${connectionId}`}
+              />
+            }
+          >
+            <span className="truncate">
+              {reachSummaryText(
+                t,
+                { all_personal_spaces: false, all_team_spaces: allTeamSpaces },
+                sharedSpaceIds,
+                null,
+                t("integration.connection.share.none"),
+              )}
+            </span>
+            <ChevronsUpDown className="shrink-0 opacity-50" />
+          </PopoverTrigger>
+          <PopoverContent className="flex w-80 flex-col gap-3 p-3" align="start">
+            <p className="text-muted-foreground text-xs">
+              {t("integration.connection.share.help")}
+            </p>
+            <ReachEditor
+              team={{
+                all: allTeamSpaces,
+                onAllChange: canShareAllTeamSpaces
+                  ? (all) => save(accessAfterAxis(current, all, teamSpaceIds))
+                  : undefined,
+                allHelp: t("integration.connection.share.allSummary"),
+                // Each change is saved as it is made: opening to every team space is asked first.
+                confirmAll: true,
+                rows: targets.map((space) => ({
+                  space,
+                  checked: sharedSpaceIds.includes(space.id),
+                })),
+                onToggle: (spaceId, checked) => save(accessAfterToggle(current, spaceId, checked)),
+                disabled: pending,
+                testId: `share-target-${connectionId}`,
+              }}
             />
-          }
-        >
-          <span className="truncate">
-            {reachSummaryText(
-              t,
-              { personal_spaces: "none", all_team_spaces: allTeamSpaces },
-              sharedSpaceIds,
-              null,
-              t("integration.connection.share.none"),
-            )}
-          </span>
-          <ChevronsUpDown className="shrink-0 opacity-50" />
-        </PopoverTrigger>
-        <PopoverContent className="flex w-80 flex-col gap-3 p-3" align="start">
-          <p className="text-muted-foreground text-xs">{t("integration.connection.share.help")}</p>
-          <ReachEditor
-            team={{
-              all: allTeamSpaces,
-              onAllChange: canShareAllTeamSpaces ? onShareAllTeamSpacesChange : undefined,
-              allHelp: t("integration.connection.share.allSummary"),
-              // Each change is saved as it is made: opening to every team space is asked first.
-              confirmAll: true,
-              rows: targets.map((space) => ({ space, checked: sharedSpaceIds.includes(space.id) })),
-              onToggle: (spaceId, checked) => (checked ? onShare(spaceId) : onUnshare(spaceId)),
-              disabled: pending,
-              testId: `share-target-${connectionId}`,
-            }}
-          />
-        </PopoverContent>
-      </Popover>
+          </PopoverContent>
+        </Popover>
+        <ReachNarrowingConfirm
+          open={asking !== null}
+          narrowing={narrowing}
+          spaceName={(id) => targets.find((space) => space.id === id)?.name ?? id}
+          pending={pending}
+          onConfirm={() => {
+            if (asking) onAccessChange(asking);
+            setAsking(null);
+          }}
+          onCancel={() => setAsking(null)}
+        />
+      </>
     );
   }
 

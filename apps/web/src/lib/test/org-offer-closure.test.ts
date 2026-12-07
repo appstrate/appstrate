@@ -19,7 +19,8 @@ describe("offerClosureEntries", () => {
         {
           id: "@acme/slack",
           name: "Slack",
-          org_offer: { personal_spaces: "none", all_team_spaces: true },
+          org_offer: { all_personal_spaces: false, all_team_spaces: true },
+          placements: [{ space_id: "spc_x", via: "shared", state: "active", shared_by: null }],
         },
       ],
     );
@@ -28,9 +29,10 @@ describe("offerClosureEntries", () => {
         id: "@acme/slack",
         name: "Slack",
         required: true,
-        offer: { personal_spaces: "none", all_team_spaces: true },
+        offer: { all_personal_spaces: false, all_team_spaces: true },
+        spaceIds: ["spc_x"],
       },
-      { id: "@acme/gmail", name: "@acme/gmail", required: false, offer: null },
+      { id: "@acme/gmail", name: "@acme/gmail", required: false, offer: null, spaceIds: [] },
     ]);
   });
 });

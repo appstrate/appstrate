@@ -12,6 +12,7 @@ import { agentsKeys, invalidatePaths, packageKeys } from "../lib/query-keys";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { useOrgOnlyScope } from "./use-org-scope";
 import { splitPackageRef } from "../lib/package-paths";
+import type { ReachAccess } from "../lib/reach-axes";
 import {
   activationGate,
   audienceAsked,
@@ -312,28 +313,27 @@ export function usePackageActivation(
 export type OrgOffer = NonNullable<LibraryPackageItem["org_offer"]>;
 
 /**
- * Offers `packageId` to the organization (`PUT …/org-offer`) and answers its `warnings[]`, or
- * withdraws the offer when `offer` is `null` (`DELETE`, see `offerToWrite`).
+ * Replaces the access of `packageId` (`PUT …/access`) and answers the access now in force with
+ * the offer's `warnings[]`. Both axes off with no space is no access: the offer is withdrawn.
  */
-export async function setOrgOffer(packageId: string, offer: OrgOffer | null) {
-  const params = { params: { path: splitPackageRef(packageId) } };
-  if (!offer) {
-    await client.DELETE("/api/packages/{scope}/{name}/org-offer", params);
-    return [];
-  }
-  const { data } = await client.PUT("/api/packages/{scope}/{name}/org-offer", {
-    ...params,
-    body: { personal_spaces: offer.personal_spaces, all_team_spaces: offer.all_team_spaces },
+export async function setPackageAccess(packageId: string, access: ReachAccess) {
+  const { data } = await client.PUT("/api/packages/{scope}/{name}/access", {
+    params: { path: splitPackageRef(packageId) },
+    body: {
+      all_personal_spaces: access.all_personal_spaces,
+      all_team_spaces: access.all_team_spaces,
+      space_ids: access.space_ids,
+    },
   });
-  return data?.warnings ?? [];
+  return data;
 }
 
-/** Offers each package of `requests` in turn (one `PUT …/org-offer` each), then refreshes every package cache. */
+/** Widens each package of `requests` in turn (one `PUT …/access` each), then refreshes every package cache. */
 export function useOfferOrgClosure() {
   const invalidate = useInvalidatePackageActivation();
   return useMutation({
-    mutationFn: async (requests: { packageId: string; offer: OrgOffer }[]) => {
-      for (const { packageId, offer } of requests) await setOrgOffer(packageId, offer);
+    mutationFn: async (requests: { packageId: string; access: ReachAccess }[]) => {
+      for (const { packageId, access } of requests) await setPackageAccess(packageId, access);
     },
     onSettled: invalidate,
   });

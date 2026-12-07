@@ -19,7 +19,7 @@ installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { $api, client } = await import("../../api/client.ts");
 const { render } = await import("../../test/render.tsx");
-const { useConnectionShare, useConnectionShareAllTeamSpaces, useRenameIntegrationConnection } =
+const { useConnectionShare, useSetConnectionAccess, useRenameIntegrationConnection } =
   await import("../use-integrations.ts");
 const { useRenameMeConnection } = await import("../use-me-connections.ts");
 
@@ -114,24 +114,22 @@ describe("connection update — settles after the list refetch", () => {
   ];
 
   for (const policy of [
-    { packageId: undefined, key: ME_LIST_KEY, route: "/api/me/connections/{connectionId}/shares" },
+    { packageId: undefined, key: ME_LIST_KEY, route: "/api/me/connections/{connectionId}/access" },
     {
       packageId: "@acme/gmail",
       key: SPACE_LIST_KEY,
-      route: "/api/integrations/{packageId}/connections/{connectionId}/shares",
+      route: "/api/integrations/{packageId}/connections/{connectionId}/access",
     },
   ]) {
-    it("saves all-spaces sharing through " + policy.route + " and awaits its refetch", async () => {
+    it("saves the whole access through " + policy.route + " and awaits its refetch", async () => {
       const qc = new QueryClient();
       const list = slowList(qc, policy.key);
       const put = spyOn(client, "PUT");
       put.mockClear();
-      const done = capture(() => useConnectionShareAllTeamSpaces(policy.packageId), qc).mutateAsync(
-        {
-          connectionId: "conn_1",
-          enabled: true,
-        },
-      );
+      const done = capture(() => useSetConnectionAccess(policy.packageId), qc).mutateAsync({
+        connectionId: "conn_1",
+        body: { all_team_spaces: true, space_ids: ["spc_a"] },
+      });
       await Bun.sleep(5);
       expect(status(qc)).toBe("pending");
       expect(put).toHaveBeenCalledWith(policy.route, {
@@ -141,7 +139,7 @@ describe("connection update — settles after the list refetch", () => {
             connectionId: "conn_1",
           },
         },
-        body: { all_team_spaces: true },
+        body: { all_team_spaces: true, space_ids: ["spc_a"] },
       });
       list.release();
       await done;

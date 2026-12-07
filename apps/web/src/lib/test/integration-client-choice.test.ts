@@ -17,7 +17,7 @@ function client(ref: string, over: Partial<IntegrationClient> = {}): Integration
   return {
     client_ref: ref,
     home_space_id: "spc_home",
-    personal_spaces: "none",
+    all_personal_spaces: false,
     all_team_spaces: false,
     space_ids: [],
     actions: { edit: true, delete: true, manage_access: true },
@@ -40,7 +40,7 @@ function client(ref: string, over: Partial<IntegrationClient> = {}): Integration
 /** A client reaching every space of the organization. */
 const everywhere = (ref: string, over: Partial<IntegrationClient> = {}) =>
   client(ref, {
-    personal_spaces: "all",
+    all_personal_spaces: true,
     all_team_spaces: true,
     createdAt: "2026-01-02T00:00:00.000Z",
     ...over,

@@ -145,7 +145,7 @@ describe("catalogueDeeds", () => {
   });
 
   it("offers no removal where an offer reaching every team space would place it again", () => {
-    const offered = sharer({ org_offer: { personal_spaces: "none", all_team_spaces: true } });
+    const offered = sharer({ org_offer: { all_personal_spaces: false, all_team_spaces: true } });
     expect(catalogueDeeds(offered, "spc_guest").revokeHere).toBe(false);
   });
 

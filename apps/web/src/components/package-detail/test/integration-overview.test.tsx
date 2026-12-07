@@ -223,7 +223,7 @@ describe("the integration overview", () => {
       expect(none).not.toContain(t("audience.label"));
       for (const patch of [
         { org_offerable: true },
-        { org_offer: { personal_spaces: "all", all_team_spaces: true } as const },
+        { org_offer: { all_personal_spaces: true, all_team_spaces: true } as const },
       ]) {
         const html = renderOverview([], { entry: patch });
         expect(html).toContain(t("audience.label"));

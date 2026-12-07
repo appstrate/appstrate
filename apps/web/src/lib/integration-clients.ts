@@ -5,12 +5,12 @@
  * space; the ORG list (`org-integrations:configure`) every client of the organization.
  */
 
-import { sameAxes } from "./reach-axes";
 import type {
   IntegrationClient,
   IntegrationClientDefault,
   IntegrationClientList,
 } from "../hooks/use-integrations";
+import type { ReachAccess, ReachAxes } from "./reach-axes";
 
 /** The two routes own the same published edit-modal parameter; only an integration scopes its value by auth. */
 export const EDIT_OAUTH_CLIENT_PARAM = "editOauthClient";
@@ -99,94 +99,30 @@ export function defaultBadges(row: ClientRow, workingSpaceId: string | null): De
 // Access
 // ─────────────────────────────────────────────
 
-/** The two axes of a client's access: `PUT .../access`'s body, and the optional `access` of a registration. */
-export interface ClientAxes {
-  personal_spaces: "none" | "all";
-  all_team_spaces: boolean;
-}
-
-/** A client's access as the dialog edits it: the axes, and the team spaces chosen one by one. */
-export interface ClientAccess extends ClientAxes {
-  space_ids: string[];
-}
-
 /** The access of a client registered for the whole organization. */
-export const WHOLE_ORGANIZATION_ACCESS: ClientAxes = {
-  personal_spaces: "all",
+export const WHOLE_ORGANIZATION_ACCESS: ReachAccess = {
+  all_personal_spaces: true,
   all_team_spaces: true,
+  space_ids: [],
 };
 
 /** It reaches every space of the organization, present and future: what an org default must. */
-export function reachesEverySpace(
-  access: Pick<ClientAccess, "personal_spaces" | "all_team_spaces">,
-) {
-  return access.personal_spaces === "all" && access.all_team_spaces;
+export function reachesEverySpace(access: ReachAxes) {
+  return access.all_personal_spaces && access.all_team_spaces;
 }
 
-/** The access the dialog asks for, normalised: no chosen spaces under the team axis, never the home, sorted, once each. */
-export function normalizeClientAccess(access: ClientAccess, homeSpaceId: string): ClientAccess {
+/** The access the dialog asks for, normalised: never the home, sorted, once each. */
+export function normalizeClientAccess(access: ReachAccess, homeSpaceId: string): ReachAccess {
   return {
-    personal_spaces: access.personal_spaces,
+    all_personal_spaces: access.all_personal_spaces,
     all_team_spaces: access.all_team_spaces,
-    space_ids: access.all_team_spaces
-      ? []
-      : [...new Set(access.space_ids)].filter((id) => id !== homeSpaceId).sort(),
+    space_ids: [...new Set(access.space_ids)].filter((id) => id !== homeSpaceId).sort(),
   };
 }
 
-/** One request of an access change: the axes (`PUT …/access`), or one chosen team space (`PUT`/`DELETE …/shares/{spaceId}`). */
-export type ClientAccessRequest =
-  | { kind: "axes"; body: ClientAxes }
-  | { kind: "add"; spaceId: string }
-  | { kind: "remove"; spaceId: string };
-
-/**
- * The requests that move a client from `current` to `next`, axes first. `stored` are the team
- * spaces it serves one by one (every one under the team axis); `next` names none under the team axis.
- */
-export function clientAccessRequests(
-  current: ClientAxes,
-  next: ClientAccess,
-  stored: readonly string[],
-): ClientAccessRequest[] {
-  const requests: ClientAccessRequest[] = [];
-  if (!sameAxes(current, next)) {
-    requests.push({
-      kind: "axes",
-      body: { personal_spaces: next.personal_spaces, all_team_spaces: next.all_team_spaces },
-    });
-  }
-  if (next.all_team_spaces) return requests;
-  for (const spaceId of next.space_ids) {
-    if (!stored.includes(spaceId)) requests.push({ kind: "add", spaceId });
-  }
-  for (const spaceId of stored) {
-    if (!next.space_ids.includes(spaceId)) requests.push({ kind: "remove", spaceId });
-  }
-  return requests;
-}
-
-/** Whether the change leaves spaces the client reached, so its connections stop serving there. */
-export function accessNarrows(
-  current: ClientAxes,
-  next: ClientAxes,
-  requests: readonly ClientAccessRequest[],
-): boolean {
-  if (current.personal_spaces === "all" && next.personal_spaces !== "all") return true;
-  return requests.some((request) => request.kind === "remove");
-}
-
-/** The team spaces the client serves one by one as stored: every one under the team axis. */
-export function storedClientSpaceIds(
-  client: Pick<ClientAccess, "all_team_spaces" | "space_ids">,
-  teamSpaceIds: readonly string[],
-): readonly string[] {
-  return client.all_team_spaces ? teamSpaceIds : client.space_ids;
-}
-
 /** An axis reaching beyond chosen spaces: every personal space or every team space. */
-export function hasOrgAxis(axes: ClientAxes): boolean {
-  return axes.personal_spaces === "all" || axes.all_team_spaces;
+function hasOrgAxis(axes: ReachAxes): boolean {
+  return axes.all_personal_spaces || axes.all_team_spaces;
 }
 
 /**
@@ -195,8 +131,8 @@ export function hasOrgAxis(axes: ClientAxes): boolean {
  */
 export function orgUnlocksSpaces(
   configuresOrg: boolean,
-  current: ClientAxes,
-  next: ClientAxes,
+  current: ReachAxes,
+  next: ReachAxes,
 ): boolean {
   return configuresOrg && (hasOrgAxis(current) || hasOrgAxis(next));
 }
@@ -353,7 +289,7 @@ export type OAuthClientCreateInput =
  * else (the server refuses any other field); own credentials send a secret, or declare the client
  * public and send none, never a blank the server would have to interpret.
  */
-export function oauthClientCreateBody(input: OAuthClientCreateInput, access?: ClientAxes) {
+export function oauthClientCreateBody(input: OAuthClientCreateInput, access?: ReachAccess) {
   const reach = access ? { access } : {};
   if (input.origin === "platform") return { system_client_ref: input.systemClientRef, ...reach };
   const common = {

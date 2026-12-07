@@ -53,11 +53,11 @@ import {
   oauthClientCreateBody,
   oauthClientFormState,
   WHOLE_ORGANIZATION_ACCESS,
-  type ClientAxes,
   type ClientOrigin,
   type ClientRow,
   type DefaultClientChoice,
 } from "../../lib/integration-clients";
+import type { ReachAccess } from "../../lib/reach-axes";
 import {
   useIntegrationDetail,
   useIntegrationClients,
@@ -159,7 +159,7 @@ type OAuthClientTarget =
       /** The space the registration lives in (sent as `X-Space-Id`). */
       homeSpaceId: string;
       /** The registration's access; its home alone when absent. */
-      access?: ClientAxes;
+      access?: ReachAccess;
     }
   | { mode: "edit"; existing: IntegrationClient };
 

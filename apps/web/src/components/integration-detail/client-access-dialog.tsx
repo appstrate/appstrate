@@ -15,23 +15,19 @@ import {
 } from "../../hooks/use-integrations";
 import { errorMessage } from "../../lib/mutation-error";
 import {
-  accessNarrows,
-  clientAccessRequests,
   clientDisplayName,
   clientSpaceRow,
   normalizeClientAccess,
   orgUnlocksSpaces,
   reachesEverySpace,
-  storedClientSpaceIds,
-  type ClientAccess,
 } from "../../lib/integration-clients";
-
-const PERSONAL_CHOICES = ["none", "all"] as const;
+import { chosenWhenTeamAxisOff, sameAccess } from "../../lib/reach-axes";
+import { reachNarrowing } from "../../lib/reach-narrowing";
+import { ReachNarrowingConfirm } from "../reach-narrowing-confirm";
 
 /**
  * « Gérer l'accès » of one OAuth client: the personal spaces (none or all) and the team spaces
- * (every one, or those chosen) it serves beside its home: `PUT .../access` for the axes, then
- * `PUT`/`DELETE .../shares/{spaceId}` per chosen team space. Both axes of the organization are
+ * (every one, or those chosen) it serves beside its home, saved as one `PUT .../access`. Both axes of the organization are
  * `org-integrations:configure`'s; a team space is added only by whoever configures the
  * integration there, or by that organization administrator once an axis is in play. The org
  * default keeps reaching every space while another client could replace it.
@@ -88,37 +84,35 @@ export function ClientAccessForm({
   const { can } = usePermissions();
   const { targets, isLoading } = useReachSpaceTargets({ teamOnly: true });
   const [axes, setAxes] = useState({
-    personal_spaces: client.personal_spaces,
+    all_personal_spaces: client.all_personal_spaces,
     all_team_spaces: client.all_team_spaces,
   });
-  /** The team spaces ticked once the reader touched one; until then, those the client serves. */
+  /** The team spaces ticked once the reader touched one; until then, those chosen as stored. */
   const [picked, setPicked] = useState<string[] | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const configuresOrg = can("org-integrations:configure");
   const teamSpaces = targets.filter((space) => space.id !== client.home_space_id);
   const teamSpaceIds = teamSpaces.map((space) => space.id);
-  const stored = storedClientSpaceIds(client, teamSpaceIds);
+  const stored = client.space_ids;
   const chosen = picked ?? stored;
-  const draft: ClientAccess = { ...axes, space_ids: [...chosen] };
-  const next = normalizeClientAccess(draft, client.home_space_id);
-  const requests = clientAccessRequests(client, next, stored);
-  const narrows = accessNarrows(client, next, requests);
+  const current = normalizeClientAccess(client, client.home_space_id);
+  const next = normalizeClientAccess({ ...axes, space_ids: [...chosen] }, client.home_space_id);
+  const changed = !sameAccess(current, next);
+  const narrowing = reachNarrowing(current, next, teamSpaceIds);
+  const narrows = narrowing.personal || narrowing.teamSpaceIds.length > 0;
   const defaultLocked = orgDefaultLocked && !reachesEverySpace(next);
   const orgUnlocked = orgUnlocksSpaces(configuresOrg, client, axes);
-  const personalLabel = {
-    none: t("integration.clients.accessDialog.personal.none"),
-    all: t("integration.clients.accessDialog.personal.all"),
-  };
-  const personalHelp = {
-    none: t("integration.clients.accessDialog.personal.noneHelp"),
-    all: t("integration.clients.accessDialog.personal.allHelp"),
-  };
+  const spaceName = (id: string) => targets.find((space) => space.id === id)?.name ?? id;
 
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const save = () =>
     setAccess.mutate(
-      { params: { path: { packageId, clientId: client.client_ref } }, requests },
+      { params: { path: { packageId, clientId: client.client_ref } }, body: next },
       { onSuccess: onClose },
     );
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (narrows) setConfirming(true);
+    else save();
   };
 
   return (
@@ -128,18 +122,19 @@ export function ClientAccessForm({
       isPending={setAccess.isPending}
       error={setAccess.error ? errorMessage(setAccess.error) : null}
       submitLabel={t("btn.save", { ns: "common" })}
-      submitDisabled={requests.length === 0 || defaultLocked || isLoading}
+      submitDisabled={!changed || defaultLocked || isLoading}
       submitTestId={`oauth-client-access-save-${client.client_ref}`}
       formProps={{ className: "flex flex-col gap-5" }}
     >
       <ReachEditor
         personal={{
           title: t("reach.personal.title"),
-          choices: PERSONAL_CHOICES.map((value) => ({ value, label: personalLabel[value] })),
-          value: axes.personal_spaces,
-          onChange: (value) => setAxes((a) => ({ ...a, personal_spaces: value })),
-          help: personalHelp[axes.personal_spaces],
-          disabled: !configuresOrg || setAccess.isPending,
+          value: axes.all_personal_spaces,
+          onChange: configuresOrg
+            ? (all) => setAxes((a) => ({ ...a, all_personal_spaces: all }))
+            : undefined,
+          label: t("reach.personal.label"),
+          help: t("integration.clients.accessDialog.personal.allHelp"),
           note: !configuresOrg && (
             <Alert size="sm" role="note">
               <AlertDescription>
@@ -153,7 +148,11 @@ export function ClientAccessForm({
           title: t("reach.team.title"),
           all: axes.all_team_spaces,
           onAllChange: configuresOrg
-            ? (all) => setAxes((a) => ({ ...a, all_team_spaces: all }))
+            ? (all) => {
+                if (!all && axes.all_team_spaces)
+                  setPicked(chosenWhenTeamAxisOff(chosen, teamSpaceIds));
+                setAxes((a) => ({ ...a, all_team_spaces: all }));
+              }
             : undefined,
           allHelp: t("integration.clients.accessDialog.allTeamsSummary"),
           loading: isLoading,
@@ -168,17 +167,6 @@ export function ClientAccessForm({
                 >
                   <AlertDescription>
                     {t("integration.clients.accessDialog.defaultLocked")}
-                  </AlertDescription>
-                </Alert>
-              )}
-              {narrows && !defaultLocked && (
-                <Alert
-                  size="sm"
-                  variant="warning"
-                  data-testid={`oauth-client-access-narrows-${client.client_ref}`}
-                >
-                  <AlertDescription>
-                    {t("integration.clients.accessDialog.narrowWarning")}
                   </AlertDescription>
                 </Alert>
               )}
@@ -198,6 +186,17 @@ export function ClientAccessForm({
           onToggle: (spaceId, checked) =>
             setPicked(checked ? [...chosen, spaceId] : chosen.filter((id) => id !== spaceId)),
         }}
+      />
+      <ReachNarrowingConfirm
+        open={confirming}
+        narrowing={narrowing}
+        spaceName={spaceName}
+        pending={setAccess.isPending}
+        onConfirm={() => {
+          setConfirming(false);
+          save();
+        }}
+        onCancel={() => setConfirming(false)}
       />
     </FormBody>
   );

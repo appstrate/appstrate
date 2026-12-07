@@ -2,12 +2,11 @@
 
 import { describe, expect, it } from "bun:test";
 import type { IntegrationClient } from "../../hooks/use-integrations";
+import type { ReachAccess } from "../reach-axes.ts";
 import {
   INHERIT_ORG_DEFAULT,
   WHOLE_ORGANIZATION_ACCESS,
-  accessNarrows,
   adoptableSystemClientRefs,
-  clientAccessRequests,
   clientSpaceRow,
   orgUnlocksSpaces,
   clientDisplayName,
@@ -28,9 +27,6 @@ import {
   spaceDefaultBody,
   spaceDefaultChoices,
   spaceDefaultValue,
-  storedClientSpaceIds,
-  type ClientAccess,
-  type ClientAxes,
   type OAuthClientFormInput,
 } from "../integration-clients";
 
@@ -51,7 +47,7 @@ function client(
   return {
     client_ref: ref,
     home_space_id: "spc_home",
-    personal_spaces: "none",
+    all_personal_spaces: false,
     all_team_spaces: false,
     space_ids: [],
     actions: { edit: true, delete: true, manage_access: true },
@@ -74,7 +70,7 @@ function client(
 
 /** A client reaching every space of the organization, present and future. */
 function everywhere(ref: string, over: Partial<IntegrationClient> = {}, spaceIds?: string[]) {
-  return client(ref, { personal_spaces: "all", all_team_spaces: true, ...over }, spaceIds);
+  return client(ref, { all_personal_spaces: true, all_team_spaces: true, ...over }, spaceIds);
 }
 
 /** The list envelope's two fields; with `inherited` the space follows the org default `ref`. */
@@ -471,8 +467,8 @@ describe("clientDisplayName", () => {
 });
 
 describe("access", () => {
-  const access = (over: Partial<ClientAccess> = {}): ClientAccess => ({
-    personal_spaces: "none",
+  const access = (over: Partial<ReachAccess> = {}): ReachAccess => ({
+    all_personal_spaces: false,
     all_team_spaces: false,
     space_ids: [],
     ...over,
@@ -480,39 +476,46 @@ describe("access", () => {
 
   it("registers a whole-organization client with every space", () => {
     expect(WHOLE_ORGANIZATION_ACCESS).toEqual({
-      personal_spaces: "all",
+      all_personal_spaces: true,
       all_team_spaces: true,
+      space_ids: [],
     });
   });
 
   it("reaches every space only with the personal and the team axes both open", () => {
-    expect(reachesEverySpace(access({ personal_spaces: "all", all_team_spaces: true }))).toBe(true);
-    expect(reachesEverySpace(access({ personal_spaces: "all" }))).toBe(false);
+    expect(reachesEverySpace(access({ all_personal_spaces: true, all_team_spaces: true }))).toBe(
+      true,
+    );
+    expect(reachesEverySpace(access({ all_personal_spaces: true }))).toBe(false);
     expect(reachesEverySpace(access({ all_team_spaces: true }))).toBe(false);
     expect(reachesEverySpace(access())).toBe(false);
   });
 
   describe("normalizeClientAccess", () => {
-    it("drops the chosen spaces under all_team_spaces", () => {
+    it("keeps the chosen spaces under all_team_spaces", () => {
       expect(
         normalizeClientAccess(
           access({ all_team_spaces: true, space_ids: ["spc_1", "spc_2"] }),
           "spc_home",
         ),
-      ).toEqual({ personal_spaces: "none", all_team_spaces: true, space_ids: [] });
+      ).toEqual({
+        all_personal_spaces: false,
+        all_team_spaces: true,
+        space_ids: ["spc_1", "spc_2"],
+      });
     });
 
     it("removes the home, dedupes and sorts the chosen spaces", () => {
       expect(
         normalizeClientAccess(
           access({
-            personal_spaces: "all",
+            all_personal_spaces: true,
             space_ids: ["spc_c", "spc_home", "spc_a", "spc_c", "spc_b"],
           }),
           "spc_home",
         ),
       ).toEqual({
-        personal_spaces: "all",
+        all_personal_spaces: true,
         all_team_spaces: false,
         space_ids: ["spc_a", "spc_b", "spc_c"],
       });
@@ -523,93 +526,7 @@ describe("access", () => {
     });
   });
 
-  /** `stored` of the dialog: every team space under the team axis, else the chosen ones. */
-  const requestsFor = (current: ClientAccess, next: ClientAccess, teams: readonly string[]) =>
-    clientAccessRequests(current, next, storedClientSpaceIds(current, teams));
-
-  describe("clientAccessRequests", () => {
-    const teams = ["spc_1", "spc_2", "spc_3"];
-
-    it("sends nothing when nothing changes", () => {
-      expect(requestsFor(access(), access(), teams)).toEqual([]);
-      expect(
-        requestsFor(access({ space_ids: ["spc_1"] }), access({ space_ids: ["spc_1"] }), teams),
-      ).toEqual([]);
-    });
-
-    it("sends the axes alone when only they change", () => {
-      expect(requestsFor(access(), access({ personal_spaces: "all" }), teams)).toEqual([
-        { kind: "axes", body: { personal_spaces: "all", all_team_spaces: false } },
-      ]);
-    });
-
-    it("adds and removes the chosen team spaces one by one, adds first", () => {
-      expect(
-        requestsFor(
-          access({ space_ids: ["spc_1", "spc_2"] }),
-          access({ space_ids: ["spc_2", "spc_3"] }),
-          teams,
-        ),
-      ).toEqual([
-        { kind: "add", spaceId: "spc_3" },
-        { kind: "remove", spaceId: "spc_1" },
-      ]);
-    });
-
-    it("names no space when the team axis turns on, whatever was chosen", () => {
-      expect(
-        requestsFor(access({ space_ids: ["spc_1"] }), access({ all_team_spaces: true }), teams),
-      ).toEqual([{ kind: "axes", body: { personal_spaces: "none", all_team_spaces: true } }]);
-    });
-
-    it("leaving the team axis removes the spaces left unticked from the ones it kept", () => {
-      expect(
-        requestsFor(access({ all_team_spaces: true }), access({ space_ids: ["spc_2"] }), teams),
-      ).toEqual([
-        { kind: "axes", body: { personal_spaces: "none", all_team_spaces: false } },
-        { kind: "remove", spaceId: "spc_1" },
-        { kind: "remove", spaceId: "spc_3" },
-      ]);
-    });
-
-    it("leaving the team axis with every space ticked sends the axes alone", () => {
-      expect(
-        requestsFor(access({ all_team_spaces: true }), access({ space_ids: teams }), teams),
-      ).toEqual([{ kind: "axes", body: { personal_spaces: "none", all_team_spaces: false } }]);
-    });
-  });
-
-  describe("accessNarrows", () => {
-    const teams = ["spc_1", "spc_2"];
-    const narrows = (current: ClientAccess, next: ClientAccess) =>
-      accessNarrows(current, next, requestsFor(current, next, teams));
-
-    it("is true when the personal spaces are no longer all reached", () => {
-      expect(narrows(access({ personal_spaces: "all" }), access())).toBe(true);
-      expect(narrows(access(), access({ personal_spaces: "all" }))).toBe(false);
-    });
-
-    it("is true when leaving the team axis drops a team space, false when every one stays ticked", () => {
-      expect(narrows(access({ all_team_spaces: true }), access({ space_ids: ["spc_1"] }))).toBe(
-        true,
-      );
-      expect(narrows(access({ all_team_spaces: true }), access())).toBe(true);
-      expect(narrows(access({ all_team_spaces: true }), access({ space_ids: teams }))).toBe(false);
-      expect(narrows(access({ space_ids: ["spc_1"] }), access({ all_team_spaces: true }))).toBe(
-        false,
-      );
-    });
-
-    it("is true when a chosen team space is dropped, false when only added", () => {
-      expect(narrows(access({ space_ids: teams }), access({ space_ids: ["spc_2"] }))).toBe(true);
-      expect(narrows(access({ space_ids: ["spc_1"] }), access({ space_ids: teams }))).toBe(false);
-      expect(narrows(access({ space_ids: ["spc_1"] }), access({ space_ids: ["spc_1"] }))).toBe(
-        false,
-      );
-    });
-  });
-
-  describe("clientSpaceRow, storedClientSpaceIds", () => {
+  describe("clientSpaceRow, orgUnlocksSpaces", () => {
     it("locks a space from what is stored, never from the draft", () => {
       // Stored and unticked in the draft: still the governor's to put back.
       expect(clientSpaceRow(["spc_1"], [], "spc_1", false, false)).toEqual({
@@ -629,27 +546,23 @@ describe("access", () => {
     });
 
     it("unlocks for an organization configurer when the stored or drafted access has an org axis", () => {
-      const none = { personal_spaces: "none", all_team_spaces: false } as const;
-      const personal = { personal_spaces: "all", all_team_spaces: false } as const;
-      const teams = { personal_spaces: "none", all_team_spaces: true } as const;
+      const none = { all_personal_spaces: false, all_team_spaces: false } as const;
+      const personal = { all_personal_spaces: true, all_team_spaces: false } as const;
+      const teams = { all_personal_spaces: false, all_team_spaces: true } as const;
       expect(orgUnlocksSpaces(true, none, none)).toBe(false);
       expect(orgUnlocksSpaces(true, personal, none)).toBe(true);
       expect(orgUnlocksSpaces(true, none, teams)).toBe(true);
       expect(orgUnlocksSpaces(false, personal, teams)).toBe(false);
     });
-
-    it("stores every team space under the team axis, else the chosen ones", () => {
-      expect(storedClientSpaceIds(access({ all_team_spaces: true }), ["a", "b"])).toEqual([
-        "a",
-        "b",
-      ]);
-      expect(storedClientSpaceIds(access({ space_ids: ["a"] }), ["a", "b"])).toEqual(["a"]);
-    });
   });
 });
 
 describe("oauthClientCreateBody", () => {
-  const chosen: ClientAxes = { personal_spaces: "all", all_team_spaces: false };
+  const chosen: ReachAccess = {
+    all_personal_spaces: true,
+    all_team_spaces: false,
+    space_ids: ["spc_1"],
+  };
 
   it("sends only the reference when a platform client is adopted", () => {
     expect(oauthClientCreateBody({ origin: "platform", systemClientRef: "sys_a" })).toEqual({

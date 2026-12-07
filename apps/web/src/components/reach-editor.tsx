@@ -2,7 +2,7 @@
 
 /**
  * The one editor of « where does this reach »: the personal-spaces axis (for a subject that has
- * one), the team-spaces axis as « every team space » or « only the chosen ones », and the chosen
+ * one), one checkbox, the team-spaces axis as « every team space » or « only the chosen ones », and the chosen
  * list. A package's audience, an OAuth client's access and a connection's sharing each hand it
  * their own data, permissions and sentences; it reports and owns no state of theirs.
  */
@@ -10,10 +10,9 @@
 import { useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@appstrate/ui/cn";
+import { Checkbox } from "@appstrate/ui/components/checkbox";
 import { Input } from "@appstrate/ui/components/input";
-import { Label } from "@appstrate/ui/components/label";
 import { RadioGroup, RadioGroupItem } from "@appstrate/ui/components/radio-group";
-import { toggleVariants } from "@appstrate/ui/components/toggle";
 import { CheckboxField } from "./app-ui/checkbox-field";
 import { ConfirmModal } from "./confirm-modal";
 import { TextSkeleton } from "./loading-skeletons";
@@ -35,20 +34,22 @@ export interface ReachRow {
   action?: ReactNode;
 }
 
-export interface ReachPersonal<V extends string = string> {
-  title: string;
-  choices: readonly { value: V; label: string }[];
-  value: V;
-  onChange: (value: V) => void;
-  /** The sentence about the chosen one. */
-  help: string;
-  disabled?: boolean;
-  /** A choice that cannot serve, and why: disabled, with the reason under the group. */
-  blocked?: { choice: V; reason: string };
+export interface ReachPersonal {
+  title?: string;
+  /** Every personal space is reached. */
+  value: boolean;
+  /** Absent for a reader who may not change the axis: it then only shows where it stands. */
+  onChange?: (all: boolean) => void;
+  /** The checkbox's name. */
+  label: string;
+  /** The sentence about what ticking means. */
+  help?: ReactNode;
   /** Under the axis (a warning). */
   note?: ReactNode;
-  /** Prefixes the choices' test ids (`<testId>-<value>`) and the axis' (`<testId>-axis`). */
+  /** The checkbox's test id. */
   testId: string;
+  /** The axis cannot be changed, and why: disabled, with the reason under the label. */
+  blocked?: { reason: string };
 }
 
 export interface ReachTeam {
@@ -77,13 +78,7 @@ export interface ReachTeam {
 /** From this many rows on, a search field filters them. */
 const SEARCH_FROM = 8;
 
-export function ReachEditor<V extends string>({
-  personal,
-  team,
-}: {
-  personal?: ReachPersonal<V>;
-  team: ReachTeam;
-}) {
+export function ReachEditor({ personal, team }: { personal?: ReachPersonal; team: ReachTeam }) {
   return (
     <>
       {personal && <PersonalAxis {...personal} />}
@@ -92,72 +87,62 @@ export function ReachEditor<V extends string>({
   );
 }
 
-function PersonalAxis<V extends string>({
+function PersonalAxis({
   title,
-  choices,
   value,
   onChange,
+  label,
   help,
-  disabled,
-  blocked,
   note,
   testId,
-}: ReachPersonal<V>) {
-  const labelId = useId();
+  blocked,
+}: ReachPersonal) {
+  const id = useId();
+  const titleId = useId();
   const helpId = useId();
   const reasonId = useId();
+  const described = [help ? helpId : null, blocked ? reasonId : null].filter(Boolean).join(" ");
+  const disabled = !onChange || !!blocked;
   return (
     <>
       <section className="flex flex-col gap-2">
-        <h3 id={labelId} className="text-sm font-medium">
-          {title}
-        </h3>
-        <RadioGroup
-          aria-labelledby={labelId}
-          aria-describedby={blocked ? `${helpId} ${reasonId}` : helpId}
-          className={cn(
-            "grid grid-cols-1 gap-1",
-            choices.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2",
-          )}
-          value={value}
-          onValueChange={(next) => onChange(next as V)}
-          disabled={disabled}
-          data-testid={`${testId}-axis`}
-        >
-          {choices.map((choice) => {
-            const refused = blocked?.choice === choice.value;
-            return (
-              <Label
-                key={choice.value}
-                className={refused ? "cursor-not-allowed" : "cursor-pointer"}
-              >
-                <RadioGroupItem
-                  value={choice.value}
-                  disabled={refused}
-                  aria-describedby={refused ? reasonId : undefined}
-                  data-testid={`${testId}-${choice.value}`}
-                  className="peer sr-only"
-                />
-                <span
-                  className={cn(
-                    toggleVariants({ variant: "outline" }),
-                    "peer-focus-visible:ring-ring peer-data-checked:bg-accent peer-data-checked:text-accent-foreground h-auto min-h-10 w-full py-2 text-center peer-focus-visible:ring-2 peer-focus-visible:ring-offset-2 peer-disabled:opacity-50",
-                  )}
-                >
-                  {choice.label}
-                </span>
-              </Label>
-            );
-          })}
-        </RadioGroup>
-        <p id={helpId} className="text-muted-foreground text-xs">
-          {help}
-        </p>
-        {blocked && (
-          <p id={reasonId} className="text-muted-foreground text-xs">
-            {blocked.reason}
-          </p>
+        {title && (
+          <h3 id={titleId} className="text-sm font-medium">
+            {title}
+          </h3>
         )}
+        <div className="flex items-start gap-2">
+          <Checkbox
+            id={id}
+            className="mt-0.5"
+            checked={value}
+            disabled={disabled}
+            onCheckedChange={(checked) => onChange?.(checked === true)}
+            aria-describedby={described || undefined}
+            data-testid={testId}
+          />
+          <div className="grid gap-1 leading-none">
+            <label
+              htmlFor={id}
+              className={cn(
+                "text-sm font-medium",
+                disabled ? "cursor-not-allowed opacity-70" : "cursor-pointer",
+              )}
+            >
+              {label}
+            </label>
+            {help && (
+              <p id={helpId} className="text-muted-foreground text-xs">
+                {help}
+              </p>
+            )}
+            {blocked && (
+              <p id={reasonId} className="text-muted-foreground text-xs">
+                {blocked.reason}
+              </p>
+            )}
+          </div>
+        </div>
       </section>
       {note}
     </>

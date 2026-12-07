@@ -25,7 +25,7 @@ import { scopeHeader, spaceHeader } from "../lib/scoping-headers";
 import { splitPackageRef } from "../lib/package-paths";
 import { connectionChoiceBody } from "../lib/integration-server-sync";
 import { clientListsLoading } from "../lib/integration-client-choice";
-import type { ClientAccessRequest } from "../lib/integration-clients";
+import type { ConnectionAccess, ReachAccess } from "../lib/reach-axes";
 
 // Spec-pinned: the generated response shape verbatim (a rename/removal of any non-`manifest`
 // field breaks compilation), narrowing only the freeform AFPS `manifest` to IntegrationManifestView.
@@ -661,9 +661,8 @@ export function useUpdateIntegrationOAuthClient() {
 }
 
 /**
- * Set where a client serves: the axes, then the team spaces one by one (`clientAccessRequests`),
- * stopping at the first refusal. Narrowing withdraws its connections' shares from the spaces left
- * and disables the schedules naming them there.
+ * Replaces a client's whole access. Narrowing withdraws its connections' shares from the spaces
+ * left and disables the schedules naming them there.
  */
 export function useSetIntegrationOAuthClientAccess() {
   const qc = useQueryClient();
@@ -671,28 +670,13 @@ export function useSetIntegrationOAuthClientAccess() {
   return useMutation({
     // The access dialog shows a refusal above its buttons.
     meta: { errorHandledByCaller: true },
-    mutationFn: async ({
-      params,
-      requests,
-    }: {
-      params: ClientPath;
-      requests: ClientAccessRequest[];
-    }) => {
-      for (const request of requests) {
-        if (request.kind === "axes") {
-          await client.PUT("/api/integrations/{packageId}/oauth-clients/{clientId}/access", {
-            params,
-            body: request.body,
-          });
-          continue;
-        }
-        const door = request.kind === "add" ? client.PUT : client.DELETE;
-        await door("/api/integrations/{packageId}/oauth-clients/{clientId}/shares/{spaceId}", {
-          params: { path: { ...params.path, spaceId: request.spaceId } },
-        });
-      }
+    mutationFn: async ({ params, body }: { params: ClientPath; body: ReachAccess }) => {
+      const { data } = await client.PUT(
+        "/api/integrations/{packageId}/oauth-clients/{clientId}/access",
+        { params, body },
+      );
+      return data;
     },
-    // Settled, not succeeded: the requests run in turn, so a later refusal leaves the earlier writes applied.
     onSettled: () => {
       clientsChanged();
       void invalidatePaths(qc, ["/api/integrations/{packageId}/connections"]);
@@ -898,25 +882,33 @@ export function useConnectionShare(
   });
 }
 
-/** Explicit policy, atomically saved with current team-space shares by the server. */
-export function useConnectionShareAllTeamSpaces(packageId?: string, doorSpaceId?: string) {
+/** Replaces a connection's whole access through a space's door (`packageId` set) or the account's. */
+export function useSetConnectionAccess(packageId?: string, doorSpaceId?: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ connectionId, enabled }: { connectionId: string; enabled: boolean }) => {
-      const body = { all_team_spaces: enabled };
+    mutationFn: async ({
+      connectionId,
+      body,
+    }: {
+      connectionId: string;
+      body: ConnectionAccess;
+    }) => {
       if (packageId) {
-        await client.PUT("/api/integrations/{packageId}/connections/{connectionId}/shares", {
+        await client.PUT("/api/integrations/{packageId}/connections/{connectionId}/access", {
           params: { path: { packageId, connectionId } },
           body,
           ...spaceHeader(doorSpaceId),
         });
       } else {
-        await client.PUT("/api/me/connections/{connectionId}/shares", {
+        await client.PUT("/api/me/connections/{connectionId}/access", {
           params: { path: { connectionId } },
           body,
         });
       }
     },
-    onSuccess: () => invalidateIntegrationQueries(qc),
+    onSuccess: () => {
+      invalidateSchedules(qc);
+      return invalidateIntegrationQueries(qc);
+    },
   });
 }

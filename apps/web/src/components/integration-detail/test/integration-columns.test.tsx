@@ -63,7 +63,7 @@ function clientRow(
   const client: IntegrationClient = {
     client_ref: "icl_a",
     home_space_id: "spc_home",
-    personal_spaces: "none",
+    all_personal_spaces: false,
     all_team_spaces: false,
     space_ids: [],
     actions: { edit: true, delete: true, manage_access: true },
@@ -247,12 +247,14 @@ describe("the owner and access columns", () => {
     const access = (over: Partial<IntegrationClient>) =>
       render(<>{clientColumnCell("access")(clientRow(over))}</>);
 
-    expect(access({ personal_spaces: "all", all_team_spaces: true })).toContain("Tous les espaces");
+    expect(access({ all_personal_spaces: true, all_team_spaces: true })).toContain(
+      "Tous les espaces",
+    );
     expect(access({})).toContain("Son espace seulement");
-    expect(access({ personal_spaces: "all", space_ids: ["spc_1", "spc_2"] })).toContain(
+    expect(access({ all_personal_spaces: true, space_ids: ["spc_1", "spc_2"] })).toContain(
       "Tous les espaces personnels · 2 espaces d'équipe",
     );
-    expect(access({ personal_spaces: "all" })).toContain("Tous les espaces personnels");
+    expect(access({ all_personal_spaces: true })).toContain("Tous les espaces personnels");
     expect(access({ all_team_spaces: true })).toContain("Tous les espaces d'équipe");
     expect(access({ space_ids: ["spc_1"] })).toContain("1 espace d'équipe");
   });
@@ -267,7 +269,7 @@ describe("the owner and access columns", () => {
 
 describe("the default-in and connections columns", () => {
   const orgRow: ClientRow = clientRow(
-    { personal_spaces: "all", all_team_spaces: true, connection_count: 3 },
+    { all_personal_spaces: true, all_team_spaces: true, connection_count: 3 },
     { orgDefault: true },
   );
 

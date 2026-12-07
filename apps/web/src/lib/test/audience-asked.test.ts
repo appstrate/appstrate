@@ -22,7 +22,7 @@ describe("whether an activation asks the audience first", () => {
   });
 
   it("never asks a reader who may not offer, nor for a package with an audience or a default", () => {
-    const audience = { personal_spaces: "admins", all_team_spaces: false } as const;
+    const audience = { all_personal_spaces: true, all_team_spaces: false } as const;
     for (const item of [
       pkg({ org_offerable: false }),
       pkg({ org_offer: audience }),
