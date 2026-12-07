@@ -6,6 +6,8 @@ import {
   _setRunLimitsForTesting,
   getPlatformRunLimits,
   getInlineRunLimits,
+  assertRunSizeAllowed,
+  describeRunSizes,
   isRunSizeAllowed,
   resolveAgentResources,
   resolveRunTimeout,
@@ -210,5 +212,58 @@ describe("isRunSizeAllowed", () => {
       true,
       false,
     ]);
+  });
+});
+
+describe("assertRunSizeAllowed", () => {
+  it("passes the ceiling and refuses a size above it, naming run_size", () => {
+    const policy: AgentResourcePolicy = { max_run_size: "m" };
+    expect(() => assertRunSizeAllowed("m", policy)).not.toThrow();
+    let refusal: unknown;
+    try {
+      assertRunSizeAllowed("l", policy);
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toMatchObject({ status: 400, code: "invalid_request", param: "run_size" });
+  });
+});
+
+describe("describeRunSizes", () => {
+  it("lists every size, smallest first, with its allocation and the ceiling's verdict", () => {
+    expect(describeRunSizes(null, { max_run_size: "m" })).toEqual({
+      run_size: null,
+      effective_size: "m",
+      default_size: DEFAULT_RUN_SIZE,
+      max_run_size: "m",
+      sizes: [
+        { size: "s", memory_mb: 1024, cpu: 1, allowed: true },
+        { size: "m", memory_mb: 2048, cpu: 2, allowed: true },
+        { size: "l", memory_mb: 4096, cpu: 2, allowed: false },
+        { size: "xl", memory_mb: 8192, cpu: 4, allowed: false },
+      ],
+    });
+  });
+
+  it("reports the stored size as the effective one when the ceiling allows it", () => {
+    const described = describeRunSizes("xl", { max_run_size: "xl" });
+    expect(described.run_size).toBe("xl");
+    expect(described.effective_size).toBe("xl");
+  });
+
+  it("keeps a stored size above the ceiling and reports the ceiling as effective", () => {
+    const described = describeRunSizes("xl", { max_run_size: "l" });
+    expect(described.run_size).toBe("xl");
+    expect(described.effective_size).toBe("l");
+  });
+
+  it("agrees with resolveAgentResources on the effective size", () => {
+    for (const max of RUN_SIZES) {
+      for (const configured of [null, ...RUN_SIZES]) {
+        expect(describeRunSizes(configured, { max_run_size: max }).effective_size).toBe(
+          resolveAgentResources(configured, { max_run_size: max }).size,
+        );
+      }
+    }
   });
 });

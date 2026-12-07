@@ -66,12 +66,14 @@ import {
 import { toBundleApiError } from "../services/run-launcher/bundle-error-mapping.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
+import { assertRunSizeAllowed, describeRunSizes, runSizeSchema } from "../services/run-limits.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import {
   modelGenerationSettingsSchema,
   reconcileModelGenerationSettings,
 } from "@appstrate/core/model-generation";
 export const proxyIdSchema = z.object({ proxyId: z.string().nullable() }).strict();
+export const agentRunSizeSchema = z.object({ run_size: runSizeSchema.nullable() }).strict();
 export const modelIdSchema = z
   .object({
     modelId: z.string().nullable(),
@@ -483,6 +485,44 @@ export function createAgentsRouter() {
       // (`getSpacePackageSettings`) as GET /agents/:scope/:name/proxy.
       const { proxyId } = await getSpacePackageSettings(scope, agent.id);
       return c.json({ proxyId, resolved: proxyId !== "none" });
+    },
+  );
+
+  // GET /api/agents/:scope/:name/run-size — the agent's run size in this space
+  // and the sizes this instance offers.
+  router.get(
+    `/${SCOPED_PACKAGE_ROUTE}/run-size`,
+    requirePermission("agents", "read"),
+    requireAgent(),
+    async (c) => {
+      const agent = c.get("package");
+      const { runSize } = await getSpacePackageSettings(getSpaceScope(c), agent.id);
+      return c.json(describeRunSizes(runSize));
+    },
+  );
+
+  // PUT /api/agents/:scope/:name/run-size — set the agent's run size in this space.
+  router.put(
+    `/${SCOPED_PACKAGE_ROUTE}/run-size`,
+    requirePermission("agents", "configure"),
+    requireAgent(),
+    async (c) => {
+      const agent = c.get("package");
+      const scope = getSpaceScope(c);
+      const data = await readJsonBody(c, agentRunSizeSchema);
+      if (data.run_size) assertRunSizeAllowed(data.run_size);
+
+      await updateSpacePackage(scope, agent.id, { runSize: data.run_size });
+
+      await recordAuditFromContext(c, {
+        action: "agent.run_size_updated",
+        resourceType: "agent",
+        resourceId: agent.id,
+        after: { runSize: data.run_size },
+      });
+
+      const { runSize } = await getSpacePackageSettings(scope, agent.id);
+      return c.json(describeRunSizes(runSize));
     },
   );
 

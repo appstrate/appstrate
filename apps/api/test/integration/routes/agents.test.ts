@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect, beforeEach, beforeAll, afterAll } from "bun:test";
+import { describe, it, expect, beforeEach, beforeAll, afterAll, afterEach } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
@@ -13,6 +13,7 @@ import {
 } from "../../helpers/auth.ts";
 import {
   seedAgent,
+  seedApiKey,
   seedPackage,
   seedSpacePackage,
   seedOrgModel,
@@ -35,6 +36,7 @@ import {
   updateSpacePackage,
 } from "../../../src/services/space-packages.ts";
 import { createVersionFromDraft } from "../../../src/services/package-versions.ts";
+import { _setRunLimitsForTesting } from "../../../src/services/run-limits.ts";
 import { assertDbCount } from "../../helpers/assertions.ts";
 import { packages, packageVersions, runs, schedules } from "@appstrate/db/schema";
 import { addMemory, upsertPinned } from "../../../src/services/state/package-persistence.ts";
@@ -1786,6 +1788,117 @@ describe("Agents API", () => {
       const getBody = (await get.json()) as { proxyId: string | null; resolved: boolean };
       expect(getBody.proxyId).toBe(body.proxyId);
       expect(getBody.resolved).toBe(body.resolved);
+    });
+  });
+
+  describe("GET + PUT /api/agents/:scope/:name/run-size", () => {
+    const AGENT = "@myorg/sized-agent";
+    const path = `/api/agents/${AGENT}/run-size`;
+    const json = () => ({ ...authHeaders(ctx), "Content-Type": "application/json" });
+    const get = () => app.request(path, { headers: authHeaders(ctx) });
+    const put = (body: unknown, headers: Record<string, string> = json()) =>
+      app.request(path, { method: "PUT", headers, body: JSON.stringify(body) });
+
+    beforeEach(async () => {
+      _setRunLimitsForTesting({}, {});
+      await seedActiveAgent({
+        id: AGENT,
+        orgId: ctx.orgId,
+        createdBy: ctx.user.id,
+        spaceId: ctx.defaultSpaceId,
+      });
+    });
+
+    afterEach(() => {
+      _setRunLimitsForTesting({}, {});
+    });
+
+    it("reports the default size and the catalogue under the default ceiling", async () => {
+      const res = await get();
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        run_size: null,
+        effective_size: "m",
+        default_size: "m",
+        max_run_size: "m",
+        sizes: [
+          { size: "s", memory_mb: 1024, cpu: 1, allowed: true },
+          { size: "m", memory_mb: 2048, cpu: 2, allowed: true },
+          { size: "l", memory_mb: 4096, cpu: 2, allowed: false },
+          { size: "xl", memory_mb: 8192, cpu: 4, allowed: false },
+        ],
+      });
+    });
+
+    it("stores a size, answers the GET's shape, and the GET reflects it", async () => {
+      const res = await put({ run_size: "s" });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(body).toMatchObject({ run_size: "s", effective_size: "s" });
+      expect(await (await get()).json()).toEqual(body);
+      expect((await getSpacePackageSettings(spaceScope(), AGENT)).runSize).toBe("s");
+    });
+
+    it("clears the stored size with null", async () => {
+      await put({ run_size: "s" });
+      const res = await put({ run_size: null });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ run_size: null, effective_size: "m" });
+      expect((await getSpacePackageSettings(spaceScope(), AGENT)).runSize).toBeNull();
+    });
+
+    it("refuses a size above the ceiling and stores nothing", async () => {
+      const res = await put({ run_size: "l" });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ code: "invalid_request", param: "run_size" });
+      expect((await getSpacePackageSettings(spaceScope(), AGENT)).runSize).toBeNull();
+    });
+
+    it("accepts a larger size under a raised ceiling", async () => {
+      _setRunLimitsForTesting({ max_run_size: "xl" }, {});
+      const res = await put({ run_size: "xl" });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        effective_size: string;
+        max_run_size: string;
+        sizes: { allowed: boolean }[];
+      };
+      expect(body.effective_size).toBe("xl");
+      expect(body.max_run_size).toBe("xl");
+      expect(body.sizes.every((size) => size.allowed)).toBe(true);
+    });
+
+    it("keeps a stored size above a lowered ceiling and runs at the ceiling", async () => {
+      _setRunLimitsForTesting({ max_run_size: "xl" }, {});
+      await put({ run_size: "l" });
+      _setRunLimitsForTesting({ max_run_size: "s" }, {});
+      expect(await (await get()).json()).toMatchObject({
+        run_size: "l",
+        effective_size: "s",
+        max_run_size: "s",
+      });
+    });
+
+    it("refuses an invalid value, a missing field and an unknown field", async () => {
+      for (const body of [{ run_size: "xxl" }, {}, { run_size: "s", extra: true }]) {
+        const res = await put(body);
+        expect(`${JSON.stringify(body)}: ${res.status}`).toBe(`${JSON.stringify(body)}: 400`);
+      }
+      expect((await getSpacePackageSettings(spaceScope(), AGENT)).runSize).toBeNull();
+    });
+
+    it("refuses the write to a credential without agents:configure", async () => {
+      const key = await seedApiKey({
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        createdBy: ctx.user.id,
+        scopes: ["agents:read"],
+      });
+      const bearer = { Authorization: `Bearer ${key.rawKey}` };
+      expect((await app.request(path, { headers: bearer })).status).toBe(200);
+      const res = await put({ run_size: "s" }, { ...bearer, "Content-Type": "application/json" });
+      expect(res.status).toBe(403);
+      expect((await getSpacePackageSettings(spaceScope(), AGENT)).runSize).toBeNull();
     });
   });
 

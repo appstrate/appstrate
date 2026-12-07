@@ -287,6 +287,7 @@ describe("runner preset", () => {
       },
       // The agent's config surfaces the run form does not read.
       { label: "proxy", path: `/api/agents/${AGENT_PATH}/proxy` },
+      { label: "run size", path: `/api/agents/${AGENT_PATH}/run-size` },
       // Other package types entirely.
       { label: "skills", path: "/api/packages/skills" },
       { label: "skill detail", path: `/api/packages/skills/${SKILL_ID}` },

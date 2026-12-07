@@ -5,6 +5,43 @@ import { agentNotActiveContent } from "../responses.ts";
 import { AGENT_INPUT_SETTINGS_PROPERTIES } from "../schemas.ts";
 import { ORG_READ_REACH } from "../parameters.ts";
 import { SPACE_ID_RE } from "@appstrate/db/ids";
+import { RUN_SIZES } from "@appstrate/db/schema";
+
+const RUN_SIZE = { type: "string", enum: [...RUN_SIZES] };
+
+/** The run-size resource of an agent in a space, answered by both verbs of `…/run-size`. */
+const AGENT_RUN_SIZE_RESPONSE = {
+  type: "object",
+  required: ["run_size", "effective_size", "default_size", "max_run_size", "sizes"],
+  properties: {
+    run_size: {
+      type: ["string", "null"],
+      enum: [...RUN_SIZES, null],
+      description: "The size stored for this agent in this space; null = the default size.",
+    },
+    effective_size: {
+      ...RUN_SIZE,
+      description:
+        "The size a run launched now gets: the stored or default size, held under the ceiling.",
+    },
+    default_size: RUN_SIZE,
+    max_run_size: { ...RUN_SIZE, description: "The largest size this instance allows." },
+    sizes: {
+      type: "array",
+      description: "Every size, smallest first.",
+      items: {
+        type: "object",
+        required: ["size", "memory_mb", "cpu", "allowed"],
+        properties: {
+          size: RUN_SIZE,
+          memory_mb: { type: "integer" },
+          cpu: { type: "number" },
+          allowed: { type: "boolean", description: "Whether the instance ceiling allows it." },
+        },
+      },
+    },
+  },
+};
 
 const persistenceActorId = {
   name: "actor_id",
@@ -385,6 +422,74 @@ export const agentsPaths = {
               },
             },
           },
+        },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "401": { $ref: "#/components/responses/Unauthorized" },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
+      },
+    },
+  },
+  "/api/agents/{scope}/{name}/run-size": {
+    get: {
+      operationId: "getAgentRunSize",
+      tags: ["Agents"],
+      summary: "Get agent run size",
+      description:
+        "Returns the run size stored for this agent in the current space, the size a run launched now gets, and every size this instance knows with its memory and CPU allocation and whether the instance ceiling allows it.",
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
+        { $ref: "#/components/parameters/PackageScope" },
+        { $ref: "#/components/parameters/PackageName" },
+      ],
+      responses: {
+        "200": {
+          description: "Agent run size",
+          headers: STD_RESPONSE_HEADERS,
+          content: { "application/json": { schema: AGENT_RUN_SIZE_RESPONSE } },
+        },
+        "401": { $ref: "#/components/responses/Unauthorized" },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
+      },
+    },
+    put: {
+      operationId: "setAgentRunSize",
+      tags: ["Agents"],
+      summary: "Set agent run size",
+      description:
+        "Set the run size of this agent in the current space, or null to use the default size. A size above the instance ceiling is a 400 naming `run_size`.",
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
+        { $ref: "#/components/parameters/PackageScope" },
+        { $ref: "#/components/parameters/PackageName" },
+      ],
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["run_size"],
+              properties: {
+                run_size: {
+                  type: ["string", "null"],
+                  enum: [...RUN_SIZES, null],
+                  description: "Run size, or null for the default size",
+                },
+              },
+              additionalProperties: false,
+            },
+          },
+        },
+      },
+      responses: {
+        "200": {
+          description: "Agent run size updated — returns the same resource as the GET",
+          headers: STD_RESPONSE_HEADERS,
+          content: { "application/json": { schema: AGENT_RUN_SIZE_RESPONSE } },
         },
         "400": { $ref: "#/components/responses/ValidationError" },
         "401": { $ref: "#/components/responses/Unauthorized" },
