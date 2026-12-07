@@ -17,8 +17,10 @@ import {
   accessNarrows,
   clientAccessRequests,
   clientDisplayName,
+  clientSpaceRow,
   normalizeClientAccess,
   reachesEverySpace,
+  storedClientSpaceIds,
   type ClientAccess,
 } from "../../lib/integration-clients";
 
@@ -90,7 +92,7 @@ export function ClientAccessForm({
   const configuresOrg = can("org-integrations:configure");
   const teamSpaces = targets.filter((space) => space.id !== client.home_space_id);
   const teamSpaceIds = teamSpaces.map((space) => space.id);
-  const stored = client.all_team_spaces ? teamSpaceIds : client.space_ids;
+  const stored = storedClientSpaceIds(client, teamSpaceIds);
   const chosen = picked ?? stored;
   const draft: ClientAccess = { ...axes, space_ids: [...chosen] };
   const next = normalizeClientAccess(draft, client.home_space_id);
@@ -147,9 +149,7 @@ export function ClientAccessForm({
           testId: `oauth-client-access-team-${client.client_ref}`,
           rows: teamSpaces.map((space) => ({
             space,
-            checked: chosen.includes(space.id),
-            // Locked from what is STORED, never the draft.
-            disabled: !stored.includes(space.id) && !space.governs("integrations:configure"),
+            ...clientSpaceRow(stored, chosen, space.id, space.governs("integrations:configure")),
           })),
           onToggle: (spaceId, checked) =>
             setPicked(checked ? [...chosen, spaceId] : chosen.filter((id) => id !== spaceId)),

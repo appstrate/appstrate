@@ -8,6 +8,7 @@ import {
   accessNarrows,
   adoptableSystemClientRefs,
   clientAccessRequests,
+  clientSpaceRow,
   clientDisplayName,
   clientRows,
   defaultBadges,
@@ -26,6 +27,7 @@ import {
   spaceDefaultBody,
   spaceDefaultChoices,
   spaceDefaultValue,
+  storedClientSpaceIds,
   type ClientAccess,
   type ClientAxes,
   type OAuthClientFormInput,
@@ -522,7 +524,7 @@ describe("access", () => {
 
   /** `stored` of the dialog: every team space under the team axis, else the chosen ones. */
   const requestsFor = (current: ClientAccess, next: ClientAccess, teams: readonly string[]) =>
-    clientAccessRequests(current, next, current.all_team_spaces ? teams : current.space_ids);
+    clientAccessRequests(current, next, storedClientSpaceIds(current, teams));
 
   describe("clientAccessRequests", () => {
     const teams = ["spc_1", "spc_2", "spc_3"];
@@ -603,6 +605,30 @@ describe("access", () => {
       expect(narrows(access({ space_ids: ["spc_1"] }), access({ space_ids: ["spc_1"] }))).toBe(
         false,
       );
+    });
+  });
+
+  describe("clientSpaceRow, storedClientSpaceIds", () => {
+    it("locks a space from what is stored, never from the draft", () => {
+      // Stored and unticked in the draft: still the governor's to put back.
+      expect(clientSpaceRow(["spc_1"], [], "spc_1", false)).toEqual({
+        checked: false,
+        disabled: false,
+      });
+      // Not stored: ticking it needs the permission there, and the tick does not unlock it.
+      expect(clientSpaceRow(["spc_1"], ["spc_2"], "spc_2", false)).toEqual({
+        checked: true,
+        disabled: true,
+      });
+      expect(clientSpaceRow([], [], "spc_2", true).disabled).toBe(false);
+    });
+
+    it("stores every team space under the team axis, else the chosen ones", () => {
+      expect(storedClientSpaceIds(access({ all_team_spaces: true }), ["a", "b"])).toEqual([
+        "a",
+        "b",
+      ]);
+      expect(storedClientSpaceIds(access({ space_ids: ["a"] }), ["a", "b"])).toEqual(["a"]);
     });
   });
 });

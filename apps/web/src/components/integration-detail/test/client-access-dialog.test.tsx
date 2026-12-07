@@ -15,6 +15,8 @@ import type { TestIdProps } from "../../../test/testid-walker.tsx";
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { ClientAccessForm } = await import("../client-access-dialog.tsx");
+const { AccessCell } = await import("../client-cells.tsx");
+const { render } = await import("../../../test/render.tsx");
 const { useSetIntegrationOAuthClientAccess } = await import("../../../hooks/use-integrations.ts");
 const { renderInSpace, testSpace } = await import("../../../test/space-context.ts");
 const { elementsByTestId } = await import("../../../test/testid-walker.tsx");
@@ -160,5 +162,18 @@ describe("ClientAccessForm", () => {
   it("offers nothing to save until something changes", () => {
     const found = rows(client());
     expect(found.get("oauth-client-access-save-icl_1")?.disabled).toBe(true);
+  });
+});
+
+describe("AccessCell", () => {
+  it("sums the client's reach with its home aside: serving only its home reads as such", () => {
+    const row = {
+      client: client({ space_ids: [HOME] }),
+      reachesHere: true,
+      spaceChoice: false,
+      orgDefault: false,
+      defaultSpaceIds: [],
+    };
+    expect(render(<AccessCell row={row} />)).toContain(settingsFr["reach.summary.homeOnly"]);
   });
 });

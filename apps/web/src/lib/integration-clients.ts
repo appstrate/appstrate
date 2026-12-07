@@ -176,6 +176,24 @@ export function accessNarrows(
   return requests.some((request) => request.kind === "remove");
 }
 
+/** The team spaces the client serves one by one as stored: every one under the team axis. */
+export function storedClientSpaceIds(
+  client: Pick<ClientAccess, "all_team_spaces" | "space_ids">,
+  teamSpaceIds: readonly string[],
+): readonly string[] {
+  return client.all_team_spaces ? teamSpaceIds : client.space_ids;
+}
+
+/** One row of the dialog's list: ticked from the draft, locked from what is STORED, never the draft. */
+export function clientSpaceRow(
+  stored: readonly string[],
+  chosen: readonly string[],
+  spaceId: string,
+  governs: boolean,
+): { checked: boolean; disabled: boolean } {
+  return { checked: chosen.includes(spaceId), disabled: !stored.includes(spaceId) && !governs };
+}
+
 // ─────────────────────────────────────────────
 // Defaults
 // ─────────────────────────────────────────────
