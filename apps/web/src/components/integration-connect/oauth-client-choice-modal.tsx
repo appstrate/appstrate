@@ -62,10 +62,7 @@ export function OAuthClientChoiceField({
   onChange: (clientRef: string) => void;
 }) {
   const { t } = useTranslation("settings");
-  const choices = options.choices.map((choice) => ({
-    ...choice,
-    label: choice.name,
-  }));
+  const choices = options.choices;
   const chosen = choices.find((choice) => choice.clientRef === selected);
   return (
     <div className="flex flex-col gap-2">
@@ -73,7 +70,7 @@ export function OAuthClientChoiceField({
       <Select
         value={selected}
         onValueChange={(value) => value && onChange(value)}
-        items={Object.fromEntries(choices.map((choice) => [choice.clientRef, choice.label]))}
+        items={Object.fromEntries(choices.map((choice) => [choice.clientRef, choice.name]))}
       >
         <SelectTrigger id="oauth-client-choice" data-testid="oauth-client-choice">
           <SelectValue />
@@ -81,7 +78,7 @@ export function OAuthClientChoiceField({
         <SelectContent>
           {choices.map((choice) => (
             <SelectItem key={choice.clientRef} value={choice.clientRef}>
-              {choice.label}
+              {choice.name}
             </SelectItem>
           ))}
         </SelectContent>

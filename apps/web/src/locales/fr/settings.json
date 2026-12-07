@@ -1325,7 +1325,7 @@
   "catalogue.addedCount_one": "Ajouté · {{count}} espace d'équipe",
   "catalogue.addedCount_other": "Ajouté · {{count}} espaces d'équipe",
   "catalogue.addedAllTeams": "Ajouté · tous les espaces d'équipe, y compris les prochains",
-  "catalogue.allTeamsShort": "Toutes",
+  "catalogue.allTeamsShort": "Tous",
   "catalogue.col.teamSpaces": "Espaces d'équipe",
   "catalogue.sourceOrg": "{{name}} (organisation)",
   "catalogue.sourceSystem": "Appstrate (système)",

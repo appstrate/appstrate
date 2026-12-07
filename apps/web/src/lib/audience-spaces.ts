@@ -4,10 +4,15 @@
 // snapshot.
 
 import type { LibraryPackageItem, LibraryPlacement, OrgOffer } from "../hooks/use-library";
-import { activationGate, type ActivationRefusal } from "./catalogue-gates";
+import {
+  activationGate,
+  mayRemoveFromSpace,
+  runsIn,
+  type ActivationRefusal,
+} from "./catalogue-gates";
 import type { TeamSpace } from "./team-space";
 import { NO_OFFER, offerNarrows, offerToWrite } from "./org-offer-change";
-import { sameAxes } from "./reach-summary";
+import { sameAxes } from "./reach-axes";
 
 type AudienceRow = Pick<
   LibraryPackageItem,
@@ -57,11 +62,11 @@ function spaceVerb(
   placement: LibraryPlacement | undefined,
   projected: SpaceAfter,
 ): { verb: SpaceVerb | null; refusal: ActivationRefusal | null } {
-  const active = !runs(projected);
-  const gate = activationGate(row, space.id, active);
-  if (gate.allowed) return { verb: active ? "activate" : "deactivate", refusal: null };
+  const turnsOn = !runs(projected);
+  const gate = activationGate(row, space.id, turnsOn);
+  if (gate.allowed) return { verb: turnsOn ? "activate" : "deactivate", refusal: null };
   const shareable =
-    active &&
+    turnsOn &&
     row.home_shareable &&
     space.member &&
     row.home_space_id !== space.id &&
@@ -122,12 +127,9 @@ export function audiencePlan(
     const placement = row.placements.find((entry) => entry.space_id === space.id);
     const projected = projectedAfter(placement, chosen);
     const { verb, refusal } = spaceVerb(row, space, placement, projected);
-    // A placement of its own the reader may take away (an offer reaching the space would place it
-    // again).
+    // An offer reaching every team space would place it again.
     const removable =
-      !chosen.all_team_spaces &&
-      (placement?.via === "shared" || placement?.via === "organization") &&
-      (row.home_shareable || activationGate(row, space.id, false).allowed);
+      !chosen.all_team_spaces && mayRemoveFromSpace(row, space.id, ["shared", "organization"]);
     const tick = verb ? ticks[space.id] : undefined;
     const write =
       removable && removals.has(space.id)
@@ -153,25 +155,21 @@ export function audiencePlan(
     .sort((a, b) => VERB_ORDER[a.verb] - VERB_ORDER[b.verb]);
   // A personal space has no row: its home is switched on directly.
   const home: SaveStep[] =
-    personal &&
-    !offerOnly &&
-    row.placements.find((p) => p.space_id === personal)?.state !== "active"
+    personal && !offerOnly && !runsIn(row, personal)
       ? [{ kind: "space", spaceId: personal, verb: "activate" }]
       : [];
   const working = rows.find((entry) => entry.id === input.activation?.spaceId);
   const narrows = offerNarrows(current, chosen);
   const runningViaOffer = (spaceId: string) =>
-    row.placements.some(
-      (entry) =>
-        entry.space_id === spaceId && entry.via === "organization" && entry.state === "active",
-    );
+    runsIn(row, spaceId) &&
+    row.placements.some((entry) => entry.space_id === spaceId && entry.via === "organization");
   return {
     chosen,
     offerShown,
     allTeams,
     offerOnly,
     rows,
-    /** Spaces that switched the package off while the offer reaches every team space. */
+    /** Spaces whose placement stays switched off once saved. */
     switchedOff: rows.filter((entry) => entry.after === "off").length,
     steps: [
       ...(sameAxes(current, chosen)

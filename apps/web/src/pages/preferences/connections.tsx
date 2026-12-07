@@ -12,7 +12,6 @@ import { SkeletonLine } from "../../components/skeleton-line";
 import { useMyConnections, useRenameMeConnection } from "../../hooks/use-me-connections";
 import { useConnectionShareAllTeamSpaces, useConnectionShare } from "../../hooks/use-integrations";
 import { formatDateField } from "../../lib/format-date";
-import { useTeamSpaceTargets } from "../../hooks/use-team-space-targets";
 import { connectionShareTargets } from "../../lib/connection-share-targets";
 import { EmptyState, EmptyStateAction } from "../../components/page-states";
 import { ItemList } from "../../components/item-list";
@@ -69,8 +68,7 @@ function ConnectionRow({
   const reconnectSpaceId = conn.reconnect_space_id;
   const canShare = conn.allowed_actions.includes("share");
   const canShareAllTeamSpaces = conn.allowed_actions.includes("share_all_team_spaces");
-  const { targets: orgSpaces } = useTeamSpaceTargets({ enabled: canShare });
-  const shareTargets = connectionShareTargets(orgSpaces, conn.shareable_spaces, conn.shared_spaces);
+  const shareTargets = connectionShareTargets(spaces, conn.shareable_spaces, conn.shared_spaces);
 
   const rows: { label: string; value: React.ReactNode }[] = [];
 

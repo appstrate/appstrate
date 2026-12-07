@@ -57,7 +57,8 @@ function cache({
   orgOwner = true,
   library = ["spc_a", "spc_b", "spc_c", "spc_hidden"],
   listed = [
-    testSpace("spc_a", []),
+    // With a space selected `can` reads that space's set: the org permission rides on it.
+    testSpace("spc_a", orgOwner ? ["org-integrations:configure"] : []),
     testSpace("spc_b", ["integrations:configure"]),
     testSpace("spc_c", []),
   ],
@@ -156,7 +157,18 @@ describe("ClientAccessForm", () => {
     expect(html).toContain(settingsFr["integration.clients.accessDialog.orgAxisNote"]);
     expect(html).toContain(ROW("spc_b"));
     const found = rows(client(), cache({ orgOwner: false }));
-    expect(found.get("oauth-client-access-personal-all")).toBeDefined();
+    expect(found.get("oauth-client-access-personal-axis")?.disabled).toBe(true);
+    expect(found.get("oauth-client-access-team-icl_1-axis")).toBeUndefined();
+    expect(rows(client()).get("oauth-client-access-personal-axis")?.disabled).toBeFalsy();
+  });
+
+  it("unlocks every space for the org administrator once an organization axis is in play", () => {
+    // spc_hidden: not served, no grant: locked until the personal axis is open to every space.
+    expect(rows(client()).get(ROW("spc_hidden"))?.disabled).toBe(true);
+    expect(rows(client({ personal_spaces: "all" })).get(ROW("spc_hidden"))?.disabled).toBeFalsy();
+    // Without the organization permission the axis opens nothing.
+    const found = rows(client({ personal_spaces: "all" }), cache({ orgOwner: false }));
+    expect(found.get(ROW("spc_hidden"))?.disabled).toBe(true);
   });
 
   it("offers nothing to save until something changes", () => {

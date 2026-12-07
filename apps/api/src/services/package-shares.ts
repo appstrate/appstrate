@@ -63,12 +63,6 @@ export async function sharePackage(params: {
   const { packageId, spaceId, orgId, placeAs, enabled } = params;
   // `space_packages` has no `org_id`: the org boundary is asserted here.
   return db.transaction(async (tx) => {
-    const [target] = await tx
-      .select({ id: spaces.id })
-      .from(spaces)
-      .where(and(eq(spaces.id, spaceId), eq(spaces.orgId, orgId)))
-      .limit(1);
-    if (!target) throw notFound(`Space '${spaceId}' not found`);
     const pkg = await loadPlaceablePackage(tx, { orgId, spaceId }, packageId);
     const row = await placePackage(tx, pkg, spaceId, { ...placeAs, enabled });
     return {

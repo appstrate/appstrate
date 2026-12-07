@@ -2,11 +2,12 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { FormBody } from "../form-modal";
 import { Modal } from "../modal";
 import { ReachEditor } from "../reach-editor";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
-import { useTeamSpaceTargets } from "../../hooks/use-team-space-targets";
+import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
 import { usePermissions } from "../../hooks/use-permissions";
 import {
   useSetIntegrationOAuthClientAccess,
@@ -19,6 +20,7 @@ import {
   clientDisplayName,
   clientSpaceRow,
   normalizeClientAccess,
+  orgUnlocksSpaces,
   reachesEverySpace,
   storedClientSpaceIds,
   type ClientAccess,
@@ -28,9 +30,11 @@ const PERSONAL_CHOICES = ["none", "all"] as const;
 
 /**
  * « Gérer l'accès » of one OAuth client: the personal spaces (none or all) and the team spaces
- * (every one, or those chosen) it serves beside its home: `PUT .../access` for the axes, then `PUT`/`DELETE .../shares/{spaceId}` per chosen team space. Both
- * axes of the organization are `org-integrations:configure`'s; a team space is added only by whoever
- * configures the integration there. The org default keeps reaching every space while another client could replace it.
+ * (every one, or those chosen) it serves beside its home: `PUT .../access` for the axes, then
+ * `PUT`/`DELETE .../shares/{spaceId}` per chosen team space. Both axes of the organization are
+ * `org-integrations:configure`'s; a team space is added only by whoever configures the
+ * integration there, or by that organization administrator once an axis is in play. The org
+ * default keeps reaching every space while another client could replace it.
  */
 export function ClientAccessDialog({
   packageId,
@@ -82,7 +86,7 @@ export function ClientAccessForm({
 }: ClientAccessProps & { setAccess: ReturnType<typeof useSetIntegrationOAuthClientAccess> }) {
   const { t } = useTranslation("settings");
   const { can } = usePermissions();
-  const { targets, isLoading } = useTeamSpaceTargets({ teamOnly: true });
+  const { targets, isLoading } = useReachSpaceTargets({ teamOnly: true });
   const [axes, setAxes] = useState({
     personal_spaces: client.personal_spaces,
     all_team_spaces: client.all_team_spaces,
@@ -99,6 +103,7 @@ export function ClientAccessForm({
   const requests = clientAccessRequests(client, next, stored);
   const narrows = accessNarrows(client, next, requests);
   const defaultLocked = orgDefaultLocked && !reachesEverySpace(next);
+  const orgUnlocked = orgUnlocksSpaces(configuresOrg, client, axes);
   const personalLabel = {
     none: t("integration.clients.accessDialog.personal.none"),
     all: t("integration.clients.accessDialog.personal.all"),
@@ -135,6 +140,13 @@ export function ClientAccessForm({
           onChange: (value) => setAxes((a) => ({ ...a, personal_spaces: value })),
           help: personalHelp[axes.personal_spaces],
           disabled: !configuresOrg || setAccess.isPending,
+          note: !configuresOrg && (
+            <Alert size="sm" role="note">
+              <AlertDescription>
+                {t("integration.clients.accessDialog.orgAxisNote")}
+              </AlertDescription>
+            </Alert>
+          ),
           testId: "oauth-client-access-personal",
         }}
         team={{
@@ -146,37 +158,47 @@ export function ClientAccessForm({
           allHelp: t("integration.clients.accessDialog.allTeamsSummary"),
           loading: isLoading,
           disabled: setAccess.isPending,
+          note: (
+            <>
+              {defaultLocked && (
+                <Alert
+                  size="sm"
+                  variant="destructive"
+                  data-testid={`oauth-client-access-default-locked-${client.client_ref}`}
+                >
+                  <AlertDescription>
+                    {t("integration.clients.accessDialog.defaultLocked")}
+                  </AlertDescription>
+                </Alert>
+              )}
+              {narrows && !defaultLocked && (
+                <Alert
+                  size="sm"
+                  variant="warning"
+                  data-testid={`oauth-client-access-narrows-${client.client_ref}`}
+                >
+                  <AlertDescription>
+                    {t("integration.clients.accessDialog.narrowWarning")}
+                  </AlertDescription>
+                </Alert>
+              )}
+            </>
+          ),
           testId: `oauth-client-access-team-${client.client_ref}`,
           rows: teamSpaces.map((space) => ({
             space,
-            ...clientSpaceRow(stored, chosen, space.id, space.governs("integrations:configure")),
+            ...clientSpaceRow(
+              stored,
+              chosen,
+              space.id,
+              space.governs("integrations:configure"),
+              orgUnlocked,
+            ),
           })),
           onToggle: (spaceId, checked) =>
             setPicked(checked ? [...chosen, spaceId] : chosen.filter((id) => id !== spaceId)),
         }}
       />
-
-      {!configuresOrg && (
-        <p className="text-muted-foreground text-xs">
-          {t("integration.clients.accessDialog.orgAxisNote")}
-        </p>
-      )}
-      {defaultLocked && (
-        <p
-          className="text-destructive text-sm"
-          data-testid={`oauth-client-access-default-locked-${client.client_ref}`}
-        >
-          {t("integration.clients.accessDialog.defaultLocked")}
-        </p>
-      )}
-      {narrows && !defaultLocked && (
-        <p
-          className="text-warning text-sm"
-          data-testid={`oauth-client-access-narrows-${client.client_ref}`}
-        >
-          {t("integration.clients.accessDialog.narrowWarning")}
-        </p>
-      )}
     </FormBody>
   );
 }

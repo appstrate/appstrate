@@ -47,7 +47,7 @@ import type { ConnectionRow } from "../../lib/connection-rows";
 import { spaceHeader } from "../../lib/scoping-headers";
 import { connectionShareTargets } from "../../lib/connection-share-targets";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
-import { useTeamSpaceTargets } from "../../hooks/use-team-space-targets";
+import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useCanReach } from "../../hooks/use-can-reach";
 import { packageDetailPath } from "../../lib/package-paths";
@@ -187,15 +187,16 @@ export function SharingCell({
   const { on } = useOverviewMode();
   const labelOf = useSpaceLabelOf();
   // Only the owner carries either list.
-  const { targets: orgSpaces } = useTeamSpaceTargets({ enabled: canShare });
+  const { targets: orgSpaces } = useReachSpaceTargets({ enabled: canShare });
   const shareTargets = useMemo(
     () =>
       connectionShareTargets(
         orgSpaces,
         connection.shareable_spaces ?? [],
-        (connection.shared_space_ids ?? []).map((id) => ({ id, name: id })),
+        // A space shared into but absent from the library is named by the reader's own listing.
+        (connection.shared_space_ids ?? []).map((id) => ({ id, name: labelOf(id) ?? id })),
       ),
-    [orgSpaces, connection.shareable_spaces, connection.shared_space_ids],
+    [orgSpaces, connection.shareable_spaces, connection.shared_space_ids, labelOf],
   );
   return (
     <div className="flex min-w-0 flex-col items-start gap-1.5">

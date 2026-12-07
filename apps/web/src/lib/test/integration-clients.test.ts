@@ -9,6 +9,7 @@ import {
   adoptableSystemClientRefs,
   clientAccessRequests,
   clientSpaceRow,
+  orgUnlocksSpaces,
   clientDisplayName,
   clientRows,
   defaultBadges,
@@ -611,16 +612,30 @@ describe("access", () => {
   describe("clientSpaceRow, storedClientSpaceIds", () => {
     it("locks a space from what is stored, never from the draft", () => {
       // Stored and unticked in the draft: still the governor's to put back.
-      expect(clientSpaceRow(["spc_1"], [], "spc_1", false)).toEqual({
+      expect(clientSpaceRow(["spc_1"], [], "spc_1", false, false)).toEqual({
         checked: false,
         disabled: false,
       });
       // Not stored: ticking it needs the permission there, and the tick does not unlock it.
-      expect(clientSpaceRow(["spc_1"], ["spc_2"], "spc_2", false)).toEqual({
+      expect(clientSpaceRow(["spc_1"], ["spc_2"], "spc_2", false, false)).toEqual({
         checked: true,
         disabled: true,
       });
-      expect(clientSpaceRow([], [], "spc_2", true).disabled).toBe(false);
+      expect(clientSpaceRow([], [], "spc_2", true, false).disabled).toBe(false);
+    });
+
+    it("unlocks every space once the organization unlocks them", () => {
+      expect(clientSpaceRow([], [], "spc_2", false, true).disabled).toBe(false);
+    });
+
+    it("unlocks for an organization configurer when the stored or drafted access has an org axis", () => {
+      const none = { personal_spaces: "none", all_team_spaces: false } as const;
+      const personal = { personal_spaces: "all", all_team_spaces: false } as const;
+      const teams = { personal_spaces: "none", all_team_spaces: true } as const;
+      expect(orgUnlocksSpaces(true, none, none)).toBe(false);
+      expect(orgUnlocksSpaces(true, personal, none)).toBe(true);
+      expect(orgUnlocksSpaces(true, none, teams)).toBe(true);
+      expect(orgUnlocksSpaces(false, personal, teams)).toBe(false);
     });
 
     it("stores every team space under the team axis, else the chosen ones", () => {

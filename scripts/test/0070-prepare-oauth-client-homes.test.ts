@@ -125,14 +125,10 @@ describe("0070 — prepare the OAuth client homes", () => {
         {
           space_id: DEFAULT,
           actor_type: "system",
-          action: "integration.oauth_client.deleted",
+          action: "integration.oauth_client.merged",
           resource_type: "integration",
           resource_id: `${GMAIL}#primary#${SPACE_ADOPTION}`,
-          after: {
-            reason: "merged_into_org_adoption",
-            mergedInto: ORG_ADOPTION,
-            repointedConnections: 1,
-          },
+          after: { keptClientId: ORG_ADOPTION, systemClientRef: "google" },
         },
       ]);
     });

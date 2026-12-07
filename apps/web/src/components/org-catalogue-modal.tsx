@@ -97,7 +97,7 @@ import { RailCount } from "./settings/rail-link";
 import { SettingsHeading } from "./settings/settings-heading";
 import {
   placedTeamSpaces,
-  runsInEveryTeamSpace,
+  reachesEveryTeamSpace,
   teamSpacePredicate,
 } from "../lib/org-offer-change";
 
@@ -285,11 +285,11 @@ export function OrgCatalogueModal({
     );
   };
   /**
-   * « Tous les espaces »: `"all"` when it runs in every team space, else the team spaces holding
+   * « Tous les espaces »: `"all"` when it reaches every team space, else the team spaces holding
    * it (`placedTeamSpaces`).
    */
   const teamReachOf = (pkg: LibraryPackageItem): "all" | number =>
-    runsInEveryTeamSpace(pkg) ? "all" : placedTeamSpaces(pkg.placements, isTeamSpace);
+    reachesEveryTeamSpace(pkg) ? "all" : placedTeamSpaces(pkg.placements, isTeamSpace);
   const addStateOf = (item: CardItem) =>
     placementById.get(item.id)?.here === "active" ? "added" : canActivate(item) ? "addable" : null;
   const deedsOf = (item: Pick<CardItem, "id">) => {

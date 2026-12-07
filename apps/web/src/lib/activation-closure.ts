@@ -7,6 +7,7 @@
  */
 
 import type { LibraryPackageItem } from "../hooks/use-library";
+import { runsIn } from "./catalogue-gates";
 
 export interface MissingDependency {
   id: string;
@@ -25,10 +26,7 @@ export function missingIntegrations(
     const row = integrations.find((candidate) => candidate.id === entry.id);
     // Not in the library = invisible to this caller: naming it would leak its existence.
     if (!row) return [];
-    const active = row.placements.some(
-      (placement) => placement.space_id === spaceId && placement.state === "active",
-    );
-    if (active) return [];
+    if (runsIn(row, spaceId)) return [];
     return [{ id: row.id, name: row.name || row.id, activatable: mayActivate(row) }];
   });
 }

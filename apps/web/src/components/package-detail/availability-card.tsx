@@ -89,8 +89,9 @@ export function AvailabilityBadge({
 }
 
 /**
- * {@link AvailabilityCard} while its page loads: the title, the « Dans cet espace » row and the
- * audience line's frame.
+ * {@link AvailabilityCard} while its page loads: the title and the « Dans cet espace » row, the
+ * part every card draws. The audience line stands only where the availability says so, which the
+ * skeleton cannot know.
  */
 export function AvailabilityCardSkeleton() {
   const { t } = useTranslation("settings");
@@ -103,9 +104,6 @@ export function AvailabilityCardSkeleton() {
           size="sm"
         />
       </dl>
-      <div className="border-t p-4">
-        <OrgOfferRowSkeleton />
-      </div>
     </DetailSectionCard>
   );
 }

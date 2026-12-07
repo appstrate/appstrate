@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The deed and state of a Découvrir card: add the package to the working space, or say it is
-// added; in « Tous les espaces », « Gérer l'accès… » beside the team spaces it runs in.
+// added; in « Tous les espaces », « Gérer l'accès… » beside the team spaces holding it.
 
 import { useTranslation } from "react-i18next";
 import { Check, Plus } from "lucide-react";

@@ -13,7 +13,8 @@
  * Dry run by default; a second `--apply`, or a run past `0128`, writes nothing. One transaction:
  * 1. In personal spaces, delete the system-package rows no offer of the organization reaches
  *    (beta.74 left them when an offer was withdrawn), disabling the schedules armed on them as
- *    `withdrawPlacements` does (`package_removed`).
+ *    `withdrawPlacements` does (`package_removed`). Each deleted row is audited by the `system`
+ *    actor as `package.unshared`, `after: { spaceId, reason: offer_reach, disabledScheduleIds? }`.
  * 2. Flag `placed_by_offer` on the unflagged system-package rows the release counts as offer rows
  *    (a personal space, outside the package's home, not active by default). No decision changes.
  * 3. For each `available` offer, write a switched-off row (`enabled = false`) in every space of
@@ -82,11 +83,11 @@ async function runPrepareOfferReach(options: {
             AND ps.enabled AND ${UNREACHED}
           RETURNING ps.id, ps.space_id, ps.package_id`),
       );
-      const deleted = toRows<{ space_id: string; package_id: string }>(
+      const deleted = toRows<{ org_id: string; space_id: string; package_id: string }>(
         await tx.execute(sql`DELETE FROM space_packages sp
           USING packages p, spaces s
           WHERE p.id = sp.package_id AND s.id = sp.space_id AND ${UNREACHED}
-          RETURNING sp.space_id, sp.package_id`),
+          RETURNING s.org_id, sp.space_id, sp.package_id`),
       );
       deleted.sort((a, b) =>
         `${a.package_id} ${a.space_id}`.localeCompare(`${b.package_id} ${b.space_id}`),
@@ -96,6 +97,15 @@ async function runPrepareOfferReach(options: {
           .filter((d) => d.space_id === row.space_id && d.package_id === row.package_id)
           .map((d) => d.id)
           .sort();
+        // As `withdrawPlacements` is audited: `package.unshared`, the schedules it disabled named.
+        await tx.execute(sql`INSERT INTO audit_events
+            (org_id, space_id, actor_type, action, resource_type, resource_id, after)
+          VALUES (${row.org_id}, ${row.space_id}, 'system', 'package.unshared', 'package',
+            ${row.package_id}, ${JSON.stringify({
+              spaceId: row.space_id,
+              reason: "offer_reach",
+              ...(schedules.length > 0 ? { disabledScheduleIds: schedules } : {}),
+            })}::jsonb)`);
         out(
           `  ${row.package_id} in ${row.space_id}: no offer reaches it, row deleted${schedules.length > 0 ? `, schedule(s) disabled: ${schedules.join(", ")}` : ""}`,
         );
@@ -171,7 +181,7 @@ async function runPrepareOfferReach(options: {
     out("0069: nothing to do — drizzle 0128 is applied (`org_package_offers.mode` is gone).");
     return;
   }
-  out(apply ? "0069: APPLIED — committed." : "0069: DRY RUN — nothing to write.");
+  out("0069: APPLIED — committed.");
 }
 
 if (import.meta.main) {

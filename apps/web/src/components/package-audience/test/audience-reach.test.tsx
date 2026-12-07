@@ -139,6 +139,8 @@ describe("AudienceReach", () => {
       "audience-personal-",
     );
     expect(controls({ offerEditable: false }).get("audience-space-axis")).toBeUndefined();
+    expect(controls({ offerEditable: false }).get("audience-personal-axis")?.disabled).toBe(true);
+    expect(controls().get("audience-personal-axis")?.disabled).toBeFalsy();
   });
 
   it("warns, per axis, where the save stops the package", () => {

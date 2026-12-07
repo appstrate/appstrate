@@ -152,34 +152,40 @@ export function OAuthClientRedirectFields({
   );
 }
 
+/** What the modal does: register a client in a home space, or edit one that has its own. */
+type OAuthClientTarget =
+  | {
+      mode: "create";
+      /** The space the registration lives in (sent as `X-Space-Id`). */
+      homeSpaceId: string;
+      /** The registration's access; its home alone when absent. */
+      access?: ClientAxes;
+    }
+  | { mode: "edit"; existing: IntegrationClient };
+
 function OAuthClientModal({
-  homeSpaceId,
-  access,
+  target,
   packageId,
   authKey,
   authDecl,
-  mode,
-  existing,
   platformRedirectUri,
   systemClientRefs,
   onClose,
 }: {
-  /** The space a registration lives in (sent as `X-Space-Id`); unused by an edit. */
-  homeSpaceId: string;
-  /** A registration's access; its home alone when absent. */
-  access?: ClientAxes;
+  target: OAuthClientTarget;
   packageId: string;
   authKey: string;
   authDecl?: IntegrationManifestAuth;
-  mode: "create" | "edit";
-  existing?: IntegrationClient;
   platformRedirectUri: string;
   /** The platform clients this registration may still adopt. */
   systemClientRefs: readonly string[];
   onClose: () => void;
 }) {
   const { t } = useTranslation("settings");
-  const homeLabel = useSpaceLabelOf()(homeSpaceId);
+  const { mode } = target;
+  const existing = target.mode === "edit" ? target.existing : undefined;
+  const access = target.mode === "create" ? target.access : undefined;
+  const homeLabel = useSpaceLabelOf()(target.mode === "create" ? target.homeSpaceId : null);
   const create = useCreateIntegrationOAuthClient();
   const update = useUpdateIntegrationOAuthClient();
   const mutation = mode === "create" ? create : update;
@@ -230,7 +236,7 @@ function OAuthClientModal({
     // and flip a confidential client public, for an edit that only meant to
     // change the redirect URI.
     const method = publicClient ? { token_endpoint_auth_method: "none" as const } : {};
-    if (mode === "create") {
+    if (target.mode === "create") {
       const body = oauthClientCreateBody(
         adopting
           ? { origin: "platform", systemClientRef }
@@ -238,7 +244,7 @@ function OAuthClientModal({
         access,
       );
       create.mutate(
-        { params: { path: { packageId, authKey } }, homeSpaceId, body },
+        { params: { path: { packageId, authKey } }, homeSpaceId: target.homeSpaceId, body },
         { onSuccess: onClose },
       );
     } else {
@@ -254,7 +260,7 @@ function OAuthClientModal({
             : {}),
       };
       update.mutate(
-        { params: { path: { packageId, clientId: existing!.client_ref } }, body },
+        { params: { path: { packageId, clientId: target.existing.client_ref } }, body },
         { onSuccess: onClose },
       );
     }
@@ -664,17 +670,18 @@ export function ClientsTable({
       {modal && (
         <OAuthClientModal
           key={modal.mode === "edit" ? modal.client.client_ref : `create-${modal.target}`}
-          homeSpaceId={modal.mode === "create" ? homeOf(modal.target) : ""}
-          access={
-            modal.mode === "create" && modal.target === "org"
-              ? WHOLE_ORGANIZATION_ACCESS
-              : undefined
+          target={
+            modal.mode === "create"
+              ? {
+                  mode: "create",
+                  homeSpaceId: homeOf(modal.target),
+                  access: modal.target === "org" ? WHOLE_ORGANIZATION_ACCESS : undefined,
+                }
+              : { mode: "edit", existing: modal.client }
           }
           packageId={packageId}
           authKey={authKey}
           authDecl={authDecl}
-          mode={modal.mode}
-          existing={modal.mode === "edit" ? modal.client : undefined}
           platformRedirectUri={platformRedirectUri}
           systemClientRefs={adoptableSystemClientRefs(
             systemClients.map((option) => option.system_client_ref),

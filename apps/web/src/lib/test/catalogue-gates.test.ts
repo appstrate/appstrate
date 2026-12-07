@@ -144,6 +144,11 @@ describe("catalogueDeeds", () => {
     expect(catalogueDeeds(row("forbidden"), "spc_guest").revokeHere).toBe(false);
   });
 
+  it("offers no removal where an offer reaching every team space would place it again", () => {
+    const offered = sharer({ org_offer: { personal_spaces: "none", all_team_spaces: true } });
+    expect(catalogueDeeds(offered, "spc_guest").revokeHere).toBe(false);
+  });
+
   it("offers no removal in « Tous les espaces »: the dialog removes there", () => {
     const recipient = packageRow("agent", placements, {
       activation: [{ spaceId: "spc_guest", activate: "allowed", deactivate: "allowed" }],
@@ -231,6 +236,27 @@ describe("mayRemoveFromSpace", () => {
   it("follows the switch's deactivation verdict: refused there, refused here", () => {
     const row = packageRow("skill", placements, { activation: verdicts("forbidden") });
     expect(mayRemoveFromSpace(row, "spc_guest")).toBe(false);
+  });
+
+  it("is open to the home's sharer wherever a placement stands, whatever the switch's verdict", () => {
+    const row = packageRow(
+      "skill",
+      [...placements, placement("spc_offer", "organization", "active")],
+      {
+        home_shareable: true,
+        activation: verdicts("forbidden"),
+      },
+    );
+    expect(mayRemoveFromSpace(row, "spc_guest")).toBe(true);
+    expect(mayRemoveFromSpace(row, "spc_home")).toBe(false);
+  });
+
+  it("leaves an offer placement alone unless the caller counts it (the offer would place it again)", () => {
+    const row = packageRow("skill", [placement("spc_offer", "organization", "active")], {
+      activation: [{ spaceId: "spc_offer", activate: "allowed", deactivate: "allowed" }],
+    });
+    expect(mayRemoveFromSpace(row, "spc_offer")).toBe(false);
+    expect(mayRemoveFromSpace(row, "spc_offer", ["shared", "organization"])).toBe(true);
   });
 
   it("is closed at home, for a system package, and for a space the package is not in", () => {

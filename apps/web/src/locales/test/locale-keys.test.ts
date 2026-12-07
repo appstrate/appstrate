@@ -99,7 +99,7 @@ for (const keys of en.values()) for (const k of Object.keys(keys)) allKeys.add(k
  * `t("filter.agent")` would resolve against `filter.agent_output` and ship a
  * raw key string to the UI. The `_context` form is accepted for the one context the
  * bundles use, a package's type (`t(key, { context: "integration" })`), and only by the
- * dead-key guard: a variant is live while its base key is referenced.
+ * dead-key guard: a variant is live while its base key is called with a `context` option.
  */
 const PLURAL_SUFFIX = /_(zero|one|two|few|many|other)$/;
 const CONTEXT_SUFFIX = /_integration$/;
@@ -324,6 +324,42 @@ function isReferenced(key: string): boolean {
   return false;
 }
 
+/**
+ * Context variants whose base key reaches `t()` through a lookup map, which no literal call site
+ * shows: `t(PERSONAL_SPACES_KEYS[value].help, { context: type })` in
+ * components/package-audience/audience-reach.tsx.
+ */
+const CONTEXT_CALLED_VIA_MAP = new Set([
+  "audience.personal.admins.help",
+  "audience.personal.all.help",
+]);
+
+const SOURCE_TEXTS = SOURCES.map((f) => readFileSync(f, "utf8"));
+
+/** Whether some `t("base", { …context… })` call exists: the only way a `_integration` variant resolves. */
+function isCalledWithContext(base: string): boolean {
+  if (CONTEXT_CALLED_VIA_MAP.has(base)) return true;
+  const keyForms = ["", ...[...en.keys()].map((k) => `${k}:`)].map((ns) => ns + base);
+  return SOURCE_TEXTS.some((src) =>
+    ['"', "'", "`"].some((quote) =>
+      keyForms.some((form) => {
+        const literal = quote + form + quote;
+        let at = src.indexOf(literal);
+        while (at !== -1) {
+          const after = src.slice(at + literal.length, at + literal.length + 200);
+          if (/^\s*,\s*\{[^}]*\bcontext\b/.test(after)) return true;
+          // `t("key", options)` with `const options = { …context… }` in the same file.
+          const named = /^\s*,\s*(\w+)\s*\)/.exec(after)?.[1];
+          if (named && new RegExp(`\\b${named}\\s*=\\s*\\{[^}]*\\bcontext\\b`).test(src))
+            return true;
+          at = src.indexOf(literal, at + 1);
+        }
+        return false;
+      }),
+    ),
+  );
+}
+
 /** An entry's optional `namespace:` qualifier, and the key head it shields. */
 function parsePrefix(entry: string): { ns: string | null; head: string } {
   const qualified = /^([\w-]+):(.+)$/.exec(entry);
@@ -349,10 +385,12 @@ describe("declared keys", () => {
         .filter(({ ns, key }) => !isShielded(ns, key))
         .filter(({ key }) => {
           const unplural = key.replace(PLURAL_SUFFIX, "");
+          const base = unplural.replace(CONTEXT_SUFFIX, "");
+          const contextVariant = base !== unplural;
           return (
             !isReferenced(key) &&
             !isReferenced(unplural) &&
-            !isReferenced(unplural.replace(CONTEXT_SUFFIX, ""))
+            !(contextVariant && isCalledWithContext(base))
           );
         })
         .map(({ ns, key }) => `${ns}:${key}`)

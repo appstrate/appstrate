@@ -7,33 +7,23 @@
  * organization (`offerReachesSpaceSql`).
  */
 
-import {
-  and,
-  asc,
-  eq,
-  exists,
-  inArray,
-  isNotNull,
-  isNull,
-  ne,
-  or,
-  sql,
-  type SQLWrapper,
-} from "drizzle-orm";
+import { and, asc, eq, exists, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { orgPackageOffers, packages, schedules, spacePackages, spaces } from "@appstrate/db/schema";
-import type { OfferPersonalSpaces } from "@appstrate/db/schema";
 import type { OrgOfferWire } from "@appstrate/shared-types";
 import { lockOrganizationRow, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import { disableSchedules } from "./schedules-naming-connection.ts";
-import { adminPersonalSpaceSql, reachesKind, reachesSpaceSql, SPACE_KINDS } from "./space-reach.ts";
+import {
+  adminPersonalSpaceSql,
+  reachesKind,
+  reachesSpaceSql,
+  SPACE_KINDS,
+  type ReachAxes,
+} from "./space-reach.ts";
 
 /** An offer to the organization (`org_package_offers`). Never both `none` and `false`. */
-export type OrgOffer = {
-  personalSpaces: OfferPersonalSpaces;
-  allTeamSpaces: boolean;
-};
+export type OrgOffer = ReachAxes;
 
 export function orgOfferWire(offer: OrgOffer | null): OrgOfferWire | null {
   return offer === null
@@ -267,16 +257,21 @@ export async function withdrawPlacement(
 }
 
 /**
- * The one delete of `space_packages` rows. Schedules go off first, while a `spaceIds` subquery
- * still sees the rows; re-placing does not re-arm them. The caller removes their jobs once
- * committed.
+ * The one delete of `space_packages` rows: the rows of `packageId` in `spaceIds` go, then its armed
+ * schedules there (row lock before schedule lock, as `assertScheduleAgentActive` and the
+ * input-settings writers take them); re-placing does not re-arm them. The caller removes their
+ * jobs once committed.
  */
 export async function withdrawPlacements(
   tx: Tx,
   packageId: string,
-  spaceIds: SQLWrapper | string[],
+  spaceIds: string[],
 ): Promise<{ removedSpaceIds: string[]; disabledScheduleIds: string[] }> {
-  // The one place a placement loss turns schedules off: lock the armed ones, disable them.
+  if (spaceIds.length === 0) return { removedSpaceIds: [], disabledScheduleIds: [] };
+  const removed = await tx
+    .delete(spacePackages)
+    .where(and(eq(spacePackages.packageId, packageId), inArray(spacePackages.spaceId, spaceIds)))
+    .returning({ spaceId: spacePackages.spaceId });
   const armed = await tx
     .select({ id: schedules.id })
     .from(schedules)
@@ -291,9 +286,5 @@ export async function withdrawPlacements(
     .for("update");
   const disabledScheduleIds = armed.map((row) => row.id);
   await disableSchedules(tx, disabledScheduleIds, "package_removed");
-  const removed = await tx
-    .delete(spacePackages)
-    .where(and(eq(spacePackages.packageId, packageId), inArray(spacePackages.spaceId, spaceIds)))
-    .returning({ spaceId: spacePackages.spaceId });
   return { removedSpaceIds: removed.map((row) => row.spaceId), disabledScheduleIds };
 }

@@ -8,7 +8,7 @@
  * which a personal space's reach changes), `space_packages`.
  */
 
-import { and, eq, isNull, ne, not, or, type SQL } from "drizzle-orm";
+import { and, asc, eq, isNull, ne, not, or, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { orgPackageOffers, packages, spacePackages, spaces } from "@appstrate/db/schema";
@@ -31,7 +31,6 @@ import { selectorlessAgentManifest } from "./agent-version-resolver.ts";
 import { usedIntegrations } from "./integration-connection-resolver.ts";
 import type { PackageType } from "@appstrate/core/validation";
 import { lockOrganizationRow, type Tx } from "../lib/db-helpers.ts";
-import { loadReachSpaces, teamSpacesBesides } from "./space-reach.ts";
 
 async function loadOfferablePackage(
   tx: Tx,
@@ -59,7 +58,7 @@ async function retractOfferFromSpaces(
   pkg: { id: string; homeSpaceId: string | null },
   lost: SQL | undefined,
 ): Promise<string[]> {
-  const leaving = tx
+  const leaving = await tx
     .select({ id: spaces.id })
     .from(spaces)
     .leftJoin(
@@ -74,7 +73,8 @@ async function retractOfferFromSpaces(
         or(isNull(standingRow.packageId), eq(standingRow.placedByOffer, true)),
       ),
     );
-  return (await withdrawPlacements(tx, pkg.id, leaving)).disabledScheduleIds;
+  const spaceIds = leaving.map((row) => row.id);
+  return (await withdrawPlacements(tx, pkg.id, spaceIds)).disabledScheduleIds;
 }
 
 /**
@@ -87,7 +87,19 @@ async function keepTeamSpaces(
   pkg: { id: string; homeSpaceId: string | null },
   actor: string,
 ): Promise<string[]> {
-  const teamSpaces = teamSpacesBesides(pkg.homeSpaceId, await loadReachSpaces(orgId, tx));
+  const teamSpaces = (
+    await tx
+      .select({ id: spaces.id })
+      .from(spaces)
+      .where(
+        and(
+          eq(spaces.orgId, orgId),
+          isNull(spaces.ownerUserId),
+          pkg.homeSpaceId === null ? undefined : ne(spaces.id, pkg.homeSpaceId),
+        ),
+      )
+      .orderBy(asc(spaces.id))
+  ).map((row) => row.id);
   const kept = await upsertPlacements(tx, pkg.id, teamSpaces, { sharedBy: actor, enabled: true });
   return kept.map((row) => row.spaceId);
 }

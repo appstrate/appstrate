@@ -692,7 +692,8 @@ export function useSetIntegrationOAuthClientAccess() {
         });
       }
     },
-    onSuccess: () => {
+    // Settled, not succeeded: the requests run in turn, so a later refusal leaves the earlier writes applied.
+    onSettled: () => {
       clientsChanged();
       void invalidatePaths(qc, ["/api/integrations/{packageId}/connections"]);
       invalidateSchedules(qc);

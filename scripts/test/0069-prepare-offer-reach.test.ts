@@ -169,13 +169,30 @@ describe("0069 — prepare the offer reach", () => {
         },
       },
     ]);
+    // The deleted row is audited as a withdrawal is, naming the schedule it disabled.
+    expect(
+      await query(
+        dataDir,
+        `SELECT org_id, space_id, actor_type, resource_type, resource_id, after FROM audit_events
+         WHERE action = 'package.unshared'`,
+      ),
+    ).toEqual([
+      {
+        org_id: ORG,
+        space_id: MINE,
+        actor_type: "system",
+        resource_type: "package",
+        resource_id: SYS_PLACED,
+        after: { spaceId: MINE, reason: "offer_reach", disabledScheduleIds: ["sch_0069_mine"] },
+      },
+    ]);
     expect(
       await query(
         dataDir,
         "SELECT org_id, resource_id FROM audit_events WHERE actor_type = 'system' ORDER BY resource_id",
       ),
     ).toEqual(
-      [BARE, RUNTIME_INT, SKILL, SYS_INT, SYS_SKILL].map((id) => ({
+      [BARE, RUNTIME_INT, SKILL, SYS_INT, SYS_PLACED, SYS_SKILL].map((id) => ({
         org_id: ORG,
         resource_id: id,
       })),

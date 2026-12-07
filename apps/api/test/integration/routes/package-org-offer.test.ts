@@ -542,6 +542,33 @@ describe("the offer reach", () => {
     expect((await scheduleOf(scheduleIds[admin.personalSpaceId]!)).enabled).toBe(true);
   });
 
+  it("narrowing the personal axis disables a schedule armed where the offer alone placed the package", async () => {
+    const headers = admin.headers(teamId);
+    await offer(headers, AGENT);
+    const armed = await armedIn(member.personalSpaceId);
+    expect(await rowIn(member.personalSpaceId, AGENT)).toBeUndefined();
+
+    expect((await offer(headers, AGENT, { ...EVERYWHERE, personal_spaces: "admins" })).status).toBe(
+      200,
+    );
+    await expectRemoved(armed.id);
+    const [changed] = await auditsOf("package.offer_changed");
+    expect(changed?.after).toMatchObject({ disabledScheduleIds: [armed.id] });
+  });
+
+  it("a row a space writes with no offer reaching it is its own, and outlives a later offer", async () => {
+    await configure(member.personalSpaceId, CATALOG_SSH);
+    expect(await rowIn(member.personalSpaceId, CATALOG_SSH)).toMatchObject({
+      placedByOffer: false,
+    });
+    const headers = admin.headers(teamId);
+    expect((await offer(headers, CATALOG_SSH, PERSONAL)).status).toBe(201);
+    expect((await withdraw(headers, CATALOG_SSH)).status).toBe(204);
+    expect(await rowIn(member.personalSpaceId, CATALOG_SSH)).toMatchObject({
+      placedByOffer: false,
+    });
+  });
+
   describe("when the owner of a personal space changes role", () => {
     const setRole = (userId: string, role: string) =>
       app.request(`/api/orgs/${ctx.orgId}/members/${userId}`, {

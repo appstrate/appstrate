@@ -2,7 +2,8 @@
 
 import { describe, expect, it } from "bun:test";
 import i18n, { i18nReady } from "../../i18n.ts";
-import { reachSummaryText, sameAxes, type ReachAxes } from "../reach-summary.ts";
+import type { ReachAxes } from "../reach-axes.ts";
+import { reachSummaryText } from "../reach-summary.ts";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -14,16 +15,6 @@ const axes = (over: Partial<ReachAxes> = {}): ReachAxes => ({
 });
 const text = (a: ReachAxes, chosen: string[] = [], home: string | null = null) =>
   reachSummaryText(i18n.t.bind(i18n), a, chosen, home, "nulle part");
-
-describe("sameAxes", () => {
-  it("compares both axes", () => {
-    expect(sameAxes(axes({ personal_spaces: "all" }), axes({ personal_spaces: "all" }))).toBe(true);
-    expect(sameAxes(axes(), axes({ all_team_spaces: true }))).toBe(false);
-    expect(sameAxes(axes({ personal_spaces: "admins" }), axes({ personal_spaces: "all" }))).toBe(
-      false,
-    );
-  });
-});
 
 describe("reachSummaryText", () => {
   it("says everywhere, or joins the personal and team parts, one rule for every subject", () => {

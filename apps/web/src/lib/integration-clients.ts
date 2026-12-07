@@ -5,7 +5,7 @@
  * space; the ORG list (`org-integrations:configure`) every client of the organization.
  */
 
-import { sameAxes } from "./reach-summary";
+import { sameAxes } from "./reach-axes";
 import type {
   IntegrationClient,
   IntegrationClientDefault,
@@ -184,14 +184,38 @@ export function storedClientSpaceIds(
   return client.all_team_spaces ? teamSpaceIds : client.space_ids;
 }
 
-/** One row of the dialog's list: ticked from the draft, locked from what is STORED, never the draft. */
+/** An axis reaching beyond chosen spaces: every personal space or every team space. */
+export function hasOrgAxis(axes: ClientAxes): boolean {
+  return axes.personal_spaces === "all" || axes.all_team_spaces;
+}
+
+/**
+ * Whether the caller may change any space of the client: whoever configures the organization,
+ * once the stored or the drafted access has an organization axis (as the server's check does).
+ */
+export function orgUnlocksSpaces(
+  configuresOrg: boolean,
+  current: ClientAxes,
+  next: ClientAxes,
+): boolean {
+  return configuresOrg && (hasOrgAxis(current) || hasOrgAxis(next));
+}
+
+/**
+ * One row of the dialog's list: ticked from the draft, locked from what is STORED, never the
+ * draft. A row not stored is the governor's of that space alone, unless the organization unlocks it.
+ */
 export function clientSpaceRow(
   stored: readonly string[],
   chosen: readonly string[],
   spaceId: string,
   governs: boolean,
+  orgUnlocked: boolean,
 ): { checked: boolean; disabled: boolean } {
-  return { checked: chosen.includes(spaceId), disabled: !stored.includes(spaceId) && !governs };
+  return {
+    checked: chosen.includes(spaceId),
+    disabled: !stored.includes(spaceId) && !governs && !orgUnlocked,
+  };
 }
 
 // ─────────────────────────────────────────────

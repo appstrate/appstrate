@@ -189,10 +189,11 @@ export function usePackageActions({
     onSelect: () => setRemoving(spaceId),
     disabled: placement.pending,
   };
-  // « Gérer l'accès… » (`mayOpenAudience` on the organization library row, as the availability
-  // card's « Modifier »); the detail's verdicts answer before the library. Its owner section is
-  // where the home moves, for a reader who may edit the package.
-  const audienceOpen = detail?.home_shareable === true || isMutable || across.audience;
+  // « Gérer l'accès… »: `mayOpenAudience` on the organization library row, as the availability
+  // card's « Modifier », or the detail's own verdicts for the same facts (`home_shareable`,
+  // `home_writable`) while the library is not there. Access is the package's, not the version's
+  // or the source's: neither `isHistoricalVersion` nor `isOwned` gates it.
+  const audienceOpen = across.audience || detail?.home_shareable === true || canWrite;
 
   const useInAgentEntry = deedEntry(
     deedOfAction(

@@ -6,7 +6,9 @@ import {
   NO_OFFER,
   offerNarrows,
   offerToWrite,
+  placedTeamSpaceIds,
   placedTeamSpaces,
+  reachesEveryTeamSpace,
   teamSpacePredicate,
   widenOffer,
 } from "../org-offer-change.ts";
@@ -70,15 +72,18 @@ describe("placedTeamSpaces, teamSpacePredicate", () => {
   const place = (id: string, via: LibraryPlacement["via"], state: LibraryPlacement["state"]) =>
     ({ space_id: id, via, state, shared_by: null }) satisfies LibraryPlacement;
 
-  it("counts the home and the placements, on or off, the offer's included, and not the personal spaces", () => {
+  it("counts the placements, on or off, the offer's included, and not the home, an absent one or a personal space", () => {
     const placements = [
       place("spc_home", "home", "active"),
       place("spc_shared", "shared", "inactive"),
       place("spc_offer", "organization", "active"),
       place("spc_me", "home", "active"),
       place("spc_system", "system", "none"),
+      place("spc_personal", "shared", "active"),
     ];
-    expect(placedTeamSpaces(placements, (spaceId) => spaceId !== "spc_me")).toBe(3);
+    const isTeamSpace = (spaceId: string) => spaceId !== "spc_personal";
+    expect(placedTeamSpaceIds(placements, isTeamSpace)).toEqual(["spc_shared", "spc_offer"]);
+    expect(placedTeamSpaces(placements, isTeamSpace)).toBe(2);
   });
 
   it("excludes every listed personal space and counts an unresolved one as a team space", () => {
@@ -90,5 +95,14 @@ describe("placedTeamSpaces, teamSpacePredicate", () => {
     const ids = ["spc_team", "spc_mine", "spc_orphan", "spc_unlisted"];
     expect(ids.map(isTeamSpace)).toEqual([true, false, false, true]);
     expect(teamSpacePredicate(undefined)("spc_any")).toBe(true);
+  });
+});
+
+describe("reachesEveryTeamSpace", () => {
+  it("follows the offer, else the deployment default", () => {
+    expect(reachesEveryTeamSpace({ org_offer: TEAMS, active_by_default: false })).toBe(true);
+    expect(reachesEveryTeamSpace({ org_offer: ADMINS, active_by_default: true })).toBe(false);
+    expect(reachesEveryTeamSpace({ org_offer: null, active_by_default: true })).toBe(true);
+    expect(reachesEveryTeamSpace({ org_offer: null, active_by_default: false })).toBe(false);
   });
 });

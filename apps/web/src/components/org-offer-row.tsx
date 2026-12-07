@@ -7,7 +7,7 @@ import { useUrlModal } from "../hooks/use-url-modal";
 import { SkeletonLine } from "./skeleton-line";
 import { useSpaces } from "../hooks/use-spaces";
 import { mayOpenAudience } from "../lib/catalogue-gates";
-import { NO_OFFER, teamSpacePredicate } from "../lib/org-offer-change";
+import { NO_OFFER, placedTeamSpaceIds, teamSpacePredicate } from "../lib/org-offer-change";
 import { reachSummaryText } from "../lib/reach-summary";
 import { ACCESS_PARAM } from "./package-audience/audience-dialog";
 
@@ -26,13 +26,10 @@ export function OrgOfferRow({ item }: { item: LibraryPackageItem }) {
   if (!defaultActive && !item.org_offer && !editable) return null;
   const offer = item.org_offer ?? NO_OFFER;
   const isTeamSpace = teamSpacePredicate(listing.data);
-  // The team spaces holding it, switched off or not: its home is where it lives, not where it reaches.
   const summary = reachSummaryText(
     t,
     offer,
-    item.placements
-      .filter((placement) => isTeamSpace(placement.space_id) && placement.state !== "none")
-      .map((placement) => placement.space_id),
+    placedTeamSpaceIds(item.placements, isTeamSpace),
     item.home_space_id,
     t("reach.summary.homeOnly"),
   );

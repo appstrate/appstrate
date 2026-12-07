@@ -18,7 +18,7 @@ import { RemovalConfirm } from "../remove-from-space-confirm";
 import { libraryRow, useCatalogueLibrary, type OrgOffer } from "../../hooks/use-library";
 import { packageDetailQueryOptions, useCreateVersion } from "../../hooks/use-packages";
 import { useSpaces } from "../../hooks/use-spaces";
-import { useTeamSpaceTargets } from "../../hooks/use-team-space-targets";
+import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
 import { useSpaceSwitcher } from "../../hooks/use-current-space";
 import { useHereSpaceId } from "../../hooks/use-overview-mode";
 import { useCurrentOrgId } from "../../hooks/use-org";
@@ -69,7 +69,7 @@ export function PackageAudienceDialog({
   const orgId = useCurrentOrgId();
   const library = useCatalogueLibrary();
   const listing = useSpaces();
-  const { targets } = useTeamSpaceTargets();
+  const { targets } = useReachSpaceTargets();
   const hereSpaceId = useHereSpaceId();
   // Listed first and marked « ici »: the space an activation opened the dialog for, else the
   // working one.
@@ -107,10 +107,11 @@ export function PackageAudienceDialog({
   );
   const [moving, setMoving] = useState(false);
 
+  // Swaps in place: the draft above lives in this component, so « Annuler » returns to it intact.
   if (moving && loaded) {
     return (
       <MoveHomeSpaceDialog
-        onClose={onClose}
+        onClose={() => setMoving(false)}
         packageId={item.id}
         type={loaded.type}
         homeSpaceId={loaded.home_space_id}
@@ -236,6 +237,7 @@ export function PackageAudienceDialog({
               <AudienceOwner
                 space={ownerSpace}
                 onMoveHome={loaded.home_writable ? () => setMoving(true) : undefined}
+                disabled={pending}
                 onManageMembers={manageMembers}
               />
             )}

@@ -2,7 +2,7 @@
 
 // Pure verdicts on what a reader may DO to a package: controls read them so none offers what the server refuses.
 
-import type { LibraryPackageItem } from "../hooks/use-library";
+import type { LibraryPackageItem, LibraryPlacement } from "../hooks/use-library";
 import type { CataloguePlacement } from "./catalogue-placement";
 import { linkedSpacePath } from "./across-spaces";
 import { packageDetailPath } from "./package-paths";
@@ -46,6 +46,16 @@ export function activationGate(
   return { allowed: false, refusal: next ? "activate" : "deactivate" };
 }
 
+/** The package runs in `spaceId`: its placement there is switched on. */
+export function runsIn(
+  pkg: Pick<LibraryPackageItem, "placements">,
+  spaceId: string | null | undefined,
+): boolean {
+  return pkg.placements.some(
+    (placement) => placement.space_id === spaceId && placement.state === "active",
+  );
+}
+
 /**
  * The reader may offer the package and nothing sets its audience yet: no offer, no deployment
  * default.
@@ -71,25 +81,28 @@ export function audienceAsked(
 }
 
 /**
- * The recipient's removal (`DELETE …/shares/{spaceId}`): a placement someone else put in this
- * space, which the caller may switch off there (the `deactivate` verdict).
+ * A placement in `spaceId` the reader may take away (`DELETE …/shares/{spaceId}`): one of `vias`,
+ * withdrawn by either side, the home's `<type>:share` or the space's deactivation grant (the
+ * `deactivate` verdict). Only a share is removable as things stand; the audience plan also counts
+ * an offer placement in a team space, which leaving the team axis turns into one.
  */
 export function mayRemoveFromSpace(
-  pkg: Pick<LibraryPackageItem, "placements" | "activation">,
+  pkg: Pick<LibraryPackageItem, "placements" | "activation" | "home_shareable">,
   spaceId: string | null | undefined,
+  vias: readonly LibraryPlacement["via"][] = ["shared"],
 ): boolean {
   return (
     !!spaceId &&
     pkg.placements.some(
-      (placement) => placement.space_id === spaceId && placement.via === "shared",
+      (placement) => placement.space_id === spaceId && vias.includes(placement.via),
     ) &&
-    activationGate(pkg, spaceId, false).allowed
+    (pkg.home_shareable || activationGate(pkg, spaceId, false).allowed)
   );
 }
 
 type AudienceFacts = Pick<
   LibraryPackageItem,
-  "org_offerable" | "home_shareable" | "home_writable" | "placements" | "activation"
+  "org_offer" | "org_offerable" | "home_shareable" | "home_writable" | "placements" | "activation"
 >;
 
 /**
@@ -100,10 +113,10 @@ type AudienceFacts = Pick<
 export function mayOpenAudience(pkg: AudienceFacts): boolean {
   if (pkg.org_offerable || pkg.home_shareable || pkg.home_writable) return true;
   return pkg.activation.some(({ spaceId }) => {
-    const runs = pkg.placements.some(
-      (placement) => placement.space_id === spaceId && placement.state === "active",
+    return (
+      activationGate(pkg, spaceId, !runsIn(pkg, spaceId)).allowed ||
+      mayRemoveFromSpace(pkg, spaceId)
     );
-    return activationGate(pkg, spaceId, !runs).allowed || mayRemoveFromSpace(pkg, spaceId);
   });
 }
 
@@ -111,8 +124,8 @@ export interface CatalogueDeeds {
   /** « Gérer l'accès… »: {@link mayOpenAudience}. */
   audience: boolean;
   /**
-   * « Retirer » out of the current space: a sharer where it is shared there, its recipient where
-   * {@link mayRemoveFromSpace}. Never in « Tous les espaces »: « Accès » removes there.
+   * « Retirer » out of the current space: {@link mayRemoveFromSpace}, unless an offer reaches every
+   * team space. Never in « Tous les espaces »: « Accès » removes there.
    */
   revokeHere: boolean;
 }
@@ -121,14 +134,10 @@ export function catalogueDeeds(
   pkg: AudienceFacts,
   currentSpaceId: string | null | undefined,
 ): CatalogueDeeds {
-  const sharedHere = pkg.placements.some(
-    (placement) => placement.space_id === currentSpaceId && placement.via === "shared",
-  );
   return {
     audience: mayOpenAudience(pkg),
-    revokeHere:
-      !!currentSpaceId &&
-      (pkg.home_shareable === true ? sharedHere : mayRemoveFromSpace(pkg, currentSpaceId)),
+    // An offer reaching every team space places the package again where it is removed.
+    revokeHere: !pkg.org_offer?.all_team_spaces && mayRemoveFromSpace(pkg, currentSpaceId),
   };
 }
 

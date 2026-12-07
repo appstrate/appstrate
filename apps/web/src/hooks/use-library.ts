@@ -18,6 +18,7 @@ import {
   mayOpenAudience,
   mayRemoveFromSpace,
   offerUnset,
+  runsIn,
   type ActivationGate,
 } from "../lib/catalogue-gates";
 
@@ -57,15 +58,6 @@ function useSpaceLibrary(options: { enabled?: boolean } = {}) {
       refetchOnWindowFocus: true,
     },
   );
-}
-
-/** The placement of `pkg` in `spaceId`, or `undefined` when it sits elsewhere. */
-function placementIn(
-  pkg: Pick<LibraryPackageItem, "placements">,
-  spaceId: string | null | undefined,
-): LibraryPlacement | undefined {
-  if (!spaceId) return undefined;
-  return pkg.placements.find((placement) => placement.space_id === spaceId);
 }
 
 /**
@@ -245,9 +237,7 @@ export function usePackageAcrossSpaces(packageId: string, { enabled = true } = {
     activatable:
       !!row &&
       row.activation.some(
-        ({ spaceId }) =>
-          placementIn(row, spaceId)?.state !== "active" &&
-          activationGate(row, spaceId, true).allowed,
+        ({ spaceId }) => !runsIn(row, spaceId) && activationGate(row, spaceId, true).allowed,
       ),
   };
 }
@@ -263,11 +253,7 @@ export function usePackagePlacement(packageId: string, { enabled = true } = {}) 
   const { data } = useSpaceLibrary({ enabled });
   const row = enabled ? libraryRow(data, packageId) : undefined;
   return {
-    deactivatable:
-      !!row &&
-      !!here &&
-      placementIn(row, here)?.state === "active" &&
-      activationGate(row, here, false).allowed,
+    deactivatable: !!row && !!here && runsIn(row, here) && activationGate(row, here, false).allowed,
     removable: !!row && mayRemoveFromSpace(row, here),
     setActive: (spaceId: string, active: boolean, options?: { onSuccess?: () => void }) =>
       setActive.mutate({ spaceId, packageId, active }, options),
@@ -288,7 +274,7 @@ export function usePackageActivation(
   const personal = !!spaces?.find((space) => space.id === spaceId)?.personal;
   // A team space lacking the package answers from the org-wide verdicts; a personal space's
   // absence is the refusal. The org-wide row is read only while the audience may be asked.
-  const activeHere = (spaceRow && placementIn(spaceRow, spaceId))?.state === "active";
+  const activeHere = !!spaceRow && runsIn(spaceRow, spaceId);
   const audienceOpen = !spaceRow || offerUnset(spaceRow);
   const { data: orgLibrary, isLoading: orgLoading } = useCatalogueLibrary({
     enabled: enabled && !!library && !activeHere && audienceOpen,

@@ -47,7 +47,7 @@ export interface ReachPersonal<V extends string = string> {
   blocked?: { choice: V; reason: string };
   /** Under the axis (a warning). */
   note?: ReactNode;
-  /** Prefixes the choices' test ids (`<testId>-<value>`). */
+  /** Prefixes the choices' test ids (`<testId>-<value>`) and the axis' (`<testId>-axis`). */
   testId: string;
 }
 
@@ -115,10 +115,14 @@ function PersonalAxis<V extends string>({
         <RadioGroup
           aria-labelledby={labelId}
           aria-describedby={blocked ? `${helpId} ${reasonId}` : helpId}
-          className={choices.length === 3 ? "grid grid-cols-3 gap-1" : "grid grid-cols-2 gap-1"}
+          className={cn(
+            "grid grid-cols-1 gap-1",
+            choices.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2",
+          )}
           value={value}
           onValueChange={(next) => onChange(next as V)}
           disabled={disabled}
+          data-testid={`${testId}-axis`}
         >
           {choices.map((choice) => {
             const refused = blocked?.choice === choice.value;
@@ -137,7 +141,7 @@ function PersonalAxis<V extends string>({
                 <span
                   className={cn(
                     toggleVariants({ variant: "outline" }),
-                    "peer-focus-visible:ring-ring peer-data-checked:bg-accent peer-data-checked:text-accent-foreground w-full peer-focus-visible:ring-2 peer-focus-visible:ring-offset-2 peer-disabled:opacity-50",
+                    "peer-focus-visible:ring-ring peer-data-checked:bg-accent peer-data-checked:text-accent-foreground h-auto min-h-10 w-full py-2 text-center peer-focus-visible:ring-2 peer-focus-visible:ring-offset-2 peer-disabled:opacity-50",
                   )}
                 >
                   {choice.label}
@@ -173,7 +177,7 @@ function TeamAxis({
   note,
   testId,
 }: ReachTeam) {
-  const { t } = useTranslation("settings");
+  const { t } = useTranslation(["settings", "common"]);
   const idPrefix = useId();
   const titleId = useId();
   const [query, setQuery] = useState("");
@@ -197,7 +201,7 @@ function TeamAxis({
           {axisShown && (
             <RadioGroup
               aria-labelledby={title ? titleId : undefined}
-              aria-label={title ? undefined : t("reach.team.all")}
+              aria-label={title ? undefined : t("reach.team.title")}
               className="flex flex-col gap-2"
               value={all ? "all" : "chosen"}
               onValueChange={(next) =>
@@ -244,9 +248,14 @@ function TeamAxis({
               {loading ? (
                 <TextSkeleton lines={3} />
               ) : shown.length === 0 ? (
-                <p className="text-muted-foreground text-sm">{t("reach.team.none")}</p>
+                <p className="text-muted-foreground text-sm">
+                  {needle ? t("toolbar.noResults", { ns: "common" }) : t("reach.team.none")}
+                </p>
               ) : (
-                <ul className="divide-border max-h-[min(15rem,30svh)] divide-y overflow-y-auto rounded-lg border">
+                <ul
+                  aria-label={t("reach.team.chosen")}
+                  className="divide-border max-h-[min(15rem,30svh)] divide-y overflow-y-auto rounded-lg border"
+                >
                   {shown.map((row) => (
                     <li
                       key={row.space.id}

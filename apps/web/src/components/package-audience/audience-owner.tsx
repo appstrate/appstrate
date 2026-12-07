@@ -23,11 +23,14 @@ const WHO_EDITS = {
 export function AudienceOwner({
   space,
   onMoveHome,
+  disabled,
   onManageMembers,
 }: {
   space: OwnerSpace;
   /** Passed by the caller only for a reader who may move the home. */
   onMoveHome?: () => void;
+  /** « Changer… » is held (a save is running). */
+  disabled?: boolean;
   /** Stands in the home space; absent when the caller cannot enter it. */
   onManageMembers?: () => void;
 }) {
@@ -66,6 +69,7 @@ export function AudienceOwner({
             size="sm"
             variant="outline"
             className="shrink-0"
+            disabled={disabled}
             onClick={onMoveHome}
           >
             {t("audience.owner.change")}

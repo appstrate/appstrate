@@ -4,7 +4,7 @@
 // reaches every team space.
 
 import type { LibraryPackageItem, OrgOffer } from "../hooks/use-library";
-import { sameAxes } from "./reach-summary";
+import { sameAxes } from "./reach-axes";
 
 export type PersonalSpacesChoice = OrgOffer["personal_spaces"];
 
@@ -63,24 +63,35 @@ export function offerNarrows(
 }
 
 /**
- * How many team spaces hold the package: its home and its placements, switched off or not. The one
- * count of a package's team reach, on the catalogue card and on its page.
+ * The team spaces that hold the package apart from its home: a placement, switched off or not
+ * (`state: "none"` is no placement). The one rule behind the count on the catalogue card and the
+ * summary on its page.
  */
+export function placedTeamSpaceIds(
+  placements: LibraryPackageItem["placements"],
+  isTeamSpace: (spaceId: string) => boolean,
+): string[] {
+  return placements
+    .filter(
+      (placement) =>
+        placement.via !== "home" && placement.state !== "none" && isTeamSpace(placement.space_id),
+    )
+    .map((placement) => placement.space_id);
+}
+
+/** How many team spaces {@link placedTeamSpaceIds} names. */
 export function placedTeamSpaces(
   placements: LibraryPackageItem["placements"],
   isTeamSpace: (spaceId: string) => boolean,
 ): number {
-  return placements.filter(
-    (placement) =>
-      isTeamSpace(placement.space_id) && (placement.via === "home" || placement.state !== "none"),
-  ).length;
+  return placedTeamSpaceIds(placements, isTeamSpace).length;
 }
 
 /**
- * Runs in every team space, those created later included: the offer says so, or, with no offer,
- * the deployment activates it everywhere.
+ * Reaches every team space, those created later included: the offer says so, or, with no offer,
+ * the deployment activates it everywhere. A space that switched it off still counts.
  */
-export function runsInEveryTeamSpace(
+export function reachesEveryTeamSpace(
   item: Pick<LibraryPackageItem, "org_offer" | "active_by_default">,
 ): boolean {
   return item.org_offer ? item.org_offer.all_team_spaces : item.active_by_default;

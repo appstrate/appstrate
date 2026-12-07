@@ -267,15 +267,20 @@ export function ResourceSection({
                       </div>
                     </TableCell>
                     <TableCell>
+                      {/* It switches it on in the working space, which the mode does not name. Stays
+                          mounted once it runs: the « Accès » dialog it opened outlives the button. */}
+                      {isIntegration && !spanning && (
+                        <ActivateIntegrationButton
+                          packageId={entry.id}
+                          hidden={!flagged}
+                          enabled={flagged}
+                        />
+                      )}
                       {isMissing ? (
-                        !flagged ? (
+                        !flagged && (
                           <span className="text-muted-foreground font-mono text-xs">
                             {entry.version ?? "*"}
                           </span>
-                        ) : (
-                          // It switches it on in the working space, which the mode does not name.
-                          isIntegration &&
-                          !spanning && <ActivateIntegrationButton packageId={entry.id} />
                         )
                       ) : (
                         <PackageVersionSelect

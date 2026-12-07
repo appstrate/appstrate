@@ -189,15 +189,16 @@ export async function assertScheduleAgentActive(tx: Tx, scope: SpaceScope, packa
   }
 }
 
-/** Does a row this door creates in `spaceId` stand on the offer only (`placed_by_offer`)? */
+/** Does a row this door creates in `spaceId` stand on the offer only (`placed_by_offer`)? Only an offer that reaches the space can make it so. */
 function offerOnlyRow(
   pkg: PackageDefaults & {
     homeSpaceId: string | null;
     inPersonalSpace: boolean;
+    offerReachesHere: boolean;
   },
   spaceId: string,
 ) {
-  if (pkg.homeSpaceId === spaceId) return false;
+  if (pkg.homeSpaceId === spaceId || !pkg.offerReachesHere) return false;
   return pkg.source !== "system" || (pkg.inPersonalSpace && !isActiveByDefault(pkg));
 }
 

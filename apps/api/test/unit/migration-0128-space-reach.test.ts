@@ -3,10 +3,11 @@
 /**
  * `0128_space_reach.sql` on the chain through `0127` (script `0069` and `0070` ran before, at
  * `0125`). It refuses (and applies nothing) while an `available` offer, an unflagged system offer
- * row in a personal space, or a platform client adopted by both an org and its default space
- * remains. Otherwise `on_by_default` becomes `all` personal + all team spaces, `share_all_spaces`
- * becomes `all_team_spaces`, an org-tier OAuth client is homed in its org's default space and
- * reaches every space, and the CHECKs and FKs refuse an unknown or empty reach.
+ * row in a personal space, a platform client adopted by both an org and its default space, a
+ * space-tier auto-provisioned client or a space-tier default client remains. Otherwise
+ * `on_by_default` becomes `all` personal + all team spaces, `share_all_spaces` becomes
+ * `all_team_spaces`, an org-tier OAuth client is homed in its org's default space and reaches
+ * every space, and the CHECKs and FKs refuse an unknown or empty reach.
  */
 
 import { expect, it } from "bun:test";
@@ -169,6 +170,58 @@ it("refuses to apply while an org and its default space both adopted a platform 
     await pg.close();
   }
 });
+
+/** The guard refuses `seed`, names `script`, and the rows are left as they were. */
+async function expectClientRefusal(seed: string, expected: string, script: string) {
+  const pg = await journalPGlite({ through: FLOOR });
+  try {
+    await pg.exec(`${FIXTURE}${seed}`);
+    const message = (
+      await refusal(async () => pg.transaction(async (tx) => tx.exec(await migration())))
+    )?.message;
+    expect(message).toContain(expected);
+    expect(message).toContain(script);
+    expect(
+      (
+        await pg.query(
+          "SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'integration_oauth_clients' AND column_name = 'space_id'",
+        )
+      ).rows,
+    ).toEqual([{ n: 1 }]);
+  } finally {
+    await pg.close();
+  }
+}
+
+it("refuses to apply while an auto-provisioned client is in a space tier, beside an org-tier one or not", async () => {
+  const insert = `INSERT INTO integration_oauth_clients
+    (org_id, space_id, integration_package_id, auth_key, client_id, client_secret_encrypted,
+     token_endpoint_auth_method, auto_provisioned, issuer)
+    VALUES`;
+  await expectClientRefusal(
+    `${insert} ('${oauthOrg}', 'spc_0128_team', '@ioc/gmail', 'primary', 'auto', '', 'none', true, 'https://as.example.com');`,
+    "1 auto-provisioned OAuth client(s) still in a space tier",
+    "scripts/migration/0043-promote-auto-clients-to-org.ts",
+  );
+  // The org-tier and the space-tier client of one (integration, auth, issuer) would collide on
+  // the rebuilt `idx_ioc_one_auto`: the space-tier one is what the guard counts.
+  await expectClientRefusal(
+    `${insert}
+      ('${oauthOrg}', NULL, '@ioc/gmail', 'primary', 'org-auto', '', 'none', true, 'https://as.example.com'),
+      ('${oauthOrg}', 'spc_0128_team', '@ioc/gmail', 'primary', 'team-auto', '', 'none', true, 'https://as.example.com');`,
+    "1 auto-provisioned OAuth client(s) still in a space tier",
+    "scripts/migration/0043-promote-auto-clients-to-org.ts",
+  );
+});
+
+it("refuses to apply while a space-tier client is still flagged default", () =>
+  expectClientRefusal(
+    `INSERT INTO integration_oauth_clients
+      (org_id, space_id, integration_package_id, auth_key, client_id, client_secret_encrypted, is_default)
+      VALUES ('${oauthOrg}', 'spc_0128_team', '@ioc/gmail', 'primary', 'team-app', 'x', true);`,
+    "1 OAuth client(s) in a space tier still flagged default",
+    "scripts/migration/0065-explicit-oauth-client-defaults.ts",
+  ));
 
 it("homes an org client in the default space with the whole organization as reach", async () => {
   const pg = await journalPGlite({ through: FLOOR });

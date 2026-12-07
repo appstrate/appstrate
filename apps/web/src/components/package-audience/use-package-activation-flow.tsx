@@ -7,6 +7,8 @@ import { PackageAudienceDialog } from "./audience-dialog";
 
 type Activation = ReturnType<typeof usePackageActivation>;
 
+export type PackageActivationFlow = ReturnType<typeof usePackageActivationFlow>;
+
 /** `usePackageActivation`, whose `activate` opens `dialog` where it asks the audience first. */
 export function usePackageActivationFlow(
   packageId: string,

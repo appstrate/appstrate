@@ -4,11 +4,12 @@
 -- `available` mode has no image under the new rule. A connection's `share_all_spaces` becomes
 -- `all_team_spaces`. An org-tier client (space_id NULL) is homed in its org's default space and
 -- reaches every space, which is what it served.
--- The first statement refuses to apply while an `available` offer, an unflagged system offer row
--- or a platform client adopted both by an organization and by its default space remains. Run
--- `scripts/migration/0069-prepare-offer-reach.ts --apply` then
--- `scripts/migration/0070-prepare-oauth-client-homes.ts --apply` first, with this release, on the
--- database still at the previous schema.
+-- The first statement refuses to apply while an `available` offer, an unflagged system offer row,
+-- a platform client adopted both by an organization and by its default space, a space-tier
+-- auto-provisioned client or a space-tier default client remains. Run
+-- `scripts/migration/0069-prepare-offer-reach.ts --apply`, then
+-- `scripts/migration/0070-prepare-oauth-client-homes.ts --apply`, first, with this release, on the
+-- database still at the previous schema; the two client shapes name their own script in the error.
 -- LOCK AND COST. One transaction, ACCESS EXCLUSIVE on `org_package_offers` (small),
 -- `integration_connections` (through the two RENAMEs, no row rewritten) and
 -- `integration_oauth_clients` (a few rows per organization: the homing UPDATE rewrites each once,
@@ -38,6 +39,12 @@ DECLARE
      AND space_row.system_client_ref = org_row.system_client_ref
     WHERE org_row.space_id IS NULL AND org_row.system_client_ref IS NOT NULL
   );
+  space_auto_clients bigint := (
+    SELECT count(*) FROM "integration_oauth_clients" WHERE "space_id" IS NOT NULL AND "auto_provisioned"
+  );
+  space_default_clients bigint := (
+    SELECT count(*) FROM "integration_oauth_clients" WHERE "space_id" IS NOT NULL AND "is_default"
+  );
 BEGIN
   IF available_offers > 0 OR unflagged_rows > 0 THEN
     RAISE EXCEPTION '% offer(s) in the retired mode available, % system offer row(s) not flagged placed_by_offer: run scripts/migration/0069-prepare-offer-reach.ts --apply with this release (app stopped), then migrate again',
@@ -46,6 +53,14 @@ BEGIN
   IF duplicate_adoptions > 0 THEN
     RAISE EXCEPTION '% platform client(s) adopted by both an organization and its default space: run scripts/migration/0070-prepare-oauth-client-homes.ts --apply with this release (app stopped), then migrate again',
       duplicate_adoptions;
+  END IF;
+  IF space_auto_clients > 0 THEN
+    RAISE EXCEPTION '% auto-provisioned OAuth client(s) still in a space tier, and an auto-provisioned client reaches every space: run scripts/migration/0043-promote-auto-clients-to-org.ts --apply with the previous release (v1.0.0-beta.74, app stopped; this release no longer carries the script), then migrate again',
+      space_auto_clients;
+  END IF;
+  IF space_default_clients > 0 THEN
+    RAISE EXCEPTION '% OAuth client(s) in a space tier still flagged default, and a default reaches every space: run scripts/migration/0065-explicit-oauth-client-defaults.ts --apply with this release (app stopped), then migrate again',
+      space_default_clients;
   END IF;
 END $$;--> statement-breakpoint
 ALTER TABLE "org_package_offers" ADD COLUMN "personal_spaces" text DEFAULT 'all' NOT NULL;--> statement-breakpoint

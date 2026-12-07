@@ -3,19 +3,7 @@
 /** « Where does this reach » for a package's org offer, an OAuth client's access and a connection's sharing. */
 
 import type { TFunction } from "i18next";
-
-export type PersonalReach = "none" | "admins" | "all";
-
-/** The axes every subject has; a subject without a personal axis keeps `"none"`. */
-export interface ReachAxes {
-  personal_spaces: PersonalReach;
-  all_team_spaces: boolean;
-}
-
-/** Whether a draft's axes are the stored ones. */
-export function sameAxes(a: ReachAxes, b: ReachAxes): boolean {
-  return a.personal_spaces === b.personal_spaces && a.all_team_spaces === b.all_team_spaces;
-}
+import type { ReachAxes } from "./reach-axes";
 
 /**
  * « Tous les espaces », or the personal and team parts joined; `whenEmpty` (the subject's own

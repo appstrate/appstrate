@@ -14,8 +14,8 @@ import type { OfferWarning } from "../../lib/org-offer-closure";
 
 /**
  * Writes a save's steps in order, then refreshes once, failed or not; resolves to the offer's
- * warnings (the schedules caches too: a save can disable schedules). A `beforeActivate` that returns `true` takes that activation over. The dialog shows
- * the refusal.
+ * warnings (the schedules caches too: a save can disable schedules). A `beforeActivate` that
+ * returns `true` takes that activation over. The dialog shows the refusal.
  */
 export function useAudienceSave(
   packageId: string,

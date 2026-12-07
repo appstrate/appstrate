@@ -16,8 +16,9 @@
  * - its connections are re-pointed (`client_ref`), unflagged: both adoptions name the same platform
  *   registration, so their refresh tokens stay valid;
  * - a space's choice naming it (`space_packages.oauth_client_defaults`) names the organization's;
- * - it is deleted, audited by the `system` actor as `integration.oauth_client.deleted`,
- *   `after.reason: merged_into_org_adoption`, `after.mergedInto`.
+ * - it is deleted, audited by the `system` actor, in the default space, as
+ *   `integration.oauth_client.merged` with the release's payload (`recordClientsMerged`,
+ *   `services/oauth-clients.ts`): `after: { keptClientId, systemClientRef }`.
  */
 
 import { parseArgs } from "node:util";
@@ -69,9 +70,10 @@ export async function runPrepareOAuthClientHomes(options: {
         kept_id: string;
         integration_package_id: string;
         auth_key: string;
+        system_client_ref: string;
       }>(
         await tx.execute(sql`SELECT o.org_id, s.id AS space_id, d.id AS removed_id, o.id AS kept_id,
-            o.integration_package_id, o.auth_key
+            o.integration_package_id, o.auth_key, o.system_client_ref
           FROM integration_oauth_clients o
           JOIN spaces s ON s.org_id = o.org_id AND s.is_default
           JOIN integration_oauth_clients d
@@ -106,10 +108,10 @@ export async function runPrepareOAuthClientHomes(options: {
         await tx.execute(sql`DELETE FROM integration_oauth_clients WHERE id = ${pair.removed_id}`);
         await tx.execute(sql`INSERT INTO audit_events
             (org_id, space_id, actor_type, action, resource_type, resource_id, after)
-          VALUES (${pair.org_id}, ${pair.space_id}, 'system', 'integration.oauth_client.deleted',
+          VALUES (${pair.org_id}, ${pair.space_id}, 'system', 'integration.oauth_client.merged',
             'integration', ${`${pair.integration_package_id}#${pair.auth_key}#${pair.removed_id}`},
-            jsonb_build_object('reason', 'merged_into_org_adoption', 'mergedInto', ${pair.kept_id}::text,
-              'repointedConnections', ${repointed.length}::int))`);
+            jsonb_build_object('keptClientId', ${pair.kept_id}::text,
+              'systemClientRef', ${pair.system_client_ref}::text))`);
         out(
           `  ${pair.removed_id} (default space ${pair.space_id}) merged into ${pair.kept_id}: ${repointed.length} connection(s) re-pointed, ${choices.length} space choice(s) rewritten`,
         );
@@ -133,13 +135,7 @@ export async function runPrepareOAuthClientHomes(options: {
     out("0070: DRY RUN — rolled back, nothing written. Re-run with --apply to commit.");
     return result;
   }
-  out(
-    noop
-      ? "0070: nothing to do."
-      : apply
-        ? "0070: APPLIED — committed."
-        : "0070: DRY RUN — nothing to write.",
-  );
+  out(noop ? "0070: nothing to do." : "0070: APPLIED — committed.");
   return result;
 }
 

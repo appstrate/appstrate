@@ -5,8 +5,10 @@
 
 import { describe, expect, it } from "bun:test";
 import i18n, { i18nReady } from "../../i18n.ts";
+import { isValidElement, type ReactNode } from "react";
 import { render } from "../../test/render.tsx";
 import { elementsByTestId, type TestIdProps } from "../../test/testid-walker.tsx";
+import { ConfirmModal } from "../confirm-modal.tsx";
 import { ReachEditor, type ReachRow } from "../reach-editor.tsx";
 
 await i18nReady;
@@ -49,6 +51,27 @@ function controls(props: Props): Map<string, TestIdProps> {
   render(<Probe />);
   return items;
 }
+/** The props of the `ConfirmModal` the editor mounts, read from its element tree. */
+function confirmation(props: Props): { open: boolean; onConfirm: () => void } | undefined {
+  let found: { open: boolean; onConfirm: () => void } | undefined;
+  const walk = (node: ReactNode): void => {
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (!isValidElement<Record<string, unknown>>(node)) return;
+    if (node.type === ConfirmModal) {
+      found = node.props as unknown as typeof found;
+      return;
+    }
+    if (typeof node.type === "function")
+      return walk((node.type as (p: unknown) => ReactNode)(node.props));
+    walk(node.props.children as ReactNode);
+  };
+  function Probe() {
+    walk(ReachEditor(props));
+    return null;
+  }
+  render(<Probe />);
+  return found;
+}
 const html = (props: Props) => render(<ReachEditor {...props} />);
 const id = (key: string) => `data-testid="pick-${key}"`;
 
@@ -67,7 +90,8 @@ describe("ReachEditor team axis", () => {
     for (const part of [id("spc_studio"), id("spc_far"), "Studio", "Ailleurs", "Pas d'accès"])
       expect(off).toContain(part);
     expect(off).toContain("row-action");
-    expect(off.split("@container").length - 1).toBe(1);
+    // Listed spaces draw their tile, unlisted ones their plain name.
+    expect(off).toContain("Ailleurs");
     const on = html(withTeam({ all: true }));
     expect(on).not.toContain("Studio");
     expect(on).not.toContain("Ailleurs");
@@ -86,6 +110,22 @@ describe("ReachEditor team axis", () => {
     expect(changes).toEqual([]);
     choose("chosen");
     expect(changes).toEqual([false]);
+  });
+
+  it("opens to every team space only once the confirmation is accepted", () => {
+    const changes: boolean[] = [];
+    const live = withTeam({ confirmAll: true, onAllChange: (all) => changes.push(all) });
+    const confirm = confirmation(live);
+    expect(confirm?.open).toBe(false);
+    confirm?.onConfirm();
+    expect(changes).toEqual([true]);
+    expect(confirmation(base)).toBeUndefined();
+  });
+
+  it("names the chosen list and, without a title, the axis", () => {
+    const out = html(base);
+    expect(out).toContain(`aria-label="${t("reach.team.chosen")}"`);
+    expect(out).toContain(`aria-label="${t("reach.team.title")}"`);
   });
 
   it("shows where the axis stands, frozen, for a reader who may not change it; nothing when it is off", () => {

@@ -153,7 +153,7 @@ export function useCatalogueSpaceColumns({
   spaces: readonly { id: string; name: string }[];
   currentSpaceId: string | null;
   placementOf: (item: CardItem) => CataloguePlacement | undefined;
-  /** The team spaces holding the package: `"all"` when every one runs it, else how many. */
+  /** The team spaces holding the package: `"all"` when it reaches every one, else how many. */
   reachOf: (item: CardItem) => "all" | number;
 }): DataColumn<CardItem>[] {
   const { t } = useTranslation("settings");

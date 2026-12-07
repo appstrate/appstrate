@@ -19,10 +19,10 @@ export const SPACE_KINDS = ["team", "admin_personal", "member_personal"] as cons
 export type SpaceKind = (typeof SPACE_KINDS)[number];
 
 /** The two axes. `admins`: the personal spaces of the organization's owners and admins only. */
-interface ReachAxes {
+export type ReachAxes = {
   personalSpaces: OfferPersonalSpaces;
   allTeamSpaces: boolean;
-}
+};
 
 /** What reaches: the axes, and optionally a home and the team spaces chosen one by one. */
 interface ReachSubject extends ReachAxes {
@@ -50,7 +50,7 @@ export function reachesSpace(subject: ReachSubject, space: ReachSpace): boolean 
   return subject.spaceIds?.includes(space.id) ?? false;
 }
 
-/** The spaces of `orgId` with their kind, for in-memory reach. */
+/** The spaces of `orgId` with their kind, for in-memory reach. Never yields `admin_personal`: only for subjects whose personal axis is `none` or `all` (clients, connections). */
 export async function loadReachSpaces(orgId: string, executor: DbOrTx): Promise<ReachSpace[]> {
   const rows = await executor
     .select({ id: spaces.id, ownerUserId: spaces.ownerUserId })

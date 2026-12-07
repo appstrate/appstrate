@@ -71,7 +71,7 @@ What this does not prove: staging's rows are not production's. The evidence that
 on real data is the rehearsal on a production dump before each release, and staging does not
 replace it.
 
-A staging that loops at a migration refusing its data is repaired by running the pending script with the new image, then restarting: `scripts/migration/README.md`, section 0069.
+A staging that loops at a migration refusing its data is repaired by running the pending script with the new image, then restarting. Drizzle `0128` refuses while an offer or a system-integration row needs `0069`, or a platform client is adopted twice, which needs `0070`; both run before the migrations, so the unattended service, which starts after them, never gets to apply them: `scripts/migration/README.md`, sections 0069 and 0070.
 
 ### Resetting staging
 

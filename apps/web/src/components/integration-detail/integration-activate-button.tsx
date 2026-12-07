@@ -25,10 +25,11 @@ export function IntegrationActivateButton({
   activeHere: boolean;
 }) {
   const { on } = useOverviewMode();
+  // Stays mounted once it runs here: the « Accès » dialog the button opened outlives the button.
   return on ? (
     <ActivateAcross packageId={packageId} />
-  ) : activeHere ? null : (
-    <ActivateIntegrationButton packageId={packageId} variant="header" />
+  ) : (
+    <ActivateIntegrationButton packageId={packageId} variant="header" hidden={activeHere} />
   );
 }
 
