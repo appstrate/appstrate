@@ -18,8 +18,6 @@
  * - a space's choice naming it (`space_packages.oauth_client_defaults`) names the organization's;
  * - it is deleted, audited by the `system` actor as `integration.oauth_client.deleted`,
  *   `after.reason: merged_into_org_adoption`, `after.mergedInto`.
- * An auto-provisioned client at a space tier also stops `0128`; none is written since `0043`, so
- * this script does not move one: it names them and exits 1, and `0043 --apply` moves them.
  */
 
 import { parseArgs } from "node:util";
@@ -44,6 +42,7 @@ export async function runPrepareOAuthClientHomes(options: {
   const { db, toRows } = await import("@appstrate/db/client");
   out(await describeDatabaseTarget());
 
+  let noop = false;
   const result: PrepareOAuthClientHomes = { merged: [], repointed: 0, choicesRewritten: 0 };
   try {
     await db.transaction(async (tx) => {
@@ -59,20 +58,8 @@ export async function runPrepareOAuthClientHomes(options: {
         out(
           "drizzle 0128 is applied (`integration_oauth_clients.space_id` is gone): nothing left to do.",
         );
+        noop = true;
         return;
-      }
-
-      const spaceAuto = toRows<{ id: string; org_id: string; space_id: string }>(
-        await tx.execute(sql`SELECT id, org_id, space_id FROM integration_oauth_clients
-          WHERE auto_provisioned AND space_id IS NOT NULL ORDER BY org_id, id`),
-      );
-      if (spaceAuto.length > 0) {
-        for (const row of spaceAuto) {
-          out(`  auto-provisioned client ${row.id} at space ${row.space_id} (org ${row.org_id})`);
-        }
-        throw new Error(
-          `${spaceAuto.length} auto-provisioned client(s) at a space tier: run scripts/migration/0043-promote-auto-clients-to-org.ts --apply, then this script again`,
-        );
       }
 
       const pairs = toRows<{
@@ -146,7 +133,13 @@ export async function runPrepareOAuthClientHomes(options: {
     out("0070: DRY RUN — rolled back, nothing written. Re-run with --apply to commit.");
     return result;
   }
-  out(apply ? "0070: APPLIED — committed." : "0070: DRY RUN — nothing to write.");
+  out(
+    noop
+      ? "0070: nothing to do."
+      : apply
+        ? "0070: APPLIED — committed."
+        : "0070: DRY RUN — nothing to write.",
+  );
   return result;
 }
 

@@ -5,8 +5,7 @@
  * homed in its org's default space and reaches every space; a space client keeps its space as its
  * home and reaches nothing more. The CHECKs refuse a default or a machine client that does not reach
  * every space, and the composite FK a home in another org. A platform client adopted by both an
- * organization and its default space, or a machine client at a space tier, makes the whole
- * migration fail, naming script `0070`; a space client still flagged default, naming `0065`.
+ * organization and its default space makes the whole migration fail, naming script `0070`.
  */
 
 import { expect, it } from "bun:test";
@@ -64,24 +63,6 @@ it("refuses to apply while an org and its default space both adopted a platform 
         )
       ).rows,
     ).toEqual([{ n: 1 }]);
-  } finally {
-    await pg.close();
-  }
-});
-
-it("refuses to apply while a space client is still flagged default, naming script 0065", async () => {
-  const pg = await journalPGlite({ through: FLOOR });
-  try {
-    await pg.exec(`${FIXTURE}
-      INSERT INTO integration_oauth_clients
-        (org_id, space_id, integration_package_id, auth_key, client_id, client_secret_encrypted, is_default)
-      VALUES ('${org}', 'spc_0128_team', '@ioc/gmail', 'primary', 'team-app', 'x', true);
-    `);
-    const message = (
-      await refusal(async () => pg.transaction(async (tx) => tx.exec(await migration())))
-    )?.message;
-    expect(message).toContain("1 space client(s) still flagged default");
-    expect(message).toContain("scripts/migration/0065-explicit-oauth-client-defaults.ts");
   } finally {
     await pg.close();
   }

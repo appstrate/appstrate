@@ -7,12 +7,14 @@
  * `0127` then apply and change no answer.
  */
 
-import { afterAll, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { PGlite } from "@electric-sql/pglite";
-import { journalPGlite } from "../../apps/api/test/helpers/journal.ts";
+import { describe, expect, it } from "bun:test";
+import {
+  floorDataDir,
+  inspectDataDir,
+  rows,
+  runMigrationScript,
+  useTempDirs,
+} from "./helpers/floor-database.ts";
 
 const SCRIPT = new URL("../migration/0069-prepare-offer-reach.ts", import.meta.url).pathname;
 
@@ -63,40 +65,13 @@ const FIXTURE = `
     ('${ORG}', '${RUNTIME_INT}', 'available'), ('${ORG}', '${SYS_SKILL}', 'available'), ('${ORG}', '${ON}', 'on_by_default');
 `;
 
-const root = mkdtempSync(join(tmpdir(), "mig-0069-"));
-afterAll(() => rmSync(root, { recursive: true, force: true }));
-
-async function floorDataDir(through: string, fixture: string): Promise<string> {
-  const dir = mkdtempSync(join(root, "pglite-"));
-  const pg = await journalPGlite({ through });
-  try {
-    await pg.exec(fixture);
-    await new PGlite(dir, { loadDataDir: await pg.dumpDataDir() }).close();
-    return dir;
-  } finally {
-    await pg.close();
-  }
-}
-
-/** The script's stdout lines on `dataDir` (cwd `root` holds no `.env`); asserts exit code 0. */
-function run(dataDir: string, apply: boolean): string[] {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([k]) => k !== "DATABASE_URL" && k !== "PGLITE_DATA_DIR"),
-  );
-  const proc = Bun.spawnSync(["bun", SCRIPT, ...(apply ? ["--apply"] : [])], {
-    cwd: root,
-    env: { ...env, PGLITE_DATA_DIR: dataDir },
-  });
-  const lines = proc.stdout.toString().trimEnd().split("\n");
-  expect({ exitCode: proc.exitCode, lines }).toMatchObject({ exitCode: 0 });
-  return lines;
-}
-
-async function query(dataDir: string, sql: string) {
-  const pg = new PGlite(dataDir);
-  const { rows } = await pg.query(sql).finally(() => pg.close());
-  return rows;
-}
+const tempDir = useTempDirs();
+const floorDatabase = (through: string, fixture: string) =>
+  floorDataDir({ through, fixture, dir: tempDir("pglite-0069-") });
+const run = (dataDir: string, apply: boolean) =>
+  runMigrationScript(SCRIPT, dataDir, { apply, cwd: tempDir("cwd-0069-") });
+const query = (dataDir: string, sql: string) =>
+  inspectDataDir(dataDir, (pg) => rows<Record<string, unknown>>(pg, sql));
 
 const sp = (p: string, s: string, enabled: boolean, placed: boolean) => ({
   package_id: p,
@@ -118,7 +93,7 @@ const SCHEDULES =
 
 describe("0069 — prepare the offer reach", () => {
   it("a dry run writes nothing; --apply writes the expected rows, flags, offers and audit; a second --apply writes nothing", async () => {
-    const dataDir = await floorDataDir("0125_space_package_oauth_client_defaults", FIXTURE);
+    const dataDir = await floorDatabase("0125_space_package_oauth_client_defaults", FIXTURE);
     const before = await query(dataDir, SPACE_PACKAGES);
 
     const dry = run(dataDir, false);
@@ -211,8 +186,7 @@ describe("0069 — prepare the offer reach", () => {
     );
 
     // The release's migrations then apply from `0125`: `0127`'s guard no longer refuses.
-    const pg = new PGlite(dataDir);
-    try {
+    await inspectDataDir(dataDir, async (pg) => {
       for (const file of [
         "0126_integration_clients_and_model_connections",
         "0127_offer_reach",
@@ -225,13 +199,11 @@ describe("0069 — prepare the offer reach", () => {
       expect((await pg.query("SELECT count(*)::int AS n FROM org_package_offers")).rows).toEqual([
         { n: 6 },
       ]);
-    } finally {
-      await pg.close();
-    }
+    });
   }, 60_000);
 
   it("on a database past drizzle 0127 says so and writes nothing", async () => {
-    const lines = run(await floorDataDir("0127_offer_reach", ""), true);
+    const lines = run(await floorDatabase("0127_offer_reach", ""), true);
     expect(lines.at(-1)).toBe(
       "0069: nothing to do — drizzle 0127 is applied (`org_package_offers.mode` is gone).",
     );

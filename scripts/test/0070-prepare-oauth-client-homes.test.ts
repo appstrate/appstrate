@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Script `0070` on the schema it runs against, the journal through `0127`: a platform client
- * adopted by both an organization and its default space is merged into the organization's
- * adoption (connections re-pointed unflagged, the space's choice rewritten, the space row deleted
- * and audited), so drizzle `0128` homes the organization's in the default space without a
- * duplicate. A space-tier auto-provisioned client stops it, naming `0043`.
+ * Script `0070` on a database at drizzle `0125` (beta.74's last entry, where it runs in
+ * production): a platform client adopted by both an organization and its default space is merged
+ * into the organization's adoption (connections re-pointed unflagged, the space's choice rewritten,
+ * the space row deleted and audited), so drizzle `0126` to `0128` then apply and `0128` homes the
+ * organization's in the default space without a duplicate.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -18,7 +18,7 @@ import {
 } from "./helpers/floor-database.ts";
 
 const SCRIPT = new URL("../migration/0070-prepare-oauth-client-homes.ts", import.meta.url).pathname;
-const FLOOR = "0127_offer_reach";
+const FLOOR = "0125_space_package_oauth_client_defaults";
 
 const ORG = "e0000000-0000-4000-8000-000000000070";
 const USER = "usr_0070_owner";
@@ -38,11 +38,11 @@ const FIXTURE = `
     ('${DEFAULT}', '${ORG}', 'Default', true), ('${TEAM}', '${ORG}', 'Team', false);
   INSERT INTO packages (id, type) VALUES ('${GMAIL}', 'integration');
   INSERT INTO integration_oauth_clients
-    (id, org_id, space_id, integration_package_id, auth_key, system_client_ref, client_secret_encrypted, is_default)
+    (id, org_id, space_id, integration_package_id, auth_key, system_client_ref, client_id, client_secret_encrypted, is_default)
   VALUES
-    ('${ORG_ADOPTION}', '${ORG}', NULL, '${GMAIL}', 'primary', 'google', '', true),
-    ('${SPACE_ADOPTION}', '${ORG}', '${DEFAULT}', '${GMAIL}', 'primary', 'google', '', false),
-    ('${TEAM_ADOPTION}', '${ORG}', '${TEAM}', '${GMAIL}', 'primary', 'google', '', false);
+    ('${ORG_ADOPTION}', '${ORG}', NULL, '${GMAIL}', 'primary', 'google', '', '', true),
+    ('${SPACE_ADOPTION}', '${ORG}', '${DEFAULT}', '${GMAIL}', 'primary', 'google', '', '', false),
+    ('${TEAM_ADOPTION}', '${ORG}', '${TEAM}', '${GMAIL}', 'primary', 'google', '', '', false);
   INSERT INTO space_packages (space_id, package_id, enabled, oauth_client_defaults) VALUES
     ('${DEFAULT}', '${GMAIL}', true, '{"primary": "${SPACE_ADOPTION}"}'),
     ('${TEAM}', '${GMAIL}', true, '{"primary": "${TEAM_ADOPTION}"}');
@@ -58,6 +58,22 @@ const floorDatabase = (fixture = FIXTURE) =>
   floorDataDir({ through: FLOOR, fixture, dir: tempDir("pglite-0070-") });
 const runScript = (dataDir: string, apply: boolean) =>
   runMigrationScript(SCRIPT, dataDir, { apply, cwd: tempDir("cwd-0070-") });
+
+/** The release's migrations `0126` to `0128`, applied after the script as the boot applies them. */
+async function applyReleaseMigrations(dataDir: string): Promise<void> {
+  await inspect(dataDir, async (pg) => {
+    for (const file of [
+      "0126_integration_clients_and_model_connections",
+      "0127_offer_reach",
+      "0128_oauth_client_reach",
+    ] as const) {
+      const migration = await Bun.file(
+        new URL(`../../packages/db/drizzle/${file}.sql`, import.meta.url),
+      ).text();
+      await pg.transaction((tx) => tx.exec(migration.replaceAll("--> statement-breakpoint", "")));
+    }
+  });
+}
 
 const SUMMARY = "adoptions merged: 1, connections re-pointed: 1, space choices rewritten: 1";
 
@@ -123,31 +139,17 @@ describe("0070 — prepare the OAuth client homes", () => {
     expect(runScript(dataDir, true)).toContain(
       "adoptions merged: 0, connections re-pointed: 0, space choices rewritten: 0",
     );
-  }, 60_000);
 
-  it("stops on a space-tier auto-provisioned client, naming 0043", async () => {
-    const dataDir = await floorDatabase(`${FIXTURE}
-      INSERT INTO integration_oauth_clients
-        (org_id, space_id, integration_package_id, auth_key, client_id, client_secret_encrypted,
-         token_endpoint_auth_method, auto_provisioned)
-      VALUES ('${ORG}', '${TEAM}', '${GMAIL}', 'primary', 'dcr', '', 'none', true);`);
-    const proc = Bun.spawnSync(["bun", SCRIPT, "--apply"], {
-      cwd: tempDir("cwd-0070-auto-"),
-      env: {
-        ...Object.fromEntries(
-          Object.entries(process.env).filter(
-            ([k]) => k !== "DATABASE_URL" && k !== "PGLITE_DATA_DIR",
-          ),
-        ),
-        PGLITE_DATA_DIR: dataDir,
-      },
-    });
-    expect(proc.exitCode).toBe(1);
-    expect(proc.stdout.toString()).toContain(
-      "1 auto-provisioned client(s) at a space tier: run scripts/migration/0043-promote-auto-clients-to-org.ts --apply",
-    );
+    // The release's migrations then apply from `0125`: `0128`'s guard no longer refuses, and the
+    // organization's adoption is homed in the default space.
+    await applyReleaseMigrations(dataDir);
     await inspect(dataDir, async (pg) => {
-      expect(await rows(pg, "SELECT 1 FROM integration_oauth_clients")).toHaveLength(4);
+      expect(
+        await rows(pg, "SELECT id, home_space_id FROM integration_oauth_clients ORDER BY id"),
+      ).toEqual([
+        { id: ORG_ADOPTION, home_space_id: DEFAULT },
+        { id: TEAM_ADOPTION, home_space_id: TEAM },
+      ]);
     });
   }, 60_000);
 
@@ -161,5 +163,7 @@ describe("0070 — prepare the OAuth client homes", () => {
     expect(lines).toContain(
       "drizzle 0128 is applied (`integration_oauth_clients.space_id` is gone): nothing left to do.",
     );
+    expect(lines.at(-1)).toBe("0070: nothing to do.");
+    expect(lines.join("\n")).not.toContain("APPLIED");
   }, 60_000);
 });

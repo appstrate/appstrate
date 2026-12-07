@@ -1,6 +1,9 @@
 -- An OAuth client belongs to a home space and reaches spaces on two axes (personal spaces, team
 -- spaces: all or chosen), as packages and connections do. An org-tier client (space_id NULL) is
 -- homed in its org's default space and reaches every space, which is what it served.
+-- LOCK AND COST. One transaction, ACCESS EXCLUSIVE on `integration_oauth_clients` (a few rows per
+-- organization) until commit; the homing UPDATE rewrites each of them once, the indexes are rebuilt
+-- on that small table, and the new `integration_oauth_client_spaces` is created empty.
 DO $$
 DECLARE
   duplicate_adoptions bigint := (
@@ -14,20 +17,10 @@ DECLARE
      AND space_row.system_client_ref = org_row.system_client_ref
     WHERE org_row.space_id IS NULL AND org_row.system_client_ref IS NOT NULL
   );
-  space_auto_clients bigint := (
-    SELECT count(*) FROM "integration_oauth_clients" WHERE auto_provisioned AND space_id IS NOT NULL
-  );
-  space_defaults bigint := (
-    SELECT count(*) FROM "integration_oauth_clients" WHERE is_default AND space_id IS NOT NULL
-  );
 BEGIN
-  IF space_defaults > 0 THEN
-    RAISE EXCEPTION '% space client(s) still flagged default: run scripts/migration/0065-explicit-oauth-client-defaults.ts --apply on the previous release (app stopped), then migrate again',
-      space_defaults;
-  END IF;
-  IF duplicate_adoptions > 0 OR space_auto_clients > 0 THEN
-    RAISE EXCEPTION '% platform client(s) adopted by both an organization and its default space, % auto-provisioned client(s) at a space tier: run scripts/migration/0070-prepare-oauth-client-homes.ts --apply with this release (app stopped), then migrate again',
-      duplicate_adoptions, space_auto_clients;
+  IF duplicate_adoptions > 0 THEN
+    RAISE EXCEPTION '% platform client(s) adopted by both an organization and its default space: run scripts/migration/0070-prepare-oauth-client-homes.ts --apply with this release (app stopped), then migrate again',
+      duplicate_adoptions;
   END IF;
 END $$;--> statement-breakpoint
 ALTER TABLE "integration_oauth_clients" DROP CONSTRAINT "integration_oauth_clients_space_id_spaces_id_fk";--> statement-breakpoint

@@ -5,7 +5,7 @@
  * `shared_with_org` folds into `shared_space_ids` (its own space or nothing), each new CHECK
  * refuses the shape it exists for, labels become unique per owner, and an auto-provisioned OAuth
  * client may sit at org tier, one per (org, tier, integration, auth, issuer). Widening existing
- * rows is `scripts/migration/0041`'s (`scripts/test/0041-widen-connections-to-org-scope.test.ts`).
+ * rows was script `0041`'s, below the upgrade floor.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";

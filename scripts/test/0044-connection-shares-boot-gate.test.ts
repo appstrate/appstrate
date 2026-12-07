@@ -32,13 +32,7 @@ const INTEGRATION = "@gate0044/svc";
 const script = (name: string) => new URL(`../migration/${name}.ts`, import.meta.url).pathname;
 const SCRIPT = script("0044-connection-shares");
 /** The scripts an operator runs around the beta.67 window, each refusing an unnamed database. */
-const WINDOW_SCRIPTS = [
-  "0040-token-usage-shape",
-  "0041-widen-connections-to-org-scope",
-  "0043-promote-auto-clients-to-org",
-  "0044-connection-shares",
-  "0045-pin-connection-made-in-space",
-];
+const WINDOW_SCRIPTS = ["0040-token-usage-shape", "0044-connection-shares"];
 const COMMAND = /bun scripts\/migration\/0044-connection-shares\.ts --apply/;
 
 let ctx: TestContext;
