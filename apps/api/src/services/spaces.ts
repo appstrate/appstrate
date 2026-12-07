@@ -10,7 +10,6 @@ import {
   integrationConnections,
   integrationOauthClients,
   integrationConnectionShares,
-  organizations,
   packages,
   runs,
   spaces,
@@ -18,7 +17,7 @@ import {
 } from "@appstrate/db/schema";
 import { conflict, invalidRequest, notFound } from "../lib/errors.ts";
 import { prefixedId } from "@appstrate/db/ids";
-import { lockOrganizationRow, scopedWhere, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
+import { lockOrganizationRow, scopedWhere, type Tx } from "../lib/db-helpers.ts";
 import { enqueueStorageDeletion, type StorageDeletionJobInput } from "./storage-deletion.ts";
 import { decrementOrgFileBytes, storageKeyToDeletionJob } from "./files.ts";
 import { runWorkspaceDeletionJobs } from "./run-workspace-storage.ts";
@@ -241,59 +240,61 @@ function spaceHasActiveRuns() {
  * {@link emptyAndDeletePersonalSpace} — or after an admin converted it to a
  * team space.
  *
- * `tx` joins an OPEN transaction instead of opening one, the shape
- * `provisionMember(tx, …)` uses: {@link emptyAndDeletePersonalSpace} passes it
- * so emptying and deleting are one atomic act. Every other caller omits it and
- * gets its own — a non-transactional handle would run the
- * enumerate-enqueue-delete sequence unatomically.
- *
  * Returns the connection shares the space held, which the cascade drops, for the caller's audit.
  */
 export async function deleteSpace(
   orgId: string,
   spaceId: string,
   actor: "request" | "sweeper" = "request",
-  tx?: DbOrTx,
 ): Promise<{ removedShares: ConnectionShare[]; clients: HomedClientsOutcome }> {
-  if (tx) return deleteSpaceInTx(tx, orgId, spaceId, actor);
-  return db.transaction(async (inner) => deleteSpaceInTx(inner, orgId, spaceId, actor));
+  return db.transaction(async (tx) => {
+    const space = await lockSpaceForDeletion(tx, orgId, spaceId);
+    return deleteLockedSpace(tx, orgId, space, actor);
+  });
 }
 
-async function deleteSpaceInTx(
-  tx: DbOrTx,
+/** The space a deletion locked, with the facts its refusals read. */
+interface SpaceToDelete {
+  id: string;
+  isDefault: boolean;
+  ownerUserId: string | null;
+  orphanedAt: Date | null;
+}
+
+/**
+ * The locks of a space deletion: those of the clients homed there, the organization row's
+ * included ({@link lockClientsHomedIn}, the client writers' order), then the space row, which
+ * keeps a concurrent foreign-key insert from being cascade-deleted without its outbox job.
+ */
+async function lockSpaceForDeletion(
+  tx: Tx,
   orgId: string,
   spaceId: string,
-  actor: "request" | "sweeper",
-): Promise<{ removedShares: ConnectionShare[]; clients: HomedClientsOutcome }> {
-  // Before the organization row: the integrations' `packages` rows, the order every client writer
-  // takes (`oauth-clients.ts`), and the governance an armed schedule write takes before its insert
-  // key-shares the organization and space rows. The clients homed here are merged or deleted
-  // below, under the exclusive organization lock.
-  await lockClientsHomedIn(tx as Tx, orgId, spaceId);
-  // Use the same org-first lock order as file/upload writes, then lock the
-  // parent space before enumerating its children. The parent lock
-  // prevents a concurrent FK insert from being cascade-deleted without a
-  // matching outbox job. Re-taking a lock this transaction already holds is
-  // free, so the sweeper's own preamble does not have to skip it.
-  const [org] = await tx
-    .select({ id: organizations.id })
-    .from(organizations)
-    .where(eq(organizations.id, orgId))
-    .limit(1)
-    .for("update");
-  if (!org) throw notFound("Space not found");
-
+): Promise<SpaceToDelete> {
+  await lockClientsHomedIn(tx, orgId, spaceId);
   const [space] = await tx
     .select({
       id: spaces.id,
       isDefault: spaces.isDefault,
       ownerUserId: spaces.ownerUserId,
+      orphanedAt: spaces.orphanedAt,
     })
     .from(spaces)
     .where(scopedWhere(spaces, { orgId, extra: [eq(spaces.id, spaceId)] }))
     .limit(1)
     .for("update");
   if (!space) throw notFound("Space not found");
+  return space;
+}
+
+/** Delete a space {@link lockSpaceForDeletion} locked, in its transaction. */
+async function deleteLockedSpace(
+  tx: Tx,
+  orgId: string,
+  space: SpaceToDelete,
+  actor: "request" | "sweeper",
+): Promise<{ removedShares: ConnectionShare[]; clients: HomedClientsOutcome }> {
+  const spaceId = space.id;
   if (space.isDefault) {
     throw conflict(
       "default_space_not_deletable",
@@ -349,7 +350,7 @@ async function deleteSpaceInTx(
   // An OAuth client's home is this space (`home_space_id`, `ON DELETE RESTRICT`): one reaching
   // another space moves its home there (or merges into the adoption that space holds), one
   // reaching nothing else goes, with its connections.
-  const clients = await rehomeOrDeleteClientsOf(tx as Tx, orgId, spaceId);
+  const clients = await rehomeOrDeleteClientsOf(tx, orgId, spaceId);
 
   const docRows = await tx
     .select({ storageKey: files.storageKey, size: files.size })
@@ -554,6 +555,9 @@ export async function convertPersonalSpaceToTeam(
       )!,
     );
     await lockOrganizationRow(tx, orgId);
+    // "No key update" excludes every reader and writer of the owner and the orphan stamp (they take
+    // share or stronger) and the deletion, yet lets an armed schedule write, which holds the
+    // governance the withdrawal below waits on, key-share the row for its insert.
     const [current] = await tx
       .select({
         id: spaces.id,
@@ -563,7 +567,7 @@ export async function convertPersonalSpaceToTeam(
       .from(spaces)
       .where(scopedWhere(spaces, { orgId, extra: [eq(spaces.id, spaceId)] }))
       .limit(1)
-      .for("update");
+      .for("no key update");
     if (!current) throw notFound("Space not found");
     if (current.ownerUserId === null) {
       throw conflict("space_not_personal", "This space is already a team space.");
@@ -644,7 +648,8 @@ export async function listSweepablePersonalSpaces(now = new Date()) {
  * that selected this space is a separate read, so a `convert-to-team` can commit
  * in between; the row is re-read `FOR UPDATE` and both facts re-asserted under
  * the lock, or the sweep would empty the TEAM space that conversion just saved.
- * Lock order is the org row then the space row, as {@link deleteSpace} takes it.
+ * Its locks are {@link deleteSpace}'s ({@link lockSpaceForDeletion}), taken once, after the
+ * packages it homes.
  *
  * @throws 404 when the space is not in `orgId`; 409 `space_not_personal`,
  *   `personal_space_not_orphaned`, `space_has_active_runs` or
@@ -660,30 +665,15 @@ export async function emptyAndDeletePersonalSpace(
   clients: HomedClientsOutcome;
 }> {
   return db.transaction(async (tx) => {
-    // `packages` before the organization row, as `deleteSpace` and the activation doors take them:
-    // the packages re-homed or deleted below first, exclusively and in id order.
+    // `packages` before the organization row, as the activation doors take them: the packages
+    // re-homed or deleted below first, exclusively and in id order.
     await tx
       .select({ id: packages.id })
       .from(packages)
       .where(and(eq(packages.orgId, orgId), eq(packages.homeSpaceId, spaceId)))
       .orderBy(asc(packages.id))
       .for("update");
-    await lockClientsHomedIn(tx, orgId, spaceId);
-    const [org] = await tx
-      .select({ id: organizations.id })
-      .from(organizations)
-      .where(eq(organizations.id, orgId))
-      .limit(1)
-      .for("update");
-    if (!org) throw notFound("Space not found");
-
-    const [current] = await tx
-      .select({ ownerUserId: spaces.ownerUserId, orphanedAt: spaces.orphanedAt })
-      .from(spaces)
-      .where(scopedWhere(spaces, { orgId, extra: [eq(spaces.id, spaceId)] }))
-      .limit(1)
-      .for("update");
-    if (!current) throw notFound("Space not found");
+    const current = await lockSpaceForDeletion(tx, orgId, spaceId);
     if (current.ownerUserId === null) {
       throw conflict("space_not_personal", "Only a personal space is swept; this is a team space.");
     }
@@ -764,7 +754,7 @@ export async function emptyAndDeletePersonalSpace(
 
     // Inside the same transaction, so the space and the packages it homed
     // commit or roll back together.
-    const { removedShares, clients } = await deleteSpace(orgId, spaceId, "sweeper", tx);
+    const { removedShares, clients } = await deleteLockedSpace(tx, orgId, current, "sweeper");
     return { counts: { rehomedPackages, deletedPackages }, removedShares, clients };
   });
 }

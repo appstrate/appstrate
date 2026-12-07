@@ -9224,13 +9224,6 @@
                                   "type": ["string", "null"],
                                   "description": "Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else."
                                 },
-                                "used_space_ids": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  },
-                                  "description": "Owner only, on the integration's connection list: the spaces the connection is used in, in id order — its own space, the team spaces it is shared into (the team axis included), and those where the owner's schedules or member pins name it — of those, only the ones it still reaches, and to a credential bound to a space, that space at most. A renewal's OAuth client must reach each of them. Absent for anyone else and from the write responses."
-                                },
                                 "allowed_actions": {
                                   "type": "array",
                                   "items": {
@@ -9621,6 +9614,7 @@
                     "home_space_id",
                     "access",
                     "allowed_actions",
+                    "default_in_use",
                     "integration_package_id",
                     "auth_key",
                     "system_client_ref",
@@ -9654,7 +9648,11 @@
                         "type": "string",
                         "enum": ["edit", "delete", "manage_access"]
                       },
-                      "description": "What the caller may do with this client: `edit` (PATCH), `delete` (DELETE), `manage_access` (PUT .../access). Judged with `org-integrations:configure` when the client has an axis of the organization, otherwise with `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it."
+                      "description": "What the caller may do with this client: `edit` (PATCH), `delete` (DELETE), `manage_access` (PUT .../access). Judged with `org-integrations:configure` when the client has an axis of the organization, otherwise with `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it. `delete` is absent while `default_in_use` is true."
+                    },
+                    "default_in_use": {
+                      "type": "boolean",
+                      "description": "True for the organization default while another manual client reaches every space: deleting it or narrowing its access is refused (409 `default_client_in_use`) until that client is made the default. False otherwise."
                     },
                     "integration_package_id": {
                       "type": "string"
@@ -9818,6 +9816,7 @@
                     "home_space_id",
                     "access",
                     "allowed_actions",
+                    "default_in_use",
                     "integration_package_id",
                     "auth_key",
                     "system_client_ref",
@@ -9851,7 +9850,11 @@
                         "type": "string",
                         "enum": ["edit", "delete", "manage_access"]
                       },
-                      "description": "What the caller may do with this client: `edit` (PATCH), `delete` (DELETE), `manage_access` (PUT .../access). Judged with `org-integrations:configure` when the client has an axis of the organization, otherwise with `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it."
+                      "description": "What the caller may do with this client: `edit` (PATCH), `delete` (DELETE), `manage_access` (PUT .../access). Judged with `org-integrations:configure` when the client has an axis of the organization, otherwise with `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it. `delete` is absent while `default_in_use` is true."
+                    },
+                    "default_in_use": {
+                      "type": "boolean",
+                      "description": "True for the organization default while another manual client reaches every space: deleting it or narrowing its access is refused (409 `default_client_in_use`) until that client is made the default. False otherwise."
                     },
                     "integration_package_id": {
                       "type": "string"
@@ -9991,7 +9994,7 @@
         "operationId": "setIntegrationOAuthClientAccess",
         "tags": ["Integrations"],
         "summary": "Replace an OAuth client's access",
-        "description": "Replaces the whole access of a client, by id wherever it is homed, in one transaction (RFC 9110 PUT: every field is required, the body is the complete state): which personal spaces it reaches (`all_personal_spaces`), whether it reaches every team space (`all_team_spaces`) and the team spaces chosen one by one (`space_ids`, sorted and unique, neither the home, always reached, nor a personal space: 400, field `spaceId`). The team axis and the chosen spaces never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on clears every chosen space, those the caller cannot see included. With the flag off, chosen spaces the caller cannot see are outside what the body can say: they stay. Permissions: an axis of the organization on either side (`all_personal_spaces` or `all_team_spaces`, set or removed) requires `org-integrations:configure`; otherwise `integrations:configure` in the client's home, and in each space added; a change only removing chosen spaces may be made by their governors. Narrowing withdraws: in each space the client stops reaching, the connections it minted stop serving, their shares there are withdrawn, every enabled schedule there naming one of them is disabled, its owner's included (`disabled_reason: connection_unshared`, overrides kept), and they leave their owner's member pins there (an emptied pin is dropped); refused with 409 `connection_pinned` while an admin pin or an org default of such a space names one of them, and a space's choice naming the client is deleted there: widening it back restores none. Reaching every space with no organization default makes it the default; the organization default narrowed is refused with 409 `default_client_in_use` while another client reaches every space, and otherwise stops being the default. No space choice is written: a space's default is resolved when read (see the client list's `default`). Its connections serve only where it reaches. Auto-provisioned (DCR) clients reach every space and are rejected with 400. Idempotent: an identical body writes and audits nothing. Audited as `integration.oauth_client.access_changed` in the client's home (`after.leftSpaceIds`, `after.enteredSpaceIds`, `after.disabledScheduleIds` when schedules were disabled), and as `integration.oauth_client.space_entered` / `space_left` in each space it enters or leaves. Answers the access as stored; `space_ids` names only the spaces the caller can see. A client reaching no space the caller sees answers 404, as one that does not exist.",
+        "description": "Replaces the whole access of a client, by id wherever it is homed, in one transaction (RFC 9110 PUT: every field is required, the body is the complete state): which personal spaces it reaches (`all_personal_spaces`), whether it reaches every team space (`all_team_spaces`) and the team spaces chosen one by one (`space_ids`, sorted and unique, neither the home, always reached, nor a personal space: 400, field `spaceId`). The team axis and the chosen spaces never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on clears every chosen space, those the caller cannot see included. With the flag off, chosen spaces the caller cannot see are outside what the body can say: they stay. Permissions: an axis of the organization on either side (`all_personal_spaces` or `all_team_spaces`, set or removed) requires `org-integrations:configure`; otherwise `integrations:configure` in the client's home, and in each space added: a governor of a chosen space alone changes nothing. Narrowing withdraws: in each space the client stops reaching, the connections it minted stop serving, their shares there are withdrawn, every enabled schedule there naming one of them is disabled, its owner's included (`disabled_reason: connection_unshared`, overrides kept), and they leave their owner's member pins there (an emptied pin is dropped); refused with 409 `connection_pinned` while an admin pin or an org default of such a space names one of them, and a space's choice naming the client is deleted there: widening it back restores none. Reaching every space with no organization default makes it the default; the organization default narrowed is refused with 409 `default_client_in_use` while another client reaches every space, and otherwise stops being the default. No space choice is written: a space's default is resolved when read (see the client list's `default`). Its connections serve only where it reaches. Auto-provisioned (DCR) clients reach every space and are rejected with 400. Idempotent: an identical body writes and audits nothing. Audited as `integration.oauth_client.access_changed` in the client's home (`after.leftSpaceIds`, `after.enteredSpaceIds`, `after.disabledScheduleIds` when schedules were disabled), and as `integration.oauth_client.space_entered` / `space_left` in each space it enters or leaves. Answers the access as stored; `space_ids` names only the spaces the caller can see. A client reaching no space the caller sees answers 404, as one that does not exist.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -10162,7 +10165,7 @@
         "operationId": "listIntegrationClients",
         "tags": ["Integrations"],
         "summary": "List the OAuth clients registered for an integration auth",
-        "description": "Returns every client reaching this space, oldest first, with its home, its access and the caller's `allowed_actions` on it. `default` names the space's default, resolved when read: its own choice or, with none, the organization default reaching it, else its one reaching client, and whether it is inherited (`null` when several reach it and none is chosen). Secrets are never returned.",
+        "description": "Returns every client reaching this space, oldest first, with its home, its access and the caller's `allowed_actions` on it. `default` names the space's default, resolved when read: its own choice or, with none, the organization default reaching it, else its one reaching client, and whether it is inherited (`null` when several reach it and none is chosen). With `connection_id`, `data` keeps only the clients a reconnect of that connection from this space may go through; `default` and `automatic` are unchanged. Secrets are never returned.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -10189,6 +10192,16 @@
               "type": "string",
               "pattern": "^[a-z][a-z0-9_]*$"
             }
+          },
+          {
+            "name": "connection_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "A connection of the caller's to reconnect from this space (`connection_id` of `POST .../connect/session`): only the clients reaching this space and every space the connection is used in are listed — its own space, the team spaces it is shared into (the team axis included), and those where its owner's schedules or member pins name it, of those the ones it still reaches. Any other client would be refused with 409 `client_reach_too_narrow`. 404 for a connection the caller cannot reconnect here."
           }
         ],
         "responses": {
@@ -10263,6 +10276,7 @@
                           "home_space_id",
                           "access",
                           "allowed_actions",
+                          "default_in_use",
                           "system_client_ref",
                           "available",
                           "client_id",
@@ -10295,7 +10309,11 @@
                               "type": "string",
                               "enum": ["edit", "delete", "manage_access"]
                             },
-                            "description": "What the caller may do with this client: `edit` (PATCH), `delete` (DELETE), `manage_access` (PUT .../access). Judged with `org-integrations:configure` when the client has an axis of the organization, otherwise with `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it."
+                            "description": "What the caller may do with this client: `edit` (PATCH), `delete` (DELETE), `manage_access` (PUT .../access). Judged with `org-integrations:configure` when the client has an axis of the organization, otherwise with `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it. `delete` is absent while `default_in_use` is true."
+                          },
+                          "default_in_use": {
+                            "type": "boolean",
+                            "description": "True for the organization default while another manual client reaches every space: deleting it or narrowing its access is refused (409 `default_client_in_use`) until that client is made the default. False otherwise."
                           },
                           "system_client_ref": {
                             "type": ["string", "null"],
@@ -10494,6 +10512,7 @@
                           "home_space_id",
                           "access",
                           "allowed_actions",
+                          "default_in_use",
                           "system_client_ref",
                           "available",
                           "client_id",
@@ -10526,7 +10545,11 @@
                               "type": "string",
                               "enum": ["edit", "delete", "manage_access"]
                             },
-                            "description": "What the caller may do with this client: `edit` (PATCH), `delete` (DELETE), `manage_access` (PUT .../access). Judged with `org-integrations:configure` when the client has an axis of the organization, otherwise with `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it."
+                            "description": "What the caller may do with this client: `edit` (PATCH), `delete` (DELETE), `manage_access` (PUT .../access). Judged with `org-integrations:configure` when the client has an axis of the organization, otherwise with `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it. `delete` is absent while `default_in_use` is true."
+                          },
+                          "default_in_use": {
+                            "type": "boolean",
+                            "description": "True for the organization default while another manual client reaches every space: deleting it or narrowing its access is refused (409 `default_client_in_use`) until that client is made the default. False otherwise."
                           },
                           "system_client_ref": {
                             "type": ["string", "null"],
@@ -10829,13 +10852,6 @@
                     "origin_space_id": {
                       "type": ["string", "null"],
                       "description": "Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else."
-                    },
-                    "used_space_ids": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "description": "Owner only, on the integration's connection list: the spaces the connection is used in, in id order — its own space, the team spaces it is shared into (the team axis included), and those where the owner's schedules or member pins name it — of those, only the ones it still reaches, and to a credential bound to a space, that space at most. A renewal's OAuth client must reach each of them. Absent for anyone else and from the write responses."
                     },
                     "allowed_actions": {
                       "type": "array",
@@ -11639,13 +11655,6 @@
                           "type": ["string", "null"],
                           "description": "Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else."
                         },
-                        "used_space_ids": {
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          },
-                          "description": "Owner only, on the integration's connection list: the spaces the connection is used in, in id order — its own space, the team spaces it is shared into (the team axis included), and those where the owner's schedules or member pins name it — of those, only the ones it still reaches, and to a credential bound to a space, that space at most. A renewal's OAuth client must reach each of them. Absent for anyone else and from the write responses."
-                        },
                         "allowed_actions": {
                           "type": "array",
                           "items": {
@@ -11849,7 +11858,7 @@
         "operationId": "listIntegrationConnections",
         "tags": ["Integrations"],
         "summary": "List the connections the caller can use for an integration",
-        "description": "Returns the connections the caller can use from this space — the same set the runtime resolver picks from: the caller's own that reach the space (space-scoped ones of this space, and every org-scoped one), unless the space blocks member connections for this integration (`block_user_connections`), in which case only those shared into it; **plus** every connection another member shares into the space. Oldest first. Rows the caller does not own carry `owner_name` and have `identity_claims` redacted to `null`. Every row carries `spaceId` and `shared_here`, and the owner's own rows also carry `shared_space_ids`, `origin_space_id`, `used_space_ids` and `shareable_spaces`. Rows on this list carry `allowed_actions`.",
+        "description": "Returns the connections the caller can use from this space — the same set the runtime resolver picks from: the caller's own that reach the space (space-scoped ones of this space, and every org-scoped one), unless the space blocks member connections for this integration (`block_user_connections`), in which case only those shared into it; **plus** every connection another member shares into the space. Oldest first. Rows the caller does not own carry `owner_name` and have `identity_claims` redacted to `null`. Every row carries `spaceId` and `shared_here`, and the owner's own rows also carry `shared_space_ids`, `origin_space_id` and `shareable_spaces`. Rows on this list carry `allowed_actions`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -12017,13 +12026,6 @@
                           "origin_space_id": {
                             "type": ["string", "null"],
                             "description": "Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else."
-                          },
-                          "used_space_ids": {
-                            "type": "array",
-                            "items": {
-                              "type": "string"
-                            },
-                            "description": "Owner only, on the integration's connection list: the spaces the connection is used in, in id order — its own space, the team spaces it is shared into (the team axis included), and those where the owner's schedules or member pins name it — of those, only the ones it still reaches, and to a credential bound to a space, that space at most. A renewal's OAuth client must reach each of them. Absent for anyone else and from the write responses."
                           },
                           "allowed_actions": {
                             "type": "array",
@@ -12284,13 +12286,6 @@
                     "origin_space_id": {
                       "type": ["string", "null"],
                       "description": "Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else."
-                    },
-                    "used_space_ids": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "description": "Owner only, on the integration's connection list: the spaces the connection is used in, in id order — its own space, the team spaces it is shared into (the team axis included), and those where the owner's schedules or member pins name it — of those, only the ones it still reaches, and to a credential bound to a space, that space at most. A renewal's OAuth client must reach each of them. Absent for anyone else and from the write responses."
                     },
                     "allowed_actions": {
                       "type": "array",
@@ -12901,13 +12896,6 @@
                                 "origin_space_id": {
                                   "type": ["string", "null"],
                                   "description": "Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else."
-                                },
-                                "used_space_ids": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  },
-                                  "description": "Owner only, on the integration's connection list: the spaces the connection is used in, in id order — its own space, the team spaces it is shared into (the team axis included), and those where the owner's schedules or member pins name it — of those, only the ones it still reaches, and to a credential bound to a space, that space at most. A renewal's OAuth client must reach each of them. Absent for anyone else and from the write responses."
                                 },
                                 "allowed_actions": {
                                   "type": "array",
@@ -13891,6 +13879,7 @@
                           "home_space_id",
                           "access",
                           "allowed_actions",
+                          "default_in_use",
                           "system_client_ref",
                           "available",
                           "client_id",
@@ -13923,7 +13912,11 @@
                               "type": "string",
                               "enum": ["edit", "delete", "manage_access"]
                             },
-                            "description": "What the caller may do with this client: `edit` (PATCH), `delete` (DELETE), `manage_access` (PUT .../access). Judged with `org-integrations:configure` when the client has an axis of the organization, otherwise with `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it."
+                            "description": "What the caller may do with this client: `edit` (PATCH), `delete` (DELETE), `manage_access` (PUT .../access). Judged with `org-integrations:configure` when the client has an axis of the organization, otherwise with `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it. `delete` is absent while `default_in_use` is true."
+                          },
+                          "default_in_use": {
+                            "type": "boolean",
+                            "description": "True for the organization default while another manual client reaches every space: deleting it or narrowing its access is refused (409 `default_client_in_use`) until that client is made the default. False otherwise."
                           },
                           "system_client_ref": {
                             "type": ["string", "null"],
@@ -14121,6 +14114,7 @@
                           "home_space_id",
                           "access",
                           "allowed_actions",
+                          "default_in_use",
                           "system_client_ref",
                           "available",
                           "client_id",
@@ -14153,7 +14147,11 @@
                               "type": "string",
                               "enum": ["edit", "delete", "manage_access"]
                             },
-                            "description": "What the caller may do with this client: `edit` (PATCH), `delete` (DELETE), `manage_access` (PUT .../access). Judged with `org-integrations:configure` when the client has an axis of the organization, otherwise with `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it."
+                            "description": "What the caller may do with this client: `edit` (PATCH), `delete` (DELETE), `manage_access` (PUT .../access). Judged with `org-integrations:configure` when the client has an axis of the organization, otherwise with `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it. `delete` is absent while `default_in_use` is true."
+                          },
+                          "default_in_use": {
+                            "type": "boolean",
+                            "description": "True for the organization default while another manual client reaches every space: deleting it or narrowing its access is refused (409 `default_client_in_use`) until that client is made the default. False otherwise."
                           },
                           "system_client_ref": {
                             "type": ["string", "null"],
@@ -22305,13 +22303,6 @@
                       "type": ["string", "null"],
                       "description": "Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else."
                     },
-                    "used_space_ids": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "description": "Owner only, on the integration's connection list: the spaces the connection is used in, in id order — its own space, the team spaces it is shared into (the team axis included), and those where the owner's schedules or member pins name it — of those, only the ones it still reaches, and to a credential bound to a space, that space at most. A renewal's OAuth client must reach each of them. Absent for anyone else and from the write responses."
-                    },
                     "allowed_actions": {
                       "type": "array",
                       "items": {
@@ -30166,7 +30157,7 @@
         "operationId": "setPackageAccess",
         "tags": ["Packages"],
         "summary": "Set a package's complete access",
-        "description": "Replace the package's whole access in one transaction (RFC 9110 PUT: every field is required, the body is the complete state). Three parts: `all_personal_spaces` and `all_team_spaces`, the two axes of the offer to the organization (every personal space, every team space, present and future), and `space_ids`, the team spaces chosen one by one (sorted, unique, never the home). The team axis and the chosen spaces never stand together: `space_ids` must be empty while `all_team_spaces` is true (`400 validation_failed` on `space_ids` otherwise). An offer places and activates the package in every space it reaches that holds no `space_packages` row of its own; a space's own row always wins, so a space keeps the package off with an `enabled = false` row. With both axes `false` there is no offer. The explicit placements outside the home (rows not placed by the offer) become exactly `space_ids`: a space added is placed as `POST …/shares` places it (ON where the caller may activate there or where the `all_team_spaces` this body turns off ran the package without a row, OFF otherwise; a personal space is `409 personal_space_takes_offers_only`, the home `409 share_target_is_home`, no published version `409 package_has_no_version`), a space removed loses its row (settings with it, its armed schedules disabled with `package_removed`). Turning `all_team_spaces` on makes every explicit placement outside the home an offer row (`placed_by_offer`), its `enabled`, settings and schedules kept, including those in spaces the caller cannot see. Turning an axis off retracts what stood on the offer: the package leaves every space the offer no longer reaches and that holds no placement of its own (rows the offer placed deleted, armed schedules disabled with `package_removed`), while a space listed in `space_ids` keeps it. Changing an axis requires an owner or admin user credential of the organization whose scope ceiling leaves the type's `share`, never a credential confined to spaces, and for a package homed in a space ALSO the type's `share` permission in that home (a system package has no home, so the organization role alone decides). Changing `space_ids` requires the type's `share` permission in the home. A part that does not change needs neither. A package already active by the deployment's default (`active_by_default`) takes no axis: `400` when one would be set. Idempotent: a body identical to the current access writes and audits nothing. While the team axis stays off, a placement in a team space the caller cannot see is outside what the body can say: it is kept. `space_ids` of the answer lists only the spaces the caller sees. Answers `200` with the access now in force (`all_personal_spaces`, `all_team_spaces`, `space_ids`) and `warnings[]` (`ActivationWarnings`): for an AGENT, one item per integration it declares whose own offer does not reach every space the agent's offer reaches and that is not active by default (`code: integration_not_offered`), and, for each space added where the row lands ON and the caller may activate, one item per integration it declares that is not active there (`code: integration_not_active`), as `POST …/shares` answers; `[]` for any other type. Audited as `package.access_changed` in the home space (`before` and `after`: `allPersonalSpaces`, `allTeamSpaces`, `spaceIds`; `after.leftSpaceIds` and `after.enteredSpaceIds`; `after.disabledScheduleIds` when schedules were disabled), plus one `package.space_entered` / `package.space_left` in each space the package began or stopped reaching. A single space is added or withdrawn by `POST …/shares` and `DELETE …/shares/{spaceId}`, both `409 space_covered_by_axis` while `all_team_spaces` is true. An integration homed in a team space also receives `{ all_personal_spaces: true, all_team_spaces: false }` when it gains a `latest` version it did not have (its first stable version, or the first after every stable version was deleted) with no offer and the organization's default personal-space role for members grants `integrations:write` (audited as the platform's act like a body would be, with `after.reason: first_publish_default`, plus `package.space_entered` in each personal space); an offer already set is never overwritten, and a body that removes it sticks as long as a stable version remains.",
+        "description": "Replace the package's whole access in one transaction (RFC 9110 PUT: every field is required, the body is the complete state). Three parts: `all_personal_spaces` and `all_team_spaces`, the two axes of the offer to the organization (every personal space, every team space, present and future), and `space_ids`, the team spaces chosen one by one (unique, in any order, never the home; the answer lists them by id). The team axis and the chosen spaces never stand together: `space_ids` must be empty while `all_team_spaces` is true (`400 validation_failed` on `space_ids` otherwise). An offer places and activates the package in every space it reaches that holds no `space_packages` row of its own; a space's own row always wins, so a space keeps the package off with an `enabled = false` row. With both axes `false` there is no offer. The explicit placements outside the home (rows not placed by the offer) become exactly `space_ids`: a space added is placed as `POST …/shares` places it (ON where the caller may activate there or where the `all_team_spaces` this body turns off ran the package without a row, OFF otherwise; a personal space is `409 personal_space_takes_offers_only`, the home `409 share_target_is_home`, no published version `409 package_has_no_version`), a space removed loses its row (settings with it, its armed schedules disabled with `package_removed`). Turning `all_team_spaces` on makes every explicit placement outside the home an offer row (`placed_by_offer`), its `enabled`, settings and schedules kept, including those in spaces the caller cannot see. Turning an axis off retracts what stood on the offer: the package leaves every space the offer no longer reaches and that holds no placement of its own (rows the offer placed deleted, armed schedules disabled with `package_removed`), while a space listed in `space_ids` keeps it. Changing an axis requires an owner or admin user credential of the organization whose scope ceiling leaves the type's `share`, never a credential confined to spaces, and for a package homed in a space ALSO the type's `share` permission in that home (a system package has no home, so the organization role alone decides). Changing `space_ids` requires the type's `share` permission in the home. A part that does not change needs neither. A package already active by the deployment's default (`active_by_default`) takes no axis: `400` when one would be set. Idempotent: a body identical to the current access writes and audits nothing. While the team axis stays off, a placement in a team space the caller cannot see is outside what the body can say: it is kept. `space_ids` of the answer lists only the spaces the caller sees. Answers `200` with the access now in force (`all_personal_spaces`, `all_team_spaces`, `space_ids`) and `warnings[]` (`ActivationWarnings`): for an AGENT, one item per integration it declares whose own offer does not reach every space the agent's offer reaches and that is not active by default (`code: integration_not_offered`), and, for each space added where the row lands ON and the caller may activate, one item per integration it declares that is not active there (`code: integration_not_active`), as `POST …/shares` answers; `[]` for any other type. Audited as `package.access_changed` in the home space (`before` and `after`: `allPersonalSpaces`, `allTeamSpaces`, `spaceIds`, spaces the caller cannot see included; `after.leftSpaceIds` and `after.enteredSpaceIds`; `after.disabledScheduleIds` when schedules were disabled), plus one `package.space_entered` / `package.space_left` in each space the package began or stopped reaching. A single space is added or withdrawn by `POST …/shares` and `DELETE …/shares/{spaceId}`, both `409 space_covered_by_axis` while `all_team_spaces` is true. An integration homed in a team space also receives `{ all_personal_spaces: true, all_team_spaces: false }` when it gains a `latest` version it did not have (its first stable version, or the first after every stable version was deleted) with no offer and the organization's default personal-space role for members grants `integrations:write` (audited as the platform's act like a body would be, with `after.reason: first_publish_default`, plus `package.space_entered` in each personal space); an offer already set is never overwritten, and a body that removes it sticks as long as a stable version remains.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -46216,7 +46207,7 @@
               "minLength": 1
             },
             "uniqueItems": true,
-            "description": "The team spaces chosen one by one (`spc_…`): sorted, unique, never the home, empty while `all_team_spaces` is true. A space the caller cannot see is not listed in a read, and is kept by a write while the team axis stays off."
+            "description": "The team spaces chosen one by one (`spc_…`): unique (a repeat is a 400), never the home, empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A space the caller cannot see is not listed in a read, and is kept by a write while the team axis stays off."
           }
         }
       },
@@ -46237,7 +46228,7 @@
               "minLength": 1
             },
             "uniqueItems": true,
-            "description": "The team spaces shared one by one (`spc_…`): sorted, unique, empty while `all_team_spaces` is true. A share the credential cannot name is not listed, and is kept by a write while the team axis stays off."
+            "description": "The team spaces shared one by one (`spc_…`): unique (a repeat is a 400), empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A share the credential cannot name is not listed in a read, and is kept by a write while the team axis stays off."
           }
         }
       },
@@ -46262,7 +46253,7 @@
               "minLength": 1
             },
             "uniqueItems": true,
-            "description": "The team spaces chosen one by one (`spc_…`): sorted, unique, never the home, empty while `all_team_spaces` is true. A space the caller cannot see is not listed in a read, and is kept by a write while the team axis stays off."
+            "description": "The team spaces chosen one by one (`spc_…`): unique (a repeat is a 400), never the home, empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A space the caller cannot see is not listed in a read, and is kept by a write while the team axis stays off."
           },
           "warnings": {
             "type": "array",

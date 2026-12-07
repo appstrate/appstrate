@@ -302,7 +302,12 @@ export async function unshareConnection(input: ShareInput): Promise<{
       .set({ updatedAt: new Date() })
       .where(eq(c.id, connectionId))
       .returning();
-    const disabledScheduleIds = await forgetConnectionsInSpaces(tx, leaving, "connection_unshared");
+    const disabledScheduleIds = await forgetConnectionsInSpaces(
+      tx,
+      leaving,
+      "connection_unshared",
+      "recheck",
+    );
     return { connection: connection!, removed: true, disabledScheduleIds };
   });
 }
@@ -491,7 +496,12 @@ export async function setConnectionAccess(
       .update(c)
       .set({ allTeamSpaces: after.allTeamSpaces, updatedAt: new Date() })
       .where(eq(c.id, connectionId));
-    const disabledScheduleIds = await forgetConnectionsInSpaces(tx, leaving, "connection_unshared");
+    const disabledScheduleIds = await forgetConnectionsInSpaces(
+      tx,
+      leaving,
+      "connection_unshared",
+      "recheck",
+    );
     return { ...unchanged, after, changed: true, left, entered, disabledScheduleIds };
   });
 }

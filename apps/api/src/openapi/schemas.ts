@@ -75,7 +75,7 @@ const REACH_ACCESS_TEXT = {
   all_personal_spaces: "Whether every member's personal space is reached.",
   all_team_spaces: "Whether every team space is reached, present and future.",
   space_ids:
-    "The team spaces chosen one by one (`spc_…`): sorted, unique, never the home, empty while `all_team_spaces` is true. A space the caller cannot see is not listed in a read, and is kept by a write while the team axis stays off.",
+    "The team spaces chosen one by one (`spc_…`): unique (a repeat is a 400), never the home, empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A space the caller cannot see is not listed in a read, and is kept by a write while the team axis stays off.",
 };
 
 const activationWarningsSchema = {
@@ -3666,7 +3666,7 @@ export const schemas = {
       "The complete access of a connection: the team axis and the team spaces it is shared with one by one. A connection has no personal axis. `PUT …/access` takes and answers exactly this; every field is required. `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids` otherwise).",
     all_team_spaces: "Whether the connection is shared with every team space, present and future.",
     space_ids:
-      "The team spaces shared one by one (`spc_…`): sorted, unique, empty while `all_team_spaces` is true. A share the credential cannot name is not listed, and is kept by a write while the team axis stays off.",
+      "The team spaces shared one by one (`spc_…`): unique (a repeat is a 400), empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A share the credential cannot name is not listed in a read, and is kept by a write while the team axis stays off.",
   }),
   PackageAccess: (() => {
     const access = reachAccessSchema({

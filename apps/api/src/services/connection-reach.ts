@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Where an `integration_connections` row may be used. A member's row is org-scoped (`space_id`
- * NULL) and serves every space of its org; a delegated or end-user row (`space_id` set) serves its
- * space only. Either is bounded by the reach of the organization client that minted it
- * (`client_ref`, `services/oauth-client-reach.ts`): a row never serves a space its client does not
- * reach. Within that reach, an actor uses their own rows and the rows shared into the space;
+ * Where an `integration_connections` row may be used. An org-scoped row (`space_id` NULL: a
+ * member's) serves every space of its org; a space-scoped row (a delegated or end-user row, and a
+ * member's row of a default-space adoption that the upgrade script `0069` merged) serves its space
+ * only. Each is bounded by the reach of the client that minted it (`client_ref`,
+ * `services/oauth-client-reach.ts`): a row never serves a space its client does not reach. Within
+ * that reach, an actor uses their own rows and the rows shared into the space;
  * `block_user_connections` restricts their own rows to the shared ones and those made in the space
  * (`coalesce(space_id, origin_space_id)`: they passed its creation gate, or predate the block).
  *
@@ -56,12 +57,12 @@ function mintingClientReaches(spaceId: string | SQLWrapper): SQL {
     AND ${mint.orgId} = ${c.orgId} AND NOT ${clientReachesSpaceSql(spaceId, mint)})`;
 }
 
-function orgOf(spaceId: string): SQL {
+function orgOf(spaceId: string | SQLWrapper): SQL {
   return sql`(SELECT ${spaces.orgId} FROM ${spaces} WHERE ${spaces.id} = ${spaceId})`;
 }
 
 /** The rows that may serve space `spaceId`, whoever owns them. */
-function connectionInSpace(spaceId: string): SQL {
+function connectionInSpace(spaceId: string | SQLWrapper): SQL {
   return and(
     eq(c.orgId, orgOf(spaceId)),
     or(eq(c.spaceId, spaceId), isNull(c.spaceId)),
@@ -135,14 +136,17 @@ function spacesWhere(
 }
 
 /** The space's own `space_packages` row locks members' connections to the integration. */
-export function userConnectionsBlocked(spaceId: string, integrationId: SQLWrapper | string): SQL {
+export function userConnectionsBlocked(
+  spaceId: string | SQLWrapper,
+  integrationId: SQLWrapper | string,
+): SQL {
   return sql`EXISTS (SELECT 1 FROM ${spacePackages}
     WHERE ${spacePackages.spaceId} = ${spaceId} AND ${spacePackages.packageId} = ${integrationId}
     AND ${spacePackages.blockUserConnections})`;
 }
 
 /** An own row may be bound in `spaceId`: unblocked there, or made there. */
-function ownRowBindableIn(spaceId: string): SQL {
+function ownRowBindableIn(spaceId: string | SQLWrapper): SQL {
   return or(
     not(userConnectionsBlocked(spaceId, c.integrationId)),
     sql`coalesce(${c.spaceId}, ${c.originSpaceId}) = ${spaceId}`,
@@ -170,6 +174,11 @@ export function sharedInSpace(spaceId: string): SQL {
 
 export function usableInSpace(spaceId: string, actor: Actor): SQL {
   return and(connectionInSpace(spaceId), or(sharedInto(spaceId), ownUsableIn(spaceId, actor)))!;
+}
+
+/** {@link usableInSpace} for the row's own owner, in `spaceId` (a value, or a column of an outer query). */
+export function usableByItsOwnerIn(spaceId: string | SQLWrapper): SQL {
+  return and(connectionInSpace(spaceId), or(sharedInto(spaceId), ownRowBindableIn(spaceId)))!;
 }
 
 /** {@link usableInSpace} for any of `userIds` (non-empty): a row one of them reaches there. */

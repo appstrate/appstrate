@@ -48,8 +48,8 @@ import {
 import { sharedInSpace, type ConnectionCaller } from "../../../src/services/connection-reach.ts";
 import {
   assertReconnectClientReach,
+  reconnectReachSpaces,
   credentialRevision,
-  listIntegrationConnections,
   listedConnectionActions,
   loadConnectionShares,
 } from "../../../src/services/integration-connections.ts";
@@ -347,7 +347,7 @@ describe("connection shares", () => {
     ).rejects.toMatchObject({ status: 409, code: "client_reach_too_narrow" });
   });
 
-  it("lists, for the owner alone, the spaces the row is used in: its shares and where a schedule names it, not every space it reaches", async () => {
+  it("a reconnect from here needs here, its shares and where a schedule names it, not every space it reaches", async () => {
     const id = await seedConnection({ spaceId: here, orgScope: true, userId: ctx.user.id });
     const third = (await seedSpace({ orgId: ctx.orgId, name: "Third" })).id;
     await seedShares(id, [third]);
@@ -360,15 +360,13 @@ describe("connection shares", () => {
       userId: ctx.user.id,
       connectionOverrides: { [INTEGRATION]: [id] },
     });
-    const listedIn = async (spaceId: string, caller: ConnectionCaller) =>
-      (
-        await listIntegrationConnections({ orgId: ctx.orgId, spaceId }, INTEGRATION, caller, null)
-      ).find((row) => row.id === id);
-    // Listed in `here`, its origin, where nothing uses it.
-    expect((await listedIn(here, governor()))?.used_space_ids).toEqual([other, third].sort());
-    const colleague = await listedIn(third, { ...owner(), spaceId: third });
-    expect(colleague).toBeDefined();
-    expect(colleague).not.toHaveProperty("used_space_ids");
+    expect(await reconnectReachSpaces(db, { orgId: ctx.orgId, spaceId: here }, id)).toEqual([
+      here,
+      ...[other, third].sort(),
+    ]);
+    expect(
+      await reconnectReachSpaces(db, { orgId: ctx.orgId, spaceId: here }, crypto.randomUUID()),
+    ).toBeNull();
   });
 
   it("an owner who may not turn the team axis on may still turn it off", async () => {

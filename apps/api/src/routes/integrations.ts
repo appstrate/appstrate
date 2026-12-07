@@ -145,6 +145,7 @@ import {
   assertIsIntegration,
   connectTarget,
   assertReconnectClientReach,
+  reconnectReachSpaces,
   getIntegrationAuthStatuses,
   getIntegrationConnectionCredentialFields,
   getReconnectedConnection,
@@ -590,6 +591,7 @@ async function clientList(
   scope: SpaceScope | OrgScope,
   packageId: string,
   authKey: string,
+  reaching?: readonly string[],
 ) {
   const { clients, ...defaults } = await listIntegrationClients(
     scope,
@@ -597,8 +599,33 @@ async function clientList(
     authKey,
     clientGovernor(c),
     await clientSpacesSeen(c, scope.orgId),
+    reaching,
   );
   return { ...listResponse(clients), ...defaults };
+}
+
+/**
+ * `?connection_id=` of a space's client list: the caller's own connection to reconnect from that
+ * space, whose new client must reach every space {@link reconnectReachSpaces} names; 404 for a
+ * connection the caller could not reconnect.
+ */
+async function reconnectReach(
+  c: Context<AppEnv>,
+  scope: SpaceScope | OrgScope,
+  packageId: string,
+  authKey: string,
+): Promise<string[] | undefined> {
+  const connectionId = c.req.query("connection_id");
+  if (connectionId === undefined) return undefined;
+  if (!("spaceId" in scope)) {
+    throw invalidRequest("connection_id filters a space's client list only", "connection_id");
+  }
+  if (!z.uuid().safeParse(connectionId).success) throw notFound("Connection not found");
+  const target = await connectTarget(
+    { spaceId: scope.spaceId, integrationId: packageId, authKey, connectionId },
+    connectWriter(c),
+  );
+  return (await reconnectReachSpaces(db, scope, target!.id)) ?? [scope.spaceId];
 }
 
 /**
@@ -619,7 +646,8 @@ export function oauthClientListHandlers(
       const scope = scopeOf(c);
       // 404 an unknown integration/auth rather than list nothing (the org level's service does).
       if ("spaceId" in scope) await readIntegrationAuth(scope, packageId, authKey);
-      return c.json(await clientList(c, scope, packageId, authKey));
+      const reaching = await reconnectReach(c, scope, packageId, authKey);
+      return c.json(await clientList(c, scope, packageId, authKey, reaching));
     },
 
     async setDefault(c: Context<AppEnv>) {
@@ -680,7 +708,12 @@ const oauthClientWriteHandlers = {
       after: { ...auditedClient(client), ...auditedAccess(client) },
     });
     return c.json(
-      await publicClient(client, opts.governor, await clientSpacesSeen(c, c.get("orgId"))),
+      await publicClient(
+        c.get("orgId"),
+        client,
+        opts.governor,
+        await clientSpacesSeen(c, c.get("orgId")),
+      ),
       201,
     );
   },
@@ -711,7 +744,7 @@ const oauthClientWriteHandlers = {
       // Recorded where the client lives, whatever space the request named.
       spaceIdOverride: client.home_space_id,
     });
-    return c.json(await publicClient(client, governor, seen));
+    return c.json(await publicClient(c.get("orgId"), client, governor, seen));
   },
 
   async setAccess(c: Context<AppEnv>) {

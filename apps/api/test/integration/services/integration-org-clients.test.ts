@@ -32,6 +32,7 @@ import {
   type SeedClientAccess,
 } from "../../helpers/seed.ts";
 import {
+  integrationConnectionShares,
   integrationConnections,
   integrationOauthClientSpaces,
   integrationOauthClients,
@@ -193,20 +194,27 @@ describe("integration OAuth clients by reach", () => {
 
   afterEach(() => __resetSystemIntegrationsForTest());
 
-  /** Runs `fn`, counting the SQL statements every database session prepares meanwhile. */
-  async function countStatements<T>(fn: () => Promise<T>): Promise<{ count: number; result: T }> {
+  /**
+   * Runs `fn`, counting the SQL statements every database session prepares meanwhile and the bind
+   * parameters of the largest one.
+   */
+  async function countStatements<T>(
+    fn: () => Promise<T>,
+  ): Promise<{ count: number; maxParams: number; result: T }> {
     const session = Object.getPrototypeOf((db as unknown as { session: object }).session) as {
       prepareQuery: (...args: unknown[]) => unknown;
     };
     const prepare = session.prepareQuery;
     let count = 0;
+    let maxParams = 0;
     session.prepareQuery = function (this: unknown, ...args: unknown[]) {
       count += 1;
+      maxParams = Math.max(maxParams, (args[0] as { params: unknown[] }).params.length);
       return prepare.apply(this, args);
     };
     try {
       const result = await fn();
-      return { count, result };
+      return { count, maxParams, result };
     } finally {
       session.prepareQuery = prepare;
     }
@@ -1848,6 +1856,79 @@ describe("integration OAuth clients by reach", () => {
       expect(await narrowWith(12)).toBe(await narrowWith(2));
     });
 
+    it("narrowing out of N spaces with M connections spends as many statements for 8 × 12 as for 3 × 3, none binding the cross product", async () => {
+      const AGENT = "@myorg/agent-q";
+      await seedPackage({
+        id: AGENT,
+        orgId: ctx.orgId,
+        type: "agent",
+        draftManifest: {
+          name: AGENT,
+          version: "1.0.0",
+          type: "agent",
+          schema_version: "0.2",
+          dependencies: { integrations: { [INTEGRATION]: "^1.0.0" } },
+          integrations_configuration: { [INTEGRATION]: { required: true } },
+        },
+      });
+      const narrowWith = async (spaceCount: number, connectionCount: number) => {
+        const left: string[] = [];
+        for (let i = 0; i < spaceCount; i++) {
+          left.push((await seedSpace({ orgId: ctx.orgId, name: `T${spaceCount}-${i}` })).id);
+        }
+        const client = await seedClient({
+          clientId: `narrow-${spaceCount}`,
+          access: { spaceIds: left },
+        });
+        const used = left.at(-1)!;
+        const named: string[] = [];
+        for (let i = 0; i < connectionCount; i++) {
+          const personal = await seedUnreachableSpace(ctx.orgId, `M${spaceCount}-${i}`);
+          const [owner] = await db
+            .select({ id: spaces.ownerUserId })
+            .from(spaces)
+            .where(eq(spaces.id, personal));
+          // Shared into every space left, used in the last one only: by its owner and a colleague.
+          const connection = await seedConnection({
+            spaceId: null,
+            originSpaceId: spaceA.spaceId,
+            userId: owner!.id!,
+            clientRef: client,
+            sharedSpaceIds: left,
+          });
+          for (const userId of [owner!.id!, ctx.user.id]) {
+            const schedule = await seedSchedule({
+              packageId: AGENT,
+              orgId: ctx.orgId,
+              spaceId: used,
+              userId,
+              connectionOverrides: { [INTEGRATION]: [connection] },
+            });
+            named.push(schedule.id);
+          }
+        }
+        const { count, maxParams, result } = await countStatements(() =>
+          set(client, access(), FULL, new Set(left)),
+        );
+        expect(result.disabledScheduleIds.toSorted()).toEqual(named.toSorted());
+        const kept = await db
+          .select({ spaceId: integrationConnectionShares.spaceId })
+          .from(integrationConnectionShares)
+          .innerJoin(
+            integrationConnections,
+            eq(integrationConnections.id, integrationConnectionShares.connectionId),
+          )
+          .where(eq(integrationConnections.clientRef, client));
+        expect(kept).toEqual([]);
+        return { count, maxParams };
+      };
+      const small = await narrowWith(3, 3);
+      const large = await narrowWith(8, 12);
+      expect(large.count).toBe(small.count);
+      // At most a few bind parameters per space and per connection, never one per pair.
+      expect(large.maxParams).toBeLessThan(8 * 12);
+    });
+
     it("leaving the team axis keeps exactly the spaces the body names; narrowing the personal axis withdraws", async () => {
       const client = await seedClient({
         clientId: "x",
@@ -2018,7 +2099,7 @@ describe("integration OAuth clients by reach", () => {
       expect(await chosenSpaces(client)).toEqual([]);
     });
 
-    it("governance: an org axis needs the organization, a team space added needs that space, withdrawing a space is open to its own governors", async () => {
+    it("governance: an org axis needs the organization, a team space added needs that space, and only the home's governor changes a client's access", async () => {
       const homeA = await seedClient({ clientId: "x", access: { spaceIds: [spaceB.spaceId] } });
       const wide = await seedClient({ clientId: "wide", access: { allTeamSpaces: true } });
       const homeAdmin = governing(spaceA.spaceId);
@@ -2034,13 +2115,11 @@ describe("integration OAuth clients by reach", () => {
       expect(
         (await set(homeA, both, governing(spaceA.spaceId, spaceC.spaceId))).client.access.spaceIds,
       ).toEqual([spaceB.spaceId, spaceC.spaceId].sort());
-      // A governor of a chosen space, not of the home, may withdraw that space only.
+      // A governor of a chosen space, not of the home, cannot even withdraw that space.
       await expect(
         set(homeA, access(false, false, [spaceB.spaceId]), governing(spaceC.spaceId)),
-      ).resolves.toMatchObject({ left: [spaceC.spaceId] });
-      await expect(set(homeA, access(), governing(spaceC.spaceId))).rejects.toMatchObject({
-        status: 403,
-      });
+      ).rejects.toMatchObject({ status: 403 });
+      expect(await chosenSpaces(homeA)).toEqual([spaceB.spaceId, spaceC.spaceId].sort());
       await expect(set(homeA, access(), governing())).rejects.toMatchObject({ status: 403 });
     });
   });

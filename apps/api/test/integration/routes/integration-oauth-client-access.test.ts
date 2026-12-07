@@ -105,6 +105,7 @@ interface ListedClient {
   connection_count?: number;
   default_in_space_ids?: string[];
   allowed_actions: string[];
+  default_in_use: boolean;
 }
 interface ClientList {
   data: ListedClient[];
@@ -381,7 +382,7 @@ describe("PUT /oauth-clients/{id}/access: who may move it", () => {
     expect(await clientRow(client)).toMatchObject({ allPersonalSpaces: true, allTeamSpaces: true });
   });
 
-  it("judges the whole diff: a space added through space_ids needs integrations:configure there, a removal alone does not need the home", async () => {
+  it("judges the whole diff: a space added through space_ids needs integrations:configure there, and any change needs the home", async () => {
     const client = await seedClient("app", { access: { spaceIds: [spaceC] } });
     const homeOnly = await configurerOf(ctx.defaultSpaceId);
     const refused = await putAccess(
@@ -401,16 +402,12 @@ describe("PUT /oauth-clients/{id}/access: who may move it", () => {
     expect(ok.status, await ok.clone().text()).toBe(200);
     expect(await chosenOf(client)).toEqual([spaceB, spaceC].sort());
 
-    // A governor of a chosen space alone may take it out, nothing else.
+    // A governor of a chosen space alone cannot take it out: the home's governor manages the access.
     const ofB = await configurerOf(spaceB);
     expect(
       (await putAccess(client, { ...HOME_ONLY, space_ids: [spaceC] }, asSpace(spaceB, ofB))).status,
-    ).toBe(200);
-    expect(await chosenOf(client)).toEqual([spaceC]);
-    expect(
-      (await putAccess(client, { ...HOME_ONLY, space_ids: [] }, asSpace(spaceB, ofB))).status,
     ).toBe(403);
-    expect(await chosenOf(client)).toEqual([spaceC]);
+    expect(await chosenOf(client)).toEqual([spaceB, spaceC].sort());
   });
 
   it("keeps a chosen space the caller cannot see", async () => {
@@ -936,6 +933,77 @@ describe("the client lists", () => {
       expect([narrow, res.status]).toEqual([narrow, 400]);
     }
     expect((await orgList()).org_default_ref).toBe(whole);
+  });
+});
+
+describe("the client list's server verdicts", () => {
+  it("connection_id keeps the clients a reconnect may go through: reaching here and every space the connection is used in", async () => {
+    const homeOnly = await seedClient("home-only");
+    const withB = await seedClient("with-b", { access: { spaceIds: [spaceB] } });
+    const whole = await seedClient("whole", { access: WHOLE_ORG_ACCESS });
+    // Minted through `withB`, shared into B: B is a space a renewal's client must reach.
+    const connection = await seedConnection({ clientRef: withB, sharedSpaceIds: [spaceB] });
+    const list = async (query: string, who: TestContext = ctx) =>
+      app.request(`${CLIENTS}${query}`, { headers: asSpace(ctx.defaultSpaceId, who) });
+
+    const all = (await (await list("")).json()) as ClientList;
+    expect(all.data.map((c) => c.client_ref).sort()).toEqual([homeOnly, withB, whole].sort());
+    const res = await list(`?connection_id=${connection}`);
+    expect(res.status).toBe(200);
+    const filtered = (await res.json()) as ClientList;
+    expect(filtered.data.map((c) => c.client_ref).sort()).toEqual([withB, whole].sort());
+    expect(filtered.default).toEqual(all.default);
+
+    // Another member's connection, an unknown one and a malformed id: none to reconnect here.
+    const member = await memberContext(ctx, "member");
+    await seedSpaceGrant({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      userId: member.user.id,
+      permissions: ["integrations:read", "integrations:configure", "integrations:connect"],
+    });
+    expect((await list(`?connection_id=${connection}`, member)).status).toBe(404);
+    expect((await list(`?connection_id=${crypto.randomUUID()}`)).status).toBe(404);
+    expect((await list("?connection_id=nope")).status).toBe(404);
+    // The organization list has no reconnect to filter for.
+    const orgRes = await app.request(
+      `/api/org-integrations/${INTEGRATION}/auths/google/clients?connection_id=${connection}`,
+      { headers: orgOnlyHeaders(ctx) },
+    );
+    expect(orgRes.status).toBe(400);
+  });
+
+  it("the org default another client could replace is held: default_in_use, no delete offered, and both refused", async () => {
+    const orgDefault = await seedClient("default", { access: WHOLE_ORG_ACCESS, isDefault: true });
+    const listed = async () =>
+      new Map(
+        (
+          (await (
+            await app.request(CLIENTS, { headers: asSpace(ctx.defaultSpaceId) })
+          ).json()) as ClientList
+        ).data.map((c) => [c.client_ref, c]),
+      );
+    // Alone, it can go.
+    expect((await listed()).get(orgDefault)).toMatchObject({
+      default_in_use: false,
+      allowed_actions: ALL_ACTIONS,
+    });
+    const sibling = await seedClient("sibling", { access: WHOLE_ORG_ACCESS });
+    const held = await listed();
+    expect(held.get(orgDefault)).toMatchObject({
+      default_in_use: true,
+      allowed_actions: ["edit", "manage_access"],
+    });
+    expect(held.get(sibling)).toMatchObject({
+      default_in_use: false,
+      allowed_actions: ALL_ACTIONS,
+    });
+    const remove = await app.request(`${BASE}/oauth-clients/${orgDefault}`, {
+      method: "DELETE",
+      headers: asSpace(ctx.defaultSpaceId),
+    });
+    expect(remove.status).toBe(409);
+    expect((await putAccess(orgDefault, HOME_ONLY)).status).toBe(409);
   });
 });
 

@@ -337,14 +337,6 @@ export const sharedSpaceIdsSchema = {
     "Owner only: every space whose members may use the connection by an explicit pick, the team axis included — every one, or to a credential bound to a space, that space at most. Absent for anyone else.",
 } as const;
 
-/** The owner only, on the connection list (absent otherwise). */
-const usedSpaceIdsSchema = {
-  type: "array",
-  items: { type: "string" },
-  description:
-    "Owner only, on the integration's connection list: the spaces the connection is used in, in id order — its own space, the team spaces it is shared into (the team axis included), and those where the owner's schedules or member pins name it — of those, only the ones it still reaches, and to a credential bound to a space, that space at most. A renewal's OAuth client must reach each of them. Absent for anyone else and from the write responses.",
-} as const;
-
 /** The owner only (absent otherwise). */
 export const originSpaceIdSchema = {
   type: ["string", "null"],
@@ -431,7 +423,6 @@ export const integrationConnectionSchema = {
     shared_space_ids: sharedSpaceIdsSchema,
     access: connectionAccessPropSchema,
     origin_space_id: originSpaceIdSchema,
-    used_space_ids: usedSpaceIdsSchema,
     allowed_actions: {
       ...connectionActionsSchema,
       description: `${connectionActionsSchema.description} List surfaces only.`,
@@ -486,7 +477,12 @@ const clientAccessProps = {
     type: "array",
     items: { type: "string", enum: [...OAUTH_CLIENT_ACTIONS] },
     description:
-      "What the caller may do with this client: `edit` (PATCH), `delete` (DELETE), `manage_access` (PUT .../access). Judged with `org-integrations:configure` when the client has an axis of the organization, otherwise with `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it.",
+      "What the caller may do with this client: `edit` (PATCH), `delete` (DELETE), `manage_access` (PUT .../access). Judged with `org-integrations:configure` when the client has an axis of the organization, otherwise with `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it. `delete` is absent while `default_in_use` is true.",
+  },
+  default_in_use: {
+    type: "boolean",
+    description:
+      "True for the organization default while another manual client reaches every space: deleting it or narrowing its access is refused (409 `default_client_in_use`) until that client is made the default. False otherwise.",
   },
 } as const;
 
@@ -540,6 +536,7 @@ export const integrationClientsListSchema = {
           "home_space_id",
           "access",
           "allowed_actions",
+          "default_in_use",
           "system_client_ref",
           "available",
           "client_id",
@@ -611,6 +608,7 @@ const oauthClientSchema = {
     "home_space_id",
     "access",
     "allowed_actions",
+    "default_in_use",
     "integration_package_id",
     "auth_key",
     "system_client_ref",
@@ -2338,8 +2336,8 @@ export const integrationsPaths = {
         "body can say: they stay. " +
         "Permissions: an axis of the organization on either side (`all_personal_spaces` or " +
         "`all_team_spaces`, set or removed) requires `org-integrations:configure`; otherwise " +
-        "`integrations:configure` in the client's home, and in each space added; a change only " +
-        "removing chosen spaces may be made by their governors. Narrowing withdraws: in each space " +
+        "`integrations:configure` in the client's home, and in each space added: a governor of a " +
+        "chosen space alone changes nothing. Narrowing withdraws: in each space " +
         "the client stops reaching, the connections it minted stop serving, their shares there are " +
         "withdrawn, every enabled schedule there naming one of them is disabled, its owner's " +
         "included (`disabled_reason: connection_unshared`, overrides kept), and they leave their " +
@@ -2417,12 +2415,22 @@ export const integrationsPaths = {
         "caller's `allowed_actions` on it. `default` names the space's default, resolved when " +
         "read: its own choice or, with none, the organization default reaching it, else its one " +
         "reaching client, and whether it is inherited (`null` when several reach it and none is " +
-        "chosen). Secrets are never returned.",
+        "chosen). With `connection_id`, `data` keeps only the clients a reconnect of that " +
+        "connection from this space may go through; `default` and `automatic` are unchanged. " +
+        "Secrets are never returned.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
         packageIdParam,
         authKeyParam,
+        {
+          name: "connection_id",
+          in: "query",
+          required: false,
+          schema: { type: "string", format: "uuid" },
+          description:
+            "A connection of the caller's to reconnect from this space (`connection_id` of `POST .../connect/session`): only the clients reaching this space and every space the connection is used in are listed — its own space, the team spaces it is shared into (the team axis included), and those where its owner's schedules or member pins name it, of those the ones it still reaches. Any other client would be refused with 409 `client_reach_too_narrow`. 404 for a connection the caller cannot reconnect here.",
+        },
       ],
       responses: {
         "200": {
@@ -2927,7 +2935,7 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "List the connections the caller can use for an integration",
       description:
-        "Returns the connections the caller can use from this space — the same set the runtime resolver picks from: the caller's own that reach the space (space-scoped ones of this space, and every org-scoped one), unless the space blocks member connections for this integration (`block_user_connections`), in which case only those shared into it; **plus** every connection another member shares into the space. Oldest first. Rows the caller does not own carry `owner_name` and have `identity_claims` redacted to `null`. Every row carries `spaceId` and `shared_here`, and the owner's own rows also carry `shared_space_ids`, `origin_space_id`, `used_space_ids` and `shareable_spaces`. Rows on this list carry `allowed_actions`.",
+        "Returns the connections the caller can use from this space — the same set the runtime resolver picks from: the caller's own that reach the space (space-scoped ones of this space, and every org-scoped one), unless the space blocks member connections for this integration (`block_user_connections`), in which case only those shared into it; **plus** every connection another member shares into the space. Oldest first. Rows the caller does not own carry `owner_name` and have `identity_claims` redacted to `null`. Every row carries `spaceId` and `shared_here`, and the owner's own rows also carry `shared_space_ids`, `origin_space_id` and `shareable_spaces`. Rows on this list carry `allowed_actions`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

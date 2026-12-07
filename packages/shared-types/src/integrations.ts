@@ -66,8 +66,6 @@ export interface ConnectionReach {
   shared_space_ids?: string[];
   /** The owner only: its access as `PUT …/access` takes it (the chosen spaces within that binding). */
   access?: TeamReachAccessWire;
-  /** The owner only, on the integration's connection list: the spaces it is used in, within that binding. */
-  used_space_ids?: string[];
   /** The owner only (absent otherwise): where an org-scoped row was connected from, within that binding. */
   origin_space_id?: string | null;
 }
@@ -210,6 +208,11 @@ export interface IntegrationOAuthClient {
   access: ReachAccessWire;
   /** The writes THIS caller may make on it. */
   allowed_actions: OAuthClientAction[];
+  /**
+   * The org default while another manual client reaches every space: deleting or narrowing it is
+   * refused (409 `default_client_in_use`) until that one is made the default.
+   */
+  default_in_use: boolean;
   integration_package_id: string;
   auth_key: string;
   /**
