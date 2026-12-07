@@ -189,7 +189,7 @@ describe("0069 — prepare the offer reach", () => {
     await inspectDataDir(dataDir, async (pg) => {
       for (const file of [
         "0126_integration_clients_and_model_connections",
-        "0127_offer_reach",
+        "0127_space_reach",
       ] as const) {
         const migration = await Bun.file(
           new URL(`../../packages/db/drizzle/${file}.sql`, import.meta.url),
@@ -203,7 +203,7 @@ describe("0069 — prepare the offer reach", () => {
   }, 60_000);
 
   it("on a database past drizzle 0127 says so and writes nothing", async () => {
-    const lines = run(await floorDatabase("0127_offer_reach", ""), true);
+    const lines = run(await floorDatabase("0127_space_reach", ""), true);
     expect(lines.at(-1)).toBe(
       "0069: nothing to do — drizzle 0127 is applied (`org_package_offers.mode` is gone).",
     );

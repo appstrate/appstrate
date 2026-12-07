@@ -4,7 +4,7 @@
  * Script `0070` on a database at drizzle `0125` (beta.74's last entry, where it runs in
  * production): a platform client adopted by both an organization and its default space is merged
  * into the organization's adoption (connections re-pointed unflagged, the space's choice rewritten,
- * the space row deleted and audited), so drizzle `0126` to `0128` then apply and `0128` homes the
+ * the space row deleted and audited), so drizzle `0126` and `0127` then apply and `0127` homes the
  * organization's in the default space without a duplicate.
  */
 
@@ -59,13 +59,12 @@ const floorDatabase = (fixture = FIXTURE) =>
 const runScript = (dataDir: string, apply: boolean) =>
   runMigrationScript(SCRIPT, dataDir, { apply, cwd: tempDir("cwd-0070-") });
 
-/** The release's migrations `0126` to `0128`, applied after the script as the boot applies them. */
+/** The release's migrations `0126` and `0127`, applied after the script as the boot applies them. */
 async function applyReleaseMigrations(dataDir: string): Promise<void> {
   await inspect(dataDir, async (pg) => {
     for (const file of [
       "0126_integration_clients_and_model_connections",
-      "0127_offer_reach",
-      "0128_oauth_client_reach",
+      "0127_space_reach",
     ] as const) {
       const migration = await Bun.file(
         new URL(`../../packages/db/drizzle/${file}.sql`, import.meta.url),
@@ -140,7 +139,7 @@ describe("0070 — prepare the OAuth client homes", () => {
       "adoptions merged: 0, connections re-pointed: 0, space choices rewritten: 0",
     );
 
-    // The release's migrations then apply from `0125`: `0128`'s guard no longer refuses, and the
+    // The release's migrations then apply from `0125`: `0127`'s guard no longer refuses, and the
     // organization's adoption is homed in the default space.
     await applyReleaseMigrations(dataDir);
     await inspect(dataDir, async (pg) => {
@@ -153,15 +152,15 @@ describe("0070 — prepare the OAuth client homes", () => {
     });
   }, 60_000);
 
-  it("on a database past drizzle 0128 says so and writes nothing", async () => {
+  it("on a database past drizzle 0127 says so and writes nothing", async () => {
     const dataDir = await floorDataDir({
-      through: "0128_oauth_client_reach",
+      through: "0127_space_reach",
       fixture: "",
       dir: tempDir("pglite-0070-past-"),
     });
     const lines = runScript(dataDir, true);
     expect(lines).toContain(
-      "drizzle 0128 is applied (`integration_oauth_clients.space_id` is gone): nothing left to do.",
+      "drizzle 0127 is applied (`integration_oauth_clients.space_id` is gone): nothing left to do.",
     );
     expect(lines.at(-1)).toBe("0070: nothing to do.");
     expect(lines.join("\n")).not.toContain("APPLIED");

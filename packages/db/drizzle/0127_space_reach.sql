@@ -1,11 +1,32 @@
--- An OAuth client belongs to a home space and reaches spaces on two axes (personal spaces, team
--- spaces: all or chosen), as packages and connections do. An org-tier client (space_id NULL) is
--- homed in its org's default space and reaches every space, which is what it served.
--- LOCK AND COST. One transaction, ACCESS EXCLUSIVE on `integration_oauth_clients` (a few rows per
--- organization) until commit; the homing UPDATE rewrites each of them once, the indexes are rebuilt
--- on that small table, and the new `integration_oauth_client_spaces` is created empty.
+-- Offers and OAuth clients name their reach on the same two axes (#2569): `personal_spaces` and
+-- `all_team_spaces`, a client also reaching the team spaces it chose one by one.
+-- An offer: `on_by_default` maps to `all` + `all_team_spaces`, so no row is rewritten; the
+-- `available` mode has no image under the new rule. A connection's `share_all_spaces` becomes
+-- `all_team_spaces`. An org-tier client (space_id NULL) is homed in its org's default space and
+-- reaches every space, which is what it served.
+-- The first statement refuses to apply while an `available` offer, an unflagged system offer row
+-- or a platform client adopted both by an organization and by its default space remains. Run
+-- `scripts/migration/0069-prepare-offer-reach.ts --apply` then
+-- `scripts/migration/0070-prepare-oauth-client-homes.ts --apply` first, with this release, on the
+-- database still at the previous schema.
+-- LOCK AND COST. One transaction, ACCESS EXCLUSIVE on `org_package_offers` (small),
+-- `integration_connections` (through the two RENAMEs, no row rewritten) and
+-- `integration_oauth_clients` (a few rows per organization: the homing UPDATE rewrites each once,
+-- its indexes are rebuilt) until commit; `integration_oauth_client_spaces` is created empty.
 DO $$
 DECLARE
+  available_offers bigint := (SELECT count(*) FROM "org_package_offers" WHERE "mode" = 'available');
+  unflagged_rows bigint := (
+    SELECT count(*) FROM "space_packages" sp
+    JOIN "packages" p ON p.id = sp.package_id
+    JOIN "spaces" s ON s.id = sp.space_id
+    WHERE NOT sp.placed_by_offer
+      AND p.source = 'system'
+      AND p.type = 'integration'
+      AND s.owner_user_id IS NOT NULL
+      AND p.home_space_id IS DISTINCT FROM s.id
+      AND jsonb_typeof(p.draft_manifest -> '_meta' -> 'dev.appstrate/platform') IS DISTINCT FROM 'object'
+  );
   duplicate_adoptions bigint := (
     SELECT count(*) FROM "integration_oauth_clients" org_row
     JOIN "spaces" s ON s.org_id = org_row.org_id AND s.is_default
@@ -18,11 +39,25 @@ DECLARE
     WHERE org_row.space_id IS NULL AND org_row.system_client_ref IS NOT NULL
   );
 BEGIN
+  IF available_offers > 0 OR unflagged_rows > 0 THEN
+    RAISE EXCEPTION '% offer(s) in the retired mode available, % system offer row(s) not flagged placed_by_offer: run scripts/migration/0069-prepare-offer-reach.ts --apply with this release (app stopped), then migrate again',
+      available_offers, unflagged_rows;
+  END IF;
   IF duplicate_adoptions > 0 THEN
     RAISE EXCEPTION '% platform client(s) adopted by both an organization and its default space: run scripts/migration/0070-prepare-oauth-client-homes.ts --apply with this release (app stopped), then migrate again',
       duplicate_adoptions;
   END IF;
 END $$;--> statement-breakpoint
+ALTER TABLE "org_package_offers" ADD COLUMN "personal_spaces" text DEFAULT 'all' NOT NULL;--> statement-breakpoint
+ALTER TABLE "org_package_offers" ADD COLUMN "all_team_spaces" boolean DEFAULT true NOT NULL;--> statement-breakpoint
+ALTER TABLE "org_package_offers" ALTER COLUMN "personal_spaces" DROP DEFAULT;--> statement-breakpoint
+ALTER TABLE "org_package_offers" ALTER COLUMN "all_team_spaces" DROP DEFAULT;--> statement-breakpoint
+ALTER TABLE "org_package_offers" DROP CONSTRAINT "org_package_offers_mode_known";--> statement-breakpoint
+ALTER TABLE "org_package_offers" DROP COLUMN "mode";--> statement-breakpoint
+ALTER TABLE "org_package_offers" ADD CONSTRAINT "org_package_offers_personal_spaces_known" CHECK (personal_spaces IN ('none', 'admins', 'all'));--> statement-breakpoint
+ALTER TABLE "org_package_offers" ADD CONSTRAINT "org_package_offers_reaches_a_space" CHECK (personal_spaces <> 'none' OR all_team_spaces);--> statement-breakpoint
+ALTER TABLE "integration_connections" RENAME COLUMN "share_all_spaces" TO "all_team_spaces";--> statement-breakpoint
+ALTER TABLE "integration_connections" RENAME CONSTRAINT "integration_connections_share_all_spaces_org_scoped_user" TO "integration_connections_all_team_spaces_org_scoped_user";--> statement-breakpoint
 ALTER TABLE "integration_oauth_clients" DROP CONSTRAINT "integration_oauth_clients_space_id_spaces_id_fk";--> statement-breakpoint
 DROP INDEX "idx_ioc_one_org_default";--> statement-breakpoint
 DROP INDEX "idx_ioc_one_auto";--> statement-breakpoint
