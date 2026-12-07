@@ -758,7 +758,9 @@ describe("removing the layer that names a schedule's connection set", () => {
         .insert(integrationOauthClients)
         .values({
           orgId: ctx.orgId,
-          spaceId: ctx.defaultSpaceId,
+          homeSpaceId: ctx.defaultSpaceId,
+          personalSpaces: "none",
+          allTeamSpaces: false,
           integrationId: INTEGRATION,
           authKey: "primary",
           clientId: "byo-app",

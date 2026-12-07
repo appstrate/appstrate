@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * 0070 — prepare the OAuth clients for their home space (#2578). Run on the previous release
- * (journal through `0127`), app stopped, `pg_dump` taken, BEFORE this release's migrations: drizzle
+ * 0070 — prepare the OAuth clients for their home space (#2578). Run on beta.74 beside `0069`, app
+ * stopped, `pg_dump` taken, BEFORE this release's migrations: drizzle
  * `0128` homes every org-tier client in its organization's default space, and refuses to apply
  * while that would give a default space two adoptions of one platform client.
  *

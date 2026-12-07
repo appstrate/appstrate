@@ -15,6 +15,7 @@ import { prefixedId, SPACE_ID_RE } from "@appstrate/db/ids";
 import {
   packages,
   integrationOauthClients,
+  integrationOauthClientSpaces,
   orgPackageOffers,
   spacePackages,
   runs,
@@ -208,15 +209,27 @@ export async function spaceClientChoice(
   return row?.choices[authKey];
 }
 
+/** A seeded client's reach: the two axes and the chosen team spaces. */
+export interface SeedClientAccess {
+  personalSpaces?: "none" | "all";
+  allTeamSpaces?: boolean;
+  spaceIds?: string[];
+}
+
+/** Every space of the organization, present and future: what an org default and a machine client reach. */
+export const WHOLE_ORG_ACCESS = { personalSpaces: "all", allTeamSpaces: true } as const;
+
 /**
- * Insert an integration OAuth client row directly; returns its id. `spaceId: null` is an org row.
- * `isDefault` makes it its tier's default as the platform stores one: the `is_default` flag on an
- * org row, the space's choice (`seedSpaceClientChoice`) for a space row — never the flag there.
- * `systemClientRef` adopts a platform client: no credential of its own is stored.
+ * Insert an integration OAuth client row directly; returns its id. It lives in `homeSpaceId` (the
+ * org's default space when omitted) and reaches `access` beyond it (its home alone by default;
+ * {@link WHOLE_ORG_ACCESS} for every space). `isDefault` makes it a default as the platform stores
+ * one: the org's `is_default` flag for a client reaching every space, else its home's choice
+ * (`seedSpaceClientChoice`). `systemClientRef` adopts a platform client: no credential of its own.
  */
 export async function seedOAuthClient(opts: {
   orgId: string;
-  spaceId: string | null;
+  homeSpaceId?: string;
+  access?: SeedClientAccess;
   integrationId: string;
   authKey: string;
   /** Ignored for an adoption, which stores no `client_id` (NULL). */
@@ -235,11 +248,18 @@ export async function seedOAuthClient(opts: {
   const adopts = opts.systemClientRef !== undefined;
   const clientId = adopts ? null : (opts.clientId ?? `client-${crypto.randomUUID()}`);
   const secret = opts.clientSecret === undefined ? `${clientId}-secret` : opts.clientSecret;
+  const homeSpaceId = opts.homeSpaceId ?? (await defaultSpaceIdOf(opts.orgId));
+  if (!homeSpaceId) throw new Error(`org ${opts.orgId} has no default space`);
+  const personalSpaces = opts.access?.personalSpaces ?? "none";
+  const allTeamSpaces = opts.access?.allTeamSpaces ?? false;
+  const everywhere = personalSpaces === "all" && allTeamSpaces;
   const [row] = await db
     .insert(integrationOauthClients)
     .values({
       orgId: opts.orgId,
-      spaceId: opts.spaceId,
+      homeSpaceId,
+      personalSpaces,
+      allTeamSpaces,
       integrationId: opts.integrationId,
       authKey: opts.authKey,
       clientId,
@@ -247,7 +267,7 @@ export async function seedOAuthClient(opts: {
         opts.clientSecretEncrypted ??
         (adopts || secret === null ? "" : encryptCredentials({ client_secret: secret })),
       ...(adopts ? { systemClientRef: opts.systemClientRef } : {}),
-      isDefault: opts.spaceId === null && (opts.isDefault ?? false),
+      isDefault: everywhere && (opts.isDefault ?? false),
       autoProvisioned: opts.autoProvisioned ?? false,
       ...(opts.tokenEndpointAuthMethod !== undefined
         ? { tokenEndpointAuthMethod: opts.tokenEndpointAuthMethod }
@@ -256,8 +276,14 @@ export async function seedOAuthClient(opts: {
       ...(opts.issuer !== undefined ? { issuer: opts.issuer } : {}),
     })
     .returning({ id: integrationOauthClients.id });
-  if (opts.spaceId !== null && opts.isDefault) {
-    await seedSpaceClientChoice(opts.spaceId, opts.integrationId, opts.authKey, row!.id);
+  const spaceIds = allTeamSpaces ? [] : (opts.access?.spaceIds ?? []);
+  if (spaceIds.length > 0) {
+    await db
+      .insert(integrationOauthClientSpaces)
+      .values(spaceIds.map((spaceId) => ({ clientId: row!.id, spaceId, orgId: opts.orgId })));
+  }
+  if (!everywhere && opts.isDefault) {
+    await seedSpaceClientChoice(homeSpaceId, opts.integrationId, opts.authKey, row!.id);
   }
   return row!.id;
 }

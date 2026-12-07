@@ -181,7 +181,9 @@ describe("refreshConnectionCredential — the refresh and its write-back", () =>
       .insert(integrationOauthClients)
       .values({
         orgId: ctx.orgId,
-        spaceId: null,
+        homeSpaceId: ctx.defaultSpaceId,
+        personalSpaces: "all",
+        allTeamSpaces: true,
         integrationId: GMAIL_PACKAGE_ID,
         authKey: "primary",
         clientId: "org-cid",
@@ -208,17 +210,19 @@ describe("refreshConnectionCredential — the refresh and its write-back", () =>
     expect(stored.access_token).toBe("org-access");
   });
 
-  it("never refreshes through a client of another space or another org", async () => {
+  // A client is read by its organization alone (where a connection it minted is served is bounded
+  // by its reach, not by this lookup), so a client homed in another space of the org refreshes
+  // normally: only another organization's client is refused.
+  it("never refreshes through a client of another org", async () => {
     const otherOrg = await createTestContext({ orgSlug: "refresh-foreign" });
-    const otherSpace = await seedSpace({ orgId: ctx.orgId, name: "Other" });
-    for (const scope of [
-      { orgId: ctx.orgId, spaceId: otherSpace.id },
-      { orgId: otherOrg.orgId, spaceId: otherOrg.defaultSpaceId },
-    ]) {
+    for (const scope of [{ orgId: otherOrg.orgId, spaceId: otherOrg.defaultSpaceId }]) {
       const [foreign] = await db
         .insert(integrationOauthClients)
         .values({
-          ...scope,
+          orgId: scope.orgId,
+          homeSpaceId: scope.spaceId,
+          personalSpaces: "none",
+          allTeamSpaces: false,
           integrationId: GMAIL_PACKAGE_ID,
           authKey: "primary",
           clientId: "foreign-cid",

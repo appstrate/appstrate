@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * HTTP surface of org-level integration OAuth clients (#1264):
- * `/api/org-integrations/*` and the space-tier promote route. The resolution
- * cascade itself is covered by `test/integration/services/integration-org-clients.test.ts`.
+ * HTTP surface of the organization's view of the integration OAuth clients: `/api/org-integrations/*`
+ * (every client, the org default) next to the space routes that create and govern them. A client
+ * is registered in a space (its home) and reaches the organization through its access, so there is
+ * no organization-level create/edit/delete/promote route (404). The resolution cascade itself is
+ * covered by `test/integration/services/integration-org-clients.test.ts`.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
@@ -17,10 +19,17 @@ import {
   orgOnlyHeaders,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedApiKey, seedPackage, seedSpaceClientChoice } from "../../helpers/seed.ts";
+import {
+  seedApiKey,
+  seedOAuthClient,
+  seedPackage,
+  seedSpace,
+  seedSpaceClientChoice,
+  seedSpacePackage,
+} from "../../helpers/seed.ts";
 import { personalOf } from "../../helpers/personal-space.ts";
 import { expectRejectedField } from "../../helpers/body-validation.ts";
-import { auditEvents, integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
+import { auditEvents, integrationOauthClients } from "@appstrate/db/schema";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import { __resetSystemIntegrationsForTest } from "../../../src/services/integration-client-registry.ts";
 import { getApiKeyAllowedScopes } from "../../../src/lib/permissions.ts";
@@ -98,10 +107,15 @@ async function seedIntegration(orgId: string, manifest: IntegrationManifest) {
 
 interface Descriptor {
   client_ref: string;
-  source: string;
   client_id: string;
+  home_space_id: string;
+  personal_spaces: "none" | "all";
+  all_team_spaces: boolean;
   default_in_space_ids?: string[];
 }
+
+/** The access that reaches every space of the organization: the org-default-eligible reach. */
+const WHOLE_ORG = { personal_spaces: "all", all_team_spaces: true, space_ids: [] } as const;
 
 interface ClientList {
   data: Descriptor[];
@@ -128,18 +142,23 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
 
   afterEach(() => __resetSystemIntegrationsForTest());
 
-  async function createOrgClient(clientId: string): Promise<string> {
-    const res = await app.request(`${ORG_BASE}/auths/google/oauth-clients`, {
+  /** Register a client reaching every space, homed in `spaceHeaders`' space (the default space). */
+  async function createOrgClient(
+    clientId: string,
+    headers: Record<string, string> = spaceJson,
+  ): Promise<string> {
+    const res = await app.request(`${SPACE_BASE}/auths/google/oauth-clients`, {
       method: "POST",
-      headers: json,
-      body: JSON.stringify({ client_id: clientId, client_secret: "s3cret" }),
+      headers,
+      body: JSON.stringify({ client_id: clientId, client_secret: "s3cret", access: WHOLE_ORG }),
     });
-    expect(res.status).toBe(201);
-    const body = (await res.json()) as { id: string; spaceId: string | null };
-    expect(body.spaceId).toBeNull();
+    expect(res.status, await res.clone().text()).toBe(201);
+    const body = (await res.json()) as { id: string; all_team_spaces: boolean };
+    expect(body.all_team_spaces).toBe(true);
     return body.id;
   }
 
+  /** Register a home-only client in the default space. */
   async function createSpaceClient(clientId: string): Promise<string> {
     const res = await app.request(`${SPACE_BASE}/auths/google/oauth-clients`, {
       method: "POST",
@@ -173,26 +192,33 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
       .orderBy(desc(auditEvents.createdAt));
     return rows[0];
   }
-  const promote = (clientId: string, headers: Record<string, string> = authHeaders(ctx)) =>
-    app.request(`${SPACE_BASE}/oauth-clients/${clientId}/promote`, { method: "POST", headers });
 
-  it("registers, lists, sets the default, rotates and deletes org clients", async () => {
+  const putDefault = (base: string, headers: Record<string, string>, clientRef: string | null) =>
+    app.request(`${base}/auths/google/default-client`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ client_ref: clientRef }),
+    });
+
+  it("registers clients reaching the organization, lists them all, sets the default, rotates and deletes", async () => {
     const a = await createOrgClient("org-a");
     const b = await createOrgClient("org-b");
     expect(await orgEnvelope()).toMatchObject({
       data: [
-        { client_ref: a, source: "org", client_id: "org-a" },
-        { client_ref: b, source: "org", client_id: "org-b" },
+        {
+          client_ref: a,
+          client_id: "org-a",
+          home_space_id: ctx.defaultSpaceId,
+          personal_spaces: "all",
+          all_team_spaces: true,
+        },
+        { client_ref: b, client_id: "org-b", personal_spaces: "all", all_team_spaces: true },
       ],
       default: { client_ref: a, inherited: false },
       org_default_ref: a,
     });
 
-    const setDefault = await app.request(`${ORG_BASE}/auths/google/default-client`, {
-      method: "PUT",
-      headers: json,
-      body: JSON.stringify({ client_ref: b }),
-    });
+    const setDefault = await putDefault(ORG_BASE, json, b);
     expect(setDefault.status).toBe(200);
     expect(await setDefault.json()).toMatchObject({
       default: { client_ref: b, inherited: false },
@@ -203,23 +229,24 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
       spaceId: null,
     });
 
-    const rotated = await app.request(`${ORG_BASE}/oauth-clients/${a}`, {
+    // An org-axis client is governed by org-integrations:configure, wherever it is homed.
+    const rotated = await app.request(`${SPACE_BASE}/oauth-clients/${a}`, {
       method: "PATCH",
-      headers: json,
+      headers: spaceJson,
       body: JSON.stringify({ client_secret: "rotated" }),
     });
     expect(rotated.status).toBe(200);
     expect(((await rotated.json()) as { client_id: string }).client_id).toBe("org-a");
-    const renamed = await app.request(`${ORG_BASE}/oauth-clients/${a}`, {
+    const renamed = await app.request(`${SPACE_BASE}/oauth-clients/${a}`, {
       method: "PATCH",
-      headers: json,
+      headers: spaceJson,
       body: JSON.stringify({ client_id: "org-a-2" }),
     });
     await expectRejectedField(renamed, "client_id");
 
-    const deleted = await app.request(`${ORG_BASE}/oauth-clients/${a}`, {
+    const deleted = await app.request(`${SPACE_BASE}/oauth-clients/${a}`, {
       method: "DELETE",
-      headers: orgOnlyHeaders(ctx),
+      headers: authHeaders(ctx),
     });
     expect(deleted.status).toBe(204);
     expect((await listOrg()).map((c) => c.client_ref)).toEqual([b]);
@@ -233,50 +260,61 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
           eq(auditEvents.action, "integration.oauth_client.deleted"),
         ),
       );
-    expect(audit?.spaceId).toBeNull();
+    expect(audit?.spaceId).toBe(ctx.defaultSpaceId);
     expect(audit?.after).toMatchObject({ deletedConnections: 0 });
   });
 
-  // Service refusals are covered in the service test; this pins the route-only
-  // UUID guard and the HTTP mapping once per router.
-  it("maps refusals to 404/400 on both routers", async () => {
-    await seedIntegration(ctx.orgId, remoteMcpManifest("@myorg/remote-mcp"));
+  it("serves no organization-level client create, edit, delete or promote (404)", async () => {
+    const a = await createOrgClient("org-a");
     const body = JSON.stringify({ client_id: "x", client_secret: "y" });
+    const attempts: Array<[string, string]> = [
+      ["POST", `${ORG_BASE}/auths/google/oauth-clients`],
+      ["PATCH", `${ORG_BASE}/oauth-clients/${a}`],
+      ["DELETE", `${ORG_BASE}/oauth-clients/${a}`],
+      ["POST", `${SPACE_BASE}/oauth-clients/${a}/promote`],
+      ["POST", `${ORG_BASE}/oauth-clients/${a}/promote`],
+    ];
+    for (const [method, url] of attempts) {
+      const res = await app.request(url, { method, headers: spaceJson, body });
+      expect(res.status, `${method} ${url} ${await res.clone().text()}`).toBe(404);
+    }
+    expect(await db.select().from(integrationOauthClients)).toHaveLength(1);
+  });
 
-    const badId = await app.request(`${ORG_BASE}/oauth-clients/not-a-uuid`, {
+  // The route-only UUID guard and the HTTP mapping of a refusal, once.
+  it("maps refusals to 404/400 on the space routes", async () => {
+    await seedIntegration(ctx.orgId, remoteMcpManifest("@myorg/remote-mcp"));
+    const badId = await app.request(`${SPACE_BASE}/oauth-clients/not-a-uuid`, {
       method: "DELETE",
-      headers: orgOnlyHeaders(ctx),
+      headers: authHeaders(ctx),
     });
     expect(badId.status).toBe(404);
-    const orgAuto = await app.request(
-      "/api/org-integrations/@myorg/remote-mcp/auths/oauth/oauth-clients",
-      { method: "POST", headers: json, body },
-    );
-    expect(orgAuto.status).toBe(400);
-
-    expect((await promote("not-a-uuid")).status).toBe(404);
+    const badAccess = await app.request(`${SPACE_BASE}/oauth-clients/not-a-uuid/access`, {
+      method: "PUT",
+      headers: spaceJson,
+      body: JSON.stringify(WHOLE_ORG),
+    });
+    expect(badAccess.status).toBe(404);
     const spaceAuto = await app.request(
       "/api/integrations/@myorg/remote-mcp/auths/oauth/oauth-clients",
-      { method: "POST", headers: spaceJson, body },
+      {
+        method: "POST",
+        headers: spaceJson,
+        body: JSON.stringify({ client_id: "x", client_secret: "y" }),
+      },
     );
     expect(spaceAuto.status).toBe(400);
-
     expect(await db.select().from(integrationOauthClients)).toHaveLength(0);
   });
 
   it("forbids a member session (403)", async () => {
+    const orgClient = await createOrgClient("org-a");
     const member = await memberContext(ctx, "member");
-    const headers = orgOnlyHeaders(member);
+    const headers = orgOnlyHeaders(member, { "Content-Type": "application/json" });
 
-    const listed = await app.request(`${ORG_BASE}/auths/google/clients`, { headers });
-    expect(listed.status).toBe(403);
-    const created = await app.request(`${ORG_BASE}/auths/google/oauth-clients`, {
-      method: "POST",
-      headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ client_id: "x", client_secret: "y" }),
-    });
-    expect(created.status).toBe(403);
-    expect(await db.select().from(integrationOauthClients)).toHaveLength(0);
+    expect((await app.request(`${ORG_BASE}/auths/google/clients`, { headers })).status).toBe(403);
+    expect((await putDefault(ORG_BASE, headers, orgClient)).status).toBe(403);
+    expect((await orgEnvelope()).org_default_ref).toBe(orgClient);
   });
 
   it("forbids an owner-minted max-scope API key (session-only permission, 403)", async () => {
@@ -289,19 +327,16 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
     });
     const asKey = { Authorization: `Bearer ${key.rawKey}`, "Content-Type": "application/json" };
 
-    // Control: the key authenticates and reaches the space tier.
+    // Control: the key authenticates and reaches the space level.
     expect(
       (await app.request(`${SPACE_BASE}/auths/google/clients`, { headers: asKey })).status,
     ).toBe(200);
-    const listed = await app.request(`${ORG_BASE}/auths/google/clients`, { headers: asKey });
-    expect(listed.status).toBe(403);
-    const created = await app.request(`${ORG_BASE}/auths/google/oauth-clients`, {
-      method: "POST",
-      headers: asKey,
-      body: JSON.stringify({ client_id: "x", client_secret: "y" }),
-    });
-    expect(created.status).toBe(403);
-    const deleted = await app.request(`${ORG_BASE}/oauth-clients/${orgClient}`, {
+    expect((await app.request(`${ORG_BASE}/auths/google/clients`, { headers: asKey })).status).toBe(
+      403,
+    );
+    expect((await putDefault(ORG_BASE, asKey, orgClient)).status).toBe(403);
+    // An org-axis client is governed at the org level: the key cannot delete it from its space.
+    const deleted = await app.request(`${SPACE_BASE}/oauth-clients/${orgClient}`, {
       method: "DELETE",
       headers: asKey,
     });
@@ -309,16 +344,13 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
     expect(await db.select().from(integrationOauthClients)).toHaveLength(1);
   });
 
-  const putDefault = (base: string, headers: Record<string, string>, clientRef: string | null) =>
-    app.request(`${base}/auths/google/default-client`, {
-      method: "PUT",
-      headers,
-      body: JSON.stringify({ client_ref: clientRef }),
-    });
-
   it("a space chooses an org client; the org list names the choosing space, and null inherits again", async () => {
     const a = await createOrgClient("org-a");
     const b = await createOrgClient("org-b");
+    // Registered in the default space, `a` is that space's choice from the start.
+    expect((await listOrg()).find((c) => c.client_ref === a)?.default_in_space_ids).toEqual([
+      ctx.defaultSpaceId,
+    ]);
 
     const chosen = await putDefault(SPACE_BASE, spaceJson, b);
     expect(chosen.status).toBe(200);
@@ -348,11 +380,6 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
         "client_id",
       ),
     ).toBe("org-b");
-
-    const chosenEnvelope = (await (
-      await app.request(`${SPACE_BASE}/auths/google/clients`, { headers: spaceJson })
-    ).json()) as { org_default_ref: string | null };
-    expect(chosenEnvelope.org_default_ref).toBe(a);
 
     const inherit = await putDefault(SPACE_BASE, spaceJson, null);
     expect(inherit.status).toBe(200);
@@ -390,32 +417,28 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
     expect((await spaceEnvelope()).default).toEqual({ client_ref: orgClient, inherited: true });
   });
 
-  it("refuses deleting a space's chosen client beside others with no org default (409), then allows it with one", async () => {
+  it("deleting a space's chosen client clears the choice: the space takes its oldest remaining client", async () => {
     const chosen = await createSpaceClient("space-1");
-    await createSpaceClient("space-2");
-    const del = () =>
-      app.request(`${SPACE_BASE}/oauth-clients/${chosen}`, {
-        method: "DELETE",
-        headers: authHeaders(ctx),
-      });
-    const blocked = await del();
-    expect(blocked.status).toBe(409);
-    expect(((await blocked.json()) as { code: string }).code).toBe("default_client_in_use");
-    const orgClient = await createOrgClient("org-app");
-    expect((await del()).status).toBe(204);
-    expect((await spaceEnvelope()).default).toEqual({ client_ref: orgClient, inherited: true });
+    const other = await createSpaceClient("space-2");
+    expect((await spaceEnvelope()).default).toEqual({ client_ref: chosen, inherited: false });
+    const deleted = await app.request(`${SPACE_BASE}/oauth-clients/${chosen}`, {
+      method: "DELETE",
+      headers: authHeaders(ctx),
+    });
+    expect(deleted.status).toBe(204);
+    expect((await spaceEnvelope()).default).toEqual({ client_ref: other, inherited: false });
   });
 
   it("deleting the last org client makes each space's oldest own client its default", async () => {
     const orgClient = await createOrgClient("org-app");
     const first = await createSpaceClient("space-1");
     await createSpaceClient("space-2");
-    // The space inherits while the org has a default; drop its choice of its first client.
+    // The space inherits while the org has a default; drop its choice of the org client.
     expect((await putDefault(SPACE_BASE, spaceJson, null)).status).toBe(200);
     expect((await spaceEnvelope()).default).toEqual({ client_ref: orgClient, inherited: true });
-    const res = await app.request(`${ORG_BASE}/oauth-clients/${orgClient}`, {
+    const res = await app.request(`${SPACE_BASE}/oauth-clients/${orgClient}`, {
       method: "DELETE",
-      headers: orgOnlyHeaders(ctx),
+      headers: authHeaders(ctx),
     });
     expect(res.status).toBe(204);
     expect(await spaceEnvelope()).toMatchObject({
@@ -429,30 +452,57 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
     expect((await putDefault(ORG_BASE, json, null)).status).toBe(400);
   });
 
-  it("refuses deleting the org default while other org clients exist (409 default_client_in_use)", async () => {
+  it("the org default refuses a client that does not reach every space (400)", async () => {
+    await createOrgClient("org-a");
+    const team = await seedSpace({ orgId: ctx.orgId, name: "Team" });
+    const teams = await seedOAuthClient({
+      orgId: ctx.orgId,
+      integrationId: "@myorg/gmail",
+      authKey: "google",
+      access: { allTeamSpaces: true },
+    });
+    const chosen = await seedOAuthClient({
+      orgId: ctx.orgId,
+      integrationId: "@myorg/gmail",
+      authKey: "google",
+      access: { spaceIds: [team.id] },
+    });
+    const homeOnly = await createSpaceClient("space-only");
+    for (const narrow of [teams, chosen, homeOnly]) {
+      const res = await putDefault(ORG_BASE, json, narrow);
+      expect(res.status, narrow).toBe(400);
+    }
+    expect((await orgEnvelope()).org_default_ref).not.toBeNull();
+  });
+
+  it("refuses deleting the org default while other org-reaching clients exist (409 default_client_in_use)", async () => {
     const a = await createOrgClient("org-a");
     const b = await createOrgClient("org-b");
-    const blocked = await app.request(`${ORG_BASE}/oauth-clients/${a}`, {
-      method: "DELETE",
-      headers: orgOnlyHeaders(ctx),
-    });
+    const del = (id: string) =>
+      app.request(`${SPACE_BASE}/oauth-clients/${id}`, {
+        method: "DELETE",
+        headers: authHeaders(ctx),
+      });
+    const blocked = await del(a);
     expect(blocked.status).toBe(409);
     expect(((await blocked.json()) as { code: string }).code).toBe("default_client_in_use");
     expect((await putDefault(ORG_BASE, json, b)).status).toBe(200);
-    for (const id of [a, b]) {
-      const res = await app.request(`${ORG_BASE}/oauth-clients/${id}`, {
-        method: "DELETE",
-        headers: orgOnlyHeaders(ctx),
-      });
-      expect(res.status).toBe(204);
-    }
+    for (const id of [a, b]) expect((await del(id)).status).toBe(204);
   });
 
-  it("a space with no client of its own lists and connects with the org client", async () => {
-    const orgClient = await createOrgClient("org-app");
+  it("a space with no client of its own lists and connects with the org client homed elsewhere", async () => {
+    const team = await seedSpace({ orgId: ctx.orgId, name: "Team" });
+    const teamJson = authHeaders(
+      { ...ctx, defaultSpaceId: team.id },
+      { "Content-Type": "application/json" },
+    );
+    // Homed in the team space, where the integration is placed.
+    await seedSpacePackage(team.id, "@myorg/gmail");
+    const orgClient = await createOrgClient("org-app", teamJson);
 
-    expect(await spaceEnvelope()).toMatchObject({
-      data: [{ client_ref: orgClient, source: "org" }],
+    const listed = await spaceEnvelope();
+    expect(listed).toMatchObject({
+      data: [{ client_ref: orgClient, home_space_id: team.id }],
       default: { client_ref: orgClient, inherited: true },
       org_default_ref: orgClient,
     });
@@ -465,61 +515,5 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
     expect(res.status).toBe(200);
     const url = new URL(((await res.json()) as { auth_url: string }).auth_url);
     expect(url.searchParams.get("client_id")).toBe("org-app");
-  });
-
-  describe("POST /api/integrations/{packageId}/oauth-clients/{clientId}/promote", () => {
-    it("moves a space client to the org; its connections stay listed", async () => {
-      const client = await createSpaceClient("space-app");
-      await db.insert(integrationConnections).values({
-        integrationId: "@myorg/gmail",
-        authKey: "google",
-        accountId: "a@x.test",
-        label: "Connexion 1",
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        userId: ctx.user.id,
-        credentialsEncrypted: "enc",
-        clientRef: client,
-      });
-
-      const res = await promote(client);
-      expect(res.status).toBe(200);
-      expect(await res.json()).toMatchObject({ id: client, spaceId: null, client_id: "space-app" });
-
-      const [row] = await db
-        .select()
-        .from(integrationOauthClients)
-        .where(eq(integrationOauthClients.id, client));
-      expect(row).toMatchObject({ spaceId: null, isDefault: true });
-      expect(await spaceEnvelope()).toMatchObject({
-        data: [{ client_ref: client, source: "org" }],
-        default: { client_ref: client, inherited: false },
-        org_default_ref: client,
-      });
-
-      const conns = await app.request(`${SPACE_BASE}/connections`, { headers: authHeaders(ctx) });
-      expect(conns.status).toBe(200);
-      expect(((await conns.json()) as { data: { client_ref: string }[] }).data).toEqual([
-        expect.objectContaining({ client_ref: client, needs_reconnection: false }),
-      ]);
-
-      const [audit] = await db
-        .select()
-        .from(auditEvents)
-        .where(eq(auditEvents.action, "integration.oauth_client.promoted"));
-      expect(audit?.resourceId).toBe(`@myorg/gmail#google#${client}`);
-    });
-
-    it("403s a space admin who lacks org-integrations:configure", async () => {
-      const client = await createSpaceClient("space-app");
-      const spaceAdmin = await memberContext(ctx, "member", "admin");
-
-      expect((await promote(client, authHeaders(spaceAdmin))).status).toBe(403);
-      const [row] = await db
-        .select()
-        .from(integrationOauthClients)
-        .where(eq(integrationOauthClients.id, client));
-      expect(row?.spaceId).toBe(ctx.defaultSpaceId);
-    });
   });
 });

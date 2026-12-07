@@ -2,13 +2,14 @@
 
 /**
  * Adoption of a platform ("system") OAuth client (issue #2505). A `SYSTEM_INTEGRATIONS`
- * entry only OFFERS clients; an administrator adopts one at the org or space tier through
- * `POST .../oauth-clients {system_client_ref}`, which writes a credential-less row. The
+ * entry only OFFERS clients; an administrator adopts one in a space (reaching that space alone, or
+ * the whole organization when `access` says so) through `POST .../oauth-clients
+ * {system_client_ref}`, which writes a credential-less row. The
  * credentials are the registry's, resolved at use and never stored nor returned.
  *
  *   1. happy path, both tiers: row shape, default, connectable, offer still listed
  *   2. strict union body
- *   3. one adoption per (tier, client); promote refused when the org already adopted it
+ *   3. one adoption per (home space, client), whatever its reach
  *   4. secret hygiene: response, listing, audit
  *   5. `resolveIntegrationClientById` truth table
  *   6. a platform client removed from the env after adoption (dangling)
@@ -26,7 +27,13 @@ import {
   orgOnlyHeaders,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedOrgOffer, seedPackage, seedSpace, spaceClientChoice } from "../../helpers/seed.ts";
+import {
+  seedOAuthClient,
+  seedOrgOffer,
+  seedPackage,
+  seedSpace,
+  spaceClientChoice,
+} from "../../helpers/seed.ts";
 import { expectProblem } from "../../helpers/assertions.ts";
 import { auditEvents, integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
 import type { IntegrationManifest } from "@appstrate/core/integration";
@@ -111,7 +118,9 @@ function registerPlatformClients(): void {
 
 interface Descriptor {
   client_ref: string;
-  source: string;
+  home_space_id: string;
+  personal_spaces: "none" | "all";
+  all_team_spaces: boolean;
   client_id: string;
   system_client_ref: string | null;
   available: boolean;
@@ -119,7 +128,6 @@ interface Descriptor {
 
 describe("platform OAuth client adoption", () => {
   let ctx: TestContext;
-  let json: Record<string, string>;
   let spaceJson: Record<string, string>;
 
   const ORG = (pkg = GMAIL) => `/api/org-integrations/${pkg}`;
@@ -129,7 +137,6 @@ describe("platform OAuth client adoption", () => {
     await truncateAll();
     __resetSystemIntegrationsForTest();
     ctx = await createTestContext({ orgSlug: "myorg" });
-    json = orgOnlyHeaders(ctx, { "Content-Type": "application/json" });
     spaceJson = authHeaders(ctx, { "Content-Type": "application/json" });
     for (const id of [GMAIL, DRIVE]) {
       await seedPackage({
@@ -145,11 +152,20 @@ describe("platform OAuth client adoption", () => {
 
   afterEach(() => __resetSystemIntegrationsForTest());
 
+  /**
+   * "space": adopted in the default space, reaching it alone. "org": adopted from the same home with
+   * the whole organization as its reach (what the old org tier meant).
+   */
   const adoptAt = (tier: "org" | "space", ref: unknown, pkg = GMAIL, authKey = "google") =>
-    app.request(`${tier === "org" ? ORG(pkg) : SPACE(pkg)}/auths/${authKey}/oauth-clients`, {
+    app.request(`${SPACE(pkg)}/auths/${authKey}/oauth-clients`, {
       method: "POST",
-      headers: tier === "org" ? json : spaceJson,
-      body: JSON.stringify(typeof ref === "string" ? { system_client_ref: ref } : ref),
+      headers: spaceJson,
+      body: JSON.stringify({
+        ...(typeof ref === "string" ? { system_client_ref: ref } : (ref as object)),
+        ...(tier === "org"
+          ? { access: { personal_spaces: "all", all_team_spaces: true, space_ids: [] } }
+          : {}),
+      }),
     });
 
   async function adopt(tier: "org" | "space", ref = SYS): Promise<string> {
@@ -200,7 +216,9 @@ describe("platform OAuth client adoption", () => {
         const row = await rowOf(body.id);
         expect(row).toMatchObject({
           orgId: ctx.orgId,
-          spaceId: tier === "org" ? null : ctx.defaultSpaceId,
+          homeSpaceId: ctx.defaultSpaceId,
+          personalSpaces: tier === "org" ? "all" : "none",
+          allTeamSpaces: tier === "org",
           integrationId: GMAIL,
           authKey: "google",
           systemClientRef: SYS,
@@ -209,20 +227,20 @@ describe("platform OAuth client adoption", () => {
           // An org row carries the org default flag; a space's default is its own choice row.
           isDefault: tier === "org",
         });
-        if (tier === "space") {
-          expect(await spaceClientChoice(ctx.defaultSpaceId, GMAIL, "google")).toBe(body.id);
-        }
+        // A client created in a space becomes that space's choice, whatever its reach.
+        expect(await spaceClientChoice(ctx.defaultSpaceId, GMAIL, "google")).toBe(body.id);
 
         const listed = await listEnvelope("space");
         expect(listed.data).toEqual([
           expect.objectContaining({
             client_ref: body.id,
-            source: tier,
+            home_space_id: ctx.defaultSpaceId,
+            all_team_spaces: tier === "org",
             system_client_ref: SYS,
             available: true,
           }),
         ]);
-        expect(listed.default).toEqual({ client_ref: body.id, inherited: tier === "org" });
+        expect(listed.default).toEqual({ client_ref: body.id, inherited: false });
 
         // Connectable with the PLATFORM credentials.
         const start = await connectStart();
@@ -302,53 +320,41 @@ describe("platform OAuth client adoption", () => {
     });
   });
 
-  describe("3. one adoption per tier", () => {
-    it("refuses a duplicate at the same tier with 409 system_client_already_adopted", async () => {
-      for (const tier of ["space", "org"] as const) {
-        await adopt(tier);
-        await expectProblem(await adoptAt(tier, SYS), 409, {
+  describe("3. one adoption per home space", () => {
+    it("refuses a duplicate from the same home with 409 system_client_already_adopted, whatever the reach", async () => {
+      for (const [first, second] of [
+        ["space", "space"],
+        ["org", "org"],
+        ["space", "org"],
+      ] as const) {
+        await truncateAll();
+        ctx = await createTestContext({ orgSlug: "myorg" });
+        spaceJson = authHeaders(ctx, { "Content-Type": "application/json" });
+        await seedPackage({
+          id: GMAIL,
+          orgId: ctx.orgId,
+          type: "integration",
+          source: "local",
+          draftManifest: manifestOf(GMAIL),
+        });
+        await adopt(first);
+        await expectProblem(await adoptAt(second, SYS), 409, {
           code: "system_client_already_adopted",
         });
       }
     });
 
-    it("lets the space AND the org each adopt the same client", async () => {
-      const spaceRow = await adopt("space");
-      const orgRow = await adopt("org");
-      expect(spaceRow).not.toBe(orgRow);
-    });
-
-    it("refuses promoting the space adoption once the org adopted the client", async () => {
-      const spaceRow = await adopt("space");
-      await adopt("org");
-      const res = await app.request(`${SPACE()}/oauth-clients/${spaceRow}/promote`, {
-        method: "POST",
-        headers: authHeaders(ctx),
-      });
-      await expectProblem(res, 409, { code: "system_client_already_adopted" });
-      expect((await rowOf(spaceRow))!.spaceId).toBe(ctx.defaultSpaceId);
-    });
-  });
-
-  describe("3b. promoting a space adoption", () => {
-    it("moves it to the org keeping its id and ref, as the org default when the org had none", async () => {
-      const spaceRow = await adopt("space");
-      const res = await app.request(`${SPACE()}/oauth-clients/${spaceRow}/promote`, {
-        method: "POST",
-        headers: authHeaders(ctx),
-      });
-      expect(res.status, await res.clone().text()).toBe(200);
-      expect(await rowOf(spaceRow)).toMatchObject({
-        id: spaceRow,
-        spaceId: null,
+    it("lets another home space adopt the same client", async () => {
+      const otherSpace = await seedSpace({ orgId: ctx.orgId, name: "Elsewhere" });
+      await seedOAuthClient({
         orgId: ctx.orgId,
+        homeSpaceId: otherSpace.id,
+        integrationId: GMAIL,
+        authKey: "google",
         systemClientRef: SYS,
-        clientId: null,
-        isDefault: true,
       });
-      expect(await list("org")).toEqual([
-        expect.objectContaining({ client_ref: spaceRow, source: "org", system_client_ref: SYS }),
-      ]);
+      const mine = await adopt("space");
+      expect((await rowOf(mine))!.homeSpaceId).toBe(ctx.defaultSpaceId);
     });
   });
 
@@ -358,7 +364,7 @@ describe("platform OAuth client adoption", () => {
       const created = await res.text();
       expect(res.status).toBe(201);
       const listing = JSON.stringify(await list("space"));
-      const orgRes = await adoptAt("org", SYS);
+      const orgRes = await adoptAt("org", SYS_2);
       const orgCreated = await orgRes.text();
       const audits = JSON.stringify(
         await db.select().from(auditEvents).where(eq(auditEvents.orgId, ctx.orgId)),
@@ -383,12 +389,12 @@ describe("platform OAuth client adoption", () => {
   });
 
   describe("5. resolveIntegrationClientById truth table", () => {
-    type Where = "in-space" | "org-tier" | "other-space" | "other-org";
+    type Where = "home-only" | "whole-org" | "other-space" | "other-org";
     type Declared = "declared" | "removed";
     type Match = "matching" | "different-auth";
 
     const rows: Array<{ where: Where; declared: Declared; match: Match }> = [];
-    for (const where of ["in-space", "org-tier", "other-space", "other-org"] as const) {
+    for (const where of ["home-only", "whole-org", "other-space", "other-org"] as const) {
       for (const declared of ["declared", "removed"] as const) {
         for (const match of ["matching", "different-auth"] as const) {
           rows.push({ where, declared, match });
@@ -400,10 +406,30 @@ describe("platform OAuth client adoption", () => {
       const otherSpace = await seedSpace({ orgId: ctx.orgId, name: "Elsewhere" });
       const otherOrg = await createTestContext({ orgSlug: "otherorg" });
       const owner = {
-        "in-space": { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
-        "org-tier": { orgId: ctx.orgId, spaceId: null },
-        "other-space": { orgId: ctx.orgId, spaceId: otherSpace.id },
-        "other-org": { orgId: otherOrg.orgId, spaceId: null },
+        "home-only": {
+          orgId: ctx.orgId,
+          homeSpaceId: ctx.defaultSpaceId,
+          personalSpaces: "none" as const,
+          allTeamSpaces: false,
+        },
+        "whole-org": {
+          orgId: ctx.orgId,
+          homeSpaceId: ctx.defaultSpaceId,
+          personalSpaces: "all" as const,
+          allTeamSpaces: true,
+        },
+        "other-space": {
+          orgId: ctx.orgId,
+          homeSpaceId: otherSpace.id,
+          personalSpaces: "none" as const,
+          allTeamSpaces: false,
+        },
+        "other-org": {
+          orgId: otherOrg.orgId,
+          homeSpaceId: otherOrg.defaultSpaceId,
+          personalSpaces: "all" as const,
+          allTeamSpaces: true,
+        },
       }[where];
       // The row says `google`; the platform client it names serves `google` or `other`.
       const ref = match === "matching" ? SYS : SYS_OTHER_AUTH;
@@ -416,23 +442,21 @@ describe("platform OAuth client adoption", () => {
           systemClientRef: ref,
           clientId: null,
           clientSecretEncrypted: "",
-          isDefault: true,
         })
         .returning({ id: integrationOauthClients.id });
       if (declared === "removed") __resetSystemIntegrationsForTest();
 
       const resolved = await resolveIntegrationClientById(
         row!.id,
-        { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        { orgId: ctx.orgId },
         GMAIL,
         "google",
         undefined,
       );
 
-      const resolves =
-        (where === "in-space" || where === "org-tier") &&
-        declared === "declared" &&
-        match === "matching";
+      // A client is looked up by its org alone: the caller's space is no part of the lookup
+      // (reach bounds where a connection it minted is served, not who may read its credentials).
+      const resolves = where !== "other-org" && declared === "declared" && match === "matching";
       if (resolves) {
         expect(resolved).toMatchObject({ clientId: REAL_CLIENT_ID, clientSecret: REAL_SECRET });
       } else {
@@ -442,13 +466,7 @@ describe("platform OAuth client adoption", () => {
 
     it("a bare platform client id resolves to nothing", async () => {
       expect(
-        await resolveIntegrationClientById(
-          SYS,
-          { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
-          GMAIL,
-          "google",
-          undefined,
-        ),
+        await resolveIntegrationClientById(SYS, { orgId: ctx.orgId }, GMAIL, "google", undefined),
       ).toBeNull();
     });
 
@@ -500,9 +518,9 @@ describe("platform OAuth client adoption", () => {
   });
 
   describe("7. PATCH and DELETE of an adopted client", () => {
-    it("refuses PATCH of an adopted client at both tiers", async () => {
+    it("refuses PATCH of an adopted client, home-only or whole-org", async () => {
       const spaceRow = await adopt("space");
-      const orgRow = await adopt("org");
+      const orgRow = await adopt("org", SYS_2);
       const bySpace = await app.request(`${SPACE()}/oauth-clients/${spaceRow}`, {
         method: "PATCH",
         headers: spaceJson,
@@ -512,9 +530,9 @@ describe("platform OAuth client adoption", () => {
         }),
       });
       await expectProblem(bySpace, 400, { code: "invalid_request" });
-      const byOrg = await app.request(`${ORG()}/oauth-clients/${orgRow}`, {
+      const byOrg = await app.request(`${SPACE()}/oauth-clients/${orgRow}`, {
         method: "PATCH",
-        headers: json,
+        headers: spaceJson,
         body: JSON.stringify({ redirect_uri: "https://example.test/cb" }),
       });
       await expectProblem(byOrg, 400, { code: "invalid_request" });

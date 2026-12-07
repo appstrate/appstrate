@@ -393,7 +393,9 @@ describe("integration-pins-service — DB access/ownership", () => {
         .insert(integrationOauthClients)
         .values({
           orgId: scope.orgId,
-          spaceId: scope.spaceId,
+          homeSpaceId: scope.spaceId,
+          personalSpaces: "none",
+          allTeamSpaces: false,
           integrationId: INTEGRATION,
           authKey: "google",
           clientId: "byo-app",
@@ -836,7 +838,7 @@ describe("integration-pins-service — DB access/ownership", () => {
         const emptied = await scheduleWith({ [INTEGRATION]: [minted!] });
 
         const { disabledScheduleIds } = await deleteIntegrationOAuthClient(
-          scope,
+          scope.orgId,
           INTEGRATION,
           clientId,
         );
@@ -865,7 +867,7 @@ describe("integration-pins-service — DB access/ownership", () => {
         });
 
         const { disabledScheduleIds } = await deleteIntegrationOAuthClient(
-          scope,
+          scope.orgId,
           INTEGRATION,
           clientId,
         );
@@ -887,7 +889,7 @@ describe("integration-pins-service — DB access/ownership", () => {
         const emptied = await scheduleWith({ [INTEGRATION]: minted });
 
         const { deletedConnections, disabledScheduleIds } = await deleteIntegrationOAuthClient(
-          scope,
+          scope.orgId,
           INTEGRATION,
           clientId,
         );
@@ -949,7 +951,7 @@ describe("integration-pins-service — DB access/ownership", () => {
         allowAdditionalConnections: false,
       });
       await expect(
-        deleteIntegrationOAuthClient(scope, INTEGRATION, clientId),
+        deleteIntegrationOAuthClient(scope.orgId, INTEGRATION, clientId),
       ).rejects.toMatchObject({ status: 409, code: "connection_pinned" });
       const [kept] = await db
         .select({ id: integrationOauthClients.id })
@@ -1668,7 +1670,9 @@ describe("integration-pins-service — DB access/ownership", () => {
       });
       await db.insert(integrationOauthClients).values({
         orgId: ctx.orgId,
-        spaceId: scope.spaceId,
+        homeSpaceId: scope.spaceId,
+        personalSpaces: "none",
+        allTeamSpaces: false,
         integrationId: INTEGRATION,
         authKey: "google",
         clientId: "byo-app",
@@ -1682,7 +1686,9 @@ describe("integration-pins-service — DB access/ownership", () => {
     it("accepts a target defaulting to its own OAuth client", async () => {
       await db.insert(integrationOauthClients).values({
         orgId: ctx.orgId,
-        spaceId: other,
+        homeSpaceId: other,
+        personalSpaces: "none",
+        allTeamSpaces: false,
         integrationId: INTEGRATION,
         authKey: "google",
         clientId: "byo-app",

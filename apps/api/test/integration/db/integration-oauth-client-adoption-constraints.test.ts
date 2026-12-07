@@ -36,7 +36,9 @@ describe("integration OAuth client adoption constraints", () => {
   let ctx: TestContext;
   let base: {
     orgId: string;
-    spaceId: string | null;
+    homeSpaceId: string;
+    personalSpaces: "none" | "all";
+    allTeamSpaces: boolean;
     integrationId: string;
     authKey: string;
   };
@@ -59,7 +61,9 @@ describe("integration OAuth client adoption constraints", () => {
     await seedPackage({ id: INTEGRATION, orgId: ctx.orgId, type: "integration", source: "local" });
     base = {
       orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
+      homeSpaceId: ctx.defaultSpaceId,
+      personalSpaces: "none",
+      allTeamSpaces: false,
       integrationId: INTEGRATION,
       authKey: "google",
     };
@@ -88,7 +92,8 @@ describe("integration OAuth client adoption constraints", () => {
     for (const extra of [
       { tokenEndpointAuthMethod: "none" as const },
       { redirectUri: "https://example.test/cb" },
-      { autoProvisioned: true },
+      // An auto-provisioned row must reach every space, so only the adoption rule can refuse it.
+      { autoProvisioned: true, personalSpaces: "all" as const, allTeamSpaces: true },
     ]) {
       expect(await violation(insert(extra))).toEqual({ code: "23514", name: "ioc_system_xor_own" });
     }
@@ -126,21 +131,21 @@ describe("integration OAuth client adoption constraints", () => {
     expect(row?.id).toBeString();
   });
 
-  it("holds one adoption of a ref per tier", async () => {
+  it("holds one adoption of a ref per home space", async () => {
     await insert({});
     expect(await violation(insert({}))).toEqual({ code: "23505", name: "idx_ioc_one_adoption" });
-    await insert({ spaceId: null });
-    expect(await violation(insert({ spaceId: null }))).toEqual({
+    // Reach does not matter: the same ref adopted whole-org from the same home is still a duplicate.
+    expect(await violation(insert({ personalSpaces: "all", allTeamSpaces: true }))).toEqual({
       code: "23505",
       name: "idx_ioc_one_adoption",
     });
   });
 
-  it("lets the org and a space adopt the same ref, and one tier adopt two refs", async () => {
+  it("lets two home spaces adopt the same ref, and one home adopt two refs", async () => {
     const other = await seedSpace({ orgId: ctx.orgId, name: "Other" });
     await insert({});
-    await insert({ spaceId: null });
-    await insert({ spaceId: other.id });
+    await insert({ homeSpaceId: other.id });
+    await insert({ personalSpaces: "all", allTeamSpaces: true, systemClientRef: "gmail-sys-3" });
     await insert({ systemClientRef: "gmail-sys-2" });
     const rows = await db.select().from(integrationOauthClients);
     expect(rows).toHaveLength(4);
