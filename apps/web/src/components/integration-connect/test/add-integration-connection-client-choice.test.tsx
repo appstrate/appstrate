@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The connect-time client choice is an administrator's: only someone who configures the space reads
- * the client lists, and « Ajouter » (or a row's reconnect) waits for them so a click can ask which
- * client. A member's entry reads nothing and connects at once through the default.
+ * The connect-time client choice is an administrator's: « Ajouter » waits for the space's client
+ * lists so a click can ask which client. A member connects through the list's `default`, and is
+ * refused with the reason where none resolves. A row's reconnect reads the list for an
+ * administrator only.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -47,7 +48,16 @@ const DETAIL = {
   ],
 } as unknown as IntegrationDetailWire;
 
-function renderAdd(permissions: string[], { listLoaded = false } = {}) {
+const TWO = [integrationClient("icl_a"), integrationClient("icl_b")];
+const RESOLVED = { client_ref: "icl_a", inherited: true };
+
+function renderAdd(
+  permissions: string[],
+  {
+    listLoaded = false,
+    list = { default: null as typeof RESOLVED | null, data: [] as typeof TWO },
+  } = {},
+) {
   const queryClient = memberSpaceClient([testSpace("spc_a", permissions)]);
   if (listLoaded)
     queryClient.setQueryData(
@@ -57,7 +67,7 @@ function renderAdd(permissions: string[], { listLoaded = false } = {}) {
           header: { "X-Org-Id": "org_1", "X-Space-Id": "spc_a" },
         },
       }).queryKey,
-      { object: "list", hasMore: false, default: null, org_default_ref: null, data: [] },
+      { object: "list", hasMore: false, automatic: null, org_default_ref: null, ...list },
     );
   const html = renderInSpace(
     <AddIntegrationConnection
@@ -78,10 +88,24 @@ const addDisabled = (html: string) =>
   /<button[^>]*\sdisabled=""[^>]*>(?:(?!<\/button>).)*Ajouter une connexion/.test(html);
 
 describe("the connect-time client choice", () => {
-  it("reads no client list for a member, whose « Ajouter » connects at once", () => {
+  it("connects a member through the space's default once the list has answered", () => {
     const { html, listRead } = renderAdd(MEMBER);
-    expect(listRead).toBe(false);
-    expect(addDisabled(html)).toBe(false);
+    expect(listRead).toBe(true);
+    expect(addDisabled(html)).toBe(true);
+    const resolved = renderAdd(MEMBER, {
+      listLoaded: true,
+      list: { default: RESOLVED, data: TWO },
+    });
+    expect(addDisabled(resolved.html)).toBe(false);
+  });
+
+  it("refuses a member, saying why, where several clients serve and none is the default", () => {
+    const { html } = renderAdd(MEMBER, { listLoaded: true, list: { default: null, data: TWO } });
+    expect(addDisabled(html)).toBe(true);
+    expect(html).toContain('data-testid="no-default-oauth-client"');
+    // An administrator is asked which client instead.
+    const admin = renderAdd(ADMIN, { listLoaded: true, list: { default: null, data: TWO } });
+    expect(addDisabled(admin.html)).toBe(false);
   });
 
   it("CONTROL: reads the lists for an administrator and waits for them", () => {
@@ -91,7 +115,8 @@ describe("the connect-time client choice", () => {
   });
 
   it("CONTROL: lets the administrator click once the list has answered", () => {
-    expect(addDisabled(renderAdd(ADMIN, { listLoaded: true }).html)).toBe(false);
+    const list = { default: RESOLVED, data: TWO.slice(0, 1) };
+    expect(addDisabled(renderAdd(ADMIN, { listLoaded: true, list }).html)).toBe(false);
   });
 });
 
@@ -131,7 +156,10 @@ function reconnectReadsList(permissions: string[]): boolean {
   return queryClient.getQueryCache().findAll({ queryKey: ["get", CLIENTS, keyed] }).length > 0;
 }
 
-/** The reconnect deed of an administrator's row used in spc_a and shared into spc_b, `clients` listed. */
+/**
+ * The reconnect deed of an administrator's row shared into spc_b and spc_c but used in spc_a and
+ * spc_b only, `clients` listed.
+ */
 function reconnectAction(clients: ReturnType<typeof integrationClient>[]): MenuAction | undefined {
   const queryClient = memberSpaceClient([testSpace("spc_a", ADMIN)]);
   queryClient.setQueryData(
@@ -167,7 +195,11 @@ function reconnectAction(clients: ReturnType<typeof integrationClient>[]): MenuA
   function Probe() {
     walk(
       <ConnectionActionsCell
-        connection={{ ...CONNECTION, shared_space_ids: ["spc_b"] }}
+        connection={{
+          ...CONNECTION,
+          shared_space_ids: ["spc_b", "spc_c"],
+          used_space_ids: ["spc_a", "spc_b"],
+        }}
         packageId={PACKAGE}
         authKey="primary"
         methodReady
@@ -195,7 +227,7 @@ describe("the client choice at reconnect", () => {
     expect(reconnectReadsList(ADMIN)).toBe(true);
   });
 
-  it("holds the reconnect, saying why, when no client serves every space the connection is used in", () => {
+  it("holds the reconnect, saying why, when no client serves every space the connection is used in, and offers one serving those alone", () => {
     const homeOnly = integrationClient("icl_a", { home_space_id: "spc_a" });
     expect(reconnectAction([homeOnly])).toMatchObject({
       disabled: true,

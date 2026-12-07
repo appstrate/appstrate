@@ -440,6 +440,9 @@ export function ClientsTable({
   // reads. React Query dedupes, so this costs no request.
   const { data: detail } = useIntegrationDetail(packageId);
   const platformRedirectUri = detail?.platform_redirect_uri ?? "";
+  // Nothing offers the integration to the caller's personal space (`state: "none"`): it cannot run
+  // there, so the server refuses to record a default client (409 `personal_space_takes_offers_only`).
+  const runsNowhereHere = inPersonal && detail?.availability?.state === "none";
   const setSpaceDefault = useSetSpaceDefaultIntegrationClient();
   const setOrgDefault = useSetOrgDefaultIntegrationClient();
   const deleteClient = useDeleteIntegrationOAuthClient();
@@ -583,7 +586,7 @@ export function ClientsTable({
           )}
         </div>
       )}
-      {!loading && !overview && !autoProvisioned && spaceChoices.length > 0 && (
+      {!loading && !overview && !autoProvisioned && !runsNowhereHere && spaceChoices.length > 0 && (
         <div className="mb-4" data-testid={`oauth-client-space-default-${authKey}`}>
           <DefaultClientField
             label={t("integration.clients.spaceDefault.label")}

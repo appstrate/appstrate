@@ -39,6 +39,7 @@ function renderTable({
   spaceDefault = { client_ref: "org_a", inherited: false },
   automatic = null,
   permissions = ORG_MANAGER,
+  personalState,
 }: {
   overview: boolean;
   loaded?: boolean;
@@ -46,11 +47,23 @@ function renderTable({
   automatic?: { client_ref: string } | null;
   /** The reader's grants in the working space. */
   permissions?: string[];
+  /** The working space is the reader's personal one, the integration's `availability.state` there. */
+  personalState?: "active" | "inactive" | "none";
 }) {
   const queryClient = memberSpaceClient([
-    testSpace("spc_a", permissions),
+    { ...testSpace("spc_a", permissions), personal: personalState !== undefined },
     testSpace("spc_b", ORG_MANAGER),
   ]);
+  if (personalState)
+    queryClient.setQueryData(
+      $api.queryOptions("get", "/api/integrations/{packageId}", {
+        params: {
+          path: { packageId: PACKAGE },
+          header: { "X-Org-Id": "org_1", "X-Space-Id": "spc_a" },
+        },
+      }).queryKey,
+      { availability: { via: "system", state: personalState, shared_by: null } },
+    );
   const envelope = (clients: IntegrationClient[], level: "space" | "org") => ({
     object: "list",
     hasMore: false,
@@ -104,6 +117,16 @@ describe("the default-client fields", () => {
     const html = renderTable({ overview: false });
     expect(html).toContain("space-default-client-primary");
     expect(html).toContain("org-default-client-primary");
+  });
+
+  it("draws no space field in a personal space nothing offers the integration to, where it cannot run", () => {
+    expect(renderTable({ overview: false, personalState: "none" })).not.toContain(
+      "space-default-client-primary",
+    );
+    // CONTROL: offered there (or switched on), its default is the space's to choose.
+    expect(renderTable({ overview: false, personalState: "active" })).toContain(
+      "space-default-client-primary",
+    );
   });
 
   it("lists, inside the space, only the clients reaching it, each under its home space", () => {

@@ -134,17 +134,35 @@ export function useInvalidatePackageActivation() {
 
 type ActivationWarning = components["schemas"]["ActivationWarning"];
 
-/** One toast per integration an activation left the agent on without, as the activation door says it. */
+/** Spelled out so the locale test sees every key: one space, or the spaces an access switched on. */
+const INACTIVE_KEY = {
+  here: { required: "catalogue.inactiveRequired", optional: "catalogue.inactiveOptional" },
+  across: {
+    required: "catalogue.inactiveRequiredAcross",
+    optional: "catalogue.inactiveOptionalAcross",
+  },
+} as const;
+
+/**
+ * One toast per integration an activation left the agent on without, as the activation door says
+ * it. `across`: the warnings of several spaces, which name none; required in one is required.
+ */
 export function toastInactiveIntegrations(
   t: TFunction<"settings">,
   packageId: string,
   warnings: readonly Pick<ActivationWarning, "field" | "required">[],
+  { across = false }: { across?: boolean } = {},
 ) {
+  const required = new Map<string, boolean>();
   for (const warning of warnings) {
+    required.set(warning.field, (required.get(warning.field) ?? false) || warning.required);
+  }
+  const keys = INACTIVE_KEY[across ? "across" : "here"];
+  for (const [field, needed] of required) {
     toast.warning(
-      t(warning.required ? "catalogue.inactiveRequired" : "catalogue.inactiveOptional", {
+      t(needed ? keys.required : keys.optional, {
         agent: packageId,
-        integration: integrationIdOfField(warning.field),
+        integration: integrationIdOfField(field),
       }),
     );
   }

@@ -23,13 +23,7 @@ export function OrgOfferRow({ item }: { item: LibraryPackageItem }) {
   const offered = hasOrgAxis(item.access);
   const defaultActive = item.active_by_default && !offered;
   if (!defaultActive && !offered && !editable) return null;
-  const summary = reachSummaryText(
-    t,
-    item.access,
-    item.access.space_ids,
-    item.home_space_id,
-    t("reach.summary.homeOnly"),
-  );
+  const summary = reachSummaryText(t, item.access, t("reach.summary.homeOnly"));
   return (
     <div
       className="border-border flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm"

@@ -148,13 +148,7 @@ export function ConnectionShareEditor({
             }
           >
             <span className="truncate">
-              {reachSummaryText(
-                t,
-                { all_personal_spaces: false, all_team_spaces: access.all_team_spaces },
-                access.space_ids,
-                null,
-                t("integration.connection.share.none"),
-              )}
+              {reachSummaryText(t, access, t("integration.connection.share.none"))}
             </span>
             <ChevronsUpDown className="shrink-0 opacity-50" />
           </PopoverTrigger>
@@ -257,9 +251,11 @@ export function ConnectionAccessForm({
       <ReachEditor
         team={{
           all: draft.all_team_spaces,
-          onAllChange: canShareAllTeamSpaces
-            ? (all) => onDraftChange(accessAfterAxis(draft, stored, all, teamSpaceIds))
-            : undefined,
+          // Leaving a stored axis takes no right: coming back to it restores what is stored.
+          onAllChange:
+            canShareAllTeamSpaces || stored.all_team_spaces
+              ? (all) => onDraftChange(accessAfterAxis(draft, stored, all, teamSpaceIds))
+              : undefined,
           allHelp: t("integration.connection.share.allSummary"),
           rows: targets.map((space) => ({
             space,

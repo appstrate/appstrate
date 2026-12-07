@@ -47,9 +47,11 @@ describe("teamReach", () => {
       access: access(true, false),
       placements: [
         { space_id: "spc_b", via: "system", state: "active", shared_by: null },
-        { space_id: "spc_c", via: "system", state: "inactive", shared_by: null },
+        { space_id: "spc_c", via: "system", state: "active", shared_by: null },
+        { space_id: "spc_d", via: "system", state: "inactive", shared_by: null },
       ],
     });
+    // Counting its placements, active or all, would answer 2 or 3.
     expect(teamReach(system)).toBe(0);
   });
 });

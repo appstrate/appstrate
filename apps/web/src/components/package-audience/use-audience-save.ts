@@ -9,7 +9,8 @@ import {
   useSetPackageActive,
 } from "../../hooks/use-library";
 import { invalidateSchedules } from "../../hooks/use-schedules";
-import { activationsOf, withoutTakenOver, type SaveStep } from "../../lib/audience-spaces";
+import { removePackageFromSpace } from "../../hooks/use-package-shares";
+import type { SaveStep } from "../../lib/audience-spaces";
 import type { OfferWarning } from "../../lib/org-offer-closure";
 import { hasOrgAxis, type ReachAxes } from "../../lib/reach-axes";
 
@@ -17,13 +18,13 @@ import { hasOrgAxis, type ReachAxes } from "../../lib/reach-axes";
 export type OfferedClosure = { offer: ReachAxes; warnings: OfferWarning[] };
 
 /**
- * Writes a save's steps in order (the access in one `PUT …/access`, then the switches), then
+ * Writes a save's steps in order (the access in one `PUT …/access`, then one space at a time), then
  * refreshes once, failed or not (the schedules caches too: a save can disable schedules). Each
- * space it switches on is first put to `beforeActivate`, which returns `true` when it takes that
- * activation over: the space drops out of the save. Resolves to the offer's warnings; `onOffered`
- * hears them as soon as the access is written, so a later step's failure does not lose them. The
- * integrations a space the access switched on still lacks are toasted, as the activation door does.
- * The dialog shows the refusal.
+ * standing placement it switches on is first put to `beforeActivate`, which returns `true` when it
+ * takes that activation over: the step is skipped. A space the access joins is never asked: the
+ * access places it. Resolves to the offer's warnings; `onOffered` hears them as soon as the access
+ * is written, so a later step's failure does not lose them. The integrations the spaces the access
+ * switched on still lack are toasted once each. The dialog shows the refusal.
  */
 export function useAudienceSave(
   packageId: string,
@@ -43,27 +44,26 @@ export function useAudienceSave(
     mutationFn: async (planned: readonly SaveStep[]) => {
       let offered: OfferedClosure | null = null;
       try {
-        const takenOver = new Set<string>();
-        if (beforeActivate) {
-          for (const spaceId of activationsOf(planned)) {
-            if (await beforeActivate(spaceId)) takenOver.add(spaceId);
-          }
-        }
-        for (const step of withoutTakenOver(planned, takenOver)) {
+        for (const step of planned) {
           if (step.kind === "access") {
             const written = await setPackageAccess(packageId, step.access);
+            const all = written?.warnings ?? [];
             // A space it switched on reports what it lacks there; the rest is the offer's closure.
-            const [inactive, warnings] = partition(
-              written?.warnings ?? [],
-              (warning) => warning.code === "integration_not_active",
+            toastInactiveIntegrations(
+              t,
+              packageId,
+              all.filter((warning) => warning.code === "integration_not_active"),
+              { across: true },
             );
-            toastInactiveIntegrations(t, packageId, inactive);
+            const warnings = all.filter((warning) => warning.code !== "integration_not_active");
             const { all_personal_spaces, all_team_spaces } = step.access;
             if (hasOrgAxis(step.access) && warnings.length > 0) {
               offered = { offer: { all_personal_spaces, all_team_spaces }, warnings };
               onOffered?.(offered);
             }
-          } else {
+          } else if (step.verb === "remove") {
+            await removePackageFromSpace(packageId, step.spaceId);
+          } else if (step.verb === "deactivate" || !(await beforeActivate?.(step.spaceId))) {
             const active = step.verb === "activate";
             await setActive.mutateAsync({ spaceId: step.spaceId, packageId, active });
           }
@@ -76,8 +76,4 @@ export function useAudienceSave(
       }
     },
   });
-}
-
-function partition<T>(items: readonly T[], test: (item: T) => boolean): [T[], T[]] {
-  return [items.filter(test), items.filter((item) => !test(item))];
 }

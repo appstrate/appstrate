@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useQueryClient } from "@tanstack/react-query";
-import { $api } from "../api/client";
+import { $api, client } from "../api/client";
 import { splitPackageRef } from "../lib/package-paths";
 import { useInvalidatePackageActivation } from "./use-library";
+
+/** Withdraws `packageId` from `spaceId` (`DELETE …/shares/{spaceId}`): the home's share or the space's deactivation grant. */
+export async function removePackageFromSpace(packageId: string, spaceId: string) {
+  await client.DELETE("/api/packages/{scope}/{name}/shares/{spaceId}", {
+    params: { path: { ...splitPackageRef(packageId), spaceId } },
+  });
+}
 
 /** Removes a package from one target (the sharer withdrawing an audience, or the recipient leaving a placement): the server drops the row, its settings, and disables its schedules there. `target` is the space id. */
 export function useRemovePackageFromSpace() {

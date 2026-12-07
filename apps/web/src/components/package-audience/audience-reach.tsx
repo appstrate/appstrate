@@ -75,6 +75,8 @@ export function AudienceReach({
         all: plan.offerShown && plan.chosen.all_team_spaces,
         onAllChange: plan.offerShown && offerEditable ? onAllChange : undefined,
         allHelp,
+        // The axis covers every team space: what stays to decide is where it is switched on.
+        rowsUnderAll: plan.rows.some((row) => row.verb !== null),
         disabled,
         onToggle,
         testId: "audience-space",

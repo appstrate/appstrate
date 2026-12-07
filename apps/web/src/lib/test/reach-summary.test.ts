@@ -13,8 +13,8 @@ const axes = (over: Partial<ReachAxes> = {}): ReachAxes => ({
   all_team_spaces: false,
   ...over,
 });
-const text = (a: ReachAxes, chosen: string[] = [], home: string | null = null) =>
-  reachSummaryText(i18n.t.bind(i18n), a, chosen, home, "nulle part");
+const text = (a: ReachAxes, space_ids: string[] = []) =>
+  reachSummaryText(i18n.t.bind(i18n), { ...a, space_ids }, "nulle part");
 
 describe("reachSummaryText", () => {
   it("says everywhere, or joins the personal and team parts, one rule for every subject", () => {
@@ -27,14 +27,13 @@ describe("reachSummaryText", () => {
     expect(text(axes(), ["a"])).toBe("1 espace d'équipe");
   });
 
-  it("counts the chosen team spaces once each, the home never, and none when all are reached", () => {
-    expect(text(axes(), ["a", "b", "a", "home"], "home")).toBe("2 espaces d'équipe");
+  it("counts the chosen team spaces, and none when all are reached", () => {
+    expect(text(axes(), ["a", "b"])).toBe("2 espaces d'équipe");
     expect(text(axes({ all_team_spaces: true }), ["a"])).toBe("Tous les espaces d'équipe");
   });
 
   it("never says nobody for an axis that reaches people, and says the empty case in the caller's words", () => {
     expect(text(axes({ all_team_spaces: true }))).toBe("Tous les espaces d'équipe");
     expect(text(axes())).toBe("nulle part");
-    expect(text(axes(), ["home"], "home")).toBe("nulle part");
   });
 });

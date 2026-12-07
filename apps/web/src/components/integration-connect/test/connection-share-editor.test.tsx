@@ -198,6 +198,15 @@ describe("ConnectionAccessForm — the owner's draft", () => {
     expect(drafts).toEqual([{ all_team_spaces: false, space_ids: [HERE, "spc_other"] }]);
   });
 
+  it("lets an owner without the axis right leave a stored axis, never choose it", () => {
+    const axis = { all_team_spaces: true, space_ids: [] };
+    const stuck = form({ stored: axis, draft: axis, canShareAllTeamSpaces: false });
+    expect(stuck.tree.get(`${PICKER}-axis`)?.disabled).toBeFalsy();
+    choose(stuck.tree, "chosen");
+    expect(stuck.drafts).toEqual([{ all_team_spaces: false, space_ids: [HERE, "spc_other"] }]);
+    expect(form({ canShareAllTeamSpaces: false }).tree.get(`${PICKER}-axis`)).toBeUndefined();
+  });
+
   it("states the draft with a space ticked", () => {
     const { tree, drafts } = form();
     (tree.get(`${PICKER}-spc_other`)?.onCheckedChange as (value: boolean) => void)(true);

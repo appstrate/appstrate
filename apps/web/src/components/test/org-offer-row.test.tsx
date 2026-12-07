@@ -64,12 +64,14 @@ describe("the audience line", () => {
       access: PERSONAL_ONLY,
       placements: [
         { space_id: "spc_b", via: "system", state: "active", shared_by: null },
-        { space_id: "spc_c", via: "system", state: "inactive", shared_by: null },
+        { space_id: "spc_c", via: "system", state: "active", shared_by: null },
+        { space_id: "spc_d", via: "system", state: "inactive", shared_by: null },
       ],
     });
     const html = render(<OrgOfferRow item={system} />);
+    // Counting its placements, active or all, would add « 2 » or « 3 espaces d'équipe ».
     expect(html).toContain(`>${settingsFr["reach.summary.personalAll"]}<`);
-    expect(html).not.toContain(teams(2));
+    for (const count of [1, 2, 3]) expect(html).not.toContain(teams(count));
   });
 
   it("names the personal spaces an offer reaches, or everywhere", () => {

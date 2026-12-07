@@ -279,9 +279,10 @@ describe("ClientAccessForm", () => {
 putSpy.mockClear();
 
 describe("AccessCell", () => {
-  it("sums the client's reach with its home aside: serving only its home reads as such", () => {
+  // The server never names the home among the chosen spaces: it is always reached.
+  it("reads a client serving only its home as such", () => {
     const row = {
-      client: client({ space_ids: [HOME] }),
+      client: client({ space_ids: [] }),
       reachesHere: true,
       spaceChoice: false,
       orgDefault: false,

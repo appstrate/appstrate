@@ -1,14 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import {
-  activationsOf,
-  audiencePlan,
-  withoutTakenOver,
-  type AudienceInput,
-  type AudienceSpace,
-  type SaveStep,
-} from "../audience-spaces.ts";
+import { audiencePlan, type AudienceInput, type AudienceSpace } from "../audience-spaces.ts";
 import { reachNarrowing } from "../reach-narrowing.ts";
 import type { LibraryPackageItem, LibraryPlacement } from "../../hooks/use-library.ts";
 import type { ReachAxes } from "../reach-axes.ts";
@@ -21,9 +14,9 @@ const PERSONAL: ReachAxes = { all_personal_spaces: true, all_team_spaces: false 
 const TEAMS: ReachAxes = { all_personal_spaces: false, all_team_spaces: true };
 const EVERYONE: ReachAxes = { all_personal_spaces: true, all_team_spaces: true };
 
-/** The access step a save writes: the axes, the team spaces chosen one by one, those it switches on. */
-const access = (offer: ReachAxes, space_ids: string[] = [], activating: string[] = []) =>
-  ({ kind: "access", access: { ...offer, space_ids }, activating }) as const;
+/** The access step a save writes: the axes and the team spaces chosen one by one. */
+const access = (offer: ReachAxes, space_ids: string[] = []) =>
+  ({ kind: "access", access: { ...offer, space_ids } }) as const;
 /** A library row's `access`: the axes and the team spaces it is placed in one by one. */
 const stands = (axes: ReachAxes, space_ids: string[] = []) => ({ ...axes, space_ids });
 const NONE: ReachAxes = { all_personal_spaces: false, all_team_spaces: false };
@@ -143,6 +136,24 @@ describe("unticking a space, and « Retirer »", () => {
     check(SHARED_ON, ON, { choice: TEAMS }, { removable: false });
   });
 
+  it("withdraws the placement of a reader without the home's share alone, outside the access", () => {
+    const recipient = pkg({
+      home_shareable: false,
+      access: stands(NONE, [ON]),
+      placements: [at(ON, "shared", "active")],
+      activation: [may(ON, "allowed", "allowed")],
+    });
+    const plan = planOf(recipient, { choice: null, removals: new Set([ON]) });
+    expect(plan.rows[0]).toMatchObject({ removable: true, write: "remove" });
+    expect(plan.steps).toEqual([{ kind: "space", spaceId: ON, verb: "remove" }]);
+    // The confirmation still names the space it leaves.
+    expect(reachNarrowing(plan.stored, plan.reachAfter, [ON]).teamSpaceIds).toEqual([ON]);
+    // The home's sharer removes it through the access.
+    expect(planOf(SHARED_ON, { choice: null, removals: new Set([ON]) }).steps).toEqual([
+      access(NONE),
+    ]);
+  });
+
   it("locks the tick of a placement the reader may not switch off, yet lets the sharer remove it", () => {
     const refused = { verb: null, refusal: "deactivate", write: null, after: "active" };
     check(noDeactivate({ home_shareable: false }), ON, untick, { ...refused, removable: false });
@@ -186,7 +197,7 @@ describe("unticking « Tous les espaces d'équipe »", () => {
       ticks: { spc_on: false, spc_new: true },
       removals: new Set([OFF]),
     });
-    expect(plan.steps).toEqual([access(PERSONAL, [NEW, ON], [NEW]), deactivate(ON)]);
+    expect(plan.steps).toEqual([access(PERSONAL, [NEW, ON]), deactivate(ON)]);
     expect(narrowingOf(plan)).toEqual({ teamSpaceIds: [OFF], personal: false });
   });
 
@@ -231,7 +242,7 @@ describe("a retry after a partial save", () => {
   it("plans again from the refetched library and sends only what is left", () => {
     const more = { ticks: { spc_on: false, spc_new: true }, removals: new Set([OFF]) };
     expect(planOf(offeredToTeams(), more).steps).toEqual([
-      access(PERSONAL, [NEW, ON], [NEW]),
+      access(PERSONAL, [NEW, ON]),
       deactivate(ON),
     ]);
     // The access went through; switching ON off failed.
@@ -269,26 +280,7 @@ describe("what the library row says", () => {
   it('joins a space whose row holds no placement (`state: "none"`) through the access', () => {
     const none = pkg({ access: stands(PERSONAL), placements: [at(NEW, "system", "none")] });
     const plan = planOf(none, { ticks: { spc_new: true } });
-    expect(plan.steps).toEqual([access(PERSONAL, [NEW], [NEW])]);
-  });
-});
-
-describe("the activations a caller takes over", () => {
-  const steps: SaveStep[] = [
-    access(PERSONAL, [NEW, ON], [NEW]),
-    { kind: "space", spaceId: OFF, verb: "activate" },
-    deactivate(ON),
-  ];
-
-  it("asks about every space a save switches on, the access's included", () => {
-    expect(activationsOf(steps)).toEqual([NEW, OFF]);
-  });
-
-  it("drops a taken-over space from the access and its switch-on, keeping standing placements", () => {
-    expect(withoutTakenOver(steps, new Set([NEW, OFF, ON]))).toEqual([
-      access(PERSONAL, [ON]),
-      deactivate(ON),
-    ]);
+    expect(plan.steps).toEqual([access(PERSONAL, [NEW])]);
   });
 });
 
@@ -334,14 +326,28 @@ it("narrows the personal axis when it goes off", () => {
 describe("under « Tous les espaces d'équipe »", () => {
   const ticks = { spc_on: true, spc_off: true, spc_new: true };
 
-  it("chooses no space and writes no share nor removal once the reader turns the axis on", () => {
+  it("chooses no space and writes no share nor removal once the reader turns the axis on, only switches", () => {
     const shared = pkg({
       access: stands(PERSONAL, [ON, OFF]),
       placements: [at(ON, "shared", "active"), at(OFF, "shared", "inactive")],
     });
     const plan = planOf(shared, { choice: EVERYONE, ticks, removals: new Set([ON, OFF]) });
     expect(plan.access).toEqual(stands(EVERYONE));
-    expect(plan.rows.map((entry) => entry.write)).toEqual([null, null, null]);
+    expect(plan.rows.map((entry) => entry.write)).toEqual([null, "activate", null]);
+    expect(plan.steps).toEqual([
+      access(EVERYONE),
+      { kind: "space", spaceId: OFF, verb: "activate" },
+    ]);
+  });
+
+  it("switches a space off under the axis for a reader who may move it", () => {
+    const plan = planOf(offeredToTeams(), { choice: null, ticks: { spc_on: false } });
+    expect(plan.rows[0]).toMatchObject({
+      verb: "deactivate",
+      write: "deactivate",
+      removable: false,
+    });
+    expect(plan.steps).toEqual([deactivate(ON)]);
   });
 
   it("offers no share for a team space a standing axis covers, to a reader who may not move it", () => {

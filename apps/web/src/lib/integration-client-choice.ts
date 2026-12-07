@@ -26,7 +26,7 @@ export interface ClientChoiceOptions {
 }
 
 /** The spaces a reconnected connection is used in; `isPersonal` tells which axis reaches each. */
-export interface ConnectionUse {
+interface ConnectionUse {
   spaceIds: readonly string[];
   isPersonal: (spaceId: string) => boolean;
 }

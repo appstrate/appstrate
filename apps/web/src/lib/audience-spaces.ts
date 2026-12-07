@@ -2,7 +2,8 @@
 
 // The team spaces of « Accès » and the writes of a save, diffed from one library snapshot. The
 // access (axes and the team spaces chosen one by one) is one write, which also places the package
-// in the spaces it joins; switching an existing placement on or off is a step of its own.
+// in the spaces it joins; switching an existing placement on or off is a step of its own, and so is
+// a withdrawal by a reader without the home's share (`DELETE …/shares/{spaceId}`).
 
 import type { LibraryPackageItem, LibraryPlacement } from "../hooks/use-library";
 import {
@@ -101,10 +102,10 @@ const AFTER_VERB: Record<SpaceVerb, SpaceAfter> = {
   remove: "absent",
 };
 
-/** What a save writes: the access once (`activating`: the spaces it switches on), then the switches. */
+/** What a save writes: the access once, then one space at a time. */
 export type SaveStep =
-  | { kind: "access"; access: ReachAccess; activating: string[] }
-  | { kind: "space"; spaceId: string; verb: "activate" | "deactivate" };
+  | { kind: "access"; access: ReachAccess }
+  | { kind: "space"; spaceId: string; verb: "activate" | "deactivate" | "remove" };
 
 /** A listed personal space (an orphaned one shows to administrators); an unlisted space counts as team. */
 const isPersonalRow = (space: AudienceSpace) => isListedSpace(space) && space.personal;
@@ -142,10 +143,7 @@ export function audiencePlan(
   };
   // A package the deployment activates everywhere takes no offer: only its spaces are edited.
   const offerShown = !(row.active_by_default && !hasOrgAxis(current));
-  // The offer edits every team space at once: the list is hidden, its ticks and removals void.
-  const allTeams = offerShown && row.org_offerable && chosen.all_team_spaces;
-  const ticks: Readonly<Record<string, boolean>> = allTeams ? {} : input.ticks;
-  const removals = allTeams ? new Set<string>() : input.removals;
+  const { ticks, removals } = input;
   // One row per team space, the working space first.
   const ordered = [
     ...spaces.filter((space) => space.id === input.workingSpaceId),
@@ -160,7 +158,7 @@ export function audiencePlan(
     const teamRow = !isPersonalRow(space);
     const projected = projectedAfter(placement, chosen, choosable || !teamRow);
     const { verb, refusal } = spaceVerb(row, space, placement, projected);
-    // The access names team spaces only; an offer reaching every team space would place it again.
+    // The access names team spaces only; under the team axis a space is only switched on or off.
     const removable =
       choosable &&
       teamRow &&
@@ -204,8 +202,12 @@ export function audiencePlan(
         .map((entry) => entry.id)
     : [];
   const nextIds = new Set(chosenWhenTeamAxisOff(current.space_ids, holders));
+  // A reader without the home's share withdraws one space at a time, outside the access.
+  const withdrawals = rows
+    .filter((entry) => entry.write === "remove" && !row.home_shareable)
+    .map((entry) => entry.id);
   for (const entry of rows) {
-    if (entry.write === "remove") nextIds.delete(entry.id);
+    if (entry.write === "remove" && row.home_shareable) nextIds.delete(entry.id);
     if (entry.joins) nextIds.add(entry.id);
   }
   const next: ReachAccess = {
@@ -226,9 +228,7 @@ export function audiencePlan(
       ? [{ kind: "space", spaceId: personal, verb: "activate" }]
       : [];
   const working = rows.find((entry) => entry.id === input.activation?.spaceId);
-  const activating = rows
-    .filter((entry) => entry.joins && entry.write === "activate")
-    .map((entry) => entry.id);
+  const kept = access ?? current;
   return {
     chosen,
     offerShown,
@@ -240,6 +240,11 @@ export function audiencePlan(
     stored: current,
     /** The access a save writes, `null` when it leaves it as it stands. */
     access,
+    /** The access once saved, the withdrawals outside it included: what a narrowing measures. */
+    reachAfter: {
+      ...kept,
+      space_ids: kept.space_ids.filter((spaceId) => !withdrawals.includes(spaceId)),
+    },
     /**
      * The team spaces a narrowing names: the rows, the home, a personal space and a system placement
      * of the space's own (it stands whatever the access) aside.
@@ -251,8 +256,13 @@ export function audiencePlan(
         placementOf(entry.id)?.via !== "system",
     ),
     steps: [
-      ...(access ? [{ kind: "access" as const, access, activating }] : []),
+      ...(access ? [{ kind: "access" as const, access }] : []),
       ...switches.map((change) => ({ kind: "space" as const, ...change })),
+      ...withdrawals.map((spaceId) => ({
+        kind: "space" as const,
+        spaceId,
+        verb: "remove" as const,
+      })),
       ...home,
     ] satisfies SaveStep[],
     /** The save leaves the activation's space running it. */
@@ -261,31 +271,3 @@ export function audiencePlan(
 }
 
 export type AudiencePlan = ReturnType<typeof audiencePlan>;
-
-/** The spaces a save switches on, each asked about first (`beforeActivate`). */
-export function activationsOf(steps: readonly SaveStep[]): string[] {
-  return steps.flatMap((step) =>
-    step.kind === "access" ? step.activating : step.verb === "activate" ? [step.spaceId] : [],
-  );
-}
-
-/** The steps once the caller took the activations of `takenOver` over: those spaces drop out. */
-export function withoutTakenOver(
-  steps: readonly SaveStep[],
-  takenOver: ReadonlySet<string>,
-): SaveStep[] {
-  return steps.flatMap((step): SaveStep[] => {
-    if (step.kind === "space") {
-      return step.verb === "activate" && takenOver.has(step.spaceId) ? [] : [step];
-    }
-    // Only a space the access joins leaves it: a standing placement stays chosen.
-    const left = new Set(step.activating.filter((id) => takenOver.has(id)));
-    return [
-      {
-        ...step,
-        access: { ...step.access, space_ids: step.access.space_ids.filter((id) => !left.has(id)) },
-        activating: step.activating.filter((id) => !left.has(id)),
-      },
-    ];
-  });
-}

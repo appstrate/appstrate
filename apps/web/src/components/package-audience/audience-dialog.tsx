@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // « Accès à « {{name}} »»: the owner, the personal spaces the offer reaches and the team spaces.
-// A save writes its steps in order (`audiencePlan`): the access in one `PUT …/access`, then the
-// switches; a refusal stays here. A save that narrows the reach asks first.
+// A save writes its steps in order (`audiencePlan`): the access in one `PUT …/access`, then one
+// space at a time; a refusal stays here. A save that narrows the reach asks first.
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -46,8 +46,8 @@ interface PackageAudienceDialogProps {
    */
   activation?: { spaceId: string; onActivated?: () => void };
   /**
-   * Asked before a ticked space is switched on: `true` when the caller took that activation over
-   * (the catalogue asks about an agent's missing integrations first), and the dialog skips it.
+   * Asked before a standing placement is switched on: `true` when the caller took that activation
+   * over (the catalogue asks about an agent's missing integrations first), and the dialog skips it.
    */
   beforeActivate?: (spaceId: string) => Promise<boolean>;
   onClose: () => void;
@@ -214,7 +214,7 @@ export function PackageAudienceDialog({
         className="sm:max-w-3xl"
         onSubmit={(event) => {
           event.preventDefault();
-          if (plan) gate.request(plan.access ?? plan.stored);
+          if (plan) gate.request(plan.reachAfter);
         }}
         error={errorOf(needsVersion ? null : save.error, publish.error)}
         isPending={pending || publish.isPending}

@@ -16,15 +16,17 @@ const { client } = await import("../../../api/client.ts");
 const { ApiError } = await import("../../../api/errors.ts");
 const { render } = await import("../../../test/render.tsx");
 const { useAudienceSave } = await import("../use-audience-save.ts");
+const { default: i18n, i18nReady } = await import("../../../i18n.ts");
+await i18nReady;
 
 const STEPS: SaveStep[] = [
   {
     kind: "access",
     access: { all_personal_spaces: true, all_team_spaces: false, space_ids: ["spc_2"] },
-    activating: [],
   },
   { kind: "space", spaceId: "spc_3", verb: "activate" },
   { kind: "space", spaceId: "spc_4", verb: "deactivate" },
+  { kind: "space", spaceId: "spc_5", verb: "remove" },
 ];
 
 /** Records each write as « METHOD path target »; a call in `refuse` rejects, once. */
@@ -83,12 +85,13 @@ const invalidated: string[] = [];
 const ACCESS = "PUT /api/packages/{scope}/{name}/access";
 const ACTIVATE = "POST /api/spaces/{id}/packages spc_3";
 const DEACTIVATE = "DELETE /api/spaces/{id}/packages/{scope}/{name} spc_4";
+const WITHDRAW = "DELETE /api/packages/{scope}/{name}/shares/{spaceId} spc_5";
 
 describe("useAudienceSave", () => {
   it("writes the steps in order and refreshes the library once", async () => {
     const { save, fetches } = harness();
     await save(STEPS);
-    expect(calls).toEqual([ACCESS, ACTIVATE, DEACTIVATE]);
+    expect(calls).toEqual([ACCESS, ACTIVATE, DEACTIVATE, WITHDRAW]);
     expect(fetches()).toBe(1);
   });
 
@@ -102,10 +105,13 @@ describe("useAudienceSave", () => {
     expect(invalidated).toContain("schedules");
   });
 
-  it("leaves an activation `beforeActivate` takes over unwritten", async () => {
-    await harness({ beforeActivate: async (spaceId) => spaceId === "spc_3" }).save(STEPS);
-    expect(calls).not.toContain(ACTIVATE);
-    expect(calls).toContain(DEACTIVATE);
+  it("leaves an activation `beforeActivate` takes over unwritten, never asking about a space the access joins", async () => {
+    const asked: string[] = [];
+    await harness({
+      beforeActivate: async (spaceId) => asked.push(spaceId) > 0 && spaceId === "spc_3",
+    }).save(STEPS);
+    expect(asked).toEqual(["spc_3"]);
+    expect(calls).toEqual([ACCESS, DEACTIVATE, WITHDRAW]);
   });
 
   it("hands over the offer's warnings even when a later step is refused", async () => {
@@ -119,19 +125,26 @@ describe("useAudienceSave", () => {
     ]);
   });
 
-  it("toasts what a space the access switched on lacks, and hands only the offer's closure over", async () => {
-    const inactive = { field: "integrations.@acme/gmail", required: true };
+  it("toasts once per integration what the spaces the access switched on lack, naming none, and hands only the offer's closure over", async () => {
+    const inactive = { field: "integrations.@acme/gmail", code: "integration_not_active" };
     const unoffered = { field: "integrations.@acme/drive", required: false };
+    // Two spaces it switched on report the same integration, required in one of them.
     warnings = [
-      { ...inactive, code: "integration_not_active" },
+      { ...inactive, required: false },
+      { ...inactive, required: true },
       { ...unoffered, code: "integration_not_offered" },
     ];
     const toasted = spyOn(toast, "warning").mockImplementation(() => 0);
     const heard: { warnings: unknown[] }[] = [];
     try {
       await harness({ onOffered: (offered) => heard.push(offered) }).save(STEPS.slice(0, 1));
-      expect(toasted).toHaveBeenCalledTimes(1);
-      expect(heard.map((offered) => offered.warnings)).toEqual([[warnings[1]]]);
+      expect(toasted.mock.calls.map(([text]) => text)).toEqual([
+        i18n.t("settings:catalogue.inactiveRequiredAcross", {
+          agent: "@acme/notes",
+          integration: "@acme/gmail",
+        }),
+      ]);
+      expect(heard.map((offered) => offered.warnings)).toEqual([[warnings[2]]]);
     } finally {
       toasted.mockRestore();
     }

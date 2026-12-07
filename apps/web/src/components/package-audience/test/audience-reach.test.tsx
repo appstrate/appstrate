@@ -123,7 +123,6 @@ describe("AudienceReach", () => {
     expect(agent).toContain(
       settingsFr["audience.teams.switchedOff_other"].replace("{{count}}", "2"),
     );
-    expect(agent).not.toContain("audience-space-spc_live");
     expect(html({ plan, type: "integration" })).toContain(
       settingsFr["audience.teams.allSummary_integration"],
     );
@@ -140,11 +139,31 @@ describe("AudienceReach", () => {
     );
     expect(controls({ offerEditable: false }).get("audience-space-axis")).toBeUndefined();
     const offered = controls({ offerEditable: false, plan: { ...props().plan, chosen: EVERYONE } });
-    // A reader who may not offer still sees the axis where it stands, not the list.
+    // A reader who may not offer still sees the axis where it stands.
     expect(offered.get("audience-space-axis")).toMatchObject({ value: "all", disabled: true });
-    expect(offered.has("audience-space-spc_live")).toBe(false);
     expect(controls({ offerEditable: false }).get("audience-personal")?.disabled).toBe(true);
     expect(controls().get("audience-personal")?.disabled).toBeFalsy();
+  });
+
+  it("keeps, under every team space, the spaces a reader may switch on or off, for whoever moves the axis or not", () => {
+    const switches = [
+      space("spc_running", { after: "viaOffer", verb: "deactivate" }),
+      space("spc_off", { after: "off", verb: "activate" }),
+      space("spc_locked", { after: "viaOffer", verb: null, refusal: "deactivate" }),
+    ];
+    const plan = { ...props().plan, rows: switches, chosen: EVERYONE };
+    for (const offerEditable of [false, true]) {
+      const found = controls({ offerEditable, plan });
+      expect(found.get("audience-space-spc_running")).toMatchObject({ checked: true });
+      expect(found.get("audience-space-spc_off")).toMatchObject({ checked: false });
+      expect(found.get("audience-space-spc_off")?.disabled).toBeFalsy();
+      expect(found.get("audience-space-spc_locked")?.disabled).toBe(true);
+    }
+    // Nothing to switch anywhere: the axis alone.
+    const locked = { ...plan, rows: [switches[2]!] };
+    expect(controls({ offerEditable: false, plan: locked }).has("audience-space-spc_locked")).toBe(
+      false,
+    );
   });
 
   it("reports the personal checkbox as a boolean, and holds it, with the reason, when the activation needs the offer", () => {

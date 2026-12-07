@@ -59,6 +59,8 @@ interface ReachTeam {
   /** What « every team space » means for this subject, one sentence. */
   allHelp: string;
   rows: readonly ReachRow[];
+  /** The rows stay under « every team space »: each then switches its space on or off. */
+  rowsUnderAll?: boolean;
   onToggle: (spaceId: string, checked: boolean) => void;
   /** The spaces are still being read: the list is a skeleton, never an empty text. */
   loading?: boolean;
@@ -144,6 +146,7 @@ function TeamAxis({
   onAllChange,
   allHelp,
   rows,
+  rowsUnderAll = false,
   onToggle,
   loading = false,
   disabled = false,
@@ -204,7 +207,7 @@ function TeamAxis({
               ))}
             </RadioGroup>
           )}
-          {!all && (
+          {(!all || rowsUnderAll) && (
             <div className="flex flex-col gap-2">
               {rows.length >= SEARCH_FROM && (
                 <Input

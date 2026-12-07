@@ -281,7 +281,7 @@ export function ConnectionActionsCell({
   const isTeamSpace = teamSpacePredicate(useSpaces().data);
   const clientOptions = clientList.data
     ? clientChoiceOptions(clientList.data, {
-        spaceIds: [...new Set([...connection.rowSpaceIds, ...(connection.shared_space_ids ?? [])])],
+        spaceIds: connection.used_space_ids ?? [],
         isPersonal: (id) => !isTeamSpace(id),
       })
     : null;

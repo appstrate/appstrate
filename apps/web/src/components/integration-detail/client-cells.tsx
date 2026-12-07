@@ -67,13 +67,7 @@ export function AccessCell({ row }: { row: ClientRow }) {
   const { t } = useTranslation("settings");
   const text = row.client.auto_provisioned
     ? t("source.autoProvisioned")
-    : reachSummaryText(
-        t,
-        row.client.access,
-        row.client.access.space_ids,
-        row.client.home_space_id,
-        t("reach.summary.homeOnly"),
-      );
+    : reachSummaryText(t, row.client.access, t("reach.summary.homeOnly"));
   return (
     <span className="min-w-0" data-testid={`oauth-client-access-${row.client.client_ref}`}>
       <CellText title={text}>{text}</CellText>

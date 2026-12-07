@@ -509,7 +509,7 @@ export function useInitiateIntegrationConnect() {
 // ─────────────────────────────────────────────
 
 /** `space`: the clients reaching the working space; `org`: every client of the organization. */
-export type IntegrationClientListLevel = "space" | "org";
+type IntegrationClientListLevel = "space" | "org";
 
 const SPACE_CLIENTS = "/api/integrations/{packageId}/auths/{authKey}/clients";
 const ORG_CLIENTS = "/api/org-integrations/{scope}/{name}/auths/{authKey}/clients";
