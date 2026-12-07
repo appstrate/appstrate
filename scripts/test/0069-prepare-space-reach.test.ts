@@ -2,16 +2,20 @@
 
 /**
  * Script `0069` on a database at drizzle `0125` (beta.74's last entry, where it runs in production):
- * writes the switched-off rows of the `available` offers and turns them `on_by_default`, and merges
- * the default space's adoption of a platform client into its organization's, so drizzle `0126`,
- * `0127` and `0128` then apply and change no answer. What the team axis leaves chosen one by one and
+ * writes the switched-off rows of the `available` offers and turns them `on_by_default`, merges
+ * the default space's adoption of a platform client into its organization's, and widens to the
+ * organization a user's connection a space's own client made there, so drizzle `0126`, `0127` and
+ * `0128` then apply. What the team axis leaves chosen one by one and
  * the unflagged system rows are left as they are, for script `0070` after `0128`: the chain ends
  * with it and the boot guard cleared.
  */
 
 import { describe, expect, it } from "bun:test";
+import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
+import { integrationConnections } from "@appstrate/db/schema";
 import { PENDING_DATA_SCRIPTS } from "../../apps/api/src/lib/boot-guards/pending-data-scripts.ts";
+import { usableInSpace } from "../../apps/api/src/services/connection-reach.ts";
 import {
   applyJournalFiles,
   floorDataDir,
@@ -58,6 +62,10 @@ const TEAM_ADOPTION = "e0000000-0000-4000-8000-0000000000a3";
 const CONNECTION = "e0000000-0000-4000-8000-0000000000c1";
 const SHARED_ALL = "e0000000-0000-4000-8000-0000000000c2"; // share_all_spaces: one copied share per team space
 const PICKED = "e0000000-0000-4000-8000-0000000000c3"; // shared with TEAM one by one
+const MADE_IN_TEAM = "e0000000-0000-4000-8000-0000000000c4"; // through TEAM's own client, shared there
+const END_USER_ROW = "e0000000-0000-4000-8000-0000000000c5"; // an end user's, through TEAM's client
+const DELEGATED = "e0000000-0000-4000-8000-0000000000c6"; // the member's, in TEAM through ORG_ADOPTION
+const END_USER = "eu_0069";
 const SETTINGS = '{"values": {"tone": "dry"}, "locked": ["tone"]}';
 
 const FIXTURE = `
@@ -107,9 +115,23 @@ const FIXTURE = `
      credentials_encrypted, label, share_all_spaces)
   VALUES ('${SHARED_ALL}', '${GMAIL}', 'primary', 'acct-all', '${ORG}', NULL, '${USER}', 'x', 'All', true),
     ('${PICKED}', '${GMAIL}', 'primary', 'acct-picked', '${ORG}', NULL, '${USER}', 'x', 'Picked', false);
+  INSERT INTO integration_connections
+    (id, integration_package_id, auth_key, account_id, org_id, space_id, user_id,
+     credentials_encrypted, label, client_ref)
+  VALUES ('${MADE_IN_TEAM}', '${GMAIL}', 'primary', 'acct-team', '${ORG}', '${TEAM}', '${USER}',
+    'x', 'Picked', '${TEAM_ADOPTION}');
+  INSERT INTO end_users (id, space_id, org_id) VALUES ('${END_USER}', '${TEAM}', '${ORG}');
+  INSERT INTO integration_connections
+    (id, integration_package_id, auth_key, account_id, org_id, space_id, user_id, end_user_id,
+     credentials_encrypted, label, client_ref)
+  VALUES ('${END_USER_ROW}', '${GMAIL}', 'primary', 'acct-eu', '${ORG}', '${TEAM}', NULL, '${END_USER}',
+      'x', 'Picked', '${TEAM_ADOPTION}'),
+    ('${DELEGATED}', '${GMAIL}', 'primary', 'acct-del', '${ORG}', '${TEAM}', '${MEMBER}', NULL,
+      'x', 'Delegated', '${ORG_ADOPTION}');
   INSERT INTO integration_connection_shares (connection_id, org_id, space_id) VALUES
     ('${SHARED_ALL}', '${ORG}', '${HOME}'), ('${SHARED_ALL}', '${ORG}', '${TEAM}'),
-    ('${SHARED_ALL}', '${ORG}', '${TEAM_ON}'), ('${PICKED}', '${ORG}', '${TEAM}');
+    ('${SHARED_ALL}', '${ORG}', '${TEAM_ON}'), ('${PICKED}', '${ORG}', '${TEAM}'),
+    ('${MADE_IN_TEAM}', '${ORG}', '${TEAM}');
 `;
 
 const tempDir = useTempDirs();
@@ -136,9 +158,24 @@ const OFFER_IDS = [BARE, ON, RUNTIME_INT, SKILL, SYS_INT, SYS_SKILL];
 const offers = (mode: (id: string) => string) =>
   OFFER_IDS.map((id) => ({ package_id: id, mode: mode(id) }));
 const SUMMARY =
-  "offers turned on_by_default: 5, switched-off rows written: 11, adoptions merged: 1, connections re-pointed: 1, space choices rewritten: 2";
+  "offers turned on_by_default: 5, switched-off rows written: 11, adoptions merged: 1, connections re-pointed: 1, space choices rewritten: 2, connections widened: 1";
 const SHARES =
   "SELECT connection_id, space_id FROM integration_connection_shares ORDER BY connection_id, space_id";
+const CONNECTIONS = `SELECT id, space_id, origin_space_id, label FROM integration_connections
+  WHERE id IN ('${CONNECTION}', '${MADE_IN_TEAM}', '${END_USER_ROW}', '${DELEGATED}') ORDER BY id`;
+const UNWIDENED = [
+  { id: CONNECTION, space_id: HOME, origin_space_id: null, label: "Gmail" },
+  { id: MADE_IN_TEAM, space_id: TEAM, origin_space_id: null, label: "Picked" },
+  { id: END_USER_ROW, space_id: TEAM, origin_space_id: null, label: "Picked" },
+  { id: DELEGATED, space_id: TEAM, origin_space_id: null, label: "Delegated" },
+];
+// The merged adoption's row (now the organization's client), the end user's row and the row of
+// the organization's client stay in their space.
+const WIDENED = UNWIDENED.map((row) =>
+  row.id === MADE_IN_TEAM
+    ? { ...row, space_id: null, origin_space_id: TEAM, label: "Picked (2)" }
+    : row,
+);
 
 describe("0069 — prepare the space reach", () => {
   it("a dry run writes nothing; --apply writes the rows, offers, merge and audit; a second --apply writes nothing", async () => {
@@ -155,7 +192,8 @@ describe("0069 — prepare the space reach", () => {
     );
     expect(await query(dataDir, "SELECT 1 FROM integration_oauth_clients")).toHaveLength(3);
     expect(await query(dataDir, "SELECT 1 FROM audit_events")).toHaveLength(0);
-    expect(await query(dataDir, SHARES)).toHaveLength(4);
+    expect(await query(dataDir, SHARES)).toHaveLength(5);
+    expect(await query(dataDir, CONNECTIONS)).toEqual(UNWIDENED);
 
     const lines = run(dataDir, true);
     expect(lines).toContain(SUMMARY);
@@ -164,6 +202,9 @@ describe("0069 — prepare the space reach", () => {
     );
     expect(lines).toContain(
       `  ${RUNTIME_INT} in ${ORG}: available → on_by_default, switched off in 0 space(s)`,
+    );
+    expect(lines).toContain(
+      `  connection ${MADE_IN_TEAM} widened from ${TEAM}, relabeled "Picked" → "Picked (2)"`,
     );
     expect(lines.at(-1)).toBe("0069: APPLIED — committed.");
 
@@ -201,8 +242,32 @@ describe("0069 — prepare the space reach", () => {
       { package_id: NO_OFFER, shared_by: USER, input_settings: JSON.parse(SETTINGS) },
       { package_id: ON, shared_by: USER, input_settings: JSON.parse(SETTINGS) },
     ]);
-    // Beta.74 reads a connection's team spaces from its shares: every one stays.
-    expect(await query(dataDir, SHARES)).toHaveLength(4);
+    // Beta.74 reads a connection's team spaces from its shares: every one stays, the widened
+    // row's included.
+    expect(await query(dataDir, SHARES)).toHaveLength(5);
+    expect(await query(dataDir, CONNECTIONS)).toEqual(WIDENED);
+    expect(
+      await query(
+        dataDir,
+        `SELECT space_id, actor_type, resource_type, before, after FROM audit_events
+         WHERE action = 'integration.connection.access_changed'`,
+      ),
+    ).toEqual([
+      {
+        space_id: null,
+        actor_type: "system",
+        resource_type: "integration_connection",
+        before: { spaceId: TEAM, label: "Picked" },
+        after: {
+          spaceId: null,
+          originSpaceId: TEAM,
+          label: "Picked (2)",
+          leftSpaceIds: [],
+          enteredSpaceIds: [],
+          reason: "upgrade_former_space_client",
+        },
+      },
+    ]);
     // Every offer is now `on_by_default`, so drizzle 0128 applies; the other org is untouched.
     expect(await query(dataDir, OFFERS)).toEqual(offers(() => "on_by_default"));
     expect(
@@ -270,7 +335,7 @@ describe("0069 — prepare the space reach", () => {
     );
 
     expect(run(dataDir, true)).toContain(
-      "offers turned on_by_default: 0, switched-off rows written: 0, adoptions merged: 0, connections re-pointed: 0, space choices rewritten: 0",
+      "offers turned on_by_default: 0, switched-off rows written: 0, adoptions merged: 0, connections re-pointed: 0, space choices rewritten: 0, connections widened: 0",
     );
   }, 60_000);
 
@@ -296,7 +361,11 @@ describe("0069 — prepare the space reach", () => {
     );
     expect(lines.at(-1)).toBe("0070: APPLIED — committed.");
     expect(await pending()).toBe(0);
-    expect(await query(dataDir, SHARES)).toEqual([{ connection_id: PICKED, space_id: TEAM }]);
+    expect(await query(dataDir, SHARES)).toEqual([
+      { connection_id: PICKED, space_id: TEAM },
+      { connection_id: MADE_IN_TEAM, space_id: TEAM },
+    ]);
+    expect(await query(dataDir, CONNECTIONS)).toEqual(WIDENED);
     expect(
       await query(
         dataDir,
@@ -328,6 +397,8 @@ describe("0069 — prepare the space reach", () => {
           allPersonalSpaces: true,
           allTeamSpaces: true,
           spaceIds: [],
+          leftSpaceIds: [],
+          enteredSpaceIds: [],
           reason: "upgrade_axis_covers_team_spaces",
         },
       },
@@ -338,6 +409,8 @@ describe("0069 — prepare the space reach", () => {
           allPersonalSpaces: true,
           allTeamSpaces: false,
           spaceIds: [],
+          leftSpaceIds: [],
+          enteredSpaceIds: [MINE, MINE_OFF],
           reason: "upgrade_kept_personal_rows",
         },
       },
@@ -352,14 +425,51 @@ describe("0069 — prepare the space reach", () => {
           reason: "upgrade_axis_covers_team_spaces",
         },
       },
+      {
+        resource_id: MADE_IN_TEAM,
+        before: { spaceId: TEAM, label: "Picked" },
+        after: {
+          spaceId: null,
+          originSpaceId: TEAM,
+          label: "Picked (2)",
+          leftSpaceIds: [],
+          enteredSpaceIds: [],
+          reason: "upgrade_former_space_client",
+        },
+      },
     ]);
+
+    // TEAM's client reaches TEAM alone: the widened row serves there, and follows the client.
+    const usable = (spaceId: string) =>
+      inspectDataDir(
+        dataDir,
+        async (pg) =>
+          (
+            await drizzle({ client: pg })
+              .select({ id: integrationConnections.id })
+              .from(integrationConnections)
+              .where(
+                and(
+                  eq(integrationConnections.id, MADE_IN_TEAM),
+                  usableInSpace(spaceId, { type: "user", id: USER }),
+                ),
+              )
+          ).length === 1,
+      );
+    expect(await usable(TEAM)).toBe(true);
+    expect(await usable(TEAM_ON)).toBe(false);
+    await query(
+      dataDir,
+      `UPDATE integration_oauth_clients SET all_team_spaces = true WHERE id = '${TEAM_ADOPTION}'`,
+    );
+    expect(await usable(TEAM_ON)).toBe(true);
   }, 60_000);
 
   it("without it, drizzle 0128 refuses and the database stays at 0125: 0126–0128 apply in one transaction", async () => {
     const dataDir = await floorDatabase(FLOOR, FIXTURE);
     const refused = await applyJournalFiles(dataDir, RELEASE_MIGRATIONS).catch((e: Error) => e);
     expect((refused as Error).message).toContain(
-      "run scripts/migration/0069-prepare-space-reach.ts",
+      "5 offer(s) in the retired mode available, 1 platform client(s) adopted by both an organization and its default space, 2 member connection(s) scoped to the space whose client minted them: run scripts/migration/0069-prepare-space-reach.ts",
     );
     // `0126` adds this column: rolled back with the refusal.
     expect(
@@ -372,6 +482,34 @@ describe("0069 — prepare the space reach", () => {
     expect(await query(dataDir, OFFERS)).toEqual(
       offers((id) => (id === ON ? "on_by_default" : "available")),
     );
+  }, 60_000);
+
+  it("drizzle 0128 refuses a connection scoped to its client's space alone, until 0069 widens it", async () => {
+    const dataDir = await floorDatabase(
+      FLOOR,
+      `INSERT INTO "user" (id, name, email) VALUES ('${USER}', 'Owner', 'o-0069@test.com');
+      INSERT INTO organizations (id, name, slug) VALUES ('${ORG}', 'Mig 0069', 'mig0069');
+      INSERT INTO spaces (id, org_id, name, is_default) VALUES
+        ('${HOME}', '${ORG}', 'Home', true), ('${TEAM}', '${ORG}', 'Team', false);
+      INSERT INTO packages (id, type) VALUES ('${GMAIL}', 'integration');
+      INSERT INTO integration_oauth_clients
+        (id, org_id, space_id, integration_package_id, auth_key, client_id, client_secret_encrypted)
+      VALUES ('${TEAM_ADOPTION}', '${ORG}', '${TEAM}', '${GMAIL}', 'primary', 'team-app', 'x');
+      INSERT INTO integration_connections
+        (id, integration_package_id, auth_key, account_id, org_id, space_id, user_id,
+         credentials_encrypted, label, client_ref)
+      VALUES ('${MADE_IN_TEAM}', '${GMAIL}', 'primary', 'acct', '${ORG}', '${TEAM}', '${USER}',
+        'x', 'Gmail', '${TEAM_ADOPTION}');`,
+    );
+    const refused = await applyJournalFiles(dataDir, RELEASE_MIGRATIONS).catch((e: Error) => e);
+    expect((refused as Error).message).toContain(
+      "0 offer(s) in the retired mode available, 0 platform client(s) adopted by both an organization and its default space, 1 member connection(s) scoped to the space whose client minted them",
+    );
+    expect(run(dataDir, true).at(-1)).toBe("0069: APPLIED — committed.");
+    await applyJournalFiles(dataDir, RELEASE_MIGRATIONS);
+    expect(
+      await query(dataDir, `SELECT space_id, origin_space_id, label FROM integration_connections`),
+    ).toEqual([{ space_id: null, origin_space_id: TEAM, label: "Gmail" }]);
   }, 60_000);
 
   it("on a database past drizzle 0128 says so and writes nothing", async () => {

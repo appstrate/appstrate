@@ -28,10 +28,11 @@
  * 3. For each (organization, integration) with such a row switched on and no offer, write the offer
  *    `{ all_personal_spaces: true, all_team_spaces: false }` (`offered_by` NULL, the default
  *    `applyFirstPublishDefaultAccess` writes), so nobody loses the integration and every other
- *    personal space of the organization gets it. Audited by the `system` actor as
- *    `package.access_changed`, `after.reason: upgrade_kept_personal_rows`, `spaceIds: []` (a system
- *    package names no space). An existing offer is left as it is: until the release has served,
- *    every offer came from `0128` and reaches every personal space.
+ *    personal space of the organization gets it. Audited as the release audits that default:
+ *    `package.access_changed` (`after.reason: upgrade_kept_personal_rows`, `spaceIds: []`, a system
+ *    package names no space) and `package.space_entered` in each personal space. An existing offer
+ *    is left as it is: until the release has served, every offer came from `0128` and reaches every
+ *    personal space.
  * 4. Delete the unflagged rows no offer reaches: each is switched off, and so is the integration
  *    with no row, so no answer changes; the row's per-space settings (client choice,
  *    `block_user_connections`) are lost with it.
@@ -104,20 +105,21 @@ export async function runSettleSpaceReach(options: {
             SET placed_by_offer = true, shared_by = NULL, updated_at = now()
             FROM packages p, spaces s
             WHERE p.id = sp.package_id AND s.id = sp.space_id AND ${axisTeamPlacement}
-            RETURNING s.org_id, sp.package_id, sp.space_id
+            RETURNING s.org_id, sp.package_id, sp.space_id, p.home_space_id
           ), grouped AS (
-            SELECT c.org_id, c.package_id AS subject_id, o.all_personal_spaces,
+            SELECT c.org_id, c.package_id AS subject_id, c.home_space_id, o.all_personal_spaces,
               jsonb_agg(c.space_id ORDER BY c.space_id) AS space_ids
             FROM converted c
             JOIN org_package_offers o ON o.org_id = c.org_id AND o.package_id = c.package_id
-            GROUP BY c.org_id, c.package_id, o.all_personal_spaces
+            GROUP BY c.org_id, c.package_id, c.home_space_id, o.all_personal_spaces
           ), audited AS (
-            INSERT INTO audit_events (org_id, actor_type, action, resource_type, resource_id, before, after)
-            SELECT org_id, 'system', 'package.access_changed', 'package', subject_id,
+            INSERT INTO audit_events (org_id, space_id, actor_type, action, resource_type, resource_id, before, after)
+            SELECT org_id, home_space_id, 'system', 'package.access_changed', 'package', subject_id,
               jsonb_build_object('allPersonalSpaces', all_personal_spaces, 'allTeamSpaces', true,
                 'spaceIds', space_ids),
               jsonb_build_object('allPersonalSpaces', all_personal_spaces, 'allTeamSpaces', true,
-                'spaceIds', '[]'::jsonb, 'reason', ${AXIS_REASON}::text)
+                'spaceIds', '[]'::jsonb, 'leftSpaceIds', '[]'::jsonb, 'enteredSpaceIds', '[]'::jsonb,
+                'reason', ${AXIS_REASON}::text)
             FROM grouped
           )
           SELECT org_id, subject_id, space_ids FROM grouped ORDER BY org_id, subject_id`),
@@ -167,13 +169,23 @@ export async function runSettleSpaceReach(options: {
               AND NOT EXISTS (SELECT 1 FROM org_package_offers o
                 WHERE o.org_id = s.org_id AND o.package_id = p.id)
             RETURNING org_id, package_id
+          ), entered AS (
+            SELECT o.org_id, o.package_id, s.id AS space_id
+            FROM offered o JOIN spaces s ON s.org_id = o.org_id AND s.owner_user_id IS NOT NULL
           ), audited AS (
-            INSERT INTO audit_events (org_id, actor_type, action, resource_type, resource_id, before, after)
-            SELECT org_id, 'system', 'package.access_changed', 'package', package_id,
+            INSERT INTO audit_events (org_id, space_id, actor_type, action, resource_type, resource_id, before, after)
+            SELECT o.org_id, NULL, 'system', 'package.access_changed', 'package', o.package_id,
               jsonb_build_object('allPersonalSpaces', false, 'allTeamSpaces', false, 'spaceIds', '[]'::jsonb),
               jsonb_build_object('allPersonalSpaces', true, 'allTeamSpaces', false, 'spaceIds', '[]'::jsonb,
+                'leftSpaceIds', '[]'::jsonb,
+                'enteredSpaceIds', coalesce((SELECT jsonb_agg(e.space_id ORDER BY e.space_id) FROM entered e
+                  WHERE e.org_id = o.org_id AND e.package_id = o.package_id), '[]'::jsonb),
                 'reason', 'upgrade_kept_personal_rows')
-            FROM offered
+            FROM offered o
+            UNION ALL
+            SELECT org_id, space_id, 'system', 'package.space_entered', 'package', package_id, NULL,
+              jsonb_build_object('spaceId', space_id)
+            FROM entered
           )
           SELECT org_id, package_id FROM offered ORDER BY org_id, package_id`),
       ).map((row) => ({ orgId: row.org_id, packageId: row.package_id }));

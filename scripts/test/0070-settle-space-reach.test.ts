@@ -184,7 +184,7 @@ describe("0070 — settle the space reach", () => {
     expect(await active(TEAM_BARE)).toBe(false);
     expect(
       await query(
-        "SELECT org_id, space_id, actor_type, action, resource_id, before, after FROM audit_events ORDER BY resource_id",
+        "SELECT org_id, space_id, actor_type, action, resource_id, before, after FROM audit_events ORDER BY resource_id, action, space_id NULLS FIRST",
       ),
     ).toEqual([
       {
@@ -199,12 +199,23 @@ describe("0070 — settle the space reach", () => {
           allPersonalSpaces: true,
           allTeamSpaces: false,
           spaceIds: [],
+          leftSpaceIds: [],
+          enteredSpaceIds: [MINE, NONE, THEIRS],
           reason: "upgrade_kept_personal_rows",
         },
       },
+      ...[MINE, NONE, THEIRS].map((spaceId) => ({
+        org_id: ORG,
+        space_id: spaceId,
+        actor_type: "system",
+        action: "package.space_entered",
+        resource_id: KEPT,
+        before: null,
+        after: { spaceId },
+      })),
       {
         org_id: ORG,
-        space_id: null,
+        space_id: DEFAULT,
         actor_type: "system",
         action: "package.access_changed",
         resource_id: TEAM_AXIS,
@@ -213,6 +224,8 @@ describe("0070 — settle the space reach", () => {
           allPersonalSpaces: false,
           allTeamSpaces: true,
           spaceIds: [],
+          leftSpaceIds: [],
+          enteredSpaceIds: [],
           reason: "upgrade_axis_covers_team_spaces",
         },
       },

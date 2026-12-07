@@ -6,11 +6,14 @@
 -- reaches every space, which is what it served.
 -- The first statement refuses to apply while a row breaks a clause below: an `available` offer
 -- (the `mode` drop) or a platform client adopted both by an organization and by its default space
--- (`idx_ioc_one_adoption` once homed), which `scripts/migration/0069-prepare-space-reach.ts --apply`
--- fixes, run with this release on the database still at the previous schema; a space-tier
--- auto-provisioned client (`ioc_auto_reaches_all`) or default client (`ioc_default_reaches_all`),
--- which only a database below the upgrade floor holds (no release since beta.67 writes the first,
--- beta.74's data scripts clear the second). The team spaces still chosen one by one beside the
+-- (`idx_ioc_one_adoption` once homed); or while a user's connection minted by a space's own client
+-- is scoped to that space: the release scopes a member's connection to the organization, and once
+-- the client is homed no write can tell such a row from a delegated one. Run with this release on
+-- the database still at the previous schema, `scripts/migration/0069-prepare-space-reach.ts
+-- --apply` fixes all three. It also refuses a space-tier auto-provisioned client
+-- (`ioc_auto_reaches_all`) or default client (`ioc_default_reaches_all`), which only a database
+-- below the upgrade floor holds (no release since beta.67 writes the first, beta.74's data scripts
+-- clear the second). The team spaces still chosen one by one beside the
 -- team axis every offer and `share_all_spaces` take are no constraint's: script `0070` settles
 -- them after this migration, behind the release's boot guard.
 -- The homing UPDATE also writes the axes: the CHECKs below need them on the org default and the
@@ -34,6 +37,12 @@ DECLARE
      AND space_row.system_client_ref = org_row.system_client_ref
     WHERE org_row.space_id IS NULL AND org_row.system_client_ref IS NOT NULL
   );
+  space_client_connections bigint := (
+    SELECT count(*) FROM "integration_connections" c
+    JOIN "integration_oauth_clients" o
+      ON o.id::text = c.client_ref AND o.org_id = c.org_id AND o.space_id = c.space_id
+    WHERE c.user_id IS NOT NULL
+  );
   space_auto_clients bigint := (
     SELECT count(*) FROM "integration_oauth_clients" WHERE "space_id" IS NOT NULL AND "auto_provisioned"
   );
@@ -41,9 +50,9 @@ DECLARE
     SELECT count(*) FROM "integration_oauth_clients" WHERE "space_id" IS NOT NULL AND "is_default"
   );
 BEGIN
-  IF available_offers > 0 OR duplicate_adoptions > 0 THEN
-    RAISE EXCEPTION '% offer(s) in the retired mode available, % platform client(s) adopted by both an organization and its default space: run scripts/migration/0069-prepare-space-reach.ts --apply with this release (app stopped), then migrate again',
-      available_offers, duplicate_adoptions;
+  IF available_offers > 0 OR duplicate_adoptions > 0 OR space_client_connections > 0 THEN
+    RAISE EXCEPTION '% offer(s) in the retired mode available, % platform client(s) adopted by both an organization and its default space, % member connection(s) scoped to the space whose client minted them: run scripts/migration/0069-prepare-space-reach.ts --apply with this release (app stopped), then migrate again',
+      available_offers, duplicate_adoptions, space_client_connections;
   END IF;
   IF space_auto_clients > 0 OR space_default_clients > 0 THEN
     RAISE EXCEPTION '% auto-provisioned and % default OAuth client(s) in a space tier: this database is below the upgrade floor v1.0.0-beta.74 with its data scripts run',

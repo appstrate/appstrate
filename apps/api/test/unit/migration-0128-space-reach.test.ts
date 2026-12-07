@@ -2,8 +2,9 @@
 
 /**
  * `0128_space_reach.sql` on the chain through `0127` (script `0069` ran before, at `0125`). It
- * refuses (and applies nothing) while, in `0069`'s scope, an `available` offer or a platform client
- * adopted by both an org and its default space remains; and, below the upgrade floor, while a
+ * refuses (and applies nothing) while, in `0069`'s scope, an `available` offer, a platform client
+ * adopted by both an org and its default space, or a user's connection scoped to the space whose
+ * own client minted it remains; and, below the upgrade floor, while a
  * space-tier auto-provisioned or default client remains. An explicit team placement of an offered
  * package, a team share of a connection shared with all spaces and an unflagged system row in a
  * personal space are `0070`'s, after it. Otherwise
@@ -182,6 +183,38 @@ it("refuses to apply while an org and its default space both adopted a platform 
         )
       ).rows,
     ).toEqual([{ n: 1 }]);
+  } finally {
+    await pg.close();
+  }
+});
+
+it("refuses to apply while a user's connection is scoped to the space whose client minted it", async () => {
+  const pg = await journalPGlite({ through: FLOOR });
+  try {
+    // Counted: the member's row through TEAM's own client. Not counted: an end user's row through
+    // it, and a member's row in TEAM through the organization's client.
+    await pg.exec(`${FIXTURE} ${USER}
+      INSERT INTO end_users (id, space_id, org_id) VALUES ('eu_0128', 'spc_0128_team', '${oauthOrg}');
+      INSERT INTO integration_oauth_clients
+        (id, org_id, space_id, integration_package_id, auth_key, client_id, client_secret_encrypted)
+      VALUES
+        ('01280000-0000-4000-a000-0000000000b1', '${oauthOrg}', 'spc_0128_team', '@ioc/gmail', 'primary', 'team-app', 'x'),
+        ('01280000-0000-4000-a000-0000000000b2', '${oauthOrg}', NULL, '@ioc/gmail', 'primary', 'org-app', 'x');
+      INSERT INTO integration_connections
+        (integration_package_id, auth_key, account_id, org_id, space_id, user_id, end_user_id,
+         credentials_encrypted, label, client_ref)
+      VALUES
+        ('@ioc/gmail', 'primary', 'a1', '${oauthOrg}', 'spc_0128_team', 'u-0128', NULL, 'x', 'Mine', '01280000-0000-4000-a000-0000000000b1'),
+        ('@ioc/gmail', 'primary', 'a2', '${oauthOrg}', 'spc_0128_team', NULL, 'eu_0128', 'x', 'Theirs', '01280000-0000-4000-a000-0000000000b1'),
+        ('@ioc/gmail', 'primary', 'a3', '${oauthOrg}', 'spc_0128_team', 'u-0128', NULL, 'x', 'Org', '01280000-0000-4000-a000-0000000000b2');
+    `);
+    const message = (
+      await refusal(async () => pg.transaction(async (tx) => tx.exec(await migration())))
+    )?.message;
+    expect(message).toContain(
+      "0 offer(s) in the retired mode available, 0 platform client(s) adopted by both an organization and its default space, 1 member connection(s) scoped to the space whose client minted them",
+    );
+    expect(message).toContain("scripts/migration/0069-prepare-space-reach.ts");
   } finally {
     await pg.close();
   }

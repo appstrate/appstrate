@@ -4,9 +4,9 @@
 /**
  * 0069 — prepare the data drizzle `0128` reshapes (#2569, #2578). Run with this release's image (or
  * checkout), app stopped, `pg_dump` taken, against a database still at drizzle `0125` (beta.74's
- * last), BEFORE the migrations: `0128` refuses to apply while either step below has work left, and
- * a refused boot leaves the database at `0125`. A staging that already refused at `0128`: run this,
- * then restart. Both steps leave a database beta.74 still serves as before.
+ * last), BEFORE the migrations: `0128` refuses to apply while a step below has work left, and a
+ * refused boot leaves the database at `0125`. A staging that already refused at `0128`: run this,
+ * then restart.
  *
  *   set -a && . ./.env && set +a && bun scripts/migration/0069-prepare-space-reach.ts [--apply]
  *
@@ -24,8 +24,21 @@
  *    registration, so their refresh tokens stay valid); every space choice naming it
  *    (`space_packages.oauth_client_defaults`) names the organization's; it is deleted, audited by
  *    the `system` actor in the default space as `integration.oauth_client.merged` with the
- *    release's payload (`recordClientsMerged`, `services/oauth-clients.ts`):
+ *    release's payload (`recordHomedClients`, `services/oauth-clients.ts`):
  *    `after: { keptClientId, systemClientRef }`.
+ * Steps 1 and 2 leave a database beta.74 still serves as before.
+ * 3. Beta.74 gave a connection its minting client's tier, so a user's connection made through a
+ *    space's own client stays in that space; the release scopes a member's connection to the
+ *    organization, bounded by its client's reach, and `0128` homes each space client in its space
+ *    reaching nothing else. Each such row is widened as beta.74's `0041` did (`space_id` NULL,
+ *    `origin_space_id` the space, shares kept, a label the owner holds at organization scope
+ *    renamed `<label> (n)`), after step 2, so a merged adoption's rows (now the organization's
+ *    client) stay in the default space. A row delegated in the user's name cannot be told apart
+ *    and is widened too: its client reaches that space alone, so it serves where it did until an
+ *    administrator widens the client. Audited as the release's
+ *    `integration.connection.access_changed`, `after.reason: upgrade_former_space_client`. Booted
+ *    again, beta.74 resolves a widened row's client at the organization's tier, where a space
+ *    client is not: it cannot refresh the row, which needs reconnecting once its token expires.
  * What the team axis of `0128` leaves chosen one by one is `0070`'s, after the migrations.
  */
 
@@ -33,6 +46,8 @@ import { parseArgs } from "node:util";
 import { sql } from "drizzle-orm";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { PLATFORM_META_KEY } from "@appstrate/core/integration";
+import { dedupeLabel } from "@appstrate/core/dedupe-label";
+import { CONNECTION_LABEL_MAX } from "../../apps/api/src/lib/connection-label.ts";
 import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-target.ts";
 
 class DryRunRollback extends Error {}
@@ -169,8 +184,58 @@ async function runPrepareSpaceReach(options: {
         choicesTotal += choices.length;
       }
 
+      // `0128`'s refusal counts exactly these rows.
+      const toWiden = toRows<{
+        id: string;
+        org_id: string;
+        space_id: string;
+        integration_package_id: string;
+        user_id: string;
+        label: string;
+      }>(
+        await tx.execute(sql`SELECT c.id, c.org_id, c.space_id, c.integration_package_id, c.user_id, c.label
+          FROM integration_connections c
+          JOIN integration_oauth_clients o
+            ON o.id::text = c.client_ref AND o.org_id = c.org_id AND o.space_id = c.space_id
+          WHERE c.user_id IS NOT NULL
+          ORDER BY c.id
+          FOR UPDATE OF c`),
+      );
+      // `idx_integration_conn_owner_label` at organization scope: (org, integration, owner).
+      const taken = new Map<string, Set<string>>();
+      for (const row of toWiden) {
+        const key = `${row.org_id} ${row.integration_package_id} ${row.user_id}`;
+        let labels = taken.get(key);
+        if (!labels) {
+          labels = new Set(
+            toRows<{ label: string }>(
+              await tx.execute(sql`SELECT label FROM integration_connections
+                WHERE org_id = ${row.org_id} AND space_id IS NULL
+                  AND integration_package_id = ${row.integration_package_id} AND user_id = ${row.user_id}`),
+            ).map((r) => r.label),
+          );
+          taken.set(key, labels);
+        }
+        const label = dedupeLabel(row.label, labels, { maxLength: CONNECTION_LABEL_MAX });
+        labels.add(label);
+        await tx.execute(sql`UPDATE integration_connections
+          SET space_id = NULL, origin_space_id = ${row.space_id}, label = ${label}, updated_at = now()
+          WHERE id = ${row.id}`);
+        await tx.execute(sql`INSERT INTO audit_events
+            (org_id, actor_type, action, resource_type, resource_id, before, after)
+          VALUES (${row.org_id}, 'system', 'integration.connection.access_changed',
+            'integration_connection', ${row.id},
+            jsonb_build_object('spaceId', ${row.space_id}::text, 'label', ${row.label}::text),
+            jsonb_build_object('spaceId', NULL, 'originSpaceId', ${row.space_id}::text,
+              'label', ${label}::text, 'leftSpaceIds', '[]'::jsonb, 'enteredSpaceIds', '[]'::jsonb,
+              'reason', 'upgrade_former_space_client'))`);
+        out(
+          `  connection ${row.id} widened from ${row.space_id}${label === row.label ? "" : `, relabeled ${JSON.stringify(row.label)} → ${JSON.stringify(label)}`}`,
+        );
+      }
+
       out(
-        `offers turned on_by_default: ${turned.length}, switched-off rows written: ${written}, adoptions merged: ${pairs.length}, connections re-pointed: ${repointedTotal}, space choices rewritten: ${choicesTotal}`,
+        `offers turned on_by_default: ${turned.length}, switched-off rows written: ${written}, adoptions merged: ${pairs.length}, connections re-pointed: ${repointedTotal}, space choices rewritten: ${choicesTotal}, connections widened: ${toWiden.length}`,
       );
       if (!apply) throw new DryRunRollback();
     });
