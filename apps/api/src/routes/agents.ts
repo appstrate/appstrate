@@ -66,7 +66,7 @@ import {
 import { toBundleApiError } from "../services/run-launcher/bundle-error-mapping.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
-import { assertRunSizeAllowed, describeRunSizes, runSizeSchema } from "../services/run-limits.ts";
+import { describeRunSizes, runSizeSchema } from "../services/run-limits.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import {
   modelGenerationSettingsSchema,
@@ -510,7 +510,6 @@ export function createAgentsRouter() {
       const agent = c.get("package");
       const scope = getSpaceScope(c);
       const data = await readJsonBody(c, agentRunSizeSchema);
-      if (data.run_size) assertRunSizeAllowed(data.run_size);
 
       await updateSpacePackage(scope, agent.id, { runSize: data.run_size });
 

@@ -330,7 +330,6 @@ describe("buildEnrichedPrompt — effective agent resources", () => {
     const prompt = buildEnrichedPrompt(
       baseContext({
         resources: {
-          size: "m",
           effective: { memoryMb: 2048, cpu: 3 },
           semantics: "limits",
           workload: { memoryBytes: 2_147_483_648, nanoCpus: 3_000_000_000 },
@@ -344,7 +343,6 @@ describe("buildEnrichedPrompt — effective agent resources", () => {
   it("interpolates the effective microVM sizing budget", () => {
     const prompt = promptWithEnv("module-backend", undefined, {
       resources: {
-        size: "m",
         effective: { memoryMb: 4096, cpu: 7 },
         semantics: "sizing",
         writableRootTmpfsPercent: 50,
@@ -362,7 +360,6 @@ describe("buildEnrichedPrompt — effective agent resources", () => {
     const prompt = buildEnrichedPrompt(
       baseContext({
         resources: {
-          size: "m",
           effective: { memoryMb: 3072, cpu: 5 },
           workload: { memoryBytes: 3_221_225_472, nanoCpus: 5_000_000_000 },
         },

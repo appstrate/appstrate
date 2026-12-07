@@ -165,7 +165,6 @@ describe("run-launcher — sidecar wiring", () => {
   async function launchWithKey(realKey: string, system: boolean) {
     const { orchestrator, counts } = createCountingFake();
     const resources: AppstrateRunPlan["resources"] = {
-      size: "m",
       effective: { memoryMb: 768, cpu: 1 },
       workload: { memoryBytes: 805_306_368, nanoCpus: 1_000_000_000 },
     };

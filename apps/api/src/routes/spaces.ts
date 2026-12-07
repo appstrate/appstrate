@@ -94,7 +94,7 @@ import { spaceRoleReferenceSchema } from "@appstrate/core/permissions";
 import type { PackageType } from "@appstrate/core/validation";
 import type { SpaceSweepResult } from "@appstrate/shared-types";
 import { auditDiff, recordAuditFromContext } from "../services/audit.ts";
-import { assertRunSizeAllowed, runSizeSchema } from "../services/run-limits.ts";
+import { runSizeSchema } from "../services/run-limits.ts";
 import { recordSharesRemoved } from "../services/connection-shares.ts";
 import { listSpaceRoles } from "../services/space-roles.ts";
 import { removeScheduleJobs } from "../services/scheduler.ts";
@@ -968,8 +968,6 @@ export function createSpacesRouter() {
         );
       }
     }
-
-    if (data.run_size) assertRunSizeAllowed(data.run_size);
 
     const updates = {
       ...(data.modelId !== undefined ? { modelId: data.modelId } : {}),

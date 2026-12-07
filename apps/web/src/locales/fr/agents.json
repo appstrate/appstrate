@@ -124,7 +124,7 @@
   "detail.configuration.runSizeIntro": "Choisissez la mémoire et le CPU alloués aux exécutions de cet agent.",
   "detail.configuration.runSizeDefault": "Par défaut ({{size}})",
   "detail.configuration.runSizeOption": "{{size}} · {{memory}}, {{cpu}} vCPU",
-  "detail.configuration.runSizeCeiling": "Plafond de l'instance : les exécutions utilisent la taille {{size}}.",
+  "detail.configuration.runSizeCeiling": "Plafond de l’instance : les exécutions utilisent la taille {{size}}.",
   "detail.configuration.inputsShort": "Entrées par défaut",
   "detail.configuration.inputsDescription": "Valeurs utilisées au lancement si aucune valeur n’est fournie. Les paramètres verrouillés sont imposés.",
   "detail.configuration.connections": "Connexions",

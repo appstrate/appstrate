@@ -186,8 +186,6 @@ export interface AgentResourceAllocation {
 }
 
 export interface ResolvedAgentResources {
-  /** The size the run gets: the configured one, held under the operator ceiling. */
-  readonly size: RunSize;
   /** The size's allocation, its CPU held under the backend's own ceiling. */
   readonly effective: AgentResourceAllocation;
   readonly semantics?: OrchestratorAgentResourceCapabilities["semantics"];
@@ -280,7 +278,6 @@ export function resolveAgentResources(
   };
 
   return {
-    size,
     effective,
     ...(backendCapabilities ? { semantics: backendCapabilities.semantics } : {}),
     ...(backendCapabilities?.writableRootTmpfsPercent !== undefined

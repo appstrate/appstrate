@@ -1879,6 +1879,35 @@ describe("Agents API", () => {
       });
     });
 
+    it("keeps a separate size for the same agent in each space", async () => {
+      const other = await seedSpace({
+        orgId: ctx.orgId,
+        name: "Other run-size space",
+        createdBy: ctx.user.id,
+      });
+      await seedPackageShare(other.id, AGENT);
+      await activatePackage({ orgId: ctx.orgId, spaceId: other.id }, AGENT);
+      _setRunLimitsForTesting({ max_run_size: "xl" }, {});
+
+      expect((await put({ run_size: "l" })).status).toBe(200);
+
+      const inOther = await app.request(path, {
+        headers: { ...authHeaders(ctx), "X-Space-Id": other.id },
+      });
+      expect(inOther.status).toBe(200);
+      expect(await inOther.json()).toMatchObject({ run_size: null, effective_size: "m" });
+      expect(await (await get()).json()).toMatchObject({ run_size: "l" });
+    });
+
+    it("refuses a size above the ceiling at the service, whatever the door", async () => {
+      await expect(updateSpacePackage(spaceScope(), AGENT, { runSize: "l" })).rejects.toMatchObject(
+        { status: 400, code: "invalid_request", param: "run_size" },
+      );
+      expect((await getSpacePackageSettings(spaceScope(), AGENT)).runSize).toBeNull();
+      // Clearing is always allowed.
+      await updateSpacePackage(spaceScope(), AGENT, { runSize: null });
+    });
+
     it("refuses an invalid value, a missing field and an unknown field", async () => {
       for (const body of [{ run_size: "xxl" }, {}, { run_size: "s", extra: true }]) {
         const res = await put(body);

@@ -55,6 +55,7 @@ import {
   placementRowJoin,
 } from "./package-placement.ts";
 import { getLatestVersionId } from "./package-versions.ts";
+import { assertRunSizeAllowed } from "./run-limits.ts";
 import {
   governingIntegrationManifest,
   readPublishedIntegrationManifests,
@@ -1103,6 +1104,8 @@ export async function updateSpacePackage(
   /** `tx`: join the caller's transaction instead of opening one. */
   opts?: { requirePlacement?: boolean; tx?: Tx },
 ): Promise<void> {
+  // The operator ceiling binds every door; null clears the size and is always allowed.
+  if (updates.runSize) assertRunSizeAllowed(updates.runSize);
   const set: Partial<{
     updatedAt: Date;
     inputSettings: { values: Record<string, unknown>; locked: string[] };

@@ -378,27 +378,37 @@ function RunSizeSection({ packageId }: { packageId: string }) {
         })
       : size.toUpperCase();
   };
+  // What the agent asks for (its stored size, else the default) is not what runs get once the
+  // instance ceiling clamps it.
   const ceilinged =
-    agentRunSize.run_size !== null && agentRunSize.run_size !== agentRunSize.effective_size;
+    agentRunSize.effective_size !== (agentRunSize.run_size ?? agentRunSize.default_size);
 
   return (
-    <>
-      <SettingRow
-        label={t("detail.configuration.runSize")}
-        description={
-          <>
-            {t("detail.configuration.runSizeDescription")}
-            {ceilinged && (
-              <span className="text-warning block" data-testid="agent-run-size-ceiling">
-                {t("detail.configuration.runSizeCeiling", {
-                  size: agentRunSize.effective_size.toUpperCase(),
-                })}
-              </span>
-            )}
-          </>
-        }
-      >
+    <SettingRow
+      label={t("detail.configuration.runSize")}
+      description={
+        <>
+          {t("detail.configuration.runSizeDescription")}
+          {ceilinged && (
+            <span className="text-warning block" data-testid="agent-run-size-ceiling">
+              {t("detail.configuration.runSizeCeiling", {
+                size: agentRunSize.effective_size.toUpperCase(),
+              })}
+            </span>
+          )}
+        </>
+      }
+      status={
+        <SaveFeedback
+          pending={setAgentRunSize.isPending}
+          success={setAgentRunSize.isSuccess}
+          error={setAgentRunSize.isError}
+        />
+      }
+    >
+      {(labelId) => (
         <OptionSelect
+          aria-labelledby={labelId}
           value={agentRunSize.run_size ?? DEFAULT_RUN_SIZE}
           onValueChange={(v) =>
             setAgentRunSize.mutate(v === DEFAULT_RUN_SIZE ? null : (v as RunSize))
@@ -418,13 +428,8 @@ function RunSizeSection({ packageId }: { packageId: string }) {
             disabled: !s.allowed && s.size !== agentRunSize.run_size,
           }))}
         />
-      </SettingRow>
-      <SaveFeedback
-        pending={setAgentRunSize.isPending}
-        success={setAgentRunSize.isSuccess}
-        error={setAgentRunSize.isError}
-      />
-    </>
+      )}
+    </SettingRow>
   );
 }
 

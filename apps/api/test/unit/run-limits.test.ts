@@ -148,7 +148,6 @@ describe("resolveAgentResources", () => {
   it("runs an agent with no configured size at the default size", () => {
     for (const unset of [undefined, null]) {
       expect(resolveAgentResources(unset, defaultPolicy)).toEqual({
-        size: "m",
         effective: { memoryMb: 2048, cpu: 2 },
         workload: {
           memoryBytes: 2048 * 1024 * 1024,
@@ -172,7 +171,7 @@ describe("resolveAgentResources", () => {
 
   it("holds a configured size under the operator ceiling", () => {
     const resolved = resolveAgentResources("xl", { max_run_size: "l" });
-    expect(resolved.size).toBe("l");
+    expect(resolved.effective).toEqual({ memoryMb: 4096, cpu: 2 });
     expect(resolved.workload).toEqual({
       memoryBytes: 4_294_967_296,
       nanoCpus: 2_000_000_000,
@@ -181,12 +180,14 @@ describe("resolveAgentResources", () => {
 
   it("holds the default size under a ceiling below it", () => {
     const resolved = resolveAgentResources(undefined, { max_run_size: "s" });
-    expect(resolved.size).toBe("s");
     expect(resolved.effective).toEqual({ memoryMb: 1024, cpu: 1 });
   });
 
   it("keeps a size below the ceiling as configured", () => {
-    expect(resolveAgentResources("s", generousPolicy).size).toBe("s");
+    expect(resolveAgentResources("s", generousPolicy).effective).toEqual({
+      memoryMb: 1024,
+      cpu: 1,
+    });
   });
 
   it("also clamps CPU to a backend-specific maximum", () => {
@@ -195,7 +196,6 @@ describe("resolveAgentResources", () => {
       maxAgentCpu: 3,
       writableRootTmpfsPercent: 50,
     });
-    expect(resolved.size).toBe("xl");
     expect(resolved.effective).toEqual({ memoryMb: 8192, cpu: 3 });
     expect(resolved.semantics).toBe("sizing");
     expect(resolved.writableRootTmpfsPercent).toBe(50);
@@ -260,8 +260,10 @@ describe("describeRunSizes", () => {
   it("agrees with resolveAgentResources on the effective size", () => {
     for (const max of RUN_SIZES) {
       for (const configured of [null, ...RUN_SIZES]) {
-        expect(describeRunSizes(configured, { max_run_size: max }).effective_size).toBe(
-          resolveAgentResources(configured, { max_run_size: max }).size,
+        const described = describeRunSizes(configured, { max_run_size: max });
+        const entry = described.sizes.find((s) => s.size === described.effective_size);
+        expect({ memoryMb: entry?.memory_mb, cpu: entry?.cpu }).toEqual(
+          resolveAgentResources(configured, { max_run_size: max }).effective,
         );
       }
     }
