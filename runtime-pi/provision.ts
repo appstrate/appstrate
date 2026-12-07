@@ -22,15 +22,29 @@ import { computeBackoffDelayMs, isRetryableHttpStatus } from "@appstrate/afps-sh
 import { getErrorMessage } from "@appstrate/core/errors";
 
 /**
- * Generous retry budget: workspace provisioning is the first blocking network
- * call, and with a sidecar the forward proxy may still be binding. The proxy
- * typically comes up a few hundred ms after the agent's first attempt, so the
- * early retries poll tightly (120 ms base — a 500 ms base overshot the proxy
- * by up to a full doubled sleep on every boot); 9 attempts span ~9.7 s
- * (0.12+0.24+0.48+0.96+1.92+2+2+2 s), a slightly larger total budget than the
- * previous 6×500ms (7.5 s), still well inside the boot gate.
+ * Retry budget for a hop that ANSWERS with a transient failure (5xx, 429) or
+ * hangs past {@link PROVISION_HEADERS_TIMEOUT_MS}: 9 attempts on an exponential
+ * schedule spanning ~9.7 s (0.12+0.24+0.48+0.96+1.92+2+2+2 s), well inside the
+ * boot gate.
  */
 const PROVISION_MAX_ATTEMPTS = 9;
+
+/**
+ * Readiness poll for a hop that does NOT answer. Workspace provisioning is the
+ * agent's first network call and the sidecar forward proxy boots in parallel:
+ * until it binds, `fetch` throws without reaching any HTTP hop, and a retry
+ * costs one refused local connect. Those failures poll at a fixed interval
+ * (an exponential schedule would overshoot the bind by up to one doubled
+ * sleep) and leave the attempt budget untouched; once the polls are spent
+ * (>= 5 s) they draw on it like any other failure. Count-based so an injected
+ * no-op `sleep` cannot spin.
+ */
+const PROVISION_CONNECT_POLL_MS = 50;
+const PROVISION_CONNECT_POLLS = 100;
+
+function isHeadersTimeout(err: unknown): boolean {
+  return err instanceof DOMException && err.name === "TimeoutError";
+}
 
 /**
  * Per-attempt deadline on the platform's RESPONSE HEADERS.
@@ -48,7 +62,7 @@ const PROVISION_MAX_ATTEMPTS = 9;
  * Above: the whole loop must finish well inside `RUN_BOOT_DEADLINE_SECONDS`
  * (300 s) or the failure surfaces as an opaque boot-deadline reap instead of
  * the "failed after N attempts" message this function raises; 9 × 10 s plus
- * ~9.7 s of backoff is ~100 s, a 3× margin. A 30 s bound would fit only
+ * ~9.7 s of backoff and ~5 s of readiness polls is ~105 s, a 3× margin. A 30 s bound would fit only
  * barely, and buys nothing this hop needs.
  *
  * HEADERS only, then disarmed: a signal handed to `fetch` aborts the BODY too,
@@ -78,6 +92,12 @@ export interface ProvisionDeps {
   maxAttempts?: number;
   /** Backoff sleeper; injected so tests skip the real exponential delay. */
   sleep?: (ms: number) => Promise<void>;
+  /**
+   * Called once per {@link signedGetWithRetry} call that hands back a response:
+   * how many requests it took (readiness polls included) and how long after
+   * the first one its headers arrived. Observability only.
+   */
+  onResponse?: (info: { url: string; attempts: number; elapsedMs: number }) => void;
 }
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -87,9 +107,10 @@ const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeou
  * budget. Re-signs each attempt (fresh timestamp). Returns the {@link Response}
  * as soon as it is `ok` OR carries a deterministic non-retryable status (4xx
  * other than 429 — the caller decides whether that status is fatal). Retries
- * 5xx, 429, network errors, and attempts whose response headers do not arrive
- * within {@link PROVISION_HEADERS_TIMEOUT_MS}, with exponential backoff; throws
- * only when the budget is exhausted on transient failures.
+ * 5xx, 429 and attempts whose response headers do not arrive within
+ * {@link PROVISION_HEADERS_TIMEOUT_MS} with exponential backoff, and unanswered
+ * attempts on the readiness poll first ({@link PROVISION_CONNECT_POLLS});
+ * throws only when the budget is exhausted on transient failures.
  *
  * Auth mirrors the event sink: a Standard Webhooks HMAC over the (empty) GET
  * body keyed on the run secret. Outbound traffic reaches the platform exactly
@@ -101,7 +122,11 @@ export async function signedGetWithRetry(url: string, deps: ProvisionDeps): Prom
   const maxAttempts = deps.maxAttempts ?? PROVISION_MAX_ATTEMPTS;
   const sleep = deps.sleep ?? defaultSleep;
   let lastError = "unknown error";
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  const startedAt = performance.now();
+  let attempt = 1;
+  let connectPolls = 0;
+  while (attempt <= maxAttempts) {
+    let unanswered = false;
     try {
       const headers: Record<string, string> = {
         ...signFresh({ body: "", secret: deps.sinkSecret }),
@@ -136,14 +161,28 @@ export async function signedGetWithRetry(url: string, deps: ProvisionDeps): Prom
       }
       // Success, or a deterministic 4xx (404 missing, 401 bad signature, 410
       // closed/expired sink) that retrying cannot fix — hand back either way.
-      if (res.ok || !isRetryableHttpStatus(res.status)) return res;
+      if (res.ok || !isRetryableHttpStatus(res.status)) {
+        deps.onResponse?.({
+          url,
+          attempts: attempt + connectPolls,
+          elapsedMs: performance.now() - startedAt,
+        });
+        return res;
+      }
       lastError = `HTTP ${res.status}`;
     } catch (err) {
       lastError = getErrorMessage(err);
+      unanswered = !isHeadersTimeout(err);
+    }
+    if (unanswered && connectPolls < PROVISION_CONNECT_POLLS) {
+      connectPolls++;
+      await sleep(PROVISION_CONNECT_POLL_MS);
+      continue;
     }
     if (attempt < maxAttempts) {
       await sleep(computeBackoffDelayMs(attempt, { baseMs: 120, capMs: 2000 }));
     }
+    attempt++;
   }
   throw new Error(`request to ${url} failed after ${maxAttempts} attempts: ${lastError}`);
 }

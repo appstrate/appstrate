@@ -923,13 +923,16 @@ function createDockerIntegrationRuntimeAdapter(): IntegrationRuntimeAdapter {
       // copy the directory's *contents* into /bundle (already exists in
       // the runner image as the WORKDIR), so the runner's entrypoint
       // sees `/bundle/server/index.js` at the path the manifest declared.
-      await dockerExec(["cp", `${bundleRoot}/.`, `${containerId}:/bundle/`]);
       // Deliver the run CA only for a TLS-terminating MITM listener. A plain
       // CONNECT egress listener does not terminate TLS, so the runner needs no
-      // extra CA (null caCertHostPath).
-      if (egress && egress.caCertHostPath !== null) {
-        await dockerExec(["cp", egress.caCertHostPath, `${containerId}:${CA_CONTAINER_PATH}`]);
-      }
+      // extra CA (null caCertHostPath). The two copies write disjoint paths and
+      // are each a CLI process plus a daemon round trip, so they overlap.
+      await Promise.all([
+        dockerExec(["cp", `${bundleRoot}/.`, `${containerId}:/bundle/`]),
+        ...(egress && egress.caCertHostPath !== null
+          ? [dockerExec(["cp", egress.caCertHostPath, `${containerId}:${CA_CONTAINER_PATH}`])]
+          : []),
+      ]);
 
       // AFPS §7.6 (CC-5) — materialise `delivery.files` entries into the
       // runner container BEFORE `docker start -ai` so the entrypoint observes

@@ -642,6 +642,16 @@ export class PiRunner {
     onBridgeReady?: (handle: SessionBridgeHandle) => void,
   ): Promise<void> {
     const { model, apiKey, systemPrompt, startMessage } = this.opts;
+    // Session construction sits between "runtime ready" and the first model
+    // call, where nothing else is measured. The marks below split it by step.
+    const setupStart = performance.now();
+    const setupTimings: Record<string, number> = {};
+    let setupMark = setupStart;
+    const markSetup = (step: string): void => {
+      const now = performance.now();
+      setupTimings[step] = Math.round(now - setupMark);
+      setupMark = now;
+    };
     const cwd = this.opts.cwd ?? process.cwd();
     const agentDir = this.opts.agentDir ?? "/tmp/pi-agent";
     const requestedThinkingLevel = this.opts.thinkingLevel ?? DEFAULT_MODEL_REASONING_LEVEL;
@@ -669,6 +679,7 @@ export class PiRunner {
       modelsPath: null,
       allowModelNetwork: false,
     });
+    markSetup("modelRuntimeMs");
     if (apiKey) {
       // `model.provider` is the Pi SDK's credential key the SDK resolves
       // credentials against; register the key under the same value.
@@ -739,6 +750,7 @@ export class PiRunner {
       ],
       skillPaths: [piSkillsDir(cwd)],
     });
+    markSetup("resourceLoaderMs");
 
     const { session } = await createAgentSession({
       cwd,
@@ -822,6 +834,18 @@ export class PiRunner {
       emit: (event) => internalSink.emit(event),
       runId: context.runId,
     });
+    markSetup("createSessionMs");
+    const sessionSetupMs = Math.round(performance.now() - setupStart);
+    void internalSink
+      .emit({
+        type: "appstrate.progress",
+        timestamp: Date.now(),
+        runId: context.runId,
+        message: `session ready in ${sessionSetupMs}ms`,
+        data: { sessionSetupMs, ...setupTimings },
+        level: "info",
+      })
+      .catch(() => {});
     try {
       await raceAbort(session.prompt(startMessage ?? systemPrompt));
     } finally {
