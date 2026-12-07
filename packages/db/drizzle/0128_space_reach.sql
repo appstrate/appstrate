@@ -4,12 +4,16 @@
 -- `available` mode has no image under the new rule. A connection's `share_all_spaces` becomes
 -- `all_team_spaces`. An org-tier client (space_id NULL) is homed in its org's default space and
 -- reaches every space, which is what it served.
--- The first statement refuses to apply while an `available` offer, an unflagged system offer row,
--- a platform client adopted both by an organization and by its default space, a space-tier
--- auto-provisioned client or a space-tier default client remains. Run
--- `scripts/migration/0069-prepare-offer-reach.ts --apply`, then
--- `scripts/migration/0070-prepare-oauth-client-homes.ts --apply`, first, with this release, on the
--- database still at the previous schema; the two client shapes name their own script in the error.
+-- The first statement refuses to apply while a row breaks a clause below: an `available` offer
+-- (the `mode` drop) or a platform client adopted both by an organization and by its default space
+-- (`idx_ioc_one_adoption` once homed), which `scripts/migration/0069-prepare-space-reach.ts --apply`
+-- fixes, run with this release on the database still at the previous schema; a space-tier
+-- auto-provisioned client (`ioc_auto_reaches_all`), which no release since beta.67 writes, so
+-- only a database below the upgrade floor holds one; a space-tier default client
+-- (`ioc_default_reaches_all`), which beta.74's `0065` clears.
+-- The homing UPDATE also writes the axes: the CHECKs below need them on the org default and the
+-- auto-provisioned clients, and once homed an org-tier client can no longer be told apart from a
+-- client of the default space, so no later write could find the rows.
 -- LOCK AND COST. One transaction, ACCESS EXCLUSIVE on `org_package_offers` (small),
 -- `integration_connections` (through the two RENAMEs, no row rewritten) and
 -- `integration_oauth_clients` (a few rows per organization: the homing UPDATE rewrites each once,
@@ -17,17 +21,6 @@
 DO $$
 DECLARE
   available_offers bigint := (SELECT count(*) FROM "org_package_offers" WHERE "mode" = 'available');
-  unflagged_rows bigint := (
-    SELECT count(*) FROM "space_packages" sp
-    JOIN "packages" p ON p.id = sp.package_id
-    JOIN "spaces" s ON s.id = sp.space_id
-    WHERE NOT sp.placed_by_offer
-      AND p.source = 'system'
-      AND p.type = 'integration'
-      AND s.owner_user_id IS NOT NULL
-      AND p.home_space_id IS DISTINCT FROM s.id
-      AND jsonb_typeof(p.draft_manifest -> '_meta' -> 'dev.appstrate/platform') IS DISTINCT FROM 'object'
-  );
   duplicate_adoptions bigint := (
     SELECT count(*) FROM "integration_oauth_clients" org_row
     JOIN "spaces" s ON s.org_id = org_row.org_id AND s.is_default
@@ -46,16 +39,12 @@ DECLARE
     SELECT count(*) FROM "integration_oauth_clients" WHERE "space_id" IS NOT NULL AND "is_default"
   );
 BEGIN
-  IF available_offers > 0 OR unflagged_rows > 0 THEN
-    RAISE EXCEPTION '% offer(s) in the retired mode available, % system offer row(s) not flagged placed_by_offer: run scripts/migration/0069-prepare-offer-reach.ts --apply with this release (app stopped), then migrate again',
-      available_offers, unflagged_rows;
-  END IF;
-  IF duplicate_adoptions > 0 THEN
-    RAISE EXCEPTION '% platform client(s) adopted by both an organization and its default space: run scripts/migration/0070-prepare-oauth-client-homes.ts --apply with this release (app stopped), then migrate again',
-      duplicate_adoptions;
+  IF available_offers > 0 OR duplicate_adoptions > 0 THEN
+    RAISE EXCEPTION '% offer(s) in the retired mode available, % platform client(s) adopted by both an organization and its default space: run scripts/migration/0069-prepare-space-reach.ts --apply with this release (app stopped), then migrate again',
+      available_offers, duplicate_adoptions;
   END IF;
   IF space_auto_clients > 0 THEN
-    RAISE EXCEPTION '% auto-provisioned OAuth client(s) still in a space tier, and an auto-provisioned client reaches every space: run scripts/migration/0043-promote-auto-clients-to-org.ts --apply with this release (app stopped), then migrate again',
+    RAISE EXCEPTION '% auto-provisioned OAuth client(s) in a space tier, which no release since v1.0.0-beta.67 writes: this database is below the upgrade floor v1.0.0-beta.74 with the data scripts of every earlier release run',
       space_auto_clients;
   END IF;
   IF space_default_clients > 0 THEN

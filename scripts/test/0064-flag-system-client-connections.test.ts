@@ -7,10 +7,6 @@ import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { integrationConnections } from "@appstrate/db/schema";
 import { runFlagSystemClientConnections } from "../migration/0064-flag-system-client-connections.ts";
-import {
-  assertNoPendingDataScripts,
-  PENDING_DATA_SCRIPTS,
-} from "../../apps/api/src/lib/boot-guards/pending-data-scripts.ts";
 import { truncateAll } from "../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../apps/api/test/helpers/auth.ts";
 import {
@@ -18,18 +14,10 @@ import {
   seedIntegrationConnection,
 } from "../../apps/api/test/helpers/run-connection-fixtures.ts";
 
-const ENTRY = PENDING_DATA_SCRIPTS.find((e) => e.after === "0122")!;
 const INTEGRATION = "@mig0064/service";
 const lines: string[] = [];
 const run = (apply: boolean) =>
   runFlagSystemClientConnections({ apply, out: (line) => lines.push(line) });
-const pending = async () => {
-  const err = await assertNoPendingDataScripts(null, [ENTRY]).then(
-    () => null,
-    (e: Error) => e,
-  );
-  return err === null ? 0 : Number(/: (\d+) pending/.exec(err.message)![1]);
-};
 const rowOf = async (id: string) =>
   (await db.select().from(integrationConnections).where(eq(integrationConnections.id, id)))[0]!;
 
@@ -63,12 +51,10 @@ describe("0064 — connections pinned to a platform client id are flagged", () =
   });
 
   it("a dry run writes nothing", async () => {
-    expect(await pending()).toBe(1);
     const dry = await run(false);
     expect(lines.at(-1)).toContain("DRY RUN");
     expect(dry.flagged).toEqual([{ id: system, integrationId: INTEGRATION, clientRef: "default" }]);
     expect((await rowOf(system)).needsReconnection).toBe(false);
-    expect(await pending()).toBe(1);
   });
 
   it("--apply flags the platform-pinned connection and no other", async () => {
@@ -87,13 +73,11 @@ describe("0064 — connections pinned to a platform client id are flagged", () =
     for (const id of [row, document, apiKey]) {
       expect((await rowOf(id)).needsReconnection).toBe(false);
     }
-    expect(await pending()).toBe(0);
   });
 
   it("a second --apply writes nothing", async () => {
     await run(true);
     const again = await run(true);
     expect(again.flagged).toEqual([]);
-    expect(await pending()).toBe(0);
   });
 });

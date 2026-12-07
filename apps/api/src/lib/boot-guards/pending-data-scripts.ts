@@ -152,24 +152,26 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "(`checkManifest`, the bundle import preflight) and its sentence in `AGENTS.md`.",
   },
   {
-    script: "scripts/migration/0064-flag-system-client-connections.ts",
-    after: "0122",
-    // EXACTLY `0064`'s `WHERE`: an unflagged connection whose `client_ref` is neither a client
-    // row's UUID nor a client metadata document's URL, i.e. a `SYSTEM_INTEGRATIONS` client id.
+    script: "scripts/migration/0070-offer-personal-system-rows.ts",
+    after: "0128",
+    // EXACTLY `0070`'s `UNFLAGGED`: a personal-space row of a system integration not bound to the
+    // runtime that does not stand on an offer. The release never writes one.
     pending: (database) =>
       count(
         database,
-        sql`SELECT count(*)::int AS pending FROM integration_connections
-          WHERE client_ref IS NOT NULL
-            AND NOT needs_reconnection
-            AND client_ref !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-            AND client_ref !~ '^https?://'`,
+        sql`SELECT count(*)::int AS pending FROM space_packages sp
+          JOIN packages p ON p.id = sp.package_id
+          JOIN spaces s ON s.id = sp.space_id
+          WHERE NOT sp.placed_by_offer AND p.source = 'system' AND p.type = 'integration'
+            AND s.owner_user_id IS NOT NULL AND p.home_space_id IS DISTINCT FROM s.id
+            AND jsonb_typeof(p.draft_manifest -> '_meta' -> 'dev.appstrate/platform') IS DISTINCT FROM 'object'`,
       ),
     consequence:
-      "Connections minted by a platform client not flagged for reconnection: they are pinned to a " +
-      "`SYSTEM_INTEGRATIONS` client id, which no longer names a client (`0064` not run). They would " +
-      "read as healthy until their token expires, then fail every refresh.",
-    removeWhen: "the release after the one that ships `0064`: delete this entry and its test case.",
+      "System integrations placed in personal spaces on no offer (migration 0128 applied, `0070` " +
+      "not). A personal space holds such an integration only through an offer of its organization: " +
+      "until it runs, the other personal spaces do not get the integration its members switched on, " +
+      "and withdrawing an offer would leave those rows in place.",
+    removeWhen: "the release after the one that ships `0070`: delete this entry and its test case.",
   },
 ];
 

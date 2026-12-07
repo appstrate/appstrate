@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Run a one-off data script (`scripts/migration/00NN-*.ts`) on the schema it ran against: the
- * journal through the last migration of the release that shipped it, not the current schema the
- * test database holds. The script runs as an operator runs it, a process on a `PGLITE_DATA_DIR`.
+ * Run a one-off data script (`scripts/migration/00NN-*.ts`) on the schema it is written for, not on
+ * the current schema the test database holds: the journal through the `through` tag the test
+ * names, which for a script run before a release's migrations is the previous release's last one.
+ * The script runs as an operator runs it, a process on a `PGLITE_DATA_DIR`.
  */
 
 import { afterEach, expect } from "bun:test";
@@ -81,21 +82,14 @@ export async function inspectDataDir<T>(
 
 export const rows = async <R>(pg: PGlite, query: string) => (await pg.query<R>(query)).rows;
 
-/**
- * Run `script` on `dataDir` as an operator does, a failing exit included: its exit code and stdout
- * lines, for a script that refuses to run.
- */
-export function runMigrationScriptRefused(
-  script: string,
-  dataDir: string,
-  options: { apply: boolean; cwd: string },
-): { exitCode: number | null; lines: string[] } {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([k]) => k !== "DATABASE_URL" && k !== "PGLITE_DATA_DIR"),
-  );
-  const proc = Bun.spawnSync(["bun", script, ...(options.apply ? ["--apply"] : [])], {
-    cwd: options.cwd,
-    env: { ...env, PGLITE_DATA_DIR: dataDir },
+/** Apply the journal files `tags` to `dataDir`, in order, each in one transaction, as the boot does. */
+export async function applyJournalFiles(dataDir: string, tags: readonly string[]): Promise<void> {
+  await inspectDataDir(dataDir, async (pg) => {
+    for (const tag of tags) {
+      const migration = await Bun.file(
+        new URL(`../../../packages/db/drizzle/${tag}.sql`, import.meta.url),
+      ).text();
+      await pg.transaction((tx) => tx.exec(migration.replaceAll("--> statement-breakpoint", "")));
+    }
   });
-  return { exitCode: proc.exitCode, lines: proc.stdout.toString().trimEnd().split("\n") };
 }

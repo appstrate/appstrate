@@ -7,9 +7,9 @@
  *   set -a && . ./.env && set +a && \
  *     bun scripts/migration/0065-explicit-oauth-client-defaults.ts [--apply]
  *
- * Run once, at the release (the same window as the boot guard), after drizzle `0125` has applied and BEFORE the app starts (`pg_dump` first): the platform
- * refuses to boot until it has run (the `0065` entry of `PENDING_DATA_SCRIPTS`,
- * `apps/api/src/lib/boot-guards/pending-data-scripts.ts`). Dry run by default (rolled back);
+ * Run once, after drizzle `0125` has applied and BEFORE the app starts (`pg_dump` first), before
+ * upgrading past the floor `v1.0.0-beta.74`: drizzle `0128` refuses to apply while a space-tier
+ * client still carries the default flag. Dry run by default (rolled back);
  * `--apply` commits; a second `--apply` writes nothing. Targets `DATABASE_URL` or
  * `PGLITE_DATA_DIR`, exits 2 with neither (`lib/database-target.ts`).
  *
@@ -25,8 +25,8 @@
  *   c. an org tier (org, integration, auth) with manual clients and none flagged flags its oldest;
  *   d. every space row's flag is cleared (the flag means the org default).
  *
- * It acts while the boot guard would refuse (flagged space rows, or an org tier with manual clients
- * and none flagged; `PENDING` below, the guard's predicate) or while no space choice exists
+ * It acts while a flagged space row, or an org tier with manual clients and none flagged, remains
+ * (`PENDING` below) or while no space choice exists
  * anywhere, which holds before the release and stops at the first choice after it. So a re-run
  * after the release, when a space may legitimately hold own clients with no choice, writes nothing,
  * and a database whose only implicit defaults are step b's is still made explicit.
@@ -70,11 +70,8 @@ export interface ExplicitClientDefaults {
   spaceFlagsCleared: number;
 }
 
-/**
- * The `0065` entry of `PENDING_DATA_SCRIPTS`, verbatim (the script test holds the two equal): flagged
- * space rows (steps a and d) and org tiers with manual clients and none flagged (step c).
- */
-export const PENDING = sql`SELECT (
+/** Flagged space rows (steps a and d) and org tiers with manual clients and none flagged (step c). */
+const PENDING = sql`SELECT (
   (SELECT count(*) FROM integration_oauth_clients WHERE space_id IS NOT NULL AND is_default)
   + (SELECT count(*) FROM (
       SELECT DISTINCT g.org_id, g.integration_package_id, g.auth_key

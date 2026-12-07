@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `0128_space_reach.sql` on the chain through `0127` (script `0069` and `0070` ran before, at
- * `0125`). It refuses (and applies nothing) while an `available` offer, an unflagged system offer
- * row in a personal space, a platform client adopted by both an org and its default space, a
- * space-tier auto-provisioned client or a space-tier default client remains. Otherwise
+ * `0128_space_reach.sql` on the chain through `0127` (script `0069` ran before, at `0125`). It
+ * refuses (and applies nothing) while an `available` offer, a platform client adopted by both an
+ * org and its default space, a space-tier auto-provisioned client or a space-tier default client
+ * remains; an unflagged system row in a personal space is `0070`'s, after it. Otherwise
  * `on_by_default` becomes `all` personal + all team spaces, `share_all_spaces` becomes
  * `all_team_spaces`, an org-tier OAuth client is homed in its org's default space and reaches
  * every space, and the CHECKs and FKs refuse an unknown or empty reach.
@@ -63,7 +63,7 @@ it("refuses to apply while an `available` offer remains, and applies nothing", (
     async (pg, sql) => {
       const refused = apply(pg, sql);
       await expect(refused).rejects.toThrow("1 offer(s) in the retired mode available");
-      await expect(refused).rejects.toThrow("scripts/migration/0069-prepare-offer-reach.ts");
+      await expect(refused).rejects.toThrow("scripts/migration/0069-prepare-space-reach.ts");
       expect(
         (await pg.query("SELECT package_id, mode FROM org_package_offers ORDER BY package_id"))
           .rows,
@@ -74,25 +74,20 @@ it("refuses to apply while an `available` offer remains, and applies nothing", (
     },
   ));
 
-it("refuses to apply while a system offer row in a personal space is not flagged", () =>
+it("applies with an unflagged system row in a personal space, which script 0070 settles after it", () =>
   atFloor(
     `${USER} ${ORG}
       INSERT INTO spaces (id, org_id, name, owner_user_id, visibility)
         VALUES ('spc_0128_mine', '${org}', 'Mine', 'u-0128', 'private');
-      INSERT INTO packages (id, type, source, draft_manifest) VALUES
-        ('@sys/plain', 'integration', 'system', '{"name": "@sys/plain", "_meta": {}}'),
-        ('@sys/bound', 'integration', 'system',
-          '{"name": "@sys/bound", "_meta": {"dev.appstrate/platform": {}}}');
-      INSERT INTO space_packages (space_id, package_id, enabled, placed_by_offer) VALUES
-        ('spc_0128_mine', '@sys/plain', true, false), ('spc_0128_mine', '@sys/bound', true, false);`,
+      INSERT INTO packages (id, type, source, draft_manifest)
+        VALUES ('@sys/plain', 'integration', 'system', '{"name": "@sys/plain", "_meta": {}}');
+      INSERT INTO space_packages (space_id, package_id, enabled, placed_by_offer)
+        VALUES ('spc_0128_mine', '@sys/plain', true, false);`,
     async (pg, sql) => {
-      await expect(apply(pg, sql)).rejects.toThrow(
-        "1 system offer row(s) not flagged placed_by_offer",
-      );
-      await pg.exec(
-        `UPDATE space_packages SET placed_by_offer = true WHERE package_id = '@sys/plain'`,
-      );
       await apply(pg, sql);
+      expect((await pg.query("SELECT placed_by_offer FROM space_packages")).rows).toEqual([
+        { placed_by_offer: false },
+      ]);
     },
   ));
 
@@ -157,7 +152,7 @@ it("refuses to apply while an org and its default space both adopted a platform 
       await refusal(async () => pg.transaction(async (tx) => tx.exec(await migration())))
     )?.message;
     expect(message).toContain("1 platform client(s) adopted by both");
-    expect(message).toContain("scripts/migration/0070-prepare-oauth-client-homes.ts");
+    expect(message).toContain("scripts/migration/0069-prepare-space-reach.ts");
     expect(
       (
         await pg.query(
@@ -170,16 +165,15 @@ it("refuses to apply while an org and its default space both adopted a platform 
   }
 });
 
-/** The guard refuses `seed`, names `script`, and the rows are left as they were. */
-async function expectClientRefusal(seed: string, expected: string, script: string) {
+/** The guard refuses `seed` with a message holding each of `expected`, and the rows are left as they were. */
+async function expectClientRefusal(seed: string, ...expected: string[]) {
   const pg = await journalPGlite({ through: FLOOR });
   try {
     await pg.exec(`${FIXTURE}${seed}`);
     const message = (
       await refusal(async () => pg.transaction(async (tx) => tx.exec(await migration())))
     )?.message;
-    expect(message).toContain(expected);
-    expect(message).toContain(script);
+    for (const part of expected) expect(message).toContain(part);
     expect(
       (
         await pg.query(
@@ -199,8 +193,8 @@ it("refuses to apply while an auto-provisioned client is in a space tier, beside
     VALUES`;
   await expectClientRefusal(
     `${insert} ('${oauthOrg}', 'spc_0128_team', '@ioc/gmail', 'primary', 'auto', '', 'none', true, 'https://as.example.com');`,
-    "1 auto-provisioned OAuth client(s) still in a space tier",
-    "scripts/migration/0043-promote-auto-clients-to-org.ts",
+    "1 auto-provisioned OAuth client(s) in a space tier",
+    "below the upgrade floor v1.0.0-beta.74",
   );
   // The org-tier and the space-tier client of one (integration, auth, issuer) would collide on
   // the rebuilt `idx_ioc_one_auto`: the space-tier one is what the guard counts.
@@ -208,8 +202,8 @@ it("refuses to apply while an auto-provisioned client is in a space tier, beside
     `${insert}
       ('${oauthOrg}', NULL, '@ioc/gmail', 'primary', 'org-auto', '', 'none', true, 'https://as.example.com'),
       ('${oauthOrg}', 'spc_0128_team', '@ioc/gmail', 'primary', 'team-auto', '', 'none', true, 'https://as.example.com');`,
-    "1 auto-provisioned OAuth client(s) still in a space tier",
-    "scripts/migration/0043-promote-auto-clients-to-org.ts",
+    "1 auto-provisioned OAuth client(s) in a space tier",
+    "below the upgrade floor v1.0.0-beta.74",
   );
 });
 
