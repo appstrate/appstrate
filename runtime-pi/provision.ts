@@ -78,6 +78,12 @@ export interface ProvisionDeps {
   maxAttempts?: number;
   /** Backoff sleeper; injected so tests skip the real exponential delay. */
   sleep?: (ms: number) => Promise<void>;
+  /**
+   * Called once per {@link signedGetWithRetry} call that hands back a response:
+   * which attempt got it, and how long after the first attempt its headers
+   * arrived (backoff sleeps included). Observability only.
+   */
+  onResponse?: (info: { url: string; attempts: number; elapsedMs: number }) => void;
 }
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -101,6 +107,7 @@ export async function signedGetWithRetry(url: string, deps: ProvisionDeps): Prom
   const maxAttempts = deps.maxAttempts ?? PROVISION_MAX_ATTEMPTS;
   const sleep = deps.sleep ?? defaultSleep;
   let lastError = "unknown error";
+  const startedAt = performance.now();
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       const headers: Record<string, string> = {
@@ -136,7 +143,10 @@ export async function signedGetWithRetry(url: string, deps: ProvisionDeps): Prom
       }
       // Success, or a deterministic 4xx (404 missing, 401 bad signature, 410
       // closed/expired sink) that retrying cannot fix — hand back either way.
-      if (res.ok || !isRetryableHttpStatus(res.status)) return res;
+      if (res.ok || !isRetryableHttpStatus(res.status)) {
+        deps.onResponse?.({ url, attempts: attempt, elapsedMs: performance.now() - startedAt });
+        return res;
+      }
       lastError = `HTTP ${res.status}`;
     } catch (err) {
       lastError = getErrorMessage(err);
