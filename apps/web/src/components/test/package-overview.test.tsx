@@ -24,7 +24,7 @@ const AVAILABILITY = {
   via: "home",
   state: "inactive",
   shared_by: null,
-  org_offer: null,
+  access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
   org_offerable: false,
   active_by_default: false,
 } as const;
@@ -66,7 +66,7 @@ function render(
       type="skill"
       availability={{
         ...AVAILABILITY,
-        org_offer: entry.org_offer,
+        access: entry.access,
         org_offerable: entry.org_offerable,
         active_by_default: entry.active_by_default,
       }}

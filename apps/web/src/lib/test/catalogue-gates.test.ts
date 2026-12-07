@@ -42,7 +42,7 @@ function packageRow(
     home_space_id: null,
     home_writable: false,
     home_shareable: false,
-    org_offer: null,
+    access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
     org_offerable: false,
     active_by_default: false,
     home_deletable: false,
@@ -147,7 +147,9 @@ describe("catalogueDeeds", () => {
   });
 
   it("offers no removal where an offer reaching every team space would place it again", () => {
-    const offered = sharer({ org_offer: { all_personal_spaces: false, all_team_spaces: true } });
+    const offered = sharer({
+      access: { all_personal_spaces: false, all_team_spaces: true, space_ids: [] },
+    });
     expect(catalogueDeeds(offered, "spc_guest").revokeHere).toBe(false);
   });
 
@@ -377,7 +379,7 @@ describe("catalogueAdd", () => {
       catalogueAdd(
         packageRow("agent", [], {
           org_offerable: true,
-          org_offer: { all_personal_spaces: false, all_team_spaces: true },
+          access: { all_personal_spaces: false, all_team_spaces: true, space_ids: [] },
           activation: verdict("allowed"),
         }),
         "spc_new",

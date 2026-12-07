@@ -63,6 +63,7 @@ const LIBRARY = {
     agent: [
       {
         id: PACKAGE_ID,
+        access: { all_personal_spaces: false, all_team_spaces: false, space_ids: ["spc_b"] },
         placements: [
           {
             space_id: "spc_a",
@@ -231,6 +232,7 @@ describe("the placement deeds with a space selected", () => {
           agent: [
             {
               id: PACKAGE_ID,
+              access: { all_personal_spaces: false, all_team_spaces: false, space_ids: ["spc_a"] },
               placements: [{ space_id: "spc_a", via: "shared", state, shared_by: null }],
               activation: [{ spaceId: "spc_a", activate: "allowed", deactivate: "allowed" }],
             },

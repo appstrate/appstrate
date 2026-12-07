@@ -446,7 +446,7 @@ test.describe("MCP over a self-service OAuth client (DCR + PKCE)", () => {
     const { availability } = await detail.json();
     expect(availability).toMatchObject({
       state: "active",
-      org_offer: { all_personal_spaces: true, all_team_spaces: true },
+      access: { all_personal_spaces: true, all_team_spaces: true, space_ids: [] },
     });
 
     const anon = await playwright.request.newContext();
@@ -477,10 +477,10 @@ test.describe("MCP over a self-service OAuth client (DCR + PKCE)", () => {
       const { data, isError } = toolPayload(result.envelope);
       expect(isError).toBe(false);
       // A credential's ceiling may change org_offerable, but not the placement.
-      const { via, state, org_offer, shared_by } = availability;
+      const { via, state, access, shared_by } = availability;
       expect(data).toMatchObject({
         status: 200,
-        body: { availability: { via, state, org_offer, shared_by } },
+        body: { availability: { via, state, access, shared_by } },
       });
     } finally {
       await anon.dispose();

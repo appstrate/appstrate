@@ -30,6 +30,7 @@ const everywhere = (ref: string, over: ClientOverrides = {}) =>
 const list: IntegrationClientList = {
   clients: [client("sp_1"), everywhere("org_a")],
   default: { client_ref: "org_a", inherited: true },
+  automatic: null,
   org_default_ref: "org_a",
 };
 
@@ -42,6 +43,7 @@ describe("clientChoiceOptions", () => {
         client("sp_3", { all_personal_spaces: true, space_ids: ["spc_team"] }),
       ],
       default: { client_ref: "sp_1", inherited: false },
+      automatic: null,
       org_default_ref: null,
     };
     const refs = (spaceIds: string[]) =>
@@ -113,6 +115,7 @@ describe("clientChoiceOffered", () => {
     const orgOnly = clientChoiceOptions({
       clients: [everywhere("org_a")],
       default: null,
+      automatic: null,
       org_default_ref: null,
     }).choices;
     expect(orgOnly).toHaveLength(1);

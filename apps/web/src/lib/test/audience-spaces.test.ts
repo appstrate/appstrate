@@ -10,19 +10,23 @@ import {
   type SaveStep,
 } from "../audience-spaces.ts";
 import { reachNarrowing } from "../reach-narrowing.ts";
-import type { LibraryPackageItem, LibraryPlacement, OrgOffer } from "../../hooks/use-library.ts";
+import type { LibraryPackageItem, LibraryPlacement } from "../../hooks/use-library.ts";
+import type { ReachAxes } from "../reach-axes.ts";
 import { libraryItem } from "../../test/library-item.ts";
 
 const [ON, OFF, NEW] = ["spc_on", "spc_off", "spc_new"];
 const SPACES: AudienceSpace[] = [ON, OFF, NEW].map((id) => ({ id, name: id, member: true }));
 
-const PERSONAL: OrgOffer = { all_personal_spaces: true, all_team_spaces: false };
-const TEAMS: OrgOffer = { all_personal_spaces: false, all_team_spaces: true };
-const EVERYONE: OrgOffer = { all_personal_spaces: true, all_team_spaces: true };
+const PERSONAL: ReachAxes = { all_personal_spaces: true, all_team_spaces: false };
+const TEAMS: ReachAxes = { all_personal_spaces: false, all_team_spaces: true };
+const EVERYONE: ReachAxes = { all_personal_spaces: true, all_team_spaces: true };
 
 /** The access step a save writes: the axes, the team spaces chosen one by one, those it switches on. */
-const access = (offer: OrgOffer, space_ids: string[] = [], activating: string[] = []) =>
+const access = (offer: ReachAxes, space_ids: string[] = [], activating: string[] = []) =>
   ({ kind: "access", access: { ...offer, space_ids }, activating }) as const;
+/** A library row's `access`: the axes and the team spaces it is placed in one by one. */
+const stands = (axes: ReachAxes, space_ids: string[] = []) => ({ ...axes, space_ids });
+const NONE: ReachAxes = { all_personal_spaces: false, all_team_spaces: false };
 const deactivate = (spaceId: string) => ({ kind: "space", spaceId, verb: "deactivate" }) as const;
 
 const at = (id: string, via: LibraryPlacement["via"], state: LibraryPlacement["state"]) =>
@@ -38,12 +42,12 @@ const pkg = (overrides: Partial<LibraryPackageItem> = {}) =>
     ...overrides,
   });
 /** Offered to every team space: ON runs it through the offer, OFF switched it off. */
-const offeredToTeams = (offer: OrgOffer = EVERYONE) =>
+const offeredToTeams = (offer: ReachAxes = EVERYONE) =>
   pkg({
-    org_offer: offer,
+    access: stands(offer),
     placements: [at(ON, "organization", "active"), at(OFF, "organization", "inactive")],
   });
-const SHARED_ON = pkg({ placements: [at(ON, "shared", "active")] });
+const SHARED_ON = pkg({ access: stands(NONE, [ON]), placements: [at(ON, "shared", "active")] });
 
 const planOf = (row: LibraryPackageItem, more: Partial<AudienceInput> = {}) =>
   audiencePlan(row, SPACES, {
@@ -108,11 +112,13 @@ describe("the team spaces' rows", () => {
 describe("unticking a space, and « Retirer »", () => {
   const noDeactivate = (overrides: Partial<LibraryPackageItem> = {}) =>
     pkg({
+      access: stands(NONE, [ON]),
       placements: [at(ON, "shared", "active")],
       activation: [may(ON, "allowed", "forbidden")],
       ...overrides,
     });
   const savedShare = pkg({
+    access: stands(NONE, [NEW]),
     placements: [at(NEW, "shared", "inactive")],
     activation: [may(NEW, "forbidden", "allowed")],
   });
@@ -150,12 +156,13 @@ describe("unticking a space, and « Retirer »", () => {
     }
     check(savedShare, NEW, { removals: new Set([NEW]) }, { write: "remove" });
     // A reader who may switch it on sees the same unticked row, tickable.
-    check(pkg({ placements: savedShare.placements }), NEW, {}, { after: "off", verb: "activate" });
+    const tickable = pkg({ access: savedShare.access, placements: savedShare.placements });
+    check(tickable, NEW, {}, { after: "off", verb: "activate" });
   });
 
   it("keeps a space that switched the offer off « off », with or without the offer", () => {
     const switchedOff = pkg({
-      org_offer: EVERYONE,
+      access: stands(EVERYONE),
       placements: [at(OFF, "organization", "inactive")],
       activation: [may(OFF, "forbidden", "allowed")],
     });
@@ -205,7 +212,7 @@ describe("an orphaned personal space among the rows", () => {
       orphaned_at: "2026-01-01T00:00:00Z",
     } as AudienceSpace;
     const row = pkg({
-      org_offer: EVERYONE,
+      access: stands(EVERYONE),
       placements: [at(ON, "organization", "active"), at(orphan.id, "organization", "active")],
     });
     const plan = audiencePlan(row, [...SPACES, orphan], {
@@ -229,14 +236,17 @@ describe("a retry after a partial save", () => {
     ]);
     // The access went through; switching ON off failed.
     const written = pkg({
-      org_offer: PERSONAL,
+      access: stands(PERSONAL, [NEW, ON]),
       placements: [at(ON, "shared", "active"), at(NEW, "shared", "active")],
     });
     expect(planOf(written, more).steps).toEqual([deactivate(ON)]);
   });
 
   it("never switches on a space the offer kept switched off", () => {
-    const kept = pkg({ org_offer: PERSONAL, placements: [at(OFF, "shared", "inactive")] });
+    const kept = pkg({
+      access: stands(PERSONAL, [OFF]),
+      placements: [at(OFF, "shared", "inactive")],
+    });
     expect(planOf(kept).steps).toEqual([]);
     expect(rowOf(kept, OFF).after).toBe("off");
   });
@@ -251,14 +261,14 @@ describe("what the library row says", () => {
   });
 
   it("lists the team spaces of an offer the reader may not change, and writes no access", () => {
-    const plan = planOf(pkg({ org_offer: TEAMS, org_offerable: false }), { choice: null });
+    const plan = planOf(pkg({ access: stands(TEAMS), org_offerable: false }), { choice: null });
     expect(plan.allTeams).toBe(false);
     expect(plan.rows.map((entry) => entry.after)).toEqual(["viaOffer", "viaOffer", "viaOffer"]);
     expect(plan.steps).toEqual([]);
   });
 
   it('joins a space whose row holds no placement (`state: "none"`) through the access', () => {
-    const none = pkg({ org_offer: PERSONAL, placements: [at(NEW, "system", "none")] });
+    const none = pkg({ access: stands(PERSONAL), placements: [at(NEW, "system", "none")] });
     const plan = planOf(none, { ticks: { spc_new: true } });
     expect(plan.steps).toEqual([access(PERSONAL, [NEW], [NEW])]);
   });
@@ -295,8 +305,8 @@ describe("the activation that opened the dialog", () => {
   });
 
   it("widens only a standing offer that reaches no personal space", () => {
-    expect(opened(pkg({ org_offer: TEAMS })).chosen).toEqual(EVERYONE);
-    expect(opened(pkg({ org_offer: EVERYONE })).chosen).toEqual(EVERYONE);
+    expect(opened(pkg({ access: stands(TEAMS) })).chosen).toEqual(EVERYONE);
+    expect(opened(pkg({ access: stands(EVERYONE) })).chosen).toEqual(EVERYONE);
   });
 
   it("switches the package on in its home, the reader's personal space, which no row lists", () => {
@@ -314,8 +324,62 @@ describe("the activation that opened the dialog", () => {
 });
 
 it("narrows the personal axis when it goes off", () => {
-  const standing = pkg({ org_offer: PERSONAL });
+  const standing = pkg({ access: stands(PERSONAL) });
   const none = { all_personal_spaces: false, all_team_spaces: false };
   expect(narrowingOf(planOf(standing, { choice: none })).personal).toBe(true);
   expect(narrowingOf(planOf(standing)).personal).toBe(false);
+});
+
+// The server refuses a team axis beside chosen spaces (400) and a share or a removal of a team
+// space the axis covers (409 `space_covered_by_axis`): no save may send either.
+describe("under « Tous les espaces d'équipe »", () => {
+  const ticks = { spc_on: true, spc_off: true, spc_new: true };
+
+  it("chooses no space and writes no share nor removal once the reader turns the axis on", () => {
+    const shared = pkg({
+      access: stands(PERSONAL, [ON, OFF]),
+      placements: [at(ON, "shared", "active"), at(OFF, "shared", "inactive")],
+    });
+    const plan = planOf(shared, { choice: EVERYONE, ticks, removals: new Set([ON, OFF]) });
+    expect(plan.access).toEqual(stands(EVERYONE));
+    expect(plan.rows.map((entry) => entry.write)).toEqual([null, null, null]);
+  });
+
+  it("offers no share for a team space a standing axis covers, to a reader who may not move it", () => {
+    const covered = pkg({
+      access: stands(TEAMS),
+      org_offerable: false,
+      placements: [at(ON, "organization", "active"), at(OFF, "organization", "inactive")],
+      activation: [],
+    });
+    const plan = planOf(covered, { choice: null, ticks, removals: new Set([ON, OFF]) });
+    expect(plan.rows.map((entry) => [entry.verb, entry.removable])).toEqual([
+      [null, false],
+      [null, false],
+      [null, false],
+    ]);
+    expect(plan.steps).toEqual([]);
+  });
+
+  it("switches a space that turned the offer off back on, never naming it in the access", () => {
+    const covered = pkg({
+      access: stands(TEAMS),
+      org_offerable: false,
+      placements: [at(OFF, "organization", "inactive")],
+      activation: [may(OFF, "allowed", "allowed")],
+    });
+    const plan = planOf(covered, { choice: null, ticks: { spc_off: true } });
+    expect(plan.steps).toEqual([{ kind: "space", spaceId: OFF, verb: "activate" }]);
+  });
+});
+
+it("switches a system package on in a team space, never choosing the space in its access", () => {
+  const system = pkg({
+    source: "system",
+    home_space_id: null,
+    home_shareable: false,
+    placements: [at(NEW, "system", "none")],
+  });
+  const plan = planOf(system, { choice: NONE, ticks: { spc_new: true } });
+  expect(plan.steps).toEqual([{ kind: "space", spaceId: NEW, verb: "activate" }]);
 });

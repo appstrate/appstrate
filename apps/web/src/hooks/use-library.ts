@@ -311,9 +311,6 @@ export function usePackageActivation(
   };
 }
 
-/** Which spaces an offer reaches where they hold no row of their own, on two axes. */
-export type OrgOffer = NonNullable<LibraryPackageItem["org_offer"]>;
-
 /**
  * Replaces the access of `packageId` (`PUT …/access`) and answers the access now in force with
  * the offer's `warnings[]`. Both axes off with no space is no access: the offer is withdrawn.

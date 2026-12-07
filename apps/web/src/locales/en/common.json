@@ -250,7 +250,7 @@
   "apiError.personal_space_not_deletable": "A personal space is deleted when its owner leaves. Convert it to a team space to keep its contents.",
   "apiError.default_space_not_deletable": "The default space cannot be deleted: every organization member lands there.",
   "apiError.personal_space_not_orphaned": "This personal space still has an owner in the organization.",
-  "apiError.space_covered_by_axis": "This space is already covered by “All team spaces”: it is neither added nor removed on its own.",
+  "apiError.space_covered_by_axis": "This space is already covered by “All team spaces”: switch to “Only the chosen ones” to pick spaces one by one.",
   "apiError.space_not_personal": "This operation only applies to personal spaces.",
   "apiError.space_homes_packages": "This space cannot be deleted, packages belong to it: {{message}}",
   "apiError.space_has_active_runs": "This space cannot be deleted while runs are in progress. Cancel them or wait for them to finish.",

@@ -16,8 +16,8 @@ const settingsFr = (await import("../../locales/fr/settings.json")).default;
 await i18nModule.i18nReady;
 await i18nModule.default.changeLanguage("fr");
 
-const PERSONAL_ONLY = { all_personal_spaces: true, all_team_spaces: false } as const;
-const EVERYONE = { all_personal_spaces: true, all_team_spaces: true } as const;
+const PERSONAL_ONLY = { all_personal_spaces: true, all_team_spaces: false, space_ids: [] };
+const EVERYONE = { all_personal_spaces: true, all_team_spaces: true, space_ids: [] };
 
 describe("the audience line", () => {
   const EDIT = settingsFr["audience.editAction"];
@@ -40,12 +40,12 @@ describe("the audience line", () => {
   });
 
   it("says an offer reaching only team spaces reaches people, and counts the home out", () => {
-    const offer = { all_personal_spaces: false, all_team_spaces: true } as const;
-    const html = render(<OrgOfferRow item={pkg({ org_offer: offer })} />);
+    const offer = { all_personal_spaces: false, all_team_spaces: true, space_ids: [] };
+    const html = render(<OrgOfferRow item={pkg({ access: offer })} />);
     expect(html).toContain(settingsFr["reach.team.all"]);
     expect(html).not.toContain(settingsFr["reach.summary.personalAll"]);
     const placed = pkg({
-      org_offer: PERSONAL_ONLY,
+      access: { ...PERSONAL_ONLY, space_ids: ["spc_b", "spc_c"] },
       placements: [
         place("spc_a", "home", "active"),
         place("spc_b", "shared", "inactive"),
@@ -58,10 +58,10 @@ describe("the audience line", () => {
   });
 
   it("names the personal spaces an offer reaches, or everywhere", () => {
-    expect(render(<OrgOfferRow item={pkg({ org_offer: PERSONAL_ONLY })} />)).toContain(
+    expect(render(<OrgOfferRow item={pkg({ access: PERSONAL_ONLY })} />)).toContain(
       settingsFr["reach.summary.personalAll"],
     );
-    expect(render(<OrgOfferRow item={pkg({ org_offer: EVERYONE })} />)).toContain(
+    expect(render(<OrgOfferRow item={pkg({ access: EVERYONE })} />)).toContain(
       settingsFr["reach.summary.everywhere"],
     );
   });
@@ -120,7 +120,7 @@ describe("the audience line", () => {
   it("keeps « Modifier » on an existing offer of such a package, so it can be withdrawn", () => {
     const html = render(
       <OrgOfferRow
-        item={pkg({ org_offer: EVERYONE, org_offerable: true, active_by_default: true })}
+        item={pkg({ access: EVERYONE, org_offerable: true, active_by_default: true })}
       />,
     );
     expect(html).toContain(EDIT);
@@ -134,7 +134,7 @@ describe("the audience line", () => {
           org_offerable: false,
           home_shareable: false,
           home_writable: false,
-          org_offer: EVERYONE,
+          access: EVERYONE,
         })}
       />,
     );

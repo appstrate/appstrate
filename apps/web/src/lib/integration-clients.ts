@@ -10,7 +10,7 @@ import type {
   IntegrationClientDefault,
   IntegrationClientList,
 } from "../hooks/use-integrations";
-import type { ReachAccess, ReachAxes } from "./reach-axes";
+import { hasOrgAxis, type ReachAccess, type ReachAxes } from "./reach-axes";
 
 /** The two routes own the same published edit-modal parameter; only an integration scopes its value by auth. */
 export const EDIT_OAUTH_CLIENT_PARAM = "editOauthClient";
@@ -38,12 +38,21 @@ export interface ClientRow {
   defaultSpaceIds: readonly string[];
 }
 
+const listed = (list: IntegrationClientList, ref: string | undefined) =>
+  ref ? list.clients.find((client) => client.client_ref === ref) : undefined;
+
 /** The client a list's level connects through by default, when it lists it. */
 export function defaultClient(
   list: IntegrationClientList | undefined,
 ): IntegrationClient | undefined {
-  const ref = list?.default?.client_ref;
-  return ref ? list.clients.find((client) => client.client_ref === ref) : undefined;
+  return list && listed(list, list.default?.client_ref);
+}
+
+/** The client a space without its own choice connects through (`automatic`), when it lists it. */
+export function automaticClient(
+  list: IntegrationClientList | undefined,
+): IntegrationClient | undefined {
+  return list && listed(list, list.automatic?.client_ref);
 }
 
 /** One row per client, in creation order. `orgList` is undefined without the permission; the space list in « Tous les espaces ». */
@@ -124,11 +133,6 @@ export function normalizeClientAccess(access: ReachAccess, homeSpaceId: string):
   };
 }
 
-/** An axis reaching beyond chosen spaces: every personal space or every team space. */
-function hasOrgAxis(axes: ReachAxes): boolean {
-  return axes.all_personal_spaces || axes.all_team_spaces;
-}
-
 /**
  * Whether the caller may change any space of the client: whoever configures the organization,
  * once the stored or the drafted access has an organization axis (as the server's check does).
@@ -205,22 +209,6 @@ export function spaceDefaultValue(spaceDefault: IntegrationClientDefault): strin
 /** The request body for the space field's value: « inherit » is `null`, never the sentinel. */
 export function spaceDefaultBody(value: string): { client_ref: string | null } {
   return { client_ref: value === INHERIT_ORG_DEFAULT ? null : value };
-}
-
-/**
- * The name the « inherit » option shows: the client the server resolves for a space without a
- * choice. The listed default when it is inherited; otherwise the org default reaching the space,
- * else the one client reaching it. `null` when several reach it and none of them is the org default.
- */
-export function inheritedDefaultName(
-  rows: readonly ClientRow[],
-  spaceDefault: IntegrationClientDefault,
-): string | null {
-  const reaching = rows.filter((row) => row.reachesHere);
-  const resolved = spaceDefault?.inherited
-    ? reaching.find((row) => row.client.client_ref === spaceDefault.client_ref)
-    : (reaching.find((row) => row.orgDefault) ?? (reaching.length === 1 ? reaching[0] : undefined));
-  return resolved ? clientDisplayName(resolved.client) : null;
 }
 
 /**

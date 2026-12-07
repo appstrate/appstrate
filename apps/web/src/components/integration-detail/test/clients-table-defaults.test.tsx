@@ -33,15 +33,26 @@ function client(ref: string, home: string, over: ClientOverrides = {}): Integrat
 const orgWide = (ref: string, home: string) =>
   client(ref, home, { all_personal_spaces: true, all_team_spaces: true });
 
-function renderTable({ overview, loaded = true }: { overview: boolean; loaded?: boolean }) {
+function renderTable({
+  overview,
+  loaded = true,
+  spaceDefault = { client_ref: "org_a", inherited: false },
+  automatic = null,
+}: {
+  overview: boolean;
+  loaded?: boolean;
+  spaceDefault?: { client_ref: string; inherited: boolean };
+  automatic?: { client_ref: string } | null;
+}) {
   const queryClient = memberSpaceClient([
     testSpace("spc_a", ORG_MANAGER),
     testSpace("spc_b", ORG_MANAGER),
   ]);
-  const envelope = (clients: IntegrationClient[]) => ({
+  const envelope = (clients: IntegrationClient[], level: "space" | "org") => ({
     object: "list",
     hasMore: false,
-    default: { client_ref: "org_a", inherited: false },
+    default: level === "space" ? spaceDefault : { client_ref: "org_a", inherited: false },
+    automatic: level === "space" ? automatic : null,
     org_default_ref: "org_a",
     data: clients,
   });
@@ -53,7 +64,7 @@ function renderTable({ overview, loaded = true }: { overview: boolean; loaded?: 
           header: { "X-Org-Id": "org_1", "X-Space-Id": "spc_a" },
         },
       }).queryKey,
-      envelope([orgWide("org_a", "spc_b"), client("sp_1", "spc_a")]),
+      envelope([orgWide("org_a", "spc_b"), client("sp_1", "spc_a")], "space"),
     );
     queryClient.setQueryData(
       $api.queryOptions("get", "/api/org-integrations/{scope}/{name}/auths/{authKey}/clients", {
@@ -62,7 +73,10 @@ function renderTable({ overview, loaded = true }: { overview: boolean; loaded?: 
           header: { "X-Org-Id": "org_1" },
         },
       }).queryKey,
-      envelope([orgWide("org_a", "spc_b"), client("sp_1", "spc_a"), client("sp_9", "spc_b")]),
+      envelope(
+        [orgWide("org_a", "spc_b"), client("sp_1", "spc_a"), client("sp_9", "spc_b")],
+        "org",
+      ),
     );
   }
   return renderInSpace(
@@ -119,5 +133,32 @@ describe("the default-client fields", () => {
     expect(count(inSpace, "mt-3 h-10")).toBe(2);
     expect(count(overview, "mt-3 h-10")).toBe(1);
     expect(count(inSpace, "text-base font-semibold")).toBe(1);
+  });
+});
+
+describe("the space field's « Automatique » option", () => {
+  const automaticLabel = (client: string) =>
+    i18nModule.default.t("settings:integration.clients.inheritFrom", { client });
+
+  it("names the client the server resolves the space to, not one the table would guess", () => {
+    // The org default reaches the space; only the server's `automatic` says sp_1.
+    const html = renderTable({
+      overview: false,
+      spaceDefault: { client_ref: "sp_1", inherited: true },
+      automatic: { client_ref: "sp_1" },
+    });
+    expect(html).toContain(automaticLabel("sp_1.apps.example.com"));
+    expect(html).not.toContain(automaticLabel("org_a.apps.example.com"));
+  });
+
+  it("says the client is chosen at each connection when nothing resolves", () => {
+    const html = renderTable({
+      overview: false,
+      spaceDefault: { client_ref: "sp_1", inherited: true },
+      automatic: null,
+    });
+    expect(html).toContain(
+      automaticLabel(i18nModule.default.t("settings:integration.clients.inheritNone")),
+    );
   });
 });

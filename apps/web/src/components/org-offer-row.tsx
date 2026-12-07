@@ -7,7 +7,8 @@ import { useUrlModal } from "../hooks/use-url-modal";
 import { SkeletonLine } from "./skeleton-line";
 import { useSpaces } from "../hooks/use-spaces";
 import { mayOpenAudience } from "../lib/catalogue-gates";
-import { NO_OFFER, placedTeamSpaceIds, teamSpacePredicate } from "../lib/org-offer-change";
+import { placedTeamSpaceIds, teamSpacePredicate } from "../lib/org-offer-change";
+import { hasOrgAxis } from "../lib/reach-axes";
 import { reachSummaryText } from "../lib/reach-summary";
 import { ACCESS_PARAM } from "./package-audience/audience-dialog";
 
@@ -22,13 +23,13 @@ export function OrgOfferRow({ item }: { item: LibraryPackageItem }) {
   const access = useUrlModal(ACCESS_PARAM);
   const listing = useSpaces();
   const editable = mayOpenAudience(item);
-  const defaultActive = item.active_by_default && !item.org_offer;
-  if (!defaultActive && !item.org_offer && !editable) return null;
-  const offer = item.org_offer ?? NO_OFFER;
+  const offered = hasOrgAxis(item.access);
+  const defaultActive = item.active_by_default && !offered;
+  if (!defaultActive && !offered && !editable) return null;
   const isTeamSpace = teamSpacePredicate(listing.data);
   const summary = reachSummaryText(
     t,
-    offer,
+    item.access,
     placedTeamSpaceIds(item.placements, isTeamSpace),
     item.home_space_id,
     t("reach.summary.homeOnly"),

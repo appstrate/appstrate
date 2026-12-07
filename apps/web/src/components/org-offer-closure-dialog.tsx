@@ -4,7 +4,7 @@
  * Offering an agent to the organization names the integrations it declares that the
  * organization does not offer: a personal space cannot switch them on, so the agent would be
  * offered and unable to use them. Offer them too, each reaching at least where the agent does
- * (`widenOffer`: its own offer is replaced, so never narrowed on either axis), or later.
+ * (`closureAccess`: its own access is replaced, so never narrowed on either axis), or later.
  */
 
 import { PendingButton } from "@/components/app-ui/pending-button";
@@ -12,8 +12,9 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
 import { Modal } from "./modal";
 import { ClosureList } from "./closure-list";
-import { useCatalogueLibrary, useOfferOrgClosure, type OrgOffer } from "../hooks/use-library";
+import { useCatalogueLibrary, useOfferOrgClosure } from "../hooks/use-library";
 import { closureAccess, offerClosureEntries, type OfferWarning } from "../lib/org-offer-closure";
+import type { ReachAxes } from "../lib/reach-axes";
 
 export function OrgOfferClosureDialog({
   warnings,
@@ -21,7 +22,7 @@ export function OrgOfferClosureDialog({
   onClose,
 }: {
   warnings: readonly OfferWarning[];
-  offer: OrgOffer;
+  offer: ReachAxes;
   onClose: () => void;
 }) {
   const { t } = useTranslation(["settings"]);

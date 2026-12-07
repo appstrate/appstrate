@@ -25,7 +25,7 @@ import { scopeHeader, spaceHeader } from "../lib/scoping-headers";
 import { splitPackageRef } from "../lib/package-paths";
 import { connectionChoiceBody } from "../lib/integration-server-sync";
 import { clientListsLoading } from "../lib/integration-client-choice";
-import type { ConnectionAccess, ReachAccess } from "../lib/reach-axes";
+import type { ReachAccess, TeamReachAccess } from "../lib/reach-axes";
 
 // Spec-pinned: the generated response shape verbatim (a rename/removal of any non-`manifest`
 // field breaks compilation), narrowing only the freeform AFPS `manifest` to IntegrationManifestView.
@@ -555,21 +555,25 @@ function useClientConnectionsChanged() {
   };
 }
 
-/** A level's clients, the one new connections use, and the org default. */
-export interface IntegrationClientList {
+type ClientListEnvelope =
+  paths[typeof SPACE_CLIENTS]["get"]["responses"]["200"]["content"]["application/json"];
+
+/**
+ * A level's clients, the one new connections use, the org default, and on a space list what the
+ * space resolves to without its own choice (`automatic`).
+ */
+export interface IntegrationClientList extends Pick<
+  ClientListEnvelope,
+  "default" | "automatic" | "org_default_ref"
+> {
   clients: IntegrationClient[];
-  default: IntegrationClientDefault;
-  org_default_ref: string | null;
 }
 
-function toClientList(envelope: {
-  data: IntegrationClient[];
-  default: IntegrationClientDefault;
-  org_default_ref: string | null;
-}): IntegrationClientList {
+function toClientList(envelope: ClientListEnvelope): IntegrationClientList {
   return {
     clients: envelope.data,
     default: envelope.default,
+    automatic: envelope.automatic,
     org_default_ref: envelope.org_default_ref,
   };
 }
@@ -894,13 +898,7 @@ export function useConnectionShare(
 export function useSetConnectionAccess(packageId?: string, doorSpaceId?: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({
-      connectionId,
-      body,
-    }: {
-      connectionId: string;
-      body: ConnectionAccess;
-    }) => {
+    mutationFn: async ({ connectionId, body }: { connectionId: string; body: TeamReachAccess }) => {
       if (packageId) {
         await client.PUT("/api/integrations/{packageId}/connections/{connectionId}/access", {
           params: { path: { packageId, connectionId } },

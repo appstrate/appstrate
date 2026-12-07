@@ -4,7 +4,7 @@
 // access (axes and the team spaces chosen one by one) is one write, which also places the package
 // in the spaces it joins; switching an existing placement on or off is a step of its own.
 
-import type { LibraryPackageItem, LibraryPlacement, OrgOffer } from "../hooks/use-library";
+import type { LibraryPackageItem, LibraryPlacement } from "../hooks/use-library";
 import {
   activationGate,
   mayRemoveFromSpace,
@@ -12,12 +12,17 @@ import {
   type ActivationRefusal,
 } from "./catalogue-gates";
 import { isListedSpace, type TeamSpace } from "./team-space";
-import { NO_OFFER, explicitSpaceIds } from "./org-offer-change";
-import { chosenWhenTeamAxisOff, sameAccess, type ReachAccess } from "./reach-axes";
+import {
+  chosenWhenTeamAxisOff,
+  hasOrgAxis,
+  sameAccess,
+  type ReachAccess,
+  type ReachAxes,
+} from "./reach-axes";
 
 type AudienceRow = Pick<
   LibraryPackageItem,
-  "org_offer" | "home_space_id" | "home_shareable" | "placements" | "activation"
+  "access" | "home_space_id" | "home_shareable" | "placements" | "activation"
 >;
 
 /** A team space as the dialog names it; `member`: the reader belongs to it (a share needs it). */
@@ -52,7 +57,7 @@ export type AudienceSpaceRow = AudienceSpace & {
 };
 
 /** The placement's own state: an inactive one is off. */
-function projectedAfter(placement: LibraryPlacement | undefined, next: OrgOffer): SpaceAfter {
+function projectedAfter(placement: LibraryPlacement | undefined, next: ReachAxes): SpaceAfter {
   if (!placement || placement.state === "none") return next.all_team_spaces ? "viaOffer" : "absent";
   if (placement.state === "inactive") return "off";
   return placement.via === "organization" && next.all_team_spaces ? "viaOffer" : "active";
@@ -103,7 +108,7 @@ const holdsPackage = (placement: LibraryPlacement | undefined) =>
 
 export interface AudienceInput {
   /** `null` until the reader touches the offer. */
-  choice: OrgOffer | null;
+  choice: ReachAxes | null;
   ticks: Readonly<Record<string, boolean>>;
   removals: ReadonlySet<string>;
   workingSpaceId: string | null;
@@ -117,18 +122,17 @@ export function audiencePlan(
   spaces: readonly AudienceSpace[],
   input: AudienceInput,
 ) {
-  const current = row.org_offer ?? NO_OFFER;
+  const current = row.access;
   const personal = input.activation?.personal ? input.activation.spaceId : null;
   // The reader's personal space takes a package homed elsewhere through an offer only.
   const offerOnly = !!personal && row.home_space_id !== personal;
   // Serving the reader's personal space through the offer reaches every personal space.
-  const chosen =
-    input.choice ??
-    (offerOnly && !current.all_personal_spaces
-      ? { ...current, all_personal_spaces: true }
-      : current);
+  const chosen: ReachAxes = input.choice ?? {
+    all_personal_spaces: current.all_personal_spaces || offerOnly,
+    all_team_spaces: current.all_team_spaces,
+  };
   // A package the deployment activates everywhere takes no offer: only its spaces are edited.
-  const offerShown = !(row.active_by_default && !row.org_offer);
+  const offerShown = !(row.active_by_default && !hasOrgAxis(current));
   // The offer edits every team space at once: the list is hidden, its ticks and removals void.
   const allTeams = offerShown && row.org_offerable && chosen.all_team_spaces;
   const ticks: Readonly<Record<string, boolean>> = allTeams ? {} : input.ticks;
@@ -156,7 +160,9 @@ export function audiencePlan(
           ? verb
           : null;
     const unplaced = !placement || placement.state === "none";
-    const joins = write === "share" || (write === "activate" && unplaced && teamRow);
+    // A system package is the deployment's in every space: switched on there, never chosen.
+    const joins =
+      write === "share" || (write === "activate" && unplaced && teamRow && row.source !== "system");
     const after = write ? AFTER_VERB[write] : projected;
     return {
       ...space,
@@ -170,11 +176,9 @@ export function audiencePlan(
       checked: runs(after) || after === "awaitingMembers",
     };
   });
-  // The access names the team spaces chosen one by one: the placements it has, the ones a save
-  // adds or removes, and, once the team axis is left, every team space that held the package
-  // through it (nothing is lost unless the reader removes it). Under the team axis it names none.
-  const storedIds = current.all_team_spaces ? [] : explicitSpaceIds(row.placements);
-  const stored: ReachAccess = { ...current, space_ids: storedIds };
+  // The access names the team spaces chosen one by one: those it has, the ones a save adds or
+  // removes, and, once the team axis is left, every team space that held the package through it
+  // (nothing is lost unless the reader removes it). Under the team axis it names none.
   const leaving = current.all_team_spaces && !chosen.all_team_spaces;
   const holders = leaving
     ? rows
@@ -186,16 +190,17 @@ export function audiencePlan(
         )
         .map((entry) => entry.id)
     : [];
-  const nextIds = new Set(chosenWhenTeamAxisOff(storedIds, holders));
+  const nextIds = new Set(chosenWhenTeamAxisOff(current.space_ids, holders));
   for (const entry of rows) {
     if (entry.write === "remove") nextIds.delete(entry.id);
     if (entry.joins) nextIds.add(entry.id);
   }
   const next: ReachAccess = {
-    ...chosen,
+    all_personal_spaces: chosen.all_personal_spaces,
+    all_team_spaces: chosen.all_team_spaces,
     space_ids: chosen.all_team_spaces ? [] : [...nextIds].sort(),
   };
-  const access = sameAccess(stored, next) ? null : next;
+  const access = sameAccess(current, next) ? null : next;
   // The switches of placements that stand, then the personal home.
   const switches = rows.flatMap((entry) =>
     !entry.joins && (entry.write === "activate" || entry.write === "deactivate")
@@ -220,7 +225,7 @@ export function audiencePlan(
     /** Spaces whose placement stays switched off once saved. */
     switchedOff: rows.filter((entry) => entry.after === "off").length,
     /** The access as it stands, the one a narrowing is measured from. */
-    stored,
+    stored: current,
     /** The access a save writes, `null` when it leaves it as it stands. */
     access,
     /** The team spaces a narrowing names: the rows, the home and a personal space aside. */

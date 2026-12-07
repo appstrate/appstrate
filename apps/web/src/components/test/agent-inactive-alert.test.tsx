@@ -52,7 +52,7 @@ function renderAlert(verdict: Verdict, overview = false): string {
           {
             id: "@acme/worker",
             org_offerable: false,
-            org_offer: null,
+            access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
             active_by_default: false,
             placements: [],
             activation: [{ spaceId: SPACE_ID, activate: verdict, deactivate: verdict }],

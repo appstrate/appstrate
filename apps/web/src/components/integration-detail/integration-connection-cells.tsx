@@ -54,6 +54,7 @@ import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useCanReach } from "../../hooks/use-can-reach";
 import { packageDetailPath } from "../../lib/package-paths";
+import { NO_TEAM_ACCESS } from "../../lib/reach-axes";
 import { TableRowActions } from "../table-row-actions";
 
 /**
@@ -221,7 +222,7 @@ export function SharingCell({
         canShareAllTeamSpaces={
           connection.allowed_actions?.includes("share_all_team_spaces") ?? false
         }
-        allTeamSpaces={connection.all_team_spaces ?? false}
+        access={connection.access ?? NO_TEAM_ACCESS}
         onAccessChange={(body) => setAccess.mutate({ connectionId: connection.id, body })}
         onUnshare={(targetSpaceId) =>
           unshareConnection.mutate({ connectionId: connection.id, spaceId: targetSpaceId })

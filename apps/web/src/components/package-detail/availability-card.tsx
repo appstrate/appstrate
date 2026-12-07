@@ -8,6 +8,7 @@ import type { PackageType } from "@appstrate/core/validation";
 import type { PackageAvailability } from "@appstrate/shared-types";
 import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { availabilityLabel } from "../../lib/package-availability";
+import { hasOrgAxis } from "../../lib/reach-axes";
 import { DetailSectionCard } from "../detail-section-card";
 import { OperationalStat } from "../operational-stat";
 import { OrgOfferRow, OrgOfferRowSkeleton } from "../org-offer-row";
@@ -35,8 +36,8 @@ export function AvailabilityCard({
   const catalogue = useCatalogueEntry(type, packageId, catalogueVersion);
   const { key, params } = availabilityLabel(availability, type);
   // The org-wide library row is read only where the audience line can stand.
-  const { org_offer, org_offerable, active_by_default } = availability;
-  const audienceShown = org_offer !== null || org_offerable || active_by_default;
+  const { access, org_offerable, active_by_default } = availability;
+  const audienceShown = hasOrgAxis(access) || org_offerable || active_by_default;
   const library = useCatalogueLibrary({ enabled: audienceShown });
   const row = audienceShown ? libraryRow(library.data, packageId) : undefined;
   const audienceLoading = audienceShown && library.isLoading;

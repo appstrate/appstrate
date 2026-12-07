@@ -15,7 +15,7 @@ import { FormModal } from "../form-modal";
 import { TextSkeleton } from "../loading-skeletons";
 import { OrgOfferClosureDialog } from "../org-offer-closure-dialog";
 import { MoveHomeSpaceDialog } from "../package-detail/move-home-space-dialog";
-import { libraryRow, useCatalogueLibrary, type OrgOffer } from "../../hooks/use-library";
+import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { packageDetailQueryOptions, useCreateVersion } from "../../hooks/use-packages";
 import { useSpaces } from "../../hooks/use-spaces";
 import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
@@ -30,6 +30,7 @@ import { isOwnPersonalSpace } from "../../lib/own-personal-space";
 import { grantsRoute } from "../../lib/route-access";
 import { isSpaceEnterable } from "../../lib/space-lists";
 import { audiencePlan } from "../../lib/audience-spaces";
+import { NO_ACCESS, type ReachAxes } from "../../lib/reach-axes";
 import { AudienceOwner } from "./audience-owner";
 import { AudienceReach } from "./audience-reach";
 import { useAudienceSave, type OfferedClosure } from "./use-audience-save";
@@ -51,8 +52,6 @@ interface PackageAudienceDialogProps {
   beforeActivate?: (spaceId: string) => Promise<boolean>;
   onClose: () => void;
 }
-
-const NO_ACCESS = { all_personal_spaces: false, all_team_spaces: false, space_ids: [] };
 
 /** The first refusal to show, as its sentence. */
 const errorOf = (...errors: unknown[]) => {
@@ -93,7 +92,7 @@ export function PackageAudienceDialog({
     enabled: !!orgId && !!from && loaded?.type === "agent",
     retry: false,
   });
-  const [choice, setChoice] = useState<OrgOffer | null>(null);
+  const [choice, setChoice] = useState<ReachAxes | null>(null);
   const [ticks, setTicks] = useState<Record<string, boolean>>(() =>
     activation ? { [activation.spaceId]: true } : {},
   );

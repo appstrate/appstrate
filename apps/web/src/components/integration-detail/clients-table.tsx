@@ -41,7 +41,7 @@ import {
   clientRows,
   defaultClient,
   adoptableSystemClientRefs,
-  inheritedDefaultName,
+  automaticClient,
   orgDefaultChoices,
   spaceDefaultBody,
   spaceDefaultChoices,
@@ -461,14 +461,14 @@ export function ClientsTable({
   const inUse = defaultClient(spaceList);
   const spaceChoices = spaceDefaultChoices(rows);
   const orgChoices = orgDefaultChoices(rows);
-  const inheritedName = inheritedDefaultName(rows, spaceDefault);
+  const automatic = automaticClient(spaceList);
   const spaceOptions = useDefaultClientOptions(
     spaceChoices,
     rows.find((row) => row.spaceChoice),
     {
       value: INHERIT_ORG_DEFAULT,
       label: t("integration.clients.inheritFrom", {
-        client: inheritedName ?? t("integration.clients.inheritNone"),
+        client: automatic ? clientDisplayName(automatic) : t("integration.clients.inheritNone"),
       }),
     },
   );

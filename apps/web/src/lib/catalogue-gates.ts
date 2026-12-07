@@ -6,6 +6,7 @@ import type { LibraryPackageItem, LibraryPlacement } from "../hooks/use-library"
 import type { CataloguePlacement } from "./catalogue-placement";
 import { linkedSpacePath } from "./across-spaces";
 import { packageDetailPath } from "./package-paths";
+import { hasOrgAxis } from "./reach-axes";
 
 export type ActivationRefusal =
   "notPlaced" | "notOffered" | "activate" | "deactivate" | "runtimeBound";
@@ -61,15 +62,15 @@ export function runsIn(
  * default.
  */
 export const offerUnset = (
-  pkg: Pick<LibraryPackageItem, "org_offer" | "org_offerable" | "active_by_default">,
-) => pkg.org_offerable && pkg.org_offer === null && !pkg.active_by_default;
+  pkg: Pick<LibraryPackageItem, "access" | "org_offerable" | "active_by_default">,
+) => pkg.org_offerable && !hasOrgAxis(pkg.access) && !pkg.active_by_default;
 
 /**
  * Whether activating `pkg` asks its audience first: the reader may offer it, no offer stands, and
  * the working space cannot take it alone or no space runs it yet.
  */
 export function audienceAsked(
-  pkg: Pick<LibraryPackageItem, "org_offer" | "org_offerable" | "active_by_default">,
+  pkg: Pick<LibraryPackageItem, "access" | "org_offerable" | "active_by_default">,
   gate: ActivationGate,
   orgRow: Pick<LibraryPackageItem, "placements"> | undefined,
 ): boolean {
@@ -102,7 +103,7 @@ export function mayRemoveFromSpace(
 
 type AudienceFacts = Pick<
   LibraryPackageItem,
-  "org_offer" | "org_offerable" | "home_shareable" | "home_writable" | "placements" | "activation"
+  "access" | "org_offerable" | "home_shareable" | "home_writable" | "placements" | "activation"
 >;
 
 /**
@@ -146,7 +147,7 @@ export function catalogueDeeds(
   return {
     audience: mayOpenAudience(pkg),
     // An offer reaching every team space places the package again where it is removed.
-    revokeHere: !pkg.org_offer?.all_team_spaces && mayRemoveFromSpace(pkg, currentSpaceId),
+    revokeHere: !pkg.access.all_team_spaces && mayRemoveFromSpace(pkg, currentSpaceId),
   };
 }
 
@@ -158,7 +159,7 @@ export function catalogueDeeds(
 export function catalogueAdd(
   pkg: Pick<
     LibraryPackageItem,
-    "org_offer" | "org_offerable" | "active_by_default" | "activation" | "placements"
+    "access" | "org_offerable" | "active_by_default" | "activation" | "placements"
   >,
   spaceId: string,
 ): "activate" | "audience" | null {

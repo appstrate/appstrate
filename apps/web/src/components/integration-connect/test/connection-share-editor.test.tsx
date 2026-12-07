@@ -15,7 +15,7 @@ import i18n, { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
 import { elementsByTestId, type TestIdProps } from "../../../test/testid-walker.tsx";
 import { ConnectionAccessForm, ConnectionShareEditor } from "../connection-share-editor.tsx";
-import type { ConnectionAccess } from "../../../lib/reach-axes.ts";
+import type { TeamReachAccess } from "../../../lib/reach-axes.ts";
 import { ConnectionScopeBadge } from "../connection-scope-badge.tsx";
 
 await i18nReady;
@@ -43,7 +43,7 @@ const base: Props = {
   pending: false,
   onShare: () => {},
   canShareAllTeamSpaces: true,
-  allTeamSpaces: false,
+  access: { all_team_spaces: false, space_ids: [] },
   onAccessChange: () => {},
   onUnshare: () => {},
 };
@@ -74,7 +74,7 @@ function actOn(props: Partial<Props>, testId: string, fire: (p: Record<string, u
 function reported(props: Partial<Props>) {
   const shared: string[] = [];
   const unshared: string[] = [];
-  const accessed: ConnectionAccess[] = [];
+  const accessed: TeamReachAccess[] = [];
   const tree = controls({
     ...base,
     ...props,
@@ -86,14 +86,15 @@ function reported(props: Partial<Props>) {
 }
 
 describe("ConnectionShareEditor — the owner's org-scoped row", () => {
-  it("offers exactly the targets it is given, ticked where shared", () => {
+  it("offers exactly the targets it is given, ticked where its access chose them", () => {
     const found = controls({
       ...base,
       targets: [
         { id: "s1", name: "Un" },
         { id: "s2", name: "Deux" },
       ],
-      sharedSpaceIds: ["s2"],
+      sharedSpaceIds: ["s1", "s2"],
+      access: { all_team_spaces: false, space_ids: ["s2"] },
     });
     expect(found.get(`${PICKER}-s1`)?.checked).toBe(false);
     expect(found.get(`${PICKER}-s2`)?.checked).toBe(true);
@@ -107,25 +108,49 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
 
   it("names all team spaces instead of counting the shared ones, whatever the targets", () => {
     expect(render(<ConnectionShareEditor {...base} />)).toContain("Vous uniquement");
-    const props = { ...base, allTeamSpaces: true, sharedSpaceIds: [HERE, "spc_other"] };
+    const props = {
+      ...base,
+      access: { all_team_spaces: true, space_ids: [] },
+      sharedSpaceIds: [HERE, "spc_other"],
+    };
     const html = render(<ConnectionShareEditor {...props} />);
     expect(html).toContain("Tous les espaces d'équipe");
     expect(html).not.toContain("+ futurs");
     expect(controls(props).get(`${PICKER}-axis`)?.value).toBe("all");
-    const bare = { ...props, targets: [], sharedSpaceIds: [HERE] };
-    expect(render(<ConnectionShareEditor {...bare} allTeamSpaces={false} />)).toContain(
+    const bare = { ...props, targets: [], access: { all_team_spaces: false, space_ids: [HERE] } };
+    expect(render(<ConnectionShareEditor {...bare} />)).toContain(
       i18n.t("settings:reach.summary.teams", { count: 1 }),
     );
   });
 
+  it("offers no space to tick while the stored team axis covers them all", () => {
+    const found = controls({
+      ...base,
+      access: { all_team_spaces: true, space_ids: [] },
+      sharedSpaceIds: [HERE, "spc_other"],
+    });
+    expect(found.get(`${PICKER}-axis`)?.value).toBe("all");
+    expect(found.has(`${PICKER}-${HERE}`)).toBe(false);
+    expect(found.has(`${PICKER}-spc_other`)).toBe(false);
+  });
+
   it("leaves removing a space enabled under a lock: the owner's edits ignore it", () => {
-    const found = controls({ ...base, sharedSpaceIds: [HERE], lockHint: "épinglée" });
+    const found = controls({
+      ...base,
+      access: { all_team_spaces: false, space_ids: [HERE] },
+      lockHint: "épinglée",
+    });
     expect(found.get(`${PICKER}-axis`)?.disabled).toBe(false);
     expect(found.get(`${PICKER}-${HERE}`)?.disabled).toBeFalsy();
   });
 
   it("renders the multi-select trigger with the count", () => {
-    const html = render(<ConnectionShareEditor {...base} sharedSpaceIds={[HERE, "spc_other"]} />);
+    const html = render(
+      <ConnectionShareEditor
+        {...base}
+        access={{ all_team_spaces: false, space_ids: [HERE, "spc_other"] }}
+      />,
+    );
     expect(html).toContain(`share-editor-${CONN}`);
     expect(html).toContain(i18n.t("settings:reach.summary.teams", { count: 2 }));
   });
@@ -133,10 +158,10 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
 
 describe("ConnectionAccessForm — the owner's draft", () => {
   const TARGETS = base.targets;
-  const STORED: ConnectionAccess = { all_team_spaces: false, space_ids: [HERE] };
+  const STORED: TeamReachAccess = { all_team_spaces: false, space_ids: [HERE] };
   function form(over: Partial<Parameters<typeof ConnectionAccessForm>[0]> = {}) {
-    const drafts: ConnectionAccess[] = [];
-    const saved: ConnectionAccess[] = [];
+    const drafts: TeamReachAccess[] = [];
+    const saved: TeamReachAccess[] = [];
     let tree = new Map<string, TestIdProps>();
     function Probe() {
       tree = elementsByTestId(
@@ -194,8 +219,8 @@ describe("ConnectionAccessForm — the owner's draft", () => {
 describe("ConnectionShareEditor — the owner's save", () => {
   /** The `onSave` the editor hands its form. */
   function onSaveOf(props: Partial<Props>) {
-    const accessed: ConnectionAccess[] = [];
-    let found: ((next: ConnectionAccess) => void) | undefined;
+    const accessed: TeamReachAccess[] = [];
+    let found: ((next: TeamReachAccess) => void) | undefined;
     const walk = (node: ReactNode): void => {
       if (Array.isArray(node)) return node.forEach(walk);
       if (!isValidElement<Record<string, unknown>>(node)) return;
@@ -222,10 +247,10 @@ describe("ConnectionShareEditor — the owner's save", () => {
   }
 
   it("asks before saving an access that withdraws a space, and saves a wider one at once", () => {
-    const narrow = onSaveOf({ sharedSpaceIds: [HERE, "spc_other"] });
+    const narrow = onSaveOf({ access: { all_team_spaces: false, space_ids: [HERE, "spc_other"] } });
     narrow.save({ all_team_spaces: false, space_ids: [HERE] });
     expect(narrow.accessed).toEqual([]);
-    const wide = onSaveOf({ sharedSpaceIds: [HERE] });
+    const wide = onSaveOf({ access: { all_team_spaces: false, space_ids: [HERE] } });
     const next = { all_team_spaces: false, space_ids: [HERE, "spc_other"] };
     wide.save(next);
     expect(wide.accessed).toEqual([next]);

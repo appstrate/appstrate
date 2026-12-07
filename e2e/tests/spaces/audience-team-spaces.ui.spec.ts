@@ -64,10 +64,14 @@ test("leaving the team axis keeps the spaces the offer reached, and one is remov
 
   // The running space kept it as its own placement, still on; the removed one holds nothing.
   const library = (await (await orgOnlyClient.get("/library")).json()) as {
-    packages: { agent: { id: string; org_offer: unknown; placements: { space_id: string }[] }[] };
+    packages: { agent: { id: string; access: unknown; placements: { space_id: string }[] }[] };
   };
   const row = library.packages.agent.find((entry) => entry.id === `${scope}/${name}`);
-  expect(row?.org_offer).toEqual({ all_personal_spaces: true, all_team_spaces: false });
+  expect(row?.access).toEqual({
+    all_personal_spaces: true,
+    all_team_spaces: false,
+    space_ids: [running.id],
+  });
   expect(row?.placements.find((p) => p.space_id === running.id)).toMatchObject({
     via: "shared",
     state: "active",

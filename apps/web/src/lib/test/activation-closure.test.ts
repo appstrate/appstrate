@@ -25,7 +25,7 @@ function integration(
     home_writable: true,
     home_deletable: true,
     home_shareable: true,
-    org_offer: null,
+    access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
     org_offerable: false,
     active_by_default: false,
     activation: [],

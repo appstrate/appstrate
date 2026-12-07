@@ -16,7 +16,7 @@ import {
   accessAfterAxis,
   accessAfterToggle,
   sameAccess,
-  type ConnectionAccess,
+  type TeamReachAccess,
 } from "../../lib/reach-axes";
 
 /**
@@ -38,7 +38,7 @@ export function ConnectionShareEditor({
   pending,
   onShare,
   canShareAllTeamSpaces,
-  allTeamSpaces,
+  access,
   onAccessChange,
   onUnshare,
   spaceNameOf,
@@ -51,7 +51,7 @@ export function ConnectionShareEditor({
   hereSpaceId: string | null;
   /** Spaces offered in the picker: listed ones draw their tile. */
   targets: readonly TeamSpace[];
-  /** The owner's full set of shared spaces; empty for anyone else. */
+  /** Every space the owner's connection reaches, the team axis included; empty for anyone else. */
   sharedSpaceIds: string[];
   /** Whether the connection is shared into `hereSpaceId`. */
   sharedHere: boolean;
@@ -63,9 +63,10 @@ export function ConnectionShareEditor({
   /** Shares the one space of a space-scoped row. */
   onShare: (spaceId: string) => void;
   canShareAllTeamSpaces: boolean;
-  allTeamSpaces: boolean;
+  /** The owner's stored access; what anyone else is given is never read. */
+  access: TeamReachAccess;
   /** Saves the whole access the picker now states (`PUT …/access`). */
-  onAccessChange: (next: ConnectionAccess) => void;
+  onAccessChange: (next: TeamReachAccess) => void;
   onUnshare: (spaceId: string) => void;
   /** In « Tous les espaces », where « cet espace » is no space on screen: the spaces are named. */
   spaceNameOf?: (spaceId: string | null) => string | undefined;
@@ -76,13 +77,12 @@ export function ConnectionShareEditor({
     return space ? t(naming, { space }) : t(plain);
   };
   const [open, setOpen] = useState(false);
-  const stored = { all_team_spaces: allTeamSpaces, space_ids: sharedSpaceIds };
   // `null`: the popover shows what is stored. Reset each time it opens.
-  const [draft, setDraft] = useState<ConnectionAccess | null>(null);
+  const [draft, setDraft] = useState<TeamReachAccess | null>(null);
   const gate = useNarrowingGate(
-    stored,
+    access,
     targets,
-    (next: ConnectionAccess) => {
+    (next: TeamReachAccess) => {
       setOpen(false);
       onAccessChange(next);
     },
@@ -150,8 +150,8 @@ export function ConnectionShareEditor({
             <span className="truncate">
               {reachSummaryText(
                 t,
-                { all_personal_spaces: false, all_team_spaces: allTeamSpaces },
-                sharedSpaceIds,
+                { all_personal_spaces: false, all_team_spaces: access.all_team_spaces },
+                access.space_ids,
                 null,
                 t("integration.connection.share.none"),
               )}
@@ -161,8 +161,8 @@ export function ConnectionShareEditor({
           <PopoverContent className="flex w-80 flex-col gap-3 p-3" align="start">
             <ConnectionAccessForm
               connectionId={connectionId}
-              stored={stored}
-              draft={draft ?? stored}
+              stored={access}
+              draft={draft ?? access}
               onDraftChange={setDraft}
               targets={targets}
               canShareAllTeamSpaces={canShareAllTeamSpaces}
@@ -220,7 +220,7 @@ export function ConnectionShareEditor({
 }
 
 /** Ids compared as sets: a draft lists them in the order they were ticked. */
-const sorted = (access: ConnectionAccess) => ({
+const sorted = (access: TeamReachAccess) => ({
   ...access,
   space_ids: [...access.space_ids].sort(),
 });
@@ -241,13 +241,13 @@ export function ConnectionAccessForm({
   onSave,
 }: {
   connectionId: string;
-  stored: ConnectionAccess;
-  draft: ConnectionAccess;
-  onDraftChange: (next: ConnectionAccess) => void;
+  stored: TeamReachAccess;
+  draft: TeamReachAccess;
+  onDraftChange: (next: TeamReachAccess) => void;
   targets: readonly TeamSpace[];
   canShareAllTeamSpaces: boolean;
   pending: boolean;
-  onSave: (next: ConnectionAccess) => void;
+  onSave: (next: TeamReachAccess) => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const teamSpaceIds = targets.map((space) => space.id);

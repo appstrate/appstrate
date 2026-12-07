@@ -13,7 +13,7 @@ import {
   clientRows,
   defaultBadges,
   defaultClient,
-  inheritedDefaultName,
+  automaticClient,
   initialClientOrigin,
   integrationClientModalRef,
   integrationClientModalValue,
@@ -52,10 +52,11 @@ function everywhere(ref: string, over: ClientOverrides = {}, spaceIds?: string[]
   return client(ref, { all_personal_spaces: true, all_team_spaces: true, ...over }, spaceIds);
 }
 
-/** The list envelope's two fields; with `inherited` the space follows the org default `ref`. */
+/** The list envelope's defaults; with `inherited` the space follows the org default `ref`. */
 function DEFS(ref: string, inherited: boolean, orgRef?: string | null) {
   return {
     default: { client_ref: ref, inherited },
+    automatic: null,
     org_default_ref: orgRef === undefined ? (inherited ? ref : null) : orgRef,
   };
 }
@@ -66,6 +67,7 @@ function rowsFor(space: IntegrationClient[], org?: IntegrationClient[]) {
     org && {
       clients: org,
       default: null,
+      automatic: null,
       org_default_ref: null,
     },
   );
@@ -81,6 +83,7 @@ describe("clientRows", () => {
       {
         clients: org,
         default: { client_ref: "every_a", inherited: false },
+        automatic: null,
         org_default_ref: "every_a",
       },
     );
@@ -116,6 +119,7 @@ describe("clientRows", () => {
         {
           clients: [everywhere("every_a"), everywhere("every_b")],
           default: { client_ref: orgDefault, inherited: false },
+          automatic: null,
           org_default_ref: orgDefault,
         },
       ).map((r) => r.client.client_ref);
@@ -151,6 +155,7 @@ describe("clientRows", () => {
     const rows = clientRows(undefined, {
       clients: [everywhere("every_a"), client("here_1")],
       default: { client_ref: "every_a", inherited: false },
+      automatic: null,
       org_default_ref: "every_a",
     });
 
@@ -168,6 +173,7 @@ describe("clientRows", () => {
       {
         clients: [everywhere("every_a", {}, ["spc_1", "spc_2"])],
         default: { client_ref: "every_a", inherited: false },
+        automatic: null,
         org_default_ref: "every_a",
       },
     );
@@ -183,11 +189,13 @@ describe("clientRows", () => {
           client("here_1", { connection_count: 3 }),
         ],
         default: null,
+        automatic: null,
         org_default_ref: null,
       },
       {
         clients: [everywhere("every_a", { connection_count: 5 })],
         default: null,
+        automatic: null,
         org_default_ref: null,
       },
     );
@@ -206,6 +214,7 @@ describe("defaultBadges", () => {
       {
         clients: [everywhere("every_a", {}, spaceIds)],
         default: { client_ref: "every_a", inherited: false },
+        automatic: null,
         org_default_ref: "every_a",
       },
     )[0]!;
@@ -241,6 +250,7 @@ describe("defaultBadges", () => {
       {
         clients: [everywhere("every_a", {}, ["spc_w"])],
         default: null,
+        automatic: null,
         org_default_ref: null,
       },
     )[0]!;
@@ -266,6 +276,7 @@ describe("default client choices", () => {
     {
       clients: org,
       default: { client_ref: "every_a", inherited: false },
+      automatic: null,
       org_default_ref: "every_a",
     },
   );
@@ -290,6 +301,7 @@ describe("default client choices", () => {
       {
         clients: [client("here_1", { all_team_spaces: true })],
         default: null,
+        automatic: null,
         org_default_ref: null,
       },
       undefined,
@@ -316,47 +328,20 @@ describe("the space field's value and request body", () => {
   });
 });
 
-describe("inheritedDefaultName", () => {
-  it("names the org default, even for a space that chose its own, without the org list", () => {
-    const list = {
-      clients: [client("here_1"), everywhere("every_a")],
-      ...DEFS("here_1", false, "every_a"),
-    };
-    const rows = clientRows(list, undefined);
-
-    expect(rows.find((r) => r.client.client_ref === "every_a")).toMatchObject({
-      orgDefault: true,
-      spaceChoice: false,
-    });
-    expect(rows.find((r) => r.client.client_ref === "here_1")).toMatchObject({
-      orgDefault: false,
-      spaceChoice: true,
-    });
-    expect(inheritedDefaultName(rows, list.default)).toBe("every_a.apps.example.com");
-  });
-
-  it("names the default the server resolved when the space follows it, whatever else is listed", () => {
-    // The server counts only the clients a default may be: the auto-provisioned one is not.
-    const list = {
-      clients: [client("auto_1", { auto_provisioned: true }), client("here_1")],
-      ...DEFS("here_1", true, null),
-    };
-    expect(inheritedDefaultName(clientRows(list, undefined), list.default)).toBe(
-      "here_1.apps.example.com",
+describe("automaticClient", () => {
+  it("is the listed client the server resolves a space to without its own choice", () => {
+    const clients = [client("here_1"), everywhere("every_a")];
+    const list = { clients, ...DEFS("here_1", false, "every_a") };
+    expect(automaticClient({ ...list, automatic: { client_ref: "every_a" } })?.client_ref).toBe(
+      "every_a",
     );
   });
 
-  it("names the one client reaching a space that chose its own, and none among several", () => {
-    const one = { clients: [client("here_1")], ...DEFS("here_1", false, null) };
-    expect(inheritedDefaultName(clientRows(one, undefined), one.default)).toBe(
-      "here_1.apps.example.com",
-    );
-    const several = {
-      clients: [client("here_1"), client("here_2")],
-      ...DEFS("here_1", false, null),
-    };
-    expect(inheritedDefaultName(clientRows(several, undefined), several.default)).toBeNull();
-    expect(inheritedDefaultName([], null)).toBeNull();
+  it("is none when nothing resolves, when it is not listed, or without a list", () => {
+    const list = { clients: [client("here_1")], ...DEFS("here_1", false, null) };
+    expect(automaticClient(list)).toBeUndefined();
+    expect(automaticClient({ ...list, automatic: { client_ref: "gone" } })).toBeUndefined();
+    expect(automaticClient(undefined)).toBeUndefined();
   });
 });
 
@@ -369,7 +354,7 @@ it("addresses only the exact auth key when restoring a client editor URL", () =>
 
 describe("lockedOrgDefaultRef", () => {
   const withDefault = (clients: IntegrationClient[], def: string | null) =>
-    clientRows(undefined, { clients, default: null, org_default_ref: def });
+    clientRows(undefined, { clients, default: null, automatic: null, org_default_ref: def });
 
   it("locks the org default while another manual client reaching every space could replace it", () => {
     expect(
@@ -411,7 +396,9 @@ describe("defaultClient", () => {
   it("is the listed client the list's default names, none without a default", () => {
     const clients = [everywhere("every_a"), client("here_1")];
     expect(defaultClient({ clients, ...DEFS("here_1", false) })?.client_ref).toBe("here_1");
-    expect(defaultClient({ clients, default: null, org_default_ref: null })).toBeUndefined();
+    expect(
+      defaultClient({ clients, default: null, automatic: null, org_default_ref: null }),
+    ).toBeUndefined();
     expect(defaultClient(undefined)).toBeUndefined();
   });
 });

@@ -106,4 +106,11 @@ describe("accessAfterToggle", () => {
     expect(accessAfterToggle(draft, "a", false)).toEqual({ ...draft, space_ids: ["b"] });
     expect(accessAfterToggle(draft, "a", true)).toEqual({ ...draft, space_ids: ["b", "a"] });
   });
+
+  // The server answers 400 to a team axis beside chosen spaces.
+  it("chooses no space while the team axis covers them all", () => {
+    const draft: SubjectAccess = { all_team_spaces: true, space_ids: [] };
+    expect(accessAfterToggle(draft, "c", true)).toEqual(draft);
+    expect(accessAfterToggle(draft, "c", false)).toEqual(draft);
+  });
 });

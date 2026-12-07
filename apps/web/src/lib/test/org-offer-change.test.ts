@@ -1,53 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import type { LibraryPlacement, OrgOffer } from "../../hooks/use-library.ts";
+import type { LibraryPlacement } from "../../hooks/use-library.ts";
 import {
-  NO_OFFER,
-  explicitSpaceIds,
   placedTeamSpaceIds,
   reachesEveryTeamSpace,
   teamSpacePredicate,
-  widenOffer,
 } from "../org-offer-change.ts";
 
-const PERSONAL_ONLY: OrgOffer = { all_personal_spaces: true, all_team_spaces: false };
-const TEAMS: OrgOffer = { all_personal_spaces: false, all_team_spaces: true };
-const EVERYONE: OrgOffer = { all_personal_spaces: true, all_team_spaces: true };
-const OFFERS = [NO_OFFER, PERSONAL_ONLY, TEAMS, EVERYONE];
-
-describe("widenOffer", () => {
-  it("offers a package not offered yet as the agent is, else keeps every space reached, axis by axis", () => {
-    expect(widenOffer(null, PERSONAL_ONLY)).toEqual(PERSONAL_ONLY);
-    expect(widenOffer(TEAMS, PERSONAL_ONLY)).toEqual(EVERYONE);
-    expect(widenOffer(EVERYONE, PERSONAL_ONLY)).toEqual(EVERYONE);
-    expect(widenOffer(PERSONAL_ONLY, TEAMS)).toEqual(EVERYONE);
-  });
-
-  it("never narrows the integration or the agent, on either axis", () => {
-    const within = (a: OrgOffer, b: OrgOffer) =>
-      (!a.all_personal_spaces || b.all_personal_spaces) &&
-      (!a.all_team_spaces || b.all_team_spaces);
-    for (const own of OFFERS) {
-      for (const agent of OFFERS) {
-        const widened = widenOffer(own, agent);
-        expect(within(own, widened) && within(agent, widened)).toBe(true);
-      }
-    }
-  });
-});
-
-describe("explicitSpaceIds", () => {
-  it("lists, sorted, the spaces a package is placed in one by one, not the home nor an offer's", () => {
-    expect(
-      explicitSpaceIds([
-        { space_id: "spc_home", via: "home", state: "active", shared_by: null },
-        { space_id: "spc_b", via: "shared", state: "inactive", shared_by: null },
-        { space_id: "spc_offer", via: "organization", state: "active", shared_by: null },
-        { space_id: "spc_a", via: "shared", state: "active", shared_by: null },
-      ]),
-    ).toEqual(["spc_a", "spc_b"]);
-  });
+const access = (all_personal_spaces: boolean, all_team_spaces: boolean) => ({
+  all_personal_spaces,
+  all_team_spaces,
+  space_ids: [],
 });
 
 describe("placedTeamSpaceIds, teamSpacePredicate", () => {
@@ -81,11 +45,11 @@ describe("placedTeamSpaceIds, teamSpacePredicate", () => {
 
 describe("reachesEveryTeamSpace", () => {
   it("follows the offer, else the deployment default", () => {
-    expect(reachesEveryTeamSpace({ org_offer: TEAMS, active_by_default: false })).toBe(true);
-    expect(reachesEveryTeamSpace({ org_offer: PERSONAL_ONLY, active_by_default: true })).toBe(
-      false,
-    );
-    expect(reachesEveryTeamSpace({ org_offer: null, active_by_default: true })).toBe(true);
-    expect(reachesEveryTeamSpace({ org_offer: null, active_by_default: false })).toBe(false);
+    const reaches = (offer: ReturnType<typeof access>, active_by_default: boolean) =>
+      reachesEveryTeamSpace({ access: offer, active_by_default });
+    expect(reaches(access(false, true), false)).toBe(true);
+    expect(reaches(access(true, false), true)).toBe(false);
+    expect(reaches(access(false, false), true)).toBe(true);
+    expect(reaches(access(false, false), false)).toBe(false);
   });
 });

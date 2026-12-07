@@ -2,13 +2,22 @@
 
 import type { components } from "../api/client";
 
-/** The axes every reach subject has (an org offer, an OAuth client's access); a subject without a personal axis keeps `false`. */
-export type ReachAxes = components["schemas"]["OrgOffer"];
-
-/** A package offer's or an OAuth client's whole access; a connection's has no personal axis. */
+/** A package's or an OAuth client's whole access; a connection's has no personal axis. */
 export type ReachAccess = components["schemas"]["ReachAccess"];
-export type ConnectionAccess = components["schemas"]["ConnectionAccess"];
-export type SubjectAccess = ConnectionAccess & { all_personal_spaces?: boolean };
+export type TeamReachAccess = components["schemas"]["TeamReachAccess"];
+export type SubjectAccess = TeamReachAccess & { all_personal_spaces?: boolean };
+
+/** The two axes of a {@link ReachAccess}, its chosen spaces aside. */
+export type ReachAxes = Omit<ReachAccess, "space_ids">;
+
+/** No reach beyond the home: neither axis, no space chosen. */
+export const NO_TEAM_ACCESS: TeamReachAccess = { all_team_spaces: false, space_ids: [] };
+export const NO_ACCESS: ReachAccess = { all_personal_spaces: false, ...NO_TEAM_ACCESS };
+
+/** An axis reaching beyond chosen spaces: for a package, an offer to the organization. */
+export function hasOrgAxis(axes: ReachAxes): boolean {
+  return axes.all_personal_spaces || axes.all_team_spaces;
+}
 
 /** Whether two id lists hold the same ids in the same order. */
 export function sameIds(a: readonly string[], b: readonly string[]): boolean {
@@ -49,12 +58,13 @@ export function accessAfterAxis<A extends SubjectAccess>(
   return { ...draft, all_team_spaces: all, space_ids: all ? [] : kept };
 }
 
-/** The draft once one team space is ticked or unticked. */
+/** The draft once one team space is ticked or unticked; none is chosen under the team axis. */
 export function accessAfterToggle<A extends SubjectAccess>(
   draft: A,
   spaceId: string,
   checked: boolean,
 ): A {
+  if (draft.all_team_spaces) return draft;
   const rest = draft.space_ids.filter((id) => id !== spaceId);
   return { ...draft, space_ids: checked ? [...rest, spaceId] : rest };
 }

@@ -5,14 +5,14 @@ import {
   invalidatePackageActivation,
   setPackageAccess,
   useSetPackageActive,
-  type OrgOffer,
 } from "../../hooks/use-library";
 import { invalidateSchedules } from "../../hooks/use-schedules";
 import { activationsOf, withoutTakenOver, type SaveStep } from "../../lib/audience-spaces";
 import type { OfferWarning } from "../../lib/org-offer-closure";
+import { hasOrgAxis, type ReachAxes } from "../../lib/reach-axes";
 
 /** What an access that offers the package left behind: the integrations it does not offer. */
-export type OfferedClosure = { offer: OrgOffer; warnings: OfferWarning[] };
+export type OfferedClosure = { offer: ReachAxes; warnings: OfferWarning[] };
 
 /**
  * Writes a save's steps in order (the access in one `PUT …/access`, then the switches), then
@@ -50,7 +50,7 @@ export function useAudienceSave(
             const written = await setPackageAccess(packageId, step.access);
             const warnings = written?.warnings ?? [];
             const { all_personal_spaces, all_team_spaces } = step.access;
-            if ((all_personal_spaces || all_team_spaces) && warnings.length > 0) {
+            if (hasOrgAxis(step.access) && warnings.length > 0) {
               offered = { offer: { all_personal_spaces, all_team_spaces }, warnings };
               onOffered?.(offered);
             }
