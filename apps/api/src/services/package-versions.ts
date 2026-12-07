@@ -49,6 +49,11 @@ import type { DbOrTx } from "../lib/db-helpers.ts";
 import { enqueueStorageDeletion } from "./storage-deletion.ts";
 import { AGENT_PACKAGES_BUCKET, versionZipKey } from "./package-storage-keys.ts";
 import { lockPackageVersions, withPackageDraftLock } from "./package-locks.ts";
+import {
+  applyFirstPublishDefaultAccess,
+  auditFirstPublishDefaultAccess,
+  type DefaultAccess,
+} from "./package-default-access.ts";
 import { lockIdleAgent } from "./state/runs.ts";
 import { toBundleApiError } from "./run-launcher/bundle-error-mapping.ts";
 
@@ -97,11 +102,14 @@ async function planVersionCreation(executor: DbOrTx, packageId: string, version:
     .where(and(eq(packageDistTags.packageId, packageId), eq(packageDistTags.tag, "latest")))
     .limit(1);
 
-  return planCreateVersionOutcome(
-    version,
-    allExisting.map((v) => v.version),
-    currentLatest?.version ?? null,
-  );
+  return {
+    ...planCreateVersionOutcome(
+      version,
+      allExisting.map((v) => v.version),
+      currentLatest?.version ?? null,
+    ),
+    hadLatest: currentLatest !== undefined,
+  };
 }
 
 /**
@@ -130,6 +138,14 @@ export async function assertVersionNotLower(packageId: string, version: string):
   );
 }
 
+interface CreatedVersion {
+  id: number;
+  version: string;
+  outcome: "created" | "exists";
+  /** The access the platform gave the package with its first `latest`, audited by the caller once committed. */
+  defaultAccess: DefaultAccess | null;
+}
+
 /**
  * Create a new version with semver, integrity, manifest snapshot. Auto-manages
  * "latest" dist-tag.
@@ -141,11 +157,9 @@ export async function assertVersionNotLower(packageId: string, version: string):
  * tell a fresh publish (`created`) from an already-existing version
  * (`exists`) — the latter never touches the stored artifact.
  */
-export async function createPackageVersion(params: CreateVersionParams): Promise<{
-  id: number;
-  version: string;
-  outcome: "created" | "exists";
-} | null> {
+export async function createPackageVersion(
+  params: CreateVersionParams,
+): Promise<CreatedVersion | null> {
   const { packageId, version, integrity, artifactSize, manifest, createdBy, deps, uploadZip } =
     params;
 
@@ -169,7 +183,9 @@ export async function createPackageVersion(params: CreateVersionParams): Promise
         .from(packageVersions)
         .where(and(eq(packageVersions.packageId, packageId), eq(packageVersions.version, version)))
         .limit(1);
-      return existingRow ? { ...existingRow, outcome: "exists" as const } : null;
+      return existingRow
+        ? { ...existingRow, outcome: "exists" as const, defaultAccess: null }
+        : null;
     }
     if (outcome.action === "rejected") {
       logger.warn("Version rejected", {
@@ -202,6 +218,10 @@ export async function createPackageVersion(params: CreateVersionParams): Promise
           set: { versionId: row!.id, updatedAt: new Date() },
         });
     }
+    const defaultAccess =
+      outcome.shouldUpdateLatest && !outcome.hadLatest
+        ? await applyFirstPublishDefaultAccess(tx, packageId)
+        : null;
 
     // Upload the artifact only now that the outcome is decided as `created`,
     // still inside the transaction: an upload failure rolls the row back, so
@@ -213,7 +233,7 @@ export async function createPackageVersion(params: CreateVersionParams): Promise
       await uploadZip();
     }
 
-    return { id: row!.id, version: row!.version, outcome: "created" as const };
+    return { id: row!.id, version: row!.version, outcome: "created" as const, defaultAccess };
   });
 }
 
@@ -1134,7 +1154,7 @@ export async function createVersionAndUpload(params: {
   createdBy: string | null;
   zipBuffer: Buffer;
   manifest: Record<string, unknown>;
-}): Promise<{ id: number; version: string; outcome: "created" | "exists" } | null> {
+}): Promise<CreatedVersion | null> {
   const { packageId, version, createdBy, zipBuffer, manifest } = params;
 
   const integrity = computeIntegrity(new Uint8Array(zipBuffer));
@@ -1147,11 +1167,12 @@ export async function createVersionAndUpload(params: {
   const deps = extractDependencies(manifest);
   await assertNoCycle(packageId, deps);
 
+  let created: CreatedVersion | null;
   try {
     // The version row + its derived dependency index commit atomically inside
     // createPackageVersion's transaction; the artifact upload runs in there
     // too, only on a `created` outcome, so row and bytes commit together.
-    return await createPackageVersion({
+    created = await createPackageVersion({
       packageId,
       version,
       integrity,
@@ -1170,4 +1191,7 @@ export async function createVersionAndUpload(params: {
     await deleteVersionZip(packageId, version);
     throw err;
   }
+  if (created?.defaultAccess)
+    await auditFirstPublishDefaultAccess(packageId, created.defaultAccess);
+  return created;
 }
