@@ -731,49 +731,60 @@ describe("0054 — mcp-server packages folded into their integrations", () => {
       db.execute(sql`INSERT INTO notifications (org_id, recipient_id, recipient_type, space_id, type, payload)
         VALUES (${ctx.orgId}, 't0054-user', 'user', ${ctx.defaultSpaceId}, ${type},
           ${JSON.stringify({ packageId: "@t0054/x", package_type: packageType })}::jsonb)`);
-    // `package_shared` is a retired kind its CHECK refuses: lift the CHECK to seed it.
+    // `package_shared` is a retired kind its CHECK refuses: lift the CHECK to seed it, restore it after.
+    const checkDef = (
+      await one<{ def: string }>(
+        sql`SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'notifications_type_valid'`,
+      )
+    ).def;
     await db.execute(sql`ALTER TABLE notifications DROP CONSTRAINT notifications_type_valid`);
-    await notify("package_shared", "mcp-server");
-    await notify("package_shared", "skill");
-    await db.execute(sql`ALTER TABLE notifications ADD CONSTRAINT notifications_type_valid
-      CHECK (type IN ('run_failed', 'agent_message', 'credential_needs_reconnection')) NOT VALID`);
-
-    const fold = await run(true);
-    expect(fold.grantsScrubbed).toMatchObject({
-      "api_keys.scopes": 1,
-      "oauth_clients.scopes": 1,
-      "space_roles.permissions": 1,
-      "device_codes.scope": 1,
-      "oauth_access_tokens.scopes": 0,
-      "cli_refresh_tokens.scope": 0,
-    });
-    expect(fold.notificationsDeleted).toBe(1);
-    const scopes = async (id: string) =>
-      (await one<{ scopes: string[] }>(sql`SELECT scopes FROM api_keys WHERE id = ${id}`)).scopes;
-    expect(await scopes(key.id)).toEqual(["agents:read"]);
-    expect(await scopes(untouched.id)).toEqual(["agents:read"]);
-    expect(
-      (
-        await one<{ permissions: string[] }>(
-          sql`SELECT permissions FROM space_roles WHERE id = ${role.id}`,
-        )
-      ).permissions,
-    ).toEqual(["skills:read"]);
-    expect(
-      (
-        await one<{ scopes: string[] }>(
-          sql`SELECT scopes FROM oauth_clients WHERE id = 't0054-client'`,
-        )
-      ).scopes,
-    ).toEqual(["agents:read"]);
-    const deviceScope = async (id: string) =>
-      (await one<{ scope: string }>(sql`SELECT scope FROM device_codes WHERE id = ${id}`)).scope;
-    expect(await deviceScope("t0054-dc")).toBe("openid agents:read");
-    expect(await deviceScope("t0054-dc2")).toBe("openid");
-    expect((await one<{ n: number }>(sql`SELECT count(*)::int AS n FROM notifications`)).n).toBe(1);
-    const again = await run(true);
-    expect(Object.values(again.grantsScrubbed).every((n) => n === 0)).toBe(true);
-    expect(again.notificationsDeleted).toBe(0);
+    try {
+      await notify("package_shared", "mcp-server");
+      await notify("package_shared", "skill");
+      const fold = await run(true);
+      expect(fold.grantsScrubbed).toMatchObject({
+        "api_keys.scopes": 1,
+        "oauth_clients.scopes": 1,
+        "space_roles.permissions": 1,
+        "device_codes.scope": 1,
+        "oauth_access_tokens.scopes": 0,
+        "cli_refresh_tokens.scope": 0,
+      });
+      expect(fold.notificationsDeleted).toBe(1);
+      const scopes = async (id: string) =>
+        (await one<{ scopes: string[] }>(sql`SELECT scopes FROM api_keys WHERE id = ${id}`)).scopes;
+      expect(await scopes(key.id)).toEqual(["agents:read"]);
+      expect(await scopes(untouched.id)).toEqual(["agents:read"]);
+      expect(
+        (
+          await one<{ permissions: string[] }>(
+            sql`SELECT permissions FROM space_roles WHERE id = ${role.id}`,
+          )
+        ).permissions,
+      ).toEqual(["skills:read"]);
+      expect(
+        (
+          await one<{ scopes: string[] }>(
+            sql`SELECT scopes FROM oauth_clients WHERE id = 't0054-client'`,
+          )
+        ).scopes,
+      ).toEqual(["agents:read"]);
+      const deviceScope = async (id: string) =>
+        (await one<{ scope: string }>(sql`SELECT scope FROM device_codes WHERE id = ${id}`)).scope;
+      expect(await deviceScope("t0054-dc")).toBe("openid agents:read");
+      expect(await deviceScope("t0054-dc2")).toBe("openid");
+      expect((await one<{ n: number }>(sql`SELECT count(*)::int AS n FROM notifications`)).n).toBe(
+        1,
+      );
+      const again = await run(true);
+      expect(Object.values(again.grantsScrubbed).every((n) => n === 0)).toBe(true);
+      expect(again.notificationsDeleted).toBe(0);
+    } finally {
+      await db.execute(sql`DELETE FROM notifications WHERE type = 'package_shared'`);
+      await db.execute(
+        sql.raw(`ALTER TABLE notifications ADD CONSTRAINT notifications_type_valid ${checkDef}`),
+      );
+    }
   });
 
   it("the release migration 0106 fails while a server remains, and passes once folded", async () => {
