@@ -15,11 +15,12 @@
 
 import { z } from "zod";
 import { getEnv } from "@appstrate/env";
-import type { AgentResourceHints } from "@appstrate/core/validation";
 import type {
   OrchestratorAgentResourceCapabilities,
   WorkloadResources,
 } from "@appstrate/core/platform-types";
+import { RUN_SIZES, type RunSize } from "@appstrate/db/schema";
+import { invalidRequest } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
 import { formatZodIssues } from "../lib/zod-format.ts";
 
@@ -29,29 +30,31 @@ import { formatZodIssues } from "../lib/zod-format.ts";
 
 const BYTES_PER_MEBIBYTE = 1024 * 1024;
 const NANO_CPUS_PER_CPU = 1_000_000_000;
-const MAX_AGENT_MEMORY_CEILING_MB = Math.floor(Number.MAX_SAFE_INTEGER / BYTES_PER_MEBIBYTE);
-const MAX_AGENT_CPU_CEILING = Math.floor(Number.MAX_SAFE_INTEGER / NANO_CPUS_PER_CPU);
 
-export const DEFAULT_AGENT_MEMORY_MB = 1536;
-export const DEFAULT_AGENT_CPU = 2;
+/**
+ * The run sizes, smallest first. A size is the only resource choice a run
+ * carries: memory and CPU come as a pair, so every execution backend maps the
+ * same closed set (container limits, microVM sizing, a pre-built sandbox
+ * template per size) instead of an open memory × CPU grid.
+ */
+export const runSizeSchema = z.enum(RUN_SIZES);
+
+const RUN_SIZE_ALLOCATIONS: Readonly<Record<RunSize, AgentResourceAllocation>> = {
+  s: { memoryMb: 1024, cpu: 1 },
+  m: { memoryMb: 2048, cpu: 2 },
+  l: { memoryMb: 4096, cpu: 2 },
+  xl: { memoryMb: 8192, cpu: 4 },
+};
+
+/** The size of a run whose agent has none configured in its space, when the ceiling allows it. */
+export const DEFAULT_RUN_SIZE: RunSize = "m";
 
 const platformRunLimitsSchema = z
   .object({
     timeout_ceiling_seconds: z.number().int().positive().default(1800),
     per_org_global_rate_per_min: z.number().int().positive().default(200),
     max_concurrent_per_org: z.number().int().positive().default(50),
-    agent_memory_ceiling_mb: z
-      .number()
-      .int()
-      .positive()
-      .max(MAX_AGENT_MEMORY_CEILING_MB)
-      .default(DEFAULT_AGENT_MEMORY_MB),
-    agent_cpu_ceiling: z
-      .number()
-      .int()
-      .positive()
-      .max(MAX_AGENT_CPU_CEILING)
-      .default(DEFAULT_AGENT_CPU),
+    max_run_size: runSizeSchema.default(DEFAULT_RUN_SIZE),
   })
   .strict();
 
@@ -183,49 +186,109 @@ export interface AgentResourceAllocation {
 }
 
 export interface ResolvedAgentResources {
-  readonly requested: AgentResourceAllocation;
+  /** The size's allocation, its CPU held under the backend's own ceiling. */
   readonly effective: AgentResourceAllocation;
-  readonly memoryCapped: boolean;
-  readonly cpuCapped: boolean;
   readonly semantics?: OrchestratorAgentResourceCapabilities["semantics"];
   readonly writableRootTmpfsPercent?: number;
   readonly workload: WorkloadResources;
 }
 
-export type AgentResourcePolicy = Pick<
-  PlatformRunLimits,
-  "agent_memory_ceiling_mb" | "agent_cpu_ceiling"
->;
+export type AgentResourcePolicy = Pick<PlatformRunLimits, "max_run_size">;
+
+/** Whether `size` is within the operator ceiling. */
+export function isRunSizeAllowed(size: RunSize, policy: AgentResourcePolicy): boolean {
+  return RUN_SIZES.indexOf(size) <= RUN_SIZES.indexOf(policy.max_run_size);
+}
+
+/** Refuse a size above the operator ceiling with a 400 naming `run_size`. */
+export function assertRunSizeAllowed(
+  size: RunSize,
+  policy: AgentResourcePolicy = getPlatformRunLimits(),
+): void {
+  if (!isRunSizeAllowed(size, policy)) {
+    throw invalidRequest(
+      `Run size '${size}' is above this instance's largest allowed size '${policy.max_run_size}'`,
+      "run_size",
+    );
+  }
+}
+
+/** What a run of `size` gets on this backend: the size's pair, its CPU held under the backend's own ceiling. */
+function runSizeAllocation(
+  size: RunSize,
+  backendCapabilities: OrchestratorAgentResourceCapabilities | undefined,
+): AgentResourceAllocation {
+  const { memoryMb, cpu } = RUN_SIZE_ALLOCATIONS[size];
+  return {
+    memoryMb,
+    cpu: Math.min(cpu, backendCapabilities?.maxAgentCpu ?? Number.POSITIVE_INFINITY),
+  };
+}
+
+/** The size a run gets: the configured one (or the default), held under the ceiling. */
+function effectiveRunSize(
+  configuredSize: RunSize | null | undefined,
+  policy: AgentResourcePolicy,
+): RunSize {
+  const configured = configuredSize ?? DEFAULT_RUN_SIZE;
+  return isRunSizeAllowed(configured, policy) ? configured : policy.max_run_size;
+}
+
+export interface RunSizeSettings {
+  readonly run_size: RunSize | null;
+  readonly effective_size: RunSize;
+  readonly default_size: RunSize;
+  readonly applied: boolean;
+  readonly sizes: readonly {
+    readonly size: RunSize;
+    readonly memory_mb: number;
+    readonly cpu: number;
+    readonly allowed: boolean;
+  }[];
+}
 
 /**
- * Resolve agent-authored hints against operator and backend ceilings.
+ * The run-size resource of an agent in a space: its stored size, the size a
+ * run gets, the size a run gets with nothing stored, whether the backend
+ * applies sizes at all, and every size of the catalogue with its allocation
+ * and whether the operator ceiling allows it.
+ */
+export function describeRunSizes(
+  configuredSize: RunSize | null,
+  backendCapabilities: OrchestratorAgentResourceCapabilities | undefined,
+  policy: AgentResourcePolicy = getPlatformRunLimits(),
+): RunSizeSettings {
+  return {
+    run_size: configuredSize,
+    effective_size: effectiveRunSize(configuredSize, policy),
+    default_size: effectiveRunSize(null, policy),
+    applied: backendCapabilities !== undefined,
+    sizes: RUN_SIZES.map((size) => {
+      const { memoryMb, cpu } = runSizeAllocation(size, backendCapabilities);
+      return { size, memory_mb: memoryMb, cpu, allowed: isRunSizeAllowed(size, policy) };
+    }),
+  };
+}
+
+/**
+ * Resolve the size configured for an agent against the operator ceiling and
+ * the backend's capabilities.
  *
  * The returned `workload` is the only byte/nanoCPU conversion and is carried
  * unchanged on the run plan to the orchestrator.
  */
 export function resolveAgentResources(
-  hints: AgentResourceHints | undefined,
+  configuredSize: RunSize | null | undefined,
   policy: AgentResourcePolicy,
   backendCapabilities?: OrchestratorAgentResourceCapabilities,
 ): ResolvedAgentResources {
-  const requested: AgentResourceAllocation = {
-    memoryMb: hints?.memoryMb ?? DEFAULT_AGENT_MEMORY_MB,
-    cpu: hints?.cpu ?? DEFAULT_AGENT_CPU,
-  };
-  const effective: AgentResourceAllocation = {
-    memoryMb: Math.min(requested.memoryMb, policy.agent_memory_ceiling_mb),
-    cpu: Math.min(
-      requested.cpu,
-      policy.agent_cpu_ceiling,
-      backendCapabilities?.maxAgentCpu ?? Number.POSITIVE_INFINITY,
-    ),
-  };
+  const effective = runSizeAllocation(
+    effectiveRunSize(configuredSize, policy),
+    backendCapabilities,
+  );
 
   return {
-    requested,
     effective,
-    memoryCapped: effective.memoryMb < requested.memoryMb,
-    cpuCapped: effective.cpu < requested.cpu,
     ...(backendCapabilities ? { semantics: backendCapabilities.semantics } : {}),
     ...(backendCapabilities?.writableRootTmpfsPercent !== undefined
       ? { writableRootTmpfsPercent: backendCapabilities.writableRootTmpfsPercent }

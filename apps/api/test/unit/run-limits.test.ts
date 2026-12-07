@@ -6,13 +6,16 @@ import {
   _setRunLimitsForTesting,
   getPlatformRunLimits,
   getInlineRunLimits,
+  assertRunSizeAllowed,
+  describeRunSizes,
+  isRunSizeAllowed,
   resolveAgentResources,
   resolveRunTimeout,
-  DEFAULT_AGENT_CPU,
-  DEFAULT_AGENT_MEMORY_MB,
+  DEFAULT_RUN_SIZE,
   DEFAULT_RUN_TIMEOUT_SECONDS,
   type AgentResourcePolicy,
 } from "../../src/services/run-limits.ts";
+import { RUN_SIZES } from "@appstrate/db/schema";
 
 describe("run-limits registry", () => {
   beforeEach(() => {
@@ -44,8 +47,7 @@ describe("run-limits registry", () => {
     expect(platform.timeout_ceiling_seconds).toBe(1800);
     expect(platform.per_org_global_rate_per_min).toBe(200);
     expect(platform.max_concurrent_per_org).toBe(50);
-    expect(platform.agent_memory_ceiling_mb).toBe(DEFAULT_AGENT_MEMORY_MB);
-    expect(platform.agent_cpu_ceiling).toBe(DEFAULT_AGENT_CPU);
+    expect(platform.max_run_size).toBe("m");
 
     expect(inline.rate_per_min).toBe(60);
     expect(inline.manifest_bytes).toBe(65536);
@@ -65,21 +67,11 @@ describe("run-limits registry", () => {
   it("rejects zero / negative caps (must be positive integers)", () => {
     expect(() => _setRunLimitsForTesting({ timeout_ceiling_seconds: 0 }, {})).toThrow();
     expect(() => _setRunLimitsForTesting({ max_concurrent_per_org: -1 }, {})).toThrow();
-    expect(() => _setRunLimitsForTesting({ agent_memory_ceiling_mb: 0 }, {})).toThrow();
-    expect(() => _setRunLimitsForTesting({ agent_cpu_ceiling: -1 }, {})).toThrow();
     expect(() => _setRunLimitsForTesting({}, { rate_per_min: 0 })).toThrow();
   });
 
-  it("rejects fractional or non-convertible resource ceilings", () => {
-    const maxMemoryMb = Math.floor(Number.MAX_SAFE_INTEGER / (1024 * 1024));
-    const maxCpu = Math.floor(Number.MAX_SAFE_INTEGER / 1_000_000_000);
-
-    expect(() => _setRunLimitsForTesting({ agent_memory_ceiling_mb: 1.5 }, {})).toThrow();
-    expect(() => _setRunLimitsForTesting({ agent_cpu_ceiling: 1.5 }, {})).toThrow();
-    expect(() =>
-      _setRunLimitsForTesting({ agent_memory_ceiling_mb: maxMemoryMb + 1 }, {}),
-    ).toThrow();
-    expect(() => _setRunLimitsForTesting({ agent_cpu_ceiling: maxCpu + 1 }, {})).toThrow();
+  it("rejects a run size ceiling outside the size list", () => {
+    expect(() => _setRunLimitsForTesting({ max_run_size: "xxl" as never }, {})).toThrow();
   });
 });
 
@@ -150,95 +142,165 @@ describe("resolveRunTimeout", () => {
 });
 
 describe("resolveAgentResources", () => {
-  const defaultPolicy: AgentResourcePolicy = {
-    agent_memory_ceiling_mb: DEFAULT_AGENT_MEMORY_MB,
-    agent_cpu_ceiling: DEFAULT_AGENT_CPU,
-  };
-  const generousPolicy: AgentResourcePolicy = {
-    agent_memory_ceiling_mb: 8192,
-    agent_cpu_ceiling: 16,
-  };
+  const defaultPolicy: AgentResourcePolicy = { max_run_size: DEFAULT_RUN_SIZE };
+  const generousPolicy: AgentResourcePolicy = { max_run_size: "xl" };
 
-  it("keeps the existing 1536 MiB / 2 CPU allocation by default", () => {
-    expect(resolveAgentResources(undefined, defaultPolicy)).toEqual({
-      requested: { memoryMb: 1536, cpu: 2 },
-      effective: { memoryMb: 1536, cpu: 2 },
-      memoryCapped: false,
-      cpuCapped: false,
-      workload: {
-        memoryBytes: 1536 * 1024 * 1024,
-        nanoCpus: 2_000_000_000,
-      },
-    });
+  it("runs an agent with no configured size at the default size", () => {
+    for (const unset of [undefined, null]) {
+      expect(resolveAgentResources(unset, defaultPolicy)).toEqual({
+        effective: { memoryMb: 2048, cpu: 2 },
+        workload: {
+          memoryBytes: 2048 * 1024 * 1024,
+          nanoCpus: 2_000_000_000,
+        },
+      });
+    }
   });
 
-  it("fills only the missing dimension when hints are partial", () => {
-    expect(resolveAgentResources({ memoryMb: 4096 }, generousPolicy).requested).toEqual({
-      memoryMb: 4096,
-      cpu: DEFAULT_AGENT_CPU,
-    });
-    expect(resolveAgentResources({ cpu: 6 }, generousPolicy).requested).toEqual({
-      memoryMb: DEFAULT_AGENT_MEMORY_MB,
-      cpu: 6,
-    });
+  it("gives every size its memory and CPU pair", () => {
+    const allocations = RUN_SIZES.map(
+      (size) => resolveAgentResources(size, generousPolicy).effective,
+    );
+    expect(allocations).toEqual([
+      { memoryMb: 1024, cpu: 1 },
+      { memoryMb: 2048, cpu: 2 },
+      { memoryMb: 4096, cpu: 2 },
+      { memoryMb: 8192, cpu: 4 },
+    ]);
   });
 
-  it("preserves complete hints below the operator ceilings", () => {
-    const resolved = resolveAgentResources({ memoryMb: 4096, cpu: 6 }, generousPolicy);
-    expect(resolved.effective).toEqual({ memoryMb: 4096, cpu: 6 });
-    expect(resolved.memoryCapped).toBe(false);
-    expect(resolved.cpuCapped).toBe(false);
+  it("never shrinks memory or CPU from one size to the next", () => {
+    // The ceiling compares positions in RUN_SIZES, so the list must be ordered by allocation.
+    const allocations = RUN_SIZES.map(
+      (size) => resolveAgentResources(size, generousPolicy).effective,
+    );
+    for (const [i, next] of allocations.entries()) {
+      if (i === 0) continue;
+      const previous = allocations[i - 1]!;
+      expect(next.memoryMb).toBeGreaterThan(previous.memoryMb);
+      expect(next.cpu).toBeGreaterThanOrEqual(previous.cpu);
+    }
+  });
+
+  it("holds a configured size under the operator ceiling", () => {
+    const resolved = resolveAgentResources("xl", { max_run_size: "l" });
+    expect(resolved.effective).toEqual({ memoryMb: 4096, cpu: 2 });
     expect(resolved.workload).toEqual({
       memoryBytes: 4_294_967_296,
-      nanoCpus: 6_000_000_000,
+      nanoCpus: 2_000_000_000,
     });
   });
 
-  it("clamps both dimensions to the operator ceilings", () => {
-    const resolved = resolveAgentResources(
-      { memoryMb: 4096, cpu: 8 },
-      { agent_memory_ceiling_mb: 2048, agent_cpu_ceiling: 4 },
-    );
-    expect(resolved.requested).toEqual({ memoryMb: 4096, cpu: 8 });
-    expect(resolved.effective).toEqual({ memoryMb: 2048, cpu: 4 });
-    expect(resolved.memoryCapped).toBe(true);
-    expect(resolved.cpuCapped).toBe(true);
-    expect(resolved.workload).toEqual({
-      memoryBytes: 2_147_483_648,
-      nanoCpus: 4_000_000_000,
+  it("holds the default size under a ceiling below it", () => {
+    const resolved = resolveAgentResources(undefined, { max_run_size: "s" });
+    expect(resolved.effective).toEqual({ memoryMb: 1024, cpu: 1 });
+  });
+
+  it("keeps a size below the ceiling as configured", () => {
+    expect(resolveAgentResources("s", generousPolicy).effective).toEqual({
+      memoryMb: 1024,
+      cpu: 1,
     });
   });
 
   it("also clamps CPU to a backend-specific maximum", () => {
-    const resolved = resolveAgentResources({ memoryMb: 4096, cpu: 8 }, generousPolicy, {
+    const resolved = resolveAgentResources("xl", generousPolicy, {
       semantics: "sizing",
-      maxAgentCpu: 7,
+      maxAgentCpu: 3,
       writableRootTmpfsPercent: 50,
     });
-    expect(resolved.requested).toEqual({ memoryMb: 4096, cpu: 8 });
-    expect(resolved.effective.memoryMb).toBe(4096);
-    expect(resolved.effective.cpu).toBe(7);
-    expect(resolved.cpuCapped).toBe(true);
+    expect(resolved.effective).toEqual({ memoryMb: 8192, cpu: 3 });
     expect(resolved.semantics).toBe("sizing");
     expect(resolved.writableRootTmpfsPercent).toBe(50);
-    expect(resolved.workload.nanoCpus).toBe(7_000_000_000);
+    expect(resolved.workload.nanoCpus).toBe(3_000_000_000);
+  });
+});
+
+describe("isRunSizeAllowed", () => {
+  it("allows the ceiling and every size below it", () => {
+    const policy: AgentResourcePolicy = { max_run_size: "l" };
+    expect(RUN_SIZES.map((size) => isRunSizeAllowed(size, policy))).toEqual([
+      true,
+      true,
+      true,
+      false,
+    ]);
+  });
+});
+
+describe("assertRunSizeAllowed", () => {
+  it("passes the ceiling and refuses a size above it, naming run_size", () => {
+    const policy: AgentResourcePolicy = { max_run_size: "m" };
+    expect(() => assertRunSizeAllowed("m", policy)).not.toThrow();
+    let refusal: unknown;
+    try {
+      assertRunSizeAllowed("l", policy);
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toMatchObject({ status: 400, code: "invalid_request", param: "run_size" });
+  });
+});
+
+describe("describeRunSizes", () => {
+  it("lists every size, smallest first, with its allocation and the ceiling's verdict", () => {
+    expect(describeRunSizes(null, undefined, { max_run_size: "m" })).toEqual({
+      run_size: null,
+      effective_size: "m",
+      default_size: DEFAULT_RUN_SIZE,
+      applied: false,
+      sizes: [
+        { size: "s", memory_mb: 1024, cpu: 1, allowed: true },
+        { size: "m", memory_mb: 2048, cpu: 2, allowed: true },
+        { size: "l", memory_mb: 4096, cpu: 2, allowed: false },
+        { size: "xl", memory_mb: 8192, cpu: 4, allowed: false },
+      ],
+    });
   });
 
-  it("lets ceilings below the defaults reduce undeclared allocations explicitly", () => {
-    const resolved = resolveAgentResources(undefined, {
-      agent_memory_ceiling_mb: 512,
-      agent_cpu_ceiling: 1,
-    });
-    expect(resolved.requested).toEqual({
-      memoryMb: DEFAULT_AGENT_MEMORY_MB,
-      cpu: DEFAULT_AGENT_CPU,
-    });
-    expect(resolved.effective).toEqual({ memoryMb: 512, cpu: 1 });
-    expect(resolved.memoryCapped).toBe(true);
-    expect(resolved.cpuCapped).toBe(true);
-    expect(resolved.workload).toEqual({
-      memoryBytes: 536_870_912,
-      nanoCpus: 1_000_000_000,
-    });
+  it("reports the stored size as the effective one when the ceiling allows it", () => {
+    const described = describeRunSizes("xl", undefined, { max_run_size: "xl" });
+    expect(described.run_size).toBe("xl");
+    expect(described.effective_size).toBe("xl");
+  });
+
+  it("keeps a stored size above the ceiling and reports the ceiling as effective", () => {
+    const described = describeRunSizes("xl", undefined, { max_run_size: "l" });
+    expect(described.run_size).toBe("xl");
+    expect(described.effective_size).toBe("l");
+  });
+
+  it("reports the default held under a ceiling below it", () => {
+    const described = describeRunSizes(null, undefined, { max_run_size: "s" });
+    expect(described.default_size).toBe("s");
+    expect(described.effective_size).toBe("s");
+  });
+
+  it("is applied only when the backend declares agent resource semantics", () => {
+    expect(describeRunSizes(null, undefined, { max_run_size: "m" }).applied).toBe(false);
+    expect(describeRunSizes(null, { semantics: "limits" }, { max_run_size: "m" }).applied).toBe(
+      true,
+    );
+  });
+
+  it("lists the CPU a run gets on a backend with a lower CPU ceiling", () => {
+    const described = describeRunSizes(
+      null,
+      { semantics: "sizing", maxAgentCpu: 3 },
+      { max_run_size: "xl" },
+    );
+    expect(described.sizes.map((s) => s.cpu)).toEqual([1, 2, 2, 3]);
+  });
+
+  it("agrees with resolveAgentResources on the effective size", () => {
+    for (const max of RUN_SIZES) {
+      for (const configured of [null, ...RUN_SIZES]) {
+        const described = describeRunSizes(configured, undefined, { max_run_size: max });
+        const entry = described.sizes.find((s) => s.size === described.effective_size);
+        expect({ memoryMb: entry?.memory_mb, cpu: entry?.cpu }).toEqual(
+          resolveAgentResources(configured, { max_run_size: max }).effective,
+        );
+      }
+    }
   });
 });

@@ -30,7 +30,7 @@ posture (observability, supply chain).
 
 ## Guides
 
-- [**guides/configuring-agent-resources.md**](./guides/configuring-agent-resources.md) — configure operator ceilings and author portable per-run memory/CPU hints.
+- [**guides/configuring-run-sizes.md**](./guides/configuring-run-sizes.md) — choose a run size (memory and CPU) per agent and space, and bound it for the instance.
 - [**guides/writing-an-integration-with-connect.md**](./guides/writing-an-integration-with-connect.md) — build an AFPS integration that authenticates through Connect.
 - [**guides/connecting-mcp-clients.md**](./guides/connecting-mcp-clients.md) — point an external MCP client (Claude Code, Cursor, …) at an Appstrate instance.
 

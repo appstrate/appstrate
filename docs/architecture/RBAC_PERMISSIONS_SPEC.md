@@ -942,7 +942,7 @@ The Drizzle snapshot includes the OAuth assignment column and matches the schema
 
 **Schema + rows — personal spaces take the offer only (`0117`, script `0059`, #2428):** drizzle `0117` re-states the `notifications_type_valid` CHECK without `package_shared`, `NOT VALID`. `scripts/migration/0059-personal-space-audience.ts` keeps an enabled integration of a personal space by an `available` offer, withdraws every other non-home, non-offered organization row there (schedules disabled `package_removed`, audit `package.unshared` with reason `personal_space`), deletes the `package_shared` notifications and validates the CHECK. Run it before upgrading past the floor `v1.0.0-beta.74`; nothing checks it at boot. The procedure is `scripts/migration/README.md` → "Personal spaces take the org offer only".
 
-**Schema + rows — offer reach (`0127`, script `0069`, #2569):** `org_package_offers.mode` becomes `personal_spaces` + `all_team_spaces`; `0127` refuses while an `available` offer or an unflagged system row in a personal space remains, or a platform client is adopted by both an org and its default space (script `0070`). `scripts/migration/0069-prepare-offer-reach.ts` runs before it, at `0125`: README section 0069.
+**Schema + rows — offer reach (`0128`, script `0069`, #2569):** `org_package_offers.mode` becomes `personal_spaces` + `all_team_spaces`; `0128` refuses while an `available` offer or an unflagged system row in a personal space remains, or a platform client is adopted by both an org and its default space (script `0070`). `scripts/migration/0069-prepare-offer-reach.ts` runs before it, at `0125`: README section 0069.
 
 ---
 

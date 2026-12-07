@@ -15,7 +15,12 @@ import {
   check,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import { packageTypeEnum, packageSourceEnum, offerPersonalSpacesValues } from "./enums.ts";
+import {
+  packageTypeEnum,
+  packageSourceEnum,
+  offerPersonalSpacesValues,
+  RUN_SIZES,
+} from "./enums.ts";
 import type { OfferPersonalSpaces } from "./enums.ts";
 import { user } from "./auth.ts";
 import { organizations } from "./organizations.ts";
@@ -79,6 +84,8 @@ export const spacePackages = pgTable(
     modelId: text("model_id"),
     generationConfig: jsonb("generation_config").$type<ModelGenerationSettings>(),
     proxyId: text("proxy_id"),
+    // The run size this space chose for the agent; NULL runs the default size.
+    runSize: text("run_size", { enum: RUN_SIZES }),
     // Per-(space, integration) admin lock. Only meaningful for
     // integration packages — set true to refuse user/end-user attempts
     // to create their own connection on this integration in this space
@@ -122,6 +129,10 @@ export const spacePackages = pgTable(
     check(
       "space_packages_oauth_client_defaults_shape",
       sql`jsonb_typeof(${table.oauthClientDefaults}) = 'object' AND NOT jsonb_path_exists(${table.oauthClientDefaults}, '$.* ? (@.type() <> "string")')`,
+    ),
+    check(
+      "space_packages_run_size_valid",
+      sql`run_size IS NULL OR run_size IN (${sql.raw(RUN_SIZES.map((v) => `'${v}'`).join(", "))})`,
     ),
   ],
 );

@@ -335,12 +335,17 @@ export class DockerOrchestrator implements RunOrchestrator {
       ...sidecarSocketOverrides(spec),
     });
 
-    // Connect to run network (agent reaches sidecar via "sidecar" DNS alias)
-    await docker.connectContainerToNetwork(boundary.id, containerId, ["sidecar"]);
-
-    if (platformNetwork) {
-      await docker.connectContainerToNetwork(platformNetwork.networkId, containerId);
-    }
+    // Run network (agent reaches the sidecar via the "sidecar" DNS alias) and,
+    // when the platform runs in a container, the platform's own network. The
+    // attachments are independent Engine round trips, so they overlap. (More
+    // than one endpoint on the create call needs Engine API 1.44, above the
+    // documented Docker floor.)
+    await Promise.all([
+      docker.connectContainerToNetwork(boundary.id, containerId, ["sidecar"]),
+      ...(platformNetwork
+        ? [docker.connectContainerToNetwork(platformNetwork.networkId, containerId)]
+        : []),
+    ]);
 
     // Parallel boot. Start the sidecar but DO NOT block on its
     // `/health` here. The agent (started in parallel by pi.ts) drives

@@ -1,0 +1,128 @@
+# Configuring run sizes
+
+Every run gets its memory and CPU from a **run size**. The size is runtime
+configuration: a space chooses it per agent, and the operator bounds the choice
+for the whole instance. An agent package carries no memory or CPU request.
+
+## Sizes
+
+| Size | Memory   | CPU    |
+| ---- | -------- | ------ |
+| `s`  | 1024 MiB | 1 vCPU |
+| `m`  | 2048 MiB | 2 vCPU |
+| `l`  | 4096 MiB | 2 vCPU |
+| `xl` | 8192 MiB | 4 vCPU |
+
+Memory and CPU come as a pair. An agent with no size configured runs at `m`.
+
+## Choosing a size for an agent
+
+The size is a setting of the agent in a space, stored next to its model and
+proxy overrides. In the web app, open the agent's **Settings** tab and pick a
+value in the **Run size** section. Sizes
+above the instance ceiling are shown but cannot be selected, and **Default**
+clears the choice. It needs the `agents:configure` permission in the space.
+
+The API has a per-agent endpoint, which works the same way as the proxy
+setting. It needs `agents:read` to read and `agents:configure` to write. An API key is bound to
+one space; with a browser session, add `X-Org-Id` and `X-Space-Id` headers.
+
+```sh
+curl "$APPSTRATE_URL/api/agents/@acme/report-agent/run-size" \
+  -H "Authorization: Bearer $APPSTRATE_API_KEY"
+
+curl -X PUT "$APPSTRATE_URL/api/agents/@acme/report-agent/run-size" \
+  -H "Authorization: Bearer $APPSTRATE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"run_size":"l"}'
+```
+
+Both answer with the same body:
+
+```json
+{
+  "run_size": "l",
+  "effective_size": "l",
+  "default_size": "m",
+  "applied": true,
+  "sizes": [
+    { "size": "s", "memory_mb": 1024, "cpu": 1, "allowed": true },
+    { "size": "m", "memory_mb": 2048, "cpu": 2, "allowed": true },
+    { "size": "l", "memory_mb": 4096, "cpu": 2, "allowed": true },
+    { "size": "xl", "memory_mb": 8192, "cpu": 4, "allowed": true }
+  ]
+}
+```
+
+`run_size` is the stored choice (`null` is the default). `effective_size` is
+the size a run launched now gets: the stored size, or the default, held under
+the ceiling. `default_size` is the size a run gets on this instance when
+nothing is stored: `m`, or the ceiling when the ceiling is below `m`.
+`applied` is `false` when the instance's execution backend applies no memory or
+CPU allocation (the `process` backend, see [Backend behavior](#backend-behavior)):
+the size is stored but changes nothing, and the web app says so in the **Run
+size** section. `sizes` lists every size, smallest first, with the memory and CPU a run of that
+size gets on this instance (CPU held under the backend's own maximum), and
+`allowed` tells whether the size is within the ceiling. `PUT` with `{"run_size":null}` clears
+the setting, and a size above the ceiling is refused with a 400 that names
+`run_size`.
+
+`PATCH /api/spaces/{id}/packages/{scope}/{name}` accepts `run_size` too and
+sets the same value. The placement (`GET /api/spaces/{id}/packages`) returns
+the stored value as `run_size`.
+
+The same agent placed in two spaces has one size per space. Manual, scheduled
+and API-triggered runs of the agent in a space all use that space's size. An
+inline run uses the default size.
+
+## Operator ceiling
+
+`max_run_size` in the strict `PLATFORM_RUN_LIMITS` JSON object is the largest
+size the instance allows. It defaults to `m`. Partial objects are allowed and
+combine with the other run limits:
+
+```dotenv
+PLATFORM_RUN_LIMITS='{"timeout_ceiling_seconds":1800,"max_concurrent_per_org":50,"max_run_size":"xl"}'
+```
+
+Unknown keys or invalid values fail API boot instead of being ignored.
+
+- Setting a size above the ceiling is refused with a 400.
+- A stored size that ends up above the ceiling (the operator lowered it) keeps
+  its value, and its runs get the ceiling's size.
+- A ceiling below `m` also holds agents with no configured size.
+
+## Effective allocation
+
+Appstrate resolves each run once:
+
+```text
+size   = min(configured size or m, max_run_size)
+memory = the size's memory
+CPU    = min(the size's CPU, backend CPU maximum when applicable)
+```
+
+The runtime prompt announces the effective allocation only.
+
+## Backend behavior
+
+- **Docker:** memory and CPU are hard container limits; CPU is a quota, not a
+  promise that fewer cores will be visible. When the workspace is a RAM-backed
+  tmpfs, its usage counts toward the container RAM limit.
+- **Firecracker:** the values are an agent sizing budget, not a hard
+  agent-only cgroup. The microVM adds or shares capacity for system and sidecar
+  overhead, so total visible capacity may be higher. The writable root,
+  including `/workspace`, is a tmpfs capped at 50% of guest RAM; all writes
+  consume the same guest RAM shared with the agent, system, and sidecar.
+- **Process:** the backend ignores `WorkloadSpec.resources`; the size does not
+  change host-process limits, and the prompt stays silent.
+- **Unknown or undeclared backend:** resource semantics fail closed, so the
+  prompt stays silent. Selecting an unregistered `RUN_ADAPTER` still fails when
+  the platform resolves the backend.
+
+## Out of scope
+
+Run sizes do not currently change compute pricing, provide aggregate admission
+control or scheduler capacity guarantees, or guarantee host availability.
+Operators remain responsible for provisioning enough real capacity for their
+configured ceiling.

@@ -378,7 +378,7 @@ const SEED = `
 
 /**
  * The composite foreign keys into `spaces` (drizzle `0089`: a share's space and a connection's
- * origin, each pinned to its org; `0107`: a conversation's origin and the spaces it touched; `0127`:
+ * origin, each pinned to its org; `0107`: a conversation's origin and the spaces it touched; `0128`:
  * an OAuth client's home and its chosen spaces) postdate this script, which ran against a catalog
  * holding none and refuses one by design. Dropped for this file, as the level CHECKs are, and
  * re-added from their own definitions when it ends.
@@ -496,7 +496,7 @@ describe("scripts/migration/0003 — `app_` ids and the `application` vocabulary
     `);
     // 19 single-column FKs plus audit_events.space_id. Composite space FKs
     // (including run_reads and oauth_grant_states since 0113, and the OAuth
-    // client's home since 0127) are restored after this rehearsal of the
+    // client's home since 0128) are restored after this rehearsal of the
     // earlier 0003 schema.
     expect(survivors.length).toBe(20);
     expect(survivors.filter((r) => r.n !== 0)).toEqual([]);

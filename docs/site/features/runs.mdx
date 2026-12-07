@@ -186,18 +186,20 @@ The response adds readable names (`user_name`, `end_user_name`, `api_key_name`, 
 
 These are operator settings. The values below are the defaults. The variables are described in [Environment Variables](/self-hosting/environment-variables).
 
-| Limit                                                       | Default              | Setting                                                            |
-| ----------------------------------------------------------- | -------------------- | ------------------------------------------------------------------ |
-| Run timeout ceiling (a manifest `timeout` is clamped to it) | 1800 s               | `PLATFORM_RUN_LIMITS.timeout_ceiling_seconds`                      |
-| Timeout when the manifest declares none                     | 300 s                | fixed                                                              |
-| Concurrent runs per organization                            | 50                   | `PLATFORM_RUN_LIMITS.max_concurrent_per_org`                       |
-| Runs started per organization per minute                    | 200                  | `PLATFORM_RUN_LIMITS.per_org_global_rate_per_min`                  |
-| Agent memory and CPU ceiling                                | 1536 MiB, 2 vCPU     | `PLATFORM_RUN_LIMITS.agent_memory_ceiling_mb`, `agent_cpu_ceiling` |
-| Inline runs per minute                                      | 60                   | `INLINE_RUN_LIMITS.rate_per_min`                                   |
-| Inline manifest / prompt size                               | 65536 / 200000 bytes | `INLINE_RUN_LIMITS.manifest_bytes`, `prompt_bytes`                 |
-| Skills in an inline run                                     | 20                   | `INLINE_RUN_LIMITS.max_skills`                                     |
-| Inline shadow retention                                     | 30 days              | `INLINE_RUN_LIMITS.retention_days`                                 |
-| Files per run (input and output)                            | 200                  | `RUN_MAX_FILES`                                                    |
+| Limit                                                       | Default               | Setting                                            |
+| ----------------------------------------------------------- | --------------------- | -------------------------------------------------- |
+| Run timeout ceiling (a manifest `timeout` is clamped to it) | 1800 s                | `PLATFORM_RUN_LIMITS.timeout_ceiling_seconds`      |
+| Timeout when the manifest declares none                     | 300 s                 | fixed                                              |
+| Concurrent runs per organization                            | 50                    | `PLATFORM_RUN_LIMITS.max_concurrent_per_org`       |
+| Runs started per organization per minute                    | 200                   | `PLATFORM_RUN_LIMITS.per_org_global_rate_per_min`  |
+| Largest run size (memory and CPU)                           | `m`: 2048 MiB, 2 vCPU | `PLATFORM_RUN_LIMITS.max_run_size`                 |
+| Inline runs per minute                                      | 60                    | `INLINE_RUN_LIMITS.rate_per_min`                   |
+| Inline manifest / prompt size                               | 65536 / 200000 bytes  | `INLINE_RUN_LIMITS.manifest_bytes`, `prompt_bytes` |
+| Skills in an inline run                                     | 20                    | `INLINE_RUN_LIMITS.max_skills`                     |
+| Inline shadow retention                                     | 30 days               | `INLINE_RUN_LIMITS.retention_days`                 |
+| Files per run (input and output)                            | 200                   | `RUN_MAX_FILES`                                    |
+
+The memory and CPU of a run come from the agent's run size in the space, set in the **Run size** section of the agent's **Settings** tab and capped by `max_run_size`. See [Configuring run sizes](https://github.com/appstrate/appstrate/blob/main/docs/guides/configuring-run-sizes.md).
 
 Run boot and stall limits are covered in [Run liveness](/features/run-liveness).
 

@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING** — `AGENT_RESOURCES_META_KEY`, `AgentResourceHints` and `getAgentResourceHints` are removed from `@appstrate/core/validation`, and `agentManifestSchema` no longer validates `_meta["dev.appstrate/resources"]`. An agent manifest carries no memory or CPU request: a platform sizes a run from its own configuration. A manifest that still holds the key validates, like any other `_meta` entry the schema does not read.
 - **BREAKING** — `@appstrate/core/chat-message` refuses a user message whose `metadata.appstrate` is anything but `{ resume }`.
 - `INLINE_MANIFEST_RULE` (`@appstrate/core/run-and-wait-client`) no longer gives `integrations_configuration["@appstrate/platform"] = { tools: [] }` as a recipe: it tells the composer to leave the platform out of both tables, and to list `log` whenever it selects other platform tools.
 - **BREAKING** — `default_scopes` is no longer part of the integration manifest; auths declare `required_scopes` instead (`@afps-spec/schema` `^0.14.0`).
@@ -476,8 +477,7 @@ providerMessage? }` — the `<status> <JSON body>` envelope of a provider refusa
   strings. **`ValidationFieldError.line` / `.column`**
   (`@appstrate/core/api-errors`): the 1-based position of a file-level failure.
 - **`AGENT_UI_META_KEY`** (`@appstrate/core/validation`): `"dev.appstrate/ui"`,
-  the `_meta` key holding an agent's presentation (`color`), next to
-  `AGENT_RESOURCES_META_KEY`.
+  the `_meta` key holding an agent's presentation (`color`).
 - **`readAgentAppearance(manifest)`** (`@appstrate/core/validation`): an
   agent's identity tile, `{ icon, color }`, both always present — the manifest
   `icon` when it is a non-empty string, else `null`, and the `color` under

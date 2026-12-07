@@ -30,6 +30,7 @@ import {
   type ResolutionFieldError,
 } from "../lib/errors.ts";
 import { inputSettingsSchema } from "../lib/jsonb-schemas.ts";
+import type { RunSize } from "@appstrate/db/schema";
 import {
   getPackageDisplayName,
   orgOrSystemFilter,
@@ -53,6 +54,7 @@ import {
   placementRowJoin,
 } from "./package-placement.ts";
 import { getLatestVersionId } from "./package-versions.ts";
+import { assertRunSizeAllowed } from "./run-limits.ts";
 import {
   governingIntegrationManifest,
   readPublishedIntegrationManifests,
@@ -283,6 +285,7 @@ function spacePackageWire(
     generation_config: row.generationConfig,
     modelId: row.modelId,
     proxyId: row.proxyId,
+    run_size: row.runSize,
     enabled: row.enabled,
     installed_at: row.installedAt,
     updatedAt: row.updatedAt,
@@ -494,6 +497,7 @@ const spacePackageSelect = {
   generation_config: spacePackages.generationConfig,
   modelId: spacePackages.modelId,
   proxyId: spacePackages.proxyId,
+  run_size: spacePackages.runSize,
   enabled: spacePackages.enabled,
   installed_at: spacePackages.installedAt,
   updatedAt: spacePackages.updatedAt,
@@ -986,6 +990,8 @@ export interface SpacePackageSettings {
   modelId: string | null;
   generationConfig: import("@appstrate/core/model-generation").ModelGenerationSettings | null;
   proxyId: string | null;
+  /** The run size chosen here, or `null` for the default size. */
+  runSize: RunSize | null;
 }
 
 /**
@@ -1003,6 +1009,7 @@ export async function getSpacePackageSettings(
       generationConfig: spacePackages.generationConfig,
       modelId: spacePackages.modelId,
       proxyId: spacePackages.proxyId,
+      runSize: spacePackages.runSize,
     })
     .from(spacePackages)
     .innerJoin(packages, eq(packages.id, spacePackages.packageId))
@@ -1023,6 +1030,7 @@ export async function getSpacePackageSettings(
     modelId: row?.modelId ?? null,
     generationConfig: row?.generationConfig ?? null,
     proxyId: row?.proxyId ?? null,
+    runSize: row?.runSize ?? null,
   };
 }
 
@@ -1123,17 +1131,21 @@ export async function updateSpacePackage(
     modelId?: string | null;
     generationConfig?: import("@appstrate/core/model-generation").ModelGenerationSettings | null;
     proxyId?: string | null;
+    runSize?: RunSize | null;
     oauthClientDefault?: { authKey: string; clientId: string | null; keepExisting?: true };
   },
   /** `tx`: join the caller's transaction instead of opening one. */
   opts?: { requirePlacement?: boolean; tx?: Tx },
 ): Promise<void> {
+  // The operator ceiling binds every door; null clears the size and is always allowed.
+  if (updates.runSize) assertRunSizeAllowed(updates.runSize);
   const set: Partial<{
     updatedAt: Date;
     inputSettings: { values: Record<string, unknown>; locked: string[] };
     modelId: string | null;
     generationConfig: import("@appstrate/core/model-generation").ModelGenerationSettings | null;
     proxyId: string | null;
+    runSize: RunSize | null;
     oauthClientDefaults: SQL;
   }> = { updatedAt: new Date() };
   // The column's byte cap is enforced here, the one write path, not in a route schema.
@@ -1145,6 +1157,7 @@ export async function updateSpacePackage(
   if (updates.modelId !== undefined) set.modelId = updates.modelId;
   if (updates.generationConfig !== undefined) set.generationConfig = updates.generationConfig;
   if (updates.proxyId !== undefined) set.proxyId = updates.proxyId;
+  if (updates.runSize !== undefined) set.runSize = updates.runSize;
   const clientDefault = updates.oauthClientDefault;
   if (clientDefault !== undefined) {
     set.oauthClientDefaults =
@@ -1192,6 +1205,7 @@ export async function updateSpacePackage(
           ? { generationConfig: updates.generationConfig }
           : {}),
         ...(updates.proxyId !== undefined ? { proxyId: updates.proxyId } : {}),
+        ...(updates.runSize !== undefined ? { runSize: updates.runSize } : {}),
         ...(clientDefault?.clientId
           ? { oauthClientDefaults: { [clientDefault.authKey]: clientDefault.clientId } }
           : {}),

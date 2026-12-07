@@ -122,7 +122,6 @@ The fields the platform reads:
 | `dependencies.skills` / `integrations`    | Flat maps of package id to semver range.                                                                                                                                                                                                                                                                                                                  |
 | `integrations_configuration.<id>`         | Per-integration selection: `tools`, `scopes`, `auth_key`. Every key must match a declared integration dependency.                                                                                                                                                                                                                                         |
 | `icon`, `_meta["dev.appstrate/ui"].color` | Optional visual identity of the agent in the web app (Preview): `icon` is `lucide:<name>`, `emoji:<emoji>` or an inline `data:image/webp` or `data:image/png` image, `color` is `neutral`, `transparent` (no tile colour), `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink` or `orange`. Without a `color`, one is derived from the agent id. |
-| `_meta["dev.appstrate/resources"]`        | Optional memory and CPU hints. See [Configuring agent resources](https://github.com/appstrate/appstrate/blob/main/docs/guides/configuring-agent-resources.md).                                                                                                                                                                                            |
 
 The platform validates manifests on every write path.
 
@@ -205,7 +204,9 @@ curl -X PATCH https://your-instance/api/agents/@acme/support-triage/model \
 
 Pass `"modelId": null` to go back to the organization default. Models and provider credentials are covered in [LLM Models](/integrations/llm-models). The proxy cascade is in [Proxies](/features/proxies).
 
-The same per-space settings are also available through `PATCH /api/spaces/{id}/packages/{scope}/{name}` (`modelId`, `proxyId`, `generation_config`) and read back, resolved, by `GET /api/spaces/{id}/packages/{scope}/{name}/run-config`.
+The memory and CPU of a run come from the agent's **run size** in the space: `s`, `m` (default), `l` or `xl`, bounded by the operator ceiling `PLATFORM_RUN_LIMITS.max_run_size`. Set it in the **Run size** section of the agent's **Settings** tab, or with `PUT /api/agents/{scope}/{name}/run-size` (`{ "run_size": "l" }`, `null` for the default). Both need `agents:configure`. See [Configuring run sizes](https://github.com/appstrate/appstrate/blob/main/docs/guides/configuring-run-sizes.md).
+
+The same per-space settings are also available through `PATCH /api/spaces/{id}/packages/{scope}/{name}` (`modelId`, `proxyId`, `generation_config`, `run_size`) and read back, resolved, by `GET /api/spaces/{id}/packages/{scope}/{name}/run-config`.
 
 ## Running an agent
 

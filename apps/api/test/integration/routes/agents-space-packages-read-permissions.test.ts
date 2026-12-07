@@ -3,9 +3,9 @@
 /**
  * RBAC on the agent-config + space-package READ surface.
  *
- * Five GETs shipped without the `requirePermission` guard their siblings
- * carry: the agent list, `…/proxy`, `…/model`, and the two
- * `/api/spaces/:id/packages` reads. The `router.use` guards on the
+ * The agent-config GETs (the agent list, `…/proxy`, `…/run-size`, `…/model`)
+ * and the two `/api/spaces/:id/packages` reads each carry a `requirePermission`
+ * guard. The `router.use` guards on the
  * spaces router only prove the space belongs to the org — org ownership is
  * not authorization.
  *
@@ -38,7 +38,7 @@ interface Route {
 }
 
 /**
- * The three agent-config GETs. The list and `…/model` also open to
+ * The agent-config GETs. The list and `…/model` also open to
  * `agents:run` (the summary read, RBAC spec §3.4), which none of the keys
  * below holds — so each case still isolates `agents:read`.
  */
@@ -46,6 +46,7 @@ function agentReadRoutes(): Route[] {
   return [
     { label: "agents list", path: "/api/agents" },
     { label: "agent proxy", path: `/api/agents/${AGENT_ID}/proxy` },
+    { label: "agent run size", path: `/api/agents/${AGENT_ID}/run-size` },
     { label: "agent model", path: `/api/agents/${AGENT_ID}/model` },
   ];
 }
@@ -153,6 +154,8 @@ describe("agent-config + space-package GET routes — read permission", () => {
     for (const path of [
       `/api/agents/${AGENT_ID}/proxy`,
       "/api/agents/@testorg/no-such-agent/proxy",
+      `/api/agents/${AGENT_ID}/run-size`,
+      "/api/agents/@testorg/no-such-agent/run-size",
       `/api/agents/${AGENT_ID}/model`,
       "/api/agents/@testorg/no-such-agent/model",
     ]) {
@@ -161,7 +164,7 @@ describe("agent-config + space-package GET routes — read permission", () => {
     }
   });
 
-  it("keeps a plain member session at 200 on all five routes", async () => {
+  it("keeps a plain member session at 200 on every route", async () => {
     // The fix must not move the common path: `member` holds `agents:read`
     // and `spaces:read`, and neither route family is admin-grade.
     const member = await createTestUser();

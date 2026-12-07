@@ -37,6 +37,8 @@ import {
   seedSpacePackage,
 } from "../../helpers/seed.ts";
 import { signRunToken, parseSignedToken } from "../../../src/lib/run-token.ts";
+import { updateSpacePackage } from "../../../src/services/space-packages.ts";
+import { _setRunLimitsForTesting } from "../../../src/services/run-limits.ts";
 
 // ─── ModelNotConfiguredError ────────────────────────────────
 
@@ -254,6 +256,30 @@ describe("buildRunContext generation settings", () => {
     await expect(build(await flashModel(false), { reasoning_level: "medium" })).rejects.toThrow(
       ModelGenerationError,
     );
+  });
+
+  it("sizes the run from the size stored for the agent in the space, under the ceiling", async () => {
+    const modelId = await flashModel(false);
+    const space = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+    expect((await build(modelId, {})).plan.resources.effective).toEqual({ memoryMb: 2048, cpu: 2 });
+
+    await updateSpacePackage(space, agentId, { runSize: "s" });
+    const sized = await build(modelId, {});
+    expect(sized.plan.resources.effective).toEqual({ memoryMb: 1024, cpu: 1 });
+    expect(sized.plan.resources.workload).toEqual({
+      memoryBytes: 1024 * 1024 * 1024,
+      nanoCpus: 1_000_000_000,
+    });
+
+    // A stored size the ceiling no longer allows runs at the ceiling: it was
+    // written while the ceiling allowed it, then the operator lowered it.
+    _setRunLimitsForTesting({ max_run_size: "xl" }, {});
+    try {
+      await updateSpacePackage(space, agentId, { runSize: "xl" });
+    } finally {
+      _setRunLimitsForTesting({}, {});
+    }
+    expect((await build(modelId, {})).plan.resources.effective).toEqual({ memoryMb: 2048, cpu: 2 });
   });
 
   /** A model Pi keeps no record of, declared reasoning by the org (#1736). */

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The access of an integration OAuth client over HTTP (migration 0127): who may move it
+ * The access of an integration OAuth client over HTTP (migration 0128): who may move it
  * (`PUT /api/integrations/{pkg}/oauth-clients/{id}/access`), what narrowing it does to the
  * connections it minted, how the reach of the minting client bounds where a member's connection
  * serves, what a space deletion does to the clients homed there, and what the two client lists show

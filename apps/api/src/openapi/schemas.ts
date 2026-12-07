@@ -7,6 +7,7 @@ import {
   orgRoleEnum,
   packageSourceValues,
   packageTypeValues,
+  RUN_SIZES,
   runOriginValues,
   scheduleDisabledReasonValues,
 } from "@appstrate/db/schema";
@@ -904,6 +905,7 @@ export const schemas = {
       "generation_config",
       "modelId",
       "proxyId",
+      "run_size",
       "enabled",
       "installed_at",
       "updatedAt",
@@ -919,6 +921,12 @@ export const schemas = {
       },
       modelId: { type: ["string", "null"], description: "Model override for this space" },
       proxyId: { type: ["string", "null"], description: "Proxy override for this space" },
+      run_size: {
+        type: ["string", "null"],
+        enum: [...RUN_SIZES, null],
+        description:
+          "Run size chosen for the agent in this space: the memory and CPU its runs get. `null` runs the instance's default size.",
+      },
       enabled: { type: "boolean" },
       installed_at: { type: "string", format: "date-time" },
       updatedAt: { type: "string", format: "date-time" },

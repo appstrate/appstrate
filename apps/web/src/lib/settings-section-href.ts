@@ -2,7 +2,8 @@
 
 // Paramètres section URLs: the section in the query, the tab in the hash. A link carries
 // nothing else from the page it leaves, so a modal open there does not follow.
-export type ConfigurationSection = "model" | "proxy" | "inputs" | "connections" | "schedules";
+export type ConfigurationSection =
+  "model" | "proxy" | "size" | "inputs" | "connections" | "schedules";
 
 export const AGENT_DEFINITION_SECTIONS = ["general", "schema", "skills", "integrations"] as const;
 

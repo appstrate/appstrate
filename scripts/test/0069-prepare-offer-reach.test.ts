@@ -3,8 +3,8 @@
 /**
  * Script `0069` on a database at drizzle `0125` (beta.74's last entry, where it runs in production):
  * deletes the system rows no offer reaches in a personal space, flags beta.74's unflagged offer
- * rows, writes the switched-off rows and turns every offer `on_by_default`, so drizzle `0126` and
- * `0127` then apply and change no answer.
+ * rows, writes the switched-off rows and turns every offer `on_by_default`, so drizzle `0126`,
+ * `0127` and `0128` then apply and change no answer.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -150,7 +150,7 @@ describe("0069 — prepare the offer reach", () => {
       { id: "sch_0069_mine_off", enabled: false, disabled_reason: null, next_run_at: null },
       { id: "sch_0069_team", enabled: true, disabled_reason: null, next_run_at: expect.any(Date) },
     ]);
-    // Every offer is now `on_by_default`, so drizzle 0127 applies; the other org is untouched.
+    // Every offer is now `on_by_default`, so drizzle 0128 applies; the other org is untouched.
     expect(await query(dataDir, OFFERS)).toEqual(offers(() => "on_by_default"));
     expect(
       await query(
@@ -185,11 +185,12 @@ describe("0069 — prepare the offer reach", () => {
       "rows deleted (no offer): 0, schedules disabled: 0, rows flagged placed_by_offer: 0, offers turned on_by_default: 0, switched-off rows written: 0",
     );
 
-    // The release's migrations then apply from `0125`: `0127`'s guard no longer refuses.
+    // The release's migrations then apply from `0125`: `0128`'s guard no longer refuses.
     await inspectDataDir(dataDir, async (pg) => {
       for (const file of [
         "0126_integration_clients_and_model_connections",
-        "0127_space_reach",
+        "0127_space_package_run_size",
+        "0128_space_reach",
       ] as const) {
         const migration = await Bun.file(
           new URL(`../../packages/db/drizzle/${file}.sql`, import.meta.url),
@@ -202,10 +203,10 @@ describe("0069 — prepare the offer reach", () => {
     });
   }, 60_000);
 
-  it("on a database past drizzle 0127 says so and writes nothing", async () => {
-    const lines = run(await floorDatabase("0127_space_reach", ""), true);
+  it("on a database past drizzle 0128 says so and writes nothing", async () => {
+    const lines = run(await floorDatabase("0128_space_reach", ""), true);
     expect(lines.at(-1)).toBe(
-      "0069: nothing to do — drizzle 0127 is applied (`org_package_offers.mode` is gone).",
+      "0069: nothing to do — drizzle 0128 is applied (`org_package_offers.mode` is gone).",
     );
     expect(lines.join("\n")).not.toContain("APPLIED");
   }, 60_000);

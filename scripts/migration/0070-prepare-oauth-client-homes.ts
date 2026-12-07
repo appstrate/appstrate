@@ -4,12 +4,12 @@
 /**
  * 0070 — prepare the OAuth clients for their home space (#2578). Run with this release, after
  * `0069`, app stopped, `pg_dump` taken, on the database still at the previous schema: drizzle
- * `0127` homes every org-tier client in its organization's default space, and refuses to apply
+ * `0128` homes every org-tier client in its organization's default space, and refuses to apply
  * while that would give a default space two adoptions of one platform client.
  *
  *   set -a && . ./.env && set +a && bun scripts/migration/0070-prepare-oauth-client-homes.ts [--apply]
  *
- * Dry run by default (rolled back); a second `--apply` writes nothing; past `0127` it says so and
+ * Dry run by default (rolled back); a second `--apply` writes nothing; past `0128` it says so and
  * writes nothing. One transaction: for every platform client (`system_client_ref`) adopted both by
  * an organization (org tier) and by its default space, the space's adoption is merged into the
  * organization's, which keeps reaching every space:
@@ -56,7 +56,7 @@ export async function runPrepareOAuthClientHomes(options: {
       );
       if (!schema!.has_space_id) {
         out(
-          "drizzle 0127 is applied (`integration_oauth_clients.space_id` is gone): nothing left to do.",
+          "drizzle 0128 is applied (`integration_oauth_clients.space_id` is gone): nothing left to do.",
         );
         noop = true;
         return;

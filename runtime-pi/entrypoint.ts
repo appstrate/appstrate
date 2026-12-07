@@ -258,11 +258,31 @@ async function emitError(message: string, data?: Record<string, unknown>): Promi
 }
 
 /**
+ * Boot breadcrumbs in flight. Each one is a round trip to the platform through
+ * the sidecar forward proxy, so none is awaited where it is emitted: the sink
+ * stamps the sequence number synchronously and the ingestion endpoint reorders
+ * by it (run-event-ingestion.ts), which keeps the run log in emit order.
+ * {@link settleBootEvents} joins them before the next event that must follow
+ * the trail — "runtime ready", or the error of a boot that dies.
+ */
+const bootEvents: Promise<void>[] = [];
+
+function trackBootEvent(emit: Promise<void>): void {
+  // Best-effort, like every boot breadcrumb: a sink hiccup must not abort a run.
+  bootEvents.push(emit.catch(() => {}));
+}
+
+async function settleBootEvents(): Promise<void> {
+  await Promise.all(bootEvents);
+}
+
+/**
  * Fatal bootstrap failure. Emits one `appstrate.error`, attempts to
  * finalize the run as `failed`, and exits. `finalize` is best-effort —
  * server-side synthesis covers the case where even finalize POST fails.
  */
 async function die(message: string, data?: Record<string, unknown>): Promise<never> {
+  await settleBootEvents();
   await emitError(message, data);
   try {
     await sink.finalize({ ...emptyRunResult(), status: "failed", error: { message } });
@@ -286,10 +306,8 @@ async function die(message: string, data?: Record<string, unknown>): Promise<nev
  * an agent's freeform stdout lines together). These are discrete phase markers,
  * not stdout — the `data` marker keeps each on its own log entry.
  */
-async function progress(message: string, data?: Record<string, unknown>): Promise<void> {
-  await emitBootProgress(sink, AGENT_RUN_ID!, message, {
-    data: { boot: true, ...data },
-  }).catch(() => {});
+function progress(message: string, data?: Record<string, unknown>): void {
+  trackBootEvent(emitBootProgress(sink, AGENT_RUN_ID!, message, { data: { boot: true, ...data } }));
 }
 
 const exists = (p: string) =>
@@ -323,17 +341,10 @@ const extensionFactories: ExtensionFactory[] = [];
 // (timeOrigin), so it quantifies the cold-start gap the dashboard otherwise
 // shows as dead air before the run goes `running`.
 //
-// Fire-and-forget: this POST rides the sidecar's forward proxy (the agent's
-// only route out), which boots in parallel — awaiting it serializes
-// the whole boot behind the proxy coming up (~2s of HttpSink backoff on a
-// cold host). Provisioning below retries through the same proxy, so nothing
-// downstream depends on this event having landed. Ordering is safe: the sink
-// stamped this event sequence 1 at emit time, and the ingestion endpoint
-// buffers any later-sequence arrivals until it lands, then drains in order
-// (run-event-ingestion.ts) — worst case the dashboard shows the boot trail
-// as one burst instead of a trickle, exactly what the old awaited POST
-// produced anyway (nothing was emitted at all until it succeeded).
-void progress(`runtime starting (${Math.round(performance.now())}ms cold start)`, {
+// Not awaited (see `trackBootEvent`): this POST rides the sidecar's forward
+// proxy, which boots in parallel, and nothing downstream depends on it having
+// landed — provisioning below retries through the same proxy.
+progress(`runtime starting (${Math.round(performance.now())}ms cold start)`, {
   coldStartMs: Math.round(performance.now()),
 });
 
@@ -382,7 +393,19 @@ const provisionDeps: ProvisionDeps = {
   workspace: WORKSPACE,
   die,
 };
-await Promise.all([provisionWorkspace(provisionDeps), provisionFiles(provisionDeps)]);
+await Promise.all([
+  provisionWorkspace({
+    ...provisionDeps,
+    // The bundle GET is the first request to cross the sidecar forward proxy:
+    // its attempt count and time-to-headers are the agent's wait for the proxy
+    // to bind, the part of `provisioningMs` that is not download.
+    onResponse: ({ attempts, elapsedMs }) => {
+      phaseTimings.provisionAttempts = attempts;
+      phaseTimings.provisionHeadersMs = Math.round(elapsedMs);
+    },
+  }),
+  provisionFiles(provisionDeps),
+]);
 
 // The bundle is unconditionally present here: `provisionWorkspace` above either
 // wrote `agent-package.afps` into the workspace or called `die()` (process.exit)
@@ -401,8 +424,10 @@ const [, bundle] = await Promise.all([
 ]);
 
 phaseTimings.provisioningMs = Math.round(performance.now() - provisionStart);
-await progress("workspace initialized · agent package read", {
+progress("workspace initialized · agent package read", {
   provisioningMs: phaseTimings.provisioningMs,
+  provisionAttempts: phaseTimings.provisionAttempts,
+  provisionHeadersMs: phaseTimings.provisionHeadersMs,
 });
 
 // --- 2b. Phase B: materialise .pi/ layout + dynamic-import tools ---
@@ -441,7 +466,7 @@ await removeAgentPackage({ workspace: WORKSPACE, die });
 phaseTimings.bundlePrepareMs = Math.round(performance.now() - bundlePrepareStart);
 // No extension count here: `extensionFactories` stays empty until the sidecar's
 // MCP tools are wired below. The total is emitted on `runtime ready`.
-await progress("bundle loaded", { bundlePrepareMs: phaseTimings.bundlePrepareMs });
+progress("bundle loaded", { bundlePrepareMs: phaseTimings.bundlePrepareMs });
 
 // The agent's declared output schema: its presence gives the run the `output`
 // tool, built by the PiRunner (`outputSchema` option).
@@ -460,7 +485,7 @@ const sidecarUrl = env.sidecarUrl;
 const sidecarAuthToken = env.sidecarAuthToken;
 
 let mcpClient: AppstrateMcpClient;
-await progress("connecting to sidecar");
+progress("connecting to sidecar");
 const mcpConnectStart = performance.now();
 try {
   // Retry the initial MCP handshake — the platform starts the agent
@@ -506,7 +531,7 @@ try {
 }
 
 phaseTimings.mcpConnectMs = Math.round(performance.now() - mcpConnectStart);
-await progress("MCP connected", { mcpConnectMs: phaseTimings.mcpConnectMs });
+progress("MCP connected", { mcpConnectMs: phaseTimings.mcpConnectMs });
 
 // --- 2c-bis. Integration boot gate + per-phase observability ---
 // The sidecar booted each declared integration in parallel with this
@@ -529,10 +554,12 @@ if ("error" in bootResult) {
   const bootReport = bootResult.report;
   unavailableTools = unavailableToolsNote(bootReport.spawned);
   for (const crumb of bootReport.breadcrumbs) {
-    await emitBootProgress(sink, AGENT_RUN_ID!, crumb.message, {
-      level: crumb.level,
-      ...(crumb.data ? { data: crumb.data } : {}),
-    }).catch(() => {});
+    trackBootEvent(
+      emitBootProgress(sink, AGENT_RUN_ID!, crumb.message, {
+        level: crumb.level,
+        ...(crumb.data ? { data: crumb.data } : {}),
+      }),
+    );
   }
   if (!bootReport.ok) {
     const summary = bootReport.failed
@@ -622,6 +649,7 @@ if ((await piSdkWarmup) === null) {
   }
 }
 
+await settleBootEvents();
 await emitRuntimeReady(sink, AGENT_RUN_ID, {
   extensions: extensionFactories.length,
   bootDurationMs: performance.now(),

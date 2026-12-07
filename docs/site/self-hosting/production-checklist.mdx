@@ -60,7 +60,7 @@ The full recipes and pitfalls are in [AUTH_MODES.md](https://github.com/appstrat
 
 ## Review the limits
 
-The defaults are conservative: 200 run launches per minute and 50 concurrent runs per organization, a 30 minute run ceiling, and 1536 MiB and 2 vCPU per run. Override only what you need, in `PLATFORM_RUN_LIMITS` and `INLINE_RUN_LIMITS`. Lower `timeout_ceiling_seconds` if your agents never need 30 minutes. Pair rate limiting with Redis, otherwise limits are per process and reset on restart. See [Rate Limits](/self-hosting/rate-limits).
+The defaults are conservative: 200 run launches per minute and 50 concurrent runs per organization, a 30 minute run ceiling, and 2048 MiB and 2 vCPU per run. Override only what you need, in `PLATFORM_RUN_LIMITS` and `INLINE_RUN_LIMITS`. Lower `timeout_ceiling_seconds` if your agents never need 30 minutes. Pair rate limiting with Redis, otherwise limits are per process and reset on restart. See [Rate Limits](/self-hosting/rate-limits).
 
 ## Pin image versions
 

@@ -491,6 +491,93 @@ describe("signedGetWithRetry", () => {
     expect(res.status).toBe(200);
     expect(config.lastSigOk).toBe(true);
   });
+
+  it("reports which attempt got the response and how long it took", async () => {
+    let calls = 0;
+    config.files = () => {
+      calls += 1;
+      return calls < 3
+        ? new Response("warming up", { status: 503 })
+        : new Response("ok", { status: 200 });
+    };
+    const ws = await tempWorkspace();
+    const { die } = makeDie();
+    const url = `${base}/api/runs/run_test/files`;
+    const seen: { url: string; attempts: number; elapsedMs: number }[] = [];
+    const res = await signedGetWithRetry(url, {
+      ...deps(ws, die),
+      sleep: async () => {},
+      onResponse: (info) => seen.push(info),
+    });
+    expect(res.status).toBe(200);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.url).toBe(url);
+    expect(seen[0]!.attempts).toBe(3);
+    expect(seen[0]!.elapsedMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("polls flat while nothing answers, without spending the attempt budget", async () => {
+    // A proxy still binding: `fetch` throws (connection refused) rather than
+    // answering. Five refusals must not consume a 2-attempt budget.
+    let calls = 0;
+    const fetchFn = (async (..._args: Parameters<typeof fetch>) => {
+      calls += 1;
+      if (calls <= 5) throw new Error("ConnectionRefused");
+      return new Response("ok", { status: 200 });
+    }) as typeof fetch;
+    const ws = await tempWorkspace();
+    const { die } = makeDie();
+    const sleeps: number[] = [];
+    const seen: { attempts: number }[] = [];
+    const res = await signedGetWithRetry(`${base}/api/runs/run_test/files`, {
+      ...deps(ws, die),
+      fetchFn,
+      maxAttempts: 2,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+      onResponse: (info) => seen.push(info),
+    });
+    expect(res.status).toBe(200);
+    expect(sleeps).toEqual([50, 50, 50, 50, 50]);
+    expect(seen[0]!.attempts).toBe(6);
+  });
+
+  it("falls back to the attempt budget once the flat poll is spent", async () => {
+    let calls = 0;
+    const fetchFn = (async (..._args: Parameters<typeof fetch>) => {
+      calls += 1;
+      throw new Error("ConnectionRefused");
+    }) as unknown as typeof fetch;
+    const ws = await tempWorkspace();
+    const { die } = makeDie();
+    await expect(
+      signedGetWithRetry(`${base}/api/runs/run_test/files`, {
+        ...deps(ws, die),
+        fetchFn,
+        maxAttempts: 2,
+        sleep: async () => {},
+      }),
+    ).rejects.toThrow(/failed after 2 attempts: ConnectionRefused/);
+    // 100 flat polls, then the 2 budgeted attempts.
+    expect(calls).toBe(102);
+  });
+
+  it("does not report when the retry budget is exhausted", async () => {
+    config.files = () => new Response("down", { status: 503 });
+    const ws = await tempWorkspace();
+    const { die } = makeDie();
+    const seen: unknown[] = [];
+    await expect(
+      signedGetWithRetry(`${base}/api/runs/run_test/files`, {
+        ...deps(ws, die),
+        maxAttempts: 2,
+        sleep: async () => {},
+        onResponse: (info) => seen.push(info),
+      }),
+    ).rejects.toThrow(/failed after 2 attempts/);
+    expect(seen).toHaveLength(0);
+  });
 });
 
 /**

@@ -4,13 +4,13 @@
 /**
  * 0069 — prepare the data for the offer reach (#2569). Run with this release's image (or checkout),
  * app stopped, `pg_dump` taken, against a database still at drizzle `0125` (beta.74's last), BEFORE
- * the migrations: `0127` refuses to apply while an `available` offer or an unflagged
+ * the migrations: `0128` refuses to apply while an `available` offer or an unflagged
  * system-integration row in a personal space remains, and a refused boot leaves the database at
- * `0125`. A staging that already refused at `0127`: run this, then restart.
+ * `0125`. A staging that already refused at `0128`: run this, then restart.
  *
  *   set -a && . ./.env && set +a && bun scripts/migration/0069-prepare-offer-reach.ts [--apply]
  *
- * Dry run by default; a second `--apply`, or a run past `0127`, writes nothing. One transaction:
+ * Dry run by default; a second `--apply`, or a run past `0128`, writes nothing. One transaction:
  * 1. In personal spaces, delete the system-package rows no offer of the organization reaches
  *    (beta.74 left them when an offer was withdrawn), disabling the schedules armed on them as
  *    `withdrawPlacements` does (`package_removed`).
@@ -18,7 +18,7 @@
  *    (a personal space, outside the package's home, not active by default). No decision changes.
  * 3. For each `available` offer, write a switched-off row (`enabled = false`) in every space of
  *    the organization where beta.74 ran the package off with no row, then turn the offer
- *    `on_by_default` so `0127` changes no space's answer. Audited by the `system` actor as
+ *    `on_by_default` so `0128` changes no space's answer. Audited by the `system` actor as
  *    `package.offer_mode_changed` (beta.74's name, on purpose: the release renames it) with
  *    `after.reason: offer_reach` and `after.switchedOffSpaceIds`.
  * "Active by default" is `ACTIVE_BY_DEFAULT`.
@@ -40,7 +40,7 @@ const ACTIVE_BY_DEFAULT = sql`(p.source = 'system' AND (p.type <> 'integration'
 const PLACED_BY_OFFER = sql`(p.home_space_id IS DISTINCT FROM s.id AND (p.source IS DISTINCT FROM 'system'
   OR (s.owner_user_id IS NOT NULL AND NOT ${ACTIVE_BY_DEFAULT})))`;
 
-/** A personal-space row of a system package that no offer of its organization reaches (`0127` maps every offer to all personal spaces). */
+/** A personal-space row of a system package that no offer of its organization reaches (`0128` maps every offer to all personal spaces). */
 const UNREACHED = sql`(p.source = 'system' AND s.owner_user_id IS NOT NULL
   AND p.home_space_id IS DISTINCT FROM s.id AND NOT ${ACTIVE_BY_DEFAULT}
   AND NOT EXISTS (SELECT 1 FROM org_package_offers o WHERE o.org_id = s.org_id AND o.package_id = p.id))`;
@@ -168,7 +168,7 @@ async function runPrepareOfferReach(options: {
     return;
   }
   if (noop) {
-    out("0069: nothing to do — drizzle 0127 is applied (`org_package_offers.mode` is gone).");
+    out("0069: nothing to do — drizzle 0128 is applied (`org_package_offers.mode` is gone).");
     return;
   }
   out(apply ? "0069: APPLIED — committed." : "0069: DRY RUN — nothing to write.");

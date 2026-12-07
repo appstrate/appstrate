@@ -701,6 +701,7 @@ export async function triggerScheduledRun(
         generationConfig: packageSettings.generationConfig,
         generationConfigOverride: row.generationConfigOverride ?? null,
         proxyId: finalProxyId,
+        runSize: packageSettings.runSize,
         overrideVersionLabel,
         scheduleId,
         spaceId,
