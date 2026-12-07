@@ -11,30 +11,42 @@ import { useOverviewMode } from "../../hooks/use-overview-mode";
  * line: only the execution doors refuse a switched-off agent. The button shows only with the
  * `activation` grant from the library row (RBAC spec §3.6); otherwise the banner states the
  * blockage alone. Silent in « Tous les espaces »: the header names the spaces the agent runs in,
- * and Actions › « Activer dans… » asks the space.
+ * and Actions › « Activer dans… » asks the space. Stays mounted once the agent runs: the question
+ * « Activer » opened (the integrations it still lacks) outlives the line that asked it.
  */
-export function AgentInactiveAlert({ packageId }: { packageId: string }) {
+export function AgentInactiveAlert({
+  packageId,
+  inactive,
+}: {
+  packageId: string;
+  /** The agent is placed here and switched off. */
+  inactive: boolean;
+}) {
   const { t } = useTranslation("agents");
   const { on: overview } = useOverviewMode();
-  const { mayActivate, activate, pending, dialog } = usePackageActivationFlow(packageId);
+  const { mayActivate, activate, pending, dialog } = usePackageActivationFlow(packageId, {
+    enabled: inactive,
+  });
 
   if (overview) return null;
 
   return (
     <>
-      <Alert
-        variant="destructive"
-        className="mb-4"
-        action={
-          mayActivate && (
-            <Button size="sm" disabled={pending} onClick={() => activate()}>
-              {t("detail.activate")}
-            </Button>
-          )
-        }
-      >
-        <AlertTitle>{t("detail.deactivatedHere")}</AlertTitle>
-      </Alert>
+      {inactive && (
+        <Alert
+          variant="destructive"
+          className="mb-4"
+          action={
+            mayActivate && (
+              <Button size="sm" disabled={pending} onClick={() => activate()}>
+                {t("detail.activate")}
+              </Button>
+            )
+          }
+        >
+          <AlertTitle>{t("detail.deactivatedHere")}</AlertTitle>
+        </Alert>
+      )}
       {dialog}
     </>
   );

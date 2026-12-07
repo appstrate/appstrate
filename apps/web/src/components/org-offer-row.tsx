@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
 import type { LibraryPackageItem } from "../hooks/use-library";
+import { useUrlModal } from "../hooks/use-url-modal";
+import { SkeletonLine } from "./skeleton-line";
 import { useSpaces } from "../hooks/use-spaces";
 import { mayOpenAudience } from "../lib/catalogue-gates";
 import {
@@ -12,16 +13,17 @@ import {
   placedTeamSpaces,
   teamSpacePredicate,
 } from "../lib/org-offer-change";
-import { PackageAudienceDialog } from "./package-audience/audience-dialog";
+import { ACCESS_PARAM } from "./package-audience/audience-dialog";
 
 /**
  * « Qui peut l'utiliser · <espaces personnels> · <espaces d'équipe> »: the package's audience, with
- * « Modifier » opening « Accès » for a reader who may change it (`mayOpenAudience`); read-only for
- * anyone else while an offer stands, absent otherwise.
+ * « Modifier » opening « Accès » (`?access=`, the dialog the page's Actions menu mounts) for a
+ * reader who may change it (`mayOpenAudience`); read-only for anyone else while an offer stands,
+ * absent otherwise.
  */
 export function OrgOfferRow({ item }: { item: LibraryPackageItem }) {
   const { t } = useTranslation("settings");
-  const [editing, setEditing] = useState(false);
+  const access = useUrlModal(ACCESS_PARAM);
   const listing = useSpaces();
   const editable = mayOpenAudience(item);
   const defaultActive = item.active_by_default && !item.org_offer;
@@ -29,53 +31,55 @@ export function OrgOfferRow({ item }: { item: LibraryPackageItem }) {
   const offer = item.org_offer ?? NO_OFFER;
   const isTeamSpace = teamSpacePredicate(listing.data);
   return (
-    <>
-      <div
-        className="border-border flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm"
-        data-testid="package-audience-row"
-      >
-        <div className="min-w-0">
-          {defaultActive ? (
-            <>
-              <p className="font-medium">{t("catalogue.orgOffer.defaultActive")}</p>
-              <p className="text-muted-foreground mt-0.5 text-xs">
-                {t("catalogue.orgOffer.defaultActiveHelp")}
-              </p>
-            </>
-          ) : (
-            <p>
-              <span className="text-muted-foreground">{t("audience.label")} · </span>
-              <span className="font-medium">
-                {t(PERSONAL_SPACES_KEYS[offer.personal_spaces].label)} ·{" "}
-                {offer.all_team_spaces
-                  ? t("teamSpaces.all")
-                  : t("audience.teams.count", {
-                      count: placedTeamSpaces(item.placements, isTeamSpace),
-                    })}
-              </span>
+    <div
+      className="border-border flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm"
+      data-testid="package-audience-row"
+    >
+      <div className="min-w-0">
+        {defaultActive ? (
+          <>
+            <p className="font-medium">{t("catalogue.orgOffer.defaultActive")}</p>
+            <p className="text-muted-foreground mt-0.5 text-xs">
+              {t("catalogue.orgOffer.defaultActiveHelp")}
             </p>
-          )}
-        </div>
-        {editable && (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="shrink-0"
-            aria-label={t("audience.edit", { package: item.name || item.id })}
-            onClick={() => setEditing(true)}
-          >
-            {t("audience.editAction")}
-          </Button>
+          </>
+        ) : (
+          <p>
+            <span className="text-muted-foreground">{t("audience.label")} · </span>
+            <span className="font-medium">
+              {t(PERSONAL_SPACES_KEYS[offer.personal_spaces].label)} ·{" "}
+              {offer.all_team_spaces
+                ? t("teamSpaces.all")
+                : t("audience.teams.count", {
+                    count: placedTeamSpaces(item.placements, isTeamSpace),
+                  })}
+            </span>
+          </p>
         )}
       </div>
-      {editing && (
-        <PackageAudienceDialog
-          item={item}
-          mayMoveHome={item.home_writable}
-          onClose={() => setEditing(false)}
-        />
+      {editable && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="shrink-0"
+          aria-label={t("audience.edit", { package: item.name || item.id })}
+          onClick={() => access.open(item.id)}
+        >
+          {t("audience.editAction")}
+        </Button>
       )}
-    </>
+    </div>
+  );
+}
+
+/** {@link OrgOfferRow} while the organization library loads: its frame, one line and the button's height. */
+export function OrgOfferRowSkeleton() {
+  return (
+    <div className="border-border flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm">
+      <div className="flex min-h-8 min-w-0 items-center">
+        <SkeletonLine className="w-56 text-sm" />
+      </div>
+    </div>
   );
 }

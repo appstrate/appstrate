@@ -10,7 +10,7 @@ import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { availabilityLabel } from "../../lib/package-availability";
 import { DetailSectionCard } from "../detail-section-card";
 import { OperationalStat } from "../operational-stat";
-import { OrgOfferRow } from "../org-offer-row";
+import { OrgOfferRow, OrgOfferRowSkeleton } from "../org-offer-row";
 import { SkeletonLine } from "../skeleton-line";
 import { useCatalogueEntry } from "./catalogue-link";
 
@@ -37,15 +37,17 @@ export function AvailabilityCard({
   // The org-wide library row is read only where the audience line can stand.
   const { org_offer, org_offerable, active_by_default } = availability;
   const audienceShown = org_offer !== null || org_offerable || active_by_default;
-  const orgLibrary = useCatalogueLibrary({ enabled: audienceShown }).data;
-  const row = audienceShown ? libraryRow(orgLibrary, packageId) : undefined;
+  const library = useCatalogueLibrary({ enabled: audienceShown });
+  const row = audienceShown ? libraryRow(library.data, packageId) : undefined;
+  const audienceLoading = audienceShown && library.isLoading;
   return (
     <DetailSectionCard title={t("packages.availability.title")} icon={Share2} bodyClassName="p-0">
       <dl className="divide-y">
         <OperationalStat label={t("packages.availability.here")} value={t(key, params)} size="sm" />
       </dl>
-      {(row || catalogue) && (
-        <div className="flex flex-col gap-3 border-t p-4 empty:hidden">
+      {(row || audienceLoading || catalogue) && (
+        <div className="flex flex-col gap-3 border-t p-4">
+          {audienceLoading && <OrgOfferRowSkeleton />}
           {row && <OrgOfferRow item={row} />}
           {catalogue && (
             <Link
@@ -86,7 +88,10 @@ export function AvailabilityBadge({
   );
 }
 
-/** {@link AvailabilityCard} while its page loads: the title and the « Dans cet espace » row. */
+/**
+ * {@link AvailabilityCard} while its page loads: the title, the « Dans cet espace » row and the
+ * audience line's frame.
+ */
 export function AvailabilityCardSkeleton() {
   const { t } = useTranslation("settings");
   return (
@@ -98,6 +103,9 @@ export function AvailabilityCardSkeleton() {
           size="sm"
         />
       </dl>
+      <div className="border-t p-4">
+        <OrgOfferRowSkeleton />
+      </div>
     </DetailSectionCard>
   );
 }

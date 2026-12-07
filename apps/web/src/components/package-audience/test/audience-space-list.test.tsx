@@ -12,10 +12,16 @@ import commonFr from "../../../locales/fr/common.json";
 await i18nReady;
 await i18n.changeLanguage("fr");
 
-const space = (id: string, o: Partial<AudienceSpaceRow> = {}): AudienceSpaceRow => ({
-  ...{ id, name: id, member: true, after: "absent", verb: "activate", refusal: null },
-  ...{ write: null, removable: false, ...o },
-});
+/** `here` and `checked` follow the plan's own rule; a row overrides them only to state a case. */
+const space = (id: string, o: Partial<AudienceSpaceRow> = {}): AudienceSpaceRow => {
+  const after = o.after ?? "absent";
+  return {
+    ...{ id, name: id, member: true, after, verb: "activate", refusal: null },
+    ...{ write: null, removable: false, here: id === "spc_live" },
+    checked: after === "active" || after === "viaOffer" || after === "awaitingMembers",
+    ...o,
+  };
+};
 
 const ROWS = [
   space("spc_live"),
@@ -33,14 +39,12 @@ type Props = Parameters<typeof AudienceSpaceList>[0];
 
 function props(o: Partial<Props> = {}): Props {
   return {
-    rows: ROWS,
-    hereSpaceId: "spc_live",
+    plan: { rows: ROWS, allTeams: false, switchedOff: 0 },
+    type: "agent",
     hint: () => "hint",
     onToggle: () => {},
     onMarkRemoval: () => {},
-    all: false,
     onAllChange: () => {},
-    allSummary: "all-summary",
     ...o,
   };
 }
@@ -78,7 +82,7 @@ describe("AudienceSpaceList", () => {
     expect(count(all, commonFr["library.notOffered"])).toBe(1);
     expect(count(all, `>${commonFr["library.runtimeBound"]}<`)).toBe(1);
     expect(count(all, ">hint<")).toBe(2);
-    expect(html({ feminine: true })).toContain(
+    expect(html({ type: "integration" })).toContain(
       settingsFr["audience.space.removedOnSave_integration"],
     );
     expect(count(all, `>${settingsFr["catalogue.here"]}<`)).toBe(1);
@@ -107,5 +111,18 @@ describe("AudienceSpaceList", () => {
     const all = html();
     expect(count(all, `>${commonFr["btn.remove"]}<`)).toBe(2);
     expect(count(all, `>${commonFr["btn.cancel"]}<`)).toBe(1);
+  });
+
+  it("gives way to the summary while the offer reaches every team space, in the package's gender", () => {
+    const plan = { rows: ROWS, allTeams: true, switchedOff: 2 };
+    const agent = html({ plan });
+    expect(agent).toContain(settingsFr["audience.teams.allSummary"]);
+    expect(agent).toContain(
+      settingsFr["audience.teams.switchedOff_other"].replace("{{count}}", "2"),
+    );
+    expect(agent).not.toContain("audience-space-spc_live");
+    expect(html({ plan, type: "integration" })).toContain(
+      settingsFr["audience.teams.allSummary_integration"],
+    );
   });
 });

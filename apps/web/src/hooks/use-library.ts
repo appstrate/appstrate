@@ -14,8 +14,10 @@ import { useOrgOnlyScope } from "./use-org-scope";
 import { splitPackageRef } from "../lib/package-paths";
 import {
   activationGate,
+  audienceAsked,
   mayOpenAudience,
   mayRemoveFromSpace,
+  offerUnset,
   type ActivationGate,
 } from "../lib/catalogue-gates";
 
@@ -146,11 +148,9 @@ export function useInvalidatePackageActivation() {
 
 /**
  * Activate / deactivate a package in one space, for every package family (`POST
- * /api/spaces/{id}/packages`,
- * `DELETE .../{scope}/{name}`). `active: true` upserts (places, sharing from home when allowed) and
- * switches on; `false` switches off and keeps the row and its settings. `chained` leaves the
- * refresh
- * and the failure to a caller chaining several writes.
+ * /api/spaces/{id}/packages`, `DELETE .../{scope}/{name}`). `active: true` upserts (places,
+ * sharing from home when allowed) and switches on; `false` switches off and keeps the row and its
+ * settings. `chained` leaves the refresh and the failure to a caller chaining several writes.
  */
 export function useSetPackageActive({ chained }: { chained?: true } = {}) {
   const { t } = useTranslation("settings");
@@ -243,7 +243,8 @@ export function libraryRow(
 
 /**
  * What `/api/library` says to the reader across spaces: `audience`, « Gérer l'accès… » is theirs
- * (`mayOpenAudience`); `activatable`, somewhere it does not run they may switch it on.
+ * (`mayOpenAudience`, the one criterion of the page's menu and its availability card);
+ * `activatable`, somewhere it does not run they may switch it on.
  */
 export function usePackageAcrossSpaces(packageId: string, { enabled = true } = {}) {
   const { data } = useCatalogueLibrary({ enabled });
@@ -261,9 +262,9 @@ export function usePackageAcrossSpaces(packageId: string, { enabled = true } = {
 }
 
 /**
- * The working space's deeds on one package, from its library: `audience`, `deactivatable` (runs
- * here and may be switched off) and `removable` (a share the reader may take out). `setActive`
- * performs a switch.
+ * The working space's deeds on one package, from its library: `deactivatable` (runs here and may
+ * be switched off) and `removable` (a share the reader may take out). `setActive` performs a
+ * switch.
  */
 export function usePackagePlacement(packageId: string, { enabled = true } = {}) {
   const setActive = useSetPackageActive();
@@ -271,7 +272,6 @@ export function usePackagePlacement(packageId: string, { enabled = true } = {}) 
   const { data } = useSpaceLibrary({ enabled });
   const row = enabled ? libraryRow(data, packageId) : undefined;
   return {
-    audience: !!row && mayOpenAudience(row),
     deactivatable:
       !!row &&
       !!here &&
@@ -332,30 +332,6 @@ export function usePackageActivation(
     },
     pending: setActive.isPending,
   };
-}
-
-/**
- * The reader may offer the package and nothing sets its audience yet: no offer, no deployment
- * default.
- */
-const offerUnset = (
-  pkg: Pick<LibraryPackageItem, "org_offer" | "org_offerable" | "active_by_default">,
-) => pkg.org_offerable && pkg.org_offer === null && !pkg.active_by_default;
-
-/**
- * Whether activating `pkg` asks its audience first: the reader may offer it, no offer stands, and
- * the working space cannot take it alone or no space runs it yet.
- */
-export function audienceAsked(
-  pkg: Pick<LibraryPackageItem, "org_offer" | "org_offerable" | "active_by_default">,
-  gate: ActivationGate,
-  orgRow: Pick<LibraryPackageItem, "placements"> | undefined,
-): boolean {
-  if (!offerUnset(pkg)) return false;
-  if (gate.refusal === "notOffered") return true;
-  return (
-    gate.allowed && !!orgRow && !orgRow.placements.some((placement) => placement.state === "active")
-  );
 }
 
 /** Which spaces an offer reaches where they hold no row of their own, on two axes. */

@@ -34,7 +34,7 @@ import { ConfirmModal } from "../confirm-modal";
 import { RemoveFromSpaceConfirm } from "../remove-from-space-confirm";
 import { isOwnedSource } from "./owned-source";
 import { usePackageFork } from "./use-package-fork";
-import { PackageAudienceDialog, SHARE_PARAM } from "../package-audience/audience-dialog";
+import { PackageAudienceDialog, ACCESS_PARAM } from "../package-audience/audience-dialog";
 import { usePackageActivationFlow } from "../package-audience/use-package-activation-flow";
 import { useCatalogueEntry } from "./catalogue-link";
 import { menuSections, type PackageMenuEntry } from "./package-menu";
@@ -128,7 +128,7 @@ export function usePackageActions({
   const [deactivating, setDeactivating] = useState<string | null>(null);
   const spaceId = useCurrentSpaceId();
   const spaceLabelOf = useSpaceLabelOf();
-  const share = useUrlModal(SHARE_PARAM);
+  const access = useUrlModal(ACCESS_PARAM);
   const navigate = useNavigate();
   const catalogue = useCatalogueEntry(type, packageId, catalogueVersion);
   // Keep the target while closing so the confirmation retains its wording during the fade.
@@ -172,7 +172,7 @@ export function usePackageActions({
 
   // The placement deeds act in the working space; in « Tous les espaces » they are the dialog's.
   const placement = usePackagePlacement(packageId, { enabled: !overview });
-  const across = usePackageAcrossSpaces(packageId, { enabled: overview });
+  const across = usePackageAcrossSpaces(packageId);
   const activation = usePackageActivationFlow(packageId, { enabled: !overview });
   const activate: SpaceDeed = {
     offered: !overview && activation.mayActivate,
@@ -189,12 +189,10 @@ export function usePackageActions({
     onSelect: () => setRemoving(spaceId),
     disabled: placement.pending,
   };
-  // « Gérer l'accès… » (`mayOpenAudience`); the detail's verdicts answer before the library. Its
-  // owner section is where the home moves, for a reader who may edit the package.
-  const audienceOpen =
-    detail?.home_shareable === true ||
-    isMutable ||
-    (overview ? across.audience : placement.audience);
+  // « Gérer l'accès… » (`mayOpenAudience` on the organization library row, as the availability
+  // card's « Modifier »); the detail's verdicts answer before the library. Its owner section is
+  // where the home moves, for a reader who may edit the package.
+  const audienceOpen = detail?.home_shareable === true || isMutable || across.audience;
 
   const useInAgentEntry = deedEntry(
     deedOfAction(
@@ -315,12 +313,12 @@ export function usePackageActions({
       ...deedEntry(remove),
     },
     {
-      id: "share",
+      id: "access",
       group: "administration",
       icon: Share2,
-      label: t("packages.share", { ns: "settings" }),
+      label: t("packages.access", { ns: "settings" }),
       hidden: !audienceOpen,
-      onSelect: () => share.open(packageId),
+      onSelect: () => access.open(packageId),
     },
     {
       id: "delete",
@@ -343,12 +341,8 @@ export function usePackageActions({
 
   const dialogs = (
     <>
-      {share.value === packageId && audienceOpen && (
-        <PackageAudienceDialog
-          item={{ id: packageId, name: displayName }}
-          onClose={share.close}
-          mayMoveHome={isMutable}
-        />
+      {access.value === packageId && audienceOpen && (
+        <PackageAudienceDialog item={{ id: packageId, name: displayName }} onClose={access.close} />
       )}
       {!isOwned && fork.modal}
       {activation.dialog}

@@ -61,7 +61,7 @@ export function CatalogueAddButton({
   if (!onOpenAudience) return label ? <Added label={label} /> : null;
   return (
     <Button size="sm" variant="outline" className={SLOT} onClick={onOpenAudience}>
-      {t("packages.share")}
+      {t("packages.access")}
       {label && (
         <>
           <span aria-hidden className="text-success flex items-center gap-0.5 tabular-nums">

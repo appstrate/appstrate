@@ -96,14 +96,14 @@ export function useCatalogueActionsColumn({
   isPending,
   deedsOf,
   onOpen,
-  onShare,
+  onAccess,
   onRevoke,
 }: {
   isPending: boolean;
   /** `undefined` for a row the library does not carry: its menu only opens it. */
   deedsOf: (item: CardItem) => CatalogueDeeds | undefined;
   onOpen: (item: CardItem) => void;
-  onShare: (item: CardItem) => void;
+  onAccess: (item: CardItem) => void;
   onRevoke: (item: CardItem) => void;
 }): DataColumn<CardItem> {
   return rowActionsColumn((item) => (
@@ -113,7 +113,7 @@ export function useCatalogueActionsColumn({
       deeds={deedsOf(item) ?? NO_DEEDS}
       isPending={isPending}
       onOpen={onOpen}
-      onShare={onShare}
+      onAccess={onAccess}
       onRevoke={onRevoke}
     />
   ));
@@ -152,7 +152,7 @@ export function useCatalogueSpaceColumns({
   spaces: readonly { id: string; name: string }[];
   currentSpaceId: string | null;
   placementOf: (item: CardItem) => CataloguePlacement | undefined;
-  /** The team spaces running the package: `"all"` when every one does, else how many. */
+  /** The team spaces holding the package: `"all"` when every one runs it, else how many. */
   reachOf: (item: CardItem) => "all" | number;
 }): DataColumn<CardItem>[] {
   const { t } = useTranslation("settings");

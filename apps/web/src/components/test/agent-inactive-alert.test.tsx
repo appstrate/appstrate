@@ -51,6 +51,9 @@ function renderAlert(verdict: Verdict, overview = false): string {
         agent: [
           {
             id: "@acme/worker",
+            org_offerable: false,
+            org_offer: null,
+            active_by_default: false,
             placements: [],
             activation: [{ spaceId: SPACE_ID, activate: verdict, deactivate: verdict }],
           },
@@ -60,7 +63,7 @@ function renderAlert(verdict: Verdict, overview = false): string {
       },
     },
   );
-  return renderInSpace(<AgentInactiveAlert packageId="@acme/worker" />, {
+  return renderInSpace(<AgentInactiveAlert packageId="@acme/worker" inactive />, {
     overview,
     queryClient,
     spaceId: SPACE_ID,
@@ -89,6 +92,18 @@ describe("the switched-off banner", () => {
     const html = renderAlert("forbidden");
     expect(html).toContain(i18n.t("detail.deactivatedHere", { ns: "agents" }));
     expect(hasActivateButton(html)).toBe(false);
+  });
+});
+
+describe("the banner of an agent that runs", () => {
+  it("draws nothing, keeping its mount for the question « Activer » opened", () => {
+    const queryClient = memberSpaceClient([testSpace(SPACE_ID, ["agents:read"])]);
+    const html = renderInSpace(<AgentInactiveAlert packageId="@acme/worker" inactive={false} />, {
+      overview: false,
+      queryClient,
+      spaceId: SPACE_ID,
+    });
+    expect(html).toBe("");
   });
 });
 

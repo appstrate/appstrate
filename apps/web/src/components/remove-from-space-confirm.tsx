@@ -15,6 +15,36 @@ export interface RemovalTarget {
   targetLabel: string;
 }
 
+/** The question before a package leaves a space: its settings there go, its schedules stop. */
+export function RemovalConfirm({
+  open,
+  name,
+  space,
+  isPending,
+  onClose,
+  onConfirm,
+}: {
+  open: boolean;
+  name: string;
+  space: string;
+  isPending?: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  const { t } = useTranslation("settings");
+  return (
+    <ConfirmModal
+      open={open}
+      onClose={onClose}
+      title={t("catalogue.revokeTitle", { space })}
+      description={t("catalogue.revokeConfirm", { name, space })}
+      confirmLabel={t("catalogue.revokeAction")}
+      isPending={isPending}
+      onConfirm={onConfirm}
+    />
+  );
+}
+
 /** Asks before taking a package out of a space, and removes it: its settings there go, its schedules stop. */
 export function RemoveFromSpaceConfirm({
   removal,
@@ -32,15 +62,12 @@ export function RemoveFromSpaceConfirm({
   const [shown, setShown] = useState(removal);
   if (removal && removal !== shown) setShown(removal);
   return (
-    <ConfirmModal
+    <RemovalConfirm
       open={removal !== null}
-      onClose={onClose}
-      title={shown ? t("catalogue.revokeTitle", { space: shown.targetLabel }) : ""}
-      description={
-        shown ? t("catalogue.revokeConfirm", { name: shown.name, space: shown.targetLabel }) : ""
-      }
-      confirmLabel={t("catalogue.revokeAction")}
+      name={shown?.name ?? ""}
+      space={shown?.targetLabel ?? ""}
       isPending={removing.isPending}
+      onClose={onClose}
       onConfirm={() => {
         if (!removal) return;
         removing.remove(removal, {

@@ -4,6 +4,7 @@
 
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
+import type { PackageType } from "@appstrate/core/validation";
 import { cn } from "@appstrate/ui/cn";
 import { Label } from "@appstrate/ui/components/label";
 import { RadioGroup, RadioGroupItem } from "@appstrate/ui/components/radio-group";
@@ -18,14 +19,14 @@ export function AudiencePersonalSpaces({
   value,
   onValueChange,
   disabled,
-  feminine,
+  type,
   noneRefusal,
 }: {
   value: PersonalSpacesChoice;
   onValueChange: (value: PersonalSpacesChoice) => void;
   disabled?: boolean;
-  /** The package is an integration: the help is worded in the feminine. */
-  feminine?: boolean;
+  /** The package's type: the help agrees in gender with it. */
+  type: PackageType;
   /**
    * Why « Personne » cannot serve (an activation from a personal space needs the offer); disables
    * it.
@@ -74,7 +75,7 @@ export function AudiencePersonalSpaces({
         })}
       </RadioGroup>
       <p id={helpId} className="text-muted-foreground text-xs">
-        {t((feminine && keys.helpIntegration) || keys.help)}
+        {t(keys.help, { context: type })}
       </p>
       {noneRefusal && (
         <p id={reasonId} className="text-muted-foreground text-xs">

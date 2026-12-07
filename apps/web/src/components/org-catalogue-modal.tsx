@@ -29,7 +29,7 @@ import { cn } from "@appstrate/ui/cn";
 import type { PackageType } from "@appstrate/core/validation";
 import { useHereSpaceId, useOverviewMode } from "../hooks/use-overview-mode";
 import { useListScope } from "../hooks/use-org-scope";
-import { PackageAudienceDialog, SHARE_PARAM } from "./package-audience/audience-dialog";
+import { PackageAudienceDialog, ACCESS_PARAM } from "./package-audience/audience-dialog";
 import { ActivationClosureDialog } from "./catalogue-activation-dialog";
 import { RemoveFromSpaceConfirm, type RemovalTarget } from "./remove-from-space-confirm";
 import {
@@ -95,7 +95,11 @@ import { RailLink } from "./settings/rail-link";
 import { RailGroup, RailHeader } from "./settings/rail-shell";
 import { RailCount } from "./settings/rail-link";
 import { SettingsHeading } from "./settings/settings-heading";
-import { runsInEveryTeamSpace, teamSpacePredicate } from "../lib/org-offer-change";
+import {
+  placedTeamSpaces,
+  runsInEveryTeamSpace,
+  teamSpacePredicate,
+} from "../lib/org-offer-change";
 
 const TITLE_KEY: Record<PackageType, string> = {
   agent: "packages.type.agents",
@@ -281,13 +285,11 @@ export function OrgCatalogueModal({
     );
   };
   /**
-   * « Tous les espaces »: `"all"` when it runs in every team space, else the team spaces running
-   * it.
+   * « Tous les espaces »: `"all"` when it runs in every team space, else the team spaces holding
+   * it (`placedTeamSpaces`).
    */
   const teamReachOf = (pkg: LibraryPackageItem): "all" | number =>
-    runsInEveryTeamSpace(pkg)
-      ? "all"
-      : teamSpaces.filter((space) => placementById.get(pkg.id)?.activeIn.includes(space.id)).length;
+    runsInEveryTeamSpace(pkg) ? "all" : placedTeamSpaces(pkg.placements, isTeamSpace);
   const addStateOf = (item: CardItem) =>
     placementById.get(item.id)?.here === "active" ? "added" : canActivate(item) ? "addable" : null;
   const deedsOf = (item: Pick<CardItem, "id">) => {
@@ -299,9 +301,9 @@ export function OrgCatalogueModal({
   const [closures, setClosures] = useState<Closure[]>([]);
   const closure = closures[0];
   const nextClosure = () => setClosures((queue) => queue.slice(1));
-  const share = useUrlModal(SHARE_PARAM);
+  const access = useUrlModal(ACCESS_PARAM);
   // « Accès » on the package the URL names.
-  const sharedRow = share.value ? rowOf({ id: share.value }) : undefined;
+  const accessRow = access.value ? rowOf({ id: access.value }) : undefined;
   const [removing, setRemoving] = useState<RemovalTarget | null>(null);
   // « Retirer » acts in the current space only (`revokeHere`).
   const revokeHere = (item: CardItem) => {
@@ -379,7 +381,7 @@ export function OrgCatalogueModal({
           state={spaceId ? { space: addStateOf(row) } : { reach: teamReachOf(item) }}
           busy={activate.isPending}
           onAdd={() => spaceId && void onSetActive(row, spaceId, true)}
-          onOpenAudience={mayOpenAudience(item) ? () => share.open(item.id) : undefined}
+          onOpenAudience={mayOpenAudience(item) ? () => access.open(item.id) : undefined}
         />
       ),
       meta: (
@@ -508,7 +510,7 @@ export function OrgCatalogueModal({
     isPending: activate.isPending,
     deedsOf,
     onOpen: (item) => preview.open(item.id),
-    onShare: (item) => share.open(item.id),
+    onAccess: (item) => access.open(item.id),
     onRevoke: revokeHere,
   });
 
@@ -652,7 +654,7 @@ export function OrgCatalogueModal({
                       }
                     : undefined
                 }
-                onShare={(item) => share.open(item.id)}
+                onAccess={(item) => access.open(item.id)}
                 onRevoke={revokeHere}
               />
             </PageActionsMenu>
@@ -709,7 +711,7 @@ export function OrgCatalogueModal({
           // sheet.
           rowAction={(item) =>
             layout === "table" && deedsOf(item)?.audience
-              ? share.open(item.id)
+              ? access.open(item.id)
               : preview.open(item.id)
           }
           actions={
@@ -759,12 +761,11 @@ export function OrgCatalogueModal({
       )}
 
       <RemoveFromSpaceConfirm removal={removing} onClose={() => setRemoving(null)} />
-      {sharedRow && mayOpenAudience(sharedRow) && (
+      {accessRow && mayOpenAudience(accessRow) && (
         <PackageAudienceDialog
-          item={sharedRow}
-          beforeActivate={(targetSpaceId) => askClosure(toCardItem(sharedRow), targetSpaceId)}
-          mayMoveHome={sharedRow.home_writable}
-          onClose={share.close}
+          item={accessRow}
+          beforeActivate={(targetSpaceId) => askClosure(toCardItem(accessRow), targetSpaceId)}
+          onClose={access.close}
         />
       )}
     </PanelLayout>

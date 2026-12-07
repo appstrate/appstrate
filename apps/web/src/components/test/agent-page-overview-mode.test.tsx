@@ -150,7 +150,7 @@ const entry = (html: string, id: string) =>
 const disabledEntry = (html: string, id: string) =>
   new RegExp(`<li data-disabled="">${id}\\|`).test(html);
 
-const AUDIENCE = "share|Gérer l'accès…|";
+const AUDIENCE = "access|Gérer l'accès…|";
 
 describe("the Actions menu in the mode", () => {
   it("places the agent through « Gérer l'accès… » alone, for a placement-only reader", () => {
@@ -183,23 +183,33 @@ describe("the Actions menu in the mode", () => {
     expect(entry(html, "activate")).toBeNull();
     expect(entry(html, "deactivate")).toBeNull();
     expect(entry(html, "remove-here")).toBeNull();
-    expect(entry(html, "share")).toBeNull();
+    expect(entry(html, "access")).toBeNull();
   });
 
   it("opens « Gérer l'accès… » to a writer who may not share, for its « Changer… »", () => {
     // `home_shareable: false` and no placement deed: editing the package is the one way in.
     expect(renderIn(true, <MenuProbe writable />, noDeeds)).toContain(`<li>${AUDIENCE}</li>`);
-    expect(entry(renderIn(true, <MenuProbe />, noDeeds), "share")).toBeNull();
+    expect(entry(renderIn(true, <MenuProbe />, noDeeds), "access")).toBeNull();
   });
 
   it("CONTROL: acts in the working space out of the mode", () => {
     // « Activer » is the page's activation flow: the organization library's verdict for the
-    // working space, where the agent is off, under its plain label. The space library, unseeded,
-    // offers no other switch.
-    const html = renderIn(false, <MenuProbe isActiveHere={false} />);
+    // working space, where the agent is off, under its plain label. The space library, seeded
+    // empty, offers no other switch.
+    const html = renderIn(false, <MenuProbe isActiveHere={false} />, (qc) =>
+      qc.setQueryData(
+        [
+          "get",
+          "/api/spaces/{id}/library",
+          { params: { path: { id: "spc_a" }, header: { "X-Org-Id": "org_1" } } },
+        ],
+        { ...LIBRARY, packages: { agent: [], skill: [], integration: [] } },
+      ),
+    );
     expect(entry(html, "activate")).toBe("Activer|");
     expect(entry(html, "deactivate")).toBeNull();
-    expect(entry(html, "share")).toBeNull();
+    // « Gérer l'accès… » reads the organization library row in both modes: it holds placement deeds.
+    expect(html).toContain(`<li>${AUDIENCE}</li>`);
     // Atelier does not grant `agents:write`: no fork.
     expect(entry(renderIn(false, <MenuProbe source="system" />), "fork")).toBeNull();
   });

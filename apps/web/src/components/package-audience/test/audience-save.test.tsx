@@ -62,7 +62,7 @@ function harness(beforeActivate?: (spaceId: string) => Promise<boolean>) {
   render(<Probe use={() => (save = useAudienceSave("@acme/notes", beforeActivate))} />, {
     queryClient: qc,
   });
-  return { save: (steps: readonly SaveStep[]) => save(steps), fetches: () => fetches };
+  return { save: (steps: readonly SaveStep[]) => save.mutateAsync(steps), fetches: () => fetches };
 }
 function Probe({ use }: { use: () => void }) {
   use();

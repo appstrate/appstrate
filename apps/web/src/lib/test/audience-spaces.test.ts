@@ -52,6 +52,15 @@ describe("the team spaces' rows", () => {
     const { rows } = planOf(pkg(), { workingSpaceId: NEW });
     expect(rows.map((entry) => entry.id)).toEqual([NEW, ON, OFF]);
   });
+  it("marks the working space and ticks the rows that run or wait, counting those switched off", () => {
+    const plan = planOf(offeredToTeams(), { choice: ADMINS_TEAMS, workingSpaceId: ON });
+    expect(plan.rows.map((entry) => [entry.id, entry.here, entry.checked])).toEqual([
+      [ON, true, true],
+      [OFF, false, false],
+      [NEW, false, true],
+    ]);
+    expect(plan.switchedOff).toBe(1);
+  });
   it("shows what the chosen offer leaves before it is saved", () => {
     expect(afters(offeredToTeams(), { choice: ADMINS_TEAMS })).toEqual([
       "viaOffer",

@@ -12,7 +12,7 @@ import type { CatalogueDeeds } from "../lib/catalogue-gates";
 interface CatalogueMenuProps {
   item: CardItem;
   deeds: CatalogueDeeds;
-  onShare: (item: CardItem) => void;
+  onAccess: (item: CardItem) => void;
   /** Takes the package out of the current space (`deeds.revokeHere`). */
   onRevoke: (item: CardItem) => void;
 }
@@ -22,7 +22,7 @@ export function CatalogueMenuItems({
   item,
   deeds,
   open,
-  onShare,
+  onAccess,
   onRevoke,
 }: CatalogueMenuProps & {
   /**
@@ -44,9 +44,9 @@ export function CatalogueMenuItems({
       {/* Activating is not here: it names its space, « Accès » decides it. */}
       {open && deeds.audience && <DropdownMenuSeparator />}
       {deeds.audience && (
-        <DropdownMenuItem onClick={() => onShare(item)}>
+        <DropdownMenuItem onClick={() => onAccess(item)}>
           <Share2 />
-          {t("packages.share")}
+          {t("packages.access")}
         </DropdownMenuItem>
       )}
       {deeds.revokeHere && (

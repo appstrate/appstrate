@@ -14,14 +14,7 @@ export const PERSONAL_SPACES = [
   "all",
 ] as const satisfies readonly PersonalSpacesChoice[];
 
-/**
- * `helpIntegration`: the help in the feminine, which an integration takes in French; absent, `help`
- * serves both.
- */
-export const PERSONAL_SPACES_KEYS: Record<
-  PersonalSpacesChoice,
-  { label: string; help: string; helpIntegration?: string }
-> = {
+export const PERSONAL_SPACES_KEYS: Record<PersonalSpacesChoice, { label: string; help: string }> = {
   none: {
     label: "audience.personal.none.label",
     help: "audience.personal.none.help",
@@ -29,12 +22,10 @@ export const PERSONAL_SPACES_KEYS: Record<
   admins: {
     label: "audience.personal.admins.label",
     help: "audience.personal.admins.help",
-    helpIntegration: "audience.personal.admins.help_integration",
   },
   all: {
     label: "audience.personal.all.label",
     help: "audience.personal.all.help",
-    helpIntegration: "audience.personal.all.help_integration",
   },
 };
 
@@ -76,16 +67,17 @@ export function offerNarrows(
   };
 }
 
-/** How many team spaces hold the package outside the offer: its home and its placements. */
+/**
+ * How many team spaces hold the package: its home and its placements, switched off or not. The one
+ * count of a package's team reach, on the catalogue card and on its page.
+ */
 export function placedTeamSpaces(
   placements: LibraryPackageItem["placements"],
   isTeamSpace: (spaceId: string) => boolean,
 ): number {
   return placements.filter(
     (placement) =>
-      isTeamSpace(placement.space_id) &&
-      placement.via !== "organization" &&
-      (placement.via === "home" || placement.state !== "none"),
+      isTeamSpace(placement.space_id) && (placement.via === "home" || placement.state !== "none"),
   ).length;
 }
 

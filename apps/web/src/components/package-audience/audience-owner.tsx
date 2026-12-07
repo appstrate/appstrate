@@ -3,8 +3,10 @@
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
-import { SpaceTile, type SpaceListed } from "../space-name";
-import { homeOwnerKind, packageOwnerName } from "../../lib/package-owner";
+import type { SpaceListed } from "../space-name";
+import { OwnerSpaceName } from "../owner-space-name";
+import { homeOwnerKind } from "../../lib/package-owner";
+import { isListedSpace } from "../../lib/team-space";
 import { isOwnPersonalSpace } from "../../lib/own-personal-space";
 
 /** The home as the reader's listing draws it, or by name alone when the listing lacks it. */
@@ -30,7 +32,7 @@ export function AudienceOwner({
   onManageMembers?: () => void;
 }) {
   const { t } = useTranslation("settings");
-  const listed = "personal" in space ? space : null;
+  const listed = isListedSpace(space) ? space : null;
   const kind = listed && homeOwnerKind(listed);
   // A personal home that is not the reader's own gets no sentence: « yours » would be false.
   const whoEdits =
@@ -43,10 +45,7 @@ export function AudienceOwner({
       <div className="flex items-start justify-between gap-3 rounded-lg border px-3 py-2.5">
         <div className="flex min-w-0 flex-col gap-1">
           {listed ? (
-            <span className="flex min-w-0 items-center gap-2.5 text-sm">
-              <SpaceTile space={listed} size="md" />
-              <span className="truncate">{packageOwnerName(listed, t)}</span>
-            </span>
+            <OwnerSpaceName space={listed} />
           ) : (
             <span className="truncate text-sm">{space.name}</span>
           )}

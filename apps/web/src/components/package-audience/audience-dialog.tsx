@@ -7,17 +7,16 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { ApiError } from "../../api/errors";
-import { ConfirmModal } from "../confirm-modal";
 import { FormModal } from "../form-modal";
 import { TextSkeleton } from "../loading-skeletons";
 import { OrgOfferClosureDialog } from "../org-offer-closure-dialog";
 import { MoveHomeSpaceDialog } from "../package-detail/move-home-space-dialog";
+import { RemovalConfirm } from "../remove-from-space-confirm";
 import { libraryRow, useCatalogueLibrary, type OrgOffer } from "../../hooks/use-library";
-import { fetchPackageDetail, useCreateVersion } from "../../hooks/use-packages";
+import { packageDetailQueryOptions, useCreateVersion } from "../../hooks/use-packages";
 import { useSpaces } from "../../hooks/use-spaces";
 import { useSpaceSwitcher } from "../../hooks/use-current-space";
 import { useHereSpaceId } from "../../hooks/use-overview-mode";
@@ -26,7 +25,6 @@ import { missingIntegrations } from "../../lib/activation-closure";
 import { cataloguePlacement, detailSpace } from "../../lib/catalogue-placement";
 import { errorMessage } from "../../lib/mutation-error";
 import { isOwnPersonalSpace } from "../../lib/own-personal-space";
-import { packageKeys } from "../../lib/query-keys";
 import { grantsRoute } from "../../lib/route-access";
 import { isSpaceEnterable } from "../../lib/space-lists";
 import { audiencePlan, type AudienceSpace } from "../../lib/audience-spaces";
@@ -38,7 +36,7 @@ import { useAudienceSave } from "./use-audience-save";
 import { spaceLabel } from "../../lib/space-label";
 
 /** The URL parameter that opens the dialog; its value is the package. */
-export const SHARE_PARAM = "share";
+export const ACCESS_PARAM = "access";
 
 export interface PackageAudienceDialogProps {
   item: { id: string; name: string };
@@ -52,16 +50,19 @@ export interface PackageAudienceDialogProps {
    * (the catalogue asks about an agent's missing integrations first), and the dialog skips it.
    */
   beforeActivate?: (spaceId: string) => Promise<boolean>;
-  /** The reader may move the home: « Changer… » swaps this dialog for the move one. */
-  mayMoveHome?: boolean;
   onClose: () => void;
 }
+
+/** The first refusal to show, as its sentence. */
+const errorOf = (...errors: unknown[]) => {
+  const error = errors.find(Boolean);
+  return error ? errorMessage(error) : null;
+};
 
 export function PackageAudienceDialog({
   item,
   activation,
   beforeActivate,
-  mayMoveHome,
   onClose,
 }: PackageAudienceDialogProps) {
   const { t } = useTranslation(["settings", "common"]);
@@ -74,6 +75,7 @@ export function PackageAudienceDialog({
   const workingSpaceId = activation?.spaceId ?? hereSpaceId;
   const { switchSpace } = useSpaceSwitcher();
   const save = useAudienceSave(item.id, beforeActivate);
+  const pending = save.isPending;
   const loaded = libraryRow(library.data, item.id);
   const publish = useCreateVersion(loaded?.type ?? "agent", item.id);
   const homeListed = listing.data?.find((space) => space.id === loaded?.home_space_id);
@@ -83,8 +85,7 @@ export function PackageAudienceDialog({
     ? detailSpace(cataloguePlacement(loaded, hereSpaceId), library.data?.spaces ?? [], hereSpaceId)
     : undefined;
   const { data: agent } = useQuery({
-    queryKey: packageKeys.detail(PACKAGE_TYPE_ROUTE_SEGMENT.agent, orgId, from ?? null, item.id),
-    queryFn: () => fetchPackageDetail("agent", item.id, undefined, from),
+    ...packageDetailQueryOptions("agent", { orgId, spaceId: from ?? null }, item.id),
     enabled: !!orgId && !!from && loaded?.type === "agent",
     retry: false,
   });
@@ -99,8 +100,6 @@ export function PackageAudienceDialog({
    */
   const [confirming, setConfirming] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<unknown>(null);
   const [needsVersion, setNeedsVersion] = useState(false);
   const [closure, setClosure] = useState<{ offer: OrgOffer; warnings: OfferWarning[] } | null>(
     null,
@@ -125,21 +124,17 @@ export function PackageAudienceDialog({
   }
 
   const name = item.name || item.id;
-  const listed = (id: string) => listing.data?.find((entry) => entry.id === id);
+  const listed = new Map((listing.data ?? []).map((entry) => [entry.id, entry]));
   // Every space but the reader's own personal one: an orphaned one an administrator is shown stays.
-  const teamSpaces: AudienceSpace[] = (library.data?.spaces ?? [])
-    .filter((space) => {
-      const entry = listed(space.id);
-      return !entry || !isOwnPersonalSpace(entry);
-    })
-    .map((space) => {
-      const entry = listed(space.id);
-      // Listed, it carries what its tile and label read; unresolved, its name alone.
-      return entry
-        ? { ...entry, member: isSpaceEnterable(entry) }
-        : { id: space.id, name: space.name, member: false };
-    });
-  const workingEntry = activation && listed(activation.spaceId);
+  const teamSpaces: AudienceSpace[] = (library.data?.spaces ?? []).flatMap<AudienceSpace>(
+    (space) => {
+      const entry = listed.get(space.id);
+      if (!entry) return [{ id: space.id, name: space.name, member: false }];
+      // Listed, it carries what its tile and label read.
+      return isOwnPersonalSpace(entry) ? [] : [{ ...entry, member: isSpaceEnterable(entry) }];
+    },
+  );
+  const workingEntry = activation && listed.get(activation.spaceId);
   const plan =
     loaded &&
     audiencePlan(loaded, teamSpaces, {
@@ -152,40 +147,43 @@ export function PackageAudienceDialog({
         personal: !!workingEntry && isOwnPersonalSpace(workingEntry),
       },
     });
-  const feminine = loaded?.type === "integration";
+  const context = loaded?.type;
   const confirmingRow = plan?.rows.find((entry) => entry.id === confirming);
   const confirmingLabel = confirmingRow ? spaceLabel(confirmingRow, t) : "";
-  const switchedOff = plan?.rows.filter((entry) => entry.after === "off").length ?? 0;
   const loading = library.isLoading || listing.isLoading;
 
-  const submit = async () => {
+  const submit = () => {
     if (!plan) return;
-    setError(null);
     setNeedsVersion(false);
-    setPending(true);
-    try {
-      const offered = await save(plan.steps);
-      if (plan.activates) activation?.onActivated?.();
-      if (offered) setClosure(offered);
-      else onClose();
-    } catch (err) {
+    save.mutate(plan.steps, {
+      onSuccess: (offered) => {
+        if (plan.activates) activation?.onActivated?.();
+        if (offered) setClosure(offered);
+        else onClose();
+      },
       // Outside its home a package runs its latest published version: none yet is a step to offer.
-      if (err instanceof ApiError && err.code === "package_has_no_version") setNeedsVersion(true);
-      else setError(err);
-    } finally {
-      setPending(false);
-    }
+      onError: (err) => {
+        if (err instanceof ApiError && err.code === "package_has_no_version") setNeedsVersion(true);
+      },
+    });
   };
 
   /** Publishes the draft, then replays the save. */
-  const publishAndRetry = async () => {
-    try {
-      const created = await publish.mutateAsync({});
-      toast.success(t("audience.published", { version: created.version }));
-      await submit();
-    } catch (err) {
-      setError(err);
-    }
+  const publishAndRetry = () =>
+    publish.mutate(
+      {},
+      {
+        onSuccess: (created) => {
+          toast.success(t("audience.published", { version: created.version }));
+          submit();
+        },
+      },
+    );
+
+  /** A change to the choice clears the refusal of the save before it. */
+  const edit = () => {
+    save.reset();
+    publish.reset();
   };
 
   // The members page edits the current space: reaching the home's means standing in it.
@@ -218,13 +216,13 @@ export function PackageAudienceDialog({
       <FormModal
         onClose={onClose}
         title={t("audience.title", { name })}
-        description={t(feminine ? "audience.description_integration" : "audience.description")}
+        description={t("audience.description", { context })}
         className="sm:max-w-3xl"
         onSubmit={(event) => {
           event.preventDefault();
-          void submit();
+          submit();
         }}
-        error={error ? errorMessage(error) : null}
+        error={errorOf(needsVersion ? null : save.error, publish.error)}
         isPending={pending || publish.isPending}
         submitLabel={activation ? t("audience.activate") : t("btn.save", { ns: "common" })}
         submitDisabled={!plan || plan.steps.length === 0}
@@ -235,7 +233,9 @@ export function PackageAudienceDialog({
             <TextSkeleton lines={6} />
           ) : (
             <p className="text-muted-foreground text-sm">
-              {t("error.resourceUnavailable", { ns: "common" })}
+              {library.error
+                ? errorMessage(library.error)
+                : t("error.resourceUnavailable", { ns: "common" })}
             </p>
           )
         ) : (
@@ -243,7 +243,7 @@ export function PackageAudienceDialog({
             {ownerSpace && (
               <AudienceOwner
                 space={ownerSpace}
-                onMoveHome={mayMoveHome ? () => setMoving(true) : undefined}
+                onMoveHome={loaded.home_writable ? () => setMoving(true) : undefined}
                 onManageMembers={manageMembers}
               />
             )}
@@ -251,11 +251,11 @@ export function PackageAudienceDialog({
               <AudiencePersonalSpaces
                 value={plan.chosen.personal_spaces}
                 onValueChange={(next) => {
-                  setError(null);
+                  edit();
                   setChoice({ ...plan.chosen, personal_spaces: next });
                 }}
                 disabled={pending || !loaded.org_offerable}
-                feminine={feminine}
+                type={loaded.type}
                 noneRefusal={
                   plan.offerOnly ? t("audience.personal.activationNeedsOffer") : undefined
                 }
@@ -264,70 +264,42 @@ export function PackageAudienceDialog({
             {plan.warnings.personal && (
               <Alert size="sm" variant="warning">
                 <AlertDescription>
-                  {t(
-                    feminine
-                      ? "audience.personal.narrowWarning_integration"
-                      : "audience.personal.narrowWarning",
-                    { name },
-                  )}
+                  {t("audience.personal.narrowWarning", { name, context })}
                 </AlertDescription>
               </Alert>
             )}
             <section className="flex flex-col gap-2">
               <h3 className="text-sm font-medium">{t("audience.teams.title")}</h3>
               <AudienceSpaceList
-                rows={plan.rows}
-                hereSpaceId={workingSpaceId}
+                plan={plan}
+                type={loaded.type}
                 disabled={pending}
                 hint={declared.length > 0 ? missingIn : undefined}
-                feminine={feminine}
                 onToggle={(spaceId, active) => {
-                  setError(null);
+                  edit();
                   setTicks((prev) => ({ ...prev, [spaceId]: active }));
                 }}
                 onMarkRemoval={(spaceId, marked) => {
-                  setError(null);
+                  edit();
                   if (marked) {
                     setConfirming(spaceId);
                     setConfirmOpen(true);
                   } else setRemovals((prev) => new Set([...prev].filter((id) => id !== spaceId)));
                 }}
-                all={plan.allTeams}
                 onAllChange={
                   plan.offerShown && loaded.org_offerable
                     ? (all) => {
-                        setError(null);
+                        edit();
                         setChoice({ ...plan.chosen, all_team_spaces: all });
                       }
                     : undefined
                 }
-                allSummary={[
-                  t(
-                    feminine
-                      ? "audience.teams.allSummary_integration"
-                      : "audience.teams.allSummary",
-                  ),
-                  switchedOff > 0 &&
-                    t(
-                      feminine
-                        ? "audience.teams.switchedOff_integration"
-                        : "audience.teams.switchedOff",
-                      { count: switchedOff },
-                    ),
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
               />
             </section>
             {plan.warnings.teams && (
               <Alert size="sm" variant="warning">
                 <AlertDescription>
-                  {t(
-                    feminine
-                      ? "audience.teams.narrowWarning_integration"
-                      : "audience.teams.narrowWarning",
-                    { name },
-                  )}
+                  {t("audience.teams.narrowWarning", { name, context })}
                 </AlertDescription>
               </Alert>
             )}
@@ -343,7 +315,7 @@ export function PackageAudienceDialog({
                       size="sm"
                       pending={publish.isPending}
                       disabled={pending}
-                      onClick={() => void publishAndRetry()}
+                      onClick={publishAndRetry}
                     >
                       {t("audience.publishAndRetry")}
                     </PendingButton>
@@ -362,12 +334,11 @@ export function PackageAudienceDialog({
         )}
       </FormModal>
       {/* A removal takes the space's settings and schedules: confirmed before it is marked. */}
-      <ConfirmModal
+      <RemovalConfirm
         open={confirmOpen}
+        name={name}
+        space={confirmingLabel}
         onClose={() => setConfirmOpen(false)}
-        title={t("catalogue.revokeTitle", { space: confirmingLabel })}
-        description={t("catalogue.revokeConfirm", { name, space: confirmingLabel })}
-        confirmLabel={t("catalogue.revokeAction")}
         onConfirm={() => {
           if (confirming) setRemovals((prev) => new Set(prev).add(confirming));
           setConfirmOpen(false);

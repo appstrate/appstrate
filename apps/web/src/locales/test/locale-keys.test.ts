@@ -97,10 +97,12 @@ for (const keys of en.values()) for (const k of Object.keys(keys)) allKeys.add(k
  * are full of snake_case leaves (`filter.agent_output`,
  * `integration.auth.type.api_key`, `run.connSource.member_pin`), so a typo'd
  * `t("filter.agent")` would resolve against `filter.agent_output` and ship a
- * raw key string to the UI. The `_context` form is not accepted either — no
- * bundle uses one, and speculating on it costs the same blindness.
+ * raw key string to the UI. The `_context` form is accepted for the one context the
+ * bundles use, a package's type (`t(key, { context: "integration" })`), and only by the
+ * dead-key guard: a variant is live while its base key is referenced.
  */
 const PLURAL_SUFFIX = /_(zero|one|two|few|many|other)$/;
+const CONTEXT_SUFFIX = /_integration$/;
 
 /** Bases of the declared plural families, e.g. `connections.reusedByCount`. */
 const pluralBases = new Set<string>();
@@ -345,7 +347,14 @@ describe("declared keys", () => {
       const orphans = [...en]
         .flatMap(([ns, keys]) => Object.keys(keys).map((key) => ({ ns, key })))
         .filter(({ ns, key }) => !isShielded(ns, key))
-        .filter(({ key }) => !isReferenced(key) && !isReferenced(key.replace(PLURAL_SUFFIX, "")))
+        .filter(({ key }) => {
+          const unplural = key.replace(PLURAL_SUFFIX, "");
+          return (
+            !isReferenced(key) &&
+            !isReferenced(unplural) &&
+            !isReferenced(unplural.replace(CONTEXT_SUFFIX, ""))
+          );
+        })
         .map(({ ns, key }) => `${ns}:${key}`)
         .sort();
 

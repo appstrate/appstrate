@@ -3,7 +3,7 @@
 /** `audienceAsked`: only an owner or admin, while no audience is chosen, on a refusal or a first use. */
 
 import { describe, expect, it } from "bun:test";
-import { audienceAsked } from "../use-library.ts";
+import { audienceAsked } from "../catalogue-gates.ts";
 import { libraryItem as pkg } from "../../test/library-item.ts";
 
 const allowed = { allowed: true, refusal: null };

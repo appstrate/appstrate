@@ -47,6 +47,30 @@ export function activationGate(
 }
 
 /**
+ * The reader may offer the package and nothing sets its audience yet: no offer, no deployment
+ * default.
+ */
+export const offerUnset = (
+  pkg: Pick<LibraryPackageItem, "org_offer" | "org_offerable" | "active_by_default">,
+) => pkg.org_offerable && pkg.org_offer === null && !pkg.active_by_default;
+
+/**
+ * Whether activating `pkg` asks its audience first: the reader may offer it, no offer stands, and
+ * the working space cannot take it alone or no space runs it yet.
+ */
+export function audienceAsked(
+  pkg: Pick<LibraryPackageItem, "org_offer" | "org_offerable" | "active_by_default">,
+  gate: ActivationGate,
+  orgRow: Pick<LibraryPackageItem, "placements"> | undefined,
+): boolean {
+  if (!offerUnset(pkg)) return false;
+  if (gate.refusal === "notOffered") return true;
+  return (
+    gate.allowed && !!orgRow && !orgRow.placements.some((placement) => placement.state === "active")
+  );
+}
+
+/**
  * The recipient's removal (`DELETE …/shares/{spaceId}`): a placement someone else put in this
  * space, which the caller may switch off there (the `deactivate` verdict).
  */

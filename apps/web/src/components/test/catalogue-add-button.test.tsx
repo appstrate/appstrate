@@ -45,7 +45,7 @@ function clickOf(props: Props) {
 
 const add = commonFr["btn.add"];
 const added = settingsFr["catalogue.added"];
-const manage = settingsFr["packages.share"];
+const manage = settingsFr["packages.access"];
 
 describe("with a working space", () => {
   it("adds on a click, and holds the button while an add is in flight", () => {

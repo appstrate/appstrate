@@ -8,7 +8,7 @@ import { CheckboxField } from "@/components/app-ui/checkbox-field";
 import { FormItem } from "@/components/app-ui/form-item";
 import type { PackageType } from "@appstrate/core/validation";
 import { FormModal } from "../form-modal";
-import { SpaceTile } from "../space-name";
+import { OwnerSpaceName } from "../owner-space-name";
 import { spaceLabel } from "../../lib/space-label";
 import { packageOwner, packageOwnerName } from "../../lib/package-owner";
 import { useSpaces } from "../../hooks/use-spaces";
@@ -134,12 +134,7 @@ export function MoveHomeSpaceDialog({
           className="w-full"
           options={writable.map((space) => ({
             value: space.id,
-            label: (
-              <span className="flex min-w-0 items-center gap-2.5 text-sm">
-                <SpaceTile space={space} size="md" />
-                <span className="truncate">{packageOwnerName(space, t)}</span>
-              </span>
-            ),
+            label: <OwnerSpaceName space={space} />,
             textValue: packageOwnerName(space, t),
           }))}
         />

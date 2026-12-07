@@ -401,7 +401,7 @@ function PackageDetailBody({ type }: { type: "agent" | "skill" }) {
         {/* Placed here, switched off. The page renders in full — reading and
           configuring an agent is not running it — and says the one thing that
           would otherwise turn a click into a 404. */}
-        {agentDetail && !agentDetail.active && <AgentInactiveAlert packageId={packageId} />}
+        {agentDetail && <AgentInactiveAlert packageId={packageId} inactive={!agentDetail.active} />}
 
         {/* Nothing published and the working copy is not this reader's: says why Run is greyed out. */}
         <PackageOwnershipNotice

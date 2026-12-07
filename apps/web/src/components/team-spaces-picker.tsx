@@ -4,11 +4,11 @@ import { useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Input } from "@appstrate/ui/components/input";
 import { CheckboxField } from "./app-ui/checkbox-field";
-import { SpaceName, type SpaceListed } from "./space-name";
+import { SpaceName } from "./space-name";
 import { spaceLabel } from "../lib/space-label";
+import { isListedSpace, type TeamSpace } from "../lib/team-space";
 
-/** A team space listed (drawn with its tile) or known by name alone. */
-export type TeamSpace = SpaceListed | { id: string; name: string };
+export type { TeamSpace };
 
 export interface TeamSpaceRow {
   space: TeamSpace;
@@ -25,8 +25,6 @@ export interface TeamSpaceRow {
 
 /** From this many rows on, a search field filters them. */
 const SEARCH_FROM = 8;
-
-const isListed = (space: TeamSpace): space is SpaceListed => "personal" in space;
 
 /**
  * Every team space, or the ticked ones; controlled. « All » shows only with `onAllChange`, and
@@ -88,7 +86,7 @@ export function TeamSpacesPicker({
             />
           )}
           {shown.length === 0 ? (
-            <p className="text-muted-foreground text-sm">{t("viewAs.noSpace")}</p>
+            <p className="text-muted-foreground text-sm">{t("teamSpaces.none")}</p>
           ) : (
             <ul className="divide-border max-h-[min(15rem,30svh)] divide-y overflow-y-auto rounded-lg border">
               {shown.map((row) => (
@@ -104,7 +102,7 @@ export function TeamSpacesPicker({
                     onCheckedChange={(checked) => onToggle(row.space.id, checked === true)}
                     data-testid={`${testId}-${row.space.id}`}
                     label={
-                      isListed(row.space) ? (
+                      isListedSpace(row.space) ? (
                         <SpaceName space={row.space} size="md">
                           {row.marker}
                         </SpaceName>

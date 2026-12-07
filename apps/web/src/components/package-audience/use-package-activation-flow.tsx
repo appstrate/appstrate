@@ -22,7 +22,8 @@ export function usePackageActivationFlow(
   } | null>(null);
   return {
     ...activation,
-    mayActivate: activation.mayActivate || !!audience,
+    // Not while the libraries load: the question « Accès » asks is not known yet.
+    mayActivate: !activation.loading && (activation.mayActivate || !!audience),
     refusal: audience ? null : activation.refusal,
     activate: (opts) => {
       if (audience && spaceId) setAsked({ item: audience, spaceId, onSuccess: opts?.onSuccess });

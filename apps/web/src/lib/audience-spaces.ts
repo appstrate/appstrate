@@ -5,7 +5,7 @@
 
 import type { LibraryPackageItem, LibraryPlacement, OrgOffer } from "../hooks/use-library";
 import { activationGate, type ActivationRefusal } from "./catalogue-gates";
-import type { TeamSpace } from "../components/team-spaces-picker";
+import type { TeamSpace } from "./team-space";
 import { NO_OFFER, offerNarrows, offerToWrite, sameOffer } from "./org-offer-change";
 
 type AudienceRow = Pick<
@@ -33,6 +33,10 @@ export type AudienceSpaceRow = AudienceSpace & {
   write: SpaceVerb | null;
   /** A placement the reader may take away (« Retirer »), whatever its state. */
   removable: boolean;
+  /** The working space, marked « ici ». */
+  here: boolean;
+  /** The checkbox is ticked: the package runs there once saved, or waits for members. */
+  checked: boolean;
 };
 
 /** The placement's own state: an inactive one is off. */
@@ -130,13 +134,16 @@ export function audiencePlan(
         : tick !== undefined && tick !== runs(projected)
           ? verb
           : null;
+    const after = write ? AFTER_VERB[write] : projected;
     return {
       ...space,
-      after: write ? AFTER_VERB[write] : projected,
+      after,
       verb,
       refusal,
       write,
       removable,
+      here: space.id === input.workingSpaceId,
+      checked: runs(after) || after === "awaitingMembers",
     };
   });
   // The writes of a save: the offer, then removals, shares, switches, then the personal home.
@@ -163,6 +170,8 @@ export function audiencePlan(
     allTeams,
     offerOnly,
     rows,
+    /** Spaces that switched the package off while the offer reaches every team space. */
+    switchedOff: rows.filter((entry) => entry.after === "off").length,
     steps: [
       ...(sameOffer(current, chosen)
         ? []
@@ -179,3 +188,5 @@ export function audiencePlan(
     },
   };
 }
+
+export type AudiencePlan = ReturnType<typeof audiencePlan>;

@@ -24,7 +24,9 @@ function describedBy(html: string, tag: string): string {
 
 describe("AudiencePersonalSpaces", () => {
   it("offers the three audiences as one radio group described by the chosen one's line", () => {
-    const html = render(<AudiencePersonalSpaces value="admins" onValueChange={() => {}} />);
+    const html = render(
+      <AudiencePersonalSpaces type="agent" value="admins" onValueChange={() => {}} />,
+    );
     for (const key of ["title", "none.label", "admins.label", "all.label"]) {
       expect(html).toContain(settingsFr[`audience.personal.${key}` as "audience.personal.title"]);
     }
@@ -40,7 +42,12 @@ describe("AudiencePersonalSpaces", () => {
 
   it("disables an audience that cannot serve, and says why", () => {
     const html = render(
-      <AudiencePersonalSpaces value="admins" onValueChange={() => {}} noneRefusal={reason} />,
+      <AudiencePersonalSpaces
+        type="agent"
+        value="admins"
+        onValueChange={() => {}}
+        noneRefusal={reason}
+      />,
     );
     const none = tagOf(html, 'data-testid="audience-personal-none"');
     expect(none).toContain("disabled");

@@ -77,7 +77,7 @@ describe("placedTeamSpaces, teamSpacePredicate", () => {
   const place = (id: string, via: LibraryPlacement["via"], state: LibraryPlacement["state"]) =>
     ({ space_id: id, via, state, shared_by: null }) satisfies LibraryPlacement;
 
-  it("counts the home and the placements, on or off, outside the offer and the personal spaces", () => {
+  it("counts the home and the placements, on or off, the offer's included, and not the personal spaces", () => {
     const placements = [
       place("spc_home", "home", "active"),
       place("spc_shared", "shared", "inactive"),
@@ -85,7 +85,7 @@ describe("placedTeamSpaces, teamSpacePredicate", () => {
       place("spc_me", "home", "active"),
       place("spc_system", "system", "none"),
     ];
-    expect(placedTeamSpaces(placements, (spaceId) => spaceId !== "spc_me")).toBe(2);
+    expect(placedTeamSpaces(placements, (spaceId) => spaceId !== "spc_me")).toBe(3);
   });
 
   it("excludes every listed personal space and counts an unresolved one as a team space", () => {

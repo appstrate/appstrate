@@ -114,6 +114,6 @@ describe("TeamSpacesPicker", () => {
     }));
     see(render(<TeamSpacesPicker {...base} rows={many} />), t("teamSpaces.search"));
     see(render(<TeamSpacesPicker {...base} />), `!${t("teamSpaces.search")}`);
-    see(render(<TeamSpacesPicker {...base} rows={[]} />), t("viewAs.noSpace"));
+    see(render(<TeamSpacesPicker {...base} rows={[]} />), t("teamSpaces.none"));
   });
 });
