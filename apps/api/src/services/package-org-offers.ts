@@ -31,6 +31,7 @@ import { selectorlessAgentManifest } from "./agent-version-resolver.ts";
 import { usedIntegrations } from "./integration-connection-resolver.ts";
 import type { PackageType } from "@appstrate/core/validation";
 import { lockOrganizationRow, type Tx } from "../lib/db-helpers.ts";
+import { loadReachSpaces, teamSpacesBesides } from "./space-reach.ts";
 
 async function loadOfferablePackage(
   tx: Tx,
@@ -86,55 +87,20 @@ async function keepTeamSpaces(
   pkg: { id: string; homeSpaceId: string | null },
   actor: string,
 ): Promise<string[]> {
-  const teamSpaces = await tx
-    .select({ id: spaces.id })
-    .from(spaces)
-    .where(
-      and(
-        eq(spaces.orgId, orgId),
-        isNull(spaces.ownerUserId),
-        pkg.homeSpaceId === null ? undefined : ne(spaces.id, pkg.homeSpaceId),
-      ),
-    );
-  const kept = await upsertPlacements(
-    tx,
-    pkg.id,
-    teamSpaces.map((space) => space.id),
-    { sharedBy: actor, enabled: true },
-  );
+  const teamSpaces = teamSpacesBesides(pkg.homeSpaceId, await loadReachSpaces(orgId, tx));
+  const kept = await upsertPlacements(tx, pkg.id, teamSpaces, { sharedBy: actor, enabled: true });
   return kept.map((row) => row.spaceId);
 }
 
-type Retraction = { disabledScheduleIds: string[]; keptSpaceIds: string[] };
-
-function noRetraction(): Retraction {
-  return { disabledScheduleIds: [], keptSpaceIds: [] };
-}
-
-/**
- * The tail of a reach change that narrows: under the organization row lock, keep the team spaces
- * when the team axis is left (`leavesTeamAxis`), then retract the offer from the spaces it no
- * longer reaches.
- */
-async function changeReach(
-  tx: Tx,
-  orgId: string,
-  pkg: { id: string; homeSpaceId: string | null },
-  actor: string,
-  { leavesTeamAxis }: { leavesTeamAxis: boolean },
-): Promise<Retraction> {
-  const keptSpaceIds = leavesTeamAxis ? await keepTeamSpaces(tx, orgId, pkg, actor) : [];
-  return {
-    disabledScheduleIds: await retractOfferFromSpaces(tx, pkg, eq(spaces.orgId, orgId)),
-    keptSpaceIds,
-  };
-}
-
-type OfferWrite = Retraction & {
+type OfferWrite = {
   outcome: "created" | "changed" | "unchanged" | "removed";
   /** The offer before this write: set for `changed` and `removed`. */
   previous: OrgOffer | null;
+  disabledScheduleIds: string[];
+  keptSpaceIds: string[];
 };
+
+const noRetraction = () => ({ disabledScheduleIds: [], keptSpaceIds: [] });
 
 /**
  * The one offer write: set the reach to `next`, or withdraw the offer (`null`), idempotently. A
@@ -187,10 +153,13 @@ async function setOrgOffer(
     if (activeEverywhere || !offerReachesBeyond(previous, next)) {
       return { outcome, previous, ...noRetraction() };
     }
-    const retraction = await changeReach(tx, orgId, pkg, actor, {
-      leavesTeamAxis: previous.allTeamSpaces && next?.allTeamSpaces !== true,
-    });
-    return { outcome, previous, ...retraction };
+    // Under the organization row lock: keep the team spaces when the team axis is left, then retract.
+    const keptSpaceIds =
+      previous.allTeamSpaces && next?.allTeamSpaces !== true
+        ? await keepTeamSpaces(tx, orgId, pkg, actor)
+        : [];
+    const disabledScheduleIds = await retractOfferFromSpaces(tx, pkg, eq(spaces.orgId, orgId));
+    return { outcome, previous, disabledScheduleIds, keptSpaceIds };
   });
 }
 

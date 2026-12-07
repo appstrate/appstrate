@@ -47,16 +47,10 @@ import { hasFullAccess, type Permission } from "../lib/permissions.ts";
 import { clientReachesSpaceSql } from "./oauth-client-reach.ts";
 import { reachesSpaceSql } from "./space-reach.ts";
 
-/**
- * The minting client, aliased so its reach reads inside a query over the connections. Inside `sql`
- * an alias renders as its name only: the `FROM` clause names the table and the alias itself.
- */
+/** The minting client, aliased: inside `sql` an alias renders as its name only, so `FROM` names both. */
 const mint = alias(integrationOauthClients, "mint");
 
-/**
- * The row's minting client reaches `spaceId`. A ref naming none of the org's own clients (a
- * metadata document, a system id, no client at all) is bounded by nothing.
- */
+/** The row's minting client reaches `spaceId`; a ref naming none of the org's clients is bounded by nothing. */
 function mintingClientReaches(spaceId: string | SQLWrapper): SQL {
   return sql`NOT EXISTS (SELECT 1 FROM ${integrationOauthClients} AS "mint" WHERE ${mint.id}::text = ${c.clientRef}
     AND ${mint.orgId} = ${c.orgId} AND NOT ${clientReachesSpaceSql(spaceId, mint)})`;
@@ -77,8 +71,7 @@ function connectionInSpace(spaceId: string): SQL {
 
 /**
  * The row is shared into `spaceId` (a value, or a column of an outer query): it holds a share row
- * for the space (a team space, or a personal space it was shared into), or `all_team_spaces` is on
- * and the space is a team space of its org that its minting client reaches. Computed, never copied into one share row per team space.
+ * for the space, or `all_team_spaces` is on and the space is a team space its minting client reaches.
  */
 export function sharedInto(spaceId: string | SQLWrapper): SQL {
   return reachesSpaceSql(spaceId, {
@@ -90,10 +83,7 @@ export function sharedInto(spaceId: string | SQLWrapper): SQL {
   });
 }
 
-/**
- * The team spaces `all_team_spaces` covers for connection `row`: every team space of its org its
- * minting client reaches, in id order. What `sharedInto` computes, read as a list.
- */
+/** The team spaces `all_team_spaces` covers for connection `row`, in id order: `sharedInto` as a list. */
 export async function allTeamSpaceIds(
   tx: DbOrTx,
   row: { id: string; orgId: string },
@@ -110,9 +100,8 @@ export async function allTeamSpaceIds(
 }
 
 /**
- * The connection leaves the all-team-spaces axis (or loses a space of it): every team space it
- * covered stays as an explicit share, so nothing a user relied on goes. The caller holds the row
- * `FOR UPDATE` and clears the flag. Returns the shares it inserted.
+ * The connection leaves the all-team-spaces axis: every team space it covered stays as an explicit
+ * share. The caller holds the row `FOR UPDATE` and clears the flag. Returns the shares inserted.
  */
 export async function keepAllTeamSpaces(
   tx: Tx,

@@ -95,20 +95,6 @@ export async function listOrgOffers(
   return new Map<string, OrgOffer>(rows.map(({ packageId, ...offer }) => [packageId, offer]));
 }
 
-/** Does an offer of `packageId` reach `spaceId`? One {@link offerReachesSpaceSql} read. */
-export async function offerReachesSpace(
-  spaceId: string,
-  packageId: string,
-  executor: DbOrTx = db,
-): Promise<boolean> {
-  const [row] = await executor
-    .select({ id: packages.id })
-    .from(packages)
-    .where(and(eq(packages.id, packageId), offerReachesSpaceSql(spaceId)))
-    .limit(1);
-  return row !== undefined;
-}
-
 /** The subset of `packageIds` an offer reaches `spaceId` with. */
 export async function listOffersReachingSpace(
   spaceId: string,
@@ -266,7 +252,7 @@ export async function withdrawPlacement(
   spaceId: string,
 ): Promise<{ removed: boolean; disabledScheduleIds: string[] }> {
   await lockOrganizationRow(tx, orgId, "share");
-  if (await offerReachesSpace(spaceId, packageId, tx)) {
+  if ((await listOffersReachingSpace(spaceId, [packageId], tx)).has(packageId)) {
     const kept = await tx
       .update(spacePackages)
       .set({ placedByOffer: true, sharedBy: null })

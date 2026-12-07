@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Where an integration OAuth client serves: its home space, and beyond it two axes, as an offer
- * and a connection have (#2569). A client reaches space X when X is its home, or X is a personal
- * space and `personal_spaces = 'all'`, or X is a team space and it reaches every team space
- * (`all_team_spaces`) or X is one of its chosen spaces (`integration_oauth_client_spaces`).
- *
- * Reach is computed, never materialized, by the one rule of `space-reach.ts`:
- * {@link clientReachesSpaceSql} for the queries, `reachesSpace` for callers holding the rows. Who
- * may change it is `clientActions` (`oauth-clients.ts`).
+ * Where an integration OAuth client serves (#2569): its home space, the two axes and its chosen
+ * team spaces (`integration_oauth_client_spaces`), by the one rule of `space-reach.ts`. Who may
+ * change it is `clientActions` (`oauth-clients.ts`).
  */
 
 import { and, asc, eq, inArray, sql, type SQL, type SQLWrapper } from "drizzle-orm";
@@ -33,7 +28,7 @@ export interface ClientAccess {
 export type ClientAxes = Pick<ClientAccess, "personalSpaces" | "allTeamSpaces">;
 
 /** A client as its reach reads it. */
-export interface ClientReachRow extends ClientAccess {
+interface ClientReachRow extends ClientAccess {
   homeSpaceId: string;
 }
 

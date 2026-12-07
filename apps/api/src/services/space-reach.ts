@@ -2,15 +2,11 @@
 
 /**
  * ONE rule for "does subject X reach space S": X is the home of S, or S is a personal space and the
- * personal axis admits it (`all`; `admins` when the space's owner is an owner or admin of the
- * organization), or S is a team space and the team axis is on, or S is one of X's chosen spaces
- * (which kinds of space may be chosen is the writer's rule: a client or an offer chooses team spaces
- * only, a connection may be shared into a personal space). An
- * offer (`org_package_offers`), an OAuth client (`integration_oauth_clients`) and a connection
- * (`integration_connections`) all reach spaces this way; none materializes it.
- *
- * {@link reachesSpaceSql} for the queries, {@link reachesSpace} / {@link reachesKind} for callers
- * holding the rows. Both always keep to the space's own organization.
+ * personal axis admits it (`all`; `admins` when its owner is an owner or admin of the organization),
+ * or S is a team space and the team axis is on, or S is one of X's chosen spaces (the writer decides
+ * which kinds may be chosen). An offer, an OAuth client and a connection all reach spaces this way;
+ * none materializes it. {@link reachesSpaceSql} for queries, {@link reachesSpace} / {@link reachesKind}
+ * for callers holding the rows; both stay within the space's own organization.
  */
 
 import { asc, eq, sql, type SQL, type SQLWrapper } from "drizzle-orm";
@@ -23,21 +19,18 @@ export const SPACE_KINDS = ["team", "admin_personal", "member_personal"] as cons
 export type SpaceKind = (typeof SPACE_KINDS)[number];
 
 /** The two axes. `admins`: the personal spaces of the organization's owners and admins only. */
-export interface ReachAxes {
+interface ReachAxes {
   personalSpaces: OfferPersonalSpaces;
   allTeamSpaces: boolean;
 }
 
 /** What reaches: the axes, and optionally a home and the team spaces chosen one by one. */
-export interface ReachSubject extends ReachAxes {
+interface ReachSubject extends ReachAxes {
   homeSpaceId?: string | null;
   spaceIds?: readonly string[];
 }
 
-/**
- * A space of an organization with its kind, for in-memory reach. A client's axes know no `admins`,
- * so {@link loadReachSpaces} reads every personal space as `member_personal`.
- */
+/** A space with its kind; {@link loadReachSpaces} reads every personal space as `member_personal` (a client's axes know no `admins`). */
 export interface ReachSpace {
   id: string;
   kind: SpaceKind;
@@ -70,6 +63,16 @@ export async function loadReachSpaces(orgId: string, executor: DbOrTx): Promise<
   }));
 }
 
+/** The team spaces among `all` but `homeSpaceId`, in `all`'s order: what `all_team_spaces` reaches. */
+export function teamSpacesBesides(
+  homeSpaceId: string | null,
+  all: readonly ReachSpace[],
+): string[] {
+  return all
+    .filter((space) => space.kind === "team" && space.id !== homeSpaceId)
+    .map((space) => space.id);
+}
+
 /** Is the space a personal space whose owner is an owner or admin of its organization? */
 export function adminPersonalSpaceSql(space: { orgId: SQLWrapper; ownerUserId: SQLWrapper }): SQL {
   return sql`(${space.ownerUserId} IS NOT NULL AND EXISTS (
@@ -82,7 +85,7 @@ export function adminPersonalSpaceSql(space: { orgId: SQLWrapper; ownerUserId: S
 }
 
 /** What reaches, as columns (or SQL) of the outer query. */
-export interface SqlReachSubject {
+interface SqlReachSubject {
   /** The subject's organization: a space of another one is never reached. */
   org: SQLWrapper;
   home?: SQLWrapper;

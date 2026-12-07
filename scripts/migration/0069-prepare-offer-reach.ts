@@ -32,26 +32,15 @@ import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-
 
 class DryRunRollback extends Error {}
 
-/**
- * `isActiveByDefault` (`services/package-activation.ts`), identical in beta.74 and the release: a
- * non-integration with `source = 'system'`, or a system integration whose stored manifest carries
- * `_meta["dev.appstrate/platform"]` (bound to the runtime).
- */
+/** `isActiveByDefault` (`services/package-activation.ts`), identical in beta.74 and the release. */
 const ACTIVE_BY_DEFAULT = sql`(p.source = 'system' AND (p.type <> 'integration'
   OR jsonb_typeof(p.draft_manifest -> '_meta' -> ${PLATFORM_META_KEY}::text) IS NOT DISTINCT FROM 'object'))`;
 
-/**
- * The release's `placed_by_offer` (`offerOnlyRow`, `services/space-packages.ts`) for package `p` in
- * space `s`.
- */
+/** The release's `placed_by_offer` (`offerOnlyRow`, `services/space-packages.ts`) for `p` in `s`. */
 const PLACED_BY_OFFER = sql`(p.home_space_id IS DISTINCT FROM s.id AND (p.source IS DISTINCT FROM 'system'
   OR (s.owner_user_id IS NOT NULL AND NOT ${ACTIVE_BY_DEFAULT})))`;
 
-/**
- * A personal-space row of a system package that no offer of the space's organization reaches: every
- * offer, whatever its beta.74 mode, reaches every personal space of its organization once `0127`
- * maps it. Home and active-by-default rows are not offer rows.
- */
+/** A personal-space row of a system package that no offer of its organization reaches (`0127` maps every offer to all personal spaces). */
 const UNREACHED = sql`(p.source = 'system' AND s.owner_user_id IS NOT NULL
   AND p.home_space_id IS DISTINCT FROM s.id AND NOT ${ACTIVE_BY_DEFAULT}
   AND NOT EXISTS (SELECT 1 FROM org_package_offers o WHERE o.org_id = s.org_id AND o.package_id = p.id))`;
@@ -62,8 +51,7 @@ async function runPrepareOfferReach(options: {
 }): Promise<void> {
   const { apply, out } = options;
   let noop = false;
-  // Imported here: `@appstrate/db/client` opens its database on import, after the entry point's
-  // guard.
+  // Imported here: `@appstrate/db/client` opens its database on import, after the entry guard.
   const { db, toRows } = await import("@appstrate/db/client");
   out(await describeDatabaseTarget());
 
