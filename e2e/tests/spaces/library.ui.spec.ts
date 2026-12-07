@@ -4,7 +4,8 @@
  * The catalogue's « Par espace » view as a read-only map of placements (RBAC spec §6.8), driven
  * from the browser. Where a package runs changes in « Accès »; the map has to follow each act:
  *
- *   - ticking a package ON in a space it never reached shares it there and activates it;
+ *   - ticking a package ON in a space it never reached names it in the one access write, which
+ *     places it there switched on;
  *   - « Retirer » in « Accès », once saved, revokes the share and the cell falls back to « — »;
  *   - unticking a package at home keeps the row and everything on it;
  *   - moving the home moves the Provenance column and leaves the source space reading it.
@@ -78,14 +79,19 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
   await expect(homeCell).toContainText("Actif");
   await expect(targetCell).not.toContainText("Actif");
 
-  // ── One tick places it in a space it never reached ──
-  const activated = page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" &&
-      response.url().endsWith(`/spaces/${target.id}/packages`),
+  // ── One tick places it in a space it never reached, through the one access write ──
+  const placed = page.waitForResponse(
+    (response) => response.request().method() === "PUT" && response.url().endsWith("/access"),
   );
   await toggleSpace(page, row, displayName, target.id);
-  expect((await activated).status()).toBe(201);
+  const placement = await placed;
+  expect(placement.status()).toBe(200);
+  expect(placement.request().postDataJSON()).toEqual({
+    all_personal_spaces: false,
+    all_team_spaces: false,
+    space_ids: [target.id],
+  });
+  // The admin may activate there: the space added lands switched on.
   await expect(targetCell).toContainText("Actif");
   // The minted share is a fact on the wire, not only a cell.
   const shares = await apiClient.get(`/packages/${scope}/${name}/shares`);
@@ -93,7 +99,9 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
   expect(
     ((await shares.json()).data as Array<{ spaceId: string }>).map((entry) => entry.spaceId),
   ).toContain(target.id);
-  expect((await packagesIn(target.id)).map((p) => p.packageId)).toContain(`${scope}/${name}`);
+  expect(
+    (await packagesIn(target.id)).find((p) => p.packageId === `${scope}/${name}`)?.enabled,
+  ).toBe(true);
 
   // ── Revoking the share takes the placement away with it ──
   const revoked = page.waitForResponse(

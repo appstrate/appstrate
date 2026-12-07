@@ -57,6 +57,21 @@ describe("the audience line", () => {
     );
   });
 
+  it("counts the team spaces the access chooses, not a system package's own switches", () => {
+    const system = pkg({
+      source: "system",
+      home_space_id: null,
+      access: PERSONAL_ONLY,
+      placements: [
+        { space_id: "spc_b", via: "system", state: "active", shared_by: null },
+        { space_id: "spc_c", via: "system", state: "inactive", shared_by: null },
+      ],
+    });
+    const html = render(<OrgOfferRow item={system} />);
+    expect(html).toContain(`>${settingsFr["reach.summary.personalAll"]}<`);
+    expect(html).not.toContain(teams(2));
+  });
+
   it("names the personal spaces an offer reaches, or everywhere", () => {
     expect(render(<OrgOfferRow item={pkg({ access: PERSONAL_ONLY })} />)).toContain(
       settingsFr["reach.summary.personalAll"],

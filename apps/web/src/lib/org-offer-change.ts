@@ -6,30 +6,23 @@ import type { LibraryPackageItem } from "../hooks/use-library";
 import { hasOrgAxis } from "./reach-axes";
 
 /**
- * The team spaces that hold the package apart from its home: a placement, switched off or not
- * (`state: "none"` is no placement). The one rule behind the count on the catalogue card and the
- * summary on its page.
- */
-export function placedTeamSpaceIds(
-  placements: LibraryPackageItem["placements"],
-  isTeamSpace: (spaceId: string) => boolean,
-): string[] {
-  return placements
-    .filter(
-      (placement) =>
-        placement.via !== "home" && placement.state !== "none" && isTeamSpace(placement.space_id),
-    )
-    .map((placement) => placement.space_id);
-}
-
-/**
  * Reaches every team space, those created later included: the offer says so, or, with no offer,
  * the deployment activates it everywhere. A space that switched it off still counts.
  */
-export function reachesEveryTeamSpace(
+function reachesEveryTeamSpace(
   item: Pick<LibraryPackageItem, "access" | "active_by_default">,
 ): boolean {
   return hasOrgAxis(item.access) ? item.access.all_team_spaces : item.active_by_default;
+}
+
+/**
+ * The team spaces the catalogue card counts, as the sheet's summary does: `"all"` when it reaches
+ * every team space, else the team spaces its access chooses (a system package's own switches aside).
+ */
+export function teamReach(
+  item: Pick<LibraryPackageItem, "access" | "active_by_default">,
+): "all" | number {
+  return reachesEveryTeamSpace(item) ? "all" : item.access.space_ids.length;
 }
 
 /** Whether a space is a team space: a space the listing does not resolve counts as one. */

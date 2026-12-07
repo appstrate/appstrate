@@ -46,7 +46,7 @@ import {
   spaceDefaultBody,
   spaceDefaultChoices,
   spaceDefaultValue,
-  INHERIT_ORG_DEFAULT,
+  AUTOMATIC_CLIENT,
   initialClientOrigin,
   lockedOrgDefaultRef,
   oauthClientCreateBody,
@@ -466,9 +466,16 @@ export function ClientsTable({
     spaceChoices,
     rows.find((row) => row.spaceChoice),
     {
-      value: INHERIT_ORG_DEFAULT,
+      value: AUTOMATIC_CLIENT,
       label: t("integration.clients.inheritFrom", {
-        client: automatic ? clientDisplayName(automatic) : t("integration.clients.inheritNone"),
+        // With nothing resolved, whoever may choose picks at connect; a member's connect is refused.
+        client: automatic
+          ? clientDisplayName(automatic)
+          : t(
+              canConfigure
+                ? "integration.clients.inheritChoose"
+                : "integration.clients.inheritNone",
+            ),
       }),
     },
   );

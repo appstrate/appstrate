@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { toast } from "sonner";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { integrationIdOfField } from "../lib/connection-choice";
 import { useSpaces } from "./use-spaces";
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { parseScopedName } from "@appstrate/core/naming";
 import { $api, client, type paths } from "../api/client";
+import type { components } from "../api/schema";
 import { useCurrentSpaceId } from "./use-current-space";
 import { agentsKeys, invalidatePaths, packageKeys } from "../lib/query-keys";
 import { invalidateIntegrationQueries } from "./use-integrations";
@@ -130,6 +132,24 @@ export function useInvalidatePackageActivation() {
   return () => void invalidatePackageActivation(qc);
 }
 
+type ActivationWarning = components["schemas"]["ActivationWarning"];
+
+/** One toast per integration an activation left the agent on without, as the activation door says it. */
+export function toastInactiveIntegrations(
+  t: TFunction<"settings">,
+  packageId: string,
+  warnings: readonly Pick<ActivationWarning, "field" | "required">[],
+) {
+  for (const warning of warnings) {
+    toast.warning(
+      t(warning.required ? "catalogue.inactiveRequired" : "catalogue.inactiveOptional", {
+        agent: packageId,
+        integration: integrationIdOfField(warning.field),
+      }),
+    );
+  }
+}
+
 /**
  * Activate / deactivate a package in one space, for every package family (`POST /api/spaces/{id}/packages`,
  * `DELETE .../{scope}/{name}`). `active: true` upserts (places, sharing from home when allowed) and
@@ -177,16 +197,7 @@ export function useSetPackageActive({ chained }: { chained?: true } = {}) {
       });
       return data?.warnings;
     },
-    onSuccess: (warnings, { packageId }) => {
-      for (const warning of warnings ?? []) {
-        toast.warning(
-          t(warning.required ? "catalogue.inactiveRequired" : "catalogue.inactiveOptional", {
-            agent: packageId,
-            integration: integrationIdOfField(warning.field),
-          }),
-        );
-      }
-    },
+    onSuccess: (warnings, { packageId }) => toastInactiveIntegrations(t, packageId, warnings ?? []),
     onMutate: async ({ spaceId, packageId, active }) => {
       // The space library holds the working space only.
       const keys: ReadonlyArray<readonly unknown[]> = [

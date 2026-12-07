@@ -5,9 +5,7 @@ import { Button } from "@appstrate/ui/components/button";
 import type { LibraryPackageItem } from "../hooks/use-library";
 import { useUrlModal } from "../hooks/use-url-modal";
 import { SkeletonLine } from "./skeleton-line";
-import { useSpaces } from "../hooks/use-spaces";
 import { mayOpenAudience } from "../lib/catalogue-gates";
-import { placedTeamSpaceIds, teamSpacePredicate } from "../lib/org-offer-change";
 import { hasOrgAxis } from "../lib/reach-axes";
 import { reachSummaryText } from "../lib/reach-summary";
 import { ACCESS_PARAM } from "./package-audience/audience-dialog";
@@ -21,16 +19,14 @@ import { ACCESS_PARAM } from "./package-audience/audience-dialog";
 export function OrgOfferRow({ item }: { item: LibraryPackageItem }) {
   const { t } = useTranslation("settings");
   const access = useUrlModal(ACCESS_PARAM);
-  const listing = useSpaces();
   const editable = mayOpenAudience(item);
   const offered = hasOrgAxis(item.access);
   const defaultActive = item.active_by_default && !offered;
   if (!defaultActive && !offered && !editable) return null;
-  const isTeamSpace = teamSpacePredicate(listing.data);
   const summary = reachSummaryText(
     t,
     item.access,
-    placedTeamSpaceIds(item.placements, isTeamSpace),
+    item.access.space_ids,
     item.home_space_id,
     t("reach.summary.homeOnly"),
   );

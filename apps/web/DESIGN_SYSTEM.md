@@ -372,9 +372,9 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   `integration-detail/default-client-field.tsx`): two select fields above the clients table,
   applied at once with `SaveFeedback`. The space's (« Client par défaut de cet espace »: its own
   pick, or « Automatique (client) », the client the server resolves without a pick, read from the
-  list's `default`: the organization default reaching the space, else its one reaching client, else
-  « à choisir à chaque connexion ») shows only inside that space, never in « Tous les espaces »;
-  the organization's sits in its own `SettingsGroup` for whoever holds
+  list's `automatic`: the organization default reaching the space, else its one reaching client,
+  else none, which an administrator must choose) shows only inside that space, never in « Tous les
+  espaces »; the organization's sits in its own `SettingsGroup` for whoever holds
   `org-integrations:configure`. A stored default that can no longer be chosen stays listed,
   disabled, under its name and « Indisponible », never as its id.
   Picking a default never moves a row of the table.
@@ -448,9 +448,9 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   espaces d'équipe » empties the chosen list; leaving it pre-ticks every team space the STORED axis
   reached (`accessAfterAxis`), so nothing is lost until unticked. A save that takes the connection
   away from a space is confirmed first (`useNarrowingGate`, naming the spaces and the schedules it
-  disables). The trigger summarises the reach with `reachSummaryText` (« Tous les espaces », « N
-  espaces d'équipe », « Vous uniquement » when it reaches nothing). Only an organization
-  administrator owning an org-scoped connection may choose the axis. Sharing targets only team
+  disables). The trigger summarises the reach with `reachSummaryText` (« Tous les espaces
+  d'équipe », « N espaces d'équipe », « Vous uniquement » when it reaches nothing). Only an
+  organization administrator owning an org-scoped connection may choose the axis. Sharing targets only team
   spaces; personal spaces are excluded from the picker and refused by the backend.
 
 ## 5. Choosing a value

@@ -4,7 +4,8 @@
  * A Découvrir card's « Ajouter » adds where the reader works. With a space selected, it posts to
  * that space in one click and turns into « Ajouté ». In « Tous les espaces » no space is the
  * context: the same card opens « Accès », those where the package already runs ticked,
- * and ticking one and saving posts to THAT space, never the hidden working one.
+ * and ticking one and saving names THAT space in the one access write, never the hidden working
+ * one.
  */
 
 import type { Locator, Page } from "@playwright/test";
@@ -88,13 +89,21 @@ test("« Ajouter » adds to the working space, and in « Tous les espaces » to 
     await expect(box(browserCtx.org.defaultSpaceId)).not.toBeChecked();
 
     await box(browserCtx.org.defaultSpaceId).click();
-    const posted = addedTo(page);
-    await page.getByTestId("audience-submit").click();
-    const response = await posted;
-    expect(new URL(response.url()).pathname).toBe(
-      `/api/spaces/${browserCtx.org.defaultSpaceId}/packages`,
+    const written = page.waitForResponse(
+      (response) => response.request().method() === "PUT" && response.url().endsWith("/access"),
     );
-    expect(response.status()).toBe(201);
+    await page.getByTestId("audience-submit").click();
+    const response = await written;
+    expect(decodeURIComponent(new URL(response.url()).pathname)).toBe(
+      `/api/packages/${scope}/${name}/access`,
+    );
+    // Beta, where « Ajouter » placed it, stays chosen; Default joins it.
+    expect(response.request().postDataJSON()).toEqual({
+      all_personal_spaces: false,
+      all_team_spaces: false,
+      space_ids: [beta.id, browserCtx.org.defaultSpaceId].sort(),
+    });
+    expect(response.status()).toBe(200);
     await expect(dialog).toHaveCount(0);
     // The count follows: Default is the second team space beyond its owner.
     await expect(trigger).toHaveAccessibleName(/\b2 espaces d'équipe$/);

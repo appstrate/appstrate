@@ -5,6 +5,7 @@
 
 import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 import type { LibraryResponse } from "../../../hooks/use-library.ts";
 import type { SaveStep } from "../../../lib/audience-spaces.ts";
@@ -116,6 +117,24 @@ describe("useAudienceSave", () => {
     expect(heard).toEqual([
       { offer: { all_personal_spaces: true, all_team_spaces: false }, warnings },
     ]);
+  });
+
+  it("toasts what a space the access switched on lacks, and hands only the offer's closure over", async () => {
+    const inactive = { field: "integrations.@acme/gmail", required: true };
+    const unoffered = { field: "integrations.@acme/drive", required: false };
+    warnings = [
+      { ...inactive, code: "integration_not_active" },
+      { ...unoffered, code: "integration_not_offered" },
+    ];
+    const toasted = spyOn(toast, "warning").mockImplementation(() => 0);
+    const heard: { warnings: unknown[] }[] = [];
+    try {
+      await harness({ onOffered: (offered) => heard.push(offered) }).save(STEPS.slice(0, 1));
+      expect(toasted).toHaveBeenCalledTimes(1);
+      expect(heard.map((offered) => offered.warnings)).toEqual([[warnings[1]]]);
+    } finally {
+      toasted.mockRestore();
+    }
   });
 
   it("stops at a refused step with its ApiError, and still refreshes once", async () => {

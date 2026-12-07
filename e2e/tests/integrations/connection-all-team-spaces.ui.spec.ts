@@ -3,7 +3,7 @@
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { createIntegration } from "../../helpers/seed.ts";
 
-test("an owner shares a connection with every team space from the connection picker, then saves", async ({
+test("an owner shares a connection with every team space from their connections page, then saves", async ({
   apiClient,
   browserCtx,
   authedPage: page,

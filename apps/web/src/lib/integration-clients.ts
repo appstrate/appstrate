@@ -198,17 +198,17 @@ export function orgDefaultChoices(rows: readonly ClientRow[]): DefaultClientChoi
     .map(choiceOf);
 }
 
-/** The value of the space field's « inherit » option; never sent, see {@link spaceDefaultBody}. */
-export const INHERIT_ORG_DEFAULT = "__inherit__";
+/** The value of the space field's « Automatique » option; never sent, see {@link spaceDefaultBody}. */
+export const AUTOMATIC_CLIENT = "__automatic__";
 
-/** The space field's value: its own choice, else « inherit ». */
+/** The space field's value: its own choice, else « Automatique ». */
 export function spaceDefaultValue(spaceDefault: IntegrationClientDefault): string {
-  return spaceDefault && !spaceDefault.inherited ? spaceDefault.client_ref : INHERIT_ORG_DEFAULT;
+  return spaceDefault && !spaceDefault.inherited ? spaceDefault.client_ref : AUTOMATIC_CLIENT;
 }
 
-/** The request body for the space field's value: « inherit » is `null`, never the sentinel. */
+/** The request body for the space field's value: « Automatique » is `null`, never the sentinel. */
 export function spaceDefaultBody(value: string): { client_ref: string | null } {
-  return { client_ref: value === INHERIT_ORG_DEFAULT ? null : value };
+  return { client_ref: value === AUTOMATIC_CLIENT ? null : value };
 }
 
 /**

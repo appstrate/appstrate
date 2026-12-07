@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
+import type { ReactElement } from "react";
 import { i18nReady } from "../../i18n.ts";
 import { render } from "../../test/render.tsx";
 import { useNarrowingGate } from "../use-narrowing-gate.tsx";
 import type { ReachAccess } from "../../lib/reach-axes.ts";
+import type { ReachNarrowingConfirm } from "../../components/reach-narrowing-confirm.tsx";
 
 await i18nReady;
 
@@ -14,36 +16,53 @@ const TEAMS = [
   { id: "b", name: "Coffre" },
 ];
 
-/** The gate's `request`, and what it saved straight away. */
-function gate() {
+type Confirm = ReactElement<Parameters<typeof ReachNarrowingConfirm>[0]>;
+
+/** Requests `next` once, during the render; what it saved straight away and the confirmation shown. */
+function requested(next: ReachAccess) {
   const saved: ReachAccess[] = [];
-  let request!: (next: ReachAccess) => void;
+  let confirm: Confirm | null = null;
+  let fired = false;
   function Probe() {
-    ({ request } = useNarrowingGate(STORED, TEAMS, (next: ReachAccess) => saved.push(next), {
+    const gate = useNarrowingGate(STORED, TEAMS, (value: ReachAccess) => saved.push(value), {
       consequence: "…",
-    }));
+    });
+    // A render-phase update: the component renders again with the gate's state set.
+    if (!fired) {
+      fired = true;
+      gate.request(next);
+    }
+    confirm = (gate.confirm || null) as Confirm | null;
     return null;
   }
   render(<Probe />);
-  return { request, saved };
+  const shown = confirm as Confirm | null;
+  return {
+    saved,
+    names: shown?.props.narrowing.teamSpaceIds.map(shown.props.spaceName) ?? null,
+    personal: shown?.props.narrowing.personal ?? null,
+  };
 }
 
 describe("useNarrowingGate", () => {
   it("saves a change that takes nothing away at once", () => {
-    const { request, saved } = gate();
     const wider = { ...STORED, space_ids: ["a", "b"] };
-    request(wider);
-    expect(saved).toEqual([wider]);
+    expect(requested(wider)).toEqual({ saved: [wider], names: null, personal: null });
   });
 
-  it("asks first when a team space or the personal spaces lose the subject", () => {
-    for (const next of [
-      { ...STORED, space_ids: [] },
-      { ...STORED, all_personal_spaces: false },
-    ]) {
-      const { request, saved } = gate();
-      request(next);
-      expect(saved).toEqual([]);
-    }
+  it("asks first, naming the team spaces that lose the subject", () => {
+    expect(requested({ ...STORED, space_ids: [] })).toEqual({
+      saved: [],
+      names: ["Studio"],
+      personal: false,
+    });
+  });
+
+  it("asks first when the personal spaces lose the subject", () => {
+    expect(requested({ ...STORED, all_personal_spaces: false })).toEqual({
+      saved: [],
+      names: [],
+      personal: true,
+    });
   });
 });

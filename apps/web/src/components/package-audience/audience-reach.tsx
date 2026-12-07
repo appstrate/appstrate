@@ -24,10 +24,7 @@ export function AudienceReach({
   onToggle,
   onMarkRemoval,
 }: {
-  plan: Pick<
-    AudiencePlan,
-    "rows" | "chosen" | "allTeams" | "switchedOff" | "offerShown" | "offerOnly"
-  >;
+  plan: Pick<AudiencePlan, "rows" | "chosen" | "switchedOff" | "offerShown" | "offerOnly">;
   /** The package's type: its notes agree in gender with it. */
   type: PackageType;
   disabled?: boolean;
@@ -74,7 +71,8 @@ export function AudienceReach({
       }
       team={{
         title: t("reach.team.title"),
-        all: plan.allTeams,
+        // Where the axis stands, for a reader who cannot move it too.
+        all: plan.offerShown && plan.chosen.all_team_spaces,
         onAllChange: plan.offerShown && offerEditable ? onAllChange : undefined,
         allHelp,
         disabled,

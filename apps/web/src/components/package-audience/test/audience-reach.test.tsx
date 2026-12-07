@@ -23,6 +23,8 @@ const space = (id: string, o: Partial<AudienceSpaceRow> = {}): AudienceSpaceRow 
   };
 };
 
+const EVERYONE = { all_personal_spaces: true, all_team_spaces: true };
+
 const ROWS = [
   space("spc_live"),
   space("spc_locked", { verb: null, refusal: "notOffered" }),
@@ -42,7 +44,6 @@ function props(o: Partial<Props> = {}): Props {
     plan: {
       rows: ROWS,
       chosen: { all_personal_spaces: true, all_team_spaces: false },
-      allTeams: false,
       switchedOff: 0,
       offerShown: true,
       offerOnly: false,
@@ -116,7 +117,7 @@ describe("AudienceReach", () => {
   });
 
   it("says what every team space means for the package, in its gender, with the spaces that switched it off", () => {
-    const plan = { ...props().plan, allTeams: true, switchedOff: 2 };
+    const plan = { ...props().plan, chosen: EVERYONE, switchedOff: 2 };
     const agent = html({ plan });
     expect(agent).toContain(settingsFr["audience.teams.allSummary"]);
     expect(agent).toContain(
@@ -138,6 +139,10 @@ describe("AudienceReach", () => {
       "audience-personal",
     );
     expect(controls({ offerEditable: false }).get("audience-space-axis")).toBeUndefined();
+    const offered = controls({ offerEditable: false, plan: { ...props().plan, chosen: EVERYONE } });
+    // A reader who may not offer still sees the axis where it stands, not the list.
+    expect(offered.get("audience-space-axis")).toMatchObject({ value: "all", disabled: true });
+    expect(offered.has("audience-space-spc_live")).toBe(false);
     expect(controls({ offerEditable: false }).get("audience-personal")?.disabled).toBe(true);
     expect(controls().get("audience-personal")?.disabled).toBeFalsy();
   });

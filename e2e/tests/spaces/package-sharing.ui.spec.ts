@@ -176,16 +176,25 @@ test("a draft-only agent is published from « Accès » itself, then placed", as
     await page.getByRole("menuitem", { name: /Gérer l'accès…|Manage access…/ }).click();
     await page.getByTestId(`audience-space-${destination.id}`).click();
 
-    // The admin may activate there, so the tick goes through the activation door, which places
-    // the agent; it is refused for want of a version, and the dialog says so in place rather
-    // than sending the author off to the Versions tab.
-    const refused = page.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" &&
-        response.url().endsWith(`/spaces/${destination.id}/packages`),
-    );
+    // The tick names the space in the one access write, which places the agent; it is refused
+    // for want of a version, and the dialog says so in place rather than sending the author off
+    // to the Versions tab.
+    const access = (status: number) =>
+      page.waitForResponse(
+        (response) =>
+          response.request().method() === "PUT" &&
+          response.url().endsWith("/access") &&
+          response.status() === status,
+      );
+    const refused = access(409);
     await page.getByTestId("audience-submit").click();
-    expect((await refused).status()).toBe(409);
+    const refusal = await refused;
+    expect(refusal.request().postDataJSON()).toEqual({
+      all_personal_spaces: false,
+      all_team_spaces: false,
+      space_ids: [destination.id],
+    });
+    expect((await refusal.json()).code).toBe("package_has_no_version");
     await expect(page.getByTestId("audience-needs-version")).toBeVisible();
 
     // One button does both, in the order that makes the second succeed.
@@ -193,26 +202,29 @@ test("a draft-only agent is published from « Accès » itself, then placed", as
       (response) =>
         response.request().method() === "POST" && response.url().includes("/versions") === true,
     );
-    const placed = page.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" &&
-        response.url().endsWith(`/spaces/${destination.id}/packages`) &&
-        response.status() === 201,
-    );
+    const placed = access(200);
     await page.getByRole("button", { name: /Publier puis réessayer|Publish, then retry/ }).click();
     expect((await published).status()).toBe(201);
-    expect((await placed).status()).toBe(201);
-    await expect(page.getByTestId("audience-needs-version")).toHaveCount(0);
+    expect((await placed).request().postDataJSON()).toEqual(refusal.request().postDataJSON());
+    // Saved: the dialog closes.
+    await expect(page.getByTestId("audience-submit")).toHaveCount(0);
   } finally {
     await page.context().close();
   }
 
-  // The placement really exists in the destination space.
+  // The placement really exists in the destination space, switched on.
   const shares = await apiClient.get(`/packages/${scope}/${name}/shares`);
   expect(shares.status(), await shares.text()).toBe(200);
   expect(
     ((await shares.json()).data as Array<{ spaceId: string }>).map((entry) => entry.spaceId),
   ).toContain(destination.id);
+  const there = await orgOnlyClient.get(`/spaces/${destination.id}/packages`);
+  expect(there.status()).toBe(200);
+  expect(
+    ((await there.json()).data as Array<{ packageId: string; enabled?: boolean }>).find(
+      (entry) => entry.packageId === `${scope}/${name}`,
+    )?.enabled,
+  ).toBe(true);
 });
 
 test("a non-admin builder deactivates and reactivates a team placement from the package page, and the read-only map follows", async ({

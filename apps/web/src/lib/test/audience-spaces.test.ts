@@ -260,9 +260,8 @@ describe("what the library row says", () => {
     expect(plan.steps).toEqual([deactivate(ON)]);
   });
 
-  it("lists the team spaces of an offer the reader may not change, and writes no access", () => {
+  it("projects the team spaces of an offer the reader may not change, and writes no access", () => {
     const plan = planOf(pkg({ access: stands(TEAMS), org_offerable: false }), { choice: null });
-    expect(plan.allTeams).toBe(false);
     expect(plan.rows.map((entry) => entry.after)).toEqual(["viaOffer", "viaOffer", "viaOffer"]);
     expect(plan.steps).toEqual([]);
   });
@@ -382,4 +381,37 @@ it("switches a system package on in a team space, never choosing the space in it
   });
   const plan = planOf(system, { choice: NONE, ticks: { spc_new: true } });
   expect(plan.steps).toEqual([{ kind: "space", spaceId: NEW, verb: "activate" }]);
+});
+
+// The server refuses space_ids on a system package (400): only the axes apply to it.
+describe("a system package leaving « Tous les espaces d'équipe »", () => {
+  const system = pkg({
+    source: "system",
+    home_space_id: null,
+    home_shareable: false,
+    access: stands(TEAMS),
+    placements: [
+      at(ON, "organization", "active"),
+      at(OFF, "organization", "inactive"),
+      at(NEW, "system", "active"),
+    ],
+  });
+  const plan = planOf(system, { choice: NONE, removals: new Set([ON, OFF]) });
+
+  it("chooses no space and offers no « Retirer »", () => {
+    expect(plan.access).toEqual(stands(NONE));
+    expect(plan.rows.map((entry) => entry.removable)).toEqual([false, false, false]);
+  });
+
+  it("shows the offer's placements withdrawn, a placement of the space's own standing", () => {
+    expect(plan.rows.map((entry) => [entry.after, entry.checked])).toEqual([
+      ["absent", false],
+      ["absent", false],
+      ["active", true],
+    ]);
+  });
+
+  it("names, before saving, the spaces it held only through the offer", () => {
+    expect(narrowingOf(plan).teamSpaceIds).toEqual([ON, OFF]);
+  });
 });

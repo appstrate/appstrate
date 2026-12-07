@@ -56,11 +56,20 @@ export type AudienceSpaceRow = AudienceSpace & {
   checked: boolean;
 };
 
-/** The placement's own state: an inactive one is off. */
-function projectedAfter(placement: LibraryPlacement | undefined, next: ReachAxes): SpaceAfter {
+/**
+ * The placement's own state: an inactive one is off. `keptOffAxis` false: a team space the access
+ * cannot name (a system package's), whose offer placement the team axis takes away when it goes.
+ */
+function projectedAfter(
+  placement: LibraryPlacement | undefined,
+  next: ReachAxes,
+  keptOffAxis: boolean,
+): SpaceAfter {
   if (!placement || placement.state === "none") return next.all_team_spaces ? "viaOffer" : "absent";
+  const offered = placement.via === "organization";
+  if (offered && !next.all_team_spaces && !keptOffAxis) return "absent";
   if (placement.state === "inactive") return "off";
-  return placement.via === "organization" && next.all_team_spaces ? "viaOffer" : "active";
+  return offered && next.all_team_spaces ? "viaOffer" : "active";
 }
 
 /** The row's checkbox is ticked. */
@@ -142,13 +151,18 @@ export function audiencePlan(
     ...spaces.filter((space) => space.id === input.workingSpaceId),
     ...spaces.filter((space) => space.id !== input.workingSpaceId),
   ];
+  // A system package is the deployment's in every space: switched on there, never chosen.
+  const choosable = row.source !== "system";
+  const placementOf = (spaceId: string) =>
+    row.placements.find((entry) => entry.space_id === spaceId);
   const rows: AudienceSpaceRow[] = ordered.map((space) => {
-    const placement = row.placements.find((entry) => entry.space_id === space.id);
-    const projected = projectedAfter(placement, chosen);
-    const { verb, refusal } = spaceVerb(row, space, placement, projected);
+    const placement = placementOf(space.id);
     const teamRow = !isPersonalRow(space);
+    const projected = projectedAfter(placement, chosen, choosable || !teamRow);
+    const { verb, refusal } = spaceVerb(row, space, placement, projected);
     // The access names team spaces only; an offer reaching every team space would place it again.
     const removable =
+      choosable &&
       teamRow &&
       !chosen.all_team_spaces &&
       mayRemoveFromSpace(row, space.id, ["shared", "organization"]);
@@ -160,9 +174,7 @@ export function audiencePlan(
           ? verb
           : null;
     const unplaced = !placement || placement.state === "none";
-    // A system package is the deployment's in every space: switched on there, never chosen.
-    const joins =
-      write === "share" || (write === "activate" && unplaced && teamRow && row.source !== "system");
+    const joins = choosable && (write === "share" || (write === "activate" && unplaced && teamRow));
     const after = write ? AFTER_VERB[write] : projected;
     return {
       ...space,
@@ -178,15 +190,16 @@ export function audiencePlan(
   });
   // The access names the team spaces chosen one by one: those it has, the ones a save adds or
   // removes, and, once the team axis is left, every team space that held the package through it
-  // (nothing is lost unless the reader removes it). Under the team axis it names none.
-  const leaving = current.all_team_spaces && !chosen.all_team_spaces;
+  // (nothing is lost unless the reader removes it). Under the team axis it names none, nor ever
+  // for a system package: leaving the axis withdraws what it held only through the offer.
+  const leaving = choosable && current.all_team_spaces && !chosen.all_team_spaces;
   const holders = leaving
     ? rows
         .filter(
           (entry) =>
             !isPersonalRow(entry) &&
             entry.id !== row.home_space_id &&
-            holdsPackage(row.placements.find((candidate) => candidate.space_id === entry.id)),
+            holdsPackage(placementOf(entry.id)),
         )
         .map((entry) => entry.id)
     : [];
@@ -219,7 +232,6 @@ export function audiencePlan(
   return {
     chosen,
     offerShown,
-    allTeams,
     offerOnly,
     rows,
     /** Spaces whose placement stays switched off once saved. */
@@ -228,8 +240,16 @@ export function audiencePlan(
     stored: current,
     /** The access a save writes, `null` when it leaves it as it stands. */
     access,
-    /** The team spaces a narrowing names: the rows, the home and a personal space aside. */
-    teamSpaces: rows.filter((entry) => !isPersonalRow(entry) && entry.id !== row.home_space_id),
+    /**
+     * The team spaces a narrowing names: the rows, the home, a personal space and a system placement
+     * of the space's own (it stands whatever the access) aside.
+     */
+    teamSpaces: rows.filter(
+      (entry) =>
+        !isPersonalRow(entry) &&
+        entry.id !== row.home_space_id &&
+        placementOf(entry.id)?.via !== "system",
+    ),
     steps: [
       ...(access ? [{ kind: "access" as const, access, activating }] : []),
       ...switches.map((change) => ({ kind: "space" as const, ...change })),

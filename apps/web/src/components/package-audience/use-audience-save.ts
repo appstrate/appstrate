@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import {
   invalidatePackageActivation,
   setPackageAccess,
+  toastInactiveIntegrations,
   useSetPackageActive,
 } from "../../hooks/use-library";
 import { invalidateSchedules } from "../../hooks/use-schedules";
@@ -20,7 +22,8 @@ export type OfferedClosure = { offer: ReachAxes; warnings: OfferWarning[] };
  * space it switches on is first put to `beforeActivate`, which returns `true` when it takes that
  * activation over: the space drops out of the save. Resolves to the offer's warnings; `onOffered`
  * hears them as soon as the access is written, so a later step's failure does not lose them. The
- * dialog shows the refusal.
+ * integrations a space the access switched on still lacks are toasted, as the activation door does.
+ * The dialog shows the refusal.
  */
 export function useAudienceSave(
   packageId: string,
@@ -32,6 +35,7 @@ export function useAudienceSave(
     onOffered?: (offered: OfferedClosure) => void;
   } = {},
 ) {
+  const { t } = useTranslation("settings");
   const qc = useQueryClient();
   const setActive = useSetPackageActive({ chained: true });
   return useMutation({
@@ -48,7 +52,12 @@ export function useAudienceSave(
         for (const step of withoutTakenOver(planned, takenOver)) {
           if (step.kind === "access") {
             const written = await setPackageAccess(packageId, step.access);
-            const warnings = written?.warnings ?? [];
+            // A space it switched on reports what it lacks there; the rest is the offer's closure.
+            const [inactive, warnings] = partition(
+              written?.warnings ?? [],
+              (warning) => warning.code === "integration_not_active",
+            );
+            toastInactiveIntegrations(t, packageId, inactive);
             const { all_personal_spaces, all_team_spaces } = step.access;
             if (hasOrgAxis(step.access) && warnings.length > 0) {
               offered = { offer: { all_personal_spaces, all_team_spaces }, warnings };
@@ -67,4 +76,8 @@ export function useAudienceSave(
       }
     },
   });
+}
+
+function partition<T>(items: readonly T[], test: (item: T) => boolean): [T[], T[]] {
+  return [items.filter(test), items.filter((item) => !test(item))];
 }

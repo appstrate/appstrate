@@ -38,14 +38,17 @@ function renderTable({
   loaded = true,
   spaceDefault = { client_ref: "org_a", inherited: false },
   automatic = null,
+  permissions = ORG_MANAGER,
 }: {
   overview: boolean;
   loaded?: boolean;
   spaceDefault?: { client_ref: string; inherited: boolean };
   automatic?: { client_ref: string } | null;
+  /** The reader's grants in the working space. */
+  permissions?: string[];
 }) {
   const queryClient = memberSpaceClient([
-    testSpace("spc_a", ORG_MANAGER),
+    testSpace("spc_a", permissions),
     testSpace("spc_b", ORG_MANAGER),
   ]);
   const envelope = (clients: IntegrationClient[], level: "space" | "org") => ({
@@ -151,14 +154,24 @@ describe("the space field's « Automatique » option", () => {
     expect(html).not.toContain(automaticLabel("org_a.apps.example.com"));
   });
 
-  it("says the client is chosen at each connection when nothing resolves", () => {
-    const html = renderTable({
+  const unresolved = (permissions: string[]) =>
+    renderTable({
       overview: false,
       spaceDefault: { client_ref: "sp_1", inherited: true },
       automatic: null,
+      permissions,
     });
-    expect(html).toContain(
-      automaticLabel(i18nModule.default.t("settings:integration.clients.inheritNone")),
-    );
+  const said = (key: string) => automaticLabel(i18nModule.default.t(`settings:${key}`));
+
+  it("says, when nothing resolves, that whoever may choose picks at each connection", () => {
+    const html = unresolved(ORG_MANAGER);
+    expect(html).toContain(said("integration.clients.inheritChoose"));
+    expect(html).not.toContain(said("integration.clients.inheritNone"));
+  });
+
+  it("tells a member who may not choose that an administrator must pick one", () => {
+    const html = unresolved(["integrations:read"]);
+    expect(html).toContain(said("integration.clients.inheritNone"));
+    expect(html).not.toContain(said("integration.clients.inheritChoose"));
   });
 });

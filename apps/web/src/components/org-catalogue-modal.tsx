@@ -96,11 +96,7 @@ import { RailLink } from "./settings/rail-link";
 import { RailGroup, RailHeader } from "./settings/rail-shell";
 import { RailCount } from "./settings/rail-link";
 import { SettingsHeading } from "./settings/settings-heading";
-import {
-  placedTeamSpaceIds,
-  reachesEveryTeamSpace,
-  teamSpacePredicate,
-} from "../lib/org-offer-change";
+import { teamReach, teamSpacePredicate } from "../lib/org-offer-change";
 
 const TITLE_KEY: Record<PackageType, string> = {
   agent: "packages.type.agents",
@@ -284,12 +280,6 @@ export function OrgCatalogueModal({
   };
   /** A row joins a bulk activation only when « Ajouter » switches it on: « Accès » asks one at a time. */
   const canActivate = (item: CardItem) => addOf(item) === "activate";
-  /**
-   * « Tous les espaces »: `"all"` when it reaches every team space, else the team spaces holding
-   * it (`placedTeamSpaceIds`).
-   */
-  const teamReachOf = (pkg: LibraryPackageItem): "all" | number =>
-    reachesEveryTeamSpace(pkg) ? "all" : placedTeamSpaceIds(pkg.placements, isTeamSpace).length;
   const addStateOf = (item: CardItem) =>
     placementById.get(item.id)?.here === "active" ? "added" : addOf(item) ? "addable" : null;
   const deedsOf = (item: Pick<CardItem, "id">) => {
@@ -383,7 +373,7 @@ export function OrgCatalogueModal({
       icon,
       status: (
         <CatalogueAddButton
-          state={spaceId ? { space: addStateOf(row) } : { reach: teamReachOf(item) }}
+          state={spaceId ? { space: addStateOf(row) } : { reach: teamReach(item) }}
           busy={activate.isPending}
           onAdd={() => {
             if (!spaceId) return;
@@ -511,7 +501,7 @@ export function OrgCatalogueModal({
     placementOf: (item) => placementById.get(item.id),
     reachOf: (item) => {
       const row = rowOf(item);
-      return row ? teamReachOf(row) : 0;
+      return row ? teamReach(row) : 0;
     },
   });
   const sourceColumn = useCatalogueSourceColumn((item) => sourceKindOf(item.id));

@@ -287,6 +287,8 @@ export function ConnectionActionsCell({
     : null;
   // Until the list answers, a click could not ask which client: the reconnect waits.
   const awaitingClients = clientListsLoading(!!mayChooseClient, [clientList]);
+  // No client reaches every space the connection is used in: the server would refuse a renewal.
+  const noClientServes = !!clientOptions && clientOptions.choices.length === 0;
   const askClient =
     !!clientOptions &&
     clientChoiceOffered({
@@ -339,14 +341,15 @@ export function ConnectionActionsCell({
                 ...(clientRef ? { clientRef } : {}),
               });
             },
-            disabled: awaitingClients,
+            disabled: awaitingClients || noClientServes,
+            reason: noClientServes ? t("integration.connection.reconnectNoClient") : undefined,
             hidden: !canRenew,
             testId: `connection-reconnect-${connection.id}`,
           },
           reconnectWithScopesAction({
             label: t("integration.connection.reconnectWithScopes"),
             openPopup,
-            enabled: canRenew,
+            enabled: canRenew && !noClientServes,
             packageId,
             authKey,
             connectionId: connection.id,

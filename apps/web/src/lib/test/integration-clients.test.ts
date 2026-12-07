@@ -4,7 +4,7 @@ import { describe, expect, it } from "bun:test";
 import type { IntegrationClient } from "../../hooks/use-integrations";
 import type { ReachAccess } from "../reach-axes.ts";
 import {
-  INHERIT_ORG_DEFAULT,
+  AUTOMATIC_CLIENT,
   WHOLE_ORGANIZATION_ACCESS,
   adoptableSystemClientRefs,
   clientSpaceRow,
@@ -317,13 +317,13 @@ describe("default client choices", () => {
 
 describe("the space field's value and request body", () => {
   it("reads inherit unless the space chose its own", () => {
-    expect(spaceDefaultValue(null)).toBe(INHERIT_ORG_DEFAULT);
-    expect(spaceDefaultValue({ client_ref: "every_a", inherited: true })).toBe(INHERIT_ORG_DEFAULT);
+    expect(spaceDefaultValue(null)).toBe(AUTOMATIC_CLIENT);
+    expect(spaceDefaultValue({ client_ref: "every_a", inherited: true })).toBe(AUTOMATIC_CLIENT);
     expect(spaceDefaultValue({ client_ref: "here_1", inherited: false })).toBe("here_1");
   });
 
   it("sends null for inherit, never the sentinel, and the ref otherwise", () => {
-    expect(spaceDefaultBody(INHERIT_ORG_DEFAULT)).toEqual({ client_ref: null });
+    expect(spaceDefaultBody(AUTOMATIC_CLIENT)).toEqual({ client_ref: null });
     expect(spaceDefaultBody("here_1")).toEqual({ client_ref: "here_1" });
   });
 });

@@ -7,6 +7,7 @@
  */
 
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 import type { IntegrationClient } from "../../../hooks/use-integrations.ts";
@@ -17,6 +18,7 @@ installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { ClientAccessForm } = await import("../client-access-dialog.tsx");
 const { AccessCell } = await import("../client-cells.tsx");
+const { ReachNarrowingConfirm } = await import("../../reach-narrowing-confirm.tsx");
 const { render } = await import("../../../test/render.tsx");
 const { useSetIntegrationOAuthClientAccess } = await import("../../../hooks/use-integrations.ts");
 const { renderInSpace, testSpace } = await import("../../../test/space-context.ts");
@@ -133,6 +135,40 @@ async function submit(row: IntegrationClient, extra: Extra) {
   (form?.onSubmit as (event: { preventDefault: () => void }) => void)({ preventDefault() {} });
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
+type Confirm = ReactElement<Parameters<typeof ReachNarrowingConfirm>[0]>;
+
+/**
+ * Submits the form during the render (a render-phase update: the form renders again with its gate's
+ * state set) and returns the confirmation it then shows, read as an element, not through its portal.
+ */
+function submittedConfirm(row: IntegrationClient, extra: Extra): Confirm | null {
+  let confirm: Confirm | null = null;
+  let form: TestIdProps | undefined;
+  const walk = (node: ReactNode): void => {
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (!isValidElement<Record<string, unknown>>(node)) return;
+    if (node.type === ReachNarrowingConfirm) {
+      confirm = node as Confirm;
+      return;
+    }
+    if (typeof node.type === "function") {
+      return walk((node.type as (props: unknown) => ReactNode)(node.props));
+    }
+    if (node.props["data-testid"] === "oauth-client-access-form-icl_1") form = node.props;
+    walk(node.props.children as ReactNode);
+  };
+  function Probe() {
+    walk(<Harness client={row} {...extra} />);
+    // Once: the render it causes draws the confirmation.
+    if (!confirm) {
+      (form?.onSubmit as (event: { preventDefault: () => void }) => void)({ preventDefault() {} });
+    }
+    return null;
+  }
+  renderInSpace(<Probe />, { queryClient: cache(), overview: false, spaceId: HOME });
+  return confirm;
+}
+
 const access = (space_ids: string[], over: Partial<Draft> = {}): Draft => ({
   all_personal_spaces: false,
   all_team_spaces: false,
@@ -202,9 +238,13 @@ describe("ClientAccessForm", () => {
     expect(puts).toEqual([access(["spc_b", "spc_c"])]);
   });
 
-  it("asks before a save that withdraws a space", async () => {
-    await submit(client({ space_ids: ["spc_b", "spc_c"] }), { draft: access(["spc_b"]) });
+  it("asks before a save that withdraws a space, naming it", async () => {
+    const confirm = submittedConfirm(client({ space_ids: ["spc_b", "spc_c"] }), {
+      draft: access(["spc_b"]),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(puts).toEqual([]);
+    expect(confirm?.props.narrowing.teamSpaceIds.map(confirm.props.spaceName)).toEqual(["Coffre"]);
   });
 
   it("holds the save, and says why, while the locked org default would stop reaching every space", () => {
