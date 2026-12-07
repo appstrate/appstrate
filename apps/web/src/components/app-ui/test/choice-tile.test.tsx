@@ -9,7 +9,7 @@ import { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
 import { ChoiceTile } from "../choice-tile.tsx";
 
-// The design system's labels are translated: render once the namespaces are loaded.
+// `render` mounts the translated design-system labels, which suspend until the bundle is loaded.
 await i18nReady;
 
 const tile = (extra?: string) =>

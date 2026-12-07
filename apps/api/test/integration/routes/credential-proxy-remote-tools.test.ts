@@ -1610,15 +1610,16 @@ describe("the typed tools of a remote MCP integration", () => {
     });
 
     it("answers at the deadline while an exchange is still in flight, journaling it once it ends", async () => {
-      // A token endpoint slow to refresh: the proxy's forced refresh after a 401 outlasts the
-      // operation's deadline.
+      // A token endpoint that holds its answer until released: the proxy's forced refresh after a
+      // 401 is still in flight when the operation's deadline passes, whatever the machine's speed.
       let refreshes = 0;
+      const held = Promise.withResolvers<void>();
       const tokenServer = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
         async fetch() {
           refreshes += 1;
-          await Bun.sleep(250);
+          await held.promise;
           return Response.json({
             access_token: "still-wrong",
             token_type: "Bearer",
@@ -1669,12 +1670,13 @@ describe("the typed tools of a remote MCP integration", () => {
               expiresAt: new Date(Date.now() + 3_600_000),
             })
             .returning({ id: integrationConnections.id });
-          _setRemoteToolTimeoutsForTesting({ callMs: 50 });
+          // Long enough for the 401 to reach the refresh on a loaded machine.
+          _setRemoteToolTimeoutsForTesting({ callMs: 1_000 });
 
-          const started = Date.now();
+          // The answer arrives while the refresh is held: at the deadline, not once the exchange ends.
           const res = await post("call", { integration_package_id: ID, name: "search" });
           expect(res.status).toBe(504);
-          expect(Date.now() - started).toBeLessThan(200);
+          expect(refreshes).toBe(1);
           // The exchange outlives the answer: its row is written once it ends.
           const rows = () =>
             db
@@ -1682,10 +1684,11 @@ describe("the typed tools of a remote MCP integration", () => {
               .from(connectionCalls)
               .where(eq(connectionCalls.connectionId, connection!.id));
           expect(await rows()).toHaveLength(0);
-          expect(refreshes).toBe(1);
+          held.resolve();
           expect((await journaled(connection!.id)).length).toBe(1);
         });
       } finally {
+        held.resolve();
         tokenServer.stop(true);
       }
     });
