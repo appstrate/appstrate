@@ -33,7 +33,8 @@
  *    package names no space). An existing offer is left as it is: until the release has served,
  *    every offer came from `0128` and reaches every personal space.
  * 4. Delete the unflagged rows no offer reaches: each is switched off, and so is the integration
- *    with no row, so no answer changes; a member's client choice stored on one is lost with it.
+ *    with no row, so no answer changes; the row's per-space settings (client choice,
+ *    `block_user_connections`) are lost with it.
  * 5. Flag `placed_by_offer` on the other unflagged rows.
  * Dry run by default (rolled back); `--apply` commits and exits 1 unless nothing is left; a second
  * `--apply` writes nothing. Targets `DATABASE_URL` or `PGLITE_DATA_DIR`, exits 2 with neither
@@ -43,26 +44,9 @@
 import { parseArgs } from "node:util";
 import { sql } from "drizzle-orm";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { PLATFORM_META_KEY } from "@appstrate/core/integration";
 import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-target.ts";
 
 class DryRunRollback extends Error {}
-
-// The three predicates are the `0070` entry of `PENDING_DATA_SCRIPTS`, verbatim.
-
-/** Step 1's rows over `space_packages sp`, `packages p`, `spaces s`. */
-const AXIS_TEAM_PLACEMENT = sql`(NOT sp.placed_by_offer AND s.owner_user_id IS NULL
-  AND p.home_space_id IS DISTINCT FROM s.id AND p.source <> 'system'
-  AND EXISTS (SELECT 1 FROM org_package_offers o
-    WHERE o.org_id = s.org_id AND o.package_id = p.id AND o.all_team_spaces))`;
-
-/** Step 2's rows over `integration_connection_shares sh`, `integration_connections c`, `spaces s`. */
-const AXIS_CONNECTION_SHARE = sql`(c.all_team_spaces AND s.owner_user_id IS NULL)`;
-
-/** Steps 3–5's rows over `space_packages sp`, `packages p`, `spaces s`. */
-const UNFLAGGED = sql`(NOT sp.placed_by_offer AND p.source = 'system' AND p.type = 'integration'
-  AND s.owner_user_id IS NOT NULL AND p.home_space_id IS DISTINCT FROM s.id
-  AND jsonb_typeof(p.draft_manifest -> '_meta' -> ${PLATFORM_META_KEY}::text) IS DISTINCT FROM 'object')`;
 
 const PERSONAL_OFFER = sql`EXISTS (SELECT 1 FROM org_package_offers o
   WHERE o.org_id = s.org_id AND o.package_id = p.id AND o.all_personal_spaces)`;
@@ -90,6 +74,10 @@ export async function runSettleSpaceReach(options: {
   const { apply, out } = options;
   // Imported here: `@appstrate/db/client` opens its database on import, after the entry guard.
   const { db, toRows } = await import("@appstrate/db/client");
+  // The boot guard's own predicates: what it counts is exactly what this script clears.
+  const { PENDING_DATA_SCRIPTS, SPACE_REACH_ROWS } =
+    await import("../../apps/api/src/lib/boot-guards/pending-data-scripts.ts");
+  const { axisTeamPlacement, axisConnectionShare, unflagged } = SPACE_REACH_ROWS;
   out(await describeDatabaseTarget());
   const subjects = (result: unknown) =>
     toRows<{ org_id: string; subject_id: string; space_ids: string[] }>(result).map((row) => ({
@@ -115,7 +103,7 @@ export async function runSettleSpaceReach(options: {
             UPDATE space_packages sp
             SET placed_by_offer = true, shared_by = NULL, updated_at = now()
             FROM packages p, spaces s
-            WHERE p.id = sp.package_id AND s.id = sp.space_id AND ${AXIS_TEAM_PLACEMENT}
+            WHERE p.id = sp.package_id AND s.id = sp.space_id AND ${axisTeamPlacement}
             RETURNING s.org_id, sp.package_id, sp.space_id
           ), grouped AS (
             SELECT c.org_id, c.package_id AS subject_id, o.all_personal_spaces,
@@ -144,7 +132,7 @@ export async function runSettleSpaceReach(options: {
         await tx.execute(sql`WITH deleted AS (
             DELETE FROM integration_connection_shares sh
             USING integration_connections c, spaces s
-            WHERE c.id = sh.connection_id AND s.id = sh.space_id AND ${AXIS_CONNECTION_SHARE}
+            WHERE c.id = sh.connection_id AND s.id = sh.space_id AND ${axisConnectionShare}
             RETURNING sh.org_id, sh.connection_id, sh.space_id
           ), grouped AS (
             SELECT org_id, connection_id AS subject_id,
@@ -175,7 +163,7 @@ export async function runSettleSpaceReach(options: {
             FROM space_packages sp
             JOIN packages p ON p.id = sp.package_id
             JOIN spaces s ON s.id = sp.space_id
-            WHERE ${UNFLAGGED} AND sp.enabled
+            WHERE ${unflagged} AND sp.enabled
               AND NOT EXISTS (SELECT 1 FROM org_package_offers o
                 WHERE o.org_id = s.org_id AND o.package_id = p.id)
             RETURNING org_id, package_id
@@ -196,7 +184,7 @@ export async function runSettleSpaceReach(options: {
       result.deleted = toRows<Row>(
         await tx.execute(sql`DELETE FROM space_packages sp USING packages p, spaces s
           WHERE p.id = sp.package_id AND s.id = sp.space_id
-            AND ${UNFLAGGED} AND NOT sp.enabled AND NOT ${PERSONAL_OFFER}
+            AND ${unflagged} AND NOT sp.enabled AND NOT ${PERSONAL_OFFER}
           RETURNING sp.space_id, sp.package_id`),
       ).sort(byPackageThenSpace);
       for (const row of result.deleted) {
@@ -208,7 +196,7 @@ export async function runSettleSpaceReach(options: {
       result.flagged = toRows<Row>(
         await tx.execute(sql`UPDATE space_packages sp SET placed_by_offer = true
           FROM packages p, spaces s
-          WHERE p.id = sp.package_id AND s.id = sp.space_id AND ${UNFLAGGED} AND ${PERSONAL_OFFER}
+          WHERE p.id = sp.package_id AND s.id = sp.space_id AND ${unflagged} AND ${PERSONAL_OFFER}
           RETURNING sp.space_id, sp.package_id`),
       ).sort(byPackageThenSpace);
       for (const row of result.flagged) {
@@ -226,19 +214,9 @@ export async function runSettleSpaceReach(options: {
     out("0070: DRY RUN — rolled back, nothing written. Re-run with --apply to commit.");
     return result;
   }
-  const [left] = toRows<{ n: number }>(
-    await db.execute(sql`SELECT ((SELECT count(*) FROM space_packages sp
-        JOIN packages p ON p.id = sp.package_id JOIN spaces s ON s.id = sp.space_id
-        WHERE ${AXIS_TEAM_PLACEMENT})
-      + (SELECT count(*) FROM space_packages sp
-        JOIN packages p ON p.id = sp.package_id JOIN spaces s ON s.id = sp.space_id
-        WHERE ${UNFLAGGED})
-      + (SELECT count(*) FROM integration_connection_shares sh
-        JOIN integration_connections c ON c.id = sh.connection_id JOIN spaces s ON s.id = sh.space_id
-        WHERE ${AXIS_CONNECTION_SHARE}))::int AS n`),
-  );
-  out(`rows left: ${left!.n}`);
-  if (left!.n !== 0) throw new Error("rows are left");
+  const left = await PENDING_DATA_SCRIPTS.find((e) => e.after === "0128")!.pending(db);
+  out(`rows left: ${left}`);
+  if (left !== 0) throw new Error("rows are left");
   out("0070: APPLIED — committed.");
   return result;
 }

@@ -26,10 +26,11 @@
  *   d. every space row's flag is cleared (the flag means the org default).
  *
  * It acts while a flagged space row, or an org tier with manual clients and none flagged, remains
- * (`PENDING` below) or while no space choice exists
- * anywhere, which holds before the release and stops at the first choice after it. So a re-run
- * after the release, when a space may legitimately hold own clients with no choice, writes nothing,
- * and a database whose only implicit defaults are step b's is still made explicit.
+ * (`PENDING` below) or while no space choice exists anywhere, which holds before beta.74 and stops
+ * at the first choice after it. So a re-run on beta.74, when a space may legitimately hold own
+ * clients with no choice, writes nothing, and a database whose only implicit defaults are step b's
+ * is still made explicit. It runs only below drizzle `0128`, which renames
+ * `integration_oauth_clients.space_id`: past it, the script fails before writing.
  *
  * A choice lands on the space's placement row. A space placed without one (system package, home,
  * organization offer) gets the row `updateSpacePackage` (`apps/api/src/services/space-packages.ts`)

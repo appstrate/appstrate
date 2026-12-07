@@ -94,7 +94,8 @@ describe("0070 — settle the space reach", () => {
       VALUES ('${ALL_TEAMS}', '${GMAIL}', 'primary', 'acct-all', '${ORG}', NULL, '${OWNER}', 'x', 'All', true),
         ('${PICKED}', '${GMAIL}', 'primary', 'acct-picked', '${ORG}', NULL, '${OWNER}', 'x', 'Picked', false);
       INSERT INTO integration_connection_shares (connection_id, org_id, space_id) VALUES
-        ('${ALL_TEAMS}', '${ORG}', '${TEAM}'), ('${PICKED}', '${ORG}', '${TEAM}');
+        ('${ALL_TEAMS}', '${ORG}', '${TEAM}'), ('${ALL_TEAMS}', '${ORG}', '${MINE}'),
+        ('${PICKED}', '${ORG}', '${TEAM}');
       INSERT INTO space_packages (space_id, package_id, enabled, placed_by_offer, oauth_client_defaults) VALUES
         ('${MINE}', '${KEPT}', true, false, '{"primary": "e0000000-0000-4000-8000-0000000000a1"}');
       INSERT INTO space_packages (space_id, package_id, enabled, placed_by_offer) VALUES
@@ -116,7 +117,7 @@ describe("0070 — settle the space reach", () => {
     expect(dry.placements).toEqual([{ orgId: ORG, subjectId: TEAM_AXIS, spaceIds: [TEAM] }]);
     expect(dry.shares).toEqual([{ orgId: ORG, subjectId: ALL_TEAMS, spaceIds: [TEAM] }]);
     expect(await query(SPACE_PACKAGES)).toEqual(before);
-    expect(await query(SHARES)).toHaveLength(2);
+    expect(await query(SHARES)).toHaveLength(3);
     expect(await query("SELECT 1 FROM org_package_offers")).toHaveLength(3);
     expect(await pending()).toBe(6);
   });
@@ -143,8 +144,12 @@ describe("0070 — settle the space reach", () => {
         `SELECT package_id, shared_by FROM space_packages WHERE space_id = '${TEAM}' AND shared_by IS NOT NULL ORDER BY 1`,
       ),
     ).toEqual([{ package_id: PERSONAL_AXIS, shared_by: OWNER }]);
-    // The copied share is gone, the share chosen one by one stays.
-    expect(await query(SHARES)).toEqual([{ connection_id: PICKED, space_id: TEAM }]);
+    // The copied team share is gone; a personal share, which the team axis does not cover, and the
+    // share chosen one by one stay.
+    expect(await query(SHARES)).toEqual([
+      { connection_id: ALL_TEAMS, space_id: MINE },
+      { connection_id: PICKED, space_id: TEAM },
+    ]);
     expect(
       await query(
         `SELECT oauth_client_defaults FROM space_packages WHERE space_id = '${MINE}' AND package_id = '${KEPT}'`,

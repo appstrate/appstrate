@@ -29,6 +29,27 @@ async function count(database: PendingDatabase, query: SQL): Promise<number> {
 }
 
 /**
+ * The rows `scripts/migration/0070-settle-space-reach.ts` settles, which it imports: the `0070`
+ * entry counts exactly what the script clears. Deleted with that entry.
+ */
+export const SPACE_REACH_ROWS = {
+  /** Over `space_packages sp`, `packages p`, `spaces s`: an explicit placement of an offered
+   * organization package in a team space its team axis covers. */
+  axisTeamPlacement: sql`(NOT sp.placed_by_offer AND s.owner_user_id IS NULL
+    AND p.home_space_id IS DISTINCT FROM s.id AND p.source <> 'system'
+    AND EXISTS (SELECT 1 FROM org_package_offers o
+      WHERE o.org_id = s.org_id AND o.package_id = p.id AND o.all_team_spaces))`,
+  /** Over `integration_connection_shares sh`, `integration_connections c`, `spaces s`: a team
+   * share of a connection whose team axis covers it. */
+  axisConnectionShare: sql`(c.all_team_spaces AND s.owner_user_id IS NULL)`,
+  /** Over `space_packages sp`, `packages p`, `spaces s`: a personal-space row of a system
+   * integration not bound to the runtime that does not stand on an offer. */
+  unflagged: sql`(NOT sp.placed_by_offer AND p.source = 'system' AND p.type = 'integration'
+    AND s.owner_user_id IS NOT NULL AND p.home_space_id IS DISTINCT FROM s.id
+    AND jsonb_typeof(p.draft_manifest -> '_meta' -> ${PLATFORM_META_KEY}::text) IS DISTINCT FROM 'object')`,
+};
+
+/**
  * Transitional boot refusals: one entry per one-off data script that must run before the
  * platform serves. Deleting an entry and its test case is the whole removal
  * (`docs/NO_TRANSITIONAL_CODE.md` §4).
@@ -155,27 +176,19 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
   {
     script: "scripts/migration/0070-settle-space-reach.ts",
     after: "0128",
-    // EXACTLY `0070`'s three predicates: an explicit placement of an offered organization package
-    // in a team space its team axis covers, a team share of a connection whose axis covers it, a
-    // personal-space row of a system integration not bound to the runtime that does not stand on
-    // an offer. The release never writes one.
+    // The rows `0070` settles (`SPACE_REACH_ROWS`); the release never writes one.
     pending: (database) =>
       count(
         database,
         sql`SELECT ((SELECT count(*) FROM space_packages sp
             JOIN packages p ON p.id = sp.package_id JOIN spaces s ON s.id = sp.space_id
-            WHERE (NOT sp.placed_by_offer AND s.owner_user_id IS NULL
-              AND p.home_space_id IS DISTINCT FROM s.id AND p.source <> 'system'
-              AND EXISTS (SELECT 1 FROM org_package_offers o
-                WHERE o.org_id = s.org_id AND o.package_id = p.id AND o.all_team_spaces)))
+            WHERE ${SPACE_REACH_ROWS.axisTeamPlacement})
           + (SELECT count(*) FROM space_packages sp
             JOIN packages p ON p.id = sp.package_id JOIN spaces s ON s.id = sp.space_id
-            WHERE (NOT sp.placed_by_offer AND p.source = 'system' AND p.type = 'integration'
-              AND s.owner_user_id IS NOT NULL AND p.home_space_id IS DISTINCT FROM s.id
-              AND jsonb_typeof(p.draft_manifest -> '_meta' -> ${PLATFORM_META_KEY}::text) IS DISTINCT FROM 'object'))
+            WHERE ${SPACE_REACH_ROWS.unflagged})
           + (SELECT count(*) FROM integration_connection_shares sh
             JOIN integration_connections c ON c.id = sh.connection_id JOIN spaces s ON s.id = sh.space_id
-            WHERE (c.all_team_spaces AND s.owner_user_id IS NULL)))::int AS pending`,
+            WHERE ${SPACE_REACH_ROWS.axisConnectionShare}))::int AS pending`,
       ),
     consequence:
       "Space reach not settled (migration 0128 applied, `0070` not). Offers and connections hold " +
@@ -183,7 +196,9 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "turning that axis off would keep every one of them; personal spaces hold system " +
       "integrations on no offer, so the other personal spaces do not get the integration its " +
       "members switched on, and withdrawing an offer would leave those rows in place.",
-    removeWhen: "the release after the one that ships `0070`: delete this entry and its test case.",
+    removeWhen:
+      "the release after the one that ships `0070`: delete this entry, `SPACE_REACH_ROWS` and " +
+      "their test case, and the script with them (it imports `SPACE_REACH_ROWS`).",
   },
 ];
 

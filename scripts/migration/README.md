@@ -1936,9 +1936,10 @@ the same transaction:
   `package.access_changed` with `after.reason: upgrade_kept_personal_rows` and `spaceIds: []` in
   `before` and `after` (a system package names no space; the API refuses one). An existing offer
   is left as it is (`0128` mapped every offer to reach every personal space);
-- it deletes the switched-off rows no offer reaches: the integration is off there either way. A
-  client choice `0065` wrote on such a row (`oauth_client_defaults`) goes with it; the space's
-  default is resolved when read, once the integration is switched on there again;
+- it deletes the switched-off rows no offer reaches: the integration is off there either way. The
+  row's per-space settings go with it: its client choice (`oauth_client_defaults`, which `0065` may
+  have written; the space's default is resolved when read, once the integration is switched on
+  there again) and `block_user_connections`;
 - it flags `placed_by_offer` on the others, keeping their settings.
 
 `set -a && . ./.env && set +a && bun scripts/migration/0070-settle-space-reach.ts [--apply]`;

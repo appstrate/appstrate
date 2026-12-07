@@ -355,6 +355,25 @@ describe("0069 — prepare the space reach", () => {
     ]);
   }, 60_000);
 
+  it("without it, drizzle 0128 refuses and the database stays at 0125: 0126–0128 apply in one transaction", async () => {
+    const dataDir = await floorDatabase(FLOOR, FIXTURE);
+    const refused = await applyJournalFiles(dataDir, RELEASE_MIGRATIONS).catch((e: Error) => e);
+    expect((refused as Error).message).toContain(
+      "run scripts/migration/0069-prepare-space-reach.ts",
+    );
+    // `0126` adds this column: rolled back with the refusal.
+    expect(
+      await query(
+        dataDir,
+        `SELECT 1 FROM information_schema.columns
+         WHERE table_name = 'integration_oauth_clients' AND column_name = 'last_refresh_error'`,
+      ),
+    ).toEqual([]);
+    expect(await query(dataDir, OFFERS)).toEqual(
+      offers((id) => (id === ON ? "on_by_default" : "available")),
+    );
+  }, 60_000);
+
   it("on a database past drizzle 0128 says so and writes nothing", async () => {
     const lines = run(await floorDatabase("0128_space_reach", ""), true);
     expect(lines.at(-1)).toBe(

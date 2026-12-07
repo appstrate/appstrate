@@ -82,14 +82,18 @@ export async function inspectDataDir<T>(
 
 export const rows = async <R>(pg: PGlite, query: string) => (await pg.query<R>(query)).rows;
 
-/** Apply the journal files `tags` to `dataDir`, in order, each in one transaction, as the boot does. */
+/** Apply the journal files `tags` to `dataDir`, in order, in ONE transaction, as the boot does. */
 export async function applyJournalFiles(dataDir: string, tags: readonly string[]): Promise<void> {
-  await inspectDataDir(dataDir, async (pg) => {
-    for (const tag of tags) {
-      const migration = await Bun.file(
-        new URL(`../../../packages/db/drizzle/${tag}.sql`, import.meta.url),
-      ).text();
-      await pg.transaction((tx) => tx.exec(migration.replaceAll("--> statement-breakpoint", "")));
-    }
-  });
+  const migrations = await Promise.all(
+    tags.map((tag) =>
+      Bun.file(new URL(`../../../packages/db/drizzle/${tag}.sql`, import.meta.url)).text(),
+    ),
+  );
+  await inspectDataDir(dataDir, (pg) =>
+    pg.transaction(async (tx) => {
+      for (const migration of migrations) {
+        await tx.exec(migration.replaceAll("--> statement-breakpoint", ""));
+      }
+    }),
+  );
 }

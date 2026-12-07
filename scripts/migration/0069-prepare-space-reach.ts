@@ -71,7 +71,7 @@ async function runPrepareSpaceReach(options: {
         return;
       }
 
-      const written = toRows<{ org_id: string; package_id: string; space_id: string }>(
+      const turned = toRows<{ org_id: string; package_id: string; space_ids: string[] }>(
         await tx.execute(sql`WITH written AS (
             INSERT INTO space_packages (space_id, package_id, enabled, placed_by_offer)
             SELECT s.id, p.id, false, ${PLACED_BY_OFFER}
@@ -83,31 +83,33 @@ async function runPrepareSpaceReach(options: {
               AND NOT EXISTS (SELECT 1 FROM space_packages sp
                 WHERE sp.space_id = s.id AND sp.package_id = p.id)
             RETURNING space_id, package_id
+          ), turned AS (
+            UPDATE org_package_offers SET mode = 'on_by_default'
+            WHERE mode = 'available'
+            RETURNING org_id, package_id
+          ), grouped AS (
+            SELECT t.org_id, t.package_id, COALESCE(jsonb_agg(w.space_id ORDER BY w.space_id)
+                FILTER (WHERE w.space_id IS NOT NULL), '[]'::jsonb) AS space_ids
+            FROM turned t
+            LEFT JOIN (written w JOIN spaces s ON s.id = w.space_id)
+              ON s.org_id = t.org_id AND w.package_id = t.package_id
+            GROUP BY t.org_id, t.package_id
+          ), audited AS (
+            INSERT INTO audit_events (org_id, actor_type, action, resource_type, resource_id, before, after)
+            SELECT org_id, 'system', 'package.offer_mode_changed', 'package', package_id,
+              jsonb_build_object('mode', 'available'),
+              jsonb_build_object('orgId', org_id::text, 'mode', 'on_by_default',
+                'reason', 'offer_reach', 'switchedOffSpaceIds', space_ids)
+            FROM grouped
           )
-          SELECT s.org_id, w.package_id, w.space_id
-          FROM written w JOIN spaces s ON s.id = w.space_id
-          ORDER BY s.org_id, w.package_id, w.space_id`),
+          SELECT org_id, package_id, space_ids FROM grouped ORDER BY org_id, package_id`),
       );
-      const turned = toRows<{ org_id: string; package_id: string }>(
-        await tx.execute(sql`UPDATE org_package_offers SET mode = 'on_by_default'
-          WHERE mode = 'available'
-          RETURNING org_id, package_id`),
-      );
-      turned.sort((a, b) =>
-        `${a.org_id} ${a.package_id}`.localeCompare(`${b.org_id} ${b.package_id}`),
-      );
+      let written = 0;
       for (const offer of turned) {
-        const spaceIds = written
-          .filter((w) => w.org_id === offer.org_id && w.package_id === offer.package_id)
-          .map((w) => w.space_id);
-        await tx.execute(sql`INSERT INTO audit_events
-            (org_id, actor_type, action, resource_type, resource_id, before, after)
-          VALUES (${offer.org_id}, 'system', 'package.offer_mode_changed', 'package',
-            ${offer.package_id}, jsonb_build_object('mode', 'available'),
-            jsonb_build_object('orgId', ${offer.org_id}::text, 'mode', 'on_by_default',
-              'reason', 'offer_reach', 'switchedOffSpaceIds', ${JSON.stringify(spaceIds)}::jsonb))`);
+        const ids = offer.space_ids;
+        written += ids.length;
         out(
-          `  ${offer.package_id} in ${offer.org_id}: available → on_by_default, switched off in ${spaceIds.length} space(s)${spaceIds.length > 0 ? `: ${spaceIds.join(", ")}` : ""}`,
+          `  ${offer.package_id} in ${offer.org_id}: available → on_by_default, switched off in ${ids.length} space(s)${ids.length > 0 ? `: ${ids.join(", ")}` : ""}`,
         );
       }
 
@@ -168,7 +170,7 @@ async function runPrepareSpaceReach(options: {
       }
 
       out(
-        `offers turned on_by_default: ${turned.length}, switched-off rows written: ${written.length}, adoptions merged: ${pairs.length}, connections re-pointed: ${repointedTotal}, space choices rewritten: ${choicesTotal}`,
+        `offers turned on_by_default: ${turned.length}, switched-off rows written: ${written}, adoptions merged: ${pairs.length}, connections re-pointed: ${repointedTotal}, space choices rewritten: ${choicesTotal}`,
       );
       if (!apply) throw new DryRunRollback();
     });
