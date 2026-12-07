@@ -213,6 +213,18 @@ export function assertRunSizeAllowed(
   }
 }
 
+/** What a run of `size` gets on this backend: the size's pair, its CPU held under the backend's own ceiling. */
+function runSizeAllocation(
+  size: RunSize,
+  backendCapabilities: OrchestratorAgentResourceCapabilities | undefined,
+): AgentResourceAllocation {
+  const { memoryMb, cpu } = RUN_SIZE_ALLOCATIONS[size];
+  return {
+    memoryMb,
+    cpu: Math.min(cpu, backendCapabilities?.maxAgentCpu ?? Number.POSITIVE_INFINITY),
+  };
+}
+
 /** The size a run gets: the configured one (or the default), held under the ceiling. */
 function effectiveRunSize(
   configuredSize: RunSize | null | undefined,
@@ -251,12 +263,10 @@ export function describeRunSizes(
     effective_size: effectiveRunSize(configuredSize, policy),
     default_size: effectiveRunSize(null, policy),
     applied: backendCapabilities !== undefined,
-    sizes: RUN_SIZES.map((size) => ({
-      size,
-      memory_mb: RUN_SIZE_ALLOCATIONS[size].memoryMb,
-      cpu: RUN_SIZE_ALLOCATIONS[size].cpu,
-      allowed: isRunSizeAllowed(size, policy),
-    })),
+    sizes: RUN_SIZES.map((size) => {
+      const { memoryMb, cpu } = runSizeAllocation(size, backendCapabilities);
+      return { size, memory_mb: memoryMb, cpu, allowed: isRunSizeAllowed(size, policy) };
+    }),
   };
 }
 
@@ -272,12 +282,10 @@ export function resolveAgentResources(
   policy: AgentResourcePolicy,
   backendCapabilities?: OrchestratorAgentResourceCapabilities,
 ): ResolvedAgentResources {
-  const size = effectiveRunSize(configuredSize, policy);
-  const allocation = RUN_SIZE_ALLOCATIONS[size];
-  const effective: AgentResourceAllocation = {
-    memoryMb: allocation.memoryMb,
-    cpu: Math.min(allocation.cpu, backendCapabilities?.maxAgentCpu ?? Number.POSITIVE_INFINITY),
-  };
+  const effective = runSizeAllocation(
+    effectiveRunSize(configuredSize, policy),
+    backendCapabilities,
+  );
 
   return {
     effective,

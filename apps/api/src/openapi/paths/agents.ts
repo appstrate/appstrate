@@ -46,7 +46,7 @@ const AGENT_RUN_SIZE_RESPONSE = {
           cpu: {
             type: "number",
             description:
-              "CPUs allocated to this size; a backend with a lower CPU ceiling holds the run under it.",
+              "CPUs a run of this size gets on this instance: the size's CPUs, held under the execution backend's own CPU ceiling.",
           },
           allowed: { type: "boolean", description: "Whether the instance ceiling allows it." },
         },

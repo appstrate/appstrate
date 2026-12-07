@@ -169,6 +169,19 @@ describe("resolveAgentResources", () => {
     ]);
   });
 
+  it("never shrinks memory or CPU from one size to the next", () => {
+    // The ceiling compares positions in RUN_SIZES, so the list must be ordered by allocation.
+    const allocations = RUN_SIZES.map(
+      (size) => resolveAgentResources(size, generousPolicy).effective,
+    );
+    for (const [i, next] of allocations.entries()) {
+      if (i === 0) continue;
+      const previous = allocations[i - 1]!;
+      expect(next.memoryMb).toBeGreaterThan(previous.memoryMb);
+      expect(next.cpu).toBeGreaterThanOrEqual(previous.cpu);
+    }
+  });
+
   it("holds a configured size under the operator ceiling", () => {
     const resolved = resolveAgentResources("xl", { max_run_size: "l" });
     expect(resolved.effective).toEqual({ memoryMb: 4096, cpu: 2 });
@@ -268,6 +281,15 @@ describe("describeRunSizes", () => {
     expect(describeRunSizes(null, { semantics: "limits" }, { max_run_size: "m" }).applied).toBe(
       true,
     );
+  });
+
+  it("lists the CPU a run gets on a backend with a lower CPU ceiling", () => {
+    const described = describeRunSizes(
+      null,
+      { semantics: "sizing", maxAgentCpu: 3 },
+      { max_run_size: "xl" },
+    );
+    expect(described.sizes.map((s) => s.cpu)).toEqual([1, 2, 2, 3]);
   });
 
   it("agrees with resolveAgentResources on the effective size", () => {

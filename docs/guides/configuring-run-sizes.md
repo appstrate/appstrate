@@ -61,8 +61,9 @@ nothing is stored: `m`, or the ceiling when the ceiling is below `m`.
 `applied` is `false` when the instance's execution backend applies no memory or
 CPU allocation (the `process` backend, see [Backend behavior](#backend-behavior)):
 the size is stored but changes nothing, and the web app says so in the **Run
-size** section. `sizes` lists every size, smallest first, and `allowed` tells
-whether the size is within the ceiling. `PUT` with `{"run_size":null}` clears
+size** section. `sizes` lists every size, smallest first, with the memory and CPU a run of that
+size gets on this instance (CPU held under the backend's own maximum), and
+`allowed` tells whether the size is within the ceiling. `PUT` with `{"run_size":null}` clears
 the setting, and a size above the ceiling is refused with a 400 that names
 `run_size`.
 

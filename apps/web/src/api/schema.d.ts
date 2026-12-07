@@ -10533,7 +10533,7 @@ export interface operations {
                             size: "s" | "m" | "l" | "xl";
                             /** @description Memory allocated to this size, in MiB. */
                             memory_mb: number;
-                            /** @description CPUs allocated to this size; a backend with a lower CPU ceiling holds the run under it. */
+                            /** @description CPUs a run of this size gets on this instance: the size's CPUs, held under the execution backend's own CPU ceiling. */
                             cpu: number;
                             /** @description Whether the instance ceiling allows it. */
                             allowed: boolean;
@@ -10607,7 +10607,7 @@ export interface operations {
                             size: "s" | "m" | "l" | "xl";
                             /** @description Memory allocated to this size, in MiB. */
                             memory_mb: number;
-                            /** @description CPUs allocated to this size; a backend with a lower CPU ceiling holds the run under it. */
+                            /** @description CPUs a run of this size gets on this instance: the size's CPUs, held under the execution backend's own CPU ceiling. */
                             cpu: number;
                             /** @description Whether the instance ceiling allows it. */
                             allowed: boolean;
