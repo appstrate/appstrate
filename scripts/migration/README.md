@@ -1292,7 +1292,7 @@ Rollback: `0100` is one-way at boot — an older build inserts `space_packages` 
 ## Detail — Personal spaces take the org offer only (script `0059`, drizzle `0117`)
 
 **Not a runbook.** A personal space runs what its owner creates, what the organization offers
-(`org_package_offers`, whatever its reach) and what the deployment runs by default; a share no longer
+(`org_package_offers`, either mode) and what the deployment runs by default; a share no longer
 places anything there, and the notification kind `package_shared` is gone. Drizzle `0117`
 re-states the kind CHECK `notifications_type_valid` `NOT VALID`, so existing `package_shared` rows
 survive the migration. Databases still hold rows written under the previous rule, so run `0059` before upgrading past the
@@ -1713,7 +1713,7 @@ Rollback: restore the `pg_dump`; merged models are deleted.
 | 0066 | not yet             | the `display_name` key of an `integration_tools_review` notice's payload renamed `integration_name`, the key the other integration notices use (#2562) — **display only, not a boot guard**: run AFTER the release; until it has run, such a notice shows the integration's package id; `.sql`, idempotent                                                                                                                                                                                                                                                                                                                                                                                   | prints the count renamed; a second run renames none                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | 0067 | not yet             | stored chat messages brought to the typed resume (#2562): the resume sentinel of a user message becomes `metadata.appstrate.resume` — **display only, not a boot guard**: until it has run, an old conversation shows the sentinel text instead of its resume notice; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                                                          | dry run prints the counts; `--apply` commits per page and exits 1 unless none is left; a second run finds nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | 0068 | not yet             | `connection_request_recipients.fulfilled_at` stored for the recipients a connection already covered before the column existed, through `settleRecipients` (`apps/api/src/services/connection-requests.ts`) for every organization with connection requests — **display and scope-set deletion only, not a boot guard**: run AFTER the release, the platform may keep running; until it has run, covered recipients read `pending` and their scope set cannot be deleted; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                       | dry run prints the organizations and the recipients without `fulfilled_at`; `--apply` prints how many were settled and how many remain (not covered); a second run settles none. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| 0069 | not yet             | Prepares the offer reach (#2569): flags the offer rows beta.74 wrote unflagged, writes a switched-off row in every space where beta.74 ran an `available` offer's package off, then turns each offer `on_by_default` — **run on the previous release, app stopped, BEFORE the migrations** (`0127` refuses to apply while an `available` offer remains); `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                       | `SELECT count(*) FROM org_package_offers WHERE mode = 'available'` is 0 afterwards; rows flagged, offers turned and rows written are printed, a second `--apply` writes nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| 0069 | not yet             | Prepares the offer reach (#2569): deletes the system rows of personal spaces that no offer reaches (their enabled schedules disabled `package_removed`), flags the offer rows beta.74 wrote unflagged, writes a switched-off row in every space where beta.74 ran an `available` offer's package off, then turns each offer `on_by_default` — **run with the release's image, app stopped, against the database still at drizzle `0125`, BEFORE the migrations** (`0127` refuses to apply while an `available` offer or an unflagged system row in a personal space remains); `.ts`, dry run by default, `--apply` to write                                                                  | Before and after, the unflagged personal-space system rows: `SELECT count(*) FROM space_packages sp JOIN packages p ON p.id = sp.package_id JOIN spaces s ON s.id = sp.space_id WHERE NOT sp.placed_by_offer AND p.source = 'system' AND s.owner_user_id IS NOT NULL AND p.home_space_id IS DISTINCT FROM s.id` goes to the rows deleted or flagged (the flagged ones stay `placed_by_offer = true`); rows deleted, schedules disabled, rows flagged, offers turned and rows written are printed, a second `--apply` writes nothing. Counts unmeasured: rehearse on a restored dump                                                                                                                          |
 
 ## Detail — `default_scopes` becomes `required_scopes` (script `0063`)
 
@@ -1853,25 +1853,36 @@ Rollback: none needed; `fulfilled_at` is derivable again by a re-run.
 
 ## Detail — prepare the offer reach (script `0069`)
 
-Beta.74's `available` offer mode has no image under the offer reach (#2569), so drizzle `0127`
-raises while one remains. **Run this script on beta.74 (journal through `0126`), BEFORE the
-release's migrations**:
+Beta.74's `available` offer mode has no image under the offer reach (#2569), and a personal space
+holds a package only through an offer, so drizzle `0127` raises while an `available` offer or an
+unflagged system-integration row in a personal space remains. Beta.74's journal ends at `0125`, and
+drizzle applies the pending migrations in one transaction: a refused boot leaves the database at
+`0125`. **Run this script with the release's image or checkout, against the database still at
+`0125`, BEFORE the migrations** (beta.74's image does not carry it):
 
 1. Stop the app and `pg_dump` the database.
 2. `set -a && . ./.env && set +a && bun scripts/migration/0069-prepare-offer-reach.ts` is the dry
    run; `--apply` commits. It refuses to run with neither `DATABASE_URL` nor `PGLITE_DATA_DIR` set.
-3. Install the release and run the migrations: `0127` now applies.
+   On a database already past `0127` it prints that and writes nothing.
+3. Start the release: the migrations `0126` and `0127` apply.
+
+In one transaction it deletes, in personal spaces, the system-package rows no offer of the
+organization reaches (beta.74 kept them when an offer was withdrawn), disabling the schedules armed
+on them `package_removed` as a withdrawal does; flags `placed_by_offer` on the offer rows beta.74
+wrote unflagged; writes the switched-off rows; and turns each `available` offer `on_by_default`.
 
 A deployment running data scripts unattended (`MIGRATIONS_DATA_SCRIPTS=apply-disposable-data`)
-cannot run this one: that service starts after the migrations, which fail first. Run it by hand
-on the previous release, or reset the database. Its audit events keep beta.74's action name
-`package.offer_mode_changed` on purpose: the release renames it `package.offer_changed`.
+cannot run this one: that service starts after the migrations, which fail first. A looping staging
+is repaired by running `0069` with the new image, then restarting; or reset the database. The audit
+events keep beta.74's action name `package.offer_mode_changed` on purpose: the release renames it
+`package.offer_changed`.
 
 The switched-off rows `0069` writes in team spaces are offer rows: if an admin later leaves the
 team axis (unticks every team space or withdraws), they become switched-off explicit placements
 attributed to that admin, listed in each team space's library.
 
-Rollback: restore the `pg_dump`. The written rows carry nothing but `enabled = false`: deleting
-the ones listed in `after.switchedOffSpaceIds` and setting the offer back to `available`, on the
-previous release, restores the previous state. The rows the first step flags are printed one per
-line; setting those back to `placed_by_offer = false` undoes it.
+Rollback: restore the `pg_dump`. The deleted rows and their disabled schedules are printed one per
+line and are not recreated by hand. The written rows carry nothing but `enabled = false`: deleting
+the ones listed in `after.switchedOffSpaceIds` and setting the offer back to `available`, before
+`0127`, restores the previous state. The rows flagged are printed one per line; setting those back
+to `placed_by_offer = false` undoes it.

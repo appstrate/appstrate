@@ -3,7 +3,8 @@
 -- so no row is rewritten; the new columns' DEFAULTs are dropped at once.
 -- The `available` mode has no image under the new rule: the first statement refuses to apply while
 -- an `available` offer or an unflagged system offer row remains. Run
--- `scripts/migration/0069-prepare-offer-reach.ts --apply` on the previous release first.
+-- `scripts/migration/0069-prepare-offer-reach.ts --apply` first, with this release, on the database
+-- still at the previous schema.
 -- LOCK AND COST. One transaction, ACCESS EXCLUSIVE on `org_package_offers` (small) and, through the
 -- two RENAMEs, on `integration_connections` until commit; no row is rewritten.
 DO $$
@@ -22,7 +23,7 @@ DECLARE
   );
 BEGIN
   IF available_offers > 0 OR unflagged_rows > 0 THEN
-    RAISE EXCEPTION '% offer(s) in the retired mode available, % system offer row(s) not flagged placed_by_offer: run scripts/migration/0069-prepare-offer-reach.ts --apply on the previous release (app stopped), then migrate again',
+    RAISE EXCEPTION '% offer(s) in the retired mode available, % system offer row(s) not flagged placed_by_offer: run scripts/migration/0069-prepare-offer-reach.ts --apply with this release (app stopped), then migrate again',
       available_offers, unflagged_rows;
   END IF;
 END $$;--> statement-breakpoint

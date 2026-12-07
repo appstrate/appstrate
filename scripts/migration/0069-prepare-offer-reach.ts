@@ -2,16 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * 0069 — prepare the data for the offer reach (#2569). Run on beta.74 (journal through `0126`), app
- * stopped, `pg_dump` taken, BEFORE this release's migrations: drizzle `0127` refuses to apply while
- * an `available` offer or an unflagged system-integration row in a personal space remains.
+ * 0069 — prepare the data for the offer reach (#2569). Run with this release's image (or checkout),
+ * app stopped, `pg_dump` taken, against a database still at drizzle `0125` (beta.74's last), BEFORE
+ * the migrations: `0127` refuses to apply while an `available` offer or an unflagged
+ * system-integration row in a personal space remains, and a refused boot leaves the database at
+ * `0125`. A staging that already refused at `0127`: run this, then restart.
  *
  *   set -a && . ./.env && set +a && bun scripts/migration/0069-prepare-offer-reach.ts [--apply]
  *
  * Dry run by default; a second `--apply`, or a run past `0127`, writes nothing. One transaction:
- * 1. Flag `placed_by_offer` on the unflagged system-package rows the release counts as offer rows
+ * 1. In personal spaces, delete the system-package rows no offer of the organization reaches
+ *    (beta.74 left them when an offer was withdrawn), disabling the schedules armed on them as
+ *    `withdrawPlacements` does (`package_removed`).
+ * 2. Flag `placed_by_offer` on the unflagged system-package rows the release counts as offer rows
  *    (a personal space, outside the package's home, not active by default). No decision changes.
- * 2. For each `available` offer, write a switched-off row (`enabled = false`) in every space of
+ * 3. For each `available` offer, write a switched-off row (`enabled = false`) in every space of
  *    the organization where beta.74 ran the package off with no row, then turn the offer
  *    `on_by_default` so `0127` changes no space's answer. Audited by the `system` actor as
  *    `package.offer_mode_changed` (beta.74's name, on purpose: the release renames it) with
@@ -42,11 +47,21 @@ const ACTIVE_BY_DEFAULT = sql`(p.source = 'system' AND (p.type <> 'integration'
 const PLACED_BY_OFFER = sql`(p.home_space_id IS DISTINCT FROM s.id AND (p.source IS DISTINCT FROM 'system'
   OR (s.owner_user_id IS NOT NULL AND NOT ${ACTIVE_BY_DEFAULT})))`;
 
+/**
+ * A personal-space row of a system package that no offer of the space's organization reaches: every
+ * offer, whatever its beta.74 mode, reaches every personal space of its organization once `0127`
+ * maps it. Home and active-by-default rows are not offer rows.
+ */
+const UNREACHED = sql`(p.source = 'system' AND s.owner_user_id IS NOT NULL
+  AND p.home_space_id IS DISTINCT FROM s.id AND NOT ${ACTIVE_BY_DEFAULT}
+  AND NOT EXISTS (SELECT 1 FROM org_package_offers o WHERE o.org_id = s.org_id AND o.package_id = p.id))`;
+
 async function runPrepareOfferReach(options: {
   apply: boolean;
   out: (line: string) => void;
 }): Promise<void> {
   const { apply, out } = options;
+  let noop = false;
   // Imported here: `@appstrate/db/client` opens its database on import, after the entry point's
   // guard.
   const { db, toRows } = await import("@appstrate/db/client");
@@ -63,8 +78,39 @@ async function runPrepareOfferReach(options: {
             AND column_name = 'mode') AS has_mode`),
       );
       if (!schema!.has_mode) {
-        out("drizzle 0127 is applied (`org_package_offers.mode` is gone): nothing left to do.");
+        noop = true;
         return;
+      }
+
+      // Schedules first, while the rows are still there.
+      const disabled = toRows<{ id: string; space_id: string; package_id: string }>(
+        await tx.execute(sql`UPDATE package_schedules ps
+          SET enabled = false, disabled_reason = 'package_removed', next_run_at = NULL,
+            updated_at = greatest(clock_timestamp(),
+              date_trunc('milliseconds', ps.updated_at) + interval '1 millisecond')
+          FROM space_packages sp, packages p, spaces s
+          WHERE sp.space_id = ps.space_id AND sp.package_id = ps.package_id
+            AND p.id = sp.package_id AND s.id = sp.space_id
+            AND ps.enabled AND ${UNREACHED}
+          RETURNING ps.id, ps.space_id, ps.package_id`),
+      );
+      const deleted = toRows<{ space_id: string; package_id: string }>(
+        await tx.execute(sql`DELETE FROM space_packages sp
+          USING packages p, spaces s
+          WHERE p.id = sp.package_id AND s.id = sp.space_id AND ${UNREACHED}
+          RETURNING sp.space_id, sp.package_id`),
+      );
+      deleted.sort((a, b) =>
+        `${a.package_id} ${a.space_id}`.localeCompare(`${b.package_id} ${b.space_id}`),
+      );
+      for (const row of deleted) {
+        const schedules = disabled
+          .filter((d) => d.space_id === row.space_id && d.package_id === row.package_id)
+          .map((d) => d.id)
+          .sort();
+        out(
+          `  ${row.package_id} in ${row.space_id}: no offer reaches it, row deleted${schedules.length > 0 ? `, schedule(s) disabled: ${schedules.join(", ")}` : ""}`,
+        );
       }
 
       // Beta.74 wrote `false` for every system package row; the release's rule differs only there.
@@ -124,13 +170,17 @@ async function runPrepareOfferReach(options: {
       }
 
       out(
-        `rows flagged placed_by_offer: ${flagged.length}, offers turned on_by_default: ${turned.length}, switched-off rows written: ${written.length}`,
+        `rows deleted (no offer): ${deleted.length}, schedules disabled: ${disabled.length}, rows flagged placed_by_offer: ${flagged.length}, offers turned on_by_default: ${turned.length}, switched-off rows written: ${written.length}`,
       );
       if (!apply) throw new DryRunRollback();
     });
   } catch (error) {
     if (!(error instanceof DryRunRollback)) throw error;
     out("0069: DRY RUN — rolled back, nothing written. Re-run with --apply to commit.");
+    return;
+  }
+  if (noop) {
+    out("0069: nothing to do — drizzle 0127 is applied (`org_package_offers.mode` is gone).");
     return;
   }
   out(apply ? "0069: APPLIED — committed." : "0069: DRY RUN — nothing to write.");

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `0127_offer_reach.sql` at `0126`: refuses (and applies nothing) while an `available` offer or an
+ * `0127_offer_reach.sql` on the chain through `0126` (what drizzle's one transaction holds when it
+ * reaches `0127` from beta.74's `0125`; script `0069` ran before, at `0125`): refuses (and applies nothing) while an `available` offer or an
  * unflagged system offer row in a personal space remains; otherwise `on_by_default` becomes `all`
  * personal + all team spaces, `share_all_spaces` becomes `all_team_spaces`, and the CHECKs refuse
  * an unknown `personal_spaces` and an offer reaching nothing.
@@ -22,7 +23,7 @@ const migration = async () =>
 const ORG = `INSERT INTO organizations (id,name,slug) VALUES ('${org}','Fixtures','fixtures');`;
 const USER = `INSERT INTO "user" (id, name, email) VALUES ('u-0127', 'U', 'u-0127@example.com');`;
 
-/** A database at `0126` holding `seed`, handed to `run`, then closed. */
+/** A database migrated through `0126` holding `seed`, handed to `run`, then closed. */
 async function atFloor(seed: string, run: (pg: PGlite, sql: string) => Promise<void>) {
   const pg = await journalPGlite({ through: FLOOR });
   try {

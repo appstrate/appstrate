@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Script `0069` on the journal through `0126`: flags beta.74's unflagged offer rows, writes the
- * switched-off rows and turns every offer `on_by_default`, so drizzle `0127` changes no answer.
+ * Script `0069` on a database at drizzle `0125` (beta.74's last entry, where it runs in production):
+ * deletes the system rows no offer reaches in a personal space, flags beta.74's unflagged offer
+ * rows, writes the switched-off rows and turns every offer `on_by_default`, so drizzle `0126` and
+ * `0127` then apply and change no answer.
  */
 
 import { afterAll, describe, expect, it } from "bun:test";
@@ -50,7 +52,12 @@ const FIXTURE = `
     ('${SYS_PLACED}', 'integration', 'system', '{"name": "${SYS_PLACED}", "_meta": {}}');
   INSERT INTO space_packages (space_id, package_id, enabled, placed_by_offer) VALUES
     ('${HOME}', '${SKILL}', true, false), ('${TEAM_ON}', '${SKILL}', true, true), ('${MINE_OFF}', '${SKILL}', false, true),
-    ('${MINE}', '${SYS_PLACED}', true, false), ('${TEAM}', '${SYS_PLACED}', true, false), ('${MINE}', '${RUNTIME_INT}', true, false);
+    ('${MINE}', '${SYS_PLACED}', true, false), ('${TEAM}', '${SYS_PLACED}', true, false), ('${MINE}', '${RUNTIME_INT}', true, false),
+    ('${MINE_OFF}', '${SYS_INT}', true, false);
+  INSERT INTO package_schedules (id, package_id, user_id, org_id, space_id, cron_expression, enabled, next_run_at) VALUES
+    ('sch_0069_mine', '${SYS_PLACED}', '${USER}', '${ORG}', '${MINE}', '0 * * * *', true, now()),
+    ('sch_0069_mine_off', '${SYS_PLACED}', '${USER}', '${ORG}', '${MINE}', '0 * * * *', false, NULL),
+    ('sch_0069_team', '${SYS_PLACED}', '${USER}', '${ORG}', '${TEAM}', '0 * * * *', true, now());
   INSERT INTO org_package_offers (org_id, package_id, mode) VALUES
     ('${ORG}', '${SKILL}', 'available'), ('${ORG}', '${BARE}', 'available'), ('${ORG}', '${SYS_INT}', 'available'),
     ('${ORG}', '${RUNTIME_INT}', 'available'), ('${ORG}', '${SYS_SKILL}', 'available'), ('${ORG}', '${ON}', 'on_by_default');
@@ -105,11 +112,13 @@ const OFFER_IDS = [BARE, ON, RUNTIME_INT, SKILL, SYS_INT, SYS_SKILL];
 const offers = (mode: (id: string) => string) =>
   OFFER_IDS.map((id) => ({ package_id: id, mode: mode(id) }));
 const SUMMARY =
-  "rows flagged placed_by_offer: 1, offers turned on_by_default: 5, switched-off rows written: 12";
+  "rows deleted (no offer): 1, schedules disabled: 1, rows flagged placed_by_offer: 1, offers turned on_by_default: 5, switched-off rows written: 11";
+const SCHEDULES =
+  "SELECT id, enabled, disabled_reason, next_run_at FROM package_schedules ORDER BY id";
 
 describe("0069 — prepare the offer reach", () => {
   it("a dry run writes nothing; --apply writes the expected rows, flags, offers and audit; a second --apply writes nothing", async () => {
-    const dataDir = await floorDataDir("0126_integration_clients_and_model_connections", FIXTURE);
+    const dataDir = await floorDataDir("0125_space_package_oauth_client_defaults", FIXTURE);
     const before = await query(dataDir, SPACE_PACKAGES);
 
     const dry = run(dataDir, false);
@@ -124,7 +133,10 @@ describe("0069 — prepare the offer reach", () => {
 
     const lines = run(dataDir, true);
     expect(lines).toContain(SUMMARY);
-    expect(lines).toContain(`  ${SYS_PLACED} in ${MINE}: placed_by_offer false → true`);
+    expect(lines).toContain(
+      `  ${SYS_PLACED} in ${MINE}: no offer reaches it, row deleted, schedule(s) disabled: sch_0069_mine`,
+    );
+    expect(lines).toContain(`  ${SYS_INT} in ${MINE_OFF}: placed_by_offer false → true`);
     expect(lines).toContain(
       `  ${SKILL} in ${ORG}: available → on_by_default, switched off in 2 space(s): ${MINE}, ${TEAM}`,
     );
@@ -145,11 +157,23 @@ describe("0069 — prepare the offer reach", () => {
       off(SKILL, MINE_OFF, true),
       off(SKILL, TEAM, true),
       sp(SKILL, TEAM_ON, true, true),
-      // Not active by default: an offer row in a personal space, not in a team space.
-      ...all.map((s) => off(SYS_INT, s, s === MINE || s === MINE_OFF)),
-      // Flagged in the personal space; the team space's row is left as it is.
-      sp(SYS_PLACED, MINE, true, true),
+      // Not active by default: an offer row in a personal space, not in a team space. The
+      // unflagged row of MINE_OFF is flagged and stays on.
+      ...all.map((s) =>
+        s === MINE_OFF ? sp(SYS_INT, s, true, true) : off(SYS_INT, s, s === MINE),
+      ),
+      // No offer reaches the personal space's row: deleted. The team space's row is left as it is.
       sp(SYS_PLACED, TEAM, true, false),
+    ]);
+    expect(await query(dataDir, SCHEDULES)).toEqual([
+      {
+        id: "sch_0069_mine",
+        enabled: false,
+        disabled_reason: "package_removed",
+        next_run_at: null,
+      },
+      { id: "sch_0069_mine_off", enabled: false, disabled_reason: null, next_run_at: null },
+      { id: "sch_0069_team", enabled: true, disabled_reason: null, next_run_at: expect.any(Date) },
     ]);
     // Every offer is now `on_by_default`, so drizzle 0127 applies; the other org is untouched.
     expect(await query(dataDir, OFFERS)).toEqual(offers(() => "on_by_default"));
@@ -183,15 +207,34 @@ describe("0069 — prepare the offer reach", () => {
     );
 
     expect(run(dataDir, true)).toContain(
-      "rows flagged placed_by_offer: 0, offers turned on_by_default: 0, switched-off rows written: 0",
+      "rows deleted (no offer): 0, schedules disabled: 0, rows flagged placed_by_offer: 0, offers turned on_by_default: 0, switched-off rows written: 0",
     );
+
+    // The release's migrations then apply from `0125`: `0127`'s guard no longer refuses.
+    const pg = new PGlite(dataDir);
+    try {
+      for (const file of [
+        "0126_integration_clients_and_model_connections",
+        "0127_offer_reach",
+      ] as const) {
+        const migration = await Bun.file(
+          new URL(`../../packages/db/drizzle/${file}.sql`, import.meta.url),
+        ).text();
+        await pg.transaction((tx) => tx.exec(migration.replaceAll("--> statement-breakpoint", "")));
+      }
+      expect((await pg.query("SELECT count(*)::int AS n FROM org_package_offers")).rows).toEqual([
+        { n: 6 },
+      ]);
+    } finally {
+      await pg.close();
+    }
   }, 60_000);
 
   it("on a database past drizzle 0127 says so and writes nothing", async () => {
     const lines = run(await floorDataDir("0127_offer_reach", ""), true);
-    expect(lines).toContain(
-      "drizzle 0127 is applied (`org_package_offers.mode` is gone): nothing left to do.",
+    expect(lines.at(-1)).toBe(
+      "0069: nothing to do — drizzle 0127 is applied (`org_package_offers.mode` is gone).",
     );
-    expect(lines.at(-1)).toBe("0069: APPLIED — committed.");
+    expect(lines.join("\n")).not.toContain("APPLIED");
   }, 60_000);
 });
