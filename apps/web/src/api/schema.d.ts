@@ -1896,7 +1896,7 @@ export interface paths {
         post?: never;
         /**
          * Withdraw one of the caller's connections from a space
-         * @description Withdraws the connection from `spaceId`. The owner may withdraw it from any space it is shared into; a principal holding `integrations:configure` may withdraw it from the space the request is made from only. Refused with 409 `connection_pinned` while an admin pin or an org default of that space names the connection. In the same transaction, every enabled schedule of that space of another actor than the owner whose `connection_overrides` name the connection is disabled (`disabled_reason: connection_unshared`, jobs removed), its overrides kept. Refused with 409 `space_covered_by_axis` while `all_team_spaces` reaches the space: turn the axis off with `PUT .../access` to choose spaces one by one. A withdrawal and a concurrent team-space creation are ordered on the connection row. Idempotent: 204 whether the share existed or not. The withdrawal is audited in the target space as `integration.connection.share_removed`.
+         * @description Withdraws the connection from `spaceId`. The owner may withdraw it from any space it is shared into; a principal holding `integrations:configure` may withdraw it from the space the request is made from only. Refused with 409 `connection_pinned` while an admin pin or an org default of that space names the connection. In the same transaction, every enabled schedule of that space of another actor than the owner whose `connection_overrides` name the connection is disabled (`disabled_reason: connection_unshared`, jobs removed), its overrides kept. Refused with 409 `space_covered_by_axis` while `all_team_spaces` reaches the space: turn the axis off with `PUT .../access` to choose spaces one by one. Idempotent: 204 whether the share existed or not. The withdrawal is audited in the target space as `integration.connection.share_removed`.
          */
         delete: operations["unshareIntegrationConnection"];
         options?: never;
@@ -2032,7 +2032,7 @@ export interface paths {
         post?: never;
         /**
          * Withdraw a team space from an OAuth client
-         * @description Removes `spaceId` from the team spaces the client reaches one by one. Idempotent: 204 when it is not chosen. Refused with 409 `space_covered_by_axis` while `all_team_spaces` is on: turn the axis off with `PUT .../access` to choose spaces one by one. Requires `integrations:configure` in the client's home, or in the space withdrawn. In that space the choices naming the client are cleared (the space inherits, or takes its oldest remaining client), the shares of the connections it minted are withdrawn and other actors' schedules naming them there are disabled (`disabled_reason: connection_unshared`); refused with 409 `connection_pinned` while an admin pin or an org default of the space names one of them. The space must be a team space of the organization, not the client's home nor a personal space (400, field `spaceId`). Audited as `integration.oauth_client.access_changed` in the client's home and `space_left` in the space.
+         * @description Removes `spaceId` from the team spaces the client reaches one by one. Idempotent: 204 when it is not chosen. Refused with 409 `space_covered_by_axis` while `all_team_spaces` is on: turn the axis off with `PUT .../access` to choose spaces one by one. Requires `integrations:configure` in the client's home, or `org-integrations:configure` when the client has an organization axis (`all_personal_spaces` or `all_team_spaces`); a governor of the space withdrawn may also withdraw it. In that space the choices naming the client are cleared (the space inherits, or takes its oldest remaining client), the shares of the connections it minted are withdrawn and other actors' schedules naming them there are disabled (`disabled_reason: connection_unshared`); refused with 409 `connection_pinned` while an admin pin or an org default of the space names one of them. The space must be a team space of the organization, not the client's home nor a personal space (400, field `spaceId`). Audited as `integration.oauth_client.access_changed` in the client's home and `space_left` in the space.
          */
         delete: operations["removeIntegrationOAuthClientSpace"];
         options?: never;
@@ -2540,7 +2540,7 @@ export interface paths {
         post?: never;
         /**
          * Withdraw one of the caller's connections from a space
-         * @description The owner's door to the withdrawal `DELETE /api/integrations/{packageId}/connections/{connectionId}/shares/{spaceId}` makes, wherever the connection lives. With a delegated or end-user credential, only connections inside its bound organization (and space, when it pins one) are reachable. Withdraws the connection from `spaceId`. The owner may withdraw it from any space it is shared into; a principal holding `integrations:configure` may withdraw it from the space the request is made from only. Refused with 409 `connection_pinned` while an admin pin or an org default of that space names the connection. In the same transaction, every enabled schedule of that space of another actor than the owner whose `connection_overrides` name the connection is disabled (`disabled_reason: connection_unshared`, jobs removed), its overrides kept. Refused with 409 `space_covered_by_axis` while `all_team_spaces` reaches the space: turn the axis off with `PUT .../access` to choose spaces one by one. A withdrawal and a concurrent team-space creation are ordered on the connection row. Idempotent: 204 whether the share existed or not. The withdrawal is audited in the target space as `integration.connection.share_removed`.
+         * @description The owner's door to the withdrawal `DELETE /api/integrations/{packageId}/connections/{connectionId}/shares/{spaceId}` makes, wherever the connection lives. With a delegated or end-user credential, only connections inside its bound organization (and space, when it pins one) are reachable. Withdraws the connection from `spaceId`. The owner may withdraw it from any space it is shared into; a principal holding `integrations:configure` may withdraw it from the space the request is made from only. Refused with 409 `connection_pinned` while an admin pin or an org default of that space names the connection. In the same transaction, every enabled schedule of that space of another actor than the owner whose `connection_overrides` name the connection is disabled (`disabled_reason: connection_unshared`, jobs removed), its overrides kept. Refused with 409 `space_covered_by_axis` while `all_team_spaces` reaches the space: turn the axis off with `PUT .../access` to choose spaces one by one. Idempotent: 204 whether the share existed or not. The withdrawal is audited in the target space as `integration.connection.share_removed`.
          */
         delete: operations["unshareMyConnection"];
         options?: never;
@@ -17361,15 +17361,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ReachAccess"];
                 };
-            };
-            /** @description The access is set */
-            204: {
-                headers: {
-                    "Request-Id": components["headers"]["RequestId"];
-                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             400: components["responses"]["ValidationError"];
             403: components["responses"]["Forbidden"];

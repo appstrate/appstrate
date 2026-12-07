@@ -173,7 +173,7 @@ export function mayLandInPersonalSpace(
 function personalSpaceTakesOffersOnly(packageId: string) {
   return conflict(
     "personal_space_takes_offers_only",
-    `'${packageId}' is not offered to this personal space: it only runs what it creates, what the organization offers to it, and the deployment's defaults. An organization owner or admin can offer it to personal spaces (PUT /api/packages/{scope}/{name}/org-offer), to every member's or to the admins' only.`,
+    `'${packageId}' is not offered to this personal space: it only runs what it creates, what the organization offers to it, and the deployment's defaults. An organization owner or admin can offer it to every personal space (PUT /api/packages/{scope}/{name}/access with all_personal_spaces: true).`,
   );
 }
 
@@ -235,34 +235,26 @@ export async function placePackage(
   // A share never lands in a personal space: only the offer reaches it.
   if (pkg.inPersonalSpace) throw personalSpaceTakesOffersOnly(pkg.id);
   await assertHasPublishedVersion(pkg.id, tx);
-  const [row] = await upsertPlacements(tx, pkg.id, [spaceId], params);
-  return row ?? null;
+  return upsertPlacement(tx, pkg.id, spaceId, params);
 }
 
 /** {@link placePackage}'s write, preconditions settled by the caller. An existing row not placed by the offer is untouched and not returned. */
-async function upsertPlacements(
+async function upsertPlacement(
   tx: Tx,
   packageId: string,
-  spaceIds: readonly string[],
+  spaceId: string,
   params: { sharedBy: string; enabled: boolean },
 ) {
-  if (spaceIds.length === 0) return [];
-  return tx
+  const [row] = await tx
     .insert(spacePackages)
-    .values(
-      spaceIds.map((spaceId) => ({
-        spaceId,
-        packageId,
-        enabled: params.enabled,
-        sharedBy: params.sharedBy,
-      })),
-    )
+    .values({ spaceId, packageId, enabled: params.enabled, sharedBy: params.sharedBy })
     .onConflictDoUpdate({
       target: [spacePackages.spaceId, spacePackages.packageId],
       set: { placedByOffer: false, sharedBy: params.sharedBy },
       setWhere: eq(spacePackages.placedByOffer, true),
     })
     .returning({ ...getTableColumns(spacePackages), inserted: sql<boolean>`xmax = 0` });
+  return row ?? null;
 }
 
 /** 409 `package_has_no_version` unless a version is published; {@link placePackage}'s precondition, exported so callers can ask before a side effect. */

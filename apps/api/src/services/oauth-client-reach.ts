@@ -18,21 +18,18 @@ export interface ClientAccess extends ReachAxes {
   spaceIds: string[];
 }
 
-/** The two axes of a client's access. */
-export type ClientAxes = ReachAxes;
-
 /** A client as its reach reads it. */
 interface ClientReachRow extends ClientAccess {
   homeSpaceId: string;
 }
 
 /** Every space of the organization, present and future: the org default's and a machine client's reach. */
-export function reachesEverySpace(access: ClientAxes) {
+export function reachesEverySpace(access: ReachAxes) {
   return access.allPersonalSpaces && access.allTeamSpaces;
 }
 
 /** An axis of the whole organization: governed at the organization level (`org-integrations:configure`). */
-export function hasOrgAxis(access: ClientAxes) {
+export function hasOrgAxis(access: ReachAxes) {
   return access.allPersonalSpaces || access.allTeamSpaces;
 }
 

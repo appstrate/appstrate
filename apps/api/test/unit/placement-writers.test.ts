@@ -4,7 +4,7 @@
  * Who WRITES a placement (RBAC spec §6.10, R5) — read off the source tree.
  *
  * `space_packages` has one creator outside a package's home, `placePackage`'s
- * write (`upsertPlacements`), and every other insert sits inside the placement rule (home, system package,
+ * write (`upsertPlacement`), and every other insert sits inside the placement rule (home, system package,
  * a default-on opt-out). The route tests prove each door's behaviour; this pins
  * the SET of writers, so a new `insert(spacePackages)` anywhere must come here
  * and say which rule it lives under. The retired `package_shares` table is
@@ -38,7 +38,7 @@ describe("space_packages writers", () => {
   });
 
   it("are exactly these four functions, and only placePackage's write places outside the home", () => {
-    // `upsertPlacements` is the share door's write (`placePackage`). The other three create a row only where
+    // `upsertPlacement` is the share door's write (`placePackage`). The other three create a row only where
     // the package is already placed without one: `activatePackageWithin` at
     // home or for a system package, `deactivatePackage` for the opt-out of a
     // default-on package, `updateSpacePackage` with the default's `enabled`.
@@ -54,7 +54,7 @@ describe("space_packages writers", () => {
       "activatePackageWithin",
       "deactivatePackage",
       "updateSpacePackage",
-      "upsertPlacements",
+      "upsertPlacement",
     ]);
   });
 
@@ -74,7 +74,7 @@ describe("space_packages writers", () => {
     }
     // placePackage and its write take `pkg` from a caller that read it with the lock.
     expect(bodies.get("placePackage")).not.toContain(".from(packages)");
-    expect(bodies.get("upsertPlacements")).not.toContain(".from(packages)");
+    expect(bodies.get("upsertPlacement")).not.toContain(".from(packages)");
   });
 });
 

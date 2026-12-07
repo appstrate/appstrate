@@ -1431,7 +1431,7 @@ const connectionSharePutDescription =
   "Shares the connection into `spaceId`. Owner only. The target must be a team space of the connection's org that the owning member reaches, and one the connection can serve: an org-scoped connection into any team space of its org, a space-scoped one only into its own team space. Personal spaces are refused. An end user's connection is never shared. The sharer must hold `integrations:connect` in the target space, and a space blocking user connections for the integration also needs `integrations:configure` there. Idempotent: a connection already shared into the space answers 204 again. The share is audited in the target space as `integration.connection.share_added`.";
 
 const connectionShareDeleteDescription =
-  "Withdraws the connection from `spaceId`. The owner may withdraw it from any space it is shared into; a principal holding `integrations:configure` may withdraw it from the space the request is made from only. Refused with 409 `connection_pinned` while an admin pin or an org default of that space names the connection. In the same transaction, every enabled schedule of that space of another actor than the owner whose `connection_overrides` name the connection is disabled (`disabled_reason: connection_unshared`, jobs removed), its overrides kept. Refused with 409 `space_covered_by_axis` while `all_team_spaces` reaches the space: turn the axis off with `PUT .../access` to choose spaces one by one. A withdrawal and a concurrent team-space creation are ordered on the connection row. Idempotent: 204 whether the share existed or not. The withdrawal is audited in the target space as `integration.connection.share_removed`.";
+  "Withdraws the connection from `spaceId`. The owner may withdraw it from any space it is shared into; a principal holding `integrations:configure` may withdraw it from the space the request is made from only. Refused with 409 `connection_pinned` while an admin pin or an org default of that space names the connection. In the same transaction, every enabled schedule of that space of another actor than the owner whose `connection_overrides` name the connection is disabled (`disabled_reason: connection_unshared`, jobs removed), its overrides kept. Refused with 409 `space_covered_by_axis` while `all_team_spaces` reaches the space: turn the axis off with `PUT .../access` to choose spaces one by one. Idempotent: 204 whether the share existed or not. The withdrawal is audited in the target space as `integration.connection.share_removed`.";
 
 export const connectionSharePutConflicts = {
   description:
@@ -1475,19 +1475,24 @@ const clientShareSpaceIdParam = {
   schema: { type: "string", pattern: SPACE_ID_RE.source },
 } as const;
 
-/** The answers of the doors on a client's access: 204 (the item doors), the refusals they share. */
+/** The refusals the doors on a client's access share. */
+const clientAccessErrors = {
+  "400": { $ref: "#/components/responses/ValidationError" },
+  "403": { $ref: "#/components/responses/Forbidden" },
+  "404": { $ref: "#/components/responses/NotFound" },
+  "409": {
+    description:
+      "`default_client_in_use`: the client is the organization default and another client reaches every space. `connection_pinned`: a connection it minted is named by an admin pin or an org default of a space it would stop reaching. `space_covered_by_axis` (the item DELETE): `all_team_spaces` reaches the space",
+    headers: STD_RESPONSE_HEADERS,
+    content: problemJson,
+  },
+} as const;
+
+/** The answers of the item doors on a client's access: 204, then the shared refusals. */
 const clientAccessResponses = (done: string) =>
   ({
     "204": { description: done, headers: STD_RESPONSE_HEADERS },
-    "400": { $ref: "#/components/responses/ValidationError" },
-    "403": { $ref: "#/components/responses/Forbidden" },
-    "404": { $ref: "#/components/responses/NotFound" },
-    "409": {
-      description:
-        "`default_client_in_use`: the client is the organization default and another client reaches every space. `connection_pinned`: a connection it minted is named by an admin pin or an org default of a space it would stop reaching. `space_covered_by_axis` (the item DELETE): `all_team_spaces` reaches the space",
-      headers: STD_RESPONSE_HEADERS,
-      content: problemJson,
-    },
+    ...clientAccessErrors,
   }) as const;
 
 export const integrationsPaths = {
@@ -2373,7 +2378,7 @@ export const integrationsPaths = {
         },
       },
       responses: {
-        ...clientAccessResponses("The access is set"),
+        ...clientAccessErrors,
         "200": {
           description: "The access is set: the access as stored",
           headers: STD_RESPONSE_HEADERS,
@@ -2415,7 +2420,7 @@ export const integrationsPaths = {
         "Removes `spaceId` from the team spaces the client reaches one by one. Idempotent: 204 when " +
         "it is not chosen. Refused with 409 `space_covered_by_axis` while `all_team_spaces` is on: " +
         "turn the axis off with `PUT .../access` to choose spaces one by one. Requires " +
-        "`integrations:configure` in the client's home, or in the space withdrawn. In that space the choices naming the client are cleared (the space " +
+        "`integrations:configure` in the client's home, or `org-integrations:configure` when the client has an organization axis (`all_personal_spaces` or `all_team_spaces`); a governor of the space withdrawn may also withdraw it. In that space the choices naming the client are cleared (the space " +
         "inherits, or takes its oldest remaining client), the shares of the connections it minted " +
         "are withdrawn and other actors' schedules naming them there are disabled " +
         "(`disabled_reason: connection_unshared`); refused with 409 `connection_pinned` while an " +

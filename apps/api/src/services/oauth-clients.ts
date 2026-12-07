@@ -1140,7 +1140,7 @@ export function setIntegrationOAuthClientAccess(
   );
 }
 
-/** Choose one team space for a manual client: a no-op where it is already chosen. */
+/** Choose one team space for a manual client: a no-op where it is already reached (chosen, or `all_team_spaces`). */
 export function addIntegrationOAuthClientSpace(
   orgId: string,
   packageId: string,
@@ -1153,7 +1153,10 @@ export function addIntegrationOAuthClientSpace(
     packageId,
     clientId,
     governor,
-    (before) => ({ ...before, spaceIds: [...new Set([...before.spaceIds, spaceId])].sort() }),
+    (before) =>
+      before.allTeamSpaces
+        ? before
+        : { ...before, spaceIds: [...new Set([...before.spaceIds, spaceId])].sort() },
     spaceId,
   );
 }
@@ -2205,8 +2208,10 @@ interface HomedClientsOutcome {
  * Before space `spaceId` is deleted, each client homed there moves its home to a space it reaches,
  * merges into the adoption of the same platform client that space holds, or is deleted with its
  * connections. Candidates: its chosen team spaces (id order), then the default space for a client
- * with an organization axis only; a client never gains a space it did not reach. The first
- * candidate decides. Runs in the deletion's transaction, under its organization row lock.
+ * with an organization axis (every personal or every team space). A client otherwise gains no
+ * space it did not reach; the exception is a client reaching every personal space only, whose home
+ * becomes the default team space. The first candidate decides. Runs in the deletion's transaction,
+ * under its organization row lock.
  */
 export async function rehomeOrDeleteClientsOf(
   tx: Tx,

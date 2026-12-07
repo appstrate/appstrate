@@ -528,6 +528,17 @@ describe("PUT and DELETE /oauth-clients/{id}/shares/{spaceId}: the space", () =>
   it("adding a space while the team axis is on is an idempotent 204 that chooses nothing", async () => {
     const client = await seedClient("app", { access: { allTeamSpaces: true } });
     expect((await putShare(client, spaceB)).status).toBe(204);
+    expect(await chosenOf(client)).toEqual([]);
+    const events = await db
+      .select()
+      .from(auditEvents)
+      .where(
+        and(
+          eq(auditEvents.orgId, ctx.orgId),
+          eq(auditEvents.action, "integration.oauth_client.access_changed"),
+        ),
+      );
+    expect(events).toEqual([]);
   });
 
   it("records one event in the home and one in the space concerned", async () => {
