@@ -6,10 +6,10 @@
  * Implements the {@link CertGenerator} contract exposed by
  * `@appstrate/connect/proxy-ca-planner`. Generates:
  *
- *   - a 2048-bit RSA root CA self-signed with the v3 extensions a
+ *   - an ECDSA P-256 root CA self-signed with the v3 extensions a
  *     standards-compliant verifier expects (`basicConstraints CA:TRUE`,
  *     `keyUsage cRLSign,keyCertSign`, `subjectKeyIdentifier=hash`),
- *   - a 2048-bit RSA leaf signed by the root, **carrying AKI**
+ *   - an ECDSA P-256 leaf signed by the root, **carrying AKI**
  *     (`authorityKeyIdentifier=keyid,issuer`), `subjectKeyIdentifier=hash`,
  *     `extendedKeyUsage=serverAuth`, and `subjectAltName` for every host
  *     the caller requested.
@@ -48,6 +48,7 @@ import {
   readPem as readPemExec,
   resolveBunSpawn as resolveBunSpawnExec,
   secondsToDaysCeil,
+  ecKeygenArgs,
   mintLeafCert,
   type OpensslSpawnFn,
   type OpensslExecError,
@@ -139,7 +140,7 @@ export function createOpensslCertGenerator(options: OpensslGeneratorOptions = {}
       const days = secondsToDaysCeil(req.notAfterSeconds);
 
       // ─── Root CA ───
-      await runOpenssl(spawn, opensslBin, ["genrsa", "-out", caKeyPath, "2048"]);
+      await runOpenssl(spawn, opensslBin, ecKeygenArgs(caKeyPath));
       await runOpenssl(spawn, opensslBin, [
         "req",
         "-new",

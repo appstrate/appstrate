@@ -184,8 +184,23 @@ interface MintLeafCertResult {
 }
 
 /**
- * Generate a 2048-bit RSA leaf certificate signed by the given CA:
- * `genrsa` → CSR (`req -new`) → write the X.509 v3 extension file
+ * `openssl` arguments that write a fresh ECDSA P-256 private key (PKCS#8 PEM)
+ * to `keyPath`.
+ *
+ * P-256 rather than RSA-2048: the run CA and every leaf are minted on the
+ * run-boot critical path, and RSA key generation is a prime search whose cost
+ * is both large and erratic (hundreds of ms to over a second per key on a
+ * shared-CPU host), where an EC key is a single scalar. Every TLS stack a
+ * runner can ship (OpenSSL, BoringSSL, rustls, Go, Node, Python) verifies
+ * ECDSA P-256 chains.
+ */
+export function ecKeygenArgs(keyPath: string): string[] {
+  return ["genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", keyPath];
+}
+
+/**
+ * Generate an ECDSA P-256 leaf certificate signed by the given CA:
+ * key ({@link ecKeygenArgs}) → CSR (`req -new`) → write the X.509 v3 extension file
  * (AKI/SKI/`CA:FALSE`/keyUsage/EKU=serverAuth/SAN) → sign (`x509 -req`).
  *
  * Shared by the per-run CA leaf ({@link ../ca-cert-openssl.ts}) and the
@@ -219,14 +234,16 @@ export async function mintLeafCert(params: MintLeafCertParams): Promise<MintLeaf
   const run = (args: string[]) => runOpenssl(spawn, bin, args, makeError);
 
   try {
-    await run(["genrsa", "-out", keyPath, "2048"]);
+    await run(ecKeygenArgs(keyPath));
     await run(["req", "-new", "-key", keyPath, "-subj", `/CN=${cn}`, "-out", csrPath]);
 
     const extfile = [
       "authorityKeyIdentifier=keyid,issuer",
       "subjectKeyIdentifier=hash",
       "basicConstraints=CA:FALSE",
-      "keyUsage=critical,digitalSignature,keyEncipherment",
+      // `digitalSignature` only: `keyEncipherment` describes RSA key transport
+      // and has no meaning on an ECDSA key.
+      "keyUsage=critical,digitalSignature",
       "extendedKeyUsage=serverAuth",
       `subjectAltName=${buildSanLine(sans)}`,
       "",
