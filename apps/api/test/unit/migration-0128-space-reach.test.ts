@@ -2,9 +2,11 @@
 
 /**
  * `0128_space_reach.sql` on the chain through `0127` (script `0069` ran before, at `0125`). It
- * refuses (and applies nothing) while an `available` offer, a platform client adopted by both an
- * org and its default space, a space-tier auto-provisioned client or a space-tier default client
- * remains; an unflagged system row in a personal space is `0070`'s, after it. Otherwise
+ * refuses (and applies nothing) while, in `0069`'s scope, an `available` offer, a platform client
+ * adopted by both an org and its default space, an explicit team placement of an offered
+ * organization package or a team share of a connection shared with all spaces remains; and, below
+ * the upgrade floor, while a space-tier auto-provisioned client or a space-tier default client
+ * remains. An unflagged system row in a personal space is `0070`'s, after it. Otherwise
  * `on_by_default` becomes `all` personal + all team spaces, `share_all_spaces` becomes
  * `all_team_spaces`, an org-tier OAuth client is homed in its org's default space and reaches
  * every space, and the CHECKs and FKs refuse an unknown or empty reach.

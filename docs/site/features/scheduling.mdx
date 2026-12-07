@@ -63,7 +63,7 @@ A schedule never keeps firing into a failure it caused itself. When the platform
 | `actor_invalid`             | A tick found that the actor can no longer run agents in the space.                                                                                            |
 | `actor_left_org`            | The member actor left or was removed from the organization.                                                                                                   |
 | `connection_deleted`        | A connection named in `connection_overrides` was deleted, or a member pin that alone named the integration's connections was emptied by the deletion.         |
-| `connection_unshared`       | A connection another actor owns, named in `connection_overrides`, stopped being shared.                                                                       |
+| `connection_unshared`       | A connection named in `connection_overrides` stopped being served in the schedule's space (unshared, or its OAuth client narrowed out of it).                 |
 | `connection_set_unnamed`    | A pin or an organization default was removed and nothing names the integration's connections any more, or an imposed set was removed from under the schedule. |
 | `connection_choice_invalid` | A tick was refused over the schedule's own connection choice, one the schedule write refuses too (for example a set left to choose).                          |
 | `package_removed`           | The agent's placement in the space was withdrawn.                                                                                                             |

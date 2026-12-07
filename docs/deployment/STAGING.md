@@ -71,7 +71,7 @@ What this does not prove: staging's rows are not production's. The evidence that
 on real data is the rehearsal on a production dump before each release, and staging does not
 replace it.
 
-A staging that loops at a migration refusing its data is repaired by running the pending script with the new image, then restarting. Drizzle `0128` refuses while an offer or a system-integration row needs `0069`, or a platform client is adopted twice, which needs `0070`; both run before the migrations, so the unattended service, which starts after them, never gets to apply them: `scripts/migration/README.md`, sections 0069 and 0070.
+A staging that loops at a migration refusing its data is repaired by running the pending script with the new image, then restarting. Script `0069` runs BEFORE the migrations, and drizzle `0128` refuses to apply while `0069` has work: an `available` offer, a platform client adopted by both an organization and its default space, an explicit team placement of an offered package, or a team share copied from a connection shared with all spaces. The unattended service starts after the migrations, so it never reaches `0069`: run it by hand with the new image (`scripts/migration/README.md`, section 0069), then restart. Script `0070` runs AFTER the migrations, behind a boot guard (its `PENDING_DATA_SCRIPTS` entry keeps the platform down while it has work), and the unattended `appstrate-data-scripts` service applies it.
 
 ### Resetting staging
 
