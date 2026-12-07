@@ -140,8 +140,9 @@ export const spacePackages = pgTable(
  * (every team space, present and future; a team space can also be chosen one by one, but that is
  * a placement, not part of the offer). Presence of the row = offered, so a row reaches at least
  * one space.
- * `offered_by` is the admin who offered it (`NULL` once they are gone).
- * Written only by `services/package-org-offers.ts`; read through
+ * `offered_by` is the admin who offered it (`NULL` once they are gone, and for the platform's
+ * first-publish default). Written by `services/package-org-offers.ts` and, for that default,
+ * `services/package-default-access.ts`; read through
  * `offerReachesSpaceSql` (`services/package-placement.ts`).
  */
 export const orgPackageOffers = pgTable(

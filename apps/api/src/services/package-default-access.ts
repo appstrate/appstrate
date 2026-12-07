@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The access a team-space package gets from the platform at its first published version (#2586).
+ * The access a team-space integration gets from the platform when it gains a `latest` (#2586).
  *
- * Offering an integration to every personal space grants nothing a member could not do already:
- * they could author the same integration in their own space, and data access stays governed by
- * the connections. So it is offered there by default, unless the organization's personal-space
- * role withholds authoring — the offer then stays the organization's curation gate.
+ * The gate is the organization's default personal-space role for members: when it lets a member
+ * author an integration, offering one to every personal space adds no authoring right, and data
+ * access stays governed by connections. Like every offer, it reaches every personal space, guests'
+ * included, since reach never reads a role. When the role withholds authoring, the offer stays the
+ * administrators' curation decision.
+ *
+ * The rule is re-evaluated each time the integration gains a `latest` it did not have (its first
+ * stable version, or the first after every stable version was deleted) and writes only where no
+ * offer exists, so an offer an administrator set is never overwritten.
  */
 
 import { eq } from "drizzle-orm";
 import { orgPackageOffers, organizations, packages, spaces } from "@appstrate/db/schema";
 import { packagePermission } from "@appstrate/core/permissions";
-import type { PackageType } from "@appstrate/core/validation";
 import { lockOrganizationRow, type Tx } from "../lib/db-helpers.ts";
 import {
   PERSONAL_SPACE_DEFAULT_COLUMNS,
@@ -23,9 +27,8 @@ import {
   spacePermissions,
 } from "../lib/space-role.ts";
 import type { OrgOffer } from "./package-placement.ts";
+import { listExplicitPlacements } from "./package-org-offers.ts";
 import { recordAudit } from "./audit.ts";
-
-export const PERSONAL_OFFER_BY_DEFAULT: ReadonlySet<PackageType> = new Set(["integration"]);
 
 const DEFAULT_OFFER: OrgOffer = { allPersonalSpaces: true, allTeamSpaces: false };
 
@@ -33,13 +36,17 @@ export interface DefaultAccess {
   orgId: string;
   homeSpaceId: string;
   offer: OrgOffer;
+  /** The explicit team-space placements standing beside it, as `PUT …/access` reports them. */
+  spaceIds: string[];
 }
 
 /**
  * Writes the default offer of `packageId` when the rule applies and no offer exists. Called in the
- * transaction that gives the package its first `latest`, under the version lock.
+ * transaction that gives the package a `latest`, under the version lock, after the artifact upload.
  *
- * Lock order, as the offer writers: `packages` FOR UPDATE, then the organization row.
+ * Lock order is the offer writers': the `packages` row, then the organization row, and only then is
+ * the home's kind read. The row is taken FOR NO KEY UPDATE, which excludes the doors' FOR SHARE and
+ * the writers' FOR UPDATE but not the FOR KEY SHARE of foreign-key checks.
  *
  * @returns the offer written, or `null` when none was.
  */
@@ -47,23 +54,33 @@ export async function applyFirstPublishDefaultAccess(
   tx: Tx,
   packageId: string,
 ): Promise<DefaultAccess | null> {
+  // Type and organization never change: an unlocked read spares every other publish the lock.
   const [pkg] = await tx
-    .select({
-      type: packages.type,
-      orgId: packages.orgId,
-      homeSpaceId: packages.homeSpaceId,
-      personalHome: spaces.ownerUserId,
-    })
+    .select({ type: packages.type, orgId: packages.orgId })
     .from(packages)
-    .leftJoin(spaces, eq(spaces.id, packages.homeSpaceId))
+    .where(eq(packages.id, packageId))
+    .limit(1);
+  if (!pkg || pkg.type !== "integration" || pkg.orgId === null) return null;
+  const { orgId } = pkg;
+
+  const [home] = await tx
+    .select({ homeSpaceId: packages.homeSpaceId, source: packages.source })
+    .from(packages)
     .where(eq(packages.id, packageId))
     .limit(1)
-    .for("update", { of: packages });
-  if (!pkg || !PERSONAL_OFFER_BY_DEFAULT.has(pkg.type)) return null;
-  const { orgId, homeSpaceId } = pkg;
-  if (orgId === null || homeSpaceId === null || pkg.personalHome !== null) return null;
+    .for("no key update", { of: packages });
+  if (!home || home.homeSpaceId === null) return null;
+  const { homeSpaceId } = home;
 
   await lockOrganizationRow(tx, orgId);
+  // Read after the organization lock: a personal/team conversion flips the kind under that lock.
+  const [homeSpace] = await tx
+    .select({ ownerUserId: spaces.ownerUserId })
+    .from(spaces)
+    .where(eq(spaces.id, homeSpaceId))
+    .limit(1);
+  if (!homeSpace || homeSpace.ownerUserId !== null) return null;
+
   const [org] = await tx
     .select(PERSONAL_SPACE_DEFAULT_COLUMNS)
     .from(organizations)
@@ -78,7 +95,13 @@ export async function applyFirstPublishDefaultAccess(
     .values({ orgId, packageId, offeredBy: null, ...DEFAULT_OFFER })
     .onConflictDoNothing({ target: [orgPackageOffers.orgId, orgPackageOffers.packageId] })
     .returning({ packageId: orgPackageOffers.packageId });
-  return written ? { orgId, homeSpaceId, offer: DEFAULT_OFFER } : null;
+  if (!written) return null;
+  const spaceIds = await listExplicitPlacements(tx, orgId, {
+    id: packageId,
+    source: home.source,
+    homeSpaceId,
+  });
+  return { orgId, homeSpaceId, offer: DEFAULT_OFFER, spaceIds };
 }
 
 /** Audits a written default as `PUT …/access` records an access change; after commit. */
@@ -90,8 +113,7 @@ export async function auditFirstPublishDefaultAccess(packageId: string, written:
     action: "package.access_changed",
     resourceType: "package",
     resourceId: packageId,
-    before: { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [] },
-    // No explicit placement can precede the first version (`package_has_no_version`).
-    after: { ...written.offer, spaceIds: [], reason: "first_publish_default" },
+    before: { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: written.spaceIds },
+    after: { ...written.offer, spaceIds: written.spaceIds, reason: "first_publish_default" },
   });
 }

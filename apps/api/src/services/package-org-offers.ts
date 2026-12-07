@@ -105,7 +105,7 @@ function offerOf(
 }
 
 /** The team spaces outside the home holding a placement of their own (a row not placed by the offer). */
-async function listExplicitPlacements(
+export async function listExplicitPlacements(
   tx: Tx,
   orgId: string,
   pkg: { id: string; source: string | null; homeSpaceId: string | null },

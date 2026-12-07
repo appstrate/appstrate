@@ -6,7 +6,8 @@
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
-import { and, eq } from "drizzle-orm";
+import { zipSync } from "fflate";
+import { and, asc, eq } from "drizzle-orm";
 import { auditEvents, orgPackageOffers } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
@@ -18,6 +19,7 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import { personalOf } from "../../helpers/personal-space.ts";
+import { seedSpace } from "../../helpers/seed.ts";
 import { apiIntegrationManifest } from "../../helpers/integration-manifests.ts";
 
 const app = getTestApp();
@@ -75,7 +77,40 @@ const accessAudits = (packageId = ID) =>
     .from(auditEvents)
     .where(
       and(eq(auditEvents.action, "package.access_changed"), eq(auditEvents.resourceId, packageId)),
-    );
+    )
+    .orderBy(asc(auditEvents.id));
+
+async function putAccess(access: {
+  all_personal_spaces: boolean;
+  all_team_spaces: boolean;
+  space_ids: string[];
+}) {
+  const res = await app.request(`/api/packages/${ID}/access`, {
+    method: "PUT",
+    headers: json(),
+    body: JSON.stringify(access),
+  });
+  expect(res.status, await res.clone().text()).toBe(200);
+}
+
+/** Deletes the only stable version, which takes the `latest` tag with it. */
+async function deleteVersion(version: string) {
+  const res = await app.request(`/api/packages/integrations/${ID}/versions/${version}`, {
+    method: "DELETE",
+    headers: json(),
+  });
+  expect(res.status, await res.clone().text()).toBe(204);
+}
+
+async function libraryIntegrationIds(member: TestContext): Promise<string[]> {
+  const personal = await personalOf(member);
+  const res = await app.request(`/api/spaces/${personal.id}/library`, {
+    headers: orgOnlyHeaders(member),
+  });
+  expect(res.status, await res.clone().text()).toBe(200);
+  const body = (await res.json()) as { packages: { integration: { id: string }[] } };
+  return body.packages.integration.map((row) => row.id);
+}
 
 describe("first publish of a team-space integration", () => {
   it("offers it to every personal space, audited as the platform's act", async () => {
@@ -101,14 +136,48 @@ describe("first publish of a team-space integration", () => {
       },
     });
 
+    expect(await libraryIntegrationIds(await memberContext(ctx, "member"))).toContain(ID);
+  });
+
+  it("reaches a guest's personal space and one whose role is overridden below authoring", async () => {
+    const guest = await memberContext(ctx, "guest");
     const member = await memberContext(ctx, "member");
-    const personal = await personalOf(member);
-    const library = await app.request(`/api/spaces/${personal.id}/library`, {
-      headers: orgOnlyHeaders(member),
+    const override = await app.request(
+      `/api/orgs/${ctx.orgId}/members/${member.user.id}/personal-space-role`,
+      {
+        method: "PUT",
+        headers: orgOnlyHeaders(ctx, { "Content-Type": "application/json" }),
+        body: JSON.stringify({ preset_role: "viewer" }),
+      },
+    );
+    expect(override.status, await override.clone().text()).toBe(200);
+
+    await createIntegration("1.0.0");
+    // The gate is the organization's default role; the offer then reaches every personal space.
+    expect(await libraryIntegrationIds(guest)).toContain(ID);
+    expect(await libraryIntegrationIds(member)).toContain(ID);
+  });
+
+  it("is written by the ZIP import door, with its audit", async () => {
+    const form = new FormData();
+    const zip = zipSync({
+      "manifest.json": new TextEncoder().encode(JSON.stringify(manifest("1.0.0"))),
     });
-    expect(library.status, await library.clone().text()).toBe(200);
-    const body = (await library.json()) as { packages: { integration: { id: string }[] } };
-    expect(body.packages.integration.map((row) => row.id)).toContain(ID);
+    form.append("file", new File([new Uint8Array(zip)], "crm.afps"));
+    const res = await app.request("/api/packages/import", {
+      method: "POST",
+      headers: authHeaders(ctx, { "X-Space-Id": ctx.defaultSpaceId }),
+      body: form,
+    });
+    expect(res.status, await res.clone().text()).toBe(201);
+
+    expect(await offerRow()).toMatchObject({ allPersonalSpaces: true, allTeamSpaces: false });
+    const audits = await accessAudits();
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({
+      actorType: "system",
+      after: { reason: "first_publish_default" },
+    });
   });
 
   it("offers nothing when the personal-space role cannot author integrations", async () => {
@@ -157,18 +226,65 @@ describe("first publish of a team-space integration", () => {
     expect(await offerRow()).toMatchObject({ allPersonalSpaces: true, allTeamSpaces: false });
   });
 
-  it("is never re-applied once the organization removed it", async () => {
+  it("writes nothing on a later publish while a stable version stands", async () => {
     await createIntegration("1.0.0");
-    const removed = await app.request(`/api/packages/${ID}/access`, {
-      method: "PUT",
-      headers: json(),
-      body: JSON.stringify({ all_personal_spaces: false, all_team_spaces: false, space_ids: [] }),
-    });
-    expect(removed.status, await removed.clone().text()).toBe(200);
+    await putAccess({ all_personal_spaces: false, all_team_spaces: false, space_ids: [] });
     expect(await offerRow()).toBeUndefined();
 
     await publish("1.0.1");
     expect(await offerRow()).toBeUndefined();
     expect(await accessAudits()).toHaveLength(2);
+  });
+});
+
+describe("a republish after every stable version was deleted", () => {
+  it("keeps the offer an administrator set", async () => {
+    await createIntegration("1.0.0");
+    await putAccess({ all_personal_spaces: false, all_team_spaces: true, space_ids: [] });
+    await deleteVersion("1.0.0");
+
+    await publish("1.0.1");
+    expect(await offerRow()).toMatchObject({ allPersonalSpaces: false, allTeamSpaces: true });
+    expect(await accessAudits()).toHaveLength(2);
+  });
+
+  it("writes the default again once the administrator removed every access", async () => {
+    await createIntegration("1.0.0");
+    await putAccess({ all_personal_spaces: false, all_team_spaces: false, space_ids: [] });
+    await deleteVersion("1.0.0");
+
+    await publish("1.0.1");
+    expect(await offerRow()).toMatchObject({
+      allPersonalSpaces: true,
+      allTeamSpaces: false,
+      offeredBy: null,
+    });
+    const audits = await accessAudits();
+    expect(audits).toHaveLength(3);
+    expect(audits[2]).toMatchObject({
+      actorType: "system",
+      after: { reason: "first_publish_default" },
+    });
+  });
+
+  it("audits the explicit team-space placements standing beside it", async () => {
+    const team = (await seedSpace({ orgId: ctx.orgId, name: "Sales" })).id;
+    await createIntegration("1.0.0");
+    await putAccess({ all_personal_spaces: false, all_team_spaces: false, space_ids: [team] });
+    await deleteVersion("1.0.0");
+
+    await publish("1.0.1");
+    const audits = await accessAudits();
+    expect(audits).toHaveLength(3);
+    expect(audits[2]).toMatchObject({
+      actorType: "system",
+      before: { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [team] },
+      after: {
+        allPersonalSpaces: true,
+        allTeamSpaces: false,
+        spaceIds: [team],
+        reason: "first_publish_default",
+      },
+    });
   });
 });

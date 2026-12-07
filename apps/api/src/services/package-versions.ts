@@ -138,11 +138,14 @@ export async function assertVersionNotLower(packageId: string, version: string):
   );
 }
 
-interface CreatedVersion {
+interface PublishedVersion {
   id: number;
   version: string;
   outcome: "created" | "exists";
-  /** The access the platform gave the package with its first `latest`, audited by the caller once committed. */
+}
+
+interface CreatedVersion extends PublishedVersion {
+  /** The access the platform gave the package with its first `latest`, audited once committed. */
   defaultAccess: DefaultAccess | null;
 }
 
@@ -218,11 +221,6 @@ export async function createPackageVersion(
           set: { versionId: row!.id, updatedAt: new Date() },
         });
     }
-    const defaultAccess =
-      outcome.shouldUpdateLatest && !outcome.hadLatest
-        ? await applyFirstPublishDefaultAccess(tx, packageId)
-        : null;
-
     // Upload the artifact only now that the outcome is decided as `created`,
     // still inside the transaction: an upload failure rolls the row back, so
     // a committed row is never left pointing at absent bytes, and a rejected
@@ -232,6 +230,12 @@ export async function createPackageVersion(
     if (uploadZip) {
       await uploadZip();
     }
+
+    // After the upload, so the package row it locks is not held through it.
+    const defaultAccess =
+      outcome.shouldUpdateLatest && !outcome.hadLatest
+        ? await applyFirstPublishDefaultAccess(tx, packageId)
+        : null;
 
     return { id: row!.id, version: row!.version, outcome: "created" as const, defaultAccess };
   });
@@ -1154,7 +1158,7 @@ export async function createVersionAndUpload(params: {
   createdBy: string | null;
   zipBuffer: Buffer;
   manifest: Record<string, unknown>;
-}): Promise<CreatedVersion | null> {
+}): Promise<PublishedVersion | null> {
   const { packageId, version, createdBy, zipBuffer, manifest } = params;
 
   const integrity = computeIntegrity(new Uint8Array(zipBuffer));
@@ -1191,7 +1195,8 @@ export async function createVersionAndUpload(params: {
     await deleteVersionZip(packageId, version);
     throw err;
   }
-  if (created?.defaultAccess)
-    await auditFirstPublishDefaultAccess(packageId, created.defaultAccess);
-  return created;
+  if (!created) return null;
+  const { defaultAccess, ...published } = created;
+  if (defaultAccess) await auditFirstPublishDefaultAccess(packageId, defaultAccess);
+  return published;
 }
