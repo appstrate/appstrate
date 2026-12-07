@@ -247,7 +247,10 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    `components/space-deed.ts`, and never twice on one page: an integration's « Activer » is its
    header button, not a menu entry. Placing a package (activate, deactivate, remove) is not one in
    « Tous les espaces »: there every placement deed opens « Accès » (« Gérer l'accès… »), which
-   decides every space at once. That dialog opens on the package's owner (its home space, who may
+   decides every space at once: under « Tous les espaces d'équipe » it keeps the list, each space
+   switched on or off there, with no add nor remove. A reader without the home's share acts per
+   space: their « Retirer » withdraws that one placement (`DELETE …/shares/{spaceId}`), never
+   through the access. That dialog opens on the package's owner (its home space, who may
    edit it, « Changer… » for a reader who may move it, the one door to `MoveHomeSpaceDialog`),
    then who uses it. A space is named with `SpaceName`/`SpaceNameOf`, several with
    `SpaceTileStack`; the integrations an agent connects to, on its card, its row or a run's line in the chat, with
@@ -793,9 +796,10 @@ surface that picks a model uses this component.
 - **Choosing the OAuth client at connect** is an administrator's: for whoever may configure the
   target, with at least two usable clients, the field (`OAuthClientChoiceField`) stands above the
   scopes in the connect-scopes dialog, else in a `FormModal` of its own (`OAuthClientChoiceModal`)
-  opened before the popup, the default preselected. A member connects through the default with no
-  step; « Ajouter » (pending) and a row's « Reconnecter » (disabled) wait while an administrator's
-  client list loads.
+  opened before the popup, the default preselected. A member connects through the space list's
+  `default` with no step, and where none resolves « Ajouter une connexion » is disabled with the
+  reason; « Ajouter » (pending) waits while the client list loads, and a row's « Reconnecter »
+  (disabled) while an administrator's does.
 - **A queue to decide one by one** (the tools waiting for a review) is one state `Modal`, opened
   from a row (`rowAction`) or from the warning notice that counts the queue, never a stack of
   cards under the table. It follows its item by identity, not by position, keys its body on it
