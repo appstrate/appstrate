@@ -57,8 +57,6 @@ import {
   listIntegrationClients,
   resolveConnectClient,
   resolveIntegrationClientById,
-  addIntegrationOAuthClientSpace,
-  removeIntegrationOAuthClientSpace,
   setIntegrationOAuthClientAccess,
   setOrgDefaultIntegrationClient,
   setSpaceDefaultIntegrationClient,
@@ -196,6 +194,12 @@ describe("integration OAuth clients by reach", () => {
 
   async function choiceOf(scope: SpaceScope): Promise<string | undefined> {
     return spaceClientChoice(scope.spaceId, INTEGRATION, AUTH_KEY);
+  }
+
+  /** The space's default, resolved at read time as the listing reads it. */
+  async function defaultIn(scope: SpaceScope) {
+    return (await listIntegrationClients(scope, INTEGRATION, AUTH_KEY, FULL, new Set<string>()))
+      .default;
   }
 
   /**
@@ -466,9 +470,7 @@ describe("integration OAuth clients by reach", () => {
       expect(listed.org_default_ref).toBe(orgRow);
       expect(listed.clients.find((c) => c.client_ref === homeB)).toMatchObject({
         home_space_id: spaceB.spaceId,
-        all_personal_spaces: false,
-        all_team_spaces: false,
-        space_ids: [spaceC.spaceId],
+        access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [spaceC.spaceId] },
       });
       expect(listed.clients[0]).not.toHaveProperty("is_default");
     });
@@ -608,33 +610,33 @@ describe("integration OAuth clients by reach", () => {
         Object.fromEntries(
           (
             await listIntegrationClients(spaceA, INTEGRATION, AUTH_KEY, governor, new Set<string>())
-          ).clients.map((c) => [c.client_ref, c.actions]),
+          ).clients.map((c) => [c.client_ref, c.allowed_actions as string[]]),
         );
-      const all = { edit: true, delete: true, manage_access: true };
-      const none = { edit: false, delete: false, manage_access: false };
+      const all = ["edit", "delete", "manage_access"];
+      const none: string[] = [];
 
       expect(await actionsOf(FULL)).toEqual({
         [wholeOrg]: all,
         [homeA]: all,
         [homeBToA]: all,
         // An adoption holds no setting of its own: governed, never edited.
-        [adopted]: { edit: false, delete: true, manage_access: true },
+        [adopted]: ["delete", "manage_access"],
         // A machine client: never edited, its reach never changes, only the org deletes it.
-        [auto]: { edit: false, delete: true, manage_access: false },
+        [auto]: ["delete"],
       });
       // A space administrator of A governs its home-A clients, not the org axis nor B's home.
       expect(await actionsOf(governing(spaceA.spaceId))).toEqual({
         [wholeOrg]: none,
         [homeA]: all,
         [homeBToA]: none,
-        [adopted]: { edit: false, delete: true, manage_access: true },
+        [adopted]: ["delete", "manage_access"],
         [auto]: none,
       });
       expect(await actionsOf(governing())).toEqual({
         [wholeOrg]: none,
         [homeA]: none,
         [homeBToA]: none,
-        [adopted]: { edit: false, delete: false, manage_access: false },
+        [adopted]: none,
         [auto]: none,
       });
     });
@@ -747,8 +749,9 @@ describe("integration OAuth clients by reach", () => {
         )
       ).id;
       const adopted = (
-        await adoptSystemIntegrationClient(org, INTEGRATION, AUTH_KEY, SYSTEM_ID, {
+        await adoptSystemIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, SYSTEM_ID, {
           governor: FULL,
+          access: { ...WHOLE_ORG_ACCESS, spaceIds: [] },
         })
       ).id;
       const orgDefault = async () =>
@@ -819,7 +822,7 @@ describe("integration OAuth clients by reach", () => {
     });
   });
 
-  describe("first client becomes a default", () => {
+  describe("a new client: the org flag, and no space choice written", () => {
     it("org: the first manual client reaching every space is flagged, the next ones are not", async () => {
       const first = await createIntegrationOAuthClient(
         org,
@@ -845,16 +848,13 @@ describe("integration OAuth clients by reach", () => {
       expect(second.isDefault).toBe(false);
     });
 
-    it("space: the first own client becomes the space's choice, the next ones do not replace it", async () => {
-      await seedOrgClient("org-d", true);
+    it("space: a new own client writes no choice; the space inherits the org default reaching it", async () => {
+      const orgDefault = await seedOrgClient("org-d", true);
       const first = await createIntegrationOAuthClient(
         spaceA,
         INTEGRATION,
         AUTH_KEY,
-        {
-          clientId: "space-1",
-          clientSecret: "s1",
-        },
+        { clientId: "space-1", clientSecret: "s1" },
         { governor: FULL },
       );
       expect(first).toMatchObject({
@@ -864,19 +864,8 @@ describe("integration OAuth clients by reach", () => {
         all_team_spaces: false,
         space_ids: [],
       });
-      expect(await choiceOf(spaceA)).toBe(first.id);
-      await createIntegrationOAuthClient(
-        spaceA,
-        INTEGRATION,
-        AUTH_KEY,
-        {
-          clientId: "space-2",
-          clientSecret: "s2",
-        },
-        { governor: FULL },
-      );
-      expect(await choiceOf(spaceA)).toBe(first.id);
-      expect(await choiceOf(spaceB)).toBeUndefined();
+      expect(await choiceOf(spaceA)).toBeUndefined();
+      expect(await defaultIn(spaceA)).toEqual({ client_ref: orgDefault, inherited: true });
     });
 
     it("space: a client created in a space with the whole-org access becomes the org default when there is none", async () => {
@@ -890,7 +879,7 @@ describe("integration OAuth clients by reach", () => {
       expect(created).toMatchObject({ isDefault: true, home_space_id: spaceA.spaceId });
     });
 
-    it("the spaces a new client reaches and that have no choice choose it", async () => {
+    it("a new client is the default of every space it alone reaches, with nothing written", async () => {
       await seedSpacePackage(spaceB.spaceId, INTEGRATION);
       await seedSpacePackage(spaceC.spaceId, INTEGRATION);
       const first = await createIntegrationOAuthClient(
@@ -901,33 +890,56 @@ describe("integration OAuth clients by reach", () => {
         { access: { allPersonalSpaces: false, allTeamSpaces: true, spaceIds: [] }, governor: FULL },
       );
       expect(first.space_ids).toEqual([]);
-      expect(await choiceOf(spaceA)).toBe(first.id);
-      expect(await choiceOf(spaceB)).toBe(first.id);
-      expect(await choiceOf(spaceC)).toBe(first.id);
+      for (const scope of [spaceA, spaceB, spaceC]) {
+        expect(await choiceOf(scope)).toBeUndefined();
+        expect(await defaultIn(scope)).toEqual({ client_ref: first.id, inherited: true });
+      }
+      // The same for a team space created afterwards.
+      const later = {
+        orgId: ctx.orgId,
+        spaceId: (await seedSpace({ orgId: ctx.orgId, name: "D" })).id,
+      };
+      await seedSpacePackage(later.spaceId, INTEGRATION);
+      expect(await defaultIn(later)).toEqual({ client_ref: first.id, inherited: true });
+      expect(await connectClientId(later)).toBe("teams");
     });
 
-    it("with an org default to inherit, a reached space keeps inheriting; only the home chooses", async () => {
+    it("a personal space created after a client reaching every personal space connects through it", async () => {
+      await createIntegrationOAuthClient(
+        spaceA,
+        INTEGRATION,
+        AUTH_KEY,
+        { clientId: "personal", clientSecret: "s" },
+        { access: { allPersonalSpaces: true, allTeamSpaces: false, spaceIds: [] }, governor: FULL },
+      );
+      const later = { orgId: ctx.orgId, spaceId: await seedUnreachableSpace(ctx.orgId, "Later") };
+      await seedSpacePackage(later.spaceId, INTEGRATION);
+      expect(await choiceOf(later)).toBeUndefined();
+      expect(await connectClientId(later)).toBe("personal");
+    });
+
+    it("an org default reaching a space wins over another client reaching it", async () => {
       await seedSpacePackage(spaceB.spaceId, INTEGRATION);
-      await seedSpacePackage(spaceC.spaceId, INTEGRATION);
-      await seedOrgClient("org-d", true);
-      const second = await createIntegrationOAuthClient(
+      const orgDefault = await seedOrgClient("org-d", true);
+      await createIntegrationOAuthClient(
         spaceB,
         INTEGRATION,
         AUTH_KEY,
         { clientId: "teams-c", clientSecret: "s" },
         { access: { allPersonalSpaces: false, allTeamSpaces: true, spaceIds: [] }, governor: FULL },
       );
-      expect(await choiceOf(spaceB)).toBe(second.id);
-      expect(await choiceOf(spaceA)).toBeUndefined();
-      expect(await choiceOf(spaceC)).toBeUndefined();
+      expect(await choiceOf(spaceB)).toBeUndefined();
+      expect(await defaultIn(spaceB)).toEqual({ client_ref: orgDefault, inherited: true });
+      expect(await connectClientId(spaceB)).toBe("org-d");
     });
 
-    it("space: an adopted platform client is the first client too", async () => {
+    it("space: an adopted platform client alone in a space is its default", async () => {
       seedSystemClient();
       const adopted = await adoptSystemIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, SYSTEM_ID, {
         governor: FULL,
       });
-      expect(await choiceOf(spaceA)).toBe(adopted.id);
+      expect(await choiceOf(spaceA)).toBeUndefined();
+      expect(await defaultIn(spaceA)).toEqual({ client_ref: adopted.id, inherited: true });
     });
 
     it("an auto-provisioned client is never a default, and reaches every space", async () => {
@@ -966,7 +978,7 @@ describe("integration OAuth clients by reach", () => {
         isDefault: true,
         client_id: "org-1",
       });
-      // A client created in a space afterwards is the choice of that space, the first there.
+      // A client created in a space afterwards writes no choice: the space keeps inheriting.
       const own = await createIntegrationOAuthClient(
         spaceA,
         INTEGRATION,
@@ -978,7 +990,8 @@ describe("integration OAuth clients by reach", () => {
         { governor: FULL },
       );
       expect(own.isDefault).toBe(false);
-      expect(await choiceOf(spaceA)).toBe(own.id);
+      expect(await choiceOf(spaceA)).toBeUndefined();
+      expect(await defaultIn(spaceA)).toEqual({ client_ref: client.id, inherited: true });
     });
 
     it("rejects a non-oauth2 auth", async () => {
@@ -1042,20 +1055,18 @@ describe("integration OAuth clients by reach", () => {
           ],
         },
       ]);
-      for (const owner of [org, spaceA]) {
-        await expect(
-          adoptSystemIntegrationClient(owner, INTEGRATION, "key", "key-sys", { governor: FULL }),
-        ).rejects.toMatchObject({ status: 400, message: expect.stringContaining("not oauth2") });
-        await expect(
-          adoptSystemIntegrationClient(owner, REMOTE, "oauth", "remote-sys", { governor: FULL }),
-        ).rejects.toMatchObject({
-          status: 400,
-          message: expect.stringContaining("provisions its OAuth client automatically"),
-        });
-      }
+      await expect(
+        adoptSystemIntegrationClient(spaceA, INTEGRATION, "key", "key-sys", { governor: FULL }),
+      ).rejects.toMatchObject({ status: 400, message: expect.stringContaining("not oauth2") });
+      await expect(
+        adoptSystemIntegrationClient(spaceA, REMOTE, "oauth", "remote-sys", { governor: FULL }),
+      ).rejects.toMatchObject({
+        status: 400,
+        message: expect.stringContaining("provisions its OAuth client automatically"),
+      });
       expect(await db.select().from(integrationOauthClients)).toHaveLength(0);
       // The same client on a classic oauth2 auth is adoptable.
-      const adopted = await adoptSystemIntegrationClient(org, INTEGRATION, AUTH_KEY, SYSTEM_ID, {
+      const adopted = await adoptSystemIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, SYSTEM_ID, {
         governor: FULL,
       });
       expect(adopted.system_client_ref).toBe(SYSTEM_ID);
@@ -1323,11 +1334,12 @@ describe("integration OAuth clients by reach", () => {
       });
     });
 
-    it("deleting a space's chosen client beside others with no org default: no lock, the space takes its oldest remaining client", async () => {
+    it("deleting a space's chosen client beside another with no org default: the space resolves to the one left", async () => {
       const chosen = await seedClient({ clientId: "a-1", isDefault: true });
       const other = await seedClient({ clientId: "a-2" });
       await del(chosen);
-      expect(await choiceOf(spaceA)).toBe(other);
+      expect(await choiceOf(spaceA)).toBeUndefined();
+      expect(await defaultIn(spaceA)).toEqual({ client_ref: other, inherited: true });
     });
 
     it("deleting a space's chosen client when it is the space's last usable one: the space has nothing to choose", async () => {
@@ -1339,44 +1351,31 @@ describe("integration OAuth clients by reach", () => {
       expect(await choiceOf(spaceA)).toBeUndefined();
     });
 
-    it("refuses a space dropping its choice (409) while it holds usable clients and the org has no default", async () => {
+    it("a space drops its choice at any time; with several clients reaching it and no org default, a connect is a 409", async () => {
       const own = await seedClient({ clientId: "a-1", isDefault: true });
-      await expect(
-        setSpaceDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, null),
-      ).rejects.toMatchObject({ status: 409, code: "oauth_client_default_missing" });
-      expect(await choiceOf(spaceA)).toBe(own);
-      // With an org default to inherit, the same call drops it.
-      await seedOrgClient("org-d", true);
       await setSpaceDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, null);
       expect(await choiceOf(spaceA)).toBeUndefined();
+      expect(await defaultIn(spaceA)).toEqual({ client_ref: own, inherited: true });
+      await seedClient({ clientId: "a-2" });
+      expect(await defaultIn(spaceA)).toBeNull();
+      await expect(connectClientId(spaceA)).rejects.toMatchObject({
+        status: 409,
+        code: "oauth_client_default_missing",
+      });
     });
 
-    it("deleting the last org default gives each space reached by usable clients and with no choice its oldest one", async () => {
+    it("deleting the last org default writes no choice: a space keeps its own, another reached by several clients has no default", async () => {
       const only = await seedOrgClient("org-d", true);
-      // Space A (the home): two clients, no choice: the oldest becomes its choice.
-      const newerA = await seedClient({ clientId: "a-new" });
-      const oldestA = await seedClient({ clientId: "a-old" });
-      // Space C: it chose its newer client and keeps it.
-      const oldestC = await seedClient({ clientId: "c-old", homeSpaceId: spaceC.spaceId });
+      await seedClient({ clientId: "a-new" });
+      await seedClient({ clientId: "a-old" });
+      await seedClient({ clientId: "c-old", homeSpaceId: spaceC.spaceId });
       const chosenC = await seedClient({ clientId: "c-new", homeSpaceId: spaceC.spaceId });
       await chooseFor(spaceC, chosenC);
-      // Space B: clients reach it, but the integration is not placed there: nothing is written.
       await seedClient({ clientId: "b-1", homeSpaceId: spaceB.spaceId });
-      const ages: Array<[string, string]> = [
-        [oldestA, "2026-01-01"],
-        [newerA, "2026-02-01"],
-        [oldestC, "2026-01-01"],
-        [chosenC, "2026-02-01"],
-      ];
-      for (const [id, at] of ages) {
-        await db
-          .update(integrationOauthClients)
-          .set({ createdAt: new Date(at) })
-          .where(eq(integrationOauthClients.id, id));
-      }
       await del(only);
-      expect(await choiceOf(spaceA)).toBe(oldestA);
-      expect(await choiceOf(spaceC)).toBe(chosenC);
+      expect(await choiceOf(spaceA)).toBeUndefined();
+      expect(await defaultIn(spaceA)).toBeNull();
+      expect(await defaultIn(spaceC)).toEqual({ client_ref: chosenC, inherited: false });
       expect(await placementOf(spaceB)).toBeUndefined();
     });
 
@@ -1529,7 +1528,7 @@ describe("integration OAuth clients by reach", () => {
       await setSpaceDefaultIntegrationClient(spaceB, INTEGRATION, AUTH_KEY, orgClient);
       expect(await choiceOf(spaceB)).toBe(orgClient);
       await db.transaction((tx) =>
-        withdrawPlacement(tx, spaceB.orgId, INTEGRATION, spaceB.spaceId),
+        withdrawPlacement(tx, spaceB.orgId, INTEGRATION, [spaceB.spaceId]),
       );
       expect(await choiceOf(spaceB)).toBeUndefined();
       expect(
@@ -1592,7 +1591,7 @@ describe("integration OAuth clients by reach", () => {
     });
   });
 
-  describe("the access doors: setIntegrationOAuthClientAccess, add and remove one space", () => {
+  describe("the access door: setIntegrationOAuthClientAccess", () => {
     const access = (allPersonalSpaces = false, allTeamSpaces = false, spaceIds: string[] = []) => ({
       allPersonalSpaces,
       allTeamSpaces,
@@ -1607,15 +1606,11 @@ describe("integration OAuth clients by reach", () => {
       governor = FULL,
       seen: ReadonlySet<string> = seenAll(),
     ) => setIntegrationOAuthClientAccess(ctx.orgId, INTEGRATION, clientId, next, governor, seen);
-    const add = (clientId: string, scope: SpaceScope, governor = FULL) =>
-      addIntegrationOAuthClientSpace(ctx.orgId, INTEGRATION, clientId, scope.spaceId, governor);
-    const remove = (clientId: string, scope: SpaceScope, governor = FULL) =>
-      removeIntegrationOAuthClientSpace(ctx.orgId, INTEGRATION, clientId, scope.spaceId, governor);
     beforeEach(async () => {
       for (const scope of [spaceB, spaceC]) await seedSpacePackage(scope.spaceId, INTEGRATION);
     });
 
-    it("narrowing out of a space clears its choice, withdraws the shares of the connections it minted there and disables foreign schedules there", async () => {
+    it("narrowing out of a space withdraws the shares of the connections it minted there, disables the schedules naming them there and leaves its choice there unread", async () => {
       const client = await seedClient({
         clientId: "x",
         access: { spaceIds: [spaceB.spaceId, spaceC.spaceId] },
@@ -1655,7 +1650,7 @@ describe("integration OAuth clients by reach", () => {
         connectionOverrides: { [INTEGRATION]: [connection] },
       });
 
-      const result = await remove(client, spaceB);
+      const result = await set(client, access(false, false, [spaceC.spaceId]));
 
       expect(result.leftSpaceIds).toEqual([spaceB.spaceId]);
       expect(result.disabledScheduleIds).toEqual([schedule.id]);
@@ -1664,8 +1659,9 @@ describe("integration OAuth clients by reach", () => {
       expect(await chosenSpaces(client)).toEqual([spaceC.spaceId]);
       expect(await sharesOf(connection)).toEqual([spaceC.spaceId]);
       expect(await sharesOf(bystander)).toEqual([spaceB.spaceId]);
-      expect(await choiceOf(spaceB)).toBeUndefined();
-      expect(await choiceOf(spaceC)).toBe(client);
+      // B's stored choice names a client that no longer reaches it: B inherits the org default.
+      expect(await defaultIn(spaceB)).toEqual({ client_ref: bystanderClient, inherited: true });
+      expect(await defaultIn(spaceC)).toEqual({ client_ref: client, inherited: false });
       const [row] = await db
         .select({ enabled: schedules.enabled, reason: schedules.disabledReason })
         .from(schedules)
@@ -1732,31 +1728,6 @@ describe("integration OAuth clients by reach", () => {
       expect(await chosenSpaces(client)).toEqual([]);
     });
 
-    it("a share door adds one space, a no-op where it is already reached", async () => {
-      const client = await seedClient({ clientId: "x" });
-      const added = await add(client, spaceB);
-      expect(added).toMatchObject({ changed: true, enteredSpaceIds: [spaceB.spaceId] });
-      expect(await chosenSpaces(client)).toEqual([spaceB.spaceId]);
-      expect(await add(client, spaceB)).toMatchObject({ changed: false, enteredSpaceIds: [] });
-      const wide = await seedClient({ clientId: "wide", access: { allTeamSpaces: true } });
-      expect(await add(wide, spaceB, FULL)).toMatchObject({ enteredSpaceIds: [] });
-    });
-
-    it("removing a space that is not chosen is a no-op", async () => {
-      const client = await seedClient({ clientId: "x", access: { spaceIds: [spaceB.spaceId] } });
-      expect(await remove(client, spaceC)).toMatchObject({ changed: false, leftSpaceIds: [] });
-      expect(await chosenSpaces(client)).toEqual([spaceB.spaceId]);
-    });
-
-    it("removing one space while the team axis is on is refused (409 space_covered_by_axis)", async () => {
-      const client = await seedClient({ clientId: "x", access: { allTeamSpaces: true } });
-      await expect(remove(client, spaceB)).rejects.toMatchObject({
-        status: 409,
-        code: "space_covered_by_axis",
-      });
-      expect(await chosenSpaces(client)).toEqual([]);
-    });
-
     it("refuses (409 connection_pinned) while an org default or admin pin of the space it leaves names a connection it minted", async () => {
       const client = await seedClient({ clientId: "x", access: { spaceIds: [spaceB.spaceId] } });
       const member = await memberContext(ctx, "member");
@@ -1772,7 +1743,7 @@ describe("integration OAuth clients by reach", () => {
         integrationId: INTEGRATION,
         connectionIds: [connection],
       });
-      await expect(remove(client, spaceB)).rejects.toMatchObject({
+      await expect(set(client, access())).rejects.toMatchObject({
         status: 409,
         code: "connection_pinned",
       });
@@ -1780,26 +1751,16 @@ describe("integration OAuth clients by reach", () => {
       expect(await sharesOf(connection)).toEqual([spaceB.spaceId]);
     });
 
-    it("entering a space: it chooses the client where it has no choice and no org default is inherited", async () => {
+    it("entering a space writes no choice there: the space resolves its default at read time", async () => {
       const client = await seedClient({ clientId: "x" });
-      const withChoice = await seedClient({
-        clientId: "y",
-        homeSpaceId: spaceC.spaceId,
-        isDefault: true,
-      });
-      const result = await add(client, spaceB);
-      await add(client, spaceC);
+      const result = await set(client, access(false, false, [spaceB.spaceId]));
       expect(result.leftSpaceIds).toEqual([]);
-      expect(await chosenSpaces(client)).toEqual([spaceB.spaceId, spaceC.spaceId].sort());
-      expect(await choiceOf(spaceB)).toBe(client);
-      // C kept its own choice.
-      expect(await choiceOf(spaceC)).toBe(withChoice);
-    });
-
-    it("entering a space with an org default to inherit writes no choice there", async () => {
-      await seedOrgClient("org-d", true);
-      const client = await seedClient({ clientId: "x" });
-      await add(client, spaceB);
+      expect(await choiceOf(spaceB)).toBeUndefined();
+      // The one client reaching B serves it.
+      expect(await defaultIn(spaceB)).toEqual({ client_ref: client, inherited: true });
+      // An org default reaching B wins over it, still with nothing written.
+      const orgDefault = await seedOrgClient("org-d", true);
+      expect(await defaultIn(spaceB)).toEqual({ client_ref: orgDefault, inherited: true });
       expect(await choiceOf(spaceB)).toBeUndefined();
     });
 
@@ -1861,13 +1822,14 @@ describe("integration OAuth clients by reach", () => {
         setIntegrationOAuthClientAccess(ctx.orgId, REMOTE, client, access(), FULL, seenAll()),
       ).rejects.toMatchObject({ status: 404 });
       for (const bad of [spaceA, personal, { ...spaceB, spaceId: "spc_missing" }, otherSpace]) {
-        await expect(add(client, bad)).rejects.toMatchObject({ status: 400 });
-        await expect(remove(client, bad)).rejects.toMatchObject({ status: 400 });
+        await expect(
+          set(client, access(false, false, [bad.spaceId]), FULL, new Set([bad.spaceId])),
+        ).rejects.toMatchObject({ status: 400 });
       }
       expect(await chosenSpaces(client)).toEqual([]);
     });
 
-    it("governance: an org axis needs the organization, a team space added needs that space, removal is open to its own governors", async () => {
+    it("governance: an org axis needs the organization, a team space added needs that space, withdrawing a space is open to its own governors", async () => {
       const homeA = await seedClient({ clientId: "x", access: { spaceIds: [spaceB.spaceId] } });
       const wide = await seedClient({ clientId: "wide", access: { allTeamSpaces: true } });
       const homeAdmin = governing(spaceA.spaceId);
@@ -1876,27 +1838,21 @@ describe("integration OAuth clients by reach", () => {
         status: 403,
       });
       await expect(set(wide, access(), homeAdmin)).rejects.toMatchObject({ status: 403 });
-      // Withdrawing one space while the team axis is on is refused for everyone: turn the axis off.
-      for (const governor of [homeAdmin, governing(spaceB.spaceId), FULL]) {
-        await expect(remove(wide, spaceB, governor)).rejects.toMatchObject({
-          status: 409,
-          code: "space_covered_by_axis",
-        });
-      }
+      const both = access(false, false, [spaceB.spaceId, spaceC.spaceId]);
       // Adding a team space the caller does not configure.
-      await expect(add(homeA, spaceC, homeAdmin)).rejects.toMatchObject({ status: 403 });
+      await expect(set(homeA, both, homeAdmin)).rejects.toMatchObject({ status: 403 });
       // ...and one they do.
       expect(
-        (await add(homeA, spaceC, governing(spaceA.spaceId, spaceC.spaceId))).client.space_ids,
+        (await set(homeA, both, governing(spaceA.spaceId, spaceC.spaceId))).client.space_ids,
       ).toEqual([spaceB.spaceId, spaceC.spaceId].sort());
-      // A governor of a chosen space, not of the home, may remove that space only.
-      await expect(remove(homeA, spaceC, governing(spaceC.spaceId))).resolves.toMatchObject({
-        leftSpaceIds: [spaceC.spaceId],
-      });
-      await expect(remove(homeA, spaceB, governing(spaceC.spaceId))).rejects.toMatchObject({
+      // A governor of a chosen space, not of the home, may withdraw that space only.
+      await expect(
+        set(homeA, access(false, false, [spaceB.spaceId]), governing(spaceC.spaceId)),
+      ).resolves.toMatchObject({ leftSpaceIds: [spaceC.spaceId] });
+      await expect(set(homeA, access(), governing(spaceC.spaceId))).rejects.toMatchObject({
         status: 403,
       });
-      await expect(remove(homeA, spaceB, governing())).rejects.toMatchObject({ status: 403 });
+      await expect(set(homeA, access(), governing())).rejects.toMatchObject({ status: 403 });
     });
   });
 

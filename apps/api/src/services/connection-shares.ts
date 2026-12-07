@@ -42,10 +42,10 @@ import {
 } from "./space-members.ts";
 import {
   assertConnectionsUnpinned,
+  forgetConnectionsInSpaces,
   lockLabelKeys,
   lockMintingClient,
 } from "./integration-connections.ts";
-import { disableForeignSchedules } from "./schedules-naming-connection.ts";
 import { isUserConnectionCreationBlocked } from "./integration-connection-resolver.ts";
 import { recordAudit, recordAuditFromContext } from "./audit.ts";
 
@@ -146,8 +146,8 @@ async function touch(tx: Tx, connectionId: string): Promise<ConnectionRow> {
 }
 
 /**
- * Rename a connection (`rename` action). The keys a row may hold are locked before the row, so
- * the row is read first for them.
+ * Rename a connection (`rename` action). Its label key is locked before the row, so the row is
+ * read first for it.
  */
 export async function renameConnection(
   input: EditInput & { label: string },
@@ -166,15 +166,13 @@ export async function renameConnection(
   if (!read) throw connectionNotFound(input.connectionId);
   return db
     .transaction(async (tx) => {
-      // A row only widens (space → org): both keys it may hold.
-      const key = {
-        orgId: read.orgId,
-        integrationId: read.integrationId,
-        ownerId: (read.userId ?? read.endUserId)!,
-      };
       await lockLabelKeys(tx, [
-        { ...key, spaceId: read.spaceId },
-        { ...key, spaceId: null },
+        {
+          orgId: read.orgId,
+          spaceId: read.spaceId,
+          integrationId: read.integrationId,
+          ownerId: (read.userId ?? read.endUserId)!,
+        },
       ]);
       const row = await lockVisible(tx, input);
       if (!connectionActions(row, input.caller, false).includes("rename")) {
@@ -241,8 +239,8 @@ export async function shareConnection(
 
 /**
  * Withdraw a connection from `spaceId` — the owner (`share` action) from any space, a governor
- * (`unshare_here`) from the request space — disabling other actors' schedules there naming it
- * (the caller removes their jobs); `removed: false` when it was not shared there.
+ * (`unshare_here`) from the request space — and forget it there ({@link forgetConnectionsInSpaces};
+ * the caller removes the jobs of the schedules disabled); `removed: false` when it was not shared there.
  */
 export async function unshareConnection(input: ShareInput): Promise<{
   connection: ConnectionRow;
@@ -279,7 +277,7 @@ export async function unshareConnection(input: ShareInput): Promise<{
       tx,
       [connectionId],
       `Connection cannot be unshared from space '${spaceId}'`,
-      spaceId,
+      { in: spaceId },
     );
     await tx.delete(shares).where(shareRow(connectionId, spaceId));
     const [connection] = await tx
@@ -288,7 +286,7 @@ export async function unshareConnection(input: ShareInput): Promise<{
       .where(eq(c.id, connectionId))
       .returning();
     const owner = actorFromIds(connection!.userId, connection!.endUserId)!;
-    const disabledScheduleIds = await disableForeignSchedules(
+    const disabledScheduleIds = await forgetConnectionsInSpaces(
       tx,
       [{ id: connectionId, owner, inSpaceId: spaceId }],
       "connection_unshared",
@@ -314,7 +312,7 @@ export interface ConnectionAccessChange {
   /** Spaces the connection stopped serving, and those it began to serve. */
   leftSpaceIds: string[];
   enteredSpaceIds: string[];
-  /** Other actors' schedules disabled in the spaces left (the caller removes their jobs). */
+  /** Schedules disabled in the spaces left (the caller removes their jobs). */
   disabledScheduleIds: string[];
 }
 
@@ -327,8 +325,8 @@ function difference(a: readonly string[], b: readonly string[]): string[] {
  * and the team spaces shared one by one, in one transaction. The flag needs the connection owner
  * to administer the organization (`share_all_team_spaces`); each space added needs the item door's
  * gates; a space the change stops serving is refused (409 `connection_pinned`) while an admin pin
- * names the row there, and the schedules of other actors there are disabled. The shares are stored
- * as given, whatever the flag says; a share the credential cannot name stays.
+ * names the row there, and the row is forgotten there ({@link forgetConnectionsInSpaces}). The
+ * shares are stored as given, whatever the flag says; a share the credential cannot name stays.
  */
 export async function setConnectionAccess(
   input: EditInput & { access: ConnectionAccess },
@@ -473,7 +471,7 @@ export async function setConnectionAccess(
         tx,
         [connectionId],
         `Connection cannot be unshared from space '${spaceId}'`,
-        spaceId,
+        { in: spaceId },
       );
     }
     if (removed.length > 0) {
@@ -492,7 +490,7 @@ export async function setConnectionAccess(
       .where(eq(c.id, connectionId))
       .returning();
     const owner = actorFromIds(connection!.userId, connection!.endUserId)!;
-    const disabledScheduleIds = await disableForeignSchedules(
+    const disabledScheduleIds = await forgetConnectionsInSpaces(
       tx,
       leftSpaceIds.map((inSpaceId) => ({ id: connectionId, owner, inSpaceId })),
       "connection_unshared",

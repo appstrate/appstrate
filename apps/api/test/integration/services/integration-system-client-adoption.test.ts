@@ -225,23 +225,20 @@ describe("platform OAuth client adoption", () => {
           // An org row carries the org default flag; a space's default is its own choice row.
           isDefault: tier === "org",
         });
-        // A client created in a space becomes that space's choice, unless it became the org
-        // default, which the space inherits.
-        expect(await spaceClientChoice(ctx.defaultSpaceId, GMAIL, "google")).toBe(
-          tier === "org" ? undefined : body.id,
-        );
+        // No space choice is written: the space resolves its default when read.
+        expect(await spaceClientChoice(ctx.defaultSpaceId, GMAIL, "google")).toBeUndefined();
 
         const listed = await listEnvelope("space");
         expect(listed.data).toEqual([
           expect.objectContaining({
             client_ref: body.id,
             home_space_id: ctx.defaultSpaceId,
-            all_team_spaces: tier === "org",
+            access: expect.objectContaining({ all_team_spaces: tier === "org" }),
             system_client_ref: SYS,
             available: true,
           }),
         ]);
-        expect(listed.default).toEqual({ client_ref: body.id, inherited: tier === "org" });
+        expect(listed.default).toEqual({ client_ref: body.id, inherited: true });
 
         // Connectable with the PLATFORM credentials.
         const start = await connectStart();
@@ -276,10 +273,11 @@ describe("platform OAuth client adoption", () => {
       expect((await rowOf(second))!.isDefault).toBe(false);
     });
 
-    it("a second adoption in a space does not replace the space's choice", async () => {
-      const first = await adopt("space", SYS);
+    it("a second adoption in a space writes no choice: with two and none chosen, the space has no default", async () => {
+      await adopt("space", SYS);
       await adopt("space", SYS_2);
-      expect(await spaceClientChoice(ctx.defaultSpaceId, GMAIL, "google")).toBe(first);
+      expect(await spaceClientChoice(ctx.defaultSpaceId, GMAIL, "google")).toBeUndefined();
+      expect((await listEnvelope("space")).default).toBeNull();
     });
   });
 

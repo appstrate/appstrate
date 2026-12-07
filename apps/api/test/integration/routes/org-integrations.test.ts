@@ -209,10 +209,9 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
           client_ref: a,
           client_id: "org-a",
           home_space_id: ctx.defaultSpaceId,
-          all_personal_spaces: true,
-          all_team_spaces: true,
+          access: WHOLE_ORG,
         },
-        { client_ref: b, client_id: "org-b", all_personal_spaces: true, all_team_spaces: true },
+        { client_ref: b, client_id: "org-b", access: WHOLE_ORG },
       ],
       default: { client_ref: a, inherited: false },
       org_default_ref: a,
@@ -404,46 +403,43 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
     ]);
   });
 
-  it("refuses a space dropping its choice while it holds clients and the org has none (409)", async () => {
+  it("a space drops its choice at any time: its default is then resolved when read", async () => {
     const own = await createSpaceClient("space-app");
-    const res = await putDefault(SPACE_BASE, spaceJson, null);
-    expect(res.status).toBe(409);
-    expect(((await res.json()) as { code: string }).code).toBe("oauth_client_default_missing");
+    await putDefault(SPACE_BASE, spaceJson, own);
     expect((await spaceEnvelope()).default).toEqual({ client_ref: own, inherited: false });
-    // Once the org has a default, the same call inherits it.
-    const orgClient = await createOrgClient("org-app");
     expect((await putDefault(SPACE_BASE, spaceJson, null)).status).toBe(200);
+    expect((await spaceEnvelope()).default).toEqual({ client_ref: own, inherited: true });
+    // An org default reaching the space wins over the space's own client.
+    const orgClient = await createOrgClient("org-app");
     expect((await spaceEnvelope()).default).toEqual({ client_ref: orgClient, inherited: true });
   });
 
-  it("deleting a space's chosen client clears the choice: the space takes its oldest remaining client", async () => {
+  it("deleting a space's chosen client clears the choice: the space resolves to the one left", async () => {
     const chosen = await createSpaceClient("space-1");
     const other = await createSpaceClient("space-2");
+    // Two clients and no choice: no default until the space chooses.
+    expect((await spaceEnvelope()).default).toBeNull();
+    await putDefault(SPACE_BASE, spaceJson, chosen);
     expect((await spaceEnvelope()).default).toEqual({ client_ref: chosen, inherited: false });
     const deleted = await app.request(`${SPACE_BASE}/oauth-clients/${chosen}`, {
       method: "DELETE",
       headers: authHeaders(ctx),
     });
     expect(deleted.status).toBe(204);
-    expect((await spaceEnvelope()).default).toEqual({ client_ref: other, inherited: false });
+    expect((await spaceEnvelope()).default).toEqual({ client_ref: other, inherited: true });
   });
 
-  it("deleting the last org client makes each space's oldest own client its default", async () => {
+  it("deleting the last org client leaves a space reached by several clients and no choice without a default", async () => {
     const orgClient = await createOrgClient("org-app");
-    const first = await createSpaceClient("space-1");
+    await createSpaceClient("space-1");
     await createSpaceClient("space-2");
-    // The space inherits while the org has a default; drop its choice of the org client.
-    expect((await putDefault(SPACE_BASE, spaceJson, null)).status).toBe(200);
     expect((await spaceEnvelope()).default).toEqual({ client_ref: orgClient, inherited: true });
     const res = await app.request(`${SPACE_BASE}/oauth-clients/${orgClient}`, {
       method: "DELETE",
       headers: authHeaders(ctx),
     });
     expect(res.status).toBe(204);
-    expect(await spaceEnvelope()).toMatchObject({
-      default: { client_ref: first, inherited: false },
-      org_default_ref: null,
-    });
+    expect(await spaceEnvelope()).toMatchObject({ default: null, org_default_ref: null });
   });
 
   it("the org default cannot be cleared: null is a 400 on the org route", async () => {

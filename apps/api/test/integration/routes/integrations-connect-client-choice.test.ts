@@ -399,13 +399,17 @@ describe("which client may be chosen", () => {
     }
   });
 
-  it("without a choice, refuses a space holding clients but no default, with no org default (409)", async () => {
+  it("without a choice, connects through the one client reaching the space and refuses with two (409)", async () => {
     await seedClient({ homeSpaceId: ctx.defaultSpaceId, clientId: "space-own" });
+    const own = (await db.select().from(integrationOauthClients))[0]!.id;
+    const single = await post("oauth2", authHeaders(ctx), {});
+    expect(single.status).toBe(200);
+    expect((await stateRecord(single))?.integration?.clientRef).toBe(own);
+    await seedClient({ homeSpaceId: ctx.defaultSpaceId, clientId: "space-other" });
     const res = await post("oauth2", authHeaders(ctx), {});
     expect(res.status).toBe(409);
     expect(((await res.json()) as { code: string }).code).toBe("oauth_client_default_missing");
-    // An explicit choice of that client still connects through it.
-    const own = (await db.select().from(integrationOauthClients))[0]!.id;
+    // An explicit choice of a client still connects through it.
     const chosen = await post("oauth2", authHeaders(ctx), { client_ref: own });
     expect(chosen.status).toBe(200);
     expect((await stateRecord(chosen))?.integration?.clientRef).toBe(own);

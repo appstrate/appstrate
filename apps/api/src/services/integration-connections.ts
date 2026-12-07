@@ -20,11 +20,12 @@ import {
   inArray,
   isNotNull,
   isNull,
+  ne,
   or,
   sql,
   type SQL,
 } from "drizzle-orm";
-import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
+import type { AnyPgColumn, PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { MAX_REQUIRED_SCOPES, sanitiseRequiredScopes } from "@appstrate/core/www-authenticate";
 import { settleReconnectionNotices, settleScopeRequestNotices } from "./state/notifications.ts";
@@ -40,6 +41,7 @@ import {
   packages,
   schedules,
   spaces,
+  type ScheduleDisabledReason,
 } from "@appstrate/db/schema";
 import { encryptCredentialEnvelope, decryptCredentialsToStringMap } from "@appstrate/connect";
 import type { CredentialDeathCause } from "@appstrate/core/sidecar-types";
@@ -54,8 +56,7 @@ import {
   placementRowJoin,
 } from "./package-placement.ts";
 import { isUuid, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
-import { clientInOrg, loadChosenSpaces } from "./oauth-client-reach.ts";
-import { loadReachSpaces, reachesSpace } from "./space-reach.ts";
+import { clientInOrg, spacesClientReaches } from "./oauth-client-reach.ts";
 import { nextScheduleVersion } from "../lib/schedule-version.ts";
 import { logger } from "../lib/logger.ts";
 import { decryptForDisplay, KEY_UNAVAILABLE } from "../lib/stored-credential.ts";
@@ -220,7 +221,7 @@ export async function loadManifestOrThrow(
 /** What every credential and spawn resolver reads of a connection row (`id`: refresh write-back). */
 interface ActorConnectionRow {
   id: string;
-  /** The row's own scope (`spaceId` `null`: org level): it picks the OAuth client tiers refresh may use. */
+  /** The row's organization, whose client refresh resolves (`client_ref`), and its space (`null`: org scope). */
   orgId: string;
   spaceId: string | null;
   credentialsEncrypted: string;
@@ -244,7 +245,7 @@ export interface ResolvedConnectionRow extends ActorConnectionRow {
 /** The connection a reconnect targets, read once at the door ({@link readReconnectTarget}). */
 export interface ReconnectTarget {
   id: string;
-  /** `null`: the row serves its whole org, so its reconnect resolves no space client. */
+  /** `null`: an org-scoped row, which a credential bound to spaces does not reconnect. */
   spaceId: string | null;
   scopesGranted: string[];
 }
@@ -1151,33 +1152,41 @@ async function lockSpacesForKeyShare(tx: Tx, spaceIds: string[]): Promise<void> 
     .for("key share");
 }
 
+/** A ref naming one of the org's own client rows: a metadata document or a system id names none. */
+function ownClientRef(clientRef: string | null | undefined): clientRef is string {
+  return !!clientRef && isUuid(clientRef);
+}
+
 /**
  * Lock `clientRef`'s row FOR SHARE (its access cannot change before the connection it stamps
- * commits) and refuse (409 `client_reach_too_narrow`) one that does not reach every space of
- * `spaceIds`. A ref naming none of the org's own clients (a metadata document, a system id) is
- * bounded by nothing.
+ * commits), then {@link assertClientReaches} `spaceIds`. A ref naming none of the org's own
+ * clients is bounded by nothing.
  */
 export async function lockMintingClient(
   tx: Tx,
   orgId: string,
   clientRef: string | null | undefined,
-  spaceIds: readonly string[],
+  spaceIds: readonly string[] = [],
 ): Promise<void> {
-  if (!clientRef || !isUuid(clientRef)) return;
+  if (!ownClientRef(clientRef)) return;
   const [client] = await tx
-    .select()
+    .select({ id: integrationOauthClients.id })
     .from(integrationOauthClients)
     .where(clientInOrg(orgId, clientRef))
     .for("share");
   if (!client) throw notFound(`OAuth client '${clientRef}' not found`);
-  if (spaceIds.length === 0) return;
-  const chosen = (await loadChosenSpaces([client.id], tx)).get(client.id) ?? [];
-  const reach = { ...client, spaceIds: chosen };
-  const all = await loadReachSpaces(orgId, tx);
-  const outside = spaceIds.filter((spaceId) => {
-    const space = all.find((s) => s.id === spaceId);
-    return space !== undefined && !reachesSpace(reach, space);
-  });
+  await assertClientReaches(tx, clientRef, spaceIds);
+}
+
+/** Refuse (409 `client_reach_too_narrow`) a client of the org that does not reach every space of `spaceIds`. */
+async function assertClientReaches(
+  tx: Tx,
+  clientRef: string | null | undefined,
+  spaceIds: readonly string[],
+): Promise<void> {
+  if (!ownClientRef(clientRef) || spaceIds.length === 0) return;
+  const reached = await spacesClientReaches(tx, clientRef, spaceIds);
+  const outside = [...new Set(spaceIds)].filter((id) => !reached.includes(id));
   if (outside.length > 0) throw clientReachTooNarrow(clientRef, outside);
 }
 
@@ -1198,6 +1207,8 @@ export async function assertReconnectClientReach(
         orgId: integrationConnections.orgId,
         spaceId: integrationConnections.spaceId,
         allTeamSpaces: integrationConnections.allTeamSpaces,
+        userId: integrationConnections.userId,
+        endUserId: integrationConnections.endUserId,
       })
       .from(integrationConnections)
       .where(
@@ -1216,21 +1227,51 @@ export async function assertReconnectClientReach(
 }
 
 /**
- * The spaces a connection is used in beyond its owner: its own space when scoped to one, the team
- * spaces it is shared into, and, when it is shared with all of them, every team space its minting
- * client reaches (`all_team_spaces` is computed, so a space the client dropped is not one).
+ * The spaces a connection is used in: its own space when scoped to one, the team spaces it is
+ * shared into, every team space its minting client reaches when it is shared with all of them
+ * (`all_team_spaces` is computed, so a space the client dropped is not one), and the spaces where
+ * its owner's schedules or member pins name it.
  */
 async function spacesConnectionIsUsedIn(
   tx: Tx,
-  row: { id: string; orgId: string; spaceId: string | null; allTeamSpaces: boolean },
+  row: {
+    id: string;
+    orgId: string;
+    spaceId: string | null;
+    allTeamSpaces: boolean;
+    userId: string | null;
+    endUserId: string | null;
+  },
 ): Promise<string[]> {
-  const shared = await tx
-    .select({ spaceId: integrationConnectionShares.spaceId })
-    .from(integrationConnectionShares)
-    .where(eq(integrationConnectionShares.connectionId, row.id));
+  const owner = actorFromIds(row.userId, row.endUserId)!;
+  const [shared, scheduled, pinned] = await Promise.all([
+    tx
+      .select({ spaceId: integrationConnectionShares.spaceId })
+      .from(integrationConnectionShares)
+      .where(eq(integrationConnectionShares.connectionId, row.id)),
+    tx
+      .selectDistinct({ spaceId: schedules.spaceId })
+      .from(schedules)
+      .where(and(scheduleOverridesName(row.id), actorFilter(owner, schedules))),
+    owner.type === "user"
+      ? tx
+          .selectDistinct({ spaceId: integrationPins.spaceId })
+          .from(integrationPins)
+          .where(
+            and(
+              eq(integrationPins.userId, owner.id),
+              arrayContains(integrationPins.connectionIds, [row.id]),
+            ),
+          )
+      : [],
+  ]);
   const team = row.allTeamSpaces ? await allTeamSpaceIds(tx, row) : [];
   return [
-    ...new Set([...(row.spaceId ? [row.spaceId] : []), ...shared.map((s) => s.spaceId), ...team]),
+    ...new Set([
+      ...(row.spaceId ? [row.spaceId] : []),
+      ...[...shared, ...scheduled, ...pinned].map((s) => s.spaceId),
+      ...team,
+    ]),
   ];
 }
 
@@ -1383,7 +1424,7 @@ export async function persistCredentialBundle(
     const row = await db.transaction(async (tx) => {
       // A re-stamped client is locked before the row, the order a connect and a delete take.
       const restamped = input.clientRef !== undefined;
-      if (restamped) await lockMintingClient(tx, target.scope.orgId, input.clientRef, []);
+      if (restamped) await lockMintingClient(tx, target.scope.orgId, input.clientRef);
       const [existing] = await tx
         .select({
           id: integrationConnections.id,
@@ -1392,6 +1433,8 @@ export async function persistCredentialBundle(
           variables: integrationConnections.variables,
           spaceId: integrationConnections.spaceId,
           allTeamSpaces: integrationConnections.allTeamSpaces,
+          userId: integrationConnections.userId,
+          endUserId: integrationConnections.endUserId,
         })
         .from(integrationConnections)
         .where(ownerScope)
@@ -1400,8 +1443,8 @@ export async function persistCredentialBundle(
       if (!existing) return undefined;
       assertDelegatedReconnect(target.delegated, existing.spaceId, target.scope.spaceId);
       if (restamped) {
-        // The new client must serve every space the connection is used in, its own included.
-        await lockMintingClient(tx, target.scope.orgId, input.clientRef, [
+        // Under the row lock, where it is used holds: the new client must serve all of it.
+        await assertClientReaches(tx, input.clientRef, [
           target.scope.spaceId,
           ...(await spacesConnectionIsUsedIn(tx, existing)),
         ]);
@@ -1864,7 +1907,8 @@ export async function saveIntegrationConnection(
 
 /**
  * The actions `caller` holds on a listed row from `scope`'s space: {@link connectionActions}, with
- * `reconnect` only where `methodAvailable` (by default, the methods of `scope`'s space) renews it.
+ * `reconnect` only where `methodAvailable` (by default, the methods of `scope`'s space) renews it,
+ * and no `unshare_here` in a team space the row's `all_team_spaces` covers (its withdrawal is a 409).
  */
 export async function listedConnectionActions(
   scope: SpaceScope,
@@ -1881,10 +1925,18 @@ export async function listedConnectionActions(
     ]);
     renews = reconnectMethods(new Map(read.ok ? [[packageId, read.manifest]] : []), registrations);
   }
+  const [here] = await db
+    .select({ ownerUserId: spaces.ownerUserId })
+    .from(spaces)
+    .where(eq(spaces.id, scope.spaceId));
+  const teamSpace = here?.ownerUserId === null;
   return (row: SelectableRow, rowShares: readonly string[]) =>
-    connectionActions(row, caller, rowShares.includes(scope.spaceId), orgRole).filter(
-      (action) => action !== "reconnect" || renews(packageId, row.authKey, scope.spaceId),
-    );
+    connectionActions(
+      row,
+      caller,
+      rowShares.includes(scope.spaceId) && !(row.allTeamSpaces && teamSpace),
+      orgRole,
+    ).filter((action) => action !== "reconnect" || renews(packageId, row.authKey, scope.spaceId));
 }
 
 /**
@@ -1917,7 +1969,7 @@ export async function listIntegrationConnections(
   const others = rows.filter((row) => !actorOwns(actor, row)).map((row) => row.id);
   const locks = new Map([
     ...(await connectionLocks(db, own)),
-    ...(await connectionLocks(db, others, scope.spaceId)),
+    ...(await connectionLocks(db, others, { in: scope.spaceId })),
   ]);
   const shares = await loadConnectionShares(
     db,
@@ -2091,6 +2143,19 @@ export async function listUsableIntegrationsForActor(
 
 type ConnectionLock = NonNullable<IntegrationConnectionSummary["locked_by"]>;
 
+/** Which spaces a lock read looks in: one (`in`), every one but one (`outside`), or all. */
+interface LockSpaces {
+  in?: string;
+  outside?: string;
+}
+
+function inLockSpaces(column: AnyPgColumn, where: LockSpaces): SQL | undefined {
+  return and(
+    where.in === undefined ? undefined : eq(column, where.in),
+    where.outside === undefined ? undefined : ne(column, where.outside),
+  );
+}
+
 /**
  * Which of `ids` an admin pin or an org default names (the pin wins): each binds whole, so neither
  * may lose a member. A member pin never locks — its owner's next run reports the loss.
@@ -2098,7 +2163,7 @@ type ConnectionLock = NonNullable<IntegrationConnectionSummary["locked_by"]>;
 export async function connectionLocks(
   executor: DbOrTx,
   ids: readonly string[],
-  spaceId?: string,
+  where: LockSpaces = {},
 ): Promise<Map<string, ConnectionLock>> {
   const locks = new Map<string, ConnectionLock>();
   if (ids.length === 0) return locks;
@@ -2108,7 +2173,7 @@ export async function connectionLocks(
     .where(
       and(
         isNull(integrationPins.userId),
-        spaceId === undefined ? undefined : eq(integrationPins.spaceId, spaceId),
+        inLockSpaces(integrationPins.spaceId, where),
         arrayOverlaps(integrationPins.connectionIds, [...ids]),
       ),
     );
@@ -2117,7 +2182,7 @@ export async function connectionLocks(
     .from(integrationOrgDefaults)
     .where(
       and(
-        spaceId === undefined ? undefined : eq(integrationOrgDefaults.spaceId, spaceId),
+        inLockSpaces(integrationOrgDefaults.spaceId, where),
         arrayOverlaps(integrationOrgDefaults.connectionIds, [...ids]),
       ),
     );
@@ -2137,9 +2202,9 @@ export async function assertConnectionsUnpinned(
   tx: Tx,
   ids: readonly string[],
   refused: string,
-  spaceId?: string,
+  where: LockSpaces = {},
 ): Promise<void> {
-  const locks = new Set((await connectionLocks(tx, ids, spaceId)).values());
+  const locks = new Set((await connectionLocks(tx, ids, where)).values());
   if (locks.has("admin_pin")) {
     throw conflict(
       "connection_pinned",
@@ -2326,6 +2391,135 @@ export async function forgetDeletedConnection(
     ...plan.foreignScheduleIds,
     ...unnamed,
   ];
+}
+
+/** A connection that stops serving one space, and its owner. */
+interface ConnectionLeavingSpace {
+  id: string;
+  owner: Actor;
+  inSpaceId: string;
+}
+
+/** `connection_overrides` names `connectionId`. */
+function overridesName(overrides: ConnectionOverrides | null, connectionId: string): boolean {
+  return Object.values(overrides ?? {}).some((ids) => ids.includes(connectionId));
+}
+
+/**
+ * Connections stop serving spaces (withdrawn from them, or their minting client narrowed), the reach
+ * already written. In each space: the other actors' enabled schedules naming it are disabled, their
+ * overrides kept; when its owner no longer reaches it there either, so are the owner's, and it
+ * leaves the owner's member pins there (an emptied pin goes, disabling the schedules it leaves
+ * unnamed, as a delete does). Returns the schedules disabled.
+ */
+export async function forgetConnectionsInSpaces(
+  tx: Tx,
+  leaving: readonly ConnectionLeavingSpace[],
+  reason: ScheduleDisabledReason,
+): Promise<string[]> {
+  if (leaving.length === 0) return [];
+  const ownerLost: ConnectionLeavingSpace[] = [];
+  for (const item of leaving) {
+    const [kept] = await tx
+      .select({ id: integrationConnections.id })
+      .from(integrationConnections)
+      .where(
+        and(eq(integrationConnections.id, item.id), usableInSpace(item.inSpaceId, item.owner)),
+      );
+    if (!kept) ownerLost.push(item);
+  }
+  const pinWhere = or(
+    ...ownerLost.flatMap((item) =>
+      item.owner.type === "user"
+        ? [
+            and(
+              eq(integrationPins.userId, item.owner.id),
+              eq(integrationPins.spaceId, item.inSpaceId),
+              arrayContains(integrationPins.connectionIds, [item.id]),
+            ),
+          ]
+        : [],
+    ),
+  );
+  const pinColumns = { ...pinForgetColumns, userId: integrationPins.userId };
+  const pinKeys = pinWhere ? await tx.select(pinColumns).from(integrationPins).where(pinWhere) : [];
+  // Governance before the pin and schedule locks, as `schedulesByPinNaming` takes it.
+  await lockPinsGovernance(
+    tx,
+    new Map(pinKeys.map((pin) => [pin.id, { ...pin, scheduleIds: [] }])),
+  );
+  const pins = pinWhere
+    ? await tx
+        .select(pinColumns)
+        .from(integrationPins)
+        .where(pinWhere)
+        .orderBy(
+          asc(integrationPins.packageId),
+          asc(integrationPins.integrationId),
+          asc(integrationPins.id),
+        )
+        .for("update")
+    : [];
+  // One id-ordered statement: the schedules naming a connection there, and those an emptied pin
+  // may leave unnamed.
+  const rows = await tx
+    .select({
+      id: schedules.id,
+      spaceId: schedules.spaceId,
+      userId: schedules.userId,
+      endUserId: schedules.endUserId,
+      enabled: schedules.enabled,
+      connectionOverrides: schedules.connectionOverrides,
+    })
+    .from(schedules)
+    .where(
+      or(
+        ...leaving.map((item) =>
+          and(scheduleOverridesName(item.id), eq(schedules.spaceId, item.inSpaceId)),
+        ),
+        ...pins.map((pin) =>
+          and(
+            eq(schedules.spaceId, pin.spaceId),
+            eq(schedules.packageId, pin.agentPackageId),
+            eq(schedules.userId, pin.userId!),
+          ),
+        ),
+      ),
+    )
+    .orderBy(asc(schedules.id))
+    .for("update");
+  const disabled = rows
+    .filter((row) =>
+      leaving.some(
+        (item) =>
+          row.spaceId === item.inSpaceId &&
+          (ownerLost.includes(item)
+            ? row.enabled && overridesName(row.connectionOverrides, item.id)
+            : isForeignNaming(row, item)),
+      ),
+    )
+    .map((row) => row.id);
+  await disableSchedules(tx, disabled, reason);
+  for (const pin of pins) {
+    const lost = new Set(
+      ownerLost
+        .filter((item) => item.inSpaceId === pin.spaceId && item.owner.id === pin.userId)
+        .map((item) => item.id),
+    );
+    const next = pin.connectionIds.filter((id) => !lost.has(id));
+    if (next.length > 0) {
+      await tx
+        .update(integrationPins)
+        .set({ connectionIds: next, updatedAt: new Date() })
+        .where(eq(integrationPins.id, pin.id));
+      continue;
+    }
+    await tx.delete(integrationPins).where(eq(integrationPins.id, pin.id));
+    const layer = pinLayer(pin, pin.userId);
+    const judged = await schedulesLayerMayName(layer, tx);
+    disabled.push(...(await disableSchedulesLeftUnnamed(tx, layer, judged, reason)));
+  }
+  return [...new Set(disabled)];
 }
 
 /** One of the owner's member pins naming the connection. */

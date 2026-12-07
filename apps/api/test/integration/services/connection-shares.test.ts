@@ -9,7 +9,7 @@
 
 import { describe, it, expect, beforeEach } from "bun:test";
 import { z } from "zod";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, sql } from "drizzle-orm";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { seedShares, testCaller } from "../../helpers/connection-shares.ts";
 import {
@@ -47,6 +47,8 @@ import {
 import { sharedInSpace, type ConnectionCaller } from "../../../src/services/connection-reach.ts";
 import {
   assertReconnectClientReach,
+  credentialRevision,
+  listedConnectionActions,
   loadConnectionShares,
 } from "../../../src/services/integration-connections.ts";
 import { setIntegrationOAuthClientAccess } from "../../../src/services/oauth-clients.ts";
@@ -732,6 +734,34 @@ describe("connection shares", () => {
     });
     expect(removed).toBe(true);
     expect((await sharesOf(id)).map((s) => s.spaceId)).toEqual([other]);
+  });
+
+  it("offers a governor unshare_here on an explicit share, never on a team space the axis covers", async () => {
+    const shared = await seedConnection({ spaceId: here, orgScope: true, userId: memberId });
+    await seedShare(shared, here);
+    const axis = await seedConnection({ spaceId: here, orgScope: true, userId: memberId });
+    await db
+      .update(integrationConnections)
+      .set({ allTeamSpaces: true })
+      .where(eq(integrationConnections.id, axis));
+    // Explicitly shared here too: the axis still covers it, so a withdrawal is a 409.
+    await seedShare(axis, here);
+    const actionsOf = await listedConnectionActions(
+      { orgId: ctx.orgId, spaceId: here },
+      INTEGRATION,
+      governor(),
+      "owner",
+    );
+    const listed = async (id: string) => {
+      const [row] = await db
+        .select({ ...getTableColumns(integrationConnections), credentialRevision })
+        .from(integrationConnections)
+        .where(eq(integrationConnections.id, id));
+      return actionsOf(row!, await reachOf(id));
+    };
+    expect(await reachOf(axis)).toContain(here);
+    expect(await listed(shared)).toContain("unshare_here");
+    expect(await listed(axis)).not.toContain("unshare_here");
   });
 
   it("refuses withdrawing a share an admin pin of that space names (409 connection_pinned)", async () => {

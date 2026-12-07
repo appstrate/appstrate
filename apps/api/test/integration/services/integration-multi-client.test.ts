@@ -583,7 +583,7 @@ describe("integration multi-client", () => {
       expect(clients[0]).toMatchObject({
         client_ref: adoptionId,
         home_space_id: ctx.defaultSpaceId,
-        all_team_spaces: false,
+        access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
         system_client_ref: SYSTEM_ID,
         available: true,
         has_client_secret: true,
@@ -609,8 +609,7 @@ describe("integration multi-client", () => {
       expect(listed.clients[0]).toMatchObject({
         client_ref: adoptionId,
         home_space_id: ctx.defaultSpaceId,
-        all_team_spaces: true,
-        all_personal_spaces: true,
+        access: { all_personal_spaces: true, all_team_spaces: true, space_ids: [] },
         system_client_ref: SYSTEM_ID,
       });
       expect(listed.clients[0]).not.toHaveProperty("default_in_space_ids");
@@ -816,19 +815,28 @@ describe("integration multi-client", () => {
       expect(out.clientRef).toBe(B);
     });
 
-    it("uses no client the space did not choose: a space client that is not chosen is not a fallback", async () => {
-      await seedCustomClient("unchosen", "secret", false);
-      const resolved = await ensureIntegrationOAuthClient(
-        scope,
-        INTEGRATION,
-        AUTH_KEY,
-        LOCAL_MANIFEST,
-        OAUTH2_AUTH,
-      );
-      expect(resolved).toMatchObject({ spaceChoice: null, orgDefault: null });
-      expect(() =>
-        resolveConnectClient(INTEGRATION, AUTH_KEY, LOCAL_MANIFEST, OAUTH2_AUTH, resolved),
-      ).toThrow(expect.objectContaining({ status: 409, code: "oauth_client_default_missing" }));
+    it("a single client reaching the space serves it unchosen; a second one with no choice is a 409", async () => {
+      const only = await seedCustomClient("unchosen", "secret", false);
+      const resolve = async () =>
+        resolveConnectClient(
+          INTEGRATION,
+          AUTH_KEY,
+          LOCAL_MANIFEST,
+          OAUTH2_AUTH,
+          await ensureIntegrationOAuthClient(
+            scope,
+            INTEGRATION,
+            AUTH_KEY,
+            LOCAL_MANIFEST,
+            OAUTH2_AUTH,
+          ),
+        );
+      expect((await resolve()).clientRef).toBe(only);
+      await seedCustomClient("second", "secret", false);
+      await expect(resolve()).rejects.toMatchObject({
+        status: 409,
+        code: "oauth_client_default_missing",
+      });
     });
 
     it("refuses with oauth_client_not_registered when no client exists at all", async () => {
@@ -973,18 +981,16 @@ describe("integration multi-client", () => {
     });
   });
 
-  describe("loadConnectDefaults on a corrupted choice", () => {
-    it("throws when the space's stored default names a client that does not exist", async () => {
-      await seedCustomClient("a", "sa", false);
+  describe("loadConnectDefaults on a dangling choice", () => {
+    it("ignores a stored choice naming a client that does not reach the space", async () => {
+      const only = await seedCustomClient("a", "sa", false);
       await seedSpaceClientChoice(
         ctx.defaultSpaceId,
         INTEGRATION,
         AUTH_KEY,
         "00000000-0000-4000-8000-000000000000",
       );
-      await expect(loadConnectDefaults(scope, INTEGRATION, AUTH_KEY)).rejects.toThrow(
-        /space client default names OAuth client '00000000-0000-4000-8000-000000000000'/,
-      );
+      expect((await loadConnectDefaults(scope, INTEGRATION, AUTH_KEY)).spaceChoice?.id).toBe(only);
     });
   });
 

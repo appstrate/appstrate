@@ -2,8 +2,8 @@
 
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import { db } from "@appstrate/db/client";
-import { integrationOauthClients as clients } from "@appstrate/db/schema";
-import { and, eq, inArray } from "drizzle-orm";
+import { integrationOauthClients as clients, spaces } from "@appstrate/db/schema";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import {
   listSystemIntegrationClientsFor,
   resolveSystemClientForAuth,
@@ -12,13 +12,12 @@ import {
   usesAutoProvisionedClient,
   type AfpsManifestAuth,
 } from "./integration-manifest-helpers.ts";
-import { loadChosenSpaces } from "./oauth-client-reach.ts";
-import { loadReachSpaces, reachesSpace } from "./space-reach.ts";
+import { clientReachesSpaceSql } from "./oauth-client-reach.ts";
 
 /**
- * The clients usable in these spaces, one entry per client and space of `spaceIds` it reaches,
- * without reading any client secrets: an adoption of a platform client the deployment does not
- * provide serves no connect, so it is left out.
+ * The clients usable in these spaces, one entry per client and space of `spaceIds` it reaches
+ * (`clientReachesSpaceSql`), without reading any client secrets: an adoption of a platform client
+ * the deployment does not provide serves no connect, so it is left out.
  */
 export async function readOAuthClientRegistrations(
   orgId: string,
@@ -28,43 +27,27 @@ export async function readOAuthClientRegistrations(
   if (packageIds.length === 0 || spaceIds.length === 0) return [];
   const rows = await db
     .select({
-      id: clients.id,
       packageId: clients.integrationId,
       authKey: clients.authKey,
-      homeSpaceId: clients.homeSpaceId,
-      allPersonalSpaces: clients.allPersonalSpaces,
-      allTeamSpaces: clients.allTeamSpaces,
+      spaceId: spaces.id,
       autoProvisioned: clients.autoProvisioned,
       systemClientRef: clients.systemClientRef,
     })
     .from(clients)
-    .where(and(eq(clients.orgId, orgId), inArray(clients.integrationId, packageIds)));
-  const usable = rows.filter(
+    .innerJoin(spaces, and(eq(spaces.orgId, clients.orgId), inArray(spaces.id, spaceIds)))
+    .where(
+      and(
+        eq(clients.orgId, orgId),
+        inArray(clients.integrationId, packageIds),
+        clientReachesSpaceSql(spaces.id),
+      ),
+    )
+    .orderBy(asc(clients.id), asc(spaces.id));
+  return rows.filter(
     (r) =>
       r.systemClientRef === null ||
       resolveSystemClientForAuth(r.systemClientRef, r.packageId, r.authKey) !== null,
   );
-  if (usable.length === 0) return [];
-  const [chosen, all] = await Promise.all([
-    loadChosenSpaces(
-      usable.map((r) => r.id),
-      db,
-    ),
-    loadReachSpaces(orgId, db),
-  ]);
-  const asked = all.filter((space) => spaceIds.includes(space.id));
-  return usable.flatMap((r) => {
-    const reach = { ...r, spaceIds: chosen.get(r.id) ?? [] };
-    return asked
-      .filter((space) => reachesSpace(reach, space))
-      .map((space) => ({
-        packageId: r.packageId,
-        authKey: r.authKey,
-        spaceId: space.id,
-        autoProvisioned: r.autoProvisioned,
-        systemClientRef: r.systemClientRef,
-      }));
-  });
 }
 
 /**
@@ -106,7 +89,7 @@ export function authClientFlags(
   // Provisioned at connect time (CIMD or DCR): connectable without a registered client.
   const autoProvisioned = usesAutoProvisionedClient(manifest, auth);
   return {
-    // A classic auth chooses among the manual rows only (`loadClientTiers`), so a leftover
+    // A classic auth chooses among the manual clients only (`loadScopeClients`), so a leftover
     // auto-provisioned row does not make it connectable.
     has_oauth_client: registrations.some(
       (r) =>
@@ -115,7 +98,7 @@ export function authClientFlags(
         (autoProvisioned || !r.autoProvisioned),
     ),
     client_auto_provisioned: autoProvisioned,
-    // Offered, not used: none serves a connect until a tier adopts it (it is then a registration).
+    // Offered, not used: none serves a connect until a space adopts it (it is then a registration).
     system_clients: autoProvisioned
       ? []
       : listSystemIntegrationClientsFor(packageId, authKey).map((c) => ({

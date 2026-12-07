@@ -8,19 +8,18 @@
 
 import { and, asc, eq, inArray, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
-import { integrationOauthClientSpaces, integrationOauthClients } from "@appstrate/db/schema";
+import {
+  integrationOauthClientSpaces,
+  integrationOauthClients,
+  spaces,
+} from "@appstrate/db/schema";
 import type { DbOrTx } from "../lib/db-helpers.ts";
-import { reachesSpace, reachesSpaceSql, type ReachAxes, type ReachSpace } from "./space-reach.ts";
+import { reachesSpaceSql, type ReachAxes } from "./space-reach.ts";
 
 /** A client's access: the two axes, and the team spaces chosen one by one. */
 export interface ClientAccess extends ReachAxes {
   /** Chosen team spaces, never the home nor a personal space; sorted. */
   spaceIds: string[];
-}
-
-/** A client as its reach reads it. */
-interface ClientReachRow extends ClientAccess {
-  homeSpaceId: string;
 }
 
 /** Every space of the organization, present and future: the org default's and a machine client's reach. */
@@ -78,9 +77,28 @@ export async function loadChosenSpaces(
   return chosen;
 }
 
-/** The spaces of `all` that `client` reaches. */
-export function reachedSpaceIds(client: ClientReachRow, all: readonly ReachSpace[]): string[] {
-  return all.filter((space) => reachesSpace(client, space)).map((space) => space.id);
+/**
+ * The spaces client `clientId` reaches, in id order, as stored now (a transaction sees its own
+ * writes): of `among` when given, else every space of its organization.
+ */
+export async function spacesClientReaches(
+  executor: DbOrTx,
+  clientId: string,
+  among?: readonly string[],
+): Promise<string[]> {
+  if (among?.length === 0) return [];
+  const rows = await executor
+    .select({ id: spaces.id })
+    .from(spaces)
+    .innerJoin(integrationOauthClients, eq(integrationOauthClients.id, clientId))
+    .where(
+      and(
+        among ? inArray(spaces.id, [...among]) : eq(spaces.orgId, integrationOauthClients.orgId),
+        clientReachesSpaceSql(spaces.id),
+      ),
+    )
+    .orderBy(asc(spaces.id));
+  return rows.map((row) => row.id);
 }
 
 /** The org-scoped filter of a client by id. */

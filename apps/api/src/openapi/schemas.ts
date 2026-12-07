@@ -69,7 +69,6 @@ const MODEL_CONFIG_CONNECTION_STATES = [
   "none",
 ] as const;
 
-/** Custom space-role id pattern, the server's own `srl_`+UUID rule. */
 const REACH_ACCESS_TEXT = {
   description:
     "The complete access of a package or an OAuth client: the two axes of its reach and the team spaces chosen one by one. `PUT …/access` takes and answers exactly this; every field is required.",
@@ -92,6 +91,7 @@ const activationWarningsSchema = {
   },
 } as const;
 
+/** Custom space-role id pattern, the server's own `srl_`+UUID rule. */
 export const SPACE_ROLE_ID_PATTERN = SPACE_ROLE_ID_REGEX.source;
 
 /** The wire reference to one space role: exactly one of `preset_role` / `custom_role_id`, never a bare string. */

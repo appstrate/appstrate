@@ -165,8 +165,6 @@ import {
   listIntegrationClients,
   resolveClientChoice,
   resolveIntegrationClientById,
-  addIntegrationOAuthClientSpace,
-  removeIntegrationOAuthClientSpace,
   setIntegrationOAuthClientAccess,
   setSpaceDefaultIntegrationClient,
   toPublicClient,
@@ -490,8 +488,7 @@ const adoptedOAuthClientCreateSchema = z
 
 /**
  * A client's whole access: the two axes and the team spaces chosen one by one. `PUT …/access`
- * replaces it, a creation may name it; its home is always reached. The item doors
- * `PUT` and `DELETE …/shares/{spaceId}` edit one chosen space.
+ * replaces it, a creation may name it; its home is always reached.
  */
 export const clientAccessSchema = reachAccessSchema;
 
@@ -692,9 +689,9 @@ export function oauthClientListHandlers(
 }
 
 /**
- * Both ends of an access change, whichever door made it: the home records the change, and each
- * space it entered or left records its own side, as a connection share does. Drops the jobs of the
- * schedules the change disabled. Nothing is recorded when the access was already as asked.
+ * Both ends of an access change: the home records the change, and each space it entered or left
+ * records its own side, as a connection share does. Drops the jobs of the schedules the change
+ * disabled. Nothing is recorded when the access was already as asked.
  */
 async function recordClientAccessChange(
   c: Context<AppEnv>,
@@ -733,30 +730,6 @@ async function recordClientAccessChange(
       });
     }
   }
-}
-
-/**
- * A door that changes a client's access: runs `change`, records both ends. The item doors answer
- * 204; the whole-access door answers 200 with the access representation.
- */
-function accessChangeHandler(
-  change: (
-    c: Context<AppEnv>,
-    packageId: string,
-    clientId: string,
-  ) => ReturnType<typeof setIntegrationOAuthClientAccess>,
-  answer: "no_content" | "access" = "no_content",
-) {
-  return async (c: Context<AppEnv>) => {
-    const packageId = c.req.param("packageId")!;
-    const clientId = clientIdOf(c);
-    const outcome = await change(c, packageId, clientId);
-    await recordClientAccessChange(c, packageId, outcome);
-    if (answer === "no_content") return c.body(null, 204);
-    return c.json(
-      clientAccessRepresentation(outcome.client, await clientSpacesSeen(c, c.get("orgId"))),
-    );
-  };
 }
 
 /**
@@ -824,38 +797,21 @@ const oauthClientWriteHandlers = {
     return c.json(toPublicClient(client, await clientSpacesSeen(c, c.get("orgId"))));
   },
 
-  setAccess: accessChangeHandler(
-    async (c, packageId, clientId) =>
-      setIntegrationOAuthClientAccess(
-        c.get("orgId"),
-        packageId,
-        clientId,
-        toClientAccess(await readJsonBody(c, clientAccessSchema)),
-        clientGovernor(c),
-        await clientSpacesSeen(c, c.get("orgId")),
-      ),
-    "access",
-  ),
-
-  addSpace: accessChangeHandler((c, packageId, clientId) =>
-    addIntegrationOAuthClientSpace(
+  async setAccess(c: Context<AppEnv>) {
+    const packageId = c.req.param("packageId")!;
+    const clientId = clientIdOf(c);
+    const seen = await clientSpacesSeen(c, c.get("orgId"));
+    const outcome = await setIntegrationOAuthClientAccess(
       c.get("orgId"),
       packageId,
       clientId,
-      readShareSpaceId(c),
+      toClientAccess(await readJsonBody(c, clientAccessSchema)),
       clientGovernor(c),
-    ),
-  ),
-
-  removeSpace: accessChangeHandler((c, packageId, clientId) =>
-    removeIntegrationOAuthClientSpace(
-      c.get("orgId"),
-      packageId,
-      clientId,
-      readShareSpaceId(c),
-      clientGovernor(c),
-    ),
-  ),
+      seen,
+    );
+    await recordClientAccessChange(c, packageId, outcome);
+    return c.json(clientAccessRepresentation(outcome.client, seen));
+  },
 
   async remove(c: Context<AppEnv>) {
     const packageId = c.req.param("packageId")!;
@@ -1600,16 +1556,6 @@ export function createIntegrationsRouter() {
     "/:packageId{@[^/]+/[^/]+}/oauth-clients/:clientId/access",
     read,
     oauthClientWriteHandlers.setAccess,
-  );
-  router.put(
-    "/:packageId{@[^/]+/[^/]+}/oauth-clients/:clientId/shares/:spaceId",
-    read,
-    oauthClientWriteHandlers.addSpace,
-  );
-  router.delete(
-    "/:packageId{@[^/]+/[^/]+}/oauth-clients/:clientId/shares/:spaceId",
-    read,
-    oauthClientWriteHandlers.removeSpace,
   );
   router.delete(
     "/:packageId{@[^/]+/[^/]+}/oauth-clients/:clientId",
