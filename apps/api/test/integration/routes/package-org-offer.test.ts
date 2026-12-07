@@ -48,6 +48,7 @@ import {
 import { createSchedule } from "../../../src/services/scheduler.ts";
 import { readScheduleGovernance } from "../../../src/services/schedule-connections.ts";
 import { sharePackage } from "../../../src/services/package-shares.ts";
+import { setPackageAccess } from "../../../src/services/package-org-offers.ts";
 import {
   convertPersonalSpaceToTeam,
   emptyAndDeletePersonalSpace,
@@ -923,7 +924,7 @@ describe("the spaces chosen one by one", () => {
     expect(await rowIn(hidden, AGENT)).toMatchObject({ placedByOffer: false });
   });
 
-  it("keeps a placement in a space the caller cannot see, and never lists it", async () => {
+  it("keeps a placement in a space the caller cannot see, never answers it, and audits it", async () => {
     const hidden = await teamSpace("Hidden", "closed");
     const visible = await teamSpace("Visible");
     await seedPackageShare(hidden, AGENT, ctx.user.id);
@@ -938,16 +939,39 @@ describe("the spaces chosen one by one", () => {
     expect(audit?.before).toEqual({
       allPersonalSpaces: false,
       allTeamSpaces: false,
-      spaceIds: [visible],
+      spaceIds: [hidden, visible].sort(),
     });
     expect(audit?.after).toMatchObject({
       allPersonalSpaces: false,
       allTeamSpaces: false,
-      spaceIds: [],
+      spaceIds: [hidden],
     });
     // The same body again: nothing visible left to change.
     expect(await spaceIdsOf(await offer(builder.headers(teamId), AGENT, NOWHERE, []))).toEqual([]);
     expect(await auditsOf()).toHaveLength(1);
+  });
+
+  it("turning the team axis on records the placements of spaces the caller cannot see", async () => {
+    const hidden = await teamSpace("Hidden", "closed");
+    const visible = await teamSpace("Visible");
+    await seedPackageShare(hidden, AGENT, ctx.user.id);
+    const change = await setPackageAccess({
+      orgId: ctx.orgId,
+      packageId: AGENT,
+      actor: admin.userId,
+      next: { allPersonalSpaces: false, allTeamSpaces: true, spaceIds: [] },
+      mayOffer: true,
+      placeAs: { sharedBy: admin.userId, authorizeHome: () => true },
+      destinations: new Map([[visible, { enabled: true }]]),
+    });
+    expect(change.before).toEqual({
+      allPersonalSpaces: false,
+      allTeamSpaces: false,
+      spaceIds: [hidden],
+    });
+    expect(change.after).toEqual({ allPersonalSpaces: false, allTeamSpaces: true, spaceIds: [] });
+    expect(change.visible).toEqual(change.after);
+    expect(await rowIn(hidden, AGENT)).toMatchObject({ placedByOffer: true });
   });
 
   it("turning the team axis on makes each chosen space an offer row, with its state and schedules", async () => {

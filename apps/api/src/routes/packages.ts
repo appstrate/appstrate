@@ -2214,7 +2214,7 @@ export function createPackagesRouter() {
       packageId,
       actor: c.get("user").id,
       next: reachAccessFromBody(body),
-      offerAuthorizeHome: !mayOffer ? null : system ? () => true : placeAs.authorizeHome,
+      mayOffer,
       placeAs,
       destinations,
     });
@@ -2239,7 +2239,7 @@ export function createPackagesRouter() {
       ),
     );
     return c.json({
-      ...reachAccessWire(change.after),
+      ...reachAccessWire(change.visible),
       warnings: [...(await offerClosureWarnings(orgId, packageId, pkg.type)), ...activation.flat()],
     });
   });

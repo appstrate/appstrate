@@ -3,12 +3,17 @@
 /**
  * The `0070` entry of `PENDING_DATA_SCRIPTS` counts the rows only the upgrade leaves behind; the
  * release must never write one, or the next boot refuses to start. Every placement writer runs
- * once in a personal and once in a team space, with and without an offer reaching it.
+ * once in a personal and once in a team space, with and without an offer reaching it; every
+ * connection share writer the same, with the connection's team axis on and off.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
-import { packages } from "@appstrate/db/schema";
+import {
+  integrationConnectionShares,
+  integrationConnections,
+  packages,
+} from "@appstrate/db/schema";
 import { ApiError } from "@appstrate/core/api-errors";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
@@ -98,7 +103,7 @@ const writers: Record<string, (spaceId: string, packageId: string) => Promise<un
             allTeamSpaces,
             spaceIds: allTeamSpaces || packageId === SYSTEM ? [] : [spaceId],
           },
-          offerAuthorizeHome: () => true,
+          mayOffer: true,
           placeAs: placeAs(),
           destinations: new Map(
             [personalId, teamId, ctx.defaultSpaceId].map((id) => [id, { enabled: true }]),
@@ -114,6 +119,58 @@ const writers: Record<string, (spaceId: string, packageId: string) => Promise<un
     packageId === AGENT ? moveHomeOutOf(spaceId, true) : Promise.resolve(),
   "a home move leaving the old home": (spaceId, packageId) =>
     packageId === AGENT ? moveHomeOutOf(spaceId, false) : Promise.resolve(),
+};
+
+/** An org-scoped connection of the system integration, the owner's, shared into the team space unless its axis is on. */
+async function seedConnection(allTeamSpaces: boolean): Promise<string> {
+  const [row] = await db
+    .insert(integrationConnections)
+    .values({
+      integrationId: SYSTEM,
+      authKey: "primary",
+      accountId: "acct-probe",
+      orgId: ctx.orgId,
+      originSpaceId: ctx.defaultSpaceId,
+      userId: ctx.user.id,
+      credentialsEncrypted: "x",
+      label: "Probe",
+      clientRef: clientId,
+      allTeamSpaces,
+    })
+    .returning({ id: integrationConnections.id });
+  if (!allTeamSpaces) {
+    await db
+      .insert(integrationConnectionShares)
+      .values({ connectionId: row!.id, spaceId: teamId, orgId: ctx.orgId });
+  }
+  return row!.id;
+}
+
+const put = async (path: string, body?: unknown) =>
+  app.request(path, {
+    method: "PUT",
+    headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
+const connectionWriters: Record<
+  string,
+  (connectionId: string, spaceId: string) => Promise<Response>
+> = {
+  "the share door of a connection": (id, spaceId) =>
+    put(`/api/integrations/${SYSTEM}/connections/${id}/shares/${spaceId}`),
+  "the share door of an own connection": (id, spaceId) =>
+    put(`/api/me/connections/${id}/shares/${spaceId}`),
+  ...Object.fromEntries(
+    [true, false].map((allTeamSpaces) => [
+      `the whole access of a connection, team axis ${allTeamSpaces ? "on" : "off"}`,
+      (id: string, spaceId: string) =>
+        put(`/api/me/connections/${id}/access`, {
+          all_team_spaces: allTeamSpaces,
+          space_ids: allTeamSpaces ? [] : [spaceId],
+        }),
+    ]),
+  ),
 };
 
 /** A door's refusal is an answer; anything else fails the test. */
@@ -169,7 +226,7 @@ beforeEach(async () => {
   });
 });
 
-describe("no placement writer leaves a row the 0070 guard counts", () => {
+describe("no reach writer leaves a row the 0070 guard counts", () => {
   for (const [writer, run] of Object.entries(writers)) {
     for (const kind of ["personal", "team"] as const) {
       for (const offered of [false, true]) {
@@ -181,6 +238,20 @@ describe("no placement writer leaves a row the 0070 guard counts", () => {
             expect(await guard.pending(db)).toBe(0);
           });
         }
+      }
+    }
+  }
+
+  for (const [writer, run] of Object.entries(connectionWriters)) {
+    for (const kind of ["personal", "team"] as const) {
+      for (const axis of [false, true]) {
+        it(`${writer}, into a ${kind} space, connection axis ${axis ? "on" : "off"}`, async () => {
+          const connectionId = await seedConnection(axis);
+          expect(await guard.pending(db)).toBe(0);
+          const res = await run(connectionId, kind === "personal" ? personalId : teamId);
+          expect(res.status, await res.clone().text()).toBeLessThan(500);
+          expect(await guard.pending(db)).toBe(0);
+        });
       }
     }
   }

@@ -2,10 +2,10 @@
 
 /**
  * An activation door writing in a personal space an offer reaches, racing what takes that space
- * out of the reach (a narrowing of the personal axis through `PUT …/access`, a conversion): the door
- * waits behind the writer's locks and re-reads the reach, so no row standing on the offer outlives
- * the retraction. And the personal-space sweeper takes the packages it re-homes before the
- * organization row, as the doors do.
+ * out of the reach, leaves no row standing on the offer: behind the `packages` lock of a narrowing
+ * through `PUT …/access`, and by re-reading the reach behind the organization row for a conversion,
+ * which takes no package lock. And the personal-space sweeper takes the packages it re-homes before
+ * the organization row, as the doors do.
  */
 
 import { beforeEach, expect, it } from "bun:test";
@@ -66,7 +66,7 @@ describeRequiresPostgres("an activation door serializes with a shrinking reach",
     throw new Error(`fewer than ${count} lock requests ever waited`);
   };
 
-  it("a door racing a narrowing of the personal axis through PUT …/access sees the reach it leaves", async () => {
+  it("a door racing a narrowing of the personal axis through PUT …/access waits behind its package lock", async () => {
     await seedPublishedVersion(AGENT, "0.1.0");
     await seedOrgOffer(ctx.orgId, AGENT, PERSONAL_ONLY);
     const locked = Promise.withResolvers<number>();
@@ -83,7 +83,7 @@ describeRequiresPostgres("an activation door serializes with a shrinking reach",
       packageId: AGENT,
       actor: ctx.user.id,
       next: { allPersonalSpaces: false, allTeamSpaces: true, spaceIds: [] },
-      offerAuthorizeHome: () => true,
+      mayOffer: true,
       placeAs: { sharedBy: ctx.user.id, authorizeHome: () => true },
       destinations: new Map(),
     });
@@ -105,7 +105,7 @@ describeRequiresPostgres("an activation door serializes with a shrinking reach",
     expect(await db.select().from(spacePackages)).toEqual([]);
   });
 
-  it("a door racing a conversion to a team space sees the reach it leaves", async () => {
+  it("a door racing a conversion to a team space re-reads the reach behind the organization row", async () => {
     await seedOrgOffer(ctx.orgId, AGENT, PERSONAL_ONLY);
     const locked = Promise.withResolvers<number>();
     const release = Promise.withResolvers<void>();

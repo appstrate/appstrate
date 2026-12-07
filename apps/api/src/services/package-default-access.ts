@@ -1,17 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The access a team-space integration gets from the platform when it gains a `latest` (#2586).
- *
- * The gate is the organization's default personal-space role for members: when it lets a member
- * author an integration, offering one to every personal space adds no authoring right, and data
- * access stays governed by connections. Like every offer, it reaches every personal space, guests'
- * included, since reach never reads a role. When the role withholds authoring, the offer stays the
- * administrators' curation decision.
- *
- * The rule is re-evaluated each time the integration gains a `latest` it did not have (its first
- * stable version, or the first after every stable version was deleted) and writes only where no
- * offer exists, so an offer an administrator set is never overwritten.
+ * The access a team-space integration gets from the platform each time it gains a `latest` it did
+ * not have (#2586): offered to every personal space when the organization's default member role
+ * there may author integrations, so the offer adds no authoring right. Written only where no offer
+ * exists: an administrator's offer is never overwritten.
  */
 
 import { eq } from "drizzle-orm";
@@ -36,21 +29,14 @@ const DEFAULT_OFFER: OrgOffer = { allPersonalSpaces: true, allTeamSpaces: false 
 export interface DefaultAccess {
   orgId: string;
   homeSpaceId: string;
-  /** The explicit team-space placements standing beside it, as `PUT …/access` reports them. */
+  /** The explicit team-space placements standing beside it. */
   spaceIds: string[];
-  /** The spaces the offer entered: every personal space. */
   entered: string[];
 }
 
 /**
- * Writes the default offer of `packageId` when the rule applies and no offer exists. Called in the
- * transaction that gives the package a `latest`, under the version lock, after the artifact upload.
- *
- * Lock order is the offer writers': the `packages` row, then the organization row, and only then is
- * the home's kind read. The row is taken FOR NO KEY UPDATE, which excludes the doors' FOR SHARE and
- * the writers' FOR UPDATE but not the FOR KEY SHARE of foreign-key checks.
- *
- * @returns the offer written, or `null` when none was.
+ * Writes the default offer of `packageId` when the rule applies, in the transaction giving it a
+ * `latest`, locking as the offer writers do (`packages`, then the organization); `null` when none.
  */
 export async function applyFirstPublishDefaultAccess(
   tx: Tx,
@@ -70,6 +56,7 @@ export async function applyFirstPublishDefaultAccess(
     .from(packages)
     .where(eq(packages.id, packageId))
     .limit(1)
+    // Excludes the doors' FOR SHARE and the writers' FOR UPDATE, not the foreign-key checks.
     .for("no key update", { of: packages });
   if (!home || home.homeSpaceId === null) return null;
   const { homeSpaceId } = home;

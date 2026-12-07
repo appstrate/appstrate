@@ -214,8 +214,8 @@ export interface PlacementAuthority {
  * no longer governs the package learns nothing), 409 `share_target_is_home`,
  * 409 `personal_space_takes_offers_only` for any personal target, 409
  * `package_has_no_version`. `pkg` comes from `loadPlaceablePackage` for `spaceId` in this
- * transaction. A new row lands as `params.enabled` says. Returns `null` when a row already existed
- * (left untouched).
+ * transaction. A new row lands as `params.enabled` says; an offer row becomes the space's own,
+ * its state kept. Returns `null` when the space already held a row of its own (left untouched).
  */
 export async function placePackage(
   tx: Tx,
@@ -238,7 +238,16 @@ export async function placePackage(
   if (pkg.inPersonalSpace) throw personalSpaceTakesOffersOnly(pkg.id);
   assertNotCoveredByAxis(pkg, spaceId);
   await assertHasPublishedVersion(pkg.id, tx);
-  return upsertPlacement(tx, pkg.id, spaceId, params);
+  const [row] = await tx
+    .insert(spacePackages)
+    .values({ spaceId, packageId: pkg.id, enabled: params.enabled, sharedBy: params.sharedBy })
+    .onConflictDoUpdate({
+      target: [spacePackages.spaceId, spacePackages.packageId],
+      set: { placedByOffer: false, sharedBy: params.sharedBy },
+      setWhere: eq(spacePackages.placedByOffer, true),
+    })
+    .returning({ ...getTableColumns(spacePackages), inserted: sql<boolean>`xmax = 0` });
+  return row ?? null;
 }
 
 /**
@@ -249,25 +258,6 @@ export function assertNotCoveredByAxis(pkg: { offerReachesHere: boolean }, space
   if (pkg.offerReachesHere) {
     throw spaceCoveredByAxis(spaceId, "PUT /api/packages/{scope}/{name}/access");
   }
-}
-
-/** {@link placePackage}'s write, preconditions settled by the caller. An existing row not placed by the offer is untouched and not returned. */
-async function upsertPlacement(
-  tx: Tx,
-  packageId: string,
-  spaceId: string,
-  params: { sharedBy: string; enabled: boolean },
-) {
-  const [row] = await tx
-    .insert(spacePackages)
-    .values({ spaceId, packageId, enabled: params.enabled, sharedBy: params.sharedBy })
-    .onConflictDoUpdate({
-      target: [spacePackages.spaceId, spacePackages.packageId],
-      set: { placedByOffer: false, sharedBy: params.sharedBy },
-      setWhere: eq(spacePackages.placedByOffer, true),
-    })
-    .returning({ ...getTableColumns(spacePackages), inserted: sql<boolean>`xmax = 0` });
-  return row ?? null;
 }
 
 /** 409 `package_has_no_version` unless a version is published; {@link placePackage}'s precondition, exported so callers can ask before a side effect. */
