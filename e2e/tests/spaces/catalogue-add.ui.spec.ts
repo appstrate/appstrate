@@ -75,9 +75,9 @@ test("« Ajouter » adds to the working space, and in « Tous les espaces » to 
   try {
     await page.goto("/catalogue/agent");
     const card = catalogueCard(page, displayName);
-    // It runs in Alpha and Beta: « Gérer l'accès… » counts those team spaces.
+    // Owned by Alpha, added to Beta: « Gérer l'accès… » counts the team spaces beyond its owner.
     const trigger = card.getByRole("button", { name: /^Gérer l'accès…/ });
-    await expect(trigger).toHaveAccessibleName(/\b2 espaces d'équipe$/);
+    await expect(trigger).toHaveAccessibleName(/\b1 espace d'équipe$/);
     await trigger.click();
     const dialog = page.getByRole("dialog", { name: /Accès à|Access to/ });
     await expect(dialog).toBeVisible();
@@ -96,8 +96,8 @@ test("« Ajouter » adds to the working space, and in « Tous les espaces » to 
     );
     expect(response.status()).toBe(201);
     await expect(dialog).toHaveCount(0);
-    // The count follows: it runs in three team spaces now.
-    await expect(trigger).toHaveAccessibleName(/\b3 espaces d'équipe$/);
+    // The count follows: Default is the second team space beyond its owner.
+    await expect(trigger).toHaveAccessibleName(/\b2 espaces d'équipe$/);
   } finally {
     await context.close();
   }

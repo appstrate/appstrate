@@ -151,6 +151,7 @@ export function ClientAccessForm({
             ? (all) => {
                 if (!all && axes.all_team_spaces)
                   setPicked(chosenWhenTeamAxisOff(chosen, teamSpaceIds));
+                else if (all) setPicked(null);
                 setAxes((a) => ({ ...a, all_team_spaces: all }));
               }
             : undefined,

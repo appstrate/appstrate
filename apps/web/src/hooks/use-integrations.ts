@@ -679,7 +679,7 @@ export function useSetIntegrationOAuthClientAccess() {
     },
     onSettled: () => {
       clientsChanged();
-      void invalidatePaths(qc, ["/api/integrations/{packageId}/connections"]);
+      void invalidateIntegrationQueries(qc);
       invalidateSchedules(qc);
     },
   });

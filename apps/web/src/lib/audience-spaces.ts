@@ -11,7 +11,7 @@ import {
   runsIn,
   type ActivationRefusal,
 } from "./catalogue-gates";
-import type { TeamSpace } from "./team-space";
+import { isListedSpace, type TeamSpace } from "./team-space";
 import { NO_OFFER, explicitSpaceIds, offerNarrows } from "./org-offer-change";
 import { chosenWhenTeamAxisOff, sameAxes, sameIds, type ReachAccess } from "./reach-axes";
 import { reachNarrowing, narrows as narrowsReach, type ReachNarrowing } from "./reach-narrowing";
@@ -87,6 +87,9 @@ const AFTER_VERB: Record<SpaceVerb, SpaceAfter> = {
 export type SaveStep =
   | { kind: "access"; access: ReachAccess }
   | { kind: "space"; spaceId: string; verb: "activate" | "deactivate" };
+
+/** A listed personal space (an orphaned one shows to administrators); an unlisted space counts as team. */
+const isPersonalRow = (space: AudienceSpace) => isListedSpace(space) && space.personal;
 
 /** The placements that hold the package in a team space apart from its home, an offer's included. */
 const holdsPackage = (placement: LibraryPlacement | undefined) =>
@@ -166,6 +169,7 @@ export function audiencePlan(
     ? rows
         .filter(
           (entry) =>
+            !isPersonalRow(entry) &&
             entry.id !== row.home_space_id &&
             holdsPackage(row.placements.find((candidate) => candidate.space_id === entry.id)),
         )
@@ -185,7 +189,9 @@ export function audiencePlan(
     ? reachNarrowing(
         { ...current, space_ids: currentIds },
         access,
-        rows.filter((entry) => entry.id !== row.home_space_id).map((entry) => entry.id),
+        rows
+          .filter((entry) => !isPersonalRow(entry) && entry.id !== row.home_space_id)
+          .map((entry) => entry.id),
       )
     : { teamSpaceIds: [], personal: false };
   // The switches of a save, then the personal home.

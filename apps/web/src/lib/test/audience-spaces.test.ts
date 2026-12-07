@@ -183,6 +183,33 @@ describe("unticking « Tous les espaces d'équipe »", () => {
   });
 });
 
+describe("an orphaned personal space among the rows", () => {
+  it("never enters the team spaces of the access nor the narrowing when the team axis is left", () => {
+    const orphan = {
+      id: "spc_orphan",
+      name: "spc_orphan",
+      member: true,
+      personal: true,
+      access: "member",
+      icon: null,
+      color: null,
+      orphaned_at: "2026-01-01T00:00:00Z",
+    } as AudienceSpace;
+    const row = pkg({
+      org_offer: EVERYONE,
+      placements: [at(ON, "organization", "active"), at(orphan.id, "organization", "active")],
+    });
+    const plan = audiencePlan(row, [...SPACES, orphan], {
+      choice: { ...EVERYONE, all_team_spaces: false },
+      ticks: {},
+      removals: new Set(),
+      workingSpaceId: null,
+    });
+    expect(plan.access?.space_ids).toEqual([ON]);
+    expect(plan.narrowing.teamSpaceIds).not.toContain(orphan.id);
+  });
+});
+
 describe("a retry after a partial save", () => {
   const more = { ticks: { spc_new: true }, removals: new Set([OFF]) };
   const activate = { kind: "space", spaceId: NEW, verb: "activate" } as const;

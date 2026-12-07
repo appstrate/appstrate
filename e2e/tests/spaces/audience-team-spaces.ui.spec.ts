@@ -9,7 +9,7 @@
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import { createAgent, createSpace } from "../../helpers/seed.ts";
 
-test("unticking every team space keeps the spaces the offer reached, and one is removed at save", async ({
+test("leaving the team axis keeps the spaces the offer reached, and one is removed at save", async ({
   browser,
   browserCtx,
   apiClient,
@@ -56,6 +56,7 @@ test("unticking every team space keeps the spaces the offer reached, and one is 
   const accessWritten = sent("PUT", "/access");
   await page.getByTestId("audience-submit").click();
   // The save drops the removed space from the reach: the confirmation names it.
+  await expect(page.getByTestId("reach-narrowing-spaces")).toContainText(`Off${stamp}`);
   await page.getByRole("button", { name: "Réduire l'accès", exact: true }).click();
   expect((await accessWritten).status()).toBe(200);
   await expect(page.getByTestId("audience-submit")).toHaveCount(0);
