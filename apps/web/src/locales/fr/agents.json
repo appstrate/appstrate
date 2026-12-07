@@ -125,6 +125,7 @@
   "detail.configuration.runSizeDefault": "Par défaut ({{size}})",
   "detail.configuration.runSizeOption": "{{size}} · {{memory}}, {{cpu}} vCPU",
   "detail.configuration.runSizeCeiling": "Plafond de l’instance : les exécutions utilisent la taille {{size}}.",
+  "detail.configuration.runSizeNotApplied": "Le backend d’exécution de cette instance n’applique aucune limite de mémoire ni de CPU : la taille n’a pas d’effet sur les exécutions.",
   "detail.configuration.inputsShort": "Entrées par défaut",
   "detail.configuration.inputsDescription": "Valeurs utilisées au lancement si aucune valeur n’est fournie. Les paramètres verrouillés sont imposés.",
   "detail.configuration.connections": "Connexions",

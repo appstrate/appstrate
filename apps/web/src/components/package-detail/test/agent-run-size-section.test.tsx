@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The run-size section says which size runs really get: a hint appears whenever the instance ceiling
- * clamps what the agent asks for (its stored size, or the default when none is stored), and the
- * select is named by the row's label.
+ * The run-size section says which size runs really get: a hint appears when a stored size is held under
+ * the instance ceiling, a note when the backend applies no allocation, and the select is named by
+ * the row's label.
  */
 
 import { afterAll, describe, expect, it } from "bun:test";
@@ -44,8 +44,11 @@ function renderSection(state: {
   run_size: Size | null;
   effective_size: Size;
   default_size: Size;
-  max_run_size: Size;
+  /** Largest size the instance ceiling allows. */
+  ceiling?: Size;
+  applied?: boolean;
 }): string {
+  const { ceiling = "l", applied = true, ...body } = state;
   const qc = new QueryClient();
   qc.setQueryData(
     $api.queryOptions("get", "/api/agents/{scope}/{name}/run-size", {
@@ -55,12 +58,12 @@ function renderSection(state: {
       },
     }).queryKey,
     {
-      ...state,
+      ...body,
+      applied,
       sizes: SIZES.map((s) => ({
         ...s,
         allowed:
-          SIZES.findIndex((x) => x.size === s.size) <=
-          SIZES.findIndex((x) => x.size === state.max_run_size),
+          SIZES.findIndex((x) => x.size === s.size) <= SIZES.findIndex((x) => x.size === ceiling),
       })),
     },
   );
@@ -71,60 +74,60 @@ function renderSection(state: {
 }
 
 const HINT = 'data-testid="agent-run-size-ceiling"';
+const NOTE = 'data-testid="agent-run-size-not-applied"';
 
 describe("RunSizeSection ceiling hint", () => {
   it("shows no hint when the stored size is what runs get", () => {
-    const html = renderSection({
-      run_size: "m",
-      effective_size: "m",
-      default_size: "m",
-      max_run_size: "l",
-    });
+    const html = renderSection({ run_size: "m", effective_size: "m", default_size: "m" });
     expect(html).toContain("Taille d");
     expect(html).not.toContain(HINT);
   });
 
-  it("shows the hint when the stored size is clamped by the ceiling", () => {
+  it("shows the hint when the stored size is held under the ceiling", () => {
     const html = renderSection({
       run_size: "l",
       effective_size: "m",
       default_size: "m",
-      max_run_size: "m",
+      ceiling: "m",
     });
     expect(html).toContain(HINT);
     expect(html).toContain("les exécutions utilisent la taille M.");
   });
 
-  it("shows the hint when nothing is stored and the ceiling is below the default", () => {
+  it("shows no hint when nothing is stored, and the default option names the default size", () => {
     const html = renderSection({
       run_size: null,
       effective_size: "s",
-      default_size: "m",
-      max_run_size: "s",
-    });
-    expect(html).toContain(HINT);
-    expect(html).toContain("les exécutions utilisent la taille S.");
-  });
-
-  it("shows no hint when nothing is stored and the default fits", () => {
-    const html = renderSection({
-      run_size: null,
-      effective_size: "m",
-      default_size: "m",
-      max_run_size: "l",
+      default_size: "s",
+      ceiling: "s",
     });
     expect(html).not.toContain(HINT);
+    expect(html).toContain("Par défaut (S ");
+  });
+});
+
+describe("RunSizeSection not-applied note", () => {
+  it("shows the note and no hint when the backend applies no allocation", () => {
+    const html = renderSection({
+      run_size: "l",
+      effective_size: "m",
+      default_size: "m",
+      ceiling: "m",
+      applied: false,
+    });
+    expect(html).toContain(NOTE);
+    expect(html).not.toContain(HINT);
+  });
+
+  it("shows no note when the backend applies the allocation", () => {
+    const html = renderSection({ run_size: "m", effective_size: "m", default_size: "m" });
+    expect(html).not.toContain(NOTE);
   });
 });
 
 describe("RunSizeSection select", () => {
   it("is named by the row's label", () => {
-    const html = renderSection({
-      run_size: null,
-      effective_size: "m",
-      default_size: "m",
-      max_run_size: "l",
-    });
+    const html = renderSection({ run_size: null, effective_size: "m", default_size: "m" });
     const labelId = html.match(/<div id="([^"]+)" class="text-sm font-medium">Taille d/)?.[1];
     expect(labelId).toBeTruthy();
     expect(html).toContain(`aria-labelledby="${labelId}"`);

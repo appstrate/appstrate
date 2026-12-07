@@ -378,10 +378,10 @@ function RunSizeSection({ packageId }: { packageId: string }) {
         })
       : size.toUpperCase();
   };
-  // What the agent asks for (its stored size, else the default) is not what runs get once the
-  // instance ceiling clamps it.
+  // A stored size the instance ceiling lowers. With nothing stored, "Default (X)" already names the
+  // size runs really get.
   const ceilinged =
-    agentRunSize.effective_size !== (agentRunSize.run_size ?? agentRunSize.default_size);
+    agentRunSize.run_size !== null && agentRunSize.run_size !== agentRunSize.effective_size;
 
   return (
     <SettingRow
@@ -389,7 +389,12 @@ function RunSizeSection({ packageId }: { packageId: string }) {
       description={
         <>
           {t("detail.configuration.runSizeDescription")}
-          {ceilinged && (
+          {!agentRunSize.applied && (
+            <span className="block" data-testid="agent-run-size-not-applied">
+              {t("detail.configuration.runSizeNotApplied")}
+            </span>
+          )}
+          {agentRunSize.applied && ceilinged && (
             <span className="text-warning block" data-testid="agent-run-size-ceiling">
               {t("detail.configuration.runSizeCeiling", {
                 size: agentRunSize.effective_size.toUpperCase(),

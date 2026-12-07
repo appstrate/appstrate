@@ -125,6 +125,7 @@
   "detail.configuration.runSizeDefault": "Default ({{size}})",
   "detail.configuration.runSizeOption": "{{size}} · {{memory}}, {{cpu}} vCPU",
   "detail.configuration.runSizeCeiling": "Instance ceiling: runs use size {{size}}.",
+  "detail.configuration.runSizeNotApplied": "This instance's execution backend applies no memory or CPU limit: the size has no effect on runs.",
   "detail.configuration.inputsShort": "Default inputs",
   "detail.configuration.inputsDescription": "Values used at launch when no value is supplied. Locked parameters are enforced.",
   "detail.configuration.connections": "Connections",
