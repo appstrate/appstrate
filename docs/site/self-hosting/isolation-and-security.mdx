@@ -57,7 +57,7 @@ Run containers drop all Linux capabilities (`CapDrop: ALL`), set `no-new-privile
 - `PLATFORM_RUN_LIMITS.max_run_size` (default `m`) is the largest size the instance allows. A larger size is refused when it is set, and a run never gets more than the ceiling.
 - `PLATFORM_RUN_LIMITS.timeout_ceiling_seconds` (default 1800) caps the runtime of any run. A manifest timeout above it is clamped, and a run that hits it ends with the `timeout` status.
 
-See [Rate Limits](/self-hosting/rate-limits) for the other keys and the [resource guide](https://github.com/appstrate/appstrate/blob/main/docs/guides/configuring-agent-resources.md) for the sizes.
+See [Rate Limits](/self-hosting/rate-limits) for the other keys and the [resource guide](https://github.com/appstrate/appstrate/blob/main/docs/guides/configuring-run-sizes.md) for the sizes.
 
 A run that stops reporting is failed by the liveness watchdog. Its settings are in [Run Liveness and Timeouts](/features/run-liveness).
 

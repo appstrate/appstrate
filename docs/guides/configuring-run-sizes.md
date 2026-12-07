@@ -23,8 +23,8 @@ value in the **Run size** section. Sizes
 above the instance ceiling are shown but cannot be selected, and **Default**
 clears the choice. It needs the `agents:configure` permission in the space.
 
-The API has a per-agent door, the twin of the proxy door. It needs
-`agents:read` to read and `agents:configure` to write. An API key is bound to
+The API has a per-agent endpoint, which works the same way as the proxy
+setting. It needs `agents:read` to read and `agents:configure` to write. An API key is bound to
 one space; with a browser session, add `X-Org-Id` and `X-Space-Id` headers.
 
 ```sh
@@ -44,7 +44,7 @@ Both answer with the same body:
   "run_size": "l",
   "effective_size": "l",
   "default_size": "m",
-  "max_run_size": "xl",
+  "applied": true,
   "sizes": [
     { "size": "s", "memory_mb": 1024, "cpu": 1, "allowed": true },
     { "size": "m", "memory_mb": 2048, "cpu": 2, "allowed": true },
@@ -56,7 +56,12 @@ Both answer with the same body:
 
 `run_size` is the stored choice (`null` is the default). `effective_size` is
 the size a run launched now gets: the stored size, or the default, held under
-the ceiling. `sizes` lists every size, smallest first, and `allowed` tells
+the ceiling. `default_size` is the size a run gets on this instance when
+nothing is stored: `m`, or the ceiling when the ceiling is below `m`.
+`applied` is `false` when the instance's execution backend applies no memory or
+CPU allocation (the `process` backend, see [Backend behavior](#backend-behavior)):
+the size is stored but changes nothing, and the web app says so in the **Run
+size** section. `sizes` lists every size, smallest first, and `allowed` tells
 whether the size is within the ceiling. `PUT` with `{"run_size":null}` clears
 the setting, and a size above the ceiling is refused with a 400 that names
 `run_size`.
