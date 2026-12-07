@@ -4,9 +4,9 @@
 /**
  * 0069 — prepare the data drizzle `0128` reshapes (#2569, #2578). Run with this release's image (or
  * checkout), app stopped, `pg_dump` taken, against a database still at drizzle `0125` (beta.74's
- * last), BEFORE the migrations: `0128` refuses to apply while an `available` offer remains or a
- * platform client is adopted by both an organization and its default space, and a refused boot
- * leaves the database at `0125`. A staging that already refused at `0128`: run this, then restart.
+ * last), BEFORE the migrations: `0128` refuses to apply while any step below has work left, and a
+ * refused boot leaves the database at `0125`. A staging that already refused at `0128`: run this,
+ * then restart.
  *
  *   set -a && . ./.env && set +a && bun scripts/migration/0069-prepare-space-reach.ts [--apply]
  *
@@ -25,6 +25,17 @@
  *    names the organization's; it is deleted, audited by the `system` actor in the default space
  *    as `integration.oauth_client.merged` with the release's payload (`recordClientsMerged`,
  *    `services/oauth-clients.ts`): `after: { keptClientId, systemClientRef }`.
+ * 3. `0128` maps every offer to `all_team_spaces = true`, and a team axis leaves no space chosen one
+ *    by one: each explicit placement of an offered organization package in a team space other than
+ *    its home becomes an offer row (`placed_by_offer = true`, `shared_by` NULL; `enabled`, settings
+ *    and schedules kept). Beta.74 writes such rows itself for a space the offer reached with no row.
+ *    A system package keeps its explicit rows (the release's `offerOnlyRow`).
+ * 4. Beta.74 copied `share_all_spaces` into one share row per team space, and a share made before
+ *    the flag cannot be told apart from a copied one (same table, `ON CONFLICT DO NOTHING`): every
+ *    team-space share of such a connection is deleted. The flag still serves those spaces.
+ * Steps 3 and 4 change no answer; each subject is audited by the `system` actor as the release's
+ * `package.access_changed` / `integration.connection.access_changed`, `after.reason:
+ * upgrade_axis_covers_team_spaces`, `before.spaceIds` the spaces it no longer chooses.
  */
 
 import { parseArgs } from "node:util";
@@ -38,6 +49,33 @@ class DryRunRollback extends Error {}
 /** `isActiveByDefault` (`services/package-activation.ts`), identical in beta.74 and the release. */
 const ACTIVE_BY_DEFAULT = sql`(p.source = 'system' AND (p.type <> 'integration'
   OR jsonb_typeof(p.draft_manifest -> '_meta' -> ${PLATFORM_META_KEY}::text) IS NOT DISTINCT FROM 'object'))`;
+
+/**
+ * Step 3's rows over `space_packages sp`, `packages p`, `spaces s`: the refusal of drizzle `0128`
+ * counts EXACTLY these. Every offer is `on_by_default` once step 1 has run.
+ */
+const AXIS_TEAM_PLACEMENT = sql`(NOT sp.placed_by_offer AND s.owner_user_id IS NULL
+  AND p.home_space_id IS DISTINCT FROM s.id AND p.source <> 'system'
+  AND EXISTS (SELECT 1 FROM org_package_offers o WHERE o.org_id = s.org_id AND o.package_id = p.id))`;
+
+/** Step 4's rows over `integration_connection_shares sh`, `integration_connections c`, `spaces s`. */
+const AXIS_CONNECTION_SHARE = sql`(c.share_all_spaces AND s.owner_user_id IS NULL)`;
+
+const AXIS_REASON = "upgrade_axis_covers_team_spaces";
+
+type Chosen = { org_id: string; subject_id: string; space_id: string };
+
+/** `rows` (sorted by org, subject, space) grouped per subject. */
+function bySubject(rows: Chosen[]): { orgId: string; subjectId: string; spaceIds: string[] }[] {
+  const groups: { orgId: string; subjectId: string; spaceIds: string[] }[] = [];
+  for (const row of rows) {
+    const last = groups.at(-1);
+    if (last?.orgId === row.org_id && last.subjectId === row.subject_id) {
+      last.spaceIds.push(row.space_id);
+    } else groups.push({ orgId: row.org_id, subjectId: row.subject_id, spaceIds: [row.space_id] });
+  }
+  return groups;
+}
 
 /** The release's `offerOnlyRow` for `p` in `s`, under an offer that reaches every space. */
 const PLACED_BY_OFFER = sql`(p.home_space_id IS DISTINCT FROM s.id AND (p.source IS DISTINCT FROM 'system'
@@ -109,6 +147,56 @@ async function runPrepareSpaceReach(options: {
         );
       }
 
+      const placements = bySubject(
+        toRows<Chosen>(
+          await tx.execute(sql`WITH converted AS (
+              UPDATE space_packages sp
+              SET placed_by_offer = true, shared_by = NULL, updated_at = now()
+              FROM packages p, spaces s
+              WHERE p.id = sp.package_id AND s.id = sp.space_id AND ${AXIS_TEAM_PLACEMENT}
+              RETURNING s.org_id, sp.package_id AS subject_id, sp.space_id
+            )
+            SELECT * FROM converted ORDER BY org_id, subject_id, space_id`),
+        ),
+      );
+      for (const p of placements) {
+        await tx.execute(sql`INSERT INTO audit_events
+            (org_id, actor_type, action, resource_type, resource_id, before, after)
+          VALUES (${p.orgId}, 'system', 'package.access_changed', 'package', ${p.subjectId},
+            jsonb_build_object('allPersonalSpaces', true, 'allTeamSpaces', true,
+              'spaceIds', ${JSON.stringify(p.spaceIds)}::jsonb),
+            jsonb_build_object('allPersonalSpaces', true, 'allTeamSpaces', true,
+              'spaceIds', '[]'::jsonb, 'reason', ${AXIS_REASON}::text))`);
+        out(
+          `  ${p.subjectId} in ${p.orgId}: ${p.spaceIds.length} team placement(s) become offer rows: ${p.spaceIds.join(", ")}`,
+        );
+      }
+
+      const connections = bySubject(
+        toRows<Chosen>(
+          await tx.execute(sql`WITH deleted AS (
+              DELETE FROM integration_connection_shares sh
+              USING integration_connections c, spaces s
+              WHERE c.id = sh.connection_id AND s.id = sh.space_id AND ${AXIS_CONNECTION_SHARE}
+              RETURNING sh.org_id, sh.connection_id AS subject_id, sh.space_id
+            )
+            SELECT * FROM deleted ORDER BY org_id, subject_id, space_id`),
+        ),
+      );
+      for (const c of connections) {
+        await tx.execute(sql`INSERT INTO audit_events
+            (org_id, actor_type, action, resource_type, resource_id, before, after)
+          VALUES (${c.orgId}, 'system', 'integration.connection.access_changed',
+            'integration_connection', ${c.subjectId},
+            jsonb_build_object('allTeamSpaces', true, 'spaceIds', ${JSON.stringify(c.spaceIds)}::jsonb),
+            jsonb_build_object('allTeamSpaces', true, 'spaceIds', '[]'::jsonb,
+              'leftSpaceIds', '[]'::jsonb, 'enteredSpaceIds', '[]'::jsonb,
+              'reason', ${AXIS_REASON}::text))`);
+        out(
+          `  connection ${c.subjectId} in ${c.orgId}: ${c.spaceIds.length} team share(s) deleted, share_all_spaces serves them`,
+        );
+      }
+
       const pairs = toRows<{
         org_id: string;
         space_id: string;
@@ -165,8 +253,10 @@ async function runPrepareSpaceReach(options: {
         choicesTotal += choices.length;
       }
 
+      const count = (groups: { spaceIds: string[] }[]) =>
+        groups.reduce((n, g) => n + g.spaceIds.length, 0);
       out(
-        `offers turned on_by_default: ${turned.length}, switched-off rows written: ${written.length}, adoptions merged: ${pairs.length}, connections re-pointed: ${repointedTotal}, space choices rewritten: ${choicesTotal}`,
+        `offers turned on_by_default: ${turned.length}, switched-off rows written: ${written.length}, team placements made offer rows: ${count(placements)}, connection shares deleted: ${count(connections)}, adoptions merged: ${pairs.length}, connections re-pointed: ${repointedTotal}, space choices rewritten: ${choicesTotal}`,
       );
       if (!apply) throw new DryRunRollback();
     });

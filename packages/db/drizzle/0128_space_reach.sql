@@ -5,9 +5,12 @@
 -- `all_team_spaces`. An org-tier client (space_id NULL) is homed in its org's default space and
 -- reaches every space, which is what it served.
 -- The first statement refuses to apply while a row breaks a clause below: an `available` offer
--- (the `mode` drop) or a platform client adopted both by an organization and by its default space
--- (`idx_ioc_one_adoption` once homed), which `scripts/migration/0069-prepare-space-reach.ts --apply`
--- fixes, run with this release on the database still at the previous schema; a space-tier
+-- (the `mode` drop), a platform client adopted both by an organization and by its default space
+-- (`idx_ioc_one_adoption` once homed), a team space chosen one by one beside the team axis every
+-- offer and `share_all_spaces` become (an explicit placement of an offered organization package
+-- outside its home, a share of such a connection: beta.74 copied the flag into one per team space),
+-- which `scripts/migration/0069-prepare-space-reach.ts --apply` fixes, run with this release on the
+-- database still at the previous schema; a space-tier
 -- auto-provisioned client (`ioc_auto_reaches_all`), which no release since beta.67 writes, so
 -- only a database below the upgrade floor holds one; a space-tier default client
 -- (`ioc_default_reaches_all`), which beta.74's `0065` clears.
@@ -32,6 +35,21 @@ DECLARE
      AND space_row.system_client_ref = org_row.system_client_ref
     WHERE org_row.space_id IS NULL AND org_row.system_client_ref IS NOT NULL
   );
+  -- EXACTLY 0069's `AXIS_TEAM_PLACEMENT` and `AXIS_CONNECTION_SHARE`.
+  axis_team_placements bigint := (
+    SELECT count(*) FROM "space_packages" sp
+    JOIN "packages" p ON p.id = sp.package_id
+    JOIN "spaces" s ON s.id = sp.space_id
+    WHERE NOT sp.placed_by_offer AND s.owner_user_id IS NULL
+      AND p.home_space_id IS DISTINCT FROM s.id AND p.source <> 'system'
+      AND EXISTS (SELECT 1 FROM "org_package_offers" o WHERE o.org_id = s.org_id AND o.package_id = p.id)
+  );
+  axis_connection_shares bigint := (
+    SELECT count(*) FROM "integration_connection_shares" sh
+    JOIN "integration_connections" c ON c.id = sh.connection_id
+    JOIN "spaces" s ON s.id = sh.space_id
+    WHERE c.share_all_spaces AND s.owner_user_id IS NULL
+  );
   space_auto_clients bigint := (
     SELECT count(*) FROM "integration_oauth_clients" WHERE "space_id" IS NOT NULL AND "auto_provisioned"
   );
@@ -39,9 +57,9 @@ DECLARE
     SELECT count(*) FROM "integration_oauth_clients" WHERE "space_id" IS NOT NULL AND "is_default"
   );
 BEGIN
-  IF available_offers > 0 OR duplicate_adoptions > 0 THEN
-    RAISE EXCEPTION '% offer(s) in the retired mode available, % platform client(s) adopted by both an organization and its default space: run scripts/migration/0069-prepare-space-reach.ts --apply with this release (app stopped), then migrate again',
-      available_offers, duplicate_adoptions;
+  IF available_offers > 0 OR duplicate_adoptions > 0 OR axis_team_placements > 0 OR axis_connection_shares > 0 THEN
+    RAISE EXCEPTION '% offer(s) in the retired mode available, % platform client(s) adopted by both an organization and its default space, % explicit team placement(s) of an offered package, % team share(s) of a connection shared with all spaces: run scripts/migration/0069-prepare-space-reach.ts --apply with this release (app stopped), then migrate again',
+      available_offers, duplicate_adoptions, axis_team_placements, axis_connection_shares;
   END IF;
   IF space_auto_clients > 0 THEN
     RAISE EXCEPTION '% auto-provisioned OAuth client(s) in a space tier, which no release since v1.0.0-beta.67 writes: this database is below the upgrade floor v1.0.0-beta.74 with the data scripts of every earlier release run',

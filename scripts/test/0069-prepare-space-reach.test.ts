@@ -2,10 +2,11 @@
 
 /**
  * Script `0069` on a database at drizzle `0125` (beta.74's last entry, where it runs in production):
- * writes the switched-off rows of the `available` offers and turns them `on_by_default`, and merges
- * the default space's adoption of a platform client into its organization's, so drizzle `0126`,
- * `0127` and `0128` then apply and change no answer. Unflagged system rows are `0070`'s, after
- * `0128`: left as they are.
+ * writes the switched-off rows of the `available` offers and turns them `on_by_default`, makes the
+ * explicit team placements of offered packages offer rows, deletes the team shares of connections
+ * shared with all spaces, and merges the default space's adoption of a platform client into its
+ * organization's, so drizzle `0126`, `0127` and `0128` then apply and change no answer. Unflagged
+ * system rows are `0070`'s, after `0128`: left as they are.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -37,7 +38,8 @@ const BARE = "@mig0069/bare"; // homed in HOME, no row anywhere: beta.74 ran it 
 const SYS_INT = "@mig0069/sys-int"; // system integration, not bound to the runtime: off by default
 const RUNTIME_INT = "@mig0069/runtime-int"; // system integration bound to the runtime: active by default
 const SYS_SKILL = "@mig0069/sys-skill"; // system skill: active by default everywhere
-const ON = "@mig0069/on";
+const ON = "@mig0069/on"; // explicitly placed in TEAM, with settings, by USER
+const NO_OFFER = "@mig0069/no-offer"; // explicitly placed in TEAM, never offered
 const SYS_PLACED = "@mig0069/sys-placed"; // no offer: system integration with beta.74 unflagged rows
 // A platform client adopted by the organization, by its default space and by a team space.
 const GMAIL = "@mig0069/gmail";
@@ -45,6 +47,9 @@ const ORG_ADOPTION = "e0000000-0000-4000-8000-0000000000a1";
 const SPACE_ADOPTION = "e0000000-0000-4000-8000-0000000000a2";
 const TEAM_ADOPTION = "e0000000-0000-4000-8000-0000000000a3";
 const CONNECTION = "e0000000-0000-4000-8000-0000000000c1";
+const SHARED_ALL = "e0000000-0000-4000-8000-0000000000c2"; // share_all_spaces: one copied share per team space
+const PICKED = "e0000000-0000-4000-8000-0000000000c3"; // shared with TEAM one by one
+const SETTINGS = '{"values": {"tone": "dry"}, "locked": ["tone"]}';
 
 const FIXTURE = `
   INSERT INTO "user" (id, name, email) VALUES ('${USER}', 'Owner', 'o-0069@test.com'), ('${MEMBER}', 'Member', 'm-0069@test.com');
@@ -55,7 +60,8 @@ const FIXTURE = `
   INSERT INTO spaces (id, org_id, name, owner_user_id, visibility) VALUES
     ('${MINE}', '${ORG}', 'Mine', '${USER}', 'private'), ('${MINE_OFF}', '${ORG}', 'Member', '${MEMBER}', 'private');
   INSERT INTO packages (id, org_id, type, home_space_id) VALUES
-    ('${SKILL}', '${ORG}', 'skill', '${HOME}'), ('${BARE}', '${ORG}', 'agent', '${HOME}'), ('${ON}', '${ORG}', 'skill', '${HOME}');
+    ('${SKILL}', '${ORG}', 'skill', '${HOME}'), ('${BARE}', '${ORG}', 'agent', '${HOME}'), ('${ON}', '${ORG}', 'skill', '${HOME}'),
+    ('${NO_OFFER}', '${ORG}', 'skill', '${HOME}');
   INSERT INTO packages (id, type, source, draft_manifest) VALUES
     ('${SYS_INT}', 'integration', 'system', '{"name": "${SYS_INT}", "_meta": {}}'),
     ('${RUNTIME_INT}', 'integration', 'system', '{"name": "${RUNTIME_INT}", "_meta": {"dev.appstrate/platform": {}}}'),
@@ -66,6 +72,8 @@ const FIXTURE = `
     ('${HOME}', '${SKILL}', true, false), ('${TEAM_ON}', '${SKILL}', true, true), ('${MINE_OFF}', '${SKILL}', false, true),
     ('${MINE}', '${SYS_PLACED}', true, false), ('${TEAM}', '${SYS_PLACED}', true, false), ('${MINE}', '${RUNTIME_INT}', true, false),
     ('${MINE_OFF}', '${SYS_INT}', true, false);
+  INSERT INTO space_packages (space_id, package_id, enabled, placed_by_offer, shared_by, input_settings) VALUES
+    ('${TEAM}', '${ON}', false, false, '${USER}', '${SETTINGS}'), ('${TEAM}', '${NO_OFFER}', true, false, '${USER}', '${SETTINGS}');
   INSERT INTO org_package_offers (org_id, package_id, mode) VALUES
     ('${ORG}', '${SKILL}', 'available'), ('${ORG}', '${BARE}', 'available'), ('${ORG}', '${SYS_INT}', 'available'),
     ('${ORG}', '${RUNTIME_INT}', 'available'), ('${ORG}', '${SYS_SKILL}', 'available'), ('${ORG}', '${ON}', 'on_by_default');
@@ -85,6 +93,14 @@ const FIXTURE = `
      credentials_encrypted, label, client_ref)
   VALUES ('${CONNECTION}', '${GMAIL}', 'primary', 'acct', '${ORG}', '${HOME}', '${USER}',
     'x', 'Gmail', '${SPACE_ADOPTION}');
+  INSERT INTO integration_connections
+    (id, integration_package_id, auth_key, account_id, org_id, space_id, user_id,
+     credentials_encrypted, label, share_all_spaces)
+  VALUES ('${SHARED_ALL}', '${GMAIL}', 'primary', 'acct-all', '${ORG}', NULL, '${USER}', 'x', 'All', true),
+    ('${PICKED}', '${GMAIL}', 'primary', 'acct-picked', '${ORG}', NULL, '${USER}', 'x', 'Picked', false);
+  INSERT INTO integration_connection_shares (connection_id, org_id, space_id) VALUES
+    ('${SHARED_ALL}', '${ORG}', '${HOME}'), ('${SHARED_ALL}', '${ORG}', '${TEAM}'),
+    ('${SHARED_ALL}', '${ORG}', '${TEAM_ON}'), ('${PICKED}', '${ORG}', '${TEAM}');
 `;
 
 const tempDir = useTempDirs();
@@ -111,7 +127,9 @@ const OFFER_IDS = [BARE, ON, RUNTIME_INT, SKILL, SYS_INT, SYS_SKILL];
 const offers = (mode: (id: string) => string) =>
   OFFER_IDS.map((id) => ({ package_id: id, mode: mode(id) }));
 const SUMMARY =
-  "offers turned on_by_default: 5, switched-off rows written: 11, adoptions merged: 1, connections re-pointed: 1, space choices rewritten: 2";
+  "offers turned on_by_default: 5, switched-off rows written: 11, team placements made offer rows: 1, connection shares deleted: 3, adoptions merged: 1, connections re-pointed: 1, space choices rewritten: 2";
+const SHARES =
+  "SELECT connection_id, space_id FROM integration_connection_shares ORDER BY connection_id, space_id";
 
 describe("0069 — prepare the space reach", () => {
   it("a dry run writes nothing; --apply writes the rows, offers, merge and audit; a second --apply writes nothing", async () => {
@@ -128,6 +146,7 @@ describe("0069 — prepare the space reach", () => {
     );
     expect(await query(dataDir, "SELECT 1 FROM integration_oauth_clients")).toHaveLength(3);
     expect(await query(dataDir, "SELECT 1 FROM audit_events")).toHaveLength(0);
+    expect(await query(dataDir, SHARES)).toHaveLength(4);
 
     const lines = run(dataDir, true);
     expect(lines).toContain(SUMMARY);
@@ -143,6 +162,10 @@ describe("0069 — prepare the space reach", () => {
     expect(await query(dataDir, SPACE_PACKAGES)).toEqual([
       // The home keeps its answer as its own row, never `placed_by_offer`.
       ...all.map((s) => off(BARE, s, s !== HOME)),
+      // Never offered: still chosen one by one.
+      sp(NO_OFFER, TEAM, true, false),
+      // Offered: the team axis covers TEAM, so the placement is an offer row, switched off as it was.
+      off(ON, TEAM, true),
       // Active by default: an offer never placed it.
       sp(RUNTIME_INT, MINE, true, false),
       // Spaces with a row keep it; the two without get a switched-off row.
@@ -159,6 +182,51 @@ describe("0069 — prepare the space reach", () => {
       // No offer: left as they are.
       sp(SYS_PLACED, MINE, true, false),
       sp(SYS_PLACED, TEAM, true, false),
+    ]);
+    expect(
+      await query(
+        dataDir,
+        `SELECT package_id, shared_by, input_settings FROM space_packages
+         WHERE space_id = '${TEAM}' AND package_id IN ('${ON}', '${NO_OFFER}') ORDER BY 1`,
+      ),
+    ).toEqual([
+      { package_id: NO_OFFER, shared_by: USER, input_settings: JSON.parse(SETTINGS) },
+      { package_id: ON, shared_by: null, input_settings: JSON.parse(SETTINGS) },
+    ]);
+    // The copied shares are gone, the share chosen one by one stays.
+    expect(await query(dataDir, SHARES)).toEqual([{ connection_id: PICKED, space_id: TEAM }]);
+    expect(
+      await query(
+        dataDir,
+        `SELECT action, resource_type, resource_id, before, after FROM audit_events
+         WHERE after ->> 'reason' = 'upgrade_axis_covers_team_spaces' ORDER BY action`,
+      ),
+    ).toEqual([
+      {
+        action: "integration.connection.access_changed",
+        resource_type: "integration_connection",
+        resource_id: SHARED_ALL,
+        before: { allTeamSpaces: true, spaceIds: [HOME, TEAM, TEAM_ON] },
+        after: {
+          allTeamSpaces: true,
+          spaceIds: [],
+          leftSpaceIds: [],
+          enteredSpaceIds: [],
+          reason: "upgrade_axis_covers_team_spaces",
+        },
+      },
+      {
+        action: "package.access_changed",
+        resource_type: "package",
+        resource_id: ON,
+        before: { allPersonalSpaces: true, allTeamSpaces: true, spaceIds: [TEAM] },
+        after: {
+          allPersonalSpaces: true,
+          allTeamSpaces: true,
+          spaceIds: [],
+          reason: "upgrade_axis_covers_team_spaces",
+        },
+      },
     ]);
     // Every offer is now `on_by_default`, so drizzle 0128 applies; the other org is untouched.
     expect(await query(dataDir, OFFERS)).toEqual(offers(() => "on_by_default"));
@@ -189,7 +257,10 @@ describe("0069 — prepare the space reach", () => {
       { id: TEAM_ADOPTION, space_id: TEAM },
     ]);
     expect(
-      await query(dataDir, "SELECT client_ref, needs_reconnection FROM integration_connections"),
+      await query(
+        dataDir,
+        `SELECT client_ref, needs_reconnection FROM integration_connections WHERE id = '${CONNECTION}'`,
+      ),
     ).toEqual([{ client_ref: ORG_ADOPTION, needs_reconnection: false }]);
     expect(await query(dataDir, CHOICES)).toEqual([
       { space_id: HOME, oauth_client_defaults: { primary: ORG_ADOPTION } },
@@ -224,7 +295,7 @@ describe("0069 — prepare the space reach", () => {
     );
 
     expect(run(dataDir, true)).toContain(
-      "offers turned on_by_default: 0, switched-off rows written: 0, adoptions merged: 0, connections re-pointed: 0, space choices rewritten: 0",
+      "offers turned on_by_default: 0, switched-off rows written: 0, team placements made offer rows: 0, connection shares deleted: 0, adoptions merged: 0, connections re-pointed: 0, space choices rewritten: 0",
     );
 
     // The release's migrations then apply from `0125`: `0128` no longer refuses, and homes the
@@ -243,6 +314,24 @@ describe("0069 — prepare the space reach", () => {
     expect(await query(dataDir, "SELECT count(*)::int AS n FROM org_package_offers")).toEqual([
       { n: 6 },
     ]);
+  }, 60_000);
+
+  it("drizzle 0128 refuses an explicit team placement of an offered package or a copied share until 0069 has run", async () => {
+    const dataDir = await floorDatabase(FLOOR, FIXTURE);
+    // Only what steps 3 and 4 fix: no `available` offer, no default-space adoption.
+    await inspectDataDir(dataDir, (pg) =>
+      pg.exec(`UPDATE org_package_offers SET mode = 'on_by_default';
+        DELETE FROM integration_connections WHERE client_ref = '${SPACE_ADOPTION}';
+        DELETE FROM integration_oauth_clients WHERE id = '${SPACE_ADOPTION}';`),
+    );
+    const refused = applyJournalFiles(dataDir, [
+      "0126_integration_clients_and_model_connections",
+      "0127_space_package_run_size",
+      "0128_space_reach",
+    ]);
+    await expect(refused).rejects.toThrow(
+      "0 offer(s) in the retired mode available, 0 platform client(s) adopted by both an organization and its default space, 1 explicit team placement(s) of an offered package, 3 team share(s) of a connection shared with all spaces: run scripts/migration/0069-prepare-space-reach.ts",
+    );
   }, 60_000);
 
   it("on a database past drizzle 0128 says so and writes nothing", async () => {
