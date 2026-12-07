@@ -17,7 +17,6 @@ import {
   initialClientOrigin,
   integrationClientModalRef,
   integrationClientModalValue,
-  lockedOrgDefaultRef,
   oauthClientCreateBody,
   oauthClientFormState,
   orgDefaultChoices,
@@ -352,46 +351,6 @@ it("addresses only the exact auth key when restoring a client editor URL", () =>
   expect(integrationClientModalRef("key", "key:icl_2")).toBe("icl_2");
 });
 
-describe("lockedOrgDefaultRef", () => {
-  const withDefault = (clients: IntegrationClient[], def: string | null) =>
-    clientRows(undefined, { clients, default: null, automatic: null, org_default_ref: def });
-
-  it("locks the org default while another manual client reaching every space could replace it", () => {
-    expect(
-      lockedOrgDefaultRef(withDefault([everywhere("every_a"), everywhere("every_b")], "every_a")),
-    ).toBe("every_a");
-  });
-
-  it("leaves the last client reaching every space deletable", () => {
-    expect(lockedOrgDefaultRef(withDefault([everywhere("every_a")], "every_a"))).toBeNull();
-  });
-
-  it("does not count a client that does not reach every space, nor an auto-provisioned one", () => {
-    expect(
-      lockedOrgDefaultRef(
-        withDefault(
-          [everywhere("every_a"), client("here_1", { all_team_spaces: true })],
-          "every_a",
-        ),
-      ),
-    ).toBeNull();
-    expect(
-      lockedOrgDefaultRef(
-        withDefault(
-          [everywhere("every_a"), everywhere("every_b", { auto_provisioned: true })],
-          "every_a",
-        ),
-      ),
-    ).toBeNull();
-  });
-
-  it("locks nothing when the org has no default", () => {
-    expect(
-      lockedOrgDefaultRef(withDefault([everywhere("every_a"), everywhere("every_b")], null)),
-    ).toBeNull();
-  });
-});
-
 describe("defaultClient", () => {
   it("is the listed client the list's default names, none without a default", () => {
     const clients = [everywhere("every_a"), client("here_1")];
@@ -446,7 +405,7 @@ describe("access", () => {
       ).toEqual({ all_personal_spaces: false, all_team_spaces: true, space_ids: [] });
     });
 
-    it("removes the home, dedupes and sorts the chosen spaces", () => {
+    it("removes the home and dedupes the chosen spaces", () => {
       expect(
         normalizeClientAccess(
           access({
@@ -458,7 +417,7 @@ describe("access", () => {
       ).toEqual({
         all_personal_spaces: true,
         all_team_spaces: false,
-        space_ids: ["spc_a", "spc_b", "spc_c"],
+        space_ids: ["spc_c", "spc_a", "spc_b"],
       });
     });
 

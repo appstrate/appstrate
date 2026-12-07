@@ -611,6 +611,8 @@ export function useIntegrationClients(
   authKey: string | undefined,
   /** Reads the list as this space does (a row's space); the working space when omitted. */
   spaceId?: string,
+  /** A reconnect: the space list keeps only the clients that connection may be renewed through. */
+  connectionId?: string,
 ) {
   const spaceScope = useSpaceReadScope("integrations:read", spaceId);
   const orgScope = useOrgOnlyScope();
@@ -621,7 +623,13 @@ export function useIntegrationClients(
   const space = $api.useQuery(
     "get",
     SPACE_CLIENTS,
-    { params: { path, header: spaceScope.header } },
+    {
+      params: {
+        path,
+        header: spaceScope.header,
+        ...(connectionId ? { query: { connection_id: connectionId } } : {}),
+      },
+    },
     {
       enabled: level === "space" && spaceScope.enabled && ready,
       select: toClientList,
@@ -898,6 +906,7 @@ export function useConnectionShare(
 export function useSetConnectionAccess(packageId?: string, doorSpaceId?: string) {
   const qc = useQueryClient();
   return useMutation({
+    meta: { errorHandledByCaller: true },
     mutationFn: async ({ connectionId, body }: { connectionId: string; body: TeamReachAccess }) => {
       if (packageId) {
         await client.PUT("/api/integrations/{packageId}/connections/{connectionId}/access", {

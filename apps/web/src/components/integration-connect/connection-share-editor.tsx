@@ -11,6 +11,7 @@ import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
 import { ReachEditor } from "../reach-editor";
 import type { TeamSpace } from "../../lib/team-space";
 import { reachSummaryText } from "../../lib/reach-summary";
+import { errorMessage } from "../../lib/mutation-error";
 import { useNarrowingGate } from "../../hooks/use-narrowing-gate";
 import {
   accessAfterAxis,
@@ -65,8 +66,8 @@ export function ConnectionShareEditor({
   canShareAllTeamSpaces: boolean;
   /** The owner's stored access; what anyone else is given is never read. */
   access: TeamReachAccess;
-  /** Saves the whole access the picker now states (`PUT …/access`). */
-  onAccessChange: (next: TeamReachAccess) => void;
+  /** Saves the whole access the picker now states (`PUT …/access`); a refusal rejects. */
+  onAccessChange: (next: TeamReachAccess) => Promise<unknown>;
   onUnshare: (spaceId: string) => void;
   /** In « Tous les espaces », where « cet espace » is no space on screen: the spaces are named. */
   spaceNameOf?: (spaceId: string | null) => string | undefined;
@@ -79,12 +80,19 @@ export function ConnectionShareEditor({
   const [open, setOpen] = useState(false);
   // `null`: the popover shows what is stored. Reset each time it opens.
   const [draft, setDraft] = useState<TeamReachAccess | null>(null);
+  // A refusal keeps the popover and its draft open, as the client and package dialogs do.
+  const [refusal, setRefusal] = useState<string | null>(null);
   const gate = useNarrowingGate(
     access,
     targets,
-    (next: TeamReachAccess) => {
-      setOpen(false);
-      onAccessChange(next);
+    async (next: TeamReachAccess) => {
+      setRefusal(null);
+      try {
+        await onAccessChange(next);
+        setOpen(false);
+      } catch (err) {
+        setRefusal(errorMessage(err));
+      }
     },
     { consequence: t("integration.connection.share.narrowing"), pending },
   );
@@ -132,7 +140,10 @@ export function ConnectionShareEditor({
           open={open}
           onOpenChange={(next) => {
             setOpen(next);
-            if (next) setDraft(null);
+            if (next) {
+              setDraft(null);
+              setRefusal(null);
+            }
           }}
         >
           <PopoverTrigger
@@ -161,6 +172,7 @@ export function ConnectionShareEditor({
               targets={targets}
               canShareAllTeamSpaces={canShareAllTeamSpaces}
               pending={pending}
+              error={refusal}
               onSave={gate.request}
             />
           </PopoverContent>
@@ -213,12 +225,6 @@ export function ConnectionShareEditor({
   );
 }
 
-/** Ids compared as sets: a draft lists them in the order they were ticked. */
-const sorted = (access: TeamReachAccess) => ({
-  ...access,
-  space_ids: [...access.space_ids].sort(),
-});
-
 /**
  * The owner's popover body: the draft on the reach editor, then « Enregistrer », which hands the
  * whole access to `onSave`. Leaving « Tous les espaces d'équipe » ticks every team space the
@@ -232,6 +238,7 @@ export function ConnectionAccessForm({
   targets,
   canShareAllTeamSpaces,
   pending,
+  error,
   onSave,
 }: {
   connectionId: string;
@@ -241,6 +248,8 @@ export function ConnectionAccessForm({
   targets: readonly TeamSpace[];
   canShareAllTeamSpaces: boolean;
   pending: boolean;
+  /** The server's refusal of the last save, shown beneath the picker. */
+  error?: string | null;
   onSave: (next: TeamReachAccess) => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
@@ -266,11 +275,20 @@ export function ConnectionAccessForm({
           testId: `share-target-${connectionId}`,
         }}
       />
+      {error && (
+        <p
+          className="text-destructive text-xs"
+          role="alert"
+          data-testid={`share-error-${connectionId}`}
+        >
+          {error}
+        </p>
+      )}
       <Button
         type="button"
         size="sm"
         className="self-end"
-        disabled={pending || sameAccess(sorted(draft), sorted(stored))}
+        disabled={pending || sameAccess(draft, stored)}
         onClick={() => onSave(draft)}
         data-testid={`share-save-${connectionId}`}
       >

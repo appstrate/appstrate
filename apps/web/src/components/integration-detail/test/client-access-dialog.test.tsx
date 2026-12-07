@@ -80,7 +80,7 @@ function cache({
 }
 
 type Draft = Parameters<typeof ClientAccessForm>[0]["draft"];
-type Extra = { draft?: Draft; orgDefault?: boolean; orgDefaultLocked?: boolean };
+type Extra = { draft?: Draft; orgDefault?: boolean };
 const drafts: Draft[] = [];
 
 /** The form on `draft` (the stored access when absent); a draft change is recorded, not shown. */
@@ -91,7 +91,6 @@ function Harness({ client: row, draft, ...over }: { client: IntegrationClient } 
       packageId="@acme/gmail"
       client={row}
       orgDefault={false}
-      orgDefaultLocked={false}
       draft={draft ?? row.access}
       onDraftChange={(next) => drafts.push(next)}
       setAccess={setAccess}
@@ -235,7 +234,7 @@ describe("ClientAccessForm", () => {
 
   it("saves a wider access at once, as one normalised body", async () => {
     await submit(client({ space_ids: ["spc_b"] }), { draft: access(["spc_c", HOME, "spc_b"]) });
-    expect(puts).toEqual([access(["spc_b", "spc_c"])]);
+    expect(puts).toEqual([access(["spc_c", "spc_b"])]);
   });
 
   it("asks before a save that withdraws a space, naming it", async () => {
@@ -245,19 +244,21 @@ describe("ClientAccessForm", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(puts).toEqual([]);
     expect(confirm?.props.narrowing.teamSpaceIds.map(confirm.props.spaceName)).toEqual(["Coffre"]);
+    // Everything the server does there is said: serving, schedules, pins, the spaces' default.
+    expect(confirm?.props.consequence).toBe(
+      settingsFr["integration.clients.accessDialog.narrowing"],
+    );
+    expect(confirm?.props.consequence).toMatch(/planifications.*épinglées.*par défaut/);
   });
 
   it("holds the save, and says why, while the locked org default would stop reaching every space", () => {
     const everywhere = client({ all_personal_spaces: true, all_team_spaces: true });
-    const narrowed = { draft: access([], { all_team_spaces: true }), orgDefaultLocked: true };
-    const found = rows(everywhere, cache(), narrowed);
+    const locked = { ...everywhere, default_in_use: true };
+    const narrowed = { draft: access([], { all_team_spaces: true }) };
+    const found = rows(locked, cache(), narrowed);
     expect(found.get("oauth-client-access-save-icl_1")?.disabled).toBe(true);
     expect(found.has("oauth-client-access-default-locked-icl_1")).toBe(true);
-    expect(
-      rows(everywhere, cache(), { orgDefaultLocked: true }).has(
-        "oauth-client-access-default-locked-icl_1",
-      ),
-    ).toBe(false);
+    expect(rows(locked, cache()).has("oauth-client-access-default-locked-icl_1")).toBe(false);
   });
 
   it("leaving a stored team axis ticks every team space it reached, keyed on what is stored", () => {

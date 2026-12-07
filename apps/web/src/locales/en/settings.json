@@ -1755,7 +1755,7 @@
   "integration.clients.accessDialog.allTeamsSummary": "The client serves every team space, including those created later.",
   "integration.clients.accessDialog.orgAxisNote": "Only the organization's integration administrators can open the client to every personal or team space. You can add the team spaces where you configure the integration.",
   "integration.clients.accessDialog.defaultLocked": "This is the organization's default client: it must serve every space. Choose another one first under \"Organization default client\".",
-  "integration.clients.accessDialog.narrowing": "Connections made with this client will stop serving in those spaces.",
+  "integration.clients.accessDialog.narrowing": "Connections made with this client will stop serving in those spaces: the schedules that use them will be disabled, members will lose them from their pinned connections there, and those spaces' default client will be cleared if it is this one.",
   "integration.clients.accessDialog.defaultDrops": "This is the organization's default client: once it no longer serves every space, it stops being the default.",
   "integration.clientChoice.boundedByClient": "The connection will serve only in the spaces this client reaches.",
   "reach.here": "Here",

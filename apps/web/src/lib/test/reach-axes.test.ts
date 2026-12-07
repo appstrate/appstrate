@@ -27,10 +27,10 @@ describe("sameAccess", () => {
     expect(sameAccess(access({ space_ids: ["a"] }), access())).toBe(false);
   });
 
-  it("compares the chosen spaces in order: the caller normalises first", () => {
+  it("compares the chosen spaces as sets, whatever order they were ticked in", () => {
     const ab = access({ space_ids: ["a", "b"] });
     expect(sameAccess(ab, access({ space_ids: ["a", "b"] }))).toBe(true);
-    expect(sameAccess(ab, access({ space_ids: ["b", "a"] }))).toBe(false);
+    expect(sameAccess(ab, access({ space_ids: ["b", "a"] }))).toBe(true);
     expect(sameAccess(access({ space_ids: ["a"] }), ab)).toBe(false);
   });
 

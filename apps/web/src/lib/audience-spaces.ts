@@ -213,7 +213,7 @@ export function audiencePlan(
   const next: ReachAccess = {
     all_personal_spaces: chosen.all_personal_spaces,
     all_team_spaces: chosen.all_team_spaces,
-    space_ids: chosen.all_team_spaces ? [] : [...nextIds].sort(),
+    space_ids: chosen.all_team_spaces ? [] : [...nextIds],
   };
   const access = sameAccess(current, next) ? null : next;
   // The switches of placements that stand, then the personal home.

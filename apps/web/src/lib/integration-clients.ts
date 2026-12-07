@@ -121,7 +121,7 @@ export function reachesEverySpace(access: ReachAxes) {
 }
 
 /**
- * The access the dialog asks for, normalised: never the home, sorted, once each, and none at all
+ * The access the dialog asks for, normalised: never the home, once each, and none at all
  * under the team axis, which covers every team space.
  */
 export function normalizeClientAccess(access: ReachAccess, homeSpaceId: string): ReachAccess {
@@ -129,7 +129,7 @@ export function normalizeClientAccess(access: ReachAccess, homeSpaceId: string):
   return {
     all_personal_spaces: access.all_personal_spaces,
     all_team_spaces: access.all_team_spaces,
-    space_ids: [...new Set(chosen)].filter((id) => id !== homeSpaceId).sort(),
+    space_ids: [...new Set(chosen)].filter((id) => id !== homeSpaceId),
   };
 }
 
@@ -293,18 +293,4 @@ export function oauthClientCreateBody(input: OAuthClientCreateInput, access?: Re
     ...reach,
   };
   return input.publicClient ? common : { ...common, client_secret: input.clientSecret };
-}
-
-/**
- * The org default the server refuses to delete or narrow (`default_client_in_use`): while another
- * manual client reaching every space could take its place.
- */
-export function lockedOrgDefaultRef(rows: readonly ClientRow[]): string | null {
-  const current = rows.find((row) => row.orgDefault);
-  if (!current) return null;
-  const other = rows.some(
-    (row) =>
-      row !== current && !row.client.auto_provisioned && reachesEverySpace(row.client.access),
-  );
-  return other ? current.client.client_ref : null;
 }

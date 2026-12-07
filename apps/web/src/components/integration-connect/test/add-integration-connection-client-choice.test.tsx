@@ -157,8 +157,8 @@ function reconnectReadsList(permissions: string[]): boolean {
 }
 
 /**
- * The reconnect deed of an administrator's row shared into spc_b and spc_c but used in spc_a and
- * spc_b only, `clients` listed.
+ * The reconnect deed of an administrator's row, `clients` being what the server lists for that
+ * reconnect.
  */
 function reconnectAction(clients: ReturnType<typeof integrationClient>[]): MenuAction | undefined {
   const queryClient = memberSpaceClient([testSpace("spc_a", ADMIN)]);
@@ -167,6 +167,7 @@ function reconnectAction(clients: ReturnType<typeof integrationClient>[]): MenuA
       params: {
         path: { packageId: PACKAGE, authKey: "primary" },
         header: { "X-Org-Id": "org_1", "X-Space-Id": "spc_a" },
+        query: { connection_id: CONNECTION.id },
       },
     }).queryKey,
     {
@@ -198,7 +199,6 @@ function reconnectAction(clients: ReturnType<typeof integrationClient>[]): MenuA
         connection={{
           ...CONNECTION,
           shared_space_ids: ["spc_b", "spc_c"],
-          used_space_ids: ["spc_a", "spc_b"],
         }}
         packageId={PACKAGE}
         authKey="primary"
@@ -227,13 +227,12 @@ describe("the client choice at reconnect", () => {
     expect(reconnectReadsList(ADMIN)).toBe(true);
   });
 
-  it("holds the reconnect, saying why, when no client serves every space the connection is used in, and offers one serving those alone", () => {
-    const homeOnly = integrationClient("icl_a", { home_space_id: "spc_a" });
-    expect(reconnectAction([homeOnly])).toMatchObject({
+  it("holds the reconnect, saying why, when the server lists no client for it, and offers it once one is listed", () => {
+    expect(reconnectAction([])).toMatchObject({
       disabled: true,
       reason: i18nModule.default.t("settings:integration.connection.reconnectNoClient"),
     });
-    const wide = integrationClient("icl_b", { home_space_id: "spc_a", space_ids: ["spc_b"] });
-    expect(reconnectAction([homeOnly, wide])).toMatchObject({ disabled: false, reason: undefined });
+    const listed = integrationClient("icl_b", { home_space_id: "spc_a" });
+    expect(reconnectAction([listed])).toMatchObject({ disabled: false, reason: undefined });
   });
 });

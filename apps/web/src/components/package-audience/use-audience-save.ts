@@ -12,7 +12,7 @@ import { invalidateSchedules } from "../../hooks/use-schedules";
 import { removePackageFromSpace } from "../../hooks/use-package-shares";
 import type { SaveStep } from "../../lib/audience-spaces";
 import type { OfferWarning } from "../../lib/org-offer-closure";
-import { hasOrgAxis, type ReachAxes } from "../../lib/reach-axes";
+import type { ReachAxes } from "../../lib/reach-axes";
 
 /** What an access that offers the package left behind: the integrations it does not offer. */
 export type OfferedClosure = { offer: ReachAxes; warnings: OfferWarning[] };
@@ -57,7 +57,7 @@ export function useAudienceSave(
             );
             const warnings = all.filter((warning) => warning.code !== "integration_not_active");
             const { all_personal_spaces, all_team_spaces } = step.access;
-            if (hasOrgAxis(step.access) && warnings.length > 0) {
+            if (warnings.length > 0) {
               offered = { offer: { all_personal_spaces, all_team_spaces }, warnings };
               onOffered?.(offered);
             }

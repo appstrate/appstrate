@@ -6,8 +6,7 @@ import { ReachNarrowingConfirm } from "../components/reach-narrowing-confirm";
 import type { SubjectAccess } from "../lib/reach-axes";
 import { narrows, reachNarrowing, type ReachNarrowing } from "../lib/reach-narrowing";
 import { spaceLabel } from "../lib/space-label";
-
-type TeamSpace = Parameters<typeof spaceLabel>[0] & { id: string };
+import type { TeamSpace } from "../lib/team-space";
 
 /**
  * « Confirm, then save » for every reach editor: `request(next)` saves at once unless `next` takes

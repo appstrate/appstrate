@@ -35,26 +35,6 @@ const list: IntegrationClientList = {
 };
 
 describe("clientChoiceOptions", () => {
-  it("keeps, for a reconnect, the clients reaching every space the connection is used in", () => {
-    const wide = {
-      clients: [
-        client("sp_1", { space_ids: ["spc_team"] }),
-        client("sp_2", { all_team_spaces: true }),
-        client("sp_3", { all_personal_spaces: true, space_ids: ["spc_team"] }),
-      ],
-      default: { client_ref: "sp_1", inherited: false },
-      automatic: null,
-      org_default_ref: null,
-    };
-    const refs = (spaceIds: string[]) =>
-      clientChoiceOptions(wide, { spaceIds, isPersonal: (id) => id === "spc_me" }).choices.map(
-        (choice) => choice.clientRef,
-      );
-    expect(refs(["spc_home", "spc_team"])).toEqual(["sp_1", "sp_2", "sp_3"]);
-    expect(refs(["spc_home", "spc_other"])).toEqual(["sp_2"]);
-    expect(refs(["spc_team", "spc_me"])).toEqual(["sp_3"]);
-  });
-
   it("offers a space target every usable client reaching it, preselecting its effective default", () => {
     const options = clientChoiceOptions(list);
 

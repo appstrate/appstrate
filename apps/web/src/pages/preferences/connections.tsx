@@ -52,7 +52,7 @@ function ConnectionRow({
   packageId: string;
   onRename: (label: string) => Promise<unknown>;
   onShare: (spaceId: string) => void;
-  onAccessChange: (next: TeamReachAccess) => void;
+  onAccessChange: (next: TeamReachAccess) => Promise<unknown>;
   onUnshare: (spaceId: string) => void;
   sharing: boolean;
 }) {
@@ -435,7 +435,7 @@ export function PreferencesConnectionsPage() {
                     shareIntegration.mutate({ connectionId: conn.connection_id, spaceId })
                   }
                   onAccessChange={(body) =>
-                    setAccess.mutate({ connectionId: conn.connection_id, body })
+                    setAccess.mutateAsync({ connectionId: conn.connection_id, body })
                   }
                   onUnshare={(spaceId) =>
                     unshareIntegration.mutate({ connectionId: conn.connection_id, spaceId })

@@ -48,7 +48,6 @@ import {
   spaceDefaultValue,
   AUTOMATIC_CLIENT,
   initialClientOrigin,
-  lockedOrgDefaultRef,
   oauthClientCreateBody,
   oauthClientFormState,
   WHOLE_ORGANIZATION_ACCESS,
@@ -484,7 +483,6 @@ export function ClientsTable({
   );
   const orgDefaultRow = rows.find((row) => row.orgDefault);
   const orgOptions = useDefaultClientOptions(orgChoices, orgDefaultRow);
-  const lockedOrgRef = lockedOrgDefaultRef(rows);
   const hasAutoClient = rows.some((row) => row.client.auto_provisioned);
   // Classic auths always allow registering more clients; auto-provisioned
   // auths only via the opt-in escape hatch (and only when none is registered yet).
@@ -516,10 +514,6 @@ export function ClientsTable({
     : null;
   const columns = useIntegrationClientColumns({
     pendingClientRef,
-    deleteLockReason: ({ client }) =>
-      client.client_ref === lockedOrgRef
-        ? t("integration.clients.orgDefault.deleteLocked")
-        : undefined,
     onEdit: (row) => editClient.open(integrationClientModalValue(authKey, row.client.client_ref)),
     onManageAccess: (row) => setAccessRow(row),
     onDelete: (row) => setConfirmDelete(row),
@@ -716,7 +710,6 @@ export function ClientsTable({
           packageId={packageId}
           client={accessRow.client}
           orgDefault={accessRow.orgDefault}
-          orgDefaultLocked={accessRow.client.client_ref === lockedOrgRef}
           onClose={() => setAccessRow(null)}
         />
       )}

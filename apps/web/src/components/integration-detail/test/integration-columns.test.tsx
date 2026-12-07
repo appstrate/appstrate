@@ -71,7 +71,6 @@ const UNAVAILABLE = { system_client_ref: "sys_a", client_id: null, available: fa
 
 interface ColumnHandlers {
   pendingClientRef?: string | null;
-  deleteLockReason?: (row: ClientRow) => string | undefined;
   onEdit?: (row: ClientRow) => void;
   onManageAccess?: (row: ClientRow) => void;
   onDelete?: (row: ClientRow) => void;
@@ -82,7 +81,6 @@ function clientColumns(handlers: ColumnHandlers = {}): DataColumn<ClientRow>[] {
   function Probe(): ReactElement | null {
     columns = useIntegrationClientColumns({
       pendingClientRef: null,
-      deleteLockReason: () => undefined,
       onEdit: () => {},
       onManageAccess: () => {},
       onDelete: () => {},
@@ -161,20 +159,26 @@ describe("what may be done to an OAuth client follows the server's verdict", () 
     expect(offeredActions(row)).toEqual({ edit: false, access: true, delete: true });
   });
 
-  it("calls each handler with the row, and carries the delete lock reason", () => {
+  it("calls each handler with the row", () => {
     const calls: string[] = [];
     const row = clientRow();
     const actions = actionsOf(row, {
       onEdit: (r) => calls.push(`edit:${r.client.client_ref}`),
       onManageAccess: (r) => calls.push(`access:${r.client.client_ref}`),
       onDelete: (r) => calls.push(`delete:${r.client.client_ref}`),
-      deleteLockReason: () => "locked",
     });
     for (const action of actions) action.onSelect();
 
     expect(calls).toEqual(["edit:icl_a", "access:icl_a", "delete:icl_a"]);
-    expect(actions.find((a) => a.id === "delete")).toMatchObject({ reason: "locked" });
-    expect(actions.find((a) => a.id === "edit")!.reason).toBeUndefined();
+    expect(actions.find((a) => a.id === "delete")!.reason).toBeUndefined();
+  });
+
+  it("keeps Delete visible, with its reason, while the client is the default in use", () => {
+    const row = clientRow({ default_in_use: true, allowed_actions: ["edit", "manage_access"] });
+    expect(actionsOf(row).find((a) => a.id === "delete")).toMatchObject({
+      hidden: false,
+      reason: i18n.t("integration.clients.orgDefault.deleteLocked", { ns: "settings" }),
+    });
   });
 
   it("disables Delete only on the row with a write in flight", () => {

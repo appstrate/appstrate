@@ -1755,7 +1755,7 @@
   "integration.clients.accessDialog.allTeamsSummary": "Le client sert dans tous les espaces d'équipe, y compris ceux créés plus tard.",
   "integration.clients.accessDialog.orgAxisNote": "Seuls les administrateurs des intégrations de l'organisation peuvent ouvrir le client à tous les espaces personnels ou d'équipe. Vous pouvez ajouter les espaces d'équipe où vous configurez l'intégration.",
   "integration.clients.accessDialog.defaultLocked": "C'est le client par défaut de l'organisation : il doit servir dans tous les espaces. Choisissez-en d'abord un autre sous « Client par défaut de l'organisation ».",
-  "integration.clients.accessDialog.narrowing": "Les connexions créées avec ce client cesseront de servir dans ces espaces.",
+  "integration.clients.accessDialog.narrowing": "Les connexions créées avec ce client cesseront de servir dans ces espaces : les planifications qui les utilisent seront désactivées, les membres les perdront de leurs connexions épinglées, et le client par défaut de ces espaces sera effacé s'il s'agit de celui-ci.",
   "integration.clients.accessDialog.defaultDrops": "C'est le client par défaut de l'organisation : s'il ne sert plus tous les espaces, il cesse de l'être.",
   "integration.clientChoice.boundedByClient": "La connexion ne servira que dans les espaces que ce client atteint.",
   "reach.here": "Ici",

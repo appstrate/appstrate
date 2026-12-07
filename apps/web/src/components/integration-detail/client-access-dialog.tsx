@@ -42,7 +42,6 @@ export function ClientAccessDialog({
   packageId,
   client,
   orgDefault,
-  orgDefaultLocked,
   onClose,
 }: Omit<ClientAccessProps, "draft" | "onDraftChange">) {
   const { t } = useTranslation("settings");
@@ -59,7 +58,6 @@ export function ClientAccessDialog({
         packageId={packageId}
         client={client}
         orgDefault={orgDefault}
-        orgDefaultLocked={orgDefaultLocked}
         draft={draft}
         onDraftChange={setDraft}
         setAccess={setAccess}
@@ -74,11 +72,6 @@ interface ClientAccessProps {
   client: IntegrationClient;
   /** The client is the organization default: a save that stops reaching every space drops it. */
   orgDefault: boolean;
-  /**
-   * The client is the organization default and another client reaching every space could replace
-   * it: narrowing it is refused (`default_client_in_use`).
-   */
-  orgDefaultLocked: boolean;
   draft: ReachAccess;
   onDraftChange: (next: ReachAccess) => void;
   onClose: () => void;
@@ -89,7 +82,6 @@ export function ClientAccessForm({
   packageId,
   client,
   orgDefault,
-  orgDefaultLocked,
   draft,
   onDraftChange,
   setAccess,
@@ -106,7 +98,7 @@ export function ClientAccessForm({
   const stored = client.access;
   const current = normalizeClientAccess(stored, home);
   const next = normalizeClientAccess(draft, home);
-  const defaultLocked = orgDefaultLocked && !reachesEverySpace(next);
+  const defaultLocked = client.default_in_use && !reachesEverySpace(next);
   const orgUnlocked = orgUnlocksSpaces(configuresOrg, stored, draft);
   const owner = listing?.find((space) => space.id === home) ?? {
     name: t("integration.clients.owner.hidden"),

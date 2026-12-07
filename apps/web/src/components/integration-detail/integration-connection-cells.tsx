@@ -48,8 +48,7 @@ import { useCurrentOrgId } from "../../hooks/use-org";
 import type { ConnectionRow } from "../../lib/connection-rows";
 import { spaceHeader } from "../../lib/scoping-headers";
 import { connectionShareTargets } from "../../lib/connection-share-targets";
-import { useSpaceLabelOf, useSpaces } from "../../hooks/use-spaces";
-import { teamSpacePredicate } from "../../lib/org-offer-change";
+import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useCanReach } from "../../hooks/use-can-reach";
@@ -223,7 +222,7 @@ export function SharingCell({
           connection.allowed_actions?.includes("share_all_team_spaces") ?? false
         }
         access={connection.access ?? NO_TEAM_ACCESS}
-        onAccessChange={(body) => setAccess.mutate({ connectionId: connection.id, body })}
+        onAccessChange={(body) => setAccess.mutateAsync({ connectionId: connection.id, body })}
         onUnshare={(targetSpaceId) =>
           unshareConnection.mutate({ connectionId: connection.id, spaceId: targetSpaceId })
         }
@@ -268,8 +267,7 @@ export function ConnectionActionsCell({
   const [choosingClient, setChoosingClient] = useState(false);
   const { canRename, lockKey, spaceId } = useRowGrants(connection, isAdmin);
   // Whoever configures the integration in the row's space, where the reconnect runs, may pick
-  // the client among those reaching it; the server also asks that it reach every space the
-  // connection is used in.
+  // the client among those the server lists for this reconnect.
   const grants = useRowSpaceGrants();
   const mayChooseClient = clientChoosable && canRenew && grants(spaceId, "integrations:configure");
   const clientList = useIntegrationClients(
@@ -277,17 +275,12 @@ export function ConnectionActionsCell({
     mayChooseClient ? packageId : undefined,
     authKey,
     spaceId,
+    connection.id,
   );
-  const isTeamSpace = teamSpacePredicate(useSpaces().data);
-  const clientOptions = clientList.data
-    ? clientChoiceOptions(clientList.data, {
-        spaceIds: connection.used_space_ids ?? [],
-        isPersonal: (id) => !isTeamSpace(id),
-      })
-    : null;
+  const clientOptions = clientList.data ? clientChoiceOptions(clientList.data) : null;
   // Until the list answers, a click could not ask which client: the reconnect waits.
   const awaitingClients = clientListsLoading(!!mayChooseClient, [clientList]);
-  // No client reaches every space the connection is used in: the server would refuse a renewal.
+  // The server lists no client this connection may be renewed through.
   const noClientServes = !!clientOptions && clientOptions.choices.length === 0;
   const askClient =
     !!clientOptions &&

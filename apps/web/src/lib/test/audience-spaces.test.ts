@@ -187,7 +187,7 @@ describe("unticking « Tous les espaces d'équipe »", () => {
     const plan = planOf(offeredToTeams());
     expect(plan.rows.map((entry) => entry.after)).toEqual(["active", "off", "absent"]);
     expect(plan.rows[1]?.removable).toBe(true);
-    expect(plan.steps).toEqual([access(PERSONAL, [OFF, ON])]);
+    expect(plan.steps).toEqual([access(PERSONAL, [ON, OFF])]);
     // NEW held nothing but was reached by the axis: it stops being.
     expect(narrowingOf(plan)).toEqual({ teamSpaceIds: [NEW], personal: false });
   });
@@ -197,14 +197,14 @@ describe("unticking « Tous les espaces d'équipe »", () => {
       ticks: { spc_on: false, spc_new: true },
       removals: new Set([OFF]),
     });
-    expect(plan.steps).toEqual([access(PERSONAL, [NEW, ON]), deactivate(ON)]);
+    expect(plan.steps).toEqual([access(PERSONAL, [ON, NEW]), deactivate(ON)]);
     expect(narrowingOf(plan)).toEqual({ teamSpaceIds: [OFF], personal: false });
   });
 
   it("writes both axes off for an offer reaching nothing else, keeping the spaces it held", () => {
     const plan = planOf(offeredToTeams(TEAMS), { choice: { ...TEAMS, all_team_spaces: false } });
     expect(plan.steps).toEqual([
-      access({ all_personal_spaces: false, all_team_spaces: false }, [OFF, ON]),
+      access({ all_personal_spaces: false, all_team_spaces: false }, [ON, OFF]),
     ]);
     expect(plan.rows.map((entry) => entry.after)).toEqual(["active", "off", "absent"]);
   });
@@ -242,7 +242,7 @@ describe("a retry after a partial save", () => {
   it("plans again from the refetched library and sends only what is left", () => {
     const more = { ticks: { spc_on: false, spc_new: true }, removals: new Set([OFF]) };
     expect(planOf(offeredToTeams(), more).steps).toEqual([
-      access(PERSONAL, [NEW, ON]),
+      access(PERSONAL, [ON, NEW]),
       deactivate(ON),
     ]);
     // The access went through; switching ON off failed.
@@ -289,7 +289,7 @@ describe("the activation that opened the dialog", () => {
   const opened = (row: LibraryPackageItem, more: Partial<AudienceInput> = {}) =>
     planOf(row, { choice: null, activation: personal, ...more });
 
-  it("from the reader's personal space, offers it to the administrators at least", () => {
+  it("from the reader's personal space, offers it to every personal space at least", () => {
     const plan = opened(pkg());
     expect(plan).toMatchObject({ offerOnly: true, chosen: PERSONAL, activates: true });
     expect(plan.steps).toEqual([access(PERSONAL)]);

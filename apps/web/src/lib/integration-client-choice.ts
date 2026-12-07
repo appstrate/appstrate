@@ -5,7 +5,7 @@
  * choice is offered, which clients and which one is preselected, and the connect request's body.
  */
 
-import type { IntegrationClient, IntegrationClientList } from "../hooks/use-integrations";
+import type { IntegrationClientList } from "../hooks/use-integrations";
 import { clientRows, spaceDefaultChoices, type DefaultClientChoice } from "./integration-clients";
 
 /**
@@ -25,37 +25,13 @@ export interface ClientChoiceOptions {
   defaultRef: string | null;
 }
 
-/** The spaces a reconnected connection is used in; `isPersonal` tells which axis reaches each. */
-interface ConnectionUse {
-  spaceIds: readonly string[];
-  isPersonal: (spaceId: string) => boolean;
-}
-
-/** Whether a client serves a space: its home, a space chosen, or the axis of the space's kind. */
-function clientServes(client: IntegrationClient, spaceId: string, personal: boolean): boolean {
-  return (
-    client.home_space_id === spaceId ||
-    client.access.space_ids.includes(spaceId) ||
-    (personal ? client.access.all_personal_spaces : client.access.all_team_spaces)
-  );
-}
-
 /**
  * Clients usable at the connect's target space: every usable client reaching it, the space's
- * effective default preselected. A reconnect (`usedIn`) keeps only those reaching every space the
- * connection is used in, as the server asks (`client_reach_too_narrow`).
+ * effective default preselected. A reconnect's list arrives already filtered by the server.
  */
-export function clientChoiceOptions(
-  list: IntegrationClientList,
-  usedIn?: ConnectionUse,
-): ClientChoiceOptions {
-  const rows = clientRows(list, undefined).filter(
-    ({ client }) =>
-      !usedIn ||
-      usedIn.spaceIds.every((spaceId) => clientServes(client, spaceId, usedIn.isPersonal(spaceId))),
-  );
+export function clientChoiceOptions(list: IntegrationClientList): ClientChoiceOptions {
   return {
-    choices: spaceDefaultChoices(rows),
+    choices: spaceDefaultChoices(clientRows(list, undefined)),
     defaultRef: list.default?.client_ref ?? null,
   };
 }

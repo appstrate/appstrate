@@ -19,17 +19,14 @@ export function hasOrgAxis(axes: ReachAxes): boolean {
   return axes.all_personal_spaces || axes.all_team_spaces;
 }
 
-/** Whether two id lists hold the same ids in the same order. */
-function sameIds(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((id, index) => id === b[index]);
-}
-
-/** Whether two accesses are the same state (ids compared in order: normalise first). */
+/** Whether two accesses are the same state: the chosen spaces compared as sets, as a draft lists them in the order they were ticked. */
 export function sameAccess(a: SubjectAccess, b: SubjectAccess): boolean {
+  const ids = new Set(a.space_ids);
   return (
     !!a.all_personal_spaces === !!b.all_personal_spaces &&
     a.all_team_spaces === b.all_team_spaces &&
-    sameIds(a.space_ids, b.space_ids)
+    ids.size === new Set(b.space_ids).size &&
+    b.space_ids.every((id) => ids.has(id))
   );
 }
 

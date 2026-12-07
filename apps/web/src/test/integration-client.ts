@@ -21,6 +21,7 @@ export function integrationClient(
     home_space_id: "spc_home",
     access: { all_personal_spaces, all_team_spaces, space_ids },
     allowed_actions: ["edit", "delete", "manage_access"],
+    default_in_use: false,
     client_id: `${ref}.apps.example.com`,
     client_id_fingerprint: null,
     last_refresh_error: null,

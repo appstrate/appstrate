@@ -57,15 +57,12 @@ import {
  */
 export function useIntegrationClientColumns({
   pendingClientRef,
-  deleteLockReason,
   onEdit,
   onManageAccess,
   onDelete,
 }: {
   /** The row with a write in flight — only that row shows pending. */
   pendingClientRef: string | null;
-  /** Why the server would refuse deleting the row's client (a default another client must replace first). */
-  deleteLockReason: (row: ClientRow) => string | undefined;
   onEdit: (row: ClientRow) => void;
   onManageAccess: (row: ClientRow) => void;
   onDelete: (row: ClientRow) => void;
@@ -183,9 +180,11 @@ export function useIntegrationClientColumns({
               icon: Trash2,
               onSelect: () => onDelete(row),
               disabled: pendingClientRef === client.client_ref,
-              reason: deleteLockReason(row),
+              reason: client.default_in_use
+                ? t("integration.clients.orgDefault.deleteLocked")
+                : undefined,
               destructive: true,
-              hidden: !client.allowed_actions.includes("delete"),
+              hidden: !client.allowed_actions.includes("delete") && !client.default_in_use,
               testId: `oauth-client-delete-${client.client_ref}`,
             },
           ]}
