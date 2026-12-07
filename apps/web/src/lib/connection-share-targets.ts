@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The spaces a connection's share editor offers: the shareable ones, then those it is already
- * shared into that are not shareable any more, one entry each. A space the listing holds is
- * replaced by its listed form (it draws its tile); the others keep the row's own name.
- */
+/** The share editor's spaces: the shareable ones, then those already shared into that no longer are; the listing's form (with its tile) wins. */
 export function connectionShareTargets<T extends { id: string }, L extends { id: string }>(
   listing: readonly L[] | undefined,
   shareable: readonly T[],

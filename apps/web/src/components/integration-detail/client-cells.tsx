@@ -4,11 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Badge } from "@appstrate/ui/components/badge";
 import { CellEmpty, CellText } from "../table-cells";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
-import {
-  clientReachSummary,
-  type ClientRow,
-  type DefaultBadge,
-} from "../../lib/integration-clients";
+import type { ClientRow, DefaultBadge } from "../../lib/integration-clients";
 import { reachSummaryText } from "../../lib/reach-summary";
 
 /** A space's badge in the « Par défaut dans » column; the working space's carries the success tint. */
@@ -67,7 +63,13 @@ export function AccessCell({ row }: { row: ClientRow }) {
   const { t } = useTranslation("settings");
   const text = row.client.auto_provisioned
     ? t("source.autoProvisioned")
-    : reachSummaryText(t, clientReachSummary(row.client), t("reach.summary.homeOnly"));
+    : reachSummaryText(
+        t,
+        row.client,
+        row.client.space_ids,
+        row.client.home_space_id,
+        t("reach.summary.homeOnly"),
+      );
   return (
     <span className="min-w-0" data-testid={`oauth-client-access-${row.client.client_ref}`}>
       <CellText title={text}>{text}</CellText>

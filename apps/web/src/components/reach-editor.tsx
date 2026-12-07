@@ -21,8 +21,6 @@ import { SpaceName } from "./space-name";
 import { spaceLabel } from "../lib/space-label";
 import { isListedSpace, type TeamSpace } from "../lib/team-space";
 
-export type { TeamSpace };
-
 /** One team space of the chosen list. */
 export interface ReachRow {
   space: TeamSpace;

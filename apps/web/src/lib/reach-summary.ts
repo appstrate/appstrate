@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The one reading of « where does this reach » for the three subjects that carry it (a package's
- * offer to the organization, an OAuth client's access, a connection's sharing): the two axes, the
- * one comparison of a draft with what is stored, and the one summary line with its count.
- */
+/** « Where does this reach » for a package's org offer, an OAuth client's access and a connection's sharing. */
 
 import type { TFunction } from "i18next";
 
@@ -21,35 +17,22 @@ export function sameAxes(a: ReachAxes, b: ReachAxes): boolean {
   return a.personal_spaces === b.personal_spaces && a.all_team_spaces === b.all_team_spaces;
 }
 
-export interface ReachSummary {
-  personal: PersonalReach;
-  /** `"all"`, or how many team spaces are chosen one by one, the home aside. */
-  teams: "all" | number;
-}
-
 /**
- * `chosenSpaceIds` are the team spaces chosen one by one; the home is never counted (it is where
- * the subject lives, not somewhere it reaches), nor is a space twice.
+ * « Tous les espaces », or the personal and team parts joined; `whenEmpty` (the subject's own
+ * words for « nowhere beyond home ») when it reaches nothing. The home and repeats among
+ * `chosenSpaceIds` are not counted.
  */
-export function reachSummary(
+export function reachSummaryText(
+  t: TFunction,
   axes: ReachAxes,
   chosenSpaceIds: readonly string[],
   homeSpaceId: string | null,
-): ReachSummary {
+  whenEmpty: string,
+): string {
+  const { personal_spaces: personal } = axes;
   const chosen = new Set(chosenSpaceIds);
   if (homeSpaceId) chosen.delete(homeSpaceId);
-  return {
-    personal: axes.personal_spaces,
-    teams: axes.all_team_spaces ? "all" : chosen.size,
-  };
-}
-
-/**
- * « Tous les espaces », or the personal and team parts joined; `whenEmpty` (the subject's own
- * words for « nowhere beyond home ») when the summary reaches nothing.
- */
-export function reachSummaryText(t: TFunction, summary: ReachSummary, whenEmpty: string): string {
-  const { personal, teams } = summary;
+  const teams = axes.all_team_spaces ? "all" : chosen.size;
   if (personal === "all" && teams === "all")
     return t("reach.summary.everywhere", { ns: "settings" });
   const parts = [

@@ -16,10 +16,9 @@ export type TeamSpaceTarget = TeamSpace & {
 };
 
 /**
- * The organization's spaces the reader can see, the one source of every reach editor's list: the
- * organization map (`/api/library`, graded by the caller) drawn with the reader's own listing
- * where it knows the space. Never the reader's own personal space; a listed personal one an
- * administrator is shown (an orphaned one) stays unless `teamOnly`.
+ * The organization's spaces the reader can see (`/api/library`) drawn with the reader's own
+ * listing where it knows them: every reach editor's list. Never the reader's own personal space;
+ * other listed personal ones stay unless `teamOnly`.
  */
 export function useTeamSpaceTargets({
   enabled = true,

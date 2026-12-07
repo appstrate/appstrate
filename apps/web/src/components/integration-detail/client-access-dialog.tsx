@@ -15,13 +15,10 @@ import {
 import { errorMessage } from "../../lib/mutation-error";
 import {
   accessNarrows,
-  clientAccessOf,
   clientAccessRequests,
   clientDisplayName,
-  clientSpaceRow,
   normalizeClientAccess,
   reachesEverySpace,
-  storedClientSpaceIds,
   type ClientAccess,
 } from "../../lib/integration-clients";
 
@@ -84,22 +81,21 @@ export function ClientAccessForm({
   const { t } = useTranslation("settings");
   const { can } = usePermissions();
   const { targets, isLoading } = useTeamSpaceTargets({ teamOnly: true });
-  const current = clientAccessOf(client);
   const [axes, setAxes] = useState({
-    personal_spaces: current.personal_spaces,
-    all_team_spaces: current.all_team_spaces,
+    personal_spaces: client.personal_spaces,
+    all_team_spaces: client.all_team_spaces,
   });
   /** The team spaces ticked once the reader touched one; until then, those the client serves. */
   const [picked, setPicked] = useState<string[] | null>(null);
   const configuresOrg = can("org-integrations:configure");
   const teamSpaces = targets.filter((space) => space.id !== client.home_space_id);
   const teamSpaceIds = teamSpaces.map((space) => space.id);
-  const stored = storedClientSpaceIds(current, teamSpaceIds);
+  const stored = client.all_team_spaces ? teamSpaceIds : client.space_ids;
   const chosen = picked ?? stored;
   const draft: ClientAccess = { ...axes, space_ids: [...chosen] };
   const next = normalizeClientAccess(draft, client.home_space_id);
-  const requests = clientAccessRequests(current, next, teamSpaceIds);
-  const narrows = accessNarrows(current, next, requests);
+  const requests = clientAccessRequests(client, next, stored);
+  const narrows = accessNarrows(client, next, requests);
   const defaultLocked = orgDefaultLocked && !reachesEverySpace(next);
   const personalLabel = {
     none: t("integration.clients.accessDialog.personal.none"),
@@ -151,7 +147,9 @@ export function ClientAccessForm({
           testId: `oauth-client-access-team-${client.client_ref}`,
           rows: teamSpaces.map((space) => ({
             space,
-            ...clientSpaceRow(stored, chosen, space.id, space.governs("integrations:configure")),
+            checked: chosen.includes(space.id),
+            // Locked from what is STORED, never the draft.
+            disabled: !stored.includes(space.id) && !space.governs("integrations:configure"),
           })),
           onToggle: (spaceId, checked) =>
             setPicked(checked ? [...chosen, spaceId] : chosen.filter((id) => id !== spaceId)),

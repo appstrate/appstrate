@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * One table for an auth's OAuth clients. A client lives in a space (its home) and reaches, beyond
- * it, the personal spaces (`personal_spaces`) and the team spaces (`all_team_spaces`, else the
- * chosen `space_ids`). The SPACE list holds the clients reaching the working space, its `default`
- * the effective one; the ORG list (read with `org-integrations:configure`) every client of the
- * organization, `default_in_space_ids` naming the spaces that chose each. Both name the org default
- * (`org_default_ref`), which reaches every space. What the caller may do to a row is its `actions`.
+ * One table for an auth's OAuth clients. The SPACE list holds the clients reaching the working
+ * space; the ORG list (`org-integrations:configure`) every client of the organization.
  */
 
-import { reachSummary, sameAxes, type ReachSummary } from "./reach-summary";
+import { sameAxes } from "./reach-summary";
 import type {
   IntegrationClient,
   IntegrationClientDefault,
@@ -50,11 +46,7 @@ export function defaultClient(
   return ref ? list.clients.find((client) => client.client_ref === ref) : undefined;
 }
 
-/**
- * One row per client, in creation order: neither choosing a default nor changing an access moves a
- * row. `orgList` is undefined when the caller may not read the organization's list; the space list
- * is undefined in « Tous les espaces », where no space is the working one.
- */
+/** One row per client, in creation order. `orgList` is undefined without the permission; the space list in « Tous les espaces ». */
 export function clientRows(
   spaceList: IntegrationClientList | undefined,
   orgList: IntegrationClientList | undefined,
@@ -118,19 +110,11 @@ export interface ClientAccess extends ClientAxes {
   space_ids: string[];
 }
 
-/** The access of a client registered for the whole organization: every space, present and future. */
+/** The access of a client registered for the whole organization. */
 export const WHOLE_ORGANIZATION_ACCESS: ClientAxes = {
   personal_spaces: "all",
   all_team_spaces: true,
 };
-
-export function clientAccessOf(client: IntegrationClient): ClientAccess {
-  return {
-    personal_spaces: client.personal_spaces,
-    all_team_spaces: client.all_team_spaces,
-    space_ids: [...client.space_ids],
-  };
-}
 
 /** It reaches every space of the organization, present and future: what an org default must. */
 export function reachesEverySpace(
@@ -139,10 +123,7 @@ export function reachesEverySpace(
   return access.personal_spaces === "all" && access.all_team_spaces;
 }
 
-/**
- * The access the dialog asks for, normalised: chosen spaces only without the team axis (every team
- * space is reached then), never the home, sorted and once each.
- */
+/** The access the dialog asks for, normalised: no chosen spaces under the team axis, never the home, sorted, once each. */
 export function normalizeClientAccess(access: ClientAccess, homeSpaceId: string): ClientAccess {
   return {
     personal_spaces: access.personal_spaces,
@@ -160,16 +141,13 @@ export type ClientAccessRequest =
   | { kind: "remove"; spaceId: string };
 
 /**
- * The requests that move a client from `current` to `next` (both normalised), in the order they
- * are sent. The axes go first when they differ; leaving the team axis keeps every team space the
- * client reached as a chosen space (`teamSpaceIds`, the home aside, are those), so the spaces
- * `next` does not tick are then removed one by one. With the team axis on in `next`, no space is
- * named: every one is reached.
+ * The requests that move a client from `current` to `next`, axes first. `stored` are the team
+ * spaces it serves one by one (every one under the team axis); `next` names none under the team axis.
  */
 export function clientAccessRequests(
-  current: ClientAccess,
+  current: ClientAxes,
   next: ClientAccess,
-  teamSpaceIds: readonly string[],
+  stored: readonly string[],
 ): ClientAccessRequest[] {
   const requests: ClientAccessRequest[] = [];
   if (!sameAxes(current, next)) {
@@ -179,21 +157,16 @@ export function clientAccessRequests(
     });
   }
   if (next.all_team_spaces) return requests;
-  const afterAxes = current.all_team_spaces ? teamSpaceIds : current.space_ids;
   for (const spaceId of next.space_ids) {
-    if (!afterAxes.includes(spaceId)) requests.push({ kind: "add", spaceId });
+    if (!stored.includes(spaceId)) requests.push({ kind: "add", spaceId });
   }
-  for (const spaceId of afterAxes) {
+  for (const spaceId of stored) {
     if (!next.space_ids.includes(spaceId)) requests.push({ kind: "remove", spaceId });
   }
   return requests;
 }
 
-/**
- * Whether the change leaves spaces the client reached, so its connections stop serving there: the
- * personal spaces no longer all reached, or a team space removed. Leaving the team axis alone
- * leaves none, since every team space stays chosen until `requests` removes it.
- */
+/** Whether the change leaves spaces the client reached, so its connections stop serving there. */
 export function accessNarrows(
   current: ClientAxes,
   next: ClientAxes,
@@ -201,33 +174,6 @@ export function accessNarrows(
 ): boolean {
   if (current.personal_spaces === "all" && next.personal_spaces !== "all") return true;
   return requests.some((request) => request.kind === "remove");
-}
-
-/** How the « Accès » column sums a client up: the one rule of `reach-summary`. */
-export function clientReachSummary(client: IntegrationClient): ReachSummary {
-  return reachSummary(client, client.space_ids, client.home_space_id);
-}
-
-/**
- * What the dialog's list shows of one team space: ticked when chosen, and locked from what is
- * STORED, never from the draft: a space the client already serves is the governor's to remove (and
- * to put back); one it does not serve needs `integrations:configure` there.
- */
-export function clientSpaceRow(
-  stored: readonly string[],
-  chosen: readonly string[],
-  spaceId: string,
-  governs: boolean,
-): { checked: boolean; disabled: boolean } {
-  return { checked: chosen.includes(spaceId), disabled: !stored.includes(spaceId) && !governs };
-}
-
-/** The team spaces the client serves one by one as stored: every one under the team axis. */
-export function storedClientSpaceIds(
-  current: ClientAccess,
-  teamSpaceIds: readonly string[],
-): readonly string[] {
-  return current.all_team_spaces ? teamSpaceIds : current.space_ids;
 }
 
 // ─────────────────────────────────────────────
@@ -304,10 +250,7 @@ export function clientDisplayName(client: IntegrationClient): string {
 /** Whose OAuth application a registration uses: one the platform provides, or the admin's own. */
 export type ClientOrigin = "platform" | "own";
 
-/**
- * The platform clients a registration homed in `homeSpaceId` may still adopt: a space adopts each
- * once (`system_client_already_adopted`), so one it holds is not offered.
- */
+/** The platform clients a registration homed in `homeSpaceId` may still adopt: a space adopts each once. */
 export function adoptableSystemClientRefs(
   offeredRefs: readonly string[],
   clients: readonly IntegrationClient[],

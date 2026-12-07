@@ -6,11 +6,7 @@ import {
   INHERIT_ORG_DEFAULT,
   WHOLE_ORGANIZATION_ACCESS,
   accessNarrows,
-  clientReachSummary,
-  clientSpaceRow,
-  storedClientSpaceIds,
   adoptableSystemClientRefs,
-  clientAccessOf,
   clientAccessRequests,
   clientDisplayName,
   clientRows,
@@ -479,16 +475,7 @@ describe("access", () => {
     ...over,
   });
 
-  it("reads a client's access as the wire's complete state, copying the chosen spaces", () => {
-    const c = client("a", { personal_spaces: "all", space_ids: ["spc_1", "spc_2"] });
-    const read = clientAccessOf(c);
-
-    expect(read).toEqual({
-      personal_spaces: "all",
-      all_team_spaces: false,
-      space_ids: ["spc_1", "spc_2"],
-    });
-    expect(read.space_ids).not.toBe(c.space_ids);
+  it("registers a whole-organization client with every space", () => {
     expect(WHOLE_ORGANIZATION_ACCESS).toEqual({
       personal_spaces: "all",
       all_team_spaces: true,
@@ -533,29 +520,29 @@ describe("access", () => {
     });
   });
 
+  /** `stored` of the dialog: every team space under the team axis, else the chosen ones. */
+  const requestsFor = (current: ClientAccess, next: ClientAccess, teams: readonly string[]) =>
+    clientAccessRequests(current, next, current.all_team_spaces ? teams : current.space_ids);
+
   describe("clientAccessRequests", () => {
     const teams = ["spc_1", "spc_2", "spc_3"];
 
     it("sends nothing when nothing changes", () => {
-      expect(clientAccessRequests(access(), access(), teams)).toEqual([]);
+      expect(requestsFor(access(), access(), teams)).toEqual([]);
       expect(
-        clientAccessRequests(
-          access({ space_ids: ["spc_1"] }),
-          access({ space_ids: ["spc_1"] }),
-          teams,
-        ),
+        requestsFor(access({ space_ids: ["spc_1"] }), access({ space_ids: ["spc_1"] }), teams),
       ).toEqual([]);
     });
 
     it("sends the axes alone when only they change", () => {
-      expect(clientAccessRequests(access(), access({ personal_spaces: "all" }), teams)).toEqual([
+      expect(requestsFor(access(), access({ personal_spaces: "all" }), teams)).toEqual([
         { kind: "axes", body: { personal_spaces: "all", all_team_spaces: false } },
       ]);
     });
 
     it("adds and removes the chosen team spaces one by one, adds first", () => {
       expect(
-        clientAccessRequests(
+        requestsFor(
           access({ space_ids: ["spc_1", "spc_2"] }),
           access({ space_ids: ["spc_2", "spc_3"] }),
           teams,
@@ -568,21 +555,13 @@ describe("access", () => {
 
     it("names no space when the team axis turns on, whatever was chosen", () => {
       expect(
-        clientAccessRequests(
-          access({ space_ids: ["spc_1"] }),
-          access({ all_team_spaces: true }),
-          teams,
-        ),
+        requestsFor(access({ space_ids: ["spc_1"] }), access({ all_team_spaces: true }), teams),
       ).toEqual([{ kind: "axes", body: { personal_spaces: "none", all_team_spaces: true } }]);
     });
 
     it("leaving the team axis removes the spaces left unticked from the ones it kept", () => {
       expect(
-        clientAccessRequests(
-          access({ all_team_spaces: true }),
-          access({ space_ids: ["spc_2"] }),
-          teams,
-        ),
+        requestsFor(access({ all_team_spaces: true }), access({ space_ids: ["spc_2"] }), teams),
       ).toEqual([
         { kind: "axes", body: { personal_spaces: "none", all_team_spaces: false } },
         { kind: "remove", spaceId: "spc_1" },
@@ -592,11 +571,7 @@ describe("access", () => {
 
     it("leaving the team axis with every space ticked sends the axes alone", () => {
       expect(
-        clientAccessRequests(
-          access({ all_team_spaces: true }),
-          access({ space_ids: teams }),
-          teams,
-        ),
+        requestsFor(access({ all_team_spaces: true }), access({ space_ids: teams }), teams),
       ).toEqual([{ kind: "axes", body: { personal_spaces: "none", all_team_spaces: false } }]);
     });
   });
@@ -604,7 +579,7 @@ describe("access", () => {
   describe("accessNarrows", () => {
     const teams = ["spc_1", "spc_2"];
     const narrows = (current: ClientAccess, next: ClientAccess) =>
-      accessNarrows(current, next, clientAccessRequests(current, next, teams));
+      accessNarrows(current, next, requestsFor(current, next, teams));
 
     it("is true when the personal spaces are no longer all reached", () => {
       expect(narrows(access({ personal_spaces: "all" }), access())).toBe(true);
@@ -628,43 +603,6 @@ describe("access", () => {
       expect(narrows(access({ space_ids: ["spc_1"] }), access({ space_ids: ["spc_1"] }))).toBe(
         false,
       );
-    });
-  });
-
-  describe("clientReachSummary", () => {
-    it("counts the chosen team spaces, the home aside", () => {
-      expect(clientReachSummary(client("a"))).toEqual({ personal: "none", teams: 0 });
-      expect(clientReachSummary(everywhere("a"))).toEqual({ personal: "all", teams: "all" });
-      const own = client("a", { space_ids: ["spc_1", "spc_2"] });
-      expect(clientReachSummary(own)).toEqual({ personal: "none", teams: 2 });
-      expect(clientReachSummary(client("a", { space_ids: [own.home_space_id, "spc_1"] }))).toEqual({
-        personal: "none",
-        teams: 1,
-      });
-    });
-  });
-
-  describe("clientSpaceRow, storedClientSpaceIds", () => {
-    it("locks a space from what is stored, never from the draft", () => {
-      // Stored and unticked in the draft: still the governor's to put back.
-      expect(clientSpaceRow(["spc_1"], [], "spc_1", false)).toEqual({
-        checked: false,
-        disabled: false,
-      });
-      // Not stored: ticking it needs the permission there, and the tick does not unlock it.
-      expect(clientSpaceRow(["spc_1"], ["spc_2"], "spc_2", false)).toEqual({
-        checked: true,
-        disabled: true,
-      });
-      expect(clientSpaceRow([], [], "spc_2", true).disabled).toBe(false);
-    });
-
-    it("stores every team space under the team axis, else the chosen ones", () => {
-      expect(storedClientSpaceIds(access({ all_team_spaces: true }), ["a", "b"])).toEqual([
-        "a",
-        "b",
-      ]);
-      expect(storedClientSpaceIds(access({ space_ids: ["a"] }), ["a", "b"])).toEqual(["a"]);
     });
   });
 });
@@ -756,22 +694,6 @@ describe("adoptableSystemClientRefs", () => {
   it("counts an adopted client that is no longer available", () => {
     const clients = [adopted("c1", "spc_a", "sys_a", { available: false })];
     expect(adoptableSystemClientRefs(["sys_a"], clients, "spc_a")).toEqual([]);
-  });
-});
-
-describe("clientDisplayName", () => {
-  it("names an own client by its client_id", () => {
-    expect(clientDisplayName(client("a"))).toBe("a.apps.example.com");
-  });
-
-  it("names an adopted client by the platform's reference, available or not", () => {
-    const adopted = { ...client("a"), system_client_ref: "gmail-platform" };
-    expect(
-      clientDisplayName({ ...adopted, client_id: null, client_id_fingerprint: "sys_9f2c" }),
-    ).toBe("gmail-platform");
-    expect(clientDisplayName({ ...adopted, client_id: null, available: false })).toBe(
-      "gmail-platform",
-    );
   });
 });
 

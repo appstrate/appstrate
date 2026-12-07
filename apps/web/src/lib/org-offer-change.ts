@@ -32,9 +32,7 @@ export const PERSONAL_SPACES_KEYS: Record<PersonalSpacesChoice, { label: string;
 
 export const NO_OFFER: OrgOffer = { personal_spaces: "none", all_team_spaces: false };
 
-/**
- * What the save sends: `null` withdraws the offer (`DELETE`), which an offer reaching nothing is.
- */
+/** What the save sends: `null` (`DELETE`) for an offer reaching nothing. */
 export function offerToWrite(offer: OrgOffer): OrgOffer | null {
   return sameAxes(offer, NO_OFFER) ? null : offer;
 }

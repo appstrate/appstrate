@@ -21,10 +21,7 @@ import {
   type ActivationGate,
 } from "../lib/catalogue-gates";
 
-/**
- * `GET /api/library`: every package and where it is PLACED. The space form
- * (`/api/spaces/{id}/library`) is the same shape narrowed to one space.
- */
+/** `GET /api/library`: every package and where it is PLACED. The space form (`/api/spaces/{id}/library`) is the same shape narrowed to one space. */
 export type LibraryResponse =
   paths["/api/library"]["get"]["responses"][200]["content"]["application/json"];
 
@@ -32,16 +29,10 @@ export type LibraryPackageItem = LibraryResponse["packages"]["agent"][number];
 
 export type LibrarySpace = LibraryResponse["spaces"][number];
 
-/**
- * Where one package sits in one space: how it got there (`via`) and whether it runs (`state`);
- * `"none"` is no row here (the deployment default is off).
- */
+/** Where one package sits in one space: how it got there (`via`) and whether it runs (`state`); `"none"` is no row here (the deployment default is off). */
 export type LibraryPlacement = LibraryPackageItem["placements"][number];
 
-/**
- * `GET /api/library`, graded by the server (an admin's whole map, else the union of the caller's
- * spaces); `enabled: false` reads nothing.
- */
+/** `GET /api/library`, graded by the server (an admin's whole map, else the union of the caller's spaces); `enabled: false` reads nothing. */
 export function useCatalogueLibrary({ enabled = true }: { enabled?: boolean } = {}) {
   const scope = useOrgOnlyScope();
   return $api.useQuery(
@@ -147,10 +138,10 @@ export function useInvalidatePackageActivation() {
 }
 
 /**
- * Activate / deactivate a package in one space, for every package family (`POST
- * /api/spaces/{id}/packages`, `DELETE .../{scope}/{name}`). `active: true` upserts (places,
- * sharing from home when allowed) and switches on; `false` switches off and keeps the row and its
- * settings. `chained` leaves the refresh and the failure to a caller chaining several writes.
+ * Activate / deactivate a package in one space, for every package family (`POST /api/spaces/{id}/packages`,
+ * `DELETE .../{scope}/{name}`). `active: true` upserts (places, sharing from home when allowed) and
+ * switches on; `false` switches off and keeps the row and its settings.
+ * `chained` leaves the refresh and the failure to a caller chaining several writes.
  */
 export function useSetPackageActive({ chained }: { chained?: true } = {}) {
   const { t } = useTranslation("settings");
@@ -284,10 +275,7 @@ export function usePackagePlacement(packageId: string, { enabled = true } = {}) 
   };
 }
 
-/**
- * The working space's « Activer »: whether its library row lets the reader switch it on, and the
- * act.
- */
+/** The working space's « Activer »: whether its library row lets the reader switch it on, and the act. */
 export function usePackageActivation(
   packageId: string,
   { enabled = true }: { enabled?: boolean } = {},
@@ -354,10 +342,7 @@ export async function setOrgOffer(packageId: string, offer: OrgOffer | null) {
   return data?.warnings ?? [];
 }
 
-/**
- * Offers each package of `requests` in turn (one `PUT …/org-offer` each), then refreshes every
- * package cache.
- */
+/** Offers each package of `requests` in turn (one `PUT …/org-offer` each), then refreshes every package cache. */
 export function useOfferOrgClosure() {
   const invalidate = useInvalidatePackageActivation();
   return useMutation({

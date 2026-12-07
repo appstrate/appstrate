@@ -8,8 +8,9 @@ import { Button } from "@appstrate/ui/components/button";
 import { Checkbox } from "@appstrate/ui/components/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@appstrate/ui/components/popover";
 import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
-import { ReachEditor, type TeamSpace } from "../reach-editor";
-import { reachSummary, reachSummaryText } from "../../lib/reach-summary";
+import { ReachEditor } from "../reach-editor";
+import type { TeamSpace } from "../../lib/team-space";
+import { reachSummaryText } from "../../lib/reach-summary";
 
 /**
  * The spaces a connection is shared into. Which controls show is decided by the caller from the
@@ -120,11 +121,9 @@ export function ConnectionShareEditor({
           <span className="truncate">
             {reachSummaryText(
               t,
-              reachSummary(
-                { personal_spaces: "none", all_team_spaces: allTeamSpaces },
-                sharedSpaceIds,
-                null,
-              ),
+              { personal_spaces: "none", all_team_spaces: allTeamSpaces },
+              sharedSpaceIds,
+              null,
               t("integration.connection.share.none"),
             )}
           </span>

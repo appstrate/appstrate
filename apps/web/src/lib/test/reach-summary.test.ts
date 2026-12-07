@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "bun:test";
 import i18n, { i18nReady } from "../../i18n.ts";
-import { reachSummary, reachSummaryText, sameAxes, type ReachAxes } from "../reach-summary.ts";
+import { reachSummaryText, sameAxes, type ReachAxes } from "../reach-summary.ts";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -12,8 +12,8 @@ const axes = (over: Partial<ReachAxes> = {}): ReachAxes => ({
   all_team_spaces: false,
   ...over,
 });
-const text = (summary: ReturnType<typeof reachSummary>) =>
-  reachSummaryText(i18n.t.bind(i18n), summary, "nulle part");
+const text = (a: ReachAxes, chosen: string[] = [], home: string | null = null) =>
+  reachSummaryText(i18n.t.bind(i18n), a, chosen, home, "nulle part");
 
 describe("sameAxes", () => {
   it("compares both axes", () => {
@@ -25,35 +25,26 @@ describe("sameAxes", () => {
   });
 });
 
-describe("reachSummary", () => {
-  it("counts the chosen team spaces once each, the home never", () => {
-    expect(reachSummary(axes(), ["a", "b", "a", "home"], "home")).toEqual({
-      personal: "none",
-      teams: 2,
-    });
-    expect(reachSummary(axes(), ["home"], "home").teams).toBe(0);
-    expect(reachSummary(axes(), ["a"], null).teams).toBe(1);
-  });
-
-  it("names every team space whatever was chosen", () => {
-    expect(reachSummary(axes({ all_team_spaces: true }), ["a"], null).teams).toBe("all");
-  });
-});
-
 describe("reachSummaryText", () => {
   it("says everywhere, or joins the personal and team parts, one rule for every subject", () => {
-    expect(text({ personal: "all", teams: "all" })).toBe("Tous les espaces");
-    expect(text({ personal: "admins", teams: "all" })).toBe(
+    expect(text(axes({ personal_spaces: "all", all_team_spaces: true }))).toBe("Tous les espaces");
+    expect(text(axes({ personal_spaces: "admins", all_team_spaces: true }))).toBe(
       "Espaces personnels des administrateurs · Tous les espaces d'équipe",
     );
-    expect(text({ personal: "all", teams: 2 })).toBe(
+    expect(text(axes({ personal_spaces: "all" }), ["a", "b"])).toBe(
       "Tous les espaces personnels · 2 espaces d'équipe",
     );
-    expect(text({ personal: "none", teams: 1 })).toBe("1 espace d'équipe");
+    expect(text(axes(), ["a"])).toBe("1 espace d'équipe");
+  });
+
+  it("counts the chosen team spaces once each, the home never, and none when all are reached", () => {
+    expect(text(axes(), ["a", "b", "a", "home"], "home")).toBe("2 espaces d'équipe");
+    expect(text(axes({ all_team_spaces: true }), ["a"])).toBe("Tous les espaces d'équipe");
   });
 
   it("never says nobody for an axis that reaches people, and says the empty case in the caller's words", () => {
-    expect(text({ personal: "none", teams: "all" })).toBe("Tous les espaces d'équipe");
-    expect(text({ personal: "none", teams: 0 })).toBe("nulle part");
+    expect(text(axes({ all_team_spaces: true }))).toBe("Tous les espaces d'équipe");
+    expect(text(axes())).toBe("nulle part");
+    expect(text(axes(), ["home"], "home")).toBe("nulle part");
   });
 });
