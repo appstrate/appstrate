@@ -37,8 +37,8 @@ import {
 } from "../../../src/services/space-packages.ts";
 import { createVersionFromDraft } from "../../../src/services/package-versions.ts";
 import { _setRunLimitsForTesting } from "../../../src/services/run-limits.ts";
-import { assertDbCount } from "../../helpers/assertions.ts";
-import { packages, packageVersions, runs, schedules } from "@appstrate/db/schema";
+import { assertDbCount, expectDbViolation } from "../../helpers/assertions.ts";
+import { packages, packageVersions, runs, schedules, spacePackages } from "@appstrate/db/schema";
 import { addMemory, upsertPinned } from "../../../src/services/state/package-persistence.ts";
 import { resolveEffectiveInput } from "../../../src/services/input-resolution.ts";
 import { type ScheduleWriteSnapshot } from "../../../src/services/scheduler.ts";
@@ -1820,7 +1820,7 @@ describe("Agents API", () => {
         run_size: null,
         effective_size: "m",
         default_size: "m",
-        max_run_size: "m",
+        applied: false,
         sizes: [
           { size: "s", memory_mb: 1024, cpu: 1, allowed: true },
           { size: "m", memory_mb: 2048, cpu: 2, allowed: true },
@@ -1854,17 +1854,28 @@ describe("Agents API", () => {
       expect((await getSpacePackageSettings(spaceScope(), AGENT)).runSize).toBeNull();
     });
 
+    it("refuses a size outside the catalogue at the database (space_packages_run_size_valid)", async () => {
+      await put({ run_size: "s" });
+      await expectDbViolation(
+        db
+          .update(spacePackages)
+          .set({ runSize: "xxl" as "xl" })
+          .where(
+            and(eq(spacePackages.spaceId, ctx.defaultSpaceId), eq(spacePackages.packageId, AGENT)),
+          ),
+        /space_packages_run_size_valid/,
+      );
+    });
+
     it("accepts a larger size under a raised ceiling", async () => {
       _setRunLimitsForTesting({ max_run_size: "xl" }, {});
       const res = await put({ run_size: "xl" });
       expect(res.status).toBe(200);
       const body = (await res.json()) as {
         effective_size: string;
-        max_run_size: string;
         sizes: { allowed: boolean }[];
       };
       expect(body.effective_size).toBe("xl");
-      expect(body.max_run_size).toBe("xl");
       expect(body.sizes.every((size) => size.allowed)).toBe(true);
     });
 
@@ -1875,7 +1886,7 @@ describe("Agents API", () => {
       expect(await (await get()).json()).toMatchObject({
         run_size: "l",
         effective_size: "s",
-        max_run_size: "s",
+        default_size: "s",
       });
     });
 

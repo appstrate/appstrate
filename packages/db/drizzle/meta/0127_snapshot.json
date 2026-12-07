@@ -3664,6 +3664,10 @@
         "space_packages_oauth_client_defaults_shape": {
           "name": "space_packages_oauth_client_defaults_shape",
           "value": "jsonb_typeof(\"space_packages\".\"oauth_client_defaults\") = 'object' AND NOT jsonb_path_exists(\"space_packages\".\"oauth_client_defaults\", '$.* ? (@.type() <> \"string\")')"
+        },
+        "space_packages_run_size_valid": {
+          "name": "space_packages_run_size_valid",
+          "value": "run_size IS NULL OR run_size IN ('s', 'm', 'l', 'xl')"
         }
       },
       "isRLSEnabled": false

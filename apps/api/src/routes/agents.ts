@@ -67,6 +67,8 @@ import { toBundleApiError } from "../services/run-launcher/bundle-error-mapping.
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
 import { describeRunSizes, runSizeSchema } from "../services/run-limits.ts";
+import { getExecutionMode } from "../infra/mode.ts";
+import { orchestratorAgentResources } from "../services/orchestrator/registry.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import {
   modelGenerationSettingsSchema,
@@ -497,7 +499,7 @@ export function createAgentsRouter() {
     async (c) => {
       const agent = c.get("package");
       const { runSize } = await getSpacePackageSettings(getSpaceScope(c), agent.id);
-      return c.json(describeRunSizes(runSize));
+      return c.json(describeRunSizes(runSize, orchestratorAgentResources(getExecutionMode())));
     },
   );
 
@@ -521,7 +523,7 @@ export function createAgentsRouter() {
       });
 
       const { runSize } = await getSpacePackageSettings(scope, agent.id);
-      return c.json(describeRunSizes(runSize));
+      return c.json(describeRunSizes(runSize, orchestratorAgentResources(getExecutionMode())));
     },
   );
 

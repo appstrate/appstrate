@@ -12,7 +12,7 @@ const RUN_SIZE = { type: "string", enum: [...RUN_SIZES] };
 /** The run-size resource of an agent in a space, answered by both verbs of `…/run-size`. */
 const AGENT_RUN_SIZE_RESPONSE = {
   type: "object",
-  required: ["run_size", "effective_size", "default_size", "max_run_size", "sizes"],
+  required: ["run_size", "effective_size", "default_size", "applied", "sizes"],
   properties: {
     run_size: {
       type: ["string", "null"],
@@ -24,8 +24,16 @@ const AGENT_RUN_SIZE_RESPONSE = {
       description:
         "The size a run launched now gets: the stored or default size, held under the ceiling.",
     },
-    default_size: RUN_SIZE,
-    max_run_size: { ...RUN_SIZE, description: "The largest size this instance allows." },
+    default_size: {
+      ...RUN_SIZE,
+      description:
+        "The size a run gets on this instance when nothing is stored: the default size, held under the ceiling.",
+    },
+    applied: {
+      type: "boolean",
+      description:
+        "Whether this instance's execution backend applies run sizes; when false the size is stored but changes no run's memory or CPU.",
+    },
     sizes: {
       type: "array",
       description: "Every size, smallest first.",
@@ -34,8 +42,12 @@ const AGENT_RUN_SIZE_RESPONSE = {
         required: ["size", "memory_mb", "cpu", "allowed"],
         properties: {
           size: RUN_SIZE,
-          memory_mb: { type: "integer" },
-          cpu: { type: "number" },
+          memory_mb: { type: "integer", description: "Memory allocated to this size, in MiB." },
+          cpu: {
+            type: "number",
+            description:
+              "CPUs allocated to this size; a backend with a lower CPU ceiling holds the run under it.",
+          },
           allowed: { type: "boolean", description: "Whether the instance ceiling allows it." },
         },
       },

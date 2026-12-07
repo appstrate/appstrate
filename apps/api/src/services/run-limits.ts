@@ -46,7 +46,7 @@ const RUN_SIZE_ALLOCATIONS: Readonly<Record<RunSize, AgentResourceAllocation>> =
   xl: { memoryMb: 8192, cpu: 4 },
 };
 
-/** The size of a run whose agent has none configured in its space. */
+/** The size of a run whose agent has none configured in its space, when the ceiling allows it. */
 export const DEFAULT_RUN_SIZE: RunSize = "m";
 
 const platformRunLimitsSchema = z
@@ -226,7 +226,7 @@ export interface RunSizeSettings {
   readonly run_size: RunSize | null;
   readonly effective_size: RunSize;
   readonly default_size: RunSize;
-  readonly max_run_size: RunSize;
+  readonly applied: boolean;
   readonly sizes: readonly {
     readonly size: RunSize;
     readonly memory_mb: number;
@@ -237,18 +237,20 @@ export interface RunSizeSettings {
 
 /**
  * The run-size resource of an agent in a space: its stored size, the size a
- * run gets, and every size of the catalogue with its allocation and whether
- * the operator ceiling allows it.
+ * run gets, the size a run gets with nothing stored, whether the backend
+ * applies sizes at all, and every size of the catalogue with its allocation
+ * and whether the operator ceiling allows it.
  */
 export function describeRunSizes(
   configuredSize: RunSize | null,
+  backendCapabilities: OrchestratorAgentResourceCapabilities | undefined,
   policy: AgentResourcePolicy = getPlatformRunLimits(),
 ): RunSizeSettings {
   return {
     run_size: configuredSize,
     effective_size: effectiveRunSize(configuredSize, policy),
-    default_size: DEFAULT_RUN_SIZE,
-    max_run_size: policy.max_run_size,
+    default_size: effectiveRunSize(null, policy),
+    applied: backendCapabilities !== undefined,
     sizes: RUN_SIZES.map((size) => ({
       size,
       memory_mb: RUN_SIZE_ALLOCATIONS[size].memoryMb,

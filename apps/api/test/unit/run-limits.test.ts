@@ -231,11 +231,11 @@ describe("assertRunSizeAllowed", () => {
 
 describe("describeRunSizes", () => {
   it("lists every size, smallest first, with its allocation and the ceiling's verdict", () => {
-    expect(describeRunSizes(null, { max_run_size: "m" })).toEqual({
+    expect(describeRunSizes(null, undefined, { max_run_size: "m" })).toEqual({
       run_size: null,
       effective_size: "m",
       default_size: DEFAULT_RUN_SIZE,
-      max_run_size: "m",
+      applied: false,
       sizes: [
         { size: "s", memory_mb: 1024, cpu: 1, allowed: true },
         { size: "m", memory_mb: 2048, cpu: 2, allowed: true },
@@ -246,21 +246,34 @@ describe("describeRunSizes", () => {
   });
 
   it("reports the stored size as the effective one when the ceiling allows it", () => {
-    const described = describeRunSizes("xl", { max_run_size: "xl" });
+    const described = describeRunSizes("xl", undefined, { max_run_size: "xl" });
     expect(described.run_size).toBe("xl");
     expect(described.effective_size).toBe("xl");
   });
 
   it("keeps a stored size above the ceiling and reports the ceiling as effective", () => {
-    const described = describeRunSizes("xl", { max_run_size: "l" });
+    const described = describeRunSizes("xl", undefined, { max_run_size: "l" });
     expect(described.run_size).toBe("xl");
     expect(described.effective_size).toBe("l");
+  });
+
+  it("reports the default held under a ceiling below it", () => {
+    const described = describeRunSizes(null, undefined, { max_run_size: "s" });
+    expect(described.default_size).toBe("s");
+    expect(described.effective_size).toBe("s");
+  });
+
+  it("is applied only when the backend declares agent resource semantics", () => {
+    expect(describeRunSizes(null, undefined, { max_run_size: "m" }).applied).toBe(false);
+    expect(describeRunSizes(null, { semantics: "limits" }, { max_run_size: "m" }).applied).toBe(
+      true,
+    );
   });
 
   it("agrees with resolveAgentResources on the effective size", () => {
     for (const max of RUN_SIZES) {
       for (const configured of [null, ...RUN_SIZES]) {
-        const described = describeRunSizes(configured, { max_run_size: max });
+        const described = describeRunSizes(configured, undefined, { max_run_size: max });
         const entry = described.sizes.find((s) => s.size === described.effective_size);
         expect({ memoryMb: entry?.memory_mb, cpu: entry?.cpu }).toEqual(
           resolveAgentResources(configured, { max_run_size: max }).effective,

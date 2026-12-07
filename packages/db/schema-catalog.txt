@@ -1105,6 +1105,7 @@ constraint space_members space_members_space_id_user_id_pk PRIMARY KEY (space_id
 constraint space_members space_members_user_id_user_id_fk FOREIGN KEY (user_id) REFERENCES "user"(id) ON DELETE CASCADE
 constraint space_packages space_packages_oauth_client_defaults_shape CHECK (((jsonb_typeof(oauth_client_defaults) = 'object'::text) AND (NOT jsonb_path_exists(oauth_client_defaults, '$.*?(@.type() != "string")'::jsonpath))))
 constraint space_packages space_packages_package_id_packages_id_fk FOREIGN KEY (package_id) REFERENCES packages(id) ON DELETE CASCADE
+constraint space_packages space_packages_run_size_valid CHECK (((run_size IS NULL) OR (run_size = ANY (ARRAY['s'::text, 'm'::text, 'l'::text, 'xl'::text]))))
 constraint space_packages space_packages_shared_by_user_id_fk FOREIGN KEY (shared_by) REFERENCES "user"(id) ON DELETE SET NULL
 constraint space_packages space_packages_space_id_package_id_pk PRIMARY KEY (space_id, package_id)
 constraint space_packages space_packages_space_id_spaces_id_fk FOREIGN KEY (space_id) REFERENCES spaces(id) ON DELETE CASCADE

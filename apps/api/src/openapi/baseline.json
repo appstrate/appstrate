@@ -1327,13 +1327,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "run_size",
-                    "effective_size",
-                    "default_size",
-                    "max_run_size",
-                    "sizes"
-                  ],
+                  "required": ["run_size", "effective_size", "default_size", "applied", "sizes"],
                   "properties": {
                     "run_size": {
                       "type": ["string", "null"],
@@ -1347,12 +1341,12 @@
                     },
                     "default_size": {
                       "type": "string",
-                      "enum": ["s", "m", "l", "xl"]
-                    },
-                    "max_run_size": {
-                      "type": "string",
                       "enum": ["s", "m", "l", "xl"],
-                      "description": "The largest size this instance allows."
+                      "description": "The size a run gets on this instance when nothing is stored: the default size, held under the ceiling."
+                    },
+                    "applied": {
+                      "type": "boolean",
+                      "description": "Whether this instance's execution backend applies run sizes; when false the size is stored but changes no run's memory or CPU."
                     },
                     "sizes": {
                       "type": "array",
@@ -1366,10 +1360,12 @@
                             "enum": ["s", "m", "l", "xl"]
                           },
                           "memory_mb": {
-                            "type": "integer"
+                            "type": "integer",
+                            "description": "Memory allocated to this size, in MiB."
                           },
                           "cpu": {
-                            "type": "number"
+                            "type": "number",
+                            "description": "CPUs allocated to this size; a backend with a lower CPU ceiling holds the run under it."
                           },
                           "allowed": {
                             "type": "boolean",
@@ -1447,13 +1443,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "run_size",
-                    "effective_size",
-                    "default_size",
-                    "max_run_size",
-                    "sizes"
-                  ],
+                  "required": ["run_size", "effective_size", "default_size", "applied", "sizes"],
                   "properties": {
                     "run_size": {
                       "type": ["string", "null"],
@@ -1467,12 +1457,12 @@
                     },
                     "default_size": {
                       "type": "string",
-                      "enum": ["s", "m", "l", "xl"]
-                    },
-                    "max_run_size": {
-                      "type": "string",
                       "enum": ["s", "m", "l", "xl"],
-                      "description": "The largest size this instance allows."
+                      "description": "The size a run gets on this instance when nothing is stored: the default size, held under the ceiling."
+                    },
+                    "applied": {
+                      "type": "boolean",
+                      "description": "Whether this instance's execution backend applies run sizes; when false the size is stored but changes no run's memory or CPU."
                     },
                     "sizes": {
                       "type": "array",
@@ -1486,10 +1476,12 @@
                             "enum": ["s", "m", "l", "xl"]
                           },
                           "memory_mb": {
-                            "type": "integer"
+                            "type": "integer",
+                            "description": "Memory allocated to this size, in MiB."
                           },
                           "cpu": {
-                            "type": "number"
+                            "type": "number",
+                            "description": "CPUs allocated to this size; a backend with a lower CPU ceiling holds the run under it."
                           },
                           "allowed": {
                             "type": "boolean",

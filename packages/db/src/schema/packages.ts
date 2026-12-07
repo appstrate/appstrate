@@ -125,6 +125,10 @@ export const spacePackages = pgTable(
       "space_packages_oauth_client_defaults_shape",
       sql`jsonb_typeof(${table.oauthClientDefaults}) = 'object' AND NOT jsonb_path_exists(${table.oauthClientDefaults}, '$.* ? (@.type() <> "string")')`,
     ),
+    check(
+      "space_packages_run_size_valid",
+      sql`run_size IS NULL OR run_size IN (${sql.raw(RUN_SIZES.map((v) => `'${v}'`).join(", "))})`,
+    ),
   ],
 );
 

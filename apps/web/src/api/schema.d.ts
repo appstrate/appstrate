@@ -10520,18 +10520,20 @@ export interface operations {
                          * @enum {string}
                          */
                         effective_size: "s" | "m" | "l" | "xl";
-                        /** @enum {string} */
-                        default_size: "s" | "m" | "l" | "xl";
                         /**
-                         * @description The largest size this instance allows.
+                         * @description The size a run gets on this instance when nothing is stored: the default size, held under the ceiling.
                          * @enum {string}
                          */
-                        max_run_size: "s" | "m" | "l" | "xl";
+                        default_size: "s" | "m" | "l" | "xl";
+                        /** @description Whether this instance's execution backend applies run sizes; when false the size is stored but changes no run's memory or CPU. */
+                        applied: boolean;
                         /** @description Every size, smallest first. */
                         sizes: {
                             /** @enum {string} */
                             size: "s" | "m" | "l" | "xl";
+                            /** @description Memory allocated to this size, in MiB. */
                             memory_mb: number;
+                            /** @description CPUs allocated to this size; a backend with a lower CPU ceiling holds the run under it. */
                             cpu: number;
                             /** @description Whether the instance ceiling allows it. */
                             allowed: boolean;
@@ -10592,18 +10594,20 @@ export interface operations {
                          * @enum {string}
                          */
                         effective_size: "s" | "m" | "l" | "xl";
-                        /** @enum {string} */
-                        default_size: "s" | "m" | "l" | "xl";
                         /**
-                         * @description The largest size this instance allows.
+                         * @description The size a run gets on this instance when nothing is stored: the default size, held under the ceiling.
                          * @enum {string}
                          */
-                        max_run_size: "s" | "m" | "l" | "xl";
+                        default_size: "s" | "m" | "l" | "xl";
+                        /** @description Whether this instance's execution backend applies run sizes; when false the size is stored but changes no run's memory or CPU. */
+                        applied: boolean;
                         /** @description Every size, smallest first. */
                         sizes: {
                             /** @enum {string} */
                             size: "s" | "m" | "l" | "xl";
+                            /** @description Memory allocated to this size, in MiB. */
                             memory_mb: number;
+                            /** @description CPUs allocated to this size; a backend with a lower CPU ceiling holds the run under it. */
                             cpu: number;
                             /** @description Whether the instance ceiling allows it. */
                             allowed: boolean;
