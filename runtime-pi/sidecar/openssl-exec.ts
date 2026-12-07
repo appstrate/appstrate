@@ -187,12 +187,9 @@ interface MintLeafCertResult {
  * `openssl` arguments that write a fresh ECDSA P-256 private key (PKCS#8 PEM)
  * to `keyPath`.
  *
- * P-256 rather than RSA-2048: the run CA and every leaf are minted on the
- * run-boot critical path, and RSA key generation is a prime search whose cost
- * is both large and erratic (hundreds of ms to over a second per key on a
- * shared-CPU host), where an EC key is a single scalar. Every TLS stack a
- * runner can ship (OpenSSL, BoringSSL, rustls, Go, Node, Python) verifies
- * ECDSA P-256 chains.
+ * P-256: the run CA and every leaf are minted on the run-boot critical path,
+ * and an EC key is a single scalar where an RSA key is a prime search of
+ * erratic cost. Every TLS stack a runner can ship verifies ECDSA P-256 chains.
  */
 export function ecKeygenArgs(keyPath: string): string[] {
   return ["genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", keyPath];
