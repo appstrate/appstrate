@@ -50,6 +50,7 @@ import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
 import { actorFromIds } from "../lib/actor.ts";
 import { disableForeignSchedules } from "./schedules-naming-connection.ts";
 import { materializeTeamAxis, sharedInto } from "./connection-reach.ts";
+import { reachesSpaceSql } from "./space-reach.ts";
 
 /** Resolve a known email without exposing the organization's member directory. */
 export async function resolveOrgMemberEmail(orgId: string, email: string): Promise<string> {
@@ -599,7 +600,8 @@ export async function assertConnectionShareable(
 
 /**
  * Share-lock, in id order, every space of `orgId` `userId` shares a connection into — the org
- * role change's side of {@link lockSpaceRow}; the caller's member lock keeps that set fixed.
+ * role change's side of {@link lockSpaceRow}; the caller's member lock keeps that set fixed. The
+ * reach rule without the minting client's narrowing (`sharedInto`): a superset, which is enough.
  */
 export async function lockSpacesOfSharedConnections(
   tx: Tx,
@@ -608,14 +610,20 @@ export async function lockSpacesOfSharedConnections(
 ): Promise<void> {
   const c = integrationConnections;
   const s = integrationConnectionShares;
+  const reached = reachesSpaceSql(spaces.id, {
+    org: c.orgId,
+    personal: sql`FALSE`,
+    team: c.allTeamSpaces,
+    chosen: (space) =>
+      sql`EXISTS (SELECT 1 FROM ${s} WHERE ${s.connectionId} = ${c.id} AND ${s.spaceId} = ${space})`,
+  });
   await tx
     .select({ id: spaces.id })
     .from(spaces)
     .where(
       and(
         eq(spaces.orgId, orgId),
-        sql`(${spaces.id} IN (SELECT ${s.spaceId} FROM ${s} INNER JOIN ${c} ON ${c.id} = ${s.connectionId} WHERE ${c.userId} = ${userId})
-          OR (${spaces.ownerUserId} IS NULL AND EXISTS (SELECT 1 FROM ${c} WHERE ${c.userId} = ${userId} AND ${c.orgId} = ${spaces.orgId} AND ${c.allTeamSpaces})))`,
+        sql`EXISTS (SELECT 1 FROM ${c} WHERE ${c.userId} = ${userId} AND ${reached})`,
       ),
     )
     .orderBy(asc(spaces.id))

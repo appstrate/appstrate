@@ -21,6 +21,7 @@ import {
 import { personalOf } from "../../helpers/personal-space.ts";
 import { seedSpace } from "../../helpers/seed.ts";
 import { apiIntegrationManifest } from "../../helpers/integration-manifests.ts";
+import { getLatestVersionId } from "../../../src/services/package-versions.ts";
 
 const app = getTestApp();
 
@@ -215,6 +216,7 @@ describe("first publish of a team-space integration", () => {
 
   it("offers nothing for an integration homed in a personal space", async () => {
     await createIntegration("1.0.0", (await personalOf(ctx)).id);
+    expect(await getLatestVersionId(ID)).not.toBeNull();
     expect(await offerRow()).toBeUndefined();
   });
 

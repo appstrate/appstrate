@@ -546,7 +546,7 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
     [["DELETE"], "/api/packages/{scope}/{name}/shares/{spaceId}"],
   ]),
   ...rowDecided(
-    "`assertPackageOfferAccess` for an axis (an owner or admin session, plus `<type>:share` in the package's home), `<type>:share` in the home for `space_ids`",
+    "`<type>:share` in the package's home, plus `callerMayOffer` (an owner or admin session) for an axis; a system package takes `callerMayOffer` alone",
     [[["PUT"], "/api/packages/{scope}/{name}/access"]],
   ),
   ...rowDecided("`loadFileExplorerPackage`: placement and `<type>:read`; a draft asks its home", [

@@ -35,6 +35,11 @@ export interface ReachSpace {
   kind: SpaceKind;
 }
 
+/** A space row's kind: personal when a member owns it. */
+export function spaceKind(row: { ownerUserId: string | null }): SpaceKind {
+  return row.ownerUserId === null ? "team" : "personal";
+}
+
 /** Do the axes alone reach a space of this kind? */
 export function reachesKind(axes: ReachAxes, kind: SpaceKind): boolean {
   return kind === "team" ? axes.allTeamSpaces : axes.allPersonalSpaces;
@@ -54,10 +59,7 @@ export async function loadReachSpaces(orgId: string, executor: DbOrTx): Promise<
     .from(spaces)
     .where(eq(spaces.orgId, orgId))
     .orderBy(asc(spaces.id));
-  return rows.map((row) => ({
-    id: row.id,
-    kind: row.ownerUserId === null ? "team" : "personal",
-  }));
+  return rows.map((row) => ({ id: row.id, kind: spaceKind(row) }));
 }
 
 /** What reaches, as columns (or SQL) of the outer query. */

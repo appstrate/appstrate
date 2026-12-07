@@ -11,7 +11,8 @@ import { db } from "@appstrate/db/client";
 import { organizationMembers, packages, spacePackages, spaces, user } from "@appstrate/db/schema";
 import { conflict, forbidden, notFound } from "../lib/errors.ts";
 import { loadPlaceablePackage, placePackage, type PlacementAuthority } from "./space-packages.ts";
-import { listOrgOffers, withdrawPlacement } from "./package-placement.ts";
+import { listOffersReachingSpace, withdrawPlacements } from "./package-placement.ts";
+import { lockOrganizationRow } from "../lib/db-helpers.ts";
 import { isActiveWithoutRow } from "./package-activation.ts";
 import type { PlacementRemovalAuthority } from "../lib/package-access.ts";
 
@@ -73,7 +74,7 @@ export async function sharePackage(params: {
 }
 
 /**
- * Withdraw a placement outside the home ({@link withdrawPlacement}).
+ * Withdraw a placement outside the home ({@link withdrawPlacements}).
  *
  * @returns the authority that withdrew it and the disabled schedules, whose
  *   jobs the caller removes once committed.
@@ -114,16 +115,20 @@ export async function revokePackageShare(params: {
       .where(and(eq(spaces.id, spaceId), eq(spaces.orgId, orgId), isNull(spaces.ownerUserId)))
       .limit(1);
     if (!target) throw notPlaced();
-    // The package lock held above excludes `PUT …/access`, which reads the axis under it.
-    if ((await listOrgOffers(orgId, [packageId], tx)).get(packageId)?.allTeamSpaces) {
+    // Behind the organization row, as every reach reader; the package lock above excludes
+    // `PUT …/access` too.
+    await lockOrganizationRow(tx, orgId, "share");
+    if ((await listOffersReachingSpace(spaceId, [packageId], tx)).has(packageId)) {
       throw conflict(
         "space_covered_by_axis",
         "The offer's team axis reaches this space. Turn the axis off with PUT /api/packages/{scope}/{name}/access to choose spaces one by one.",
       );
     }
-    const { removed, disabledScheduleIds } = await withdrawPlacement(tx, orgId, packageId, spaceId);
+    const { removedSpaceIds, disabledScheduleIds } = await withdrawPlacements(tx, packageId, [
+      spaceId,
+    ]);
     // Thrown so the schedules' disable rolls back too.
-    if (!removed) throw notPlaced();
+    if (removedSpaceIds.length === 0) throw notPlaced();
     return { authority, disabledScheduleIds };
   });
 }

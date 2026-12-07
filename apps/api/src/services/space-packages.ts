@@ -213,11 +213,13 @@ export interface PlacementAuthority {
  * no longer governs the package learns nothing), 409 `share_target_is_home`,
  * 409 `personal_space_takes_offers_only` for any personal target, 409
  * `package_has_no_version`. `pkg` comes from `loadPlaceablePackage` for `spaceId` in this
- * transaction. Returns `null` when a row already existed (left untouched).
+ * transaction. A new row lands ON where the package already runs without one (the default or an
+ * offer), else as `params.enabled` says. Returns `null` when a row already existed (left
+ * untouched).
  */
 export async function placePackage(
   tx: Tx,
-  pkg: { id: string; homeSpaceId: string | null; inPersonalSpace: boolean },
+  pkg: ActivatablePackage & { homeSpaceId: string | null; inPersonalSpace: boolean },
   spaceId: string,
   params: PlacementAuthority & { enabled: boolean },
 ) {
@@ -235,7 +237,10 @@ export async function placePackage(
   // A share never lands in a personal space: only the offer reaches it.
   if (pkg.inPersonalSpace) throw personalSpaceTakesOffersOnly(pkg.id);
   await assertHasPublishedVersion(pkg.id, tx);
-  return upsertPlacement(tx, pkg.id, spaceId, params);
+  return upsertPlacement(tx, pkg.id, spaceId, {
+    sharedBy: params.sharedBy,
+    enabled: params.enabled || isActiveWithoutRow(pkg),
+  });
 }
 
 /** {@link placePackage}'s write, preconditions settled by the caller. An existing row not placed by the offer is untouched and not returned. */

@@ -271,6 +271,32 @@ describe("PUT /api/packages/{scope}/{name}/access: who may offer", () => {
     await expectProblem(await offer(headers, AGENT), 409, { code: "package_has_no_version" });
   });
 
+  it("asks for a published version whenever the offer reaches a new kind of space, not only when it is created", async () => {
+    const headers = admin.headers(teamId);
+    expect((await offer(headers, AGENT, PERSONAL)).status).toBe(200);
+    const deleted = await app.request(`/api/packages/agents/${AGENT}/versions/0.1.0`, {
+      method: "DELETE",
+      headers,
+    });
+    expect(deleted.status, await deleted.clone().text()).toBe(204);
+    await expectProblem(await offer(headers, AGENT, EVERYWHERE), 409, {
+      code: "package_has_no_version",
+    });
+    expect(await offerRows(AGENT)).toMatchObject([
+      { allPersonalSpaces: true, allTeamSpaces: false },
+    ]);
+  });
+
+  it("refuses space_ids for a system package as a malformed body", async () => {
+    const a = await teamSpace("A");
+    await expectProblem(await offer(authHeaders(ctx), CATALOG_SSH, PERSONAL, [a]), 400, {
+      code: "invalid_request",
+      param: "space_ids",
+    });
+    expect(await offerRows(CATALOG_SSH)).toHaveLength(0);
+    expect(await rowIn(a, CATALOG_SSH)).toBeUndefined();
+  });
+
   it("refuses a plain member, whatever the package", async () => {
     const res = await offer(member.headers(), AGENT);
     expect([403, 404]).toContain(res.status);
@@ -723,6 +749,38 @@ describe("the spaces chosen one by one", () => {
     expect(await auditsOf()).toHaveLength(0);
   });
 
+  it("lands ON where the offer already runs the package, through either door, whatever the caller may do there", async () => {
+    const viaAccess = await teamSpace("Via access");
+    const viaShare = await teamSpace("Via share");
+    const builder = await sharer("operator", viaAccess);
+    await seedSpaceMember({ spaceId: viaShare, userId: builder.userId, presetRole: "operator" });
+    await seedOrgOffer(ctx.orgId, AGENT, { allPersonalSpaces: false, allTeamSpaces: true });
+
+    const res = await offer(builder.headers(teamId), AGENT, TEAMS, [viaAccess]);
+    expect(res.status, await res.clone().text()).toBe(200);
+    const shared = await app.request(`/api/packages/${AGENT}/shares`, {
+      method: "POST",
+      headers: { ...builder.headers(teamId), "Content-Type": "application/json" },
+      body: JSON.stringify({ spaceId: viaShare }),
+    });
+    expect(shared.status, await shared.clone().text()).toBe(201);
+    for (const spaceId of [viaAccess, viaShare]) {
+      expect(await rowIn(spaceId, AGENT)).toMatchObject({ enabled: true, placedByOffer: false });
+      expect(await activeIn(spaceId)).toBe(true);
+    }
+    expect(
+      await db.select().from(auditEvents).where(eq(auditEvents.action, "package.activated")),
+    ).toHaveLength(0);
+  });
+
+  it("answers 404 for a space the caller cannot see even when it holds a placement", async () => {
+    const hidden = await teamSpace("Hidden", "closed");
+    await seedPackageShare(hidden, AGENT, ctx.user.id);
+    const builder = await sharer("builder", await teamSpace("Seen"));
+    await expectProblem(await offer(builder.headers(teamId), AGENT, NOWHERE, [hidden]), 404);
+    expect(await rowIn(hidden, AGENT)).toMatchObject({ placedByOffer: false });
+  });
+
   it("keeps a placement in a space the caller cannot see, and never lists it", async () => {
     const hidden = await teamSpace("Hidden", "closed");
     const visible = await teamSpace("Visible");
@@ -959,19 +1017,20 @@ describe("withdrawing the offer", () => {
     expect(await rowIn(teamId, CATALOG_SSH)).toMatchObject({ enabled: true });
   });
 
-  it("a system package's offer row in a personal space converted to a team space stands on the offer like any team space's, and goes with it", async () => {
+  it("a system package's offer row in a personal space converted to a team space becomes the space's own, as a team space writes it, and outlives the offer", async () => {
     await offer(authHeaders(ctx), CATALOG_SSH);
     expect((await activateIn(member, member.personalSpaceId, CATALOG_SSH)).status).toBeLessThan(
       300,
     );
+    expect(await rowIn(member.personalSpaceId, CATALOG_SSH)).toMatchObject({ placedByOffer: true });
     await removeMember(member);
-    // Still reached by `all_personal_spaces` while orphaned: the row survives the exit.
-    expect(await rowIn(member.personalSpaceId, CATALOG_SSH)).toBeDefined();
 
     await convertPersonalSpaceToTeam(ctx.orgId, member.personalSpaceId);
-    expect(await rowIn(member.personalSpaceId, CATALOG_SSH)).toMatchObject({ placedByOffer: true });
+    expect(await rowIn(member.personalSpaceId, CATALOG_SSH)).toMatchObject({
+      placedByOffer: false,
+    });
     expect((await withdraw(authHeaders(ctx), CATALOG_SSH)).status).toBe(200);
-    expect(await rowIn(member.personalSpaceId, CATALOG_SSH)).toBeUndefined();
+    expect(await rowIn(member.personalSpaceId, CATALOG_SSH)).toMatchObject({ enabled: true });
   });
 
   it("is idempotent", async () => {
@@ -1018,6 +1077,14 @@ describe("converting an orphaned personal space to a team space", () => {
 
     await convert(member.personalSpaceId);
 
+    const [audit] = await db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "space.converted_to_team"));
+    expect(audit?.after).toEqual({
+      retractedPackageIds: [AGENT],
+      disabledScheduleIds: [offered.id],
+    });
     expect(await rowIn(member.personalSpaceId, AGENT)).toBeUndefined();
     expect(await activeIn(member.personalSpaceId)).toBe(false);
     expect(await offerRows(AGENT)).toHaveLength(1);
@@ -1246,6 +1313,11 @@ describe("a row created under the offer is a decision about the offer, not a pla
       draftManifest: { name: "@offers/personal", version: "0.1.0", type: "agent" },
     });
     await seedOrgOffer(ctx.orgId, "@offers/personal");
+    // The default space switched the offered package off: an offer row, until it becomes the home.
+    await seedSpacePackage(ctx.defaultSpaceId, "@offers/personal", {
+      enabled: false,
+      placedByOffer: true,
+    });
     await db
       .update(spaces)
       .set({ orphanedAt: new Date(Date.now() - 90 * 86_400_000) })
@@ -1255,6 +1327,10 @@ describe("a row created under the offer is a decision about the offer, not a pla
     const [pkg] = await db.select().from(packages).where(eq(packages.id, "@offers/personal"));
     expect(pkg?.homeSpaceId).toBe(ctx.defaultSpaceId);
     expect(await offerRows("@offers/personal")).toHaveLength(1);
+    expect(await rowIn(ctx.defaultSpaceId, "@offers/personal")).toMatchObject({
+      enabled: false,
+      placedByOffer: false,
+    });
   });
 });
 

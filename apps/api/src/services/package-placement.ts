@@ -180,11 +180,7 @@ export async function reconcilePlacementsAfterRehome(
   const { orgId, packageId, newHomeSpaceId, previousHome } = params;
   // Before any row lock: a reach writer holds the organization row while it edits rows.
   await lockOrganizationRow(tx, orgId, "share");
-  // A row in the home is never an offer row: it is the home's own, whatever it was before the move.
-  await tx
-    .update(spacePackages)
-    .set({ placedByOffer: false })
-    .where(and(eq(spacePackages.packageId, packageId), eq(spacePackages.spaceId, newHomeSpaceId)));
+  await normalizeHomeRow(tx, packageId, newHomeSpaceId);
   if (previousHome.spaceId === newHomeSpaceId) return { kept: false, disabledScheduleIds: [] };
   if (previousHome.keep) {
     // A personal space is never kept (outside its home it takes the offer only): the join excludes
@@ -203,43 +199,77 @@ export async function reconcilePlacementsAfterRehome(
       .limit(1);
     if (row) return { kept: true, disabledScheduleIds: [] };
   }
-  const { disabledScheduleIds } = await withdrawPlacement(
-    tx,
-    orgId,
-    packageId,
+  const { disabledScheduleIds } = await withdrawPlacement(tx, orgId, packageId, [
     previousHome.spaceId,
-  );
+  ]);
   return { kept: false, disabledScheduleIds };
 }
 
+/** A row in the home is never an offer row: it is the home's own, whatever it was before the move. */
+export async function normalizeHomeRow(tx: Tx, packageId: string, homeSpaceId: string) {
+  await tx
+    .update(spacePackages)
+    .set({ placedByOffer: false })
+    .where(placementRowJoin(packageId, homeSpaceId));
+}
+
 /**
- * Withdraw `packageId` from `spaceId` of `orgId`. The reach is read under the organization row
+ * Withdraw `packageId` from `spaceIds` of `orgId`. The reach is read under the organization row
  * lock (shared), so a concurrent reach change has committed or waits. Where an offer still
- * reaches the space, the row becomes an offer row (`enabled` and settings kept) and schedules
- * stay armed.
+ * reaches a space, its row becomes an offer row (`enabled` and settings kept) and its schedules
+ * stay armed; elsewhere {@link withdrawPlacements}.
  *
- * @returns whether a placement went, and the disabled schedules, whose jobs the
- *   caller removes once committed.
+ * @returns the spaces that lost a placement of their own, and the disabled schedules, whose jobs
+ *   the caller removes once committed.
  */
 export async function withdrawPlacement(
   tx: Tx,
   orgId: string,
   packageId: string,
-  spaceId: string,
-): Promise<{ removed: boolean; disabledScheduleIds: string[] }> {
+  spaceIds: readonly string[],
+): Promise<{ removedSpaceIds: string[]; disabledScheduleIds: string[] }> {
+  if (spaceIds.length === 0) return { removedSpaceIds: [], disabledScheduleIds: [] };
   await lockOrganizationRow(tx, orgId, "share");
-  if ((await listOffersReachingSpace(spaceId, [packageId], tx)).has(packageId)) {
-    const kept = await tx
-      .update(spacePackages)
-      .set({ placedByOffer: true, sharedBy: null })
-      .where(and(placementRowJoin(packageId, spaceId), eq(spacePackages.placedByOffer, false)))
-      .returning({ packageId: spacePackages.packageId });
-    return { removed: kept.length > 0, disabledScheduleIds: [] };
-  }
-  const { removedSpaceIds, disabledScheduleIds } = await withdrawPlacements(tx, packageId, [
-    spaceId,
-  ]);
-  return { removed: removedSpaceIds.length > 0, disabledScheduleIds };
+  const reached = await tx
+    .select({ id: spaces.id })
+    .from(spaces)
+    .where(and(inArray(spaces.id, [...spaceIds]), offerReachesSpaceSql(spaces.id, packageId)));
+  const reachedIds = reached.map((row) => row.id);
+  const kept =
+    reachedIds.length === 0
+      ? []
+      : await tx
+          .update(spacePackages)
+          .set({ placedByOffer: true, sharedBy: null })
+          .where(
+            and(
+              eq(spacePackages.packageId, packageId),
+              inArray(spacePackages.spaceId, reachedIds),
+              eq(spacePackages.placedByOffer, false),
+            ),
+          )
+          .returning({ spaceId: spacePackages.spaceId });
+  const withdrawn = await withdrawPlacements(
+    tx,
+    packageId,
+    spaceIds.filter((id) => !reachedIds.includes(id)),
+  );
+  return {
+    removedSpaceIds: [...kept.map((row) => row.spaceId), ...withdrawn.removedSpaceIds],
+    disabledScheduleIds: withdrawn.disabledScheduleIds,
+  };
+}
+
+/** A `(package, space)` pair of {@link withdrawPlacementPairs}. */
+interface PlacementPair {
+  packageId: string;
+  spaceId: string;
+}
+
+/** `(package_id, space_id) IN (…)` over `pairs`, for a table carrying both columns. */
+function pairIn(packageId: AnyPgColumn, spaceId: AnyPgColumn, pairs: readonly PlacementPair[]) {
+  const values = pairs.map((pair) => sql`(${pair.packageId}, ${pair.spaceId})`);
+  return sql`(${packageId}, ${spaceId}) IN (${sql.join(values, sql`, `)})`;
 }
 
 /**
@@ -251,26 +281,32 @@ export async function withdrawPlacement(
 export async function withdrawPlacements(
   tx: Tx,
   packageId: string,
-  spaceIds: string[],
+  spaceIds: readonly string[],
 ): Promise<{ removedSpaceIds: string[]; disabledScheduleIds: string[] }> {
-  if (spaceIds.length === 0) return { removedSpaceIds: [], disabledScheduleIds: [] };
+  const { removed, disabledScheduleIds } = await withdrawPlacementPairs(
+    tx,
+    spaceIds.map((spaceId) => ({ packageId, spaceId })),
+  );
+  return { removedSpaceIds: removed.map((pair) => pair.spaceId), disabledScheduleIds };
+}
+
+/** {@link withdrawPlacements} over pairs of several packages, in two statements. */
+export async function withdrawPlacementPairs(
+  tx: Tx,
+  pairs: readonly PlacementPair[],
+): Promise<{ removed: PlacementPair[]; disabledScheduleIds: string[] }> {
+  if (pairs.length === 0) return { removed: [], disabledScheduleIds: [] };
   const removed = await tx
     .delete(spacePackages)
-    .where(and(eq(spacePackages.packageId, packageId), inArray(spacePackages.spaceId, spaceIds)))
-    .returning({ spaceId: spacePackages.spaceId });
+    .where(pairIn(spacePackages.packageId, spacePackages.spaceId, pairs))
+    .returning({ packageId: spacePackages.packageId, spaceId: spacePackages.spaceId });
   const armed = await tx
     .select({ id: schedules.id })
     .from(schedules)
-    .where(
-      and(
-        eq(schedules.packageId, packageId),
-        inArray(schedules.spaceId, spaceIds),
-        eq(schedules.enabled, true),
-      ),
-    )
+    .where(and(pairIn(schedules.packageId, schedules.spaceId, pairs), eq(schedules.enabled, true)))
     .orderBy(asc(schedules.id))
     .for("update");
   const disabledScheduleIds = armed.map((row) => row.id);
   await disableSchedules(tx, disabledScheduleIds, "package_removed");
-  return { removedSpaceIds: removed.map((row) => row.spaceId), disabledScheduleIds };
+  return { removed, disabledScheduleIds };
 }

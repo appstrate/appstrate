@@ -35,7 +35,7 @@ import { mayLandInPersonalSpace } from "./space-packages.ts";
 import type { AppEnv } from "../types/index.ts";
 import { callerPersonalOwnerId } from "../lib/view-as.ts";
 import { listOrgOffers, orgOfferWire } from "./package-placement.ts";
-import { reachesKind, type SpaceKind } from "./space-reach.ts";
+import { reachesKind, spaceKind } from "./space-reach.ts";
 
 /** Whether the space RUNS what it was placed. */
 type PlacementState = "active" | "inactive" | "none";
@@ -162,9 +162,7 @@ async function readPackageLibrary(
   // space RUNS is not narrowed here: a system package is placed in every space,
   // personal ones included, and its `state` is the activation rule's answer.
   // What it may switch on is the `activate` verdict (`not_offered`).
-  const personalSpaceIds = new Set(
-    accessible.filter((space) => space.ownerUserId !== null).map((space) => space.id),
-  );
+  const kindOf = new Map(accessible.map((space) => [space.id, spaceKind(space)]));
   // Per type, the spaces whose placements this caller may see at all: read
   // permission for that type, and — in the space form — the requested space
   // alone. A personal target additionally hides every other space, since its
@@ -227,9 +225,6 @@ async function readPackageLibrary(
     .orderBy(packages.id);
 
   const orgOffers = await listOrgOffers(orgId, packageIds);
-  // Each space's kind, the in-memory twin's input (`reachesKind`).
-  const kindOf = (spaceId: string): SpaceKind =>
-    personalSpaceIds.has(spaceId) ? "personal" : "team";
 
   /** packageId → spaceId → the row's switches, for the rows the caller's spaces hold. */
   const placementRows = new Map<
@@ -294,7 +289,7 @@ async function readPackageLibrary(
     const pkgIn = (spaceId: string) => ({
       ...row,
       type,
-      offerReachesHere: orgOffer !== null && reachesKind(orgOffer, kindOf(spaceId)),
+      offerReachesHere: orgOffer !== null && reachesKind(orgOffer, kindOf.get(spaceId)!),
     });
     const placements: Placement[] = [];
     for (const space of readable) {
@@ -313,7 +308,7 @@ async function readPackageLibrary(
 
     // Unplaced packages are listed only as candidates the caller could place
     // (`<type>:share` in the home), never into a personal destination alone.
-    const proposable = [...readable].some((space) => !personalSpaceIds.has(space));
+    const proposable = [...readable].some((space) => kindOf.get(space) === "team");
     if (placements.length === 0 && !(proposable && home.home_shareable)) continue;
 
     const placedIn = new Set(placements.map((placement) => placement.space_id));
@@ -337,9 +332,9 @@ async function readPackageLibrary(
       // write, delete and share verdicts themselves.
       ...home,
       org_offer: orgOfferWire(orgOffer),
-      // The offer door's verdict (`assertPackageOfferAccess`): the role and ceiling, the home's
-      // `share` (`home_shareable`) and, when creating an offer for a homed package, a published
-      // version; a system package already active by default takes no new offer.
+      // The axis rule of `PUT …/access`: the role and ceiling (`callerMayOffer`), the home's
+      // `share` (`home_shareable`) and, before a homed package's offer reaches a new kind of
+      // space, a published version; a system package already active by default takes no new offer.
       org_offerable:
         callerMayOffer(c, type) &&
         (row.source === "system"

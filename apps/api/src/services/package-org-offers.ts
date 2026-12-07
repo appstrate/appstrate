@@ -8,10 +8,10 @@
  * which a personal space's reach changes), `space_packages`.
  */
 
-import { and, asc, eq, inArray, isNull, ne, not, or, type SQL } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, isNull, ne, not, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
-import { orgPackageOffers, packages, spacePackages, spaces } from "@appstrate/db/schema";
+import { orgPackageOffers, packages, schedules, spacePackages, spaces } from "@appstrate/db/schema";
 import { forbidden, invalidRequest, notFound } from "../lib/errors.ts";
 import {
   assertHasPublishedVersion,
@@ -25,7 +25,8 @@ import {
   listOrgOffers,
   offerReachesBeyond,
   offerReachesSpaceSql,
-  withdrawPlacements,
+  withdrawPlacement,
+  withdrawPlacementPairs,
   type OrgOffer,
 } from "./package-placement.ts";
 import { selectorlessAgentManifest } from "./agent-version-resolver.ts";
@@ -52,30 +53,51 @@ async function loadOfferablePackage(
 const standingRow = alias(spacePackages, "standing_row");
 
 /**
- * The spaces matching `lost` the offer no longer reaches lose it, unless a real placement stands.
+ * Retract the packages matching `offered` from the spaces matching `lost` their offer no longer
+ * reaches: the rows standing on the offer go, and the armed schedules of the package there are
+ * disabled, in a space holding no row too. The home and a row of the space's own are untouched.
+ * Under the organization row lock.
+ *
+ * @returns the packages retracted, and the schedules disabled, whose jobs the caller removes once
+ *   committed.
  */
-async function retractOfferFromSpaces(
+async function retractOffers(
   tx: Tx,
-  pkg: { id: string; homeSpaceId: string | null },
-  lost: SQL | undefined,
-): Promise<string[]> {
+  offered: SQL,
+  lost: SQL,
+): Promise<{ packageIds: string[]; disabledScheduleIds: string[] }> {
+  const armedHere = tx
+    .select({ one: sql`1` })
+    .from(schedules)
+    .where(
+      and(
+        eq(schedules.packageId, packages.id),
+        eq(schedules.spaceId, spaces.id),
+        eq(schedules.enabled, true),
+      ),
+    );
   const leaving = await tx
-    .select({ id: spaces.id })
-    .from(spaces)
+    .select({ packageId: packages.id, spaceId: spaces.id })
+    .from(packages)
+    .innerJoin(spaces, lost)
     .leftJoin(
       standingRow,
-      and(eq(standingRow.packageId, pkg.id), eq(standingRow.spaceId, spaces.id)),
+      and(eq(standingRow.packageId, packages.id), eq(standingRow.spaceId, spaces.id)),
     )
     .where(
       and(
-        lost,
-        pkg.homeSpaceId === null ? undefined : ne(spaces.id, pkg.homeSpaceId),
-        not(offerReachesSpaceSql(spaces.id, pkg.id)),
-        or(isNull(standingRow.packageId), eq(standingRow.placedByOffer, true)),
+        offered,
+        or(isNull(packages.homeSpaceId), ne(spaces.id, packages.homeSpaceId)),
+        not(offerReachesSpaceSql(spaces.id, packages.id)),
+        or(
+          eq(standingRow.placedByOffer, true),
+          and(isNull(standingRow.packageId), exists(armedHere)),
+        ),
       ),
     );
-  const spaceIds = leaving.map((row) => row.id);
-  return (await withdrawPlacements(tx, pkg.id, spaceIds)).disabledScheduleIds;
+  const { disabledScheduleIds } = await withdrawPlacementPairs(tx, leaving);
+  const packageIds = [...new Set(leaving.map((pair) => pair.packageId))].sort();
+  return { packageIds, disabledScheduleIds };
 }
 
 /** The complete access of a package: the offer's two axes and the team spaces chosen one by one. */
@@ -138,13 +160,15 @@ export async function listExplicitPlacements(
  * `placeAs` (the share permission in the home). A part that does not change needs nothing.
  *
  * @param destinations the spaces the caller can see, with whether a new placement lands on (the
- *   caller may activate there); an added space absent from it is a 404. A placement of a space the
- *   caller cannot see is outside what the body can say: it is kept, and never listed.
+ *   caller may activate there); a chosen space absent from it is a 404, whatever is stored there.
+ *   A placement of a space the caller cannot see is outside what the body can say: it is kept, and
+ *   never listed.
  * @returns what stood before and what stands now, and the schedules disabled, whose jobs the
  *   caller removes once committed.
  * @throws 403 without the authority; 400 when an axis is set on a package already active by the
- *   deployment's default; 404 for an unreachable added space; the refusals of
- *   {@link placePackage}.
+ *   deployment's default, or a system package is given `space_ids`; 404 for a space outside
+ *   `destinations`; 409 `package_has_no_version` when the offer reaches a new kind of space; the
+ *   refusals of {@link placePackage}.
  */
 export async function setPackageAccess(params: {
   orgId: string;
@@ -170,9 +194,18 @@ export async function setPackageAccess(params: {
       packageId,
       offerAuthorizeHome ?? placeAs.authorizeHome,
     );
+    if (pkg.source === "system" && spaceIds.length > 0) {
+      throw invalidRequest(
+        `'${packageId}' ships with the deployment and is placed in every space: only the offer's axes apply to it, so space_ids must be empty.`,
+        "space_ids",
+      );
+    }
+    const unseen = spaceIds.find((id) => !destinations.has(id));
+    if (unseen) throw notFound(`Space '${unseen}' not found`);
     const previous = pkg.orgOffer;
-    const explicit = await listExplicitPlacements(tx, orgId, pkg);
-    const visibleExplicit = explicit.filter((id) => destinations.has(id));
+    const visibleExplicit = (await listExplicitPlacements(tx, orgId, pkg)).filter((id) =>
+      destinations.has(id),
+    );
     const before: PackageAccess = {
       allPersonalSpaces: previous?.allPersonalSpaces ?? false,
       allTeamSpaces: previous?.allTeamSpaces ?? false,
@@ -182,7 +215,7 @@ export async function setPackageAccess(params: {
     const axesChanged =
       before.allPersonalSpaces !== next.allPersonalSpaces ||
       before.allTeamSpaces !== next.allTeamSpaces;
-    const added = spaceIds.filter((id) => !explicit.includes(id));
+    const added = spaceIds.filter((id) => !visibleExplicit.includes(id));
     const removed = visibleExplicit.filter((id) => !spaceIds.includes(id));
     if (!axesChanged && added.length === 0 && removed.length === 0) {
       return { before, after: before, changed: false, disabledScheduleIds: [] };
@@ -202,6 +235,10 @@ export async function setPackageAccess(params: {
         `'${packageId}' is already active in every space by the deployment's default: an offer would change nothing.`,
       );
     }
+    // A homed package runs its latest version wherever it is placed: the reach widens only onto one.
+    if (pkg.homeSpaceId !== null && offerReachesBeyond(nextOffer, previous)) {
+      await assertHasPublishedVersion(pkg.id, tx);
+    }
     // A reach change serializes with the doors, which read the reach under this row.
     await lockOrganizationRow(tx, orgId);
     if (axesChanged) {
@@ -211,49 +248,30 @@ export async function setPackageAccess(params: {
       );
       if (nextOffer === null) await tx.delete(orgPackageOffers).where(thisOffer);
       else if (previous === null) {
-        if (pkg.homeSpaceId !== null) await assertHasPublishedVersion(pkg.id, tx);
         await tx
           .insert(orgPackageOffers)
           .values({ orgId, packageId, offeredBy: actor, ...nextOffer });
       } else await tx.update(orgPackageOffers).set(nextOffer).where(thisOffer);
     }
     for (const spaceId of added) {
-      const destination = destinations.get(spaceId);
-      if (!destination) throw notFound(`Space '${spaceId}' not found`);
       const target = await loadPlaceablePackage(tx, { orgId, spaceId }, packageId);
-      await placePackage(tx, target, spaceId, { ...placeAs, enabled: destination.enabled });
+      await placePackage(tx, target, spaceId, {
+        ...placeAs,
+        enabled: destinations.get(spaceId)!.enabled,
+      });
     }
-    // A removed space the new team axis still covers is no longer chosen but still reached: its row
+    // A removed space the new offer still reaches is no longer chosen but still reached: its row
     // becomes an offer row, enabled state, settings and schedules kept. The others lose it.
-    const covered = next.allTeamSpaces ? removed : [];
-    if (covered.length > 0) {
-      await tx
-        .update(spacePackages)
-        .set({ placedByOffer: true, sharedBy: null })
-        .where(
-          and(eq(spacePackages.packageId, packageId), inArray(spacePackages.spaceId, covered)),
-        );
-    }
-    const disabledScheduleIds = (
-      await withdrawPlacements(
+    const { disabledScheduleIds } = await withdrawPlacement(tx, orgId, packageId, removed);
+    if (axesChanged && offerReachesBeyond(previous, nextOffer)) {
+      const retracted = await retractOffers(
         tx,
-        packageId,
-        removed.filter((id) => !covered.includes(id)),
-      )
-    ).disabledScheduleIds;
-    if (
-      axesChanged &&
-      !isActiveEverywhereByDefault(pkg) &&
-      offerReachesBeyond(previous, nextOffer)
-    ) {
-      disabledScheduleIds.push(...(await retractOfferFromSpaces(tx, pkg, eq(spaces.orgId, orgId))));
+        eq(packages.id, packageId),
+        eq(spaces.orgId, orgId),
+      );
+      disabledScheduleIds.push(...retracted.disabledScheduleIds);
     }
-    return {
-      before,
-      after: { ...next, spaceIds: spaceIds.filter((id) => destinations.has(id)) },
-      changed: true,
-      disabledScheduleIds,
-    };
+    return { before, after: next, changed: true, disabledScheduleIds };
   });
 }
 
@@ -296,25 +314,39 @@ export async function offerClosureWarnings(
 }
 
 /**
- * Retract every offer of `orgId` from the spaces matching `spaceFilter` it no longer reaches
- * (a personal space turned team space). Under the
- * organization row lock.
+ * Retract every offer of `orgId` from the spaces matching `spaceFilter` it no longer reaches (a
+ * personal space turned team space), and make the system packages' rows left there the space's
+ * own: a team space writes them so (`offerOnlyRow`), a system package being placed in every team
+ * space without an offer. Under the organization row lock.
  */
 export async function retractOffersFromSpaces(
   tx: Tx,
   orgId: string,
   spaceFilter: SQL,
-): Promise<string[]> {
-  const offered = await tx
-    .select({ id: packages.id, homeSpaceId: packages.homeSpaceId })
+): Promise<{ packageIds: string[]; disabledScheduleIds: string[] }> {
+  const offeredHere = tx
+    .select({ one: sql`1` })
     .from(orgPackageOffers)
-    .innerJoin(packages, eq(packages.id, orgPackageOffers.packageId))
-    .where(eq(orgPackageOffers.orgId, orgId));
-  const disabled: string[] = [];
-  for (const pkg of offered) {
-    disabled.push(
-      ...(await retractOfferFromSpaces(tx, pkg, and(eq(spaces.orgId, orgId), spaceFilter))),
+    .where(and(eq(orgPackageOffers.orgId, orgId), eq(orgPackageOffers.packageId, packages.id)));
+  const inFilter = and(eq(spaces.orgId, orgId), spaceFilter)!;
+  const retracted = await retractOffers(tx, exists(offeredHere), inFilter);
+  const teamSpaces = tx
+    .select({ id: spaces.id })
+    .from(spaces)
+    .where(and(inFilter, isNull(spaces.ownerUserId)));
+  const systemPackages = tx
+    .select({ id: packages.id })
+    .from(packages)
+    .where(eq(packages.source, "system"));
+  await tx
+    .update(spacePackages)
+    .set({ placedByOffer: false })
+    .where(
+      and(
+        eq(spacePackages.placedByOffer, true),
+        inArray(spacePackages.spaceId, teamSpaces),
+        inArray(spacePackages.packageId, systemPackages),
+      ),
     );
-  }
-  return disabled;
+  return retracted;
 }

@@ -30,7 +30,7 @@ import {
   withdrawClientsFromConvertedSpace,
   type MergedClient,
 } from "./oauth-clients.ts";
-import { isPlacedElsewhere } from "./package-placement.ts";
+import { isPlacedElsewhere, normalizeHomeRow } from "./package-placement.ts";
 import { retractOffersFromSpaces } from "./package-org-offers.ts";
 import { removeScheduleJobs } from "./scheduler.ts";
 import { countInProgressRuns } from "./state/runs.ts";
@@ -540,7 +540,7 @@ export async function ensurePersonalSpaceFor(orgId: string, userId: string): Pro
 export async function convertPersonalSpaceToTeam(
   orgId: string,
   spaceId: string,
-): Promise<SpaceRow> {
+): Promise<{ space: SpaceRow; retractedPackageIds: string[]; disabledScheduleIds: string[] }> {
   const result = await db.transaction(async (tx) => {
     // `packages` before the organization row, the order every client writer takes: the clients that
     // reached this space through `all_personal_spaces` are withdrawn from it below.
@@ -583,10 +583,14 @@ export async function convertPersonalSpaceToTeam(
     // A client that reached it only through `all_personal_spaces` stops reaching it: withdrawn
     // as an access change withdraws it, in this same transaction.
     const withdrawn = await withdrawClientsFromConvertedSpace(tx, orgId, spaceId);
-    return { space: space!, disabledScheduleIds: [...retracted, ...withdrawn] };
+    return {
+      space: space!,
+      retractedPackageIds: retracted.packageIds,
+      disabledScheduleIds: [...retracted.disabledScheduleIds, ...withdrawn],
+    };
   });
   await removeScheduleJobs(result.disabledScheduleIds);
-  return result.space;
+  return result;
 }
 
 /** How long an orphaned personal space is kept before the sweeper empties it. */
@@ -655,7 +659,14 @@ export async function emptyAndDeletePersonalSpace(
   mergedClients: MergedClient[];
 }> {
   return db.transaction(async (tx) => {
-    // `packages` before the organization row, as `deleteSpace` takes them.
+    // `packages` before the organization row, as `deleteSpace` and the activation doors take them:
+    // the packages re-homed or deleted below first, exclusively and in id order.
+    await tx
+      .select({ id: packages.id })
+      .from(packages)
+      .where(and(eq(packages.orgId, orgId), eq(packages.homeSpaceId, spaceId)))
+      .orderBy(asc(packages.id))
+      .for("update");
     await lockPackagesOfClientsHomedIn(tx, orgId, spaceId);
     const [org] = await tx
       .select({ id: organizations.id })
@@ -732,6 +743,7 @@ export async function emptyAndDeletePersonalSpace(
           .update(packages)
           .set({ homeSpaceId: defaultSpace.id })
           .where(eq(packages.id, pkg.id));
+        await normalizeHomeRow(tx, pkg.id, defaultSpace.id);
         rehomedPackages++;
         continue;
       }

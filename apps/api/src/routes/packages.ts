@@ -100,9 +100,10 @@ import {
   assertExistingPackageActivationAccess,
   assertPackageMutationAccess,
   assertPackageShareAccessForPlacement,
-  assertPackageOfferAccess,
+  assertPackageReachableForPlacement,
   assertPackageShareAccess,
   assertPlacementRemovalAccess,
+  callerMayOffer,
   callerPlacementAuthority,
   heldPlacementAuthority,
   homeWireForCaller,
@@ -2185,25 +2186,30 @@ export function createPackagesRouter() {
   // --- A package's complete access (RBAC spec §6.10) ---
   //
   // The body is the whole state (RFC 9110 PUT): the offer's two axes and the team spaces chosen one
-  // by one. Changing an axis takes an owner/admin session plus `<type>:share` in the home of a homed
-  // package (`assertPackageOfferAccess`); changing the chosen spaces takes `<type>:share` in the
-  // home. A part that does not change needs neither. Idempotent.
+  // by one. Changing an axis takes an owner/admin session (`callerMayOffer`) plus `<type>:share` in
+  // the home of a homed package; changing the chosen spaces takes `<type>:share` in the home.
+  // Idempotent.
 
   router.put(`/${SCOPED_PACKAGE_ROUTE}/access`, async (c) => {
     const packageId = getItemId(c);
     const orgId = c.get("orgId");
-    // The offer door first: it alone admits a system package. Whoever fails it falls back to the
-    // share door, whose 404/403 split answers an unreachable id.
-    let offerAccess: Awaited<ReturnType<typeof assertPackageOfferAccess>> | null = null;
-    try {
-      offerAccess = await assertPackageOfferAccess(c, packageId);
-    } catch (err) {
-      if (!(err instanceof ApiError)) throw err;
+    // One read, 404 for an unreachable id. A system package has no home: the offer rule alone
+    // admits it. Any other needs `<type>:share` in its home, plus the offer rule for its axes.
+    const pkg = await assertPackageReachableForPlacement(c, packageId);
+    const system = pkg.source === "system";
+    const mayOffer = callerMayOffer(c, pkg.type);
+    const share = packagePermission(pkg.type, "share");
+    const accessible = await placementAccessSpaces(c);
+    if (system ? !mayOffer : !holdsHomeAuthority(pkg, accessible, share)) {
+      reportPermissionDenial(c, share);
+      throw forbidden(
+        system
+          ? `Changing the access of '${packageId}' requires an owner or admin user credential, unconfined to spaces, whose scope leaves '${share}'.`
+          : `Changing the access of '${packageId}' requires '${share}' in its home space.`,
+      );
     }
-    const pkg = offerAccess?.pkg ?? (await assertPackageShareAccessForPlacement(c, packageId));
     const body = await readJsonBody(c, reachAccessSchema);
 
-    const accessible = await placementAccessSpaces(c);
     const activate = spacePackagePermission(pkg.type, "activate");
     // A new placement lands ON where the caller may activate, OFF otherwise (as `POST …/shares`).
     const destinations = new Map(
@@ -2225,7 +2231,7 @@ export function createPackagesRouter() {
         allTeamSpaces: body.all_team_spaces,
         spaceIds: body.space_ids,
       },
-      offerAuthorizeHome: offerAccess?.authorizeHome ?? null,
+      offerAuthorizeHome: !mayOffer ? null : system ? () => true : placeAs.authorizeHome,
       placeAs,
       destinations,
     });
