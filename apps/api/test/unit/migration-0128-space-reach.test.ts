@@ -2,11 +2,11 @@
 
 /**
  * `0128_space_reach.sql` on the chain through `0127` (script `0069` ran before, at `0125`). It
- * refuses (and applies nothing) while, in `0069`'s scope, an `available` offer, a platform client
- * adopted by both an org and its default space, an explicit team placement of an offered
- * organization package or a team share of a connection shared with all spaces remains; and, below
- * the upgrade floor, while a space-tier auto-provisioned client or a space-tier default client
- * remains. An unflagged system row in a personal space is `0070`'s, after it. Otherwise
+ * refuses (and applies nothing) while, in `0069`'s scope, an `available` offer or a platform client
+ * adopted by both an org and its default space remains; and, below the upgrade floor, while a
+ * space-tier auto-provisioned or default client remains. An explicit team placement of an offered
+ * package, a team share of a connection shared with all spaces and an unflagged system row in a
+ * personal space are `0070`'s, after it. Otherwise
  * `on_by_default` becomes `all` personal + all team spaces, `share_all_spaces` becomes
  * `all_team_spaces`, an org-tier OAuth client is homed in its org's default space and reaches
  * every space, and the CHECKs and FKs refuse an unknown or empty reach.
@@ -76,19 +76,39 @@ it("refuses to apply while an `available` offer remains, and applies nothing", (
     },
   ));
 
-it("applies with an unflagged system row in a personal space, which script 0070 settles after it", () =>
+it("applies with the rows script 0070 settles after it, and leaves them as they are", () =>
   atFloor(
     `${USER} ${ORG}
+      INSERT INTO spaces (id, org_id, name, is_default) VALUES
+        ('spc_0128_home', '${org}', 'Home', true), ('spc_0128_team', '${org}', 'Team', false);
       INSERT INTO spaces (id, org_id, name, owner_user_id, visibility)
         VALUES ('spc_0128_mine', '${org}', 'Mine', 'u-0128', 'private');
       INSERT INTO packages (id, type, source, draft_manifest)
         VALUES ('@sys/plain', 'integration', 'system', '{"name": "@sys/plain", "_meta": {}}');
-      INSERT INTO space_packages (space_id, package_id, enabled, placed_by_offer)
-        VALUES ('spc_0128_mine', '@sys/plain', true, false);`,
+      INSERT INTO packages (id, org_id, type, home_space_id)
+        VALUES ('@offer/placed', '${org}', 'skill', 'spc_0128_home');
+      INSERT INTO org_package_offers (org_id, package_id, mode)
+        VALUES ('${org}', '@offer/placed', 'on_by_default');
+      INSERT INTO space_packages (space_id, package_id, enabled, placed_by_offer) VALUES
+        ('spc_0128_mine', '@sys/plain', true, false), ('spc_0128_team', '@offer/placed', true, false);
+      INSERT INTO packages (id, type) VALUES ('@offer/integration', 'integration');
+      INSERT INTO integration_connections
+        (id, integration_package_id, auth_key, account_id, org_id, space_id, user_id,
+         credentials_encrypted, label, share_all_spaces)
+      VALUES ('01280000-0000-4000-a000-0000000000c2', '@offer/integration', 'primary', 'acct', '${org}',
+        NULL, 'u-0128', 'x', 'Connexion', true);
+      INSERT INTO integration_connection_shares (connection_id, org_id, space_id)
+        VALUES ('01280000-0000-4000-a000-0000000000c2', '${org}', 'spc_0128_team');`,
     async (pg, sql) => {
       await apply(pg, sql);
-      expect((await pg.query("SELECT placed_by_offer FROM space_packages")).rows).toEqual([
-        { placed_by_offer: false },
+      expect(
+        (await pg.query("SELECT package_id, placed_by_offer FROM space_packages ORDER BY 1")).rows,
+      ).toEqual([
+        { package_id: "@offer/placed", placed_by_offer: false },
+        { package_id: "@sys/plain", placed_by_offer: false },
+      ]);
+      expect((await pg.query("SELECT space_id FROM integration_connection_shares")).rows).toEqual([
+        { space_id: "spc_0128_team" },
       ]);
     },
   ));
@@ -195,7 +215,7 @@ it("refuses to apply while an auto-provisioned client is in a space tier, beside
     VALUES`;
   await expectClientRefusal(
     `${insert} ('${oauthOrg}', 'spc_0128_team', '@ioc/gmail', 'primary', 'auto', '', 'none', true, 'https://as.example.com');`,
-    "1 auto-provisioned OAuth client(s) in a space tier",
+    "1 auto-provisioned and 0 default OAuth client(s) in a space tier",
     "below the upgrade floor v1.0.0-beta.74",
   );
   // The org-tier and the space-tier client of one (integration, auth, issuer) would collide on
@@ -204,18 +224,18 @@ it("refuses to apply while an auto-provisioned client is in a space tier, beside
     `${insert}
       ('${oauthOrg}', NULL, '@ioc/gmail', 'primary', 'org-auto', '', 'none', true, 'https://as.example.com'),
       ('${oauthOrg}', 'spc_0128_team', '@ioc/gmail', 'primary', 'team-auto', '', 'none', true, 'https://as.example.com');`,
-    "1 auto-provisioned OAuth client(s) in a space tier",
+    "1 auto-provisioned and 0 default OAuth client(s) in a space tier",
     "below the upgrade floor v1.0.0-beta.74",
   );
 });
 
-it("refuses to apply while a space-tier client is still flagged default", () =>
+it("refuses to apply, naming the floor, while a space-tier client is still flagged default", () =>
   expectClientRefusal(
     `INSERT INTO integration_oauth_clients
       (org_id, space_id, integration_package_id, auth_key, client_id, client_secret_encrypted, is_default)
       VALUES ('${oauthOrg}', 'spc_0128_team', '@ioc/gmail', 'primary', 'team-app', 'x', true);`,
-    "1 OAuth client(s) in a space tier still flagged default",
-    "scripts/migration/0065-explicit-oauth-client-defaults.ts",
+    "0 auto-provisioned and 1 default OAuth client(s) in a space tier",
+    "below the upgrade floor v1.0.0-beta.74",
   ));
 
 it("homes an org client in the default space with the whole organization as reach", async () => {

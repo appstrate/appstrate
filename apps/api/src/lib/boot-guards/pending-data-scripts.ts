@@ -2,6 +2,7 @@
 
 import { resolve } from "node:path";
 import { sql, type SQL } from "drizzle-orm";
+import { PLATFORM_META_KEY } from "@appstrate/core/integration";
 import { db, reservePgConnection, toRows } from "@appstrate/db/client";
 import { withSessionAdvisoryLock } from "@appstrate/db/advisory-lock";
 import { logger } from "../logger.ts";
@@ -152,25 +153,36 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "(`checkManifest`, the bundle import preflight) and its sentence in `AGENTS.md`.",
   },
   {
-    script: "scripts/migration/0070-offer-personal-system-rows.ts",
+    script: "scripts/migration/0070-settle-space-reach.ts",
     after: "0128",
-    // EXACTLY `0070`'s `UNFLAGGED`: a personal-space row of a system integration not bound to the
-    // runtime that does not stand on an offer. The release never writes one.
+    // EXACTLY `0070`'s three predicates: an explicit placement of an offered organization package
+    // in a team space its team axis covers, a team share of a connection whose axis covers it, a
+    // personal-space row of a system integration not bound to the runtime that does not stand on
+    // an offer. The release never writes one.
     pending: (database) =>
       count(
         database,
-        sql`SELECT count(*)::int AS pending FROM space_packages sp
-          JOIN packages p ON p.id = sp.package_id
-          JOIN spaces s ON s.id = sp.space_id
-          WHERE NOT sp.placed_by_offer AND p.source = 'system' AND p.type = 'integration'
-            AND s.owner_user_id IS NOT NULL AND p.home_space_id IS DISTINCT FROM s.id
-            AND jsonb_typeof(p.draft_manifest -> '_meta' -> 'dev.appstrate/platform') IS DISTINCT FROM 'object'`,
+        sql`SELECT ((SELECT count(*) FROM space_packages sp
+            JOIN packages p ON p.id = sp.package_id JOIN spaces s ON s.id = sp.space_id
+            WHERE (NOT sp.placed_by_offer AND s.owner_user_id IS NULL
+              AND p.home_space_id IS DISTINCT FROM s.id AND p.source <> 'system'
+              AND EXISTS (SELECT 1 FROM org_package_offers o
+                WHERE o.org_id = s.org_id AND o.package_id = p.id AND o.all_team_spaces)))
+          + (SELECT count(*) FROM space_packages sp
+            JOIN packages p ON p.id = sp.package_id JOIN spaces s ON s.id = sp.space_id
+            WHERE (NOT sp.placed_by_offer AND p.source = 'system' AND p.type = 'integration'
+              AND s.owner_user_id IS NOT NULL AND p.home_space_id IS DISTINCT FROM s.id
+              AND jsonb_typeof(p.draft_manifest -> '_meta' -> ${PLATFORM_META_KEY}::text) IS DISTINCT FROM 'object'))
+          + (SELECT count(*) FROM integration_connection_shares sh
+            JOIN integration_connections c ON c.id = sh.connection_id JOIN spaces s ON s.id = sh.space_id
+            WHERE (c.all_team_spaces AND s.owner_user_id IS NULL)))::int AS pending`,
       ),
     consequence:
-      "System integrations placed in personal spaces on no offer (migration 0128 applied, `0070` " +
-      "not). A personal space holds such an integration only through an offer of its organization: " +
-      "until it runs, the other personal spaces do not get the integration its members switched on, " +
-      "and withdrawing an offer would leave those rows in place.",
+      "Space reach not settled (migration 0128 applied, `0070` not). Offers and connections hold " +
+      "team spaces chosen one by one beside their team axis, an access their door refuses, and " +
+      "turning that axis off would keep every one of them; personal spaces hold system " +
+      "integrations on no offer, so the other personal spaces do not get the integration its " +
+      "members switched on, and withdrawing an offer would leave those rows in place.",
     removeWhen: "the release after the one that ships `0070`: delete this entry and its test case.",
   },
 ];
