@@ -338,9 +338,12 @@ docker compose up -d
 A script that must run before the migrations is named by the refusal of the
 migration it guards: the `migrate` service stops with the script's name and
 leaves the database untouched, so run the script and migrate again. Tier 0
-(embedded database): run the scripts with the platform stopped, each as
-`PGLITE_DATA_DIR=./data/pglite bun scripts/migration/<script>.ts`, then with
-`--apply` (use the `PGLITE_DATA_DIR` of your `.env` if it sets one).
+(embedded database) has no `migrate` service: the platform migrates when it
+starts. With the platform stopped, run the scripts the notes place before the
+migrations (from `v1.0.0-beta.74`: `0069`), start the platform once so it
+migrates, stop it, run the scripts placed after them (`0070`), then start it.
+Run each as `PGLITE_DATA_DIR=./data/pglite bun scripts/migration/<script>.ts`,
+then with `--apply` (use the `PGLITE_DATA_DIR` of your `.env` if it sets one).
 
 ### Keeping `docker-compose.yml` in sync
 

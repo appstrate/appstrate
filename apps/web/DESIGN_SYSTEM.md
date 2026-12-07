@@ -450,8 +450,9 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   one `PUT …/access`, and stays disabled while the draft equals what is stored. Choosing « Tous les
   espaces d'équipe » empties the chosen list; leaving it pre-ticks every team space the STORED axis
   reached (`accessAfterAxis`), so nothing is lost until unticked. A save that takes the connection
-  away from a space is confirmed first (`useNarrowingGate`, naming the spaces and the schedules it
-  disables). The trigger summarises the reach with `reachSummaryText` (« Tous les espaces
+  away from a space is confirmed first (`useNarrowingGate`: `ReachNarrowingConfirm` names the
+  spaces, and a sentence says that the schedules using it there are disabled). A refused save
+  (`connection_pinned`) keeps the popover and its draft open and shows the refusal beneath the picker. The trigger summarises the reach with `reachSummaryText` (« Tous les espaces
   d'équipe », « N espaces d'équipe », « Vous uniquement » when it reaches nothing). Only an
   organization administrator owning an org-scoped connection may choose the axis. Sharing targets only team
   spaces; personal spaces are excluded from the picker and refused by the backend.
