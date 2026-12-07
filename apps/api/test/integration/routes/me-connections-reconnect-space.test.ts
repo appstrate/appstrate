@@ -30,8 +30,10 @@ import {
   seedPackageShare,
   seedPublishedVersion,
   seedSpace,
+  seedSpaceClientChoice,
   seedSpaceMember,
 } from "../../helpers/seed.ts";
+import { seedShares } from "../../helpers/connection-shares.ts";
 
 const app = getTestApp();
 
@@ -221,32 +223,7 @@ describe("GET /api/me/connections: where a renewal starts", () => {
   });
 
   it("skips a space where several OAuth clients reach and none is its default, for one that resolves", async () => {
-    const oauthId = "@reorg/oauth";
-    await seedPackage({
-      id: oauthId,
-      orgId: owner.orgId,
-      type: "integration",
-      draftManifest: localIntegrationManifest({
-        name: oauthId,
-        auths: {
-          google: {
-            type: "oauth2",
-            authorizationEndpoint: "https://accounts.example.com/authorize",
-            tokenEndpoint: "https://accounts.example.com/token",
-            authorizedUris: ["https://api.example.com/**"],
-            delivery: httpHeaderDelivery({
-              name: "Authorization",
-              prefix: "Bearer ",
-              field: "access_token",
-            }),
-          },
-        },
-      }),
-    });
-    const gestion = await seedSpace({ orgId: owner.orgId, name: "Gestion" });
-    const team = await seedSpace({ orgId: owner.orgId, name: "Team" });
-    for (const spaceId of [gestion.id, team.id]) await seedPackageShare(spaceId, oauthId);
-    const client = { orgId: owner.orgId, integrationId: oauthId, authKey: "google" };
+    const { gestion, team, client } = await seedOAuthSpaces();
     const minting = await seedOAuthClient({
       ...client,
       homeSpaceId: gestion.id,
@@ -254,22 +231,78 @@ describe("GET /api/me/connections: where a renewal starts", () => {
     });
     // A second client in the origin and no default there: a connect there would be a 409.
     await seedOAuthClient({ ...client, homeSpaceId: gestion.id });
-    const [row] = await db
-      .insert(integrationConnections)
-      .values({
-        integrationId: oauthId,
-        authKey: "google",
-        accountId: "alice@example.test",
-        orgId: owner.orgId,
-        spaceId: null,
-        originSpaceId: gestion.id,
-        userId: owner.user.id,
-        clientRef: minting,
-        credentialsEncrypted: "x",
-        scopesGranted: [],
-        label: "Google",
-      })
-      .returning({ id: integrationConnections.id });
-    expect((await listed(authHeaders(owner), row!.id)).reconnect_space_id).toBe(team.id);
+    const id = await seedOAuthConnection(gestion.id, minting);
+    expect((await listed(authHeaders(owner), id)).reconnect_space_id).toBe(team.id);
+  });
+
+  it("skips a space whose default client does not reach every space the row is used in", async () => {
+    const { gestion, team, client } = await seedOAuthSpaces();
+    const minting = await seedOAuthClient({
+      ...client,
+      homeSpaceId: gestion.id,
+      access: { spaceIds: [team.id] },
+    });
+    // The origin's default reaches the origin alone; the row is also shared into the team.
+    const homeOnly = await seedOAuthClient({ ...client, homeSpaceId: gestion.id });
+    await seedSpaceClientChoice(gestion.id, OAUTH_ID, "google", homeOnly);
+    const id = await seedOAuthConnection(gestion.id, minting);
+    await seedShares(id, [team.id]);
+    expect((await listed(authHeaders(owner), id)).reconnect_space_id).toBe(team.id);
   });
 });
+
+const OAUTH_ID = "@reorg/oauth";
+
+/** An oauth2 integration placed in two team spaces, Gestion and Team. */
+async function seedOAuthSpaces() {
+  await seedPackage({
+    id: OAUTH_ID,
+    orgId: owner.orgId,
+    type: "integration",
+    draftManifest: localIntegrationManifest({
+      name: OAUTH_ID,
+      auths: {
+        google: {
+          type: "oauth2",
+          authorizationEndpoint: "https://accounts.example.com/authorize",
+          tokenEndpoint: "https://accounts.example.com/token",
+          authorizedUris: ["https://api.example.com/**"],
+          delivery: httpHeaderDelivery({
+            name: "Authorization",
+            prefix: "Bearer ",
+            field: "access_token",
+          }),
+        },
+      },
+    }),
+  });
+  const gestion = await seedSpace({ orgId: owner.orgId, name: "Gestion" });
+  const team = await seedSpace({ orgId: owner.orgId, name: "Team" });
+  for (const spaceId of [gestion.id, team.id]) await seedPackageShare(spaceId, OAUTH_ID);
+  return {
+    gestion,
+    team,
+    client: { orgId: owner.orgId, integrationId: OAUTH_ID, authKey: "google" },
+  };
+}
+
+/** The owner's org-scoped connection of the oauth2 integration, made in `originSpaceId`. */
+async function seedOAuthConnection(originSpaceId: string, clientRef: string): Promise<string> {
+  const [row] = await db
+    .insert(integrationConnections)
+    .values({
+      integrationId: OAUTH_ID,
+      authKey: "google",
+      accountId: "alice@example.test",
+      orgId: owner.orgId,
+      spaceId: null,
+      originSpaceId,
+      userId: owner.user.id,
+      clientRef,
+      credentialsEncrypted: "x",
+      scopesGranted: [],
+      label: "Google",
+    })
+    .returning({ id: integrationConnections.id });
+  return row!.id;
+}

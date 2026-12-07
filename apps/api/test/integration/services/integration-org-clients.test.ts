@@ -40,11 +40,13 @@ import {
   packages,
   schedules,
   spacePackages,
+  spaces,
 } from "@appstrate/db/schema";
 import { withdrawPlacement } from "../../../src/services/package-placement.ts";
 import { updateSpacePackage } from "../../../src/services/space-packages.ts";
 import {
   chosenSpaceIds as chosenSpaces,
+  orgSpaceIds,
   seedShares,
   sharedSpaceIds as sharesOf,
   testCaller,
@@ -186,6 +188,25 @@ describe("integration OAuth clients by reach", () => {
   });
 
   afterEach(() => __resetSystemIntegrationsForTest());
+
+  /** Runs `fn`, counting the SQL statements every database session prepares meanwhile. */
+  async function countStatements<T>(fn: () => Promise<T>): Promise<{ count: number; result: T }> {
+    const session = Object.getPrototypeOf((db as unknown as { session: object }).session) as {
+      prepareQuery: (...args: unknown[]) => unknown;
+    };
+    const prepare = session.prepareQuery;
+    let count = 0;
+    session.prepareQuery = function (this: unknown, ...args: unknown[]) {
+      count += 1;
+      return prepare.apply(this, args);
+    };
+    try {
+      const result = await fn();
+      return { count, result };
+    } finally {
+      session.prepareQuery = prepare;
+    }
+  }
 
   /** The space of `scope` chooses `clientId` as its default for the auth. */
   async function chooseFor(scope: SpaceScope, clientId: string): Promise<void> {
@@ -740,6 +761,22 @@ describe("integration OAuth clients by reach", () => {
       ).rejects.toMatchObject({ status: 409, code: "system_client_unavailable" });
     });
 
+    it("org: a client created for the organization takes no access (400 invalid_request on access)", async () => {
+      await expect(
+        createIntegrationOAuthClient(
+          org,
+          INTEGRATION,
+          AUTH_KEY,
+          { clientId: "org-1", clientSecret: "s1" },
+          {
+            governor: FULL,
+            access: { allPersonalSpaces: true, allTeamSpaces: true, spaceIds: [] },
+          },
+        ),
+      ).rejects.toMatchObject({ status: 400, code: "invalid_request", param: "access" });
+      expect(await db.select().from(integrationOauthClients)).toEqual([]);
+    });
+
     it("org: flags a client reaching every space; an org adoption can take the default too", async () => {
       seedSystemClient();
       const first = (
@@ -791,8 +828,20 @@ describe("integration OAuth clients by reach", () => {
       const orgDefault = await seedOrgClient("org-a", true);
       const gone = await seedOrgClient("org-b");
       const own = await seedClient({ clientId: "space-a" });
-      await deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, gone, FULL);
-      await deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, own, FULL);
+      await deleteIntegrationOAuthClient(
+        ctx.orgId,
+        INTEGRATION,
+        gone,
+        FULL,
+        await orgSpaceIds(ctx.orgId),
+      );
+      await deleteIntegrationOAuthClient(
+        ctx.orgId,
+        INTEGRATION,
+        own,
+        FULL,
+        await orgSpaceIds(ctx.orgId),
+      );
       for (const ref of [gone, own]) {
         await expect(
           setSpaceDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, ref),
@@ -1153,7 +1202,7 @@ describe("integration OAuth clients by reach", () => {
         [other.orgId, orgRow, INTEGRATION],
       ] as const) {
         await expect(
-          updateIntegrationOAuthClient(orgId, pkg, id, input, FULL),
+          updateIntegrationOAuthClient(orgId, pkg, id, input, FULL, await orgSpaceIds(orgId)),
         ).rejects.toMatchObject({ status: 404 });
       }
       for (const id of [orgRow, homeB]) {
@@ -1163,6 +1212,7 @@ describe("integration OAuth clients by reach", () => {
           id,
           input,
           FULL,
+          await orgSpaceIds(ctx.orgId),
         );
         expect(previous.redirect_uri).toBeNull();
         expect(client).toMatchObject({ id, redirect_uri: "https://example.com/cb" });
@@ -1179,6 +1229,7 @@ describe("integration OAuth clients by reach", () => {
           orgRow,
           input,
           governing(spaceA.spaceId),
+          await orgSpaceIds(ctx.orgId),
         ),
       ).rejects.toMatchObject({ status: 403 });
       await expect(
@@ -1188,6 +1239,7 @@ describe("integration OAuth clients by reach", () => {
           homeA,
           input,
           governing(spaceB.spaceId),
+          await orgSpaceIds(ctx.orgId),
         ),
       ).rejects.toMatchObject({ status: 403 });
       await updateIntegrationOAuthClient(
@@ -1196,6 +1248,7 @@ describe("integration OAuth clients by reach", () => {
         homeA,
         input,
         governing(spaceA.spaceId),
+        await orgSpaceIds(ctx.orgId),
       );
     });
 
@@ -1209,7 +1262,14 @@ describe("integration OAuth clients by reach", () => {
       const adopted = await seedAdoption({});
       for (const id of [auto, adopted]) {
         await expect(
-          updateIntegrationOAuthClient(ctx.orgId, INTEGRATION, id, input, FULL),
+          updateIntegrationOAuthClient(
+            ctx.orgId,
+            INTEGRATION,
+            id,
+            input,
+            FULL,
+            await orgSpaceIds(ctx.orgId),
+          ),
         ).rejects.toMatchObject({ status: 400 });
       }
     });
@@ -1221,17 +1281,25 @@ describe("integration OAuth clients by reach", () => {
         [ctx.orgId, orgRow, REMOTE],
         [other.orgId, homeB, INTEGRATION],
       ] as const) {
-        await expect(deleteIntegrationOAuthClient(orgId, pkg, id, FULL)).rejects.toMatchObject({
+        await expect(
+          deleteIntegrationOAuthClient(orgId, pkg, id, FULL, await orgSpaceIds(orgId)),
+        ).rejects.toMatchObject({
           status: 404,
         });
       }
-      expect(await deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, homeB, FULL)).toMatchObject(
-        {
-          client: { id: homeB, client_id: "space-b" },
-          deletedConnections: 0,
-          disabledScheduleIds: [],
-        },
-      );
+      expect(
+        await deleteIntegrationOAuthClient(
+          ctx.orgId,
+          INTEGRATION,
+          homeB,
+          FULL,
+          await orgSpaceIds(ctx.orgId),
+        ),
+      ).toMatchObject({
+        client: { id: homeB, client_id: "space-b" },
+        deletedConnections: 0,
+        disabledScheduleIds: [],
+      });
     });
 
     it("delete is governed by the client; a machine client is deleted by the organization only", async () => {
@@ -1245,14 +1313,38 @@ describe("integration OAuth clients by reach", () => {
       const homeAdmin = governing(spaceA.spaceId);
       for (const id of [orgRow, auto]) {
         await expect(
-          deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, id, homeAdmin),
+          deleteIntegrationOAuthClient(
+            ctx.orgId,
+            INTEGRATION,
+            id,
+            homeAdmin,
+            await orgSpaceIds(ctx.orgId),
+          ),
         ).rejects.toMatchObject({ status: 403 });
       }
       await expect(
-        deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, homeA, governing(spaceB.spaceId)),
+        deleteIntegrationOAuthClient(
+          ctx.orgId,
+          INTEGRATION,
+          homeA,
+          governing(spaceB.spaceId),
+          await orgSpaceIds(ctx.orgId),
+        ),
       ).rejects.toMatchObject({ status: 403 });
-      await deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, homeA, homeAdmin);
-      await deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, auto, FULL);
+      await deleteIntegrationOAuthClient(
+        ctx.orgId,
+        INTEGRATION,
+        homeA,
+        homeAdmin,
+        await orgSpaceIds(ctx.orgId),
+      );
+      await deleteIntegrationOAuthClient(
+        ctx.orgId,
+        INTEGRATION,
+        auto,
+        FULL,
+        await orgSpaceIds(ctx.orgId),
+      );
     });
 
     it("delete cascades the org's connections the client minted in every space, not another org's", async () => {
@@ -1272,7 +1364,13 @@ describe("integration OAuth clients by reach", () => {
         clientRef: orgRow,
       });
       expect(
-        await deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, orgRow, FULL),
+        await deleteIntegrationOAuthClient(
+          ctx.orgId,
+          INTEGRATION,
+          orgRow,
+          FULL,
+          await orgSpaceIds(ctx.orgId),
+        ),
       ).toMatchObject({ deletedConnections: 2, disabledScheduleIds: [] });
       const left = await db
         .select({ orgId: integrationConnections.orgId })
@@ -1283,7 +1381,8 @@ describe("integration OAuth clients by reach", () => {
   });
 
   describe("delete and the defaults", () => {
-    const del = (id: string) => deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, id, FULL);
+    const del = async (id: string) =>
+      deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, id, FULL, await orgSpaceIds(ctx.orgId));
 
     it("refuses deleting the org default while another client reaches every space", async () => {
       const orgDefault = await seedOrgClient("org-d", true);
@@ -1499,7 +1598,13 @@ describe("integration OAuth clients by reach", () => {
       await chooseFor(spaceB, chosen);
       await seedSpaceClientChoice(spaceA.spaceId, INTEGRATION, "key", otherAuthClient);
       await chooseFor(spaceC, kept);
-      await deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, chosen, FULL);
+      await deleteIntegrationOAuthClient(
+        ctx.orgId,
+        INTEGRATION,
+        chosen,
+        FULL,
+        await orgSpaceIds(ctx.orgId),
+      );
       expect((await placementOf(spaceA))!.oauthClientDefaults).toEqual({ key: otherAuthClient });
       expect((await placementOf(spaceB))!.oauthClientDefaults).toEqual({});
       expect(await choiceOf(spaceC)).toBe(kept);
@@ -1522,7 +1627,13 @@ describe("integration OAuth clients by reach", () => {
         isDefault: true,
       });
       expect(await choiceOf(spaceB)).toBe(own);
-      await deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, own, FULL);
+      await deleteIntegrationOAuthClient(
+        ctx.orgId,
+        INTEGRATION,
+        own,
+        FULL,
+        await orgSpaceIds(ctx.orgId),
+      );
       expect((await placementOf(spaceB))!.oauthClientDefaults).toEqual({});
     });
 
@@ -1586,11 +1697,23 @@ describe("integration OAuth clients by reach", () => {
       expect(await countsOf(spaceB)).toEqual({ [orgRow]: 2 });
       expect(await countsOf(org)).toEqual({ [orgRow]: 2, [spaceRow]: 2 });
       expect(
-        await deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, orgRow, FULL),
+        await deleteIntegrationOAuthClient(
+          ctx.orgId,
+          INTEGRATION,
+          orgRow,
+          FULL,
+          await orgSpaceIds(ctx.orgId),
+        ),
       ).toMatchObject({ deletedConnections: 2 });
       expect(await countsOf(spaceA)).toEqual({ [spaceRow]: 2 });
       expect(
-        await deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, spaceRow, FULL),
+        await deleteIntegrationOAuthClient(
+          ctx.orgId,
+          INTEGRATION,
+          spaceRow,
+          FULL,
+          await orgSpaceIds(ctx.orgId),
+        ),
       ).toMatchObject({ deletedConnections: 2 });
     });
   });
@@ -1614,7 +1737,7 @@ describe("integration OAuth clients by reach", () => {
       for (const scope of [spaceB, spaceC]) await seedSpacePackage(scope.spaceId, INTEGRATION);
     });
 
-    it("narrowing out of a space withdraws the shares of the connections it minted there, disables the schedules naming them there and leaves its choice there unread", async () => {
+    it("narrowing out of a space withdraws the shares of the connections it minted there, disables the schedules naming them there and deletes its choice there, which widening back does not restore", async () => {
       const client = await seedClient({
         clientId: "x",
         access: { spaceIds: [spaceB.spaceId, spaceC.spaceId] },
@@ -1663,7 +1786,8 @@ describe("integration OAuth clients by reach", () => {
       expect(await chosenSpaces(client)).toEqual([spaceC.spaceId]);
       expect(await sharesOf(connection)).toEqual([spaceC.spaceId]);
       expect(await sharesOf(bystander)).toEqual([spaceB.spaceId]);
-      // B's stored choice names a client that no longer reaches it: B inherits the org default.
+      expect(await choiceOf(spaceB)).toBeUndefined();
+      expect(await choiceOf(spaceC)).toBe(client);
       expect(await defaultIn(spaceB)).toEqual({ client_ref: bystanderClient, inherited: true });
       expect(await defaultIn(spaceC)).toEqual({ client_ref: client, inherited: false });
       const [row] = await db
@@ -1671,6 +1795,43 @@ describe("integration OAuth clients by reach", () => {
         .from(schedules)
         .where(eq(schedules.id, schedule.id));
       expect(row).toEqual({ enabled: false, reason: "connection_unshared" });
+      await set(client, access(false, false, [spaceB.spaceId, spaceC.spaceId]));
+      expect(await defaultIn(spaceB)).toEqual({ client_ref: bystanderClient, inherited: true });
+    });
+
+    it("narrowing the personal axis spends as many statements for twelve members as for two", async () => {
+      const AGENT = "@myorg/agent-p";
+      await seedPackage({ id: AGENT, orgId: ctx.orgId, type: "agent" });
+      const narrowWith = async (members: number) => {
+        const client = await seedClient({ clientId: `wide-${members}`, access: WHOLE_ORG_ACCESS });
+        const named: string[] = [];
+        for (let i = 0; i < members; i++) {
+          const spaceId = await seedUnreachableSpace(ctx.orgId, `P${members}-${i}`);
+          const [space] = await db
+            .select({ ownerUserId: spaces.ownerUserId })
+            .from(spaces)
+            .where(eq(spaces.id, spaceId));
+          const userId = space!.ownerUserId!;
+          const connection = await seedConnection({
+            spaceId: null,
+            originSpaceId: spaceId,
+            userId,
+            clientRef: client,
+          });
+          const schedule = await seedSchedule({
+            packageId: AGENT,
+            orgId: ctx.orgId,
+            spaceId,
+            userId,
+            connectionOverrides: { [INTEGRATION]: [connection] },
+          });
+          named.push(schedule.id);
+        }
+        const { count, result } = await countStatements(() => set(client, access(false, true)));
+        expect(result.disabledScheduleIds.toSorted()).toEqual(named.toSorted());
+        return count;
+      };
+      expect(await narrowWith(12)).toBe(await narrowWith(2));
     });
 
     it("leaving the team axis keeps exactly the spaces the body names; narrowing the personal axis withdraws", async () => {
@@ -1832,7 +1993,12 @@ describe("integration OAuth clients by reach", () => {
       ).rejects.toMatchObject({ status: 404 });
       for (const bad of [spaceA, personal, { ...spaceB, spaceId: "spc_missing" }, otherSpace]) {
         await expect(
-          set(client, access(false, false, [bad.spaceId]), FULL, new Set([bad.spaceId])),
+          set(
+            client,
+            access(false, false, [bad.spaceId]),
+            FULL,
+            new Set([...seenAll(), bad.spaceId]),
+          ),
         ).rejects.toMatchObject({ status: 400 });
       }
       expect(await chosenSpaces(client)).toEqual([]);
@@ -1907,11 +2073,17 @@ describe("integration OAuth clients by reach", () => {
       },
       "an org client's delete": async () => {
         const only = await seedOrgClient("org-d", true);
-        return { write: () => deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, only, FULL) };
+        const seen = await orgSpaceIds(ctx.orgId);
+        return {
+          write: () => deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, only, FULL, seen),
+        };
       },
       "a space client's delete": async () => {
         const own = await seedClient({ clientId: "a", isDefault: true });
-        return { write: () => deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, own, FULL) };
+        const seen = await orgSpaceIds(ctx.orgId);
+        return {
+          write: () => deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, own, FULL, seen),
+        };
       },
     };
 
@@ -1963,7 +2135,15 @@ describe("integration OAuth clients by reach", () => {
           () => null,
           (err: unknown) => err,
         );
-      const deleting = settle(deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, target, FULL));
+      const deleting = settle(
+        deleteIntegrationOAuthClient(
+          ctx.orgId,
+          INTEGRATION,
+          target,
+          FULL,
+          await orgSpaceIds(ctx.orgId),
+        ),
+      );
       const choosing = settle(
         setSpaceDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, target),
       );

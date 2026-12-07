@@ -3547,7 +3547,7 @@ export const schemas = {
         access: {
           $ref: "#/components/schemas/ReachAccess",
           description:
-            "The package's whole access, as `PUT /api/packages/{scope}/{name}/access` takes it. Its two axes are the offer to the organization (both false: no offer); an offer PLACES and ACTIVATES the package in every space it reaches that holds no `space_packages` row of its own (a row always wins; `enabled = false` keeps it off). `space_ids` are the team spaces it is placed in one by one outside its home, those the caller can see; always empty for a system package.",
+            "The package's whole access, as `PUT /api/packages/{scope}/{name}/access` takes it. Its two axes are the offer to the organization (both false: no offer); an offer PLACES and ACTIVATES the package in every space it reaches that holds no `space_packages` row of its own (a row always wins; `enabled = false` keeps it off). `space_ids` are the team spaces it is placed in one by one outside its home, those that route lets the caller name (a credential bound to a set of spaces names its whole set); always empty for a system package.",
         },
         org_offerable: {
           type: "boolean",

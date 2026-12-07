@@ -15,7 +15,7 @@
 
 import { describe, it, expect, beforeEach } from "bun:test";
 import { db, truncateAll } from "../../helpers/db.ts";
-import { seedShares, testCaller } from "../../helpers/connection-shares.ts";
+import { orgSpaceIds, seedShares, testCaller } from "../../helpers/connection-shares.ts";
 import {
   createTestContext,
   createTestOrg,
@@ -843,6 +843,7 @@ describe("integration-pins-service — DB access/ownership", () => {
           INTEGRATION,
           clientId,
           SYSTEM_GOVERNOR,
+          await orgSpaceIds(scope.orgId),
         );
 
         expect(await memberPinSet(memberId)).toEqual([kept!]);
@@ -873,6 +874,7 @@ describe("integration-pins-service — DB access/ownership", () => {
           INTEGRATION,
           clientId,
           SYSTEM_GOVERNOR,
+          await orgSpaceIds(scope.orgId),
         );
 
         expect(disabledScheduleIds).toEqual([colleague.id]);
@@ -896,6 +898,7 @@ describe("integration-pins-service — DB access/ownership", () => {
           INTEGRATION,
           clientId,
           SYSTEM_GOVERNOR,
+          await orgSpaceIds(scope.orgId),
         );
 
         // The pin goes and the schedule is disabled once, whichever connection is forgotten first.
@@ -955,7 +958,13 @@ describe("integration-pins-service — DB access/ownership", () => {
         allowAdditionalConnections: false,
       });
       await expect(
-        deleteIntegrationOAuthClient(scope.orgId, INTEGRATION, clientId, SYSTEM_GOVERNOR),
+        deleteIntegrationOAuthClient(
+          scope.orgId,
+          INTEGRATION,
+          clientId,
+          SYSTEM_GOVERNOR,
+          await orgSpaceIds(scope.orgId),
+        ),
       ).rejects.toMatchObject({ status: 409, code: "connection_pinned" });
       const [kept] = await db
         .select({ id: integrationOauthClients.id })

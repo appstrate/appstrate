@@ -99,6 +99,23 @@ describe("its owner's connections under a space allowlist", () => {
     expect(await sharedSpaces()).toEqual([owner.defaultSpaceId]);
   });
 
+  it("answers the access with the shares outside its allowlist kept but not named", async () => {
+    const id = await seedConnection(null, "Work");
+    await db.insert(integrationConnectionShares).values([
+      { connectionId: id, spaceId: owner.defaultSpaceId, orgId: owner.orgId },
+      { connectionId: id, spaceId: gestion.id, orgId: owner.orgId },
+    ]);
+    const res = await app.request(`/api/me/connections/${id}/access`, {
+      method: "PUT",
+      headers: { ...ownerBearer(), "Content-Type": "application/json" },
+      body: JSON.stringify({ all_team_spaces: false, space_ids: [] }),
+    });
+
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(await res.json()).toEqual({ all_team_spaces: false, space_ids: [] });
+    expect(await sharedSpaces()).toEqual([gestion.id]);
+  });
+
   it("withdraws a connection from no space outside its allowlist, though it owns the connection", async () => {
     const id = await seedConnection(null, "Work");
     await db.insert(integrationConnectionShares).values([

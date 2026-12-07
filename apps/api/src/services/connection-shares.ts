@@ -42,7 +42,9 @@ import {
 } from "./space-members.ts";
 import {
   assertConnectionsUnpinned,
+  assertUnpinnedWhereLeaving,
   forgetConnectionsInSpaces,
+  lockGovernanceOfPinsNaming,
   lockLabelKeys,
   lockMintingClient,
 } from "./integration-connections.ts";
@@ -90,6 +92,15 @@ function visibleTo(input: EditInput): SQL {
 
 function connectionNotFound(connectionId: string): ApiError {
   return notFound(`Connection '${connectionId}' not found`);
+}
+
+/**
+ * The governance of the owner's member pins naming the connection, before its row: the order a
+ * connection delete takes ({@link lockGovernanceOfPinsNaming}).
+ */
+async function lockOwnerPinsGovernance(tx: Tx, connectionId: string): Promise<void> {
+  const [owned] = await tx.select({ userId: c.userId }).from(c).where(eq(c.id, connectionId));
+  if (owned?.userId) await lockGovernanceOfPinsNaming(tx, [connectionId], [owned.userId]);
 }
 
 /** The locked row the caller reaches: 404 when it reaches none. */
@@ -258,6 +269,7 @@ export async function unshareConnection(input: ShareInput): Promise<{
 }> {
   const { connectionId, spaceId, caller } = input;
   return db.transaction(async (tx) => {
+    await lockOwnerPinsGovernance(tx, connectionId);
     const row = await lockVisible(tx, input);
     // Computed: an explicit share, or `all_team_spaces` covering the space.
     const [existing] = await tx
@@ -321,12 +333,12 @@ function difference(a: readonly string[], b: readonly string[]): string[] {
 
 /**
  * Replace the whole access of a connection (the owner's `share` action): the all-team-spaces flag
- * or the team spaces shared one by one, in one transaction. The flag needs the connection owner to
- * administer the organization (`share_all_team_spaces`); turning it on withdraws every share, since
- * it covers them. Each space added needs the item door's gates; a space the change stops serving is
- * refused (409 `connection_pinned`) while an admin pin names the row there, and the row is
- * forgotten there ({@link forgetConnectionsInSpaces}). With the flag off, a share the credential
- * cannot name stays.
+ * or the team spaces shared one by one, in one transaction. Turning the flag on needs the connection
+ * owner to administer the organization (`share_all_team_spaces`) and withdraws every share, since
+ * it covers them; turning it off is a narrowing the owner always may. Each space added needs the
+ * item door's gates; a space the change stops serving is refused (409 `connection_pinned`) while
+ * an admin pin names the row there, and the row is forgotten there
+ * ({@link forgetConnectionsInSpaces}). With the flag off, a share the credential cannot name stays.
  */
 export async function setConnectionAccess(
   input: EditInput & { access: TeamReachAccess },
@@ -355,6 +367,7 @@ export async function setConnectionAccess(
 
   return db.transaction(async (tx) => {
     await lockOrganizationRow(tx, read.orgId);
+    await lockOwnerPinsGovernance(tx, connectionId);
     // Role writers take the org lock first, so this read is stable without a member lock.
     const actor = caller.principal.actor;
     const [member] =
@@ -421,8 +434,10 @@ export async function setConnectionAccess(
     };
     if (sameAccess(before, after)) return unchanged;
 
+    // Only turning the axis on needs the right: turning it off narrows the owner's own consent.
     if (
-      before.allTeamSpaces !== after.allTeamSpaces &&
+      after.allTeamSpaces &&
+      !before.allTeamSpaces &&
       !actions.includes("share_all_team_spaces")
     ) {
       throw forbidden(
@@ -459,14 +474,13 @@ export async function setConnectionAccess(
         kind: "team" as const,
       })),
     );
-    for (const spaceId of left) {
-      await assertConnectionsUnpinned(
-        tx,
-        [connectionId],
-        `Connection cannot be unshared from space '${spaceId}'`,
-        { in: spaceId },
-      );
-    }
+    const owner = actorFromIds(row.userId, row.endUserId)!;
+    const leaving = left.map((inSpaceId) => ({ id: connectionId, owner, inSpaceId }));
+    await assertUnpinnedWhereLeaving(
+      tx,
+      leaving,
+      (spaceId) => `Connection cannot be unshared from space '${spaceId}'`,
+    );
     if (removed.length > 0) {
       await tx
         .delete(shares)
@@ -477,17 +491,11 @@ export async function setConnectionAccess(
         .insert(shares)
         .values(added.map((spaceId) => ({ connectionId, spaceId, orgId: row.orgId })));
     }
-    const [connection] = await tx
+    await tx
       .update(c)
       .set({ allTeamSpaces: after.allTeamSpaces, updatedAt: new Date() })
-      .where(eq(c.id, connectionId))
-      .returning();
-    const owner = actorFromIds(connection!.userId, connection!.endUserId)!;
-    const disabledScheduleIds = await forgetConnectionsInSpaces(
-      tx,
-      left.map((inSpaceId) => ({ id: connectionId, owner, inSpaceId })),
-      "connection_unshared",
-    );
+      .where(eq(c.id, connectionId));
+    const disabledScheduleIds = await forgetConnectionsInSpaces(tx, leaving, "connection_unshared");
     return { ...unchanged, after, changed: true, left, entered, disabledScheduleIds };
   });
 }

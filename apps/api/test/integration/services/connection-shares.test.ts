@@ -22,6 +22,7 @@ import {
 } from "../../helpers/auth.ts";
 import {
   WHOLE_ORG_ACCESS,
+  seedAgent,
   seedEndUser,
   seedOAuthClient,
   seedPackage,
@@ -257,7 +258,7 @@ describe("connection shares", () => {
     expect((await unshareConnection({ ...input, spaceId: other })).removed).toBe(false);
   });
 
-  it("narrowing the minting client drops the space from a flagged connection and a reconnect through it succeeds", async () => {
+  it("narrowing the minting client drops the space from a flagged connection, disables the owner's schedule there, and a reconnect through it succeeds", async () => {
     const id = await seedConnection({ spaceId: here, orgScope: true, userId: ctx.user.id });
     const input = { connectionId: id, integrationId: INTEGRATION, caller: orgOwner() };
     const clientId = await seedOAuthClient({
@@ -272,6 +273,15 @@ describe("connection shares", () => {
       .where(eq(integrationConnections.id, id));
     await setAxis({ ...input, enabled: true });
     expect(await servedIn(id, other)).toBe(true);
+    const AGENT = "@sharesorg/agent-other";
+    await seedAgent({ id: AGENT, orgId: ctx.orgId, homeSpaceId: other });
+    const schedule = await seedSchedule({
+      packageId: AGENT,
+      orgId: ctx.orgId,
+      spaceId: other,
+      userId: ctx.user.id,
+      connectionOverrides: { [INTEGRATION]: [id] },
+    });
 
     const unrelated = await createSpace(ctx.orgId, { name: "Unrelated" });
     // The client now names `unrelated` alone among the team spaces.
@@ -292,9 +302,29 @@ describe("connection shares", () => {
     expect(row!.allTeamSpaces).toBe(true);
     expect(await servedIn(id, other)).toBe(false);
     expect((await reachOf(id)).sort()).toEqual([here, unrelated.id].sort());
+    const [disabled] = await db
+      .select({ enabled: schedules.enabled })
+      .from(schedules)
+      .where(eq(schedules.id, schedule.id));
+    expect(disabled?.enabled).toBe(false);
     await expect(
       assertReconnectClientReach({ orgId: ctx.orgId, spaceId: here }, id, clientId),
     ).resolves.toBeUndefined();
+  });
+
+  it("an owner who may not turn the team axis on may still turn it off", async () => {
+    const id = await seedConnection({ spaceId: here, orgScope: true, userId: memberId });
+    await db
+      .update(integrationConnections)
+      .set({ allTeamSpaces: true })
+      .where(eq(integrationConnections.id, id));
+    const input = { connectionId: id, integrationId: INTEGRATION, caller: owner(GOVERN) };
+
+    await expect(setAxis({ ...input, enabled: false })).resolves.toMatchObject({
+      changed: true,
+      after: { allTeamSpaces: false, spaceIds: [] },
+    });
+    await expect(setAxis({ ...input, enabled: true })).rejects.toMatchObject({ status: 403 });
   });
 
   it("a governor's withdrawal under the axis is refused (409), the axis turned off then selects the spaces", async () => {

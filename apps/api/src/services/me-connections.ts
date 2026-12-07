@@ -44,7 +44,8 @@ import { activeHereSql } from "./package-activation.ts";
 import { listPackagePlacements } from "./space-packages.ts";
 import { readOAuthClientRegistrations, reconnectMethods } from "./reconnect-methods.ts";
 import { usesAutoProvisionedClient } from "./integration-manifest-helpers.ts";
-import { loadConnectDefaults } from "./oauth-clients.ts";
+import { resolveSpaceDefaults } from "./oauth-clients.ts";
+import { spacesClientsReach } from "./oauth-client-reach.ts";
 import {
   governingIntegrationManifest,
   readPublishedIntegrationManifests,
@@ -56,6 +57,7 @@ import {
   connectionViewOf,
   loadConnectionShares,
   planConnectionForget,
+  spacesConnectionsAreUsedIn,
 } from "./integration-connections.ts";
 import { pinLayer, schedulesLeftUnnamedWithout } from "./schedules-named-by-layer.ts";
 import {
@@ -132,8 +134,10 @@ async function spacesServedToOwner(
 /**
  * Choose a space where the hosted session can open: the caller may connect there, the integration
  * is placed there, the row serves its owner there, the connect manifest still declares the row's
- * auth, and an OAuth auth needing a registered client resolves one there (`loadConnectDefaults`:
- * several clients and no default is the connect's 409). The row's own or origin space first.
+ * auth, and an OAuth auth needing a registered client resolves one there (`resolveSpaceDefaults`:
+ * several clients and no default is the connect's 409) that reaches every space the row is used
+ * in (else the reconnect's 409 `client_reach_too_narrow`). The row's own or origin space first.
+ * A bounded number of statements per organization, whatever the number of rows and spaces.
  */
 async function reconnectSpaces(
   caller: ConnectionCaller,
@@ -163,10 +167,15 @@ async function reconnectSpaces(
         .map((s) => s.id);
       if (!spaceIds.length) return;
       const packageIds = [...new Set(connections.map((r) => r.packageId))];
-      const [placements, published, registrations] = await Promise.all([
+      const [placements, published, registrations, defaultOf, usedIn] = await Promise.all([
         listPackagePlacements(orgId, packageIds, spaceIds, "integration"),
         readPublishedIntegrationManifests(packageIds, orgId),
         readOAuthClientRegistrations(orgId, packageIds, spaceIds),
+        resolveSpaceDefaults(orgId, packageIds, spaceIds),
+        spacesConnectionsAreUsedIn(
+          db,
+          connections.map((r) => ({ ...r, id: r.connectionId })),
+        ),
       ]);
       const manifests = new Map<string, IntegrationManifest>();
       for (const id of packageIds) {
@@ -187,30 +196,39 @@ async function reconnectSpaces(
       );
       const byPackage = Map.groupBy(placements, (p) => p.packageId);
       const methodAvailable = reconnectMethods(manifests, registrations);
+      const defaults = new Map<string, string | null>();
+      for (const row of connections) {
+        for (const p of byPackage.get(row.packageId) ?? []) {
+          defaults.set(
+            `${p.spaceId} ${row.connectionId}`,
+            defaultOf(p.spaceId, row.packageId, row.authKey),
+          );
+        }
+      }
+      const defaultIds = [...new Set([...defaults.values()].filter((id) => id !== null))];
+      const usedSpaces = [...new Set([...usedIn.values()].flat())];
+      const reach =
+        defaultIds.length > 0 && usedSpaces.length > 0
+          ? await spacesClientsReach(db, defaultIds, usedSpaces)
+          : new Map<string, string[]>();
       for (const row of connections) {
         const manifest = manifests.get(row.packageId);
         const auth = manifest?.auths?.[row.authKey];
         if (!manifest || !auth) continue;
         const needsClient = auth.type === "oauth2" && !usesAutoProvisionedClient(manifest, auth);
+        const used = usedIn.get(row.connectionId) ?? [];
         const preferred = row.spaceId ?? row.originSpaceId;
-        const candidates = (byPackage.get(row.packageId) ?? [])
+        const spaceId = (byPackage.get(row.packageId) ?? [])
           .map((p) => p.spaceId)
-          .filter(
-            (spaceId) =>
-              servedIn.get(row.connectionId)?.has(spaceId) &&
-              methodAvailable(row.packageId, row.authKey, spaceId),
-          )
-          .sort((a, b) => Number(b === preferred) - Number(a === preferred));
-        for (const spaceId of candidates) {
-          const resolves =
-            !needsClient ||
-            (await loadConnectDefaults({ orgId, spaceId }, row.packageId, row.authKey))
-              .spaceDefault !== null;
-          if (resolves) {
-            out.set(row.connectionId, spaceId);
-            break;
-          }
-        }
+          .filter((spaceId) => {
+            if (!servedIn.get(row.connectionId)?.has(spaceId)) return false;
+            if (!methodAvailable(row.packageId, row.authKey, spaceId)) return false;
+            if (!needsClient) return true;
+            const client = defaults.get(`${spaceId} ${row.connectionId}`);
+            return !!client && used.every((id) => reach.get(client)?.includes(id));
+          })
+          .sort((a, b) => Number(b === preferred) - Number(a === preferred))[0];
+        if (spaceId) out.set(row.connectionId, spaceId);
       }
     }),
   );

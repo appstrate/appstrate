@@ -648,7 +648,7 @@ export function oauthClientListHandlers(
         action: "integration.default_client.set",
         resourceType: "integration",
         resourceId: `${packageId}#${authKey}`,
-        // `clientRef: null`: the space inherits the org default.
+        // `clientRef: null`: the space has no choice of its own; its default is resolved when read.
         after: {
           clientRef: list.default && !list.default.inherited ? list.default.client_ref : null,
           level: "spaceId" in scope ? "space" : "org",
@@ -706,12 +706,14 @@ const oauthClientWriteHandlers = {
     const clientId = clientIdOf(c);
     const body = await readJsonBody(c, oauthClientUpdateSchema);
     const governor = clientGovernor(c);
+    const seen = await clientSpacesSeen(c, c.get("orgId"));
     const { previous, client } = await updateIntegrationOAuthClient(
       c.get("orgId"),
       packageId,
       clientId,
       toOAuthClientUpdateInput(body),
       governor,
+      seen,
     );
     await recordAuditFromContext(c, {
       action: "integration.oauth_client.updated",
@@ -725,7 +727,7 @@ const oauthClientWriteHandlers = {
       // Recorded where the client lives, whatever space the request named.
       spaceIdOverride: client.home_space_id,
     });
-    return c.json(await publicClient(client, governor, await clientSpacesSeen(c, c.get("orgId"))));
+    return c.json(await publicClient(client, governor, seen));
   },
 
   async setAccess(c: Context<AppEnv>) {
@@ -768,6 +770,7 @@ const oauthClientWriteHandlers = {
       packageId,
       clientId,
       clientGovernor(c),
+      await clientSpacesSeen(c, c.get("orgId")),
     );
     await removeScheduleJobs(disabledScheduleIds);
     await recordAuditFromContext(c, {
@@ -2365,7 +2368,11 @@ export async function applyConnectionAccess(
       disabledScheduleIds: change.disabledScheduleIds,
     });
   }
-  return reachAccessWire(change.after);
+  // As GET does: the spaces the credential cannot name stay out of the answer.
+  return reachAccessWire({
+    ...change.after,
+    spaceIds: change.after.spaceIds.filter((id) => edit.caller.admitsSpace(id)),
+  });
 }
 
 /** Both share doors; the share is recorded in the space it opens. */

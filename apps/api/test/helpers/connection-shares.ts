@@ -5,6 +5,7 @@ import {
   integrationConnections,
   integrationConnectionShares,
   integrationOauthClientSpaces,
+  spaces,
 } from "@appstrate/db/schema";
 import type { ConnectionCaller } from "../../src/services/connection-reach.ts";
 import { boundSpacesOf, type ConnectionPrincipal } from "../../src/lib/connection-principal.ts";
@@ -66,4 +67,10 @@ export async function sharedSpaceIds(connectionId: string): Promise<string[]> {
     .from(integrationConnectionShares)
     .where(eq(integrationConnectionShares.connectionId, connectionId));
   return rows.map((r) => r.spaceId).sort();
+}
+
+/** Every space of `orgId`: the `seen` of a caller who sees them all. */
+export async function orgSpaceIds(orgId: string): Promise<Set<string>> {
+  const rows = await db.select({ id: spaces.id }).from(spaces).where(eq(spaces.orgId, orgId));
+  return new Set(rows.map((r) => r.id));
 }

@@ -67,27 +67,24 @@ export async function loadChosenSpaces(
 }
 
 /**
- * The spaces client `clientId` reaches, in id order, as stored now (a transaction sees its own
- * writes): of `among` when given, else every space of its organization.
+ * Of `among` (non-empty), the spaces each client of `clientIds` reaches, in id order, as stored now
+ * (a transaction sees its own writes); a client reaching none of them is absent.
  */
-export async function spacesClientReaches(
+export async function spacesClientsReach(
   executor: DbOrTx,
-  clientId: string,
-  among?: readonly string[],
-): Promise<string[]> {
-  if (among?.length === 0) return [];
+  clientIds: readonly string[],
+  among: readonly string[],
+): Promise<Map<string, string[]>> {
   const rows = await executor
-    .select({ id: spaces.id })
+    .select({ clientId: integrationOauthClients.id, spaceId: spaces.id })
     .from(spaces)
-    .innerJoin(integrationOauthClients, eq(integrationOauthClients.id, clientId))
-    .where(
-      and(
-        among ? inArray(spaces.id, [...among]) : eq(spaces.orgId, integrationOauthClients.orgId),
-        clientReachesSpaceSql(spaces.id),
-      ),
-    )
+    .innerJoin(integrationOauthClients, inArray(integrationOauthClients.id, [...clientIds]))
+    .where(and(inArray(spaces.id, [...among]), clientReachesSpaceSql(spaces.id)))
     .orderBy(asc(spaces.id));
-  return rows.map((row) => row.id);
+  const reached = new Map<string, string[]>();
+  for (const row of rows)
+    reached.set(row.clientId, [...(reached.get(row.clientId) ?? []), row.spaceId]);
+  return reached;
 }
 
 /** The org-scoped filter of a client by id. */

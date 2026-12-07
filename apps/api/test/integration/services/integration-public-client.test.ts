@@ -15,6 +15,7 @@
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { db, truncateAll } from "../../helpers/db.ts";
+import { orgSpaceIds } from "../../helpers/connection-shares.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedOAuthClient, seedPackage } from "../../helpers/seed.ts";
 import { integrationOauthClients } from "@appstrate/db/schema";
@@ -323,6 +324,7 @@ describe("public OAuth client is declared, not inferred", () => {
         created.id,
         { redirectUri: "https://example.com/cb" },
         SYSTEM_GOVERNOR,
+        await orgSpaceIds(scope.orgId),
       );
       expect(rotated.has_client_secret).toBe(true);
       expect(rotated.token_endpoint_auth_method).toBeNull();
@@ -348,6 +350,7 @@ describe("public OAuth client is declared, not inferred", () => {
         created.id,
         { tokenEndpointAuthMethod: "none" },
         SYSTEM_GOVERNOR,
+        await orgSpaceIds(scope.orgId),
       );
       expect(rotated.has_client_secret).toBe(false);
       expect(rotated.token_endpoint_auth_method).toBe("none");
@@ -376,6 +379,7 @@ describe("public OAuth client is declared, not inferred", () => {
         created.id,
         { tokenEndpointAuthMethod: "client_secret_basic" },
         SYSTEM_GOVERNOR,
+        await orgSpaceIds(scope.orgId),
       );
       expect(updated.token_endpoint_auth_method).toBe("client_secret_basic");
       expect(updated.has_client_secret).toBe(true);
@@ -405,6 +409,7 @@ describe("public OAuth client is declared, not inferred", () => {
         created.id,
         { clientSecret: "new-secret" },
         SYSTEM_GOVERNOR,
+        await orgSpaceIds(scope.orgId),
       );
       expect(updated.token_endpoint_auth_method).toBe("client_secret_post");
       expect(updated.clientSecret).toBe("new-secret");
@@ -428,6 +433,7 @@ describe("public OAuth client is declared, not inferred", () => {
         created.id,
         { clientSecret: "shh" },
         SYSTEM_GOVERNOR,
+        await orgSpaceIds(scope.orgId),
       );
       expect(updated.token_endpoint_auth_method).toBeNull();
       expect(updated.has_client_secret).toBe(true);
@@ -454,6 +460,7 @@ describe("public OAuth client is declared, not inferred", () => {
             tokenEndpointAuthMethod: "client_secret_post",
           },
           SYSTEM_GOVERNOR,
+          await orgSpaceIds(scope.orgId),
         ),
       ).rejects.toThrow(/Send the client_secret together with the method/);
       // Refused, not half-applied.

@@ -34,7 +34,6 @@ import { recordRunScopeRequest } from "./state/runs.ts";
 import {
   spacePackages,
   integrationConnections,
-  integrationConnectionShares,
   integrationOauthClients,
   integrationOrgDefaults,
   integrationPins,
@@ -56,7 +55,7 @@ import {
   placementRowJoin,
 } from "./package-placement.ts";
 import { isUuid, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
-import { clientInOrg, spacesClientReaches } from "./oauth-client-reach.ts";
+import { clientInOrg, spacesClientsReach } from "./oauth-client-reach.ts";
 import { nextScheduleVersion } from "../lib/schedule-version.ts";
 import { logger } from "../lib/logger.ts";
 import { decryptForDisplay, KEY_UNAVAILABLE } from "../lib/stored-credential.ts";
@@ -78,7 +77,6 @@ import {
 import type { OrgScope, SpaceScope } from "../lib/scope.ts";
 import { actorFromIds, actorInsert, actorFilter, actorOwns } from "../lib/actor.ts";
 import {
-  allTeamSpaceIds,
   connectionActions,
   meConnectionAuthorityFilter,
   OLDEST_FIRST,
@@ -136,6 +134,7 @@ import {
   isForeignNaming,
   scheduleActorIs,
   scheduleOverridesName,
+  schedulesNamingAny,
 } from "./schedules-naming-connection.ts";
 import {
   disableSchedulesLeftUnnamed,
@@ -1185,7 +1184,7 @@ async function assertClientReaches(
   spaceIds: readonly string[],
 ): Promise<void> {
   if (!ownClientRef(clientRef) || spaceIds.length === 0) return;
-  const reached = await spacesClientReaches(tx, clientRef, spaceIds);
+  const reached = (await spacesClientsReach(tx, [clientRef], spaceIds)).get(clientRef) ?? [];
   const outside = [...new Set(spaceIds)].filter((id) => !reached.includes(id));
   if (outside.length > 0) throw clientReachTooNarrow(clientRef, outside);
 }
@@ -1226,53 +1225,126 @@ export async function assertReconnectClientReach(
   });
 }
 
+/** A connection row as {@link spacesConnectionsAreUsedIn} reads it. */
+interface UsedConnection {
+  id: string;
+  spaceId: string | null;
+  userId: string | null;
+  endUserId: string | null;
+}
+
 /**
- * The spaces a connection is used in: its own space when scoped to one, the team spaces it is
- * shared into, every team space its minting client reaches when it is shared with all of them
- * (`all_team_spaces` is computed, so a space the client dropped is not one), and the spaces where
- * its owner's schedules or member pins name it.
+ * Per connection of `rows`, the spaces it is used in, in id order: its own space when scoped to
+ * one, the team spaces it is shared into (`sharedInto`, its all-team-spaces axis included), and
+ * the spaces where its owner's schedules or member pins name it; of those, only the spaces it
+ * still serves its owner in ({@link usableInSpace}): a schedule a narrowing disabled, overrides
+ * kept, names a space the connection left.
  */
-async function spacesConnectionIsUsedIn(
-  tx: Tx,
-  row: {
-    id: string;
-    orgId: string;
-    spaceId: string | null;
-    allTeamSpaces: boolean;
-    userId: string | null;
-    endUserId: string | null;
-  },
-): Promise<string[]> {
-  const owner = actorFromIds(row.userId, row.endUserId)!;
+export async function spacesConnectionsAreUsedIn(
+  executor: DbOrTx,
+  rows: readonly UsedConnection[],
+): Promise<Map<string, string[]>> {
+  if (rows.length === 0) return new Map();
+  const ids = rows.map((row) => row.id);
+  const userIds = [...new Set(rows.flatMap((row) => (row.userId ? [row.userId] : [])))];
   const [shared, scheduled, pinned] = await Promise.all([
-    tx
-      .select({ spaceId: integrationConnectionShares.spaceId })
-      .from(integrationConnectionShares)
-      .where(eq(integrationConnectionShares.connectionId, row.id)),
-    tx
-      .selectDistinct({ spaceId: schedules.spaceId })
+    executor
+      .select({ connectionId: integrationConnections.id, spaceId: spaces.id })
+      .from(integrationConnections)
+      .innerJoin(spaces, eq(spaces.orgId, integrationConnections.orgId))
+      .where(and(inArray(integrationConnections.id, ids), sharedInto(spaces.id))),
+    executor
+      .selectDistinct({
+        spaceId: schedules.spaceId,
+        userId: schedules.userId,
+        endUserId: schedules.endUserId,
+        enabled: schedules.enabled,
+        connectionOverrides: schedules.connectionOverrides,
+      })
       .from(schedules)
-      .where(and(scheduleOverridesName(row.id), actorFilter(owner, schedules))),
-    owner.type === "user"
-      ? tx
-          .selectDistinct({ spaceId: integrationPins.spaceId })
+      .where(schedulesNamingAny(ids)),
+    userIds.length > 0
+      ? executor
+          .select({
+            spaceId: integrationPins.spaceId,
+            userId: integrationPins.userId,
+            connectionIds: integrationPins.connectionIds,
+          })
           .from(integrationPins)
           .where(
             and(
-              eq(integrationPins.userId, owner.id),
-              arrayContains(integrationPins.connectionIds, [row.id]),
+              inArray(integrationPins.userId, userIds),
+              arrayOverlaps(integrationPins.connectionIds, ids),
             ),
           )
       : [],
   ]);
-  const team = row.allTeamSpaces ? await allTeamSpaceIds(tx, row) : [];
-  return [
-    ...new Set([
-      ...(row.spaceId ? [row.spaceId] : []),
-      ...[...shared, ...scheduled, ...pinned].map((s) => s.spaceId),
-      ...team,
-    ]),
-  ];
+  const candidates = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const owner = actorFromIds(row.userId, row.endUserId)!;
+    const named = new Set<string>(row.spaceId ? [row.spaceId] : []);
+    for (const share of shared) if (share.connectionId === row.id) named.add(share.spaceId);
+    for (const schedule of scheduled) {
+      if (scheduleActorIs(schedule, owner) && overridesName(schedule.connectionOverrides, row.id))
+        named.add(schedule.spaceId);
+    }
+    for (const pin of pinned) {
+      if (pin.userId === row.userId && pin.connectionIds.includes(row.id)) named.add(pin.spaceId);
+    }
+    candidates.set(row.id, named);
+  }
+  const used = new Map<string, string[]>();
+  for (const group of Map.groupBy(rows, (row) => row.userId ?? `eu:${row.endUserId}`).values()) {
+    const owner = actorFromIds(group[0]!.userId, group[0]!.endUserId)!;
+    const spaceIds = [...new Set(group.flatMap((row) => [...candidates.get(row.id)!]))];
+    const served = await spacesServingOwner(
+      executor,
+      owner,
+      group.map((row) => row.id),
+      spaceIds,
+    );
+    for (const row of group) {
+      used.set(
+        row.id,
+        [...candidates.get(row.id)!].filter((id) => served.get(row.id)?.includes(id)).sort(),
+      );
+    }
+  }
+  return used;
+}
+
+/** Per connection of `ids` (all owned by `owner`), those of `spaceIds` it serves its owner in: one statement. */
+async function spacesServingOwner(
+  executor: DbOrTx,
+  owner: Actor,
+  ids: readonly string[],
+  spaceIds: readonly string[],
+): Promise<Map<string, string[]>> {
+  if (spaceIds.length === 0) return new Map();
+  const cases = sql.join(
+    spaceIds.map(
+      (spaceId) => sql`CASE WHEN ${usableInSpace(spaceId, owner)} THEN ${spaceId}::text END`,
+    ),
+    sql`, `,
+  );
+  const rows = await executor
+    .select({
+      id: integrationConnections.id,
+      spaceIds: sql<string[]>`array_remove(ARRAY[${cases}], NULL)`,
+    })
+    .from(integrationConnections)
+    .where(inArray(integrationConnections.id, [...ids]));
+  return new Map(rows.map((row) => [row.id, row.spaceIds]));
+}
+
+/** `connection_overrides` names `connectionId`. */
+function overridesName(overrides: ConnectionOverrides | null, connectionId: string): boolean {
+  return Object.values(overrides ?? {}).some((ids) => ids.includes(connectionId));
+}
+
+/** {@link spacesConnectionsAreUsedIn} for one row. */
+async function spacesConnectionIsUsedIn(tx: Tx, row: UsedConnection): Promise<string[]> {
+  return (await spacesConnectionsAreUsedIn(tx, [row])).get(row.id) ?? [];
 }
 
 /** The owner's view of a written row; a delegated write is scoped to its space. */
@@ -2205,18 +2277,18 @@ export async function assertConnectionsUnpinned(
   where: LockSpaces = {},
 ): Promise<void> {
   const locks = new Set((await connectionLocks(tx, ids, where)).values());
-  if (locks.has("admin_pin")) {
-    throw conflict(
-      "connection_pinned",
-      `${refused} while an admin has pinned it to one or more agents. Remove it from the pin(s) first.`,
-    );
-  }
-  if (locks.has("org_default")) {
-    throw conflict(
-      "connection_pinned",
-      `${refused} while an org default names it. Remove it from the default first.`,
-    );
-  }
+  if (locks.has("admin_pin")) throw connectionPinned(refused, "admin_pin");
+  if (locks.has("org_default")) throw connectionPinned(refused, "org_default");
+}
+
+/** 409 `connection_pinned`: `refused`, and which layer to remove the connection from first. */
+function connectionPinned(refused: string, lock: ConnectionLock): ApiError {
+  return conflict(
+    "connection_pinned",
+    lock === "admin_pin"
+      ? `${refused} while an admin has pinned it to one or more agents. Remove it from the pin(s) first.`
+      : `${refused} while an org default names it. Remove it from the default first.`,
+  );
 }
 
 /** Delete one own row `principal` reaches ({@link forgetDeletedConnection}); `null` when none. */
@@ -2400,47 +2472,121 @@ interface ConnectionLeavingSpace {
   inSpaceId: string;
 }
 
-/** `connection_overrides` names `connectionId`. */
-function overridesName(overrides: ConnectionOverrides | null, connectionId: string): boolean {
-  return Object.values(overrides ?? {}).some((ids) => ids.includes(connectionId));
+/**
+ * `leaving` as the row source `lv(id, space_id, user_id)`: one bind parameter whatever its size,
+ * where a list of pairs would spend several per pair.
+ */
+function leavingRows(leaving: readonly ConnectionLeavingSpace[]): SQL {
+  const rows = leaving.map((item) => ({
+    id: item.id,
+    space_id: item.inSpaceId,
+    user_id: item.owner.type === "user" ? item.owner.id : null,
+  }));
+  return sql`jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) AS lv(id uuid, space_id text, user_id text)`;
+}
+
+/** A row of `table` (an admin pin or an org default) naming a connection of `leaving` in its space. */
+function namesLeavingConnection(
+  leaving: readonly ConnectionLeavingSpace[],
+  table: typeof integrationPins | typeof integrationOrgDefaults,
+): SQL {
+  return sql`EXISTS (SELECT 1 FROM ${leavingRows(leaving)}
+    WHERE lv.space_id = ${table.spaceId} AND ${table.connectionIds} @> ARRAY[lv.id])`;
+}
+
+/**
+ * 409 `connection_pinned` while an admin pin or an org default of a space of `leaving` names the
+ * connection leaving it: one check over the whole set. `refused` words the refusal for that space.
+ */
+export async function assertUnpinnedWhereLeaving(
+  tx: Tx,
+  leaving: readonly ConnectionLeavingSpace[],
+  refused: (spaceId: string) => string,
+): Promise<void> {
+  if (leaving.length === 0) return;
+  const [pin] = await tx
+    .select({ spaceId: integrationPins.spaceId })
+    .from(integrationPins)
+    .where(and(isNull(integrationPins.userId), namesLeavingConnection(leaving, integrationPins)))
+    .orderBy(asc(integrationPins.spaceId))
+    .limit(1);
+  if (pin) throw connectionPinned(refused(pin.spaceId), "admin_pin");
+  const [orgDefault] = await tx
+    .select({ spaceId: integrationOrgDefaults.spaceId })
+    .from(integrationOrgDefaults)
+    .where(namesLeavingConnection(leaving, integrationOrgDefaults))
+    .orderBy(asc(integrationOrgDefaults.spaceId))
+    .limit(1);
+  if (orgDefault) throw connectionPinned(refused(orgDefault.spaceId), "org_default");
+}
+
+/**
+ * {@link lockPinsGovernance} for the member pins of `ownerIds` naming one of `connectionIds`, in
+ * any space: a writer about to lock those connections takes it first, the order a connection delete
+ * takes ({@link schedulesByPinNaming}). A pin created after this read is locked late by
+ * {@link forgetConnectionsInSpaces}: a deadlock with a schedule write is then detected by Postgres.
+ */
+export async function lockGovernanceOfPinsNaming(
+  tx: Tx,
+  connectionIds: readonly string[],
+  ownerIds: readonly string[],
+): Promise<void> {
+  if (connectionIds.length === 0 || ownerIds.length === 0) return;
+  const pins = await tx
+    .select(pinForgetColumns)
+    .from(integrationPins)
+    .where(
+      and(
+        inArray(integrationPins.userId, [...ownerIds]),
+        arrayOverlaps(integrationPins.connectionIds, [...connectionIds]),
+      ),
+    );
+  await lockPinsGovernance(tx, new Map(pins.map((pin) => [pin.id, { ...pin, scheduleIds: [] }])));
+}
+
+/** Of `leaving`, the items whose owner still reaches the connection in the space, in one statement. */
+async function ownerStillReaches(
+  tx: Tx,
+  leaving: readonly ConnectionLeavingSpace[],
+): Promise<Set<ConnectionLeavingSpace>> {
+  const cases = sql.join(
+    leaving.map(
+      (item, index) =>
+        sql`CASE WHEN ${integrationConnections.id} = ${item.id} AND ${usableInSpace(item.inSpaceId, item.owner)} THEN ${index}::int END`,
+    ),
+    sql`, `,
+  );
+  const rows = await tx
+    .select({ kept: sql<number[]>`array_remove(ARRAY[${cases}], NULL)` })
+    .from(integrationConnections)
+    .where(inArray(integrationConnections.id, [...new Set(leaving.map((item) => item.id))]));
+  return new Set(rows.flatMap((row) => row.kept.map((index) => leaving[index]!)));
 }
 
 /**
  * Connections stop serving spaces (withdrawn from them, or their minting client narrowed), the reach
  * already written. In each space: the other actors' enabled schedules naming it are disabled, their
- * overrides kept; when its owner no longer reaches it there either, so are the owner's, and it
- * leaves the owner's member pins there (an emptied pin goes, disabling the schedules it leaves
- * unnamed, as a delete does). Returns the schedules disabled.
+ * overrides kept; when its owner no longer reaches it there either (always, with `ownerLost`: the
+ * minting client left the space), so are the owner's, and it leaves the owner's member pins there
+ * (an emptied pin goes, disabling the schedules it leaves unnamed, as a delete does). Set-based:
+ * the statements do not grow with `leaving` but for the emptied pins. Returns the schedules disabled.
  */
 export async function forgetConnectionsInSpaces(
   tx: Tx,
   leaving: readonly ConnectionLeavingSpace[],
   reason: ScheduleDisabledReason,
+  { ownerLost = false }: { ownerLost?: boolean } = {},
 ): Promise<string[]> {
   if (leaving.length === 0) return [];
-  const ownerLost: ConnectionLeavingSpace[] = [];
-  for (const item of leaving) {
-    const [kept] = await tx
-      .select({ id: integrationConnections.id })
-      .from(integrationConnections)
-      .where(
-        and(eq(integrationConnections.id, item.id), usableInSpace(item.inSpaceId, item.owner)),
-      );
-    if (!kept) ownerLost.push(item);
-  }
-  const pinWhere = or(
-    ...ownerLost.flatMap((item) =>
-      item.owner.type === "user"
-        ? [
-            and(
-              eq(integrationPins.userId, item.owner.id),
-              eq(integrationPins.spaceId, item.inSpaceId),
-              arrayContains(integrationPins.connectionIds, [item.id]),
-            ),
-          ]
-        : [],
-    ),
-  );
+  const kept = ownerLost ? new Set<ConnectionLeavingSpace>() : await ownerStillReaches(tx, leaving);
+  const lost = leaving.filter((item) => !kept.has(item));
+  const lostOfUsers = lost.filter((item) => item.owner.type === "user");
+  const pinWhere =
+    lostOfUsers.length > 0
+      ? sql`EXISTS (SELECT 1 FROM ${leavingRows(lostOfUsers)}
+          WHERE lv.user_id = ${integrationPins.userId} AND lv.space_id = ${integrationPins.spaceId}
+          AND ${integrationPins.connectionIds} @> ARRAY[lv.id])`
+      : undefined;
   const pinColumns = { ...pinForgetColumns, userId: integrationPins.userId };
   const pinKeys = pinWhere ? await tx.select(pinColumns).from(integrationPins).where(pinWhere) : [];
   // Governance before the pin and schedule locks, as `schedulesByPinNaming` takes it.
@@ -2460,6 +2606,11 @@ export async function forgetConnectionsInSpaces(
         )
         .for("update")
     : [];
+  const pinScopes = pins.map((pin) => ({
+    space_id: pin.spaceId,
+    package_id: pin.agentPackageId,
+    user_id: pin.userId,
+  }));
   // One id-ordered statement: the schedules naming a connection there, and those an emptied pin
   // may leave unnamed.
   const rows = await tx
@@ -2474,47 +2625,58 @@ export async function forgetConnectionsInSpaces(
     .from(schedules)
     .where(
       or(
-        ...leaving.map((item) =>
-          and(scheduleOverridesName(item.id), eq(schedules.spaceId, item.inSpaceId)),
-        ),
-        ...pins.map((pin) =>
-          and(
-            eq(schedules.spaceId, pin.spaceId),
-            eq(schedules.packageId, pin.agentPackageId),
-            eq(schedules.userId, pin.userId!),
-          ),
-        ),
+        sql`EXISTS (SELECT 1 FROM ${leavingRows(leaving)} WHERE lv.space_id = ${schedules.spaceId}
+          AND jsonb_path_exists(${schedules.connectionOverrides}, '$.*[*] ? (@ == $id)',
+            jsonb_build_object('id', lv.id::text)))`,
+        pinScopes.length > 0
+          ? sql`EXISTS (SELECT 1 FROM jsonb_to_recordset(${JSON.stringify(pinScopes)}::jsonb)
+              AS lp(space_id text, package_id text, user_id text)
+              WHERE lp.space_id = ${schedules.spaceId} AND lp.package_id = ${schedules.packageId}
+              AND lp.user_id = ${schedules.userId})`
+          : undefined,
       ),
     )
     .orderBy(asc(schedules.id))
     .for("update");
+  const key = (spaceId: string, connectionId: string) => `${spaceId}\u0000${connectionId}`;
+  const byKey = new Map(leaving.map((item) => [key(item.inSpaceId, item.id), item]));
   const disabled = rows
     .filter((row) =>
-      leaving.some(
-        (item) =>
-          row.spaceId === item.inSpaceId &&
-          (ownerLost.includes(item)
-            ? row.enabled && overridesName(row.connectionOverrides, item.id)
-            : isForeignNaming(row, item)),
-      ),
+      Object.values(row.connectionOverrides ?? {})
+        .flat()
+        .some((connectionId) => {
+          const item = byKey.get(key(row.spaceId, connectionId));
+          if (!item) return false;
+          return kept.has(item) ? isForeignNaming(row, item) : row.enabled;
+        }),
     )
     .map((row) => row.id);
   await disableSchedules(tx, disabled, reason);
-  for (const pin of pins) {
-    const lost = new Set(
-      ownerLost
-        .filter((item) => item.inSpaceId === pin.spaceId && item.owner.id === pin.userId)
-        .map((item) => item.id),
+  // A pin drops only its owner's own connections lost there.
+  const lostKeys = new Set(lostOfUsers.map((item) => key(item.inSpaceId, item.id)));
+  const dropped = (pin: (typeof pins)[number], id: string) =>
+    lostKeys.has(key(pin.spaceId, id)) && byKey.get(key(pin.spaceId, id))!.owner.id === pin.userId;
+  const nextOf = new Map(
+    pins.map((pin) => [pin.id, pin.connectionIds.filter((id) => !dropped(pin, id))]),
+  );
+  const shrunk = pins.filter((pin) => nextOf.get(pin.id)!.length > 0);
+  if (shrunk.length > 0) {
+    const next = shrunk.map((pin) => ({ id: pin.id, next: nextOf.get(pin.id) }));
+    await tx.execute(sql`UPDATE ${integrationPins}
+      SET connection_ids = ARRAY(SELECT jsonb_array_elements_text(u.next))::uuid[], updated_at = now()
+      FROM jsonb_to_recordset(${JSON.stringify(next)}::jsonb) AS u(id uuid, next jsonb)
+      WHERE ${integrationPins.id} = u.id`);
+  }
+  const emptied = pins.filter((pin) => nextOf.get(pin.id)!.length === 0);
+  if (emptied.length > 0) {
+    await tx.delete(integrationPins).where(
+      inArray(
+        integrationPins.id,
+        emptied.map((pin) => pin.id),
+      ),
     );
-    const next = pin.connectionIds.filter((id) => !lost.has(id));
-    if (next.length > 0) {
-      await tx
-        .update(integrationPins)
-        .set({ connectionIds: next, updatedAt: new Date() })
-        .where(eq(integrationPins.id, pin.id));
-      continue;
-    }
-    await tx.delete(integrationPins).where(eq(integrationPins.id, pin.id));
+  }
+  for (const pin of emptied) {
     const layer = pinLayer(pin, pin.userId);
     const judged = await schedulesLayerMayName(layer, tx);
     disabled.push(...(await disableSchedulesLeftUnnamed(tx, layer, judged, reason)));

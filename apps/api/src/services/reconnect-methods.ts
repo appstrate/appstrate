@@ -3,7 +3,7 @@
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import { db } from "@appstrate/db/client";
 import { integrationOauthClients as clients, spaces } from "@appstrate/db/schema";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import {
   listSystemIntegrationClientsFor,
   resolveSystemClientForAuth,
@@ -15,8 +15,8 @@ import {
 import { clientReachesSpaceSql } from "./oauth-client-reach.ts";
 
 /**
- * The clients usable in these spaces, one entry per client and space of `spaceIds` it reaches
- * (`clientReachesSpaceSql`), without reading any client secrets: an adoption of a platform client
+ * The clients usable in these spaces, one entry per distinct registration of a space of `spaceIds`
+ * a client reaches (`clientReachesSpaceSql`), without reading any client secrets: an adoption of a platform client
  * the deployment does not provide serves no connect, so it is left out.
  */
 export async function readOAuthClientRegistrations(
@@ -26,7 +26,7 @@ export async function readOAuthClientRegistrations(
 ) {
   if (packageIds.length === 0 || spaceIds.length === 0) return [];
   const rows = await db
-    .select({
+    .selectDistinct({
       packageId: clients.integrationId,
       authKey: clients.authKey,
       spaceId: spaces.id,
@@ -41,8 +41,7 @@ export async function readOAuthClientRegistrations(
         inArray(clients.integrationId, packageIds),
         clientReachesSpaceSql(spaces.id),
       ),
-    )
-    .orderBy(asc(clients.id), asc(spaces.id));
+    );
   return rows.filter(
     (r) =>
       r.systemClientRef === null ||

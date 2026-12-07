@@ -28,7 +28,7 @@ import {
 
 export const connectionAccessOperation = {
   description:
-    "Owner only. Replaces the whole access of the connection in one transaction (RFC 9110 PUT: both fields are required, the body is the complete state): `all_team_spaces` or the team spaces shared one by one (`space_ids`, sorted and unique). The two never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on withdraws every share, those the credential cannot name included. With the flag off, a share the credential cannot name, such as one in a space outside its binding, is outside what the body can say and stays. Changing `all_team_spaces` requires an org-scoped member connection, a user principal, the organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling: true reaches every current team space and every future one (including personal spaces converted to teams), false leaves only `space_ids`. Each space added to `space_ids` needs what `PUT .../shares/{spaceId}` needs (a team space of the organization the owner reaches and the connection can serve, integrations:connect there, and integrations:configure where the integration blocks user connections). A space the change stops serving is refused with 409 `connection_pinned` while an admin pin or an org default of it names the connection; other actors' enabled schedules of that space naming it are disabled (`disabled_reason: connection_unshared`, jobs removed), and so are the owner's own, with the connection dropped from the owner's member pins there, when the owner's own use no longer reaches it there either. Personal spaces stay isolated. Idempotent: an identical body writes and audits nothing. Audited as `integration.connection.access_changed` in the connection's own space, or in the organization for an org-scoped connection (`after.leftSpaceIds`, `after.enteredSpaceIds`, and `after.disabledScheduleIds` when schedules were disabled), plus one `integration.connection.space_entered` / `space_left` in each space it began or stopped serving. Policy changes serialize on the organization row.",
+    "Owner only. Replaces the whole access of the connection in one transaction (RFC 9110 PUT: both fields are required, the body is the complete state): `all_team_spaces` or the team spaces shared one by one (`space_ids`, sorted and unique). The two never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on withdraws every share, those the credential cannot name included. With the flag off, a share the credential cannot name, such as one in a space outside its binding, is outside what the body can say and stays. Turning `all_team_spaces` on requires an org-scoped member connection, a user principal, the organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling: it reaches every current team space and every future one (including personal spaces converted to teams). Turning it off narrows the owner's own consent and needs none of these: it leaves only `space_ids`. Each space added to `space_ids` needs what `PUT .../shares/{spaceId}` needs (a team space of the organization the owner reaches and the connection can serve, integrations:connect there, and integrations:configure where the integration blocks user connections). A space the change stops serving is refused with 409 `connection_pinned` while an admin pin or an org default of it names the connection; other actors' enabled schedules of that space naming it are disabled (`disabled_reason: connection_unshared`, jobs removed), and so are the owner's own, with the connection dropped from the owner's member pins there, when the owner's own use no longer reaches it there either. Personal spaces stay isolated. Idempotent: an identical body writes and audits nothing. Audited as `integration.connection.access_changed` in the connection's own space, or in the organization for an org-scoped connection (`after.leftSpaceIds`, `after.enteredSpaceIds`, and `after.disabledScheduleIds` when schedules were disabled), plus one `integration.connection.space_entered` / `space_left` in each space it began or stopped serving. Policy changes serialize on the organization row. Answers the access as stored; `space_ids` names only the spaces the credential can see.",
   requestBody: {
     required: true,
     content: {
@@ -506,7 +506,7 @@ export const integrationClientsListSchema = {
     default: {
       type: ["object", "null"],
       description:
-        "The client a connect uses by default at the listed level, or `null` when there is none. On a space list it is resolved at read time, nothing stored: the space's own choice (`inherited: false`); otherwise (no choice, or one that no longer reaches the space) the organization default when it reaches the space, else the one client reaching it (`inherited: true`); `null` when several reach it and none is chosen, where a connect without `client_ref` is a 409 `oauth_client_default_missing`. On an organization list: the organization default (`inherited: false`). Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default.",
+        "The client a connect uses by default at the listed level, or `null` when there is none. On a space list it is resolved at read time, nothing stored: the space's own choice (`inherited: false`); otherwise the organization default when it reaches the space, else the one client reaching it (`inherited: true`); `null` when several reach it and none is chosen, where a connect without `client_ref` is a 409 `oauth_client_default_missing`. On an organization list: the organization default (`inherited: false`). Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default.",
       required: ["client_ref", "inherited"],
       properties: {
         client_ref: { type: "string", format: "uuid" },
@@ -781,7 +781,7 @@ const setDefaultClientBodySchema = {
       type: ["string", "null"],
       format: "uuid",
       description:
-        "The space's default client — a `client_ref` from GET .../clients, a space client or an organization client. `null` drops the space's choice: its default is then resolved when read (see the client list's `default`).",
+        "The space's default client — a `client_ref` listed by GET .../clients, any client reaching the space but an auto-provisioned one. `null` drops the space's choice: its default is then resolved when read (see the client list's `default`).",
     },
   },
   additionalProperties: false,
@@ -2240,7 +2240,7 @@ export const integrationsPaths = {
         "organization. Its `client_id` cannot change. Auto-provisioned " +
         "(DCR) clients are machine-managed and rejected. Requires, as the client's `allowed_actions` " +
         "says (`edit`), `org-integrations:configure` for a client with an axis of the organization, otherwise " +
-        "`integrations:configure` in its home; neither is ever granted to an API key.",
+        "`integrations:configure` in its home; neither is ever granted to an API key. A client reaching no space the caller sees answers 404, as one that does not exist.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2285,7 +2285,7 @@ export const integrationsPaths = {
         "with `pinned_connection_unavailable`. Another actor's enabled schedules naming a deleted " +
         "connection are disabled (`disabled_reason: connection_deleted`), their overrides kept. " +
         `${droppedPinEffect} ` +
-        "Neither permission is ever granted to an API key.",
+        "Neither permission is ever granted to an API key. A client reaching no space the caller sees answers 404, as one that does not exist.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2336,7 +2336,7 @@ export const integrationsPaths = {
         "included (`disabled_reason: connection_unshared`, overrides kept), and they leave their " +
         "owner's member pins there (an emptied pin is dropped); refused with 409 " +
         "`connection_pinned` while an admin pin or an org default of such a space names one of " +
-        "them. A space's choice naming the client is kept but no longer read there. Reaching every " +
+        "them, and a space's choice naming the client is deleted there: widening it back restores none. Reaching every " +
         "space with no organization default makes it the default; the organization default narrowed " +
         "is refused with 409 `default_client_in_use` while another client reaches every space, and " +
         "otherwise stops being the default. No space choice is written: a space's default is " +
@@ -2346,7 +2346,8 @@ export const integrationsPaths = {
         "`integration.oauth_client.access_changed` in the client's home (`after.leftSpaceIds`, " +
         "`after.enteredSpaceIds`, `after.disabledScheduleIds` when schedules were disabled), and as " +
         "`integration.oauth_client.space_entered` / `space_left` in each space it enters or leaves. " +
-        "Answers the access as stored; `space_ids` names only the spaces the caller can see.",
+        "Answers the access as stored; `space_ids` names only the spaces the caller can see. A client " +
+        "reaching no space the caller sees answers 404, as one that does not exist.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

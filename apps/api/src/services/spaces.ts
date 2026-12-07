@@ -28,7 +28,7 @@ import {
   lockPackagesOfClientsHomedIn,
   rehomeOrDeleteClientsOf,
   withdrawClientsFromConvertedSpace,
-  type MergedClient,
+  type HomedClientsOutcome,
 } from "./oauth-clients.ts";
 import { isPlacedElsewhere, normalizeHomeRow } from "./package-placement.ts";
 import { retractOffersFromSpaces } from "./package-org-offers.ts";
@@ -254,7 +254,7 @@ export async function deleteSpace(
   spaceId: string,
   actor: "request" | "sweeper" = "request",
   tx?: DbOrTx,
-): Promise<{ removedShares: ConnectionShare[]; mergedClients: MergedClient[] }> {
+): Promise<{ removedShares: ConnectionShare[]; clients: HomedClientsOutcome }> {
   if (tx) return deleteSpaceInTx(tx, orgId, spaceId, actor);
   return db.transaction(async (inner) => deleteSpaceInTx(inner, orgId, spaceId, actor));
 }
@@ -264,7 +264,7 @@ async function deleteSpaceInTx(
   orgId: string,
   spaceId: string,
   actor: "request" | "sweeper",
-): Promise<{ removedShares: ConnectionShare[]; mergedClients: MergedClient[] }> {
+): Promise<{ removedShares: ConnectionShare[]; clients: HomedClientsOutcome }> {
   // The integrations' `packages` rows come before the organization row, the order every client
   // writer takes (`oauth-clients.ts`): the clients homed here are merged or deleted below, under
   // the exclusive organization lock, and reach `loadPlaceablePackage` through the defaults.
@@ -348,7 +348,7 @@ async function deleteSpaceInTx(
   // An OAuth client's home is this space (`home_space_id`, `ON DELETE RESTRICT`): one reaching
   // another space moves its home there (or merges into the adoption that space holds), one
   // reaching nothing else goes, with its connections.
-  const { mergedClients } = await rehomeOrDeleteClientsOf(tx as Tx, orgId, spaceId);
+  const clients = await rehomeOrDeleteClientsOf(tx as Tx, orgId, spaceId);
 
   const docRows = await tx
     .select({ storageKey: files.storageKey, size: files.size })
@@ -408,7 +408,7 @@ async function deleteSpaceInTx(
     .where(scopedWhere(spaces, { orgId, extra: [eq(spaces.id, spaceId)] }))
     .returning({ id: spaces.id });
   if (deleted.length === 0) throw notFound("Space not found");
-  return { removedShares, mergedClients };
+  return { removedShares, clients };
 }
 
 // ─── Personal spaces: the two administrative acts and the sweeper ───────
@@ -656,7 +656,7 @@ export async function emptyAndDeletePersonalSpace(
 ): Promise<{
   counts: { rehomedPackages: number; deletedPackages: number };
   removedShares: ConnectionShare[];
-  mergedClients: MergedClient[];
+  clients: HomedClientsOutcome;
 }> {
   return db.transaction(async (tx) => {
     // `packages` before the organization row, as `deleteSpace` and the activation doors take them:
@@ -763,7 +763,7 @@ export async function emptyAndDeletePersonalSpace(
 
     // Inside the same transaction, so the space and the packages it homed
     // commit or roll back together.
-    const { removedShares, mergedClients } = await deleteSpace(orgId, spaceId, "sweeper", tx);
-    return { counts: { rehomedPackages, deletedPackages }, removedShares, mergedClients };
+    const { removedShares, clients } = await deleteSpace(orgId, spaceId, "sweeper", tx);
+    return { counts: { rehomedPackages, deletedPackages }, removedShares, clients };
   });
 }
