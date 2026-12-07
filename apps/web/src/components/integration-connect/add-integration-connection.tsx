@@ -15,6 +15,7 @@ import {
   type IntegrationAuthStatus,
 } from "../../hooks/use-integrations";
 import { usePermissions } from "../../hooks/use-permissions";
+import { useInOwnPersonalSpace } from "../../hooks/use-current-space";
 import { clientChoiceOffered, clientChoiceOptions } from "../../lib/integration-client-choice";
 import { OAuthClientChoiceModal } from "./oauth-client-choice-modal";
 import { authMethodLabel } from "../../lib/integration-presentation";
@@ -153,6 +154,7 @@ function AddButton({
   const { t } = useTranslation("settings");
   const allowed = connectableAuthKeys(detail.manifest, detail.auths);
   const label = t("integration.presentation.addConnection");
+  const inPersonal = useInOwnPersonalSpace();
   // The button the server would refuse stays, dead, with the reason on it.
   const refused = (reason: string, testId: string) => (
     <DisabledReasonTooltip reason={reason}>
@@ -162,7 +164,10 @@ function AddButton({
   if (!detail.auths.length) return null;
   // Only oauth2 methods without a usable client: registering one is an administrator's act.
   if (!allowed.size && !canConfigure)
-    return refused(t("integration.auth.noClientHint"), "no-oauth-client");
+    return refused(
+      t(inPersonal ? "integration.auth.noClientHintPersonal" : "integration.auth.noClientHint"),
+      "no-oauth-client",
+    );
   if (!allowed.size)
     return (
       <AddConnectionButton

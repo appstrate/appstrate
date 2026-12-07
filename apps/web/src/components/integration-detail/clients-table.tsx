@@ -27,7 +27,7 @@ import { SkeletonLine } from "../skeleton-line";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
 import { useOverviewMode, useWorkingSpaceWording } from "../../hooks/use-overview-mode";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { useCurrentSpaceId, useInOwnPersonalSpace } from "../../hooks/use-current-space";
 import { useSpaceLabelOf, useSpaces } from "../../hooks/use-spaces";
 import { SettingsGroup } from "../settings/setting-row";
 import { DefaultClientField, type DefaultClientOption } from "./default-client-field";
@@ -421,6 +421,7 @@ export function ClientsTable({
   const { on: overview } = useOverviewMode();
   const { can } = usePermissions();
   const workingSpaceId = useCurrentSpaceId();
+  const inPersonal = useInOwnPersonalSpace();
   const { data: spaces } = useSpaces();
   const defaultSpaceId = spaces?.find((space) => space.isDefault)?.id ?? null;
   const canConfigure = can("integrations:configure");
@@ -639,12 +640,16 @@ export function ClientsTable({
         // table saying the same thing in other words.
         empty={
           <EmptyState
-            message={t("integration.clients.empty")}
+            message={t(
+              inPersonal ? "integration.clients.emptyPersonal" : "integration.clients.empty",
+            )}
             hint={
               autoProvisioned ? (
                 <span data-testid={`oauth-client-auto-hint-${authKey}`}>
                   {t("integration.oauthClient.autoProvisionedHint")}
                 </span>
+              ) : inPersonal ? (
+                t("integration.clients.emptyPersonalHint")
               ) : undefined
             }
             icon={KeyRound}
