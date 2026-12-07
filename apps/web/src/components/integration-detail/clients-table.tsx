@@ -487,6 +487,8 @@ export function ClientsTable({
     ...(canConfigure && workingSpaceId && !listsOrg ? (["space"] as const) : []),
     ...(configuresOrg && defaultSpaceId && !autoProvisioned ? (["org"] as const) : []),
   ];
+  // The caller's own personal space is the table's subject only when it lists that space's clients.
+  const personalEmpty = inPersonal && !overview && !autoProvisioned;
   const homeOf = (target: RegisterTarget) =>
     (target === "org" ? defaultSpaceId : workingSpaceId) ?? "";
   // A parameter typed in the URL opens only what the table itself would offer.
@@ -641,15 +643,19 @@ export function ClientsTable({
         empty={
           <EmptyState
             message={t(
-              inPersonal ? "integration.clients.emptyPersonal" : "integration.clients.empty",
+              personalEmpty ? "integration.clients.emptyPersonal" : "integration.clients.empty",
             )}
             hint={
               autoProvisioned ? (
                 <span data-testid={`oauth-client-auto-hint-${authKey}`}>
                   {t("integration.oauthClient.autoProvisionedHint")}
                 </span>
-              ) : inPersonal ? (
-                t("integration.clients.emptyPersonalHint")
+              ) : personalEmpty ? (
+                t(
+                  canRegister && registerTargets.length > 0
+                    ? "integration.clients.emptyPersonalHintRegister"
+                    : "integration.clients.emptyPersonalHintAsk",
+                )
               ) : undefined
             }
             icon={KeyRound}

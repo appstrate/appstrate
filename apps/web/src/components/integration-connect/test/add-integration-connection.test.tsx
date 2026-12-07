@@ -74,7 +74,7 @@ describe("adding a connection to an oauth2 integration without a client", () => 
     expect(html).toContain(i18n.t("integration.presentation.configureAuth", { ns: "settings" }));
   });
 
-  it("says no client reaches personal spaces in the caller's own personal space", () => {
+  it("says no client reaches the caller's personal space and an administrator can open it up", () => {
     const html = renderIn(true);
     expect(html).toContain(i18n.t("integration.auth.noClientHintPersonal", { ns: "settings" }));
     expect(html).not.toContain(i18n.t("integration.auth.noClientHint", { ns: "settings" }));

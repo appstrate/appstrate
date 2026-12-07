@@ -25,7 +25,7 @@ function renderIn(personal: boolean) {
 }
 
 describe("NoClientPicker", () => {
-  it("says no client reaches personal spaces in the caller's own personal space", () => {
+  it("says no client reaches the caller's personal space and an administrator can open it up", () => {
     const html = renderIn(true);
     expect(html).toContain(tr("integration.auth.noClientHintPersonal"));
     expect(html).not.toContain(tr("integration.auth.noClientHint"));

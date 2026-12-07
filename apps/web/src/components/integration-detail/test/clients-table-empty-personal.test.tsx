@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * An empty clients table in the caller's own personal space says the organization's clients do
- * not reach personal spaces; in a team space it keeps the plain « none registered » line.
+ * An empty clients table lists the working space's clients. In the caller's own personal space it
+ * says so, with a hint that depends on whether they may register a client; in a team space, in
+ * « Tous les espaces » and on an auto-provisioned auth it keeps its generic text.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -23,9 +24,21 @@ const tr = (key: string) => i18n.t(key, { ns: "settings" });
 
 const PACKAGE = "@acme/gmail";
 
-function renderEmpty(personal: boolean) {
+function renderEmpty({
+  personal,
+  permissions = ["integrations:read", "integrations:configure"],
+  overview = false,
+  autoProvisioned = false,
+}: {
+  personal: boolean;
+  permissions?: string[];
+  overview?: boolean;
+  autoProvisioned?: boolean;
+}) {
+  // « Tous les espaces » is only offered from two spaces the caller may list.
   const queryClient = memberSpaceClient([
-    { ...testSpace("spc_a", ["integrations:read", "integrations:configure"]), personal },
+    { ...testSpace("spc_a", permissions), personal },
+    testSpace("spc_b", permissions),
   ]);
   queryClient.setQueryData(
     $api.queryOptions("get", "/api/integrations/{packageId}/auths/{authKey}/clients", {
@@ -40,24 +53,55 @@ function renderEmpty(personal: boolean) {
     <ClientsTable
       packageId={PACKAGE}
       authKey="primary"
-      autoProvisioned={false}
+      autoProvisioned={autoProvisioned}
       systemClients={[]}
     />,
-    { overview: false, queryClient },
+    { overview, queryClient },
   );
 }
 
+const TITLE = "integration.clients.emptyPersonal";
+const REGISTER = "integration.clients.emptyPersonalHintRegister";
+const ASK = "integration.clients.emptyPersonalHintAsk";
+
 describe("the clients table's empty state", () => {
-  it("names personal spaces in the caller's own personal space", () => {
-    const html = renderEmpty(true);
-    expect(html).toContain(tr("integration.clients.emptyPersonal"));
-    expect(html).toContain(tr("integration.clients.emptyPersonalHint"));
+  it("offers registering or asking an administrator to a caller who may register", () => {
+    const html = renderEmpty({ personal: true });
+    expect(html).toContain(tr(TITLE));
+    expect(html).toContain(tr(REGISTER));
+    expect(html).not.toContain(tr(ASK));
     expect(html).not.toContain(tr("integration.clients.empty"));
   });
 
+  it("only says to ask an administrator to a caller who may not register", () => {
+    const html = renderEmpty({ personal: true, permissions: ["integrations:read"] });
+    expect(html).toContain(tr(TITLE));
+    expect(html).toContain(tr(ASK));
+    expect(html).not.toContain(tr(REGISTER));
+  });
+
   it("CONTROL: keeps the plain line in a team space", () => {
-    const html = renderEmpty(false);
+    const html = renderEmpty({ personal: false });
     expect(html).toContain(tr("integration.clients.empty"));
-    expect(html).not.toContain(tr("integration.clients.emptyPersonal"));
+    expect(html).not.toContain(tr(TITLE));
+    expect(html).not.toContain(tr(REGISTER));
+    expect(html).not.toContain(tr(ASK));
+  });
+
+  it("CONTROL: keeps the plain line in « Tous les espaces »", () => {
+    const html = renderEmpty({ personal: true, overview: true });
+    expect(html).toContain(tr("integration.clients.empty"));
+    expect(html).not.toContain(tr(TITLE));
+    expect(html).not.toContain(tr(REGISTER));
+    expect(html).not.toContain(tr(ASK));
+  });
+
+  it("CONTROL: an auto-provisioned auth shows its own hint", () => {
+    const html = renderEmpty({ personal: true, autoProvisioned: true });
+    expect(html).toContain(tr("integration.oauthClient.autoProvisionedHint"));
+    expect(html).toContain(tr("integration.clients.empty"));
+    expect(html).not.toContain(tr(TITLE));
+    expect(html).not.toContain(tr(REGISTER));
+    expect(html).not.toContain(tr(ASK));
   });
 });
