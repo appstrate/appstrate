@@ -57,7 +57,7 @@ Three CHECKs make "personal" mean one thing, and a partial unique index makes it
 | `spaces_orphaned_is_personal`                                      | `orphaned_at` on a team space                       |
 | `uq_spaces_org_owner` (partial, `WHERE owner_user_id IS NOT NULL`) | a second personal space for the same member         |
 
-**What a personal space receives.** Only what its owner creates, what an offer of the organization reaches there and the deployment's defaults; every write door refuses the rest with `409 personal_space_takes_offers_only` (`docs/architecture/RBAC_PERMISSIONS_SPEC.md` §3.6, §6.10).
+**What a personal space receives.** Only what its owner creates, what an offer of the organization reaches there and the deployment's defaults; every write door refuses the rest with `409 personal_space_takes_offers_only` (`docs/architecture/RBAC_PERMISSIONS_SPEC.md` §3.6, §6.10). A team-homed integration is offered to every personal space by default at its first published version when the personal-space role grants `integrations:write` (`services/package-default-access.ts`, `docs/architecture/RBAC_PERMISSIONS_SPEC.md` §6.10).
 
 That index is also the conflict target `ensurePersonalSpaceFor` (`apps/api/src/services/spaces.ts`) upserts on, which is what lets provisioning be ONE statement instead of a select-then-insert race. One is provisioned at every membership door (`provisionMember`, `apps/api/src/services/organizations.ts` — invitation acceptance and OIDC signup alike) and repaired for the caller's own on `GET /api/spaces`, so personal spaces exist from the first request the build serves. `scripts/migration/0015` only decides how many exist on day one, never whether any do.
 
