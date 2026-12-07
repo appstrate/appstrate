@@ -18,11 +18,11 @@ import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { WHOLE_ORG_ACCESS, seedOAuthClient, seedPackage, seedSpace } from "../../helpers/seed.ts";
 import { integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
+import { persistCredentialBundle } from "../../../src/services/integration-connections.ts";
 import {
-  persistCredentialBundle,
   resolveConnectClient,
   resolveIntegrationClientById,
-} from "../../../src/services/integration-connections.ts";
+} from "../../../src/services/oauth-clients.ts";
 import { ensureIntegrationOAuthClient } from "../../../src/services/integration-oauth-provisioning.ts";
 import { usableInSpace } from "../../../src/services/connection-reach.ts";
 import {

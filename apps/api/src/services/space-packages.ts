@@ -46,7 +46,7 @@ import {
 import type { PackageType } from "@appstrate/core/validation";
 import type { ResolvedRunConfig } from "@appstrate/shared-types";
 import type { OrgScope, SpaceScope } from "../lib/scope.ts";
-import { spaceListingOrder } from "./spaces.ts";
+import { spaceListingOrder } from "./space-lookup.ts";
 import {
   offerReachesSpaceSql,
   placementReadFilter,

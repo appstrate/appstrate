@@ -26,7 +26,8 @@ import {
   encodeClientAuthForStorage,
   listIntegrationClients,
   resolveConnectClient,
-} from "../../../src/services/integration-connections.ts";
+  SYSTEM_GOVERNOR,
+} from "../../../src/services/oauth-clients.ts";
 import { ensureIntegrationOAuthClient } from "../../../src/services/integration-oauth-provisioning.ts";
 import { __resetSystemIntegrationsForTest } from "../../../src/services/integration-client-registry.ts";
 import type { SpaceScope } from "../../../src/lib/scope.ts";
@@ -210,11 +211,17 @@ describe("public OAuth client is declared, not inferred", () => {
 
   describe("createIntegrationOAuthClient", () => {
     it("stores 'none' and NO ciphertext for a declared public client", async () => {
-      const client = await createIntegrationOAuthClient(scope, INTEGRATION, AUTH_KEY, {
-        clientId: "cid",
-        clientSecret: "",
-        tokenEndpointAuthMethod: "none",
-      });
+      const client = await createIntegrationOAuthClient(
+        scope,
+        INTEGRATION,
+        AUTH_KEY,
+        {
+          clientId: "cid",
+          clientSecret: "",
+          tokenEndpointAuthMethod: "none",
+        },
+        { governor: SYSTEM_GOVERNOR },
+      );
       const row = await storedRow(client.id);
       expect(row.tokenEndpointAuthMethod).toBe("none");
       expect(row.clientSecretEncrypted).toBe("");
@@ -223,10 +230,16 @@ describe("public OAuth client is declared, not inferred", () => {
     });
 
     it("leaves a confidential client undeclared", async () => {
-      const client = await createIntegrationOAuthClient(scope, INTEGRATION, AUTH_KEY, {
-        clientId: "cid",
-        clientSecret: "shh",
-      });
+      const client = await createIntegrationOAuthClient(
+        scope,
+        INTEGRATION,
+        AUTH_KEY,
+        {
+          clientId: "cid",
+          clientSecret: "shh",
+        },
+        { governor: SYSTEM_GOVERNOR },
+      );
       const row = await storedRow(client.id);
       expect(row.tokenEndpointAuthMethod).toBeNull();
       expect(row.clientSecretEncrypted.length).toBeGreaterThan(0);
@@ -236,11 +249,17 @@ describe("public OAuth client is declared, not inferred", () => {
 
   describe("resolveIntegrationClientById returns a coherent pair", () => {
     it("a declared public client comes back as 'none' with no secret", async () => {
-      const client = await createIntegrationOAuthClient(scope, INTEGRATION, AUTH_KEY, {
-        clientId: "cid",
-        clientSecret: "",
-        tokenEndpointAuthMethod: "none",
-      });
+      const client = await createIntegrationOAuthClient(
+        scope,
+        INTEGRATION,
+        AUTH_KEY,
+        {
+          clientId: "cid",
+          clientSecret: "",
+          tokenEndpointAuthMethod: "none",
+        },
+        { governor: SYSTEM_GOVERNOR },
+      );
       // The manifest says client_secret_post; the client's own declaration wins.
       const resolved = await resolveIntegrationClientById(
         client.id,
@@ -257,10 +276,16 @@ describe("public OAuth client is declared, not inferred", () => {
     });
 
     it("a confidential client falls through to the manifest's method", async () => {
-      const client = await createIntegrationOAuthClient(scope, INTEGRATION, AUTH_KEY, {
-        clientId: "cid",
-        clientSecret: "shh",
-      });
+      const client = await createIntegrationOAuthClient(
+        scope,
+        INTEGRATION,
+        AUTH_KEY,
+        {
+          clientId: "cid",
+          clientSecret: "shh",
+        },
+        { governor: SYSTEM_GOVERNOR },
+      );
       const resolved = await resolveIntegrationClientById(
         client.id,
         { orgId: ctx.orgId },
@@ -282,15 +307,22 @@ describe("public OAuth client is declared, not inferred", () => {
     // Read as "declare public", that cleared the stored secret and flipped a
     // confidential client to public — silently.
     it("preserves the stored secret when the field is not submitted", async () => {
-      const created = await createIntegrationOAuthClient(scope, INTEGRATION, AUTH_KEY, {
-        clientId: "cid",
-        clientSecret: "shh",
-      });
+      const created = await createIntegrationOAuthClient(
+        scope,
+        INTEGRATION,
+        AUTH_KEY,
+        {
+          clientId: "cid",
+          clientSecret: "shh",
+        },
+        { governor: SYSTEM_GOVERNOR },
+      );
       const { client: rotated } = await updateIntegrationOAuthClient(
         scope.orgId,
         INTEGRATION,
         created.id,
         { redirectUri: "https://example.com/cb" },
+        SYSTEM_GOVERNOR,
       );
       expect(rotated.has_client_secret).toBe(true);
       expect(rotated.token_endpoint_auth_method).toBeNull();
@@ -300,15 +332,22 @@ describe("public OAuth client is declared, not inferred", () => {
     });
 
     it("still lets an explicit public declaration clear it", async () => {
-      const created = await createIntegrationOAuthClient(scope, INTEGRATION, AUTH_KEY, {
-        clientId: "cid",
-        clientSecret: "shh",
-      });
+      const created = await createIntegrationOAuthClient(
+        scope,
+        INTEGRATION,
+        AUTH_KEY,
+        {
+          clientId: "cid",
+          clientSecret: "shh",
+        },
+        { governor: SYSTEM_GOVERNOR },
+      );
       const { client: rotated } = await updateIntegrationOAuthClient(
         scope.orgId,
         INTEGRATION,
         created.id,
         { tokenEndpointAuthMethod: "none" },
+        SYSTEM_GOVERNOR,
       );
       expect(rotated.has_client_secret).toBe(false);
       expect(rotated.token_endpoint_auth_method).toBe("none");
@@ -320,16 +359,23 @@ describe("public OAuth client is declared, not inferred", () => {
     // request, not a preserve. It used to return the sentinel, skip both
     // columns and answer 200 — the admin saw success on a row that never moved.
     it("applies a declared method against the stored secret when none is re-typed", async () => {
-      const created = await createIntegrationOAuthClient(scope, INTEGRATION, AUTH_KEY, {
-        clientId: "cid",
-        clientSecret: "shh",
-      });
+      const created = await createIntegrationOAuthClient(
+        scope,
+        INTEGRATION,
+        AUTH_KEY,
+        {
+          clientId: "cid",
+          clientSecret: "shh",
+        },
+        { governor: SYSTEM_GOVERNOR },
+      );
       const before = (await storedRow(created.id)).clientSecretEncrypted;
       const { client: updated } = await updateIntegrationOAuthClient(
         scope.orgId,
         INTEGRATION,
         created.id,
         { tokenEndpointAuthMethod: "client_secret_basic" },
+        SYSTEM_GOVERNOR,
       );
       expect(updated.token_endpoint_auth_method).toBe("client_secret_basic");
       expect(updated.has_client_secret).toBe(true);
@@ -342,47 +388,73 @@ describe("public OAuth client is declared, not inferred", () => {
     // The UI's edit form sends a new secret with no method: that rotates the
     // credential, it must not reset a `client_secret_post` client to the default.
     it("keeps the stored method when a new secret arrives without one", async () => {
-      const created = await createIntegrationOAuthClient(scope, INTEGRATION, AUTH_KEY, {
-        clientId: "cid",
-        clientSecret: "shh",
-        tokenEndpointAuthMethod: "client_secret_post",
-      });
+      const created = await createIntegrationOAuthClient(
+        scope,
+        INTEGRATION,
+        AUTH_KEY,
+        {
+          clientId: "cid",
+          clientSecret: "shh",
+          tokenEndpointAuthMethod: "client_secret_post",
+        },
+        { governor: SYSTEM_GOVERNOR },
+      );
       const { client: updated } = await updateIntegrationOAuthClient(
         scope.orgId,
         INTEGRATION,
         created.id,
         { clientSecret: "new-secret" },
+        SYSTEM_GOVERNOR,
       );
       expect(updated.token_endpoint_auth_method).toBe("client_secret_post");
       expect(updated.clientSecret).toBe("new-secret");
     });
 
     it("a public client given a secret without a method stops being public", async () => {
-      const created = await createIntegrationOAuthClient(scope, INTEGRATION, AUTH_KEY, {
-        clientId: "cid",
-        clientSecret: "",
-        tokenEndpointAuthMethod: "none",
-      });
+      const created = await createIntegrationOAuthClient(
+        scope,
+        INTEGRATION,
+        AUTH_KEY,
+        {
+          clientId: "cid",
+          clientSecret: "",
+          tokenEndpointAuthMethod: "none",
+        },
+        { governor: SYSTEM_GOVERNOR },
+      );
       const { client: updated } = await updateIntegrationOAuthClient(
         scope.orgId,
         INTEGRATION,
         created.id,
         { clientSecret: "shh" },
+        SYSTEM_GOVERNOR,
       );
       expect(updated.token_endpoint_auth_method).toBeNull();
       expect(updated.has_client_secret).toBe(true);
     });
 
     it("refuses to make a public client confidential without a secret", async () => {
-      const created = await createIntegrationOAuthClient(scope, INTEGRATION, AUTH_KEY, {
-        clientId: "cid",
-        clientSecret: "",
-        tokenEndpointAuthMethod: "none",
-      });
+      const created = await createIntegrationOAuthClient(
+        scope,
+        INTEGRATION,
+        AUTH_KEY,
+        {
+          clientId: "cid",
+          clientSecret: "",
+          tokenEndpointAuthMethod: "none",
+        },
+        { governor: SYSTEM_GOVERNOR },
+      );
       await expect(
-        updateIntegrationOAuthClient(scope.orgId, INTEGRATION, created.id, {
-          tokenEndpointAuthMethod: "client_secret_post",
-        }),
+        updateIntegrationOAuthClient(
+          scope.orgId,
+          INTEGRATION,
+          created.id,
+          {
+            tokenEndpointAuthMethod: "client_secret_post",
+          },
+          SYSTEM_GOVERNOR,
+        ),
       ).rejects.toThrow(/Send the client_secret together with the method/);
       // Refused, not half-applied.
       const row = await storedRow(created.id);
@@ -418,21 +490,33 @@ describe("public OAuth client is declared, not inferred", () => {
     });
 
     it("still resolves a healthy confidential client", async () => {
-      await createIntegrationOAuthClient(scope, INTEGRATION, AUTH_KEY, {
-        clientId: "cid",
-        clientSecret: "shh",
-      });
+      await createIntegrationOAuthClient(
+        scope,
+        INTEGRATION,
+        AUTH_KEY,
+        {
+          clientId: "cid",
+          clientSecret: "shh",
+        },
+        { governor: SYSTEM_GOVERNOR },
+      );
       const out = await resolveForConnect();
       expect(out.clientId).toBe("cid");
       expect((await credentialsOf(out.clientRef))?.clientSecret).toBe("shh");
     });
 
     it("still resolves a declared public client", async () => {
-      await createIntegrationOAuthClient(scope, INTEGRATION, AUTH_KEY, {
-        clientId: "cid",
-        clientSecret: "",
-        tokenEndpointAuthMethod: "none",
-      });
+      await createIntegrationOAuthClient(
+        scope,
+        INTEGRATION,
+        AUTH_KEY,
+        {
+          clientId: "cid",
+          clientSecret: "",
+          tokenEndpointAuthMethod: "none",
+        },
+        { governor: SYSTEM_GOVERNOR },
+      );
       const out = await resolveForConnect();
       expect(await credentialsOf(out.clientRef)).toMatchObject({
         clientSecret: "",
@@ -455,11 +539,17 @@ describe("public OAuth client is declared, not inferred", () => {
   });
 
   it("surfaces the declaration in the client list the UI reads", async () => {
-    await createIntegrationOAuthClient(scope, INTEGRATION, AUTH_KEY, {
-      clientId: "cid",
-      clientSecret: "",
-      tokenEndpointAuthMethod: "none",
-    });
+    await createIntegrationOAuthClient(
+      scope,
+      INTEGRATION,
+      AUTH_KEY,
+      {
+        clientId: "cid",
+        clientSecret: "",
+        tokenEndpointAuthMethod: "none",
+      },
+      { governor: SYSTEM_GOVERNOR },
+    );
     const { clients } = await listIntegrationClients(scope, INTEGRATION, AUTH_KEY, GOVERNOR);
     const custom = clients.find((c) => c.client_id === "cid");
     expect(custom?.token_endpoint_auth_method).toBe("none");

@@ -41,10 +41,8 @@ import {
   initSystemIntegrations,
   __resetSystemIntegrationsForTest,
 } from "../../../src/services/integration-client-registry.ts";
-import {
-  isIntegrationActive,
-  resolveIntegrationClientById,
-} from "../../../src/services/integration-connections.ts";
+import { isIntegrationActive } from "../../../src/services/integration-connections.ts";
+import { resolveIntegrationClientById } from "../../../src/services/oauth-clients.ts";
 
 const app = getTestApp();
 

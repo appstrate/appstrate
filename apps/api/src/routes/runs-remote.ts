@@ -78,7 +78,7 @@ import {
   type LaunchOverrides,
 } from "../services/integration-connection-resolver.ts";
 import { versionRefOf } from "../services/agent-version-resolver.ts";
-import { assertSpaceInScope } from "../services/spaces.ts";
+import { assertSpaceInScope } from "../services/space-lookup.ts";
 import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form";
 import type { LoadedPackage } from "../types/index.ts";
 import type { AppEnv } from "../types/index.ts";

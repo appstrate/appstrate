@@ -14,7 +14,6 @@
 import { asc, eq, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { organizationMembers, spaces, type OfferPersonalSpaces } from "@appstrate/db/schema";
 import { ORG_ROLES_WITH_FULL_ACCESS } from "@appstrate/core/permissions";
-import { db } from "@appstrate/db/client";
 import type { DbOrTx } from "../lib/db-helpers.ts";
 
 /** A space as an axis reads it: a team space, or a personal space of an admin or of a member. */
@@ -57,7 +56,7 @@ export function reachesSpace(subject: ReachSubject, space: ReachSpace): boolean 
 }
 
 /** The spaces of `orgId` with their kind, for in-memory reach. */
-export async function loadReachSpaces(orgId: string, executor: DbOrTx = db): Promise<ReachSpace[]> {
+export async function loadReachSpaces(orgId: string, executor: DbOrTx): Promise<ReachSpace[]> {
   const rows = await executor
     .select({ id: spaces.id, ownerUserId: spaces.ownerUserId })
     .from(spaces)

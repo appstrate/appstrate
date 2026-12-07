@@ -33,13 +33,12 @@ import {
   createSpace,
   emptyAndDeletePersonalSpace,
   ensurePersonalSpaceFor,
-  isSpaceVisibleTo,
-  listSpacesForPrincipal,
   getSpace,
   updateSpace,
   deleteSpace,
   spaceSettingsSchema,
 } from "../services/spaces.ts";
+import { isSpaceVisibleTo, listSpacesForPrincipal } from "../services/space-lookup.ts";
 import {
   listSpaceMembers,
   removeSpaceMember,
@@ -96,6 +95,7 @@ import type { PackageType } from "@appstrate/core/validation";
 import type { SpaceSweepResult } from "@appstrate/shared-types";
 import { auditDiff, recordAuditFromContext } from "../services/audit.ts";
 import { recordSharesRemoved } from "../services/connection-shares.ts";
+import { recordClientsMerged } from "../services/oauth-clients.ts";
 import { listSpaceRoles } from "../services/space-roles.ts";
 import { removeScheduleJobs } from "../services/scheduler.ts";
 import { assertCanGrantSpaceRole, canGrantSpaceRole } from "../lib/space-role-policy.ts";
@@ -574,13 +574,14 @@ export function createSpacesRouter() {
       // administrative acts decide it — a 409 on somebody else's LIVE personal
       // space would confirm that the id is one (RBAC spec §3.6).
       assertSpaceAdminAct(await getSpace(orgId, spaceId), callerFor(c), "delete");
-      const { removedShares } = await deleteSpace(orgId, spaceId);
+      const { removedShares, mergedClients } = await deleteSpace(orgId, spaceId);
       await recordAuditFromContext(c, {
         action: "space.deleted",
         resourceType: "space",
         resourceId: spaceId,
       });
       await recordSharesRemoved(c, orgId, removedShares, "space_deleted");
+      await recordClientsMerged(c, orgId, mergedClients);
       return c.body(null, 204);
     } catch (err) {
       if (err instanceof ApiError) throw err;
@@ -635,7 +636,10 @@ export function createSpacesRouter() {
     const orgId = c.get("orgId");
     const spaceId = c.req.param("id")!;
     assertSpaceAdminAct(await getSpace(orgId, spaceId), callerFor(c), "sweep");
-    const { counts, removedShares } = await emptyAndDeletePersonalSpace(orgId, spaceId);
+    const { counts, removedShares, mergedClients } = await emptyAndDeletePersonalSpace(
+      orgId,
+      spaceId,
+    );
     await recordAuditFromContext(c, {
       action: "space.swept",
       resourceType: "space",
@@ -643,6 +647,7 @@ export function createSpacesRouter() {
       after: counts,
     });
     await recordSharesRemoved(c, orgId, removedShares, "space_deleted");
+    await recordClientsMerged(c, orgId, mergedClients);
     return c.json(toSweepWire(spaceId, counts));
   });
 

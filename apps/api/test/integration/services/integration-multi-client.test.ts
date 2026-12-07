@@ -33,14 +33,14 @@ import {
   spacePackages,
 } from "@appstrate/db/schema";
 import { and, eq } from "drizzle-orm";
+import { saveIntegrationConnection } from "../../../src/services/integration-connections.ts";
 import {
-  saveIntegrationConnection,
   listIntegrationClients,
   resolveIntegrationClientById,
   resolveConnectClient,
   loadConnectDefaults,
   setSpaceDefaultIntegrationClient,
-} from "../../../src/services/integration-connections.ts";
+} from "../../../src/services/oauth-clients.ts";
 import { ensureIntegrationOAuthClient } from "../../../src/services/integration-oauth-provisioning.ts";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import { buildIntegrationOAuthRefreshContext } from "../../../src/services/integration-token-refresh.ts";

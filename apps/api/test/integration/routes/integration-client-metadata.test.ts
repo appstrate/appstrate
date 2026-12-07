@@ -36,12 +36,15 @@ import {
 } from "@appstrate/db/schema";
 import { refreshConnectionCredential } from "../../../src/services/integration-token-refresh.ts";
 import {
-  createIntegrationOAuthClient,
   readIntegrationAuth,
-  resolveConnectClient,
-  resolveIntegrationClientById,
   saveIntegrationConnection,
 } from "../../../src/services/integration-connections.ts";
+import {
+  createIntegrationOAuthClient,
+  resolveConnectClient,
+  resolveIntegrationClientById,
+  SYSTEM_GOVERNOR,
+} from "../../../src/services/oauth-clients.ts";
 import { ensureIntegrationOAuthClient } from "../../../src/services/integration-oauth-provisioning.ts";
 import { oauthStateStore } from "../../../src/services/connect/oauth-state-store.ts";
 import { initiateIntegrationOAuth } from "@appstrate/connect";
@@ -489,7 +492,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
         tokenEndpointAuthMethod: "none",
         redirectUri: integrationCallbackUrlFor(meta.base),
       },
-      { autoProvisioned: true, issuer: meta.base },
+      { governor: SYSTEM_GOVERNOR, autoProvisioned: true, issuer: meta.base },
     );
     return row.id;
   }
@@ -655,6 +658,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
         INTEGRATION,
         AUTH_KEY,
         { clientId: "admin-app", clientSecret: "shh" },
+        { governor: SYSTEM_GOVERNOR },
       );
 
     it("connects without iss, sending S256", async () => {
@@ -1098,10 +1102,16 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
 
       // Update: a client registered without the URI cannot be moved into the namespace either.
       const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
-      const admin = await createIntegrationOAuthClient(scope, INTEGRATION, AUTH_KEY, {
-        clientId: "admin-app",
-        clientSecret: "shh",
-      });
+      const admin = await createIntegrationOAuthClient(
+        scope,
+        INTEGRATION,
+        AUTH_KEY,
+        {
+          clientId: "admin-app",
+          clientSecret: "shh",
+        },
+        { governor: SYSTEM_GOVERNOR },
+      );
       const patched = await send(
         "PATCH",
         `/api/integrations/${INTEGRATION}/oauth-clients/${admin.id}`,
@@ -1133,10 +1143,16 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
         { method: "client_secret_post", clientId: "admin-app", clientSecret: "shh" },
       );
       const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
-      const admin = await createIntegrationOAuthClient(scope, INTEGRATION, AUTH_KEY, {
-        clientId: "admin-app",
-        clientSecret: "shh",
-      });
+      const admin = await createIntegrationOAuthClient(
+        scope,
+        INTEGRATION,
+        AUTH_KEY,
+        {
+          clientId: "admin-app",
+          clientSecret: "shh",
+        },
+        { governor: SYSTEM_GOVERNOR },
+      );
       await db
         .update(integrationOauthClients)
         .set({ redirectUri: reserved })
@@ -1327,10 +1343,16 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       { method: "client_secret_post", clientId: "admin-app", clientSecret: "shh" },
     );
     const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
-    const admin = await createIntegrationOAuthClient(scope, INTEGRATION, AUTH_KEY, {
-      clientId: "admin-app",
-      clientSecret: "shh",
-    });
+    const admin = await createIntegrationOAuthClient(
+      scope,
+      INTEGRATION,
+      AUTH_KEY,
+      {
+        clientId: "admin-app",
+        clientSecret: "shh",
+      },
+      { governor: SYSTEM_GOVERNOR },
+    );
     const { resolved, picked } = await connectClient();
     expect(resolved.metadataDocumentClient).toBeUndefined();
     expect(picked!.clientRef).toBe(admin.id);

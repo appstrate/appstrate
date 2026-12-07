@@ -59,10 +59,11 @@ import {
 } from "../../../src/services/connection-shares.ts";
 import type { ConnectionCaller } from "../../../src/services/connection-reach.ts";
 import type { ConnectionPrincipal } from "../../../src/lib/connection-principal.ts";
+import { deleteOwnConnection } from "../../../src/services/integration-connections.ts";
 import {
-  deleteOwnConnection,
   deleteIntegrationOAuthClient,
-} from "../../../src/services/integration-connections.ts";
+  SYSTEM_GOVERNOR,
+} from "../../../src/services/oauth-clients.ts";
 import {
   deleteOrgDefault,
   getOrgDefault,
@@ -841,6 +842,7 @@ describe("integration-pins-service — DB access/ownership", () => {
           scope.orgId,
           INTEGRATION,
           clientId,
+          SYSTEM_GOVERNOR,
         );
 
         expect(await memberPinSet(memberId)).toEqual([kept!]);
@@ -870,6 +872,7 @@ describe("integration-pins-service — DB access/ownership", () => {
           scope.orgId,
           INTEGRATION,
           clientId,
+          SYSTEM_GOVERNOR,
         );
 
         expect(disabledScheduleIds).toEqual([colleague.id]);
@@ -892,6 +895,7 @@ describe("integration-pins-service — DB access/ownership", () => {
           scope.orgId,
           INTEGRATION,
           clientId,
+          SYSTEM_GOVERNOR,
         );
 
         // The pin goes and the schedule is disabled once, whichever connection is forgotten first.
@@ -951,7 +955,7 @@ describe("integration-pins-service — DB access/ownership", () => {
         allowAdditionalConnections: false,
       });
       await expect(
-        deleteIntegrationOAuthClient(scope.orgId, INTEGRATION, clientId),
+        deleteIntegrationOAuthClient(scope.orgId, INTEGRATION, clientId, SYSTEM_GOVERNOR),
       ).rejects.toMatchObject({ status: 409, code: "connection_pinned" });
       const [kept] = await db
         .select({ id: integrationOauthClients.id })

@@ -26,7 +26,11 @@ import { seedPackage } from "../../helpers/seed.ts";
 import { ApiError } from "../../../src/lib/errors.ts";
 import { initSystemIntegrations } from "../../../src/services/integration-client-registry.ts";
 import * as connections from "../../../src/services/integration-connections.ts";
-import { createIntegrationOAuthClient } from "../../../src/services/integration-connections.ts";
+import * as oauthClients from "../../../src/services/oauth-clients.ts";
+import {
+  createIntegrationOAuthClient,
+  SYSTEM_GOVERNOR,
+} from "../../../src/services/oauth-clients.ts";
 import type { AfpsManifestAuth } from "../../../src/services/integration-manifest-helpers.ts";
 import { refreshConnectionCredential } from "../../../src/services/integration-token-refresh.ts";
 import { OAuth2Strategy } from "../../../src/services/connect/oauth2-strategy.ts";
@@ -664,10 +668,16 @@ describe("OAuth2Strategy — connect.login acquisition", () => {
         auth: { token_endpoint_auth_method: "client_secret_post" },
       }),
     );
-    const client = await createIntegrationOAuthClient({ orgId: ctx.orgId }, ORG_CLIENT, "primary", {
-      clientId: "org-client",
-      clientSecret: "org-secret",
-    });
+    const client = await createIntegrationOAuthClient(
+      { orgId: ctx.orgId },
+      ORG_CLIENT,
+      "primary",
+      {
+        clientId: "org-client",
+        clientSecret: "org-secret",
+      },
+      { governor: SYSTEM_GOVERNOR },
+    );
     // A ciphertext under the current key that no longer opens.
     const [stored] = await db
       .select({ secret: integrationOauthClients.clientSecretEncrypted })
@@ -689,7 +699,7 @@ describe("OAuth2Strategy — connect.login acquisition", () => {
 
   it("is a 409 when the chosen client is gone by the token request, without calling the server", async () => {
     // Removed between the client choice and the token request.
-    const gone = spyOn(connections, "resolveIntegrationClientById").mockResolvedValueOnce(null);
+    const gone = spyOn(oauthClients, "resolveIntegrationClientById").mockResolvedValueOnce(null);
     try {
       const err = await submit({ refresh_token: "rt-submitted" });
 

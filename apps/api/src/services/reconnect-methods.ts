@@ -46,8 +46,11 @@ export async function readOAuthClientRegistrations(
   );
   if (usable.length === 0) return [];
   const [chosen, all] = await Promise.all([
-    loadChosenSpaces(usable.map((r) => r.id)),
-    loadReachSpaces(orgId),
+    loadChosenSpaces(
+      usable.map((r) => r.id),
+      db,
+    ),
+    loadReachSpaces(orgId, db),
   ]);
   const asked = all.filter((space) => spaceIds.includes(space.id));
   return usable.flatMap((r) => {

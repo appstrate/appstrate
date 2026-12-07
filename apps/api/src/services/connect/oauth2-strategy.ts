@@ -45,12 +45,11 @@ import {
   extractIdentity,
   getIntegrationConnectionCredentialFields,
   readIntegrationAuth,
-  resolveClientChoice,
   assertReconnectClientReach,
-  resolveConnectClient,
   saveIntegrationConnection,
   type IntegrationConnectionSummary,
 } from "../integration-connections.ts";
+import { resolveClientChoice, resolveConnectClient } from "../oauth-clients.ts";
 import {
   assertCredentialsMatchSchema,
   loginInputUnencodable,

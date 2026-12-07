@@ -18,7 +18,7 @@ import { prefixedId } from "@appstrate/db/ids";
 import { buildUpdateSet, olderThanTimestampCursor } from "../lib/db-helpers.ts";
 import { toISORequired } from "../lib/date-helpers.ts";
 import type { SpaceScope } from "../lib/scope.ts";
-import { assertSpaceInScope } from "./spaces.ts";
+import { assertSpaceInScope } from "./space-lookup.ts";
 import { enqueueStorageDeletion, type StorageDeletionJobInput } from "./storage-deletion.ts";
 import { detachOrDeleteContainedFiles, storageKeyToDeletionJob } from "./files.ts";
 

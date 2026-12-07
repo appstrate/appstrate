@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, lt } from "drizzle-orm";
 import type { InferSelectModel } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@appstrate/db/client";
@@ -8,23 +8,28 @@ import {
   chatSessions,
   files,
   integrationConnections,
+  integrationOauthClients,
   integrationConnectionShares,
   organizations,
   packages,
   runs,
-  spaceMembers,
-  spaceRoles,
   spaces,
   uploads,
 } from "@appstrate/db/schema";
 import { conflict, invalidRequest, notFound } from "../lib/errors.ts";
 import { prefixedId } from "@appstrate/db/ids";
 import { lockOrganizationRow, scopedWhere, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
-import type { SpaceScope } from "../lib/scope.ts";
 import { enqueueStorageDeletion, type StorageDeletionJobInput } from "./storage-deletion.ts";
 import { decrementOrgFileBytes, storageKeyToDeletionJob } from "./files.ts";
 import { runWorkspaceDeletionJobs } from "./run-workspace-storage.ts";
 import { packageStorageDeletionJobs } from "./package-storage-deletion.ts";
+import {
+  lockPackagesOfClients,
+  lockPackagesOfClientsHomedIn,
+  rehomeOrDeleteClientsOf,
+  withdrawClientsFromConvertedSpace,
+  type MergedClient,
+} from "./oauth-clients.ts";
 import { isPlacedElsewhere } from "./package-placement.ts";
 import { retractOffersFromSpaces } from "./package-org-offers.ts";
 import { removeScheduleJobs } from "./scheduler.ts";
@@ -35,20 +40,8 @@ import {
   type ConnectionShare,
 } from "./space-members.ts";
 import { DEFAULT_SPACE_NAME, ensurePersonalSpace } from "@appstrate/db/provision-org";
-import type { OrgRole, SpaceRolePreset, SpaceVisibility } from "@appstrate/core/permissions";
 import { hasFullAccess } from "../lib/permissions.ts";
-import {
-  customRoleOn,
-  MEMBERSHIP_COLUMNS,
-  memberFromJoin,
-  membershipOn,
-  PERSONAL_SPACE_DEFAULT_COLUMNS,
-  personalSpaceDefaultOn,
-  psr,
-  resolveSpaceRole,
-  type SpaceMemberRow,
-  type SpaceRoleRef,
-} from "../lib/space-role.ts";
+import type { OrgRole, SpaceRolePreset, SpaceVisibility } from "@appstrate/core/permissions";
 
 type SpaceRow = InferSelectModel<typeof spaces>;
 
@@ -61,62 +54,6 @@ export const spaceSettingsSchema = z.strictObject({
 });
 
 type SpaceSettings = z.infer<typeof spaceSettingsSchema>;
-
-/**
- * Every space of `orgId` the caller reaches, with their role in each (RBAC spec
- * §6.3): spaces and the caller's rows in one statement (§4.4), then
- * `isSpaceVisibleTo` filters. `overlay` replaces the caller's own rows (role
- * preview, `lib/view-as.ts`).
- */
-export async function listSpacesForPrincipal(
-  orgId: string,
-  orgRole: OrgRole,
-  userId: string,
-  personalOwnerId: string | null,
-  overlay?: ReadonlyMap<string, SpaceMemberRow>,
-): Promise<Array<{ space: SpaceRow; role: SpaceRoleRef | null }>> {
-  const administersOrg = hasFullAccess(orgRole);
-  const rows = await listVisibleSpaces(
-    orgId,
-    personalOwnerId,
-    administersOrg,
-    overlay ? null : userId,
-  );
-  const out: Array<{ space: SpaceRow; role: SpaceRoleRef | null }> = [];
-  for (const row of rows) {
-    const { space } = row;
-    const member = overlay ? (overlay.get(space.id) ?? null) : memberFromJoin(row);
-    const role = resolveSpaceRole(orgRole, space, member, personalOwnerId, row);
-    if (!isSpaceVisibleTo(orgRole, space, role)) continue;
-    out.push({ space, role });
-  }
-  return out;
-}
-
-/**
- * May this caller know that this space exists? (RBAC spec §6.3.) ONE function
- * for the listing and `GET /api/spaces/:id`, so a by-id read can never be more
- * permissive than the listing. Own role: visible. Otherwise only a `closed`
- * space to a `member` (so they can ask); `private` is invisible and a `guest`
- * sees only what it was explicitly added to.
- *
- * One exception, and it is the whole administrative surface of §3.6: an
- * ORPHANED personal space — its owner left the organization — is listed to
- * owners and admins with `access: "none"`, because somebody has to decide
- * whether to convert it or sweep it before the 30-day window closes. A LIVE
- * personal space stays invisible to them.
- */
-export function isSpaceVisibleTo(
-  orgRole: OrgRole,
-  space: { visibility: SpaceVisibility; ownerUserId: string | null; orphanedAt: Date | null },
-  role: SpaceRoleRef | null,
-): boolean {
-  if (role) return true;
-  if (space.ownerUserId !== null) {
-    return space.orphanedAt !== null && hasFullAccess(orgRole);
-  }
-  return orgRole === "member" && space.visibility === "closed";
-}
 
 /** Create a new space for an organization. */
 export async function createSpace(
@@ -159,71 +96,6 @@ export async function createDefaultSpace(orgId: string, createdBy?: string) {
   return createSpace(orgId, { name: DEFAULT_SPACE_NAME, isDefault: true }, createdBy);
 }
 
-/**
- * The spaces of `orgId` this principal may be SHOWN, narrowed in SQL.
- *
- * The personal-space half of §6.3 is a `WHERE` clause rather than a TS filter
- * because there is one personal space per member: filtering afterwards would
- * make every listing grow with the organization's headcount. Three disjuncts,
- * exactly the three ways a space can be shown (§3.6):
- *
- *   - a team space (`owner_user_id IS NULL`) — the ordinary case, still filtered
- *     by {@link isSpaceVisibleTo} for `closed` / `private`;
- *   - the caller's OWN personal space;
- *   - an ORPHANED personal space, to an organization owner or admin, who has to
- *     decide whether to convert or sweep it.
- *
- * NOT exported, and there is deliberately no unfiltered variant: a request path
- * that wanted "all spaces of the org" would be reading somebody's private
- * drafts. The sweeper reads its own narrower query
- * ({@link listSweepablePersonalSpaces}) and org deletion goes through the FK
- * cascade.
- */
-async function listVisibleSpaces(
-  orgId: string,
-  personalOwnerId: string | null,
-  administersOrg: boolean,
-  /** `null` joins no row: a preview's overlay replaces them. */
-  userId: string | null,
-) {
-  return db
-    .select({
-      space: spaces,
-      ...MEMBERSHIP_COLUMNS,
-      ...PERSONAL_SPACE_DEFAULT_COLUMNS,
-    })
-    .from(spaces)
-    .innerJoin(organizations, eq(organizations.id, spaces.orgId))
-    .leftJoin(psr, personalSpaceDefaultOn)
-    .leftJoin(spaceMembers, membershipOn(userId))
-    .leftJoin(spaceRoles, customRoleOn)
-    .where(
-      and(
-        eq(spaces.orgId, orgId),
-        or(
-          isNull(spaces.ownerUserId),
-          personalOwnerId === null ? undefined : eq(spaces.ownerUserId, personalOwnerId),
-          administersOrg ? isNotNull(spaces.orphanedAt) : undefined,
-        ),
-      ),
-    )
-    .orderBy(...spaceListingOrder());
-}
-
-/**
- * The order of a space listing: default, then personal, then team spaces, each
- * oldest first. Display order only — the SPA picks by kind (`enterableSpaceId`).
- * The package indexes name a package's spaces in it too (`activeSpaceIds`).
- */
-export function spaceListingOrder() {
-  return [
-    desc(spaces.isDefault),
-    asc(isNull(spaces.ownerUserId)),
-    asc(spaces.createdAt),
-    asc(spaces.id),
-  ];
-}
-
 /** Get a single space by ID, verifying org ownership. Throws 404 if not found. */
 export async function getSpace(orgId: string, spaceId: string) {
   const [space] = await db
@@ -232,31 +104,13 @@ export async function getSpace(orgId: string, spaceId: string) {
     .where(scopedWhere(spaces, { orgId, extra: [eq(spaces.id, spaceId)] }))
     .limit(1);
 
-  // Worded exactly as `assertSpaceInScope` below and as `requireSpaceFromParam`
+  // Worded exactly as `assertSpaceInScope` (`space-lookup.ts`) and as `requireSpaceFromParam`
   // / `applySpacePermissions`: the four administrative routes reading this
   // function also 404 on a space they may not see, and two different sentences
   // would tell the caller which of the two it was — i.e. that the id exists
   // (RBAC spec §3.6).
   if (!space) throw notFound(`Space '${spaceId}' not found in this organization`);
   return space;
-}
-
-/** Verify a space id belongs to the current org-scoped request. */
-export async function assertSpaceInScope(scope: SpaceScope): Promise<void> {
-  const [space] = await db
-    .select({ id: spaces.id })
-    .from(spaces)
-    .where(
-      scopedWhere(spaces, {
-        orgId: scope.orgId,
-        extra: [eq(spaces.id, scope.spaceId)],
-      }),
-    )
-    .limit(1);
-
-  if (!space) {
-    throw notFound(`Space '${scope.spaceId}' not found in this organization`);
-  }
 }
 
 /**
@@ -400,7 +254,7 @@ export async function deleteSpace(
   spaceId: string,
   actor: "request" | "sweeper" = "request",
   tx?: DbOrTx,
-): Promise<{ removedShares: ConnectionShare[] }> {
+): Promise<{ removedShares: ConnectionShare[]; mergedClients: MergedClient[] }> {
   if (tx) return deleteSpaceInTx(tx, orgId, spaceId, actor);
   return db.transaction(async (inner) => deleteSpaceInTx(inner, orgId, spaceId, actor));
 }
@@ -410,7 +264,11 @@ async function deleteSpaceInTx(
   orgId: string,
   spaceId: string,
   actor: "request" | "sweeper",
-): Promise<{ removedShares: ConnectionShare[] }> {
+): Promise<{ removedShares: ConnectionShare[]; mergedClients: MergedClient[] }> {
+  // The integrations' `packages` rows come before the organization row, the order every client
+  // writer takes (`oauth-clients.ts`): the clients homed here are merged or deleted below, under
+  // the exclusive organization lock, and reach `loadPlaceablePackage` through the defaults.
+  await lockPackagesOfClientsHomedIn(tx as Tx, orgId, spaceId);
   // Use the same org-first lock order as file/upload writes, then lock the
   // parent space before enumerating its children. The parent lock
   // prevents a concurrent FK insert from being cascade-deleted without a
@@ -487,10 +345,10 @@ async function deleteSpaceInTx(
     .set({ spaceId: null, restricted: false })
     .where(and(eq(chatSessions.orgId, orgId), eq(chatSessions.spaceId, spaceId)));
 
-  // An OAuth client's home is this space (`home_space_id`, `ON DELETE RESTRICT`): one serving
-  // other spaces moves to the default space, one serving none goes, with its connections.
-  const { rehomeOrDeleteClientsOf } = await import("./integration-connections.ts");
-  await rehomeOrDeleteClientsOf(tx as Tx, orgId, spaceId);
+  // An OAuth client's home is this space (`home_space_id`, `ON DELETE RESTRICT`): one reaching
+  // another space moves its home there (or merges into the adoption that space holds), one
+  // reaching nothing else goes, with its connections.
+  const { mergedClients } = await rehomeOrDeleteClientsOf(tx as Tx, orgId, spaceId);
 
   const docRows = await tx
     .select({ storageKey: files.storageKey, size: files.size })
@@ -550,7 +408,7 @@ async function deleteSpaceInTx(
     .where(scopedWhere(spaces, { orgId, extra: [eq(spaces.id, spaceId)] }))
     .returning({ id: spaces.id });
   if (deleted.length === 0) throw notFound("Space not found");
-  return { removedShares };
+  return { removedShares, mergedClients };
 }
 
 // ─── Personal spaces: the two administrative acts and the sweeper ───────
@@ -641,7 +499,7 @@ export function assertSpaceAdminAct(
  *
  * Provisioning is for the paths that GRANT something. A path that WITHDRAWS one
  * must not create a space to then find nothing in it — those read
- * {@link findPersonalSpace} instead.
+ * {@link findPersonalSpace} (`space-lookup.ts`) instead.
  *
  * Membership is rechecked under a lock: the caller's earlier check may have
  * preceded a concurrent removal.
@@ -652,51 +510,6 @@ export async function ensurePersonalSpaceFor(orgId: string, userId: string): Pro
     if (!space) throw notFound("Organization member not found");
     return space;
   });
-}
-
-/**
- * The personal space `userId` owns in `orgId`, or `null` — a pure READ, and the
- * counterpart {@link ensurePersonalSpaceFor} must not be used for.
- *
- * `DELETE …/shares/{spaceId}` is the caller: revoking a share that was never
- * made must not be the act that brings the recipient's space into existence,
- * and provisioning one there wrote a row on the way to a 404.
- */
-export async function findPersonalSpace(orgId: string, userId: string): Promise<SpaceRow | null> {
-  const [space] = await db
-    .select()
-    .from(spaces)
-    .where(and(eq(spaces.orgId, orgId), eq(spaces.ownerUserId, userId)))
-    .limit(1);
-  return space ?? null;
-}
-
-/**
- * Stamp the offboarding window on the personal space(s) `userId` owns in
- * `orgId`. Called inside `removeMember`'s transaction, so leaving the
- * organization and starting the clock commit together.
- *
- * @returns the space ids stamped — the audit trail of the removal.
- */
-export async function orphanPersonalSpaces(
-  tx: DbOrTx,
-  orgId: string,
-  userId: string,
-): Promise<string[]> {
-  const stamped = await tx
-    .update(spaces)
-    .set({ orphanedAt: new Date(), updatedAt: new Date() })
-    .where(
-      and(
-        eq(spaces.orgId, orgId),
-        eq(spaces.ownerUserId, userId),
-        // Already stamped means an earlier removal started the clock and a
-        // re-join never cleared it; restarting it would extend the window.
-        isNull(spaces.orphanedAt),
-      ),
-    )
-    .returning({ id: spaces.id });
-  return stamped.map((row) => row.id);
 }
 
 /**
@@ -729,6 +542,16 @@ export async function convertPersonalSpaceToTeam(
   spaceId: string,
 ): Promise<SpaceRow> {
   const result = await db.transaction(async (tx) => {
+    // `packages` before the organization row, the order every client writer takes: the clients that
+    // reached this space through `personal_spaces = 'all'` are withdrawn from it below.
+    await lockPackagesOfClients(
+      tx,
+      orgId,
+      and(
+        eq(integrationOauthClients.personalSpaces, "all"),
+        eq(integrationOauthClients.allTeamSpaces, false),
+      )!,
+    );
     await lockOrganizationRow(tx, orgId);
     const [current] = await tx
       .select({
@@ -756,8 +579,11 @@ export async function convertPersonalSpaceToTeam(
       .set({ ownerUserId: null, orphanedAt: null, updatedAt: new Date() })
       .where(eq(spaces.id, spaceId))
       .returning();
-    const disabledScheduleIds = await retractOffersFromSpaces(tx, orgId, eq(spaces.id, spaceId));
-    return { space: space!, disabledScheduleIds };
+    const retracted = await retractOffersFromSpaces(tx, orgId, eq(spaces.id, spaceId));
+    // A client that reached it only through `personal_spaces = 'all'` stops reaching it: withdrawn
+    // as an access change withdraws it, in this same transaction.
+    const withdrawn = await withdrawClientsFromConvertedSpace(tx, orgId, spaceId);
+    return { space: space!, disabledScheduleIds: [...retracted, ...withdrawn] };
   });
   await removeScheduleJobs(result.disabledScheduleIds);
   return result.space;
@@ -826,8 +652,11 @@ export async function emptyAndDeletePersonalSpace(
 ): Promise<{
   counts: { rehomedPackages: number; deletedPackages: number };
   removedShares: ConnectionShare[];
+  mergedClients: MergedClient[];
 }> {
   return db.transaction(async (tx) => {
+    // `packages` before the organization row, as `deleteSpace` takes them.
+    await lockPackagesOfClientsHomedIn(tx, orgId, spaceId);
     const [org] = await tx
       .select({ id: organizations.id })
       .from(organizations)
@@ -922,7 +751,7 @@ export async function emptyAndDeletePersonalSpace(
 
     // Inside the same transaction, so the space and the packages it homed
     // commit or roll back together.
-    const { removedShares } = await deleteSpace(orgId, spaceId, "sweeper", tx);
-    return { counts: { rehomedPackages, deletedPackages }, removedShares };
+    const { removedShares, mergedClients } = await deleteSpace(orgId, spaceId, "sweeper", tx);
+    return { counts: { rehomedPackages, deletedPackages }, removedShares, mergedClients };
   });
 }

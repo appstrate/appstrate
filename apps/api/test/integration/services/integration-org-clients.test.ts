@@ -45,11 +45,11 @@ import {
 import { withdrawPlacement } from "../../../src/services/package-placement.ts";
 import { updateSpacePackage } from "../../../src/services/space-packages.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
+import { getIntegrationAuthStatuses } from "../../../src/services/integration-connections.ts";
 import {
   adoptSystemIntegrationClient,
   createIntegrationOAuthClient,
   deleteIntegrationOAuthClient,
-  getIntegrationAuthStatuses,
   listIntegrationClients,
   resolveConnectClient,
   resolveIntegrationClientById,
@@ -57,14 +57,14 @@ import {
   setOrgDefaultIntegrationClient,
   setSpaceDefaultIntegrationClient,
   updateIntegrationOAuthClient,
-} from "../../../src/services/integration-connections.ts";
+} from "../../../src/services/oauth-clients.ts";
 import { ensureIntegrationOAuthClient } from "../../../src/services/integration-oauth-provisioning.ts";
 import {
   isAuthConnectable,
   readOAuthClientRegistrations,
 } from "../../../src/services/reconnect-methods.ts";
 import type { ConnectionCaller } from "../../../src/services/connection-reach.ts";
-import type { ClientGovernor } from "../../../src/services/oauth-client-reach.ts";
+import type { ClientGovernor } from "../../../src/services/oauth-clients.ts";
 import { testCaller } from "../../helpers/connection-shares.ts";
 import {
   initSystemIntegrations,
@@ -682,19 +682,34 @@ describe("integration OAuth clients by reach", () => {
     it("org: flags a client reaching every space; an org adoption can take the default too", async () => {
       seedSystemClient();
       const first = (
-        await createIntegrationOAuthClient(org, INTEGRATION, AUTH_KEY, {
-          clientId: "org-1",
-          clientSecret: "s1",
-        })
+        await createIntegrationOAuthClient(
+          org,
+          INTEGRATION,
+          AUTH_KEY,
+          {
+            clientId: "org-1",
+            clientSecret: "s1",
+          },
+          { governor: FULL },
+        )
       ).id;
       const second = (
-        await createIntegrationOAuthClient(org, INTEGRATION, AUTH_KEY, {
-          clientId: "org-2",
-          clientSecret: "s2",
+        await createIntegrationOAuthClient(
+          org,
+          INTEGRATION,
+          AUTH_KEY,
+          {
+            clientId: "org-2",
+            clientSecret: "s2",
+          },
+          { governor: FULL },
+        )
+      ).id;
+      const adopted = (
+        await adoptSystemIntegrationClient(org, INTEGRATION, AUTH_KEY, SYSTEM_ID, {
+          governor: FULL,
         })
       ).id;
-      const adopted = (await adoptSystemIntegrationClient(org, INTEGRATION, AUTH_KEY, SYSTEM_ID))
-        .id;
       const orgDefault = async () =>
         (await listIntegrationClients(org, INTEGRATION, AUTH_KEY, FULL)).org_default_ref;
       expect(await orgDefault()).toBe(first);
@@ -712,8 +727,8 @@ describe("integration OAuth clients by reach", () => {
       const orgDefault = await seedOrgClient("org-a", true);
       const gone = await seedOrgClient("org-b");
       const own = await seedClient({ clientId: "space-a" });
-      await deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, gone);
-      await deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, own);
+      await deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, gone, FULL);
+      await deleteIntegrationOAuthClient(ctx.orgId, INTEGRATION, own, FULL);
       for (const ref of [gone, own]) {
         await expect(
           setSpaceDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, ref),
@@ -763,24 +778,42 @@ describe("integration OAuth clients by reach", () => {
 
   describe("first client becomes a default", () => {
     it("org: the first manual client reaching every space is flagged, the next ones are not", async () => {
-      const first = await createIntegrationOAuthClient(org, INTEGRATION, AUTH_KEY, {
-        clientId: "org-1",
-        clientSecret: "s1",
-      });
-      const second = await createIntegrationOAuthClient(org, INTEGRATION, AUTH_KEY, {
-        clientId: "org-2",
-        clientSecret: "s2",
-      });
+      const first = await createIntegrationOAuthClient(
+        org,
+        INTEGRATION,
+        AUTH_KEY,
+        {
+          clientId: "org-1",
+          clientSecret: "s1",
+        },
+        { governor: FULL },
+      );
+      const second = await createIntegrationOAuthClient(
+        org,
+        INTEGRATION,
+        AUTH_KEY,
+        {
+          clientId: "org-2",
+          clientSecret: "s2",
+        },
+        { governor: FULL },
+      );
       expect(first.isDefault).toBe(true);
       expect(second.isDefault).toBe(false);
     });
 
     it("space: the first own client becomes the space's choice, the next ones do not replace it", async () => {
       await seedOrgClient("org-d", true);
-      const first = await createIntegrationOAuthClient(spaceA, INTEGRATION, AUTH_KEY, {
-        clientId: "space-1",
-        clientSecret: "s1",
-      });
+      const first = await createIntegrationOAuthClient(
+        spaceA,
+        INTEGRATION,
+        AUTH_KEY,
+        {
+          clientId: "space-1",
+          clientSecret: "s1",
+        },
+        { governor: FULL },
+      );
       expect(first).toMatchObject({
         isDefault: false,
         home_space_id: spaceA.spaceId,
@@ -789,10 +822,16 @@ describe("integration OAuth clients by reach", () => {
         space_ids: [],
       });
       expect(await choiceOf(spaceA)).toBe(first.id);
-      await createIntegrationOAuthClient(spaceA, INTEGRATION, AUTH_KEY, {
-        clientId: "space-2",
-        clientSecret: "s2",
-      });
+      await createIntegrationOAuthClient(
+        spaceA,
+        INTEGRATION,
+        AUTH_KEY,
+        {
+          clientId: "space-2",
+          clientSecret: "s2",
+        },
+        { governor: FULL },
+      );
       expect(await choiceOf(spaceA)).toBe(first.id);
       expect(await choiceOf(spaceB)).toBeUndefined();
     });
@@ -845,7 +884,9 @@ describe("integration OAuth clients by reach", () => {
 
     it("space: an adopted platform client is the first client too", async () => {
       seedSystemClient();
-      const adopted = await adoptSystemIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, SYSTEM_ID);
+      const adopted = await adoptSystemIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, SYSTEM_ID, {
+        governor: FULL,
+      });
       expect(await choiceOf(spaceA)).toBe(adopted.id);
     });
 
@@ -855,7 +896,7 @@ describe("integration OAuth clients by reach", () => {
         REMOTE,
         "oauth",
         { clientId: "dcr", clientSecret: "", tokenEndpointAuthMethod: "none" },
-        { autoProvisioned: true },
+        { governor: FULL, autoProvisioned: true },
       );
       expect(dcr).toMatchObject({
         isDefault: false,
@@ -868,10 +909,16 @@ describe("integration OAuth clients by reach", () => {
 
   describe("create guards", () => {
     it("an organization-level client is homed in the default space and reaches every space", async () => {
-      const client = await createIntegrationOAuthClient(org, INTEGRATION, AUTH_KEY, {
-        clientId: "org-1",
-        clientSecret: "s1",
-      });
+      const client = await createIntegrationOAuthClient(
+        org,
+        INTEGRATION,
+        AUTH_KEY,
+        {
+          clientId: "org-1",
+          clientSecret: "s1",
+        },
+        { governor: FULL },
+      );
       expect(client).toMatchObject({
         home_space_id: spaceA.spaceId,
         personal_spaces: "all",
@@ -880,27 +927,45 @@ describe("integration OAuth clients by reach", () => {
         client_id: "org-1",
       });
       // A client created in a space afterwards is the choice of that space, the first there.
-      const own = await createIntegrationOAuthClient(spaceA, INTEGRATION, AUTH_KEY, {
-        clientId: "space-a",
-        clientSecret: "sa",
-      });
+      const own = await createIntegrationOAuthClient(
+        spaceA,
+        INTEGRATION,
+        AUTH_KEY,
+        {
+          clientId: "space-a",
+          clientSecret: "sa",
+        },
+        { governor: FULL },
+      );
       expect(own.isDefault).toBe(false);
       expect(await choiceOf(spaceA)).toBe(own.id);
     });
 
     it("rejects a non-oauth2 auth", async () => {
       await expect(
-        createIntegrationOAuthClient(org, INTEGRATION, "key", { clientId: "x", clientSecret: "s" }),
+        createIntegrationOAuthClient(
+          org,
+          INTEGRATION,
+          "key",
+          { clientId: "x", clientSecret: "s" },
+          { governor: FULL },
+        ),
       ).rejects.toMatchObject({ status: 400 });
     });
 
     it("rejects a manual client on an auto-provisioned (DCR/CIMD) auth, at every home", async () => {
       for (const owner of [org, spaceA]) {
         await expect(
-          createIntegrationOAuthClient(owner, REMOTE, "oauth", {
-            clientId: "x",
-            clientSecret: "s",
-          }),
+          createIntegrationOAuthClient(
+            owner,
+            REMOTE,
+            "oauth",
+            {
+              clientId: "x",
+              clientSecret: "s",
+            },
+            { governor: FULL },
+          ),
         ).rejects.toMatchObject({ status: 400 });
       }
       // The DCR path itself registers its client for the organization.
@@ -909,7 +974,7 @@ describe("integration OAuth clients by reach", () => {
         REMOTE,
         "oauth",
         { clientId: "dcr", clientSecret: "", tokenEndpointAuthMethod: "none" },
-        { autoProvisioned: true },
+        { governor: FULL, autoProvisioned: true },
       );
       // A machine client is found by its issuer, never the default.
       expect(dcr).toMatchObject({ autoProvisioned: true, isDefault: false });
@@ -939,10 +1004,10 @@ describe("integration OAuth clients by reach", () => {
       ]);
       for (const owner of [org, spaceA]) {
         await expect(
-          adoptSystemIntegrationClient(owner, INTEGRATION, "key", "key-sys"),
+          adoptSystemIntegrationClient(owner, INTEGRATION, "key", "key-sys", { governor: FULL }),
         ).rejects.toMatchObject({ status: 400, message: expect.stringContaining("not oauth2") });
         await expect(
-          adoptSystemIntegrationClient(owner, REMOTE, "oauth", "remote-sys"),
+          adoptSystemIntegrationClient(owner, REMOTE, "oauth", "remote-sys", { governor: FULL }),
         ).rejects.toMatchObject({
           status: 400,
           message: expect.stringContaining("provisions its OAuth client automatically"),
@@ -950,24 +1015,34 @@ describe("integration OAuth clients by reach", () => {
       }
       expect(await db.select().from(integrationOauthClients)).toHaveLength(0);
       // The same client on a classic oauth2 auth is adoptable.
-      const adopted = await adoptSystemIntegrationClient(org, INTEGRATION, AUTH_KEY, SYSTEM_ID);
+      const adopted = await adoptSystemIntegrationClient(org, INTEGRATION, AUTH_KEY, SYSTEM_ID, {
+        governor: FULL,
+      });
       expect(adopted.system_client_ref).toBe(SYSTEM_ID);
     });
 
     it("a space adopts a given platform client once (409 system_client_already_adopted)", async () => {
       seedSystemClient();
-      await adoptSystemIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, SYSTEM_ID);
+      await adoptSystemIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, SYSTEM_ID, {
+        governor: FULL,
+      });
       await expect(
-        adoptSystemIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, SYSTEM_ID),
+        adoptSystemIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, SYSTEM_ID, { governor: FULL }),
       ).rejects.toMatchObject({ status: 409, code: "system_client_already_adopted" });
     });
 
     it("rejects an integration of another org", async () => {
       await expect(
-        createIntegrationOAuthClient(org, "@other/probe", AUTH_KEY, {
-          clientId: "x",
-          clientSecret: "s",
-        }),
+        createIntegrationOAuthClient(
+          org,
+          "@other/probe",
+          AUTH_KEY,
+          {
+            clientId: "x",
+            clientSecret: "s",
+          },
+          { governor: FULL },
+        ),
       ).rejects.toMatchObject({ status: 404 });
     });
 
@@ -978,7 +1053,7 @@ describe("integration OAuth clients by reach", () => {
           INTEGRATION,
           AUTH_KEY,
           { clientId: "x", clientSecret: "s" },
-          { access: { personalSpaces: "none", allTeamSpaces, spaceIds } },
+          { governor: FULL, access: { personalSpaces: "none", allTeamSpaces, spaceIds } },
         );
       for (const attempt of [
         () => create([spaceA.spaceId]),
@@ -1364,10 +1439,16 @@ describe("integration OAuth clients by reach", () => {
 
     it("creating a client homed where the integration is not placed is a 404 and leaves no client", async () => {
       await expect(
-        createIntegrationOAuthClient(spaceB, INTEGRATION, AUTH_KEY, {
-          clientId: "space-b",
-          clientSecret: "secret",
-        }),
+        createIntegrationOAuthClient(
+          spaceB,
+          INTEGRATION,
+          AUTH_KEY,
+          {
+            clientId: "space-b",
+            clientSecret: "secret",
+          },
+          { governor: FULL },
+        ),
       ).rejects.toMatchObject({ status: 404 });
       expect(await db.select().from(integrationOauthClients)).toEqual([]);
       expect(await placementOf(spaceB)).toBeUndefined();
@@ -1759,10 +1840,16 @@ describe("integration OAuth clients by reach", () => {
     const writers: Record<string, () => Promise<{ write: () => Promise<unknown> }>> = {
       "a first org client's create": async () => ({
         write: () =>
-          createIntegrationOAuthClient(org, INTEGRATION, AUTH_KEY, {
-            clientId: "c",
-            clientSecret: "s",
-          }),
+          createIntegrationOAuthClient(
+            org,
+            INTEGRATION,
+            AUTH_KEY,
+            {
+              clientId: "c",
+              clientSecret: "s",
+            },
+            { governor: FULL },
+          ),
       }),
       "an org set-default": async () => {
         await seedOrgClient("org-d", true);
@@ -1807,7 +1894,13 @@ describe("integration OAuth clients by reach", () => {
     it("concurrent first creates leave exactly one org default", async () => {
       await Promise.all(
         ["org-1", "org-2", "org-3"].map((clientId) =>
-          createIntegrationOAuthClient(org, INTEGRATION, AUTH_KEY, { clientId, clientSecret: "s" }),
+          createIntegrationOAuthClient(
+            org,
+            INTEGRATION,
+            AUTH_KEY,
+            { clientId, clientSecret: "s" },
+            { governor: FULL },
+          ),
         ),
       );
       const rows = await db

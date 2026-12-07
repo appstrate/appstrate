@@ -13,7 +13,7 @@ import type { CredentialNeedsReconnectionParams } from "@appstrate/core/module";
 import { logger } from "../lib/logger.ts";
 import { emitEvent } from "../lib/modules/module-loader.ts";
 import { getPackageDisplayName } from "../lib/package-helpers.ts";
-import { findPersonalSpace } from "./spaces.ts";
+import { findPersonalSpace } from "./space-lookup.ts";
 import { createConnectionNotice } from "./state/notifications.ts";
 
 /** A connection and its owner, as an announcement names them. */

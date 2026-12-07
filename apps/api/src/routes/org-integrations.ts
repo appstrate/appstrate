@@ -14,10 +14,8 @@ import type { AppEnv } from "../types/index.ts";
 import { getOrgScope } from "../lib/scope.ts";
 import { getActor } from "../lib/actor.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
-import {
-  loadManifestOrThrow,
-  setOrgDefaultIntegrationClient,
-} from "../services/integration-connections.ts";
+import { loadManifestOrThrow } from "../services/integration-connections.ts";
+import { setOrgDefaultIntegrationClient } from "../services/oauth-clients.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
 import {
   auditedScopeSet,

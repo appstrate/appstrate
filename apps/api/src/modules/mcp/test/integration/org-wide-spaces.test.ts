@@ -11,7 +11,7 @@ import { describe, it, expect, beforeEach, spyOn } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { getEnv } from "@appstrate/env";
 import { auditEvents, packages, runs, spaceMembers } from "@appstrate/db/schema";
-import * as spacesService from "../../../../services/spaces.ts";
+import * as spacesService from "../../../../services/space-lookup.ts";
 import { db } from "../../../../../test/helpers/db.ts";
 import { getTestApp } from "../../../../../test/helpers/app.ts";
 import { truncateAll } from "../../../../../test/helpers/db.ts";

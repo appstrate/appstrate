@@ -48,8 +48,8 @@ import { sharedInSpace, type ConnectionCaller } from "../../../src/services/conn
 import {
   assertReconnectClientReach,
   loadConnectionShares,
-  setIntegrationOAuthClientAccess,
 } from "../../../src/services/integration-connections.ts";
+import { setIntegrationOAuthClientAccess } from "../../../src/services/oauth-clients.ts";
 
 import { createSpace } from "../../../src/services/spaces.ts";
 import { getTestApp } from "../../helpers/app.ts";
@@ -239,11 +239,12 @@ describe("connection shares", () => {
     await setConnectionAllTeamSpaces({ ...input, enabled: true });
     expect(await servedIn(id, other)).toBe(true);
 
+    const unrelated = await createSpace(ctx.orgId, { name: "Unrelated" });
     await setIntegrationOAuthClientAccess(
       ctx.orgId,
       INTEGRATION,
       clientId,
-      { personalSpaces: "none", allTeamSpaces: false, spaceIds: [] },
+      { personalSpaces: "none", allTeamSpaces: false, spaceIds: [unrelated.id] },
       { configuresOrg: true, configuresSpace: () => true },
     );
 
@@ -254,7 +255,7 @@ describe("connection shares", () => {
       .where(eq(integrationConnections.id, id));
     expect(row!.allTeamSpaces).toBe(true);
     expect(await servedIn(id, other)).toBe(false);
-    expect(await reachOf(id)).toEqual([here]);
+    expect((await reachOf(id)).sort()).toEqual([here, unrelated.id].sort());
     await expect(
       assertReconnectClientReach({ orgId: ctx.orgId, spaceId: here }, id, clientId),
     ).resolves.toBeUndefined();

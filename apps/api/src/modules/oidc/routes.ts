@@ -45,7 +45,7 @@ import { callerOrgRole, callerPersonalOwnerId } from "../../lib/view-as.ts";
 import { hasFullAccess } from "../../lib/permissions.ts";
 import { requireOrgPathMembership } from "../../middleware/org-path-context.ts";
 import { getOrgSettings } from "../../services/organizations.ts";
-import { listSpacesForPrincipal } from "../../services/spaces.ts";
+import { listSpacesForPrincipal } from "../../services/space-lookup.ts";
 import { recordAuditFromContext } from "../../services/audit.ts";
 import { listAccessGrantsForOrg, revokeAccessGrantForOrgAdmin } from "./services/access-grants.ts";
 import {

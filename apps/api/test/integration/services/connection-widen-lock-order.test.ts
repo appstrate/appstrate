@@ -20,6 +20,7 @@ import {
   integrationOauthClientSpaces,
   integrationOauthClients,
   organizations,
+  packages,
   spaces,
 } from "@appstrate/db/schema";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
@@ -27,10 +28,8 @@ import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
 import { seedOAuthClient, seedPackage, seedSpace } from "../../helpers/seed.ts";
-import {
-  persistCredentialBundle,
-  setIntegrationOAuthClientAccess,
-} from "../../../src/services/integration-connections.ts";
+import { persistCredentialBundle } from "../../../src/services/integration-connections.ts";
+import { setIntegrationOAuthClientAccess } from "../../../src/services/oauth-clients.ts";
 import { shareConnection } from "../../../src/services/connection-shares.ts";
 import { testCaller } from "../../helpers/connection-shares.ts";
 import type { Permission } from "../../../src/lib/permissions.ts";
@@ -101,6 +100,15 @@ describeRequiresPostgres(
         .where(eq(organizations.id, ctx.orgId))
         .for("no key update");
 
+    // The first lock every client writer takes: the integration's `packages` row, as an offer
+    // writer takes it exclusively.
+    const holdPackage: Hold = (tx) =>
+      tx
+        .select({ id: packages.id })
+        .from(packages)
+        .where(eq(packages.id, INTEGRATION))
+        .for("update");
+
     const writers: Record<
       string,
       {
@@ -131,6 +139,25 @@ describeRequiresPostgres(
               .select()
               .from(integrationConnectionShares)
               .where(eq(integrationConnectionShares.connectionId, connection)),
+          ).toEqual([]);
+        },
+      },
+      "narrowing a client's access, behind the package lock": {
+        hold: holdPackage,
+        write: ({ client }) =>
+          setIntegrationOAuthClientAccess(
+            ctx.orgId,
+            INTEGRATION,
+            client,
+            { personalSpaces: "none", allTeamSpaces: false, spaceIds: [] },
+            { configuresOrg: true, configuresSpace: () => true },
+          ),
+        expectDone: async ({ client }) => {
+          expect(
+            await db
+              .select()
+              .from(integrationOauthClientSpaces)
+              .where(eq(integrationOauthClientSpaces.clientId, client)),
           ).toEqual([]);
         },
       },

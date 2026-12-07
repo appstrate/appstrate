@@ -64,7 +64,7 @@ import {
   type ConnectionCaller,
 } from "./connection-reach.ts";
 import { shareableSpaces } from "./connection-shares.ts";
-import { listSpacesForPrincipal } from "./spaces.ts";
+import { listSpacesForPrincipal } from "./space-lookup.ts";
 import { spacePermissions } from "../lib/space-role.ts";
 import type { OrgRole } from "@appstrate/core/permissions";
 

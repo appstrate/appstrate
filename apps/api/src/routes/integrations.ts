@@ -99,7 +99,7 @@ import { callerPermissions, ceilingAllows } from "../lib/permissions.ts";
 import { assertSpaceId } from "../lib/ids.ts";
 import type { OrgRole } from "@appstrate/core/permissions";
 import type { ConnectionCaller, SpaceSeen } from "../services/connection-reach.ts";
-import { listSpacesForPrincipal } from "../services/spaces.ts";
+import { listSpacesForPrincipal } from "../services/space-lookup.ts";
 import { withRunToolDescriptions } from "../services/run-tools-mcp.ts";
 import { getSpaceScope, type OrgScope, type SpaceScope } from "../lib/scope.ts";
 import type { AuditPayload } from "@appstrate/core/module";
@@ -144,30 +144,33 @@ import { getActor } from "../lib/actor.ts";
 import {
   assertIsIntegration,
   connectTarget,
-  createIntegrationOAuthClient,
-  adoptSystemIntegrationClient,
   assertReconnectClientReach,
-  deleteIntegrationOAuthClient,
   getIntegrationAuthStatuses,
   getIntegrationConnectionCredentialFields,
   getReconnectedConnection,
-  listIntegrationClients,
   listIntegrationConnections,
   loadConnectionShares,
   readIntegrationAuth,
   resolveIntegrationActivations,
-  resolveClientChoice,
-  resolveIntegrationClientById,
   serializeIntegrationConnection,
   connectionViewOf,
+  type IntegrationConnectionSummary,
+  type ReconnectTarget,
+} from "../services/integration-connections.ts";
+import {
+  type ClientGovernor,
+  createIntegrationOAuthClient,
+  adoptSystemIntegrationClient,
+  deleteIntegrationOAuthClient,
+  listIntegrationClients,
+  resolveClientChoice,
+  resolveIntegrationClientById,
   setIntegrationOAuthClientAccess,
   setSpaceDefaultIntegrationClient,
   toPublicClient,
   updateIntegrationOAuthClient,
-  type IntegrationConnectionSummary,
-  type ReconnectTarget,
-} from "../services/integration-connections.ts";
-import type { ClientAccess, ClientGovernor } from "../services/oauth-client-reach.ts";
+} from "../services/oauth-clients.ts";
+import type { ClientAccess } from "../services/oauth-client-reach.ts";
 import { resolveStrategy } from "../services/connect/registry.ts";
 import type {
   ConnectCompleteInput,
@@ -593,7 +596,9 @@ function clientGovernor(c: Context<AppEnv>): ClientGovernor {
   const here = c.get("spaceId");
   const seen = new Map<string, Promise<boolean>>();
   return {
-    configuresOrg: canConfigureIntegrations(c, true),
+    // A credential confined to spaces (a pin, an allowlist) never holds the organization axis, as
+    // `callerAdministersOrg` and `canShareAllTeamSpaces` read it: the role alone is not enough.
+    configuresOrg: canConfigureIntegrations(c, true) && !credentialConfinedToSpaces(c),
     configuresSpace(spaceId) {
       if (spaceId === here) return canConfigureIntegrations(c);
       let held = seen.get(spaceId);
@@ -733,6 +738,8 @@ const oauthClientWriteHandlers = {
         ...auditedClient(client),
         clientSecretReplaced: body.client_secret !== undefined,
       },
+      // Recorded where the client lives, whatever space the request named.
+      spaceIdOverride: client.home_space_id,
     });
     return c.json(toPublicClient(client));
   },
@@ -741,7 +748,7 @@ const oauthClientWriteHandlers = {
     const packageId = c.req.param("packageId")!;
     const clientId = assertOAuthClientRowId(c.req.param("clientId")!);
     const body = await readJsonBody(c, clientAccessSchema);
-    const { previous, client, leftSpaceIds, disabledScheduleIds } =
+    const { previous, client, leftSpaceIds, enteredSpaceIds, disabledScheduleIds } =
       await setIntegrationOAuthClientAccess(
         c.get("orgId"),
         packageId,
@@ -755,8 +762,26 @@ const oauthClientWriteHandlers = {
       resourceType: "integration",
       resourceId: `${packageId}#${client.auth_key}#${clientId}`,
       before: auditedAccess(previous),
-      after: { ...auditedAccess(client), leftSpaceIds, disabledScheduleIds },
+      after: { ...auditedAccess(client), leftSpaceIds, enteredSpaceIds, disabledScheduleIds },
+      // The home records the change; each space it entered or left records its own side of it,
+      // as a connection share does.
+      spaceIdOverride: client.home_space_id,
     });
+    const resourceId = `${packageId}#${client.auth_key}#${clientId}`;
+    for (const [action, spaceIds] of [
+      ["integration.oauth_client.space_entered", enteredSpaceIds],
+      ["integration.oauth_client.space_left", leftSpaceIds],
+    ] as const) {
+      for (const spaceId of spaceIds) {
+        await recordAuditFromContext(c, {
+          action,
+          resourceType: "integration",
+          resourceId,
+          after: { spaceId, clientId },
+          spaceIdOverride: spaceId,
+        });
+      }
+    }
     return c.json(toPublicClient(client));
   },
 
@@ -776,6 +801,7 @@ const oauthClientWriteHandlers = {
       resourceId: `${packageId}#${client.auth_key}#${clientId}`,
       before: { ...auditedClient(client), ...auditedAccess(client) },
       after: { deletedConnections, disabledScheduleIds },
+      spaceIdOverride: client.home_space_id,
     });
     return c.body(null, 204);
   },

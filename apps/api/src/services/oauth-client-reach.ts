@@ -8,12 +8,11 @@
  *
  * Reach is computed, never materialized, by the one rule of `space-reach.ts`:
  * {@link clientReachesSpaceSql} for the queries, `reachesSpace` for callers holding the rows. Who
- * may change it is {@link clientActions}.
+ * may change it is `clientActions` (`oauth-clients.ts`).
  */
 
 import { and, asc, eq, inArray, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
-import { db } from "@appstrate/db/client";
 import {
   integrationOauthClientSpaces,
   integrationOauthClients,
@@ -73,7 +72,7 @@ export function clientReachesSpaceSql(
 /** The chosen team spaces of each client of `clientIds`, sorted. */
 export async function loadChosenSpaces(
   clientIds: readonly string[],
-  executor: DbOrTx = db,
+  executor: DbOrTx,
 ): Promise<Map<string, string[]>> {
   if (clientIds.length === 0) return new Map();
   const rows = await executor
@@ -93,43 +92,6 @@ export async function loadChosenSpaces(
 /** The spaces of `all` that `client` reaches. */
 export function reachedSpaceIds(client: ClientReachRow, all: readonly ReachSpace[]): string[] {
   return all.filter((space) => reachesSpace(client, space)).map((space) => space.id);
-}
-
-/** What the caller holds, as client governance reads it. */
-export interface ClientGovernor {
-  /** `org-integrations:configure`: an axis of the whole organization, the org default. */
-  configuresOrg: boolean;
-  /** `integrations:configure` in `spaceId`. */
-  configuresSpace(spaceId: string): Promise<boolean> | boolean;
-}
-
-/** The write actions a caller holds on one client, as the lists offer them and the services enforce them. */
-export interface ClientActions {
-  edit: boolean;
-  delete: boolean;
-  manage_access: boolean;
-}
-
-/**
- * Who governs a client: with an axis of the organization, `org-integrations:configure`; otherwise
- * `integrations:configure` in its home. A machine client is never edited, its reach never changes,
- * and only an organization administrator deletes it.
- */
-export async function clientActions(
-  client: ClientReachRow & { autoProvisioned: boolean; systemClientRef: string | null },
-  governor: ClientGovernor,
-): Promise<ClientActions> {
-  if (client.autoProvisioned) {
-    return { edit: false, delete: governor.configuresOrg, manage_access: false };
-  }
-  const governs = hasOrgAxis(client)
-    ? governor.configuresOrg
-    : await governor.configuresSpace(client.homeSpaceId);
-  return {
-    edit: governs && client.systemClientRef === null,
-    delete: governs,
-    manage_access: governs,
-  };
 }
 
 /** The org-scoped filter of a client by id. */

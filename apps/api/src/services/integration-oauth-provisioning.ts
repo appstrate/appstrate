@@ -59,6 +59,7 @@ import {
   type AfpsManifestAuth,
 } from "./integration-manifest-helpers.ts";
 import {
+  SYSTEM_GOVERNOR,
   createIntegrationOAuthClient,
   getAutoProvisionedClient,
   loadConnectDefaults,
@@ -66,7 +67,7 @@ import {
   type IntegrationOAuthClientWithSecret,
   type ResolvedConnectClient,
   type ResolvedOAuthConnect,
-} from "./integration-connections.ts";
+} from "./oauth-clients.ts";
 
 type ServerMetadata = Awaited<ReturnType<typeof resolveOAuthEndpoints>>;
 
@@ -514,7 +515,7 @@ async function provisionClient(
   if (presentsClientMetadataDocument(metadata)) {
     return { ...resolved, metadataDocumentClient: metadataDocumentClient(issuer) };
   }
-  const existing = await getAutoProvisionedClient(scope, packageId, authKey, issuer);
+  const existing = await getAutoProvisionedClient(scope, packageId, authKey, issuer, db);
   if (existing) {
     if (chosenPerConnection) {
       await db
@@ -622,7 +623,7 @@ async function registerAutoProvisionedClient(
   }
 
   // Narrow the window of a parallel Connect registering for the same (org, package, auth, issuer).
-  const racedClient = await getAutoProvisionedClient(org, packageId, authKey, issuer);
+  const racedClient = await getAutoProvisionedClient(org, packageId, authKey, issuer, db);
   if (racedClient) return { ...resolved, orgDefault: racedClient };
 
   try {
@@ -693,13 +694,13 @@ async function registerAutoProvisionedClient(
           tokenEndpointAuthMethod: "none",
           redirectUri,
         },
-        { autoProvisioned: true, issuer },
+        { governor: SYSTEM_GOVERNOR, autoProvisioned: true, issuer },
       );
     } catch (insertErr) {
       // A parallel Connect won the race past `racedClient`: `idx_ioc_one_auto` refuses the second
       // row (23505), and the connection proceeds on the winner's client.
       if (isUniqueViolation(insertErr)) {
-        const winner = await getAutoProvisionedClient(org, packageId, authKey, issuer);
+        const winner = await getAutoProvisionedClient(org, packageId, authKey, issuer, db);
         if (winner) {
           logger.info("auto-DCR: lost registration race, reusing concurrently-registered client", {
             packageId,

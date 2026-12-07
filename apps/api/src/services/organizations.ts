@@ -87,7 +87,7 @@ import {
 import { batchLoadScheduleEndUserNames, batchLoadUserNames } from "../lib/user-helpers.ts";
 import { actorFromIds } from "../lib/actor.ts";
 import { hasFullAccess } from "../lib/permissions.ts";
-import { orphanPersonalSpaces } from "./spaces.ts";
+import { orphanPersonalSpaces } from "./space-lookup.ts";
 import { ensurePersonalSpace, isPlatformAccount, provisionOrg } from "@appstrate/db/provision-org";
 import type { ConnectionShare, RevokedSpaceAssignment } from "./space-members.ts";
 import { assignableRolesForMember, canRemoveMember } from "@appstrate/shared-types";
