@@ -9,7 +9,8 @@ import { and, eq, ne, or, isNull } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { organizationMembers, packages, spacePackages, spaces, user } from "@appstrate/db/schema";
-import { conflict, forbidden, notFound } from "../lib/errors.ts";
+import { forbidden, notFound } from "../lib/errors.ts";
+import { spaceCoveredByAxis } from "./space-reach.ts";
 import { loadPlaceablePackage, placePackage, type PlacementAuthority } from "./space-packages.ts";
 import { listOffersReachingSpace, withdrawPlacements } from "./package-placement.ts";
 import { lockOrganizationRow } from "../lib/db-helpers.ts";
@@ -119,10 +120,7 @@ export async function revokePackageShare(params: {
     // `PUT …/access` too.
     await lockOrganizationRow(tx, orgId, "share");
     if ((await listOffersReachingSpace(spaceId, [packageId], tx)).has(packageId)) {
-      throw conflict(
-        "space_covered_by_axis",
-        "The offer's team axis reaches this space. Turn the axis off with PUT /api/packages/{scope}/{name}/access to choose spaces one by one.",
-      );
+      throw spaceCoveredByAxis(spaceId, "PUT /api/packages/{scope}/{name}/access");
     }
     const { removedSpaceIds, disabledScheduleIds } = await withdrawPlacements(tx, packageId, [
       spaceId,

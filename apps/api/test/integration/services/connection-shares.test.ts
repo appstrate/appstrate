@@ -226,7 +226,7 @@ describe("connection shares", () => {
     const left = await setAxis({ ...input, enabled: false, spaceIds: [other, future.id] });
     expect(left.changed).toBe(true);
     expect(left.after).toEqual({ allTeamSpaces: false, spaceIds: [other, future.id].sort() });
-    expect(left.leftSpaceIds).toEqual([here]);
+    expect(left.left).toEqual([here]);
     expect((await sharesOf(id)).map((s) => s.spaceId).sort()).toEqual([other, future.id].sort());
     expect(await reachOf(id)).toEqual([other, future.id].sort());
     const later = await createSpace(ctx.orgId, { name: "After leaving" });

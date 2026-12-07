@@ -82,6 +82,7 @@ import {
   type PackageDefaults,
 } from "./package-activation.ts";
 import { listRuntimeBoundSystemIntegrationIds } from "./system-packages.ts";
+import { spaceCoveredByAxis } from "./space-reach.ts";
 
 // ---------------------------------------------------------------------------
 // Activate / Deactivate
@@ -236,6 +237,10 @@ export async function placePackage(
   }
   // A share never lands in a personal space: only the offer reaches it.
   if (pkg.inPersonalSpace) throw personalSpaceTakesOffersOnly(pkg.id);
+  // A team space the offer reaches is the team axis's: none is chosen beside it.
+  if (pkg.offerReachesHere) {
+    throw spaceCoveredByAxis(spaceId, "PUT /api/packages/{scope}/{name}/access");
+  }
   await assertHasPublishedVersion(pkg.id, tx);
   return upsertPlacement(tx, pkg.id, spaceId, {
     sharedBy: params.sharedBy,
@@ -1115,8 +1120,7 @@ export async function getResolvedRunConfig(
  *
  * Recording an OAuth client choice where the integration is placed without a row creates the row
  * with its default activation, which then holds like any other per-space setting (model, proxy).
- * Clearing a choice there, with no other update, writes nothing. `keepExisting` records a choice
- * only if the auth has none yet: the stored one wins. Withdrawing the placement
+ * Clearing a choice there, with no other update, writes nothing. Withdrawing the placement
  * (`withdrawPlacement`) deletes the row and its OAuth client choices with it, like the model and
  * proxy settings: the space then inherits the org default.
  */
@@ -1129,7 +1133,7 @@ export async function updateSpacePackage(
     generationConfig?: import("@appstrate/core/model-generation").ModelGenerationSettings | null;
     proxyId?: string | null;
     runSize?: RunSize | null;
-    oauthClientDefault?: { authKey: string; clientId: string | null; keepExisting?: true };
+    oauthClientDefault?: { authKey: string; clientId: string | null };
   },
   /** `tx`: join the caller's transaction instead of opening one. */
   opts?: { requirePlacement?: boolean; tx?: Tx },
@@ -1160,9 +1164,7 @@ export async function updateSpacePackage(
     set.oauthClientDefaults =
       clientDefault.clientId === null
         ? sql`${spacePackages.oauthClientDefaults} - ${clientDefault.authKey}::text`
-        : clientDefault.keepExisting
-          ? sql`jsonb_build_object(${clientDefault.authKey}::text, ${clientDefault.clientId}::text) || ${spacePackages.oauthClientDefaults}`
-          : sql`${spacePackages.oauthClientDefaults} || jsonb_build_object(${clientDefault.authKey}::text, ${clientDefault.clientId}::text)`;
+        : sql`${spacePackages.oauthClientDefaults} || jsonb_build_object(${clientDefault.authKey}::text, ${clientDefault.clientId}::text)`;
   }
 
   const work = async (tx: Tx) => {

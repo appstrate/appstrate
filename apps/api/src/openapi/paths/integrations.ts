@@ -12,7 +12,11 @@ import {
 import { INTEGRATION_CALLBACK_TEMPLATES } from "../../lib/integration-callback-url.ts";
 import { CONNECTION_LABEL_MAX } from "../../lib/connection-label.ts";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "../needs-reconnection-record.ts";
-import { CONNECTION_ACTIONS, CONNECTION_SCOPES } from "@appstrate/shared-types";
+import {
+  CONNECTION_ACTIONS,
+  CONNECTION_SCOPES,
+  OAUTH_CLIENT_ACTIONS,
+} from "@appstrate/shared-types";
 
 /**
  * OpenAPI paths for the AFPS integration marketplace.
@@ -24,11 +28,11 @@ import { CONNECTION_ACTIONS, CONNECTION_SCOPES } from "@appstrate/shared-types";
 
 export const connectionAccessOperation = {
   description:
-    "Owner only. Replaces the whole access of the connection in one transaction (RFC 9110 PUT: both fields are required, the body is the complete state): `all_team_spaces` and the team spaces shared one by one (`space_ids`, sorted and unique, stored as given whatever `all_team_spaces` says: the connection reaches their union, and turning the flag off keeps exactly `space_ids`; a share the credential cannot name, such as one in a space outside its binding, is outside what the body can say and stays). Changing `all_team_spaces` requires an org-scoped member connection, a user principal, the organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling: true reaches every current team space and every future one (including personal spaces converted to teams), false leaves only `space_ids`. Each space added to `space_ids` needs what `PUT .../shares/{spaceId}` needs (a team space of the organization the owner reaches and the connection can serve, integrations:connect there, and integrations:configure where the integration blocks user connections). A space the change stops serving is refused with 409 `connection_pinned` while an admin pin or an org default of it names the connection; other actors' enabled schedules of that space naming it are disabled (`disabled_reason: connection_unshared`, jobs removed), and so are the owner's own, with the connection dropped from the owner's member pins there, when the owner's own use no longer reaches it there either. Personal spaces stay isolated. Idempotent: an identical body writes and audits nothing. Audited as `integration.connection.access_changed` in the organization, and `share_added` / `share_removed` in each space whose share it writes. Policy changes serialize on the organization row.",
+    "Owner only. Replaces the whole access of the connection in one transaction (RFC 9110 PUT: both fields are required, the body is the complete state): `all_team_spaces` or the team spaces shared one by one (`space_ids`, sorted and unique). The two never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on withdraws every share, those the credential cannot name included. With the flag off, a share the credential cannot name, such as one in a space outside its binding, is outside what the body can say and stays. Changing `all_team_spaces` requires an org-scoped member connection, a user principal, the organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling: true reaches every current team space and every future one (including personal spaces converted to teams), false leaves only `space_ids`. Each space added to `space_ids` needs what `PUT .../shares/{spaceId}` needs (a team space of the organization the owner reaches and the connection can serve, integrations:connect there, and integrations:configure where the integration blocks user connections). A space the change stops serving is refused with 409 `connection_pinned` while an admin pin or an org default of it names the connection; other actors' enabled schedules of that space naming it are disabled (`disabled_reason: connection_unshared`, jobs removed), and so are the owner's own, with the connection dropped from the owner's member pins there, when the owner's own use no longer reaches it there either. Personal spaces stay isolated. Idempotent: an identical body writes and audits nothing. Audited as `integration.connection.access_changed` in the connection's own space, or in the organization for an org-scoped connection (`after.leftSpaceIds`, `after.enteredSpaceIds`, and `after.disabledScheduleIds` when schedules were disabled), plus one `integration.connection.space_entered` / `space_left` in each space it began or stopped serving. Policy changes serialize on the organization row.",
   requestBody: {
     required: true,
     content: {
-      "application/json": { schema: { $ref: "#/components/schemas/ConnectionAccess" } },
+      "application/json": { schema: { $ref: "#/components/schemas/TeamReachAccess" } },
     },
   },
   responses: {
@@ -36,7 +40,7 @@ export const connectionAccessOperation = {
       description: "The access is set: the access as stored",
       headers: STD_RESPONSE_HEADERS,
       content: {
-        "application/json": { schema: { $ref: "#/components/schemas/ConnectionAccess" } },
+        "application/json": { schema: { $ref: "#/components/schemas/TeamReachAccess" } },
       },
     },
     "400": { $ref: "#/components/responses/ValidationError" },
@@ -319,10 +323,10 @@ export const sharedHereSchema = {
 } as const;
 
 /** The owner only, when the credential is not bound to one space. */
-export const allTeamSpacesSchema = {
-  type: "boolean",
+export const connectionAccessPropSchema = {
+  $ref: "#/components/schemas/TeamReachAccess",
   description:
-    "Owner only, unbound credential: all current and future team spaces when true (on top of `shared_space_ids`), only `shared_space_ids` when false. Set with `PUT …/connections/{connectionId}/access`.",
+    "Owner only: the connection's whole access, as `PUT …/connections/{connectionId}/access` takes it. `space_ids` is empty while `all_team_spaces` is true, and names only the spaces the credential can see. Absent for anyone else.",
 } as const;
 
 /** The owner only (absent otherwise): the spaces the connection is shared into. */
@@ -330,7 +334,7 @@ export const sharedSpaceIdsSchema = {
   type: "array",
   items: { type: "string" },
   description:
-    "Owner only: the spaces whose members may use the connection by an explicit pick — every one, or to a credential bound to a space, that space at most. Absent for anyone else.",
+    "Owner only: every space whose members may use the connection by an explicit pick, the team axis included — every one, or to a credential bound to a space, that space at most. Absent for anyone else.",
 } as const;
 
 /** The owner only (absent otherwise). */
@@ -417,7 +421,7 @@ export const integrationConnectionSchema = {
     spaceId: spaceIdSchema,
     shared_here: sharedHereSchema,
     shared_space_ids: sharedSpaceIdsSchema,
-    all_team_spaces: allTeamSpacesSchema,
+    access: connectionAccessPropSchema,
     origin_space_id: originSpaceIdSchema,
     allowed_actions: {
       ...connectionActionsSchema,
@@ -457,28 +461,23 @@ const clientFingerprintAndRefreshErrorProps = {
   last_refresh_error_at: { type: ["string", "null"], format: "date-time" },
 } as const;
 
-/** Where a client serves: its home, and beyond it the two axes and the chosen team spaces. */
+/** Where a client serves: its home, and beyond it its access; and what the caller may do with it. */
 const clientAccessProps = {
   home_space_id: {
     type: "string",
     description:
       "The space the client lives in, always reached. While the client has no axis of the organization, `integrations:configure` there governs it.",
   },
-  all_personal_spaces: {
-    type: "boolean",
+  access: {
+    $ref: "#/components/schemas/ReachAccess",
     description:
-      "The client reaches every personal space of the organization, present and future; false: no personal space but its home.",
+      "Where the client serves beyond its home, as PUT .../oauth-clients/{clientId}/access takes it. `space_ids` names only the spaces the caller can see (an organization administrator sees them all).",
   },
-  all_team_spaces: {
-    type: "boolean",
-    description:
-      "The client reaches every team space, present and future, whatever `space_ids` holds.",
-  },
-  space_ids: {
+  allowed_actions: {
     type: "array",
-    items: { type: "string" },
+    items: { type: "string", enum: [...OAUTH_CLIENT_ACTIONS] },
     description:
-      "The team spaces the client reaches one by one, beside its home; kept whatever `all_team_spaces` says. Only the spaces the caller can see are named (an organization administrator sees them all).",
+      "What the caller may do with this client: `edit` (PATCH), `delete` (DELETE), `manage_access` (PUT .../access). Judged with `org-integrations:configure` when the client has an axis of the organization, otherwise with `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it.",
   },
 } as const;
 
@@ -494,7 +493,7 @@ const clientCreateAccessProp = {
 // default in one round-trip.
 export const integrationClientsListSchema = {
   type: "object",
-  required: ["object", "data", "hasMore", "default", "org_default_ref"],
+  required: ["object", "data", "hasMore", "default", "automatic", "org_default_ref"],
   properties: {
     object: { type: "string", enum: ["list"] },
     hasMore: { type: "boolean" },
@@ -513,6 +512,14 @@ export const integrationClientsListSchema = {
         client_ref: { type: "string", format: "uuid" },
         inherited: { type: "boolean" },
       },
+      additionalProperties: false,
+    },
+    automatic: {
+      type: ["object", "null"],
+      description:
+        "What « Automatique » resolves to on a space list, the space's own choice aside: the organization default when it reaches the space, else the one client reaching it; `null` when several reach it and none is the organization default, and always `null` on an organization list. Resolved at read time, like `default`.",
+      required: ["client_ref"],
+      properties: { client_ref: { type: "string", format: "uuid" } },
       additionalProperties: false,
     },
     data: {
@@ -539,18 +546,7 @@ export const integrationClientsListSchema = {
         ],
         properties: {
           client_ref: { type: "string", format: "uuid" },
-          home_space_id: clientAccessProps.home_space_id,
-          access: {
-            $ref: "#/components/schemas/ReachAccess",
-            description:
-              "Where the client serves beyond its home, as PUT .../oauth-clients/{clientId}/access takes it. `space_ids` names only the spaces the caller can see (an organization administrator sees them all).",
-          },
-          allowed_actions: {
-            type: "array",
-            items: { type: "string", enum: ["edit", "delete", "manage_access"] },
-            description:
-              "What the caller may do with this client: `edit` (PATCH), `delete` (DELETE), `manage_access` (PUT .../access). Judged with `org-integrations:configure` when the client has an axis of the organization, otherwise with `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it.",
-          },
+          ...clientAccessProps,
           system_client_ref: {
             type: ["string", "null"],
             description:
@@ -604,9 +600,8 @@ const oauthClientSchema = {
   required: [
     "id",
     "home_space_id",
-    "all_personal_spaces",
-    "all_team_spaces",
-    "space_ids",
+    "access",
+    "allowed_actions",
     "integration_package_id",
     "auth_key",
     "system_client_ref",
@@ -1425,14 +1420,14 @@ export const connectionUpdateConflicts = {
 } as const;
 
 const connectionSharePutDescription =
-  "Shares the connection into `spaceId`. Owner only. The target must be a team space of the connection's org that the owning member reaches, and one the connection can serve: an org-scoped connection into any team space of its org, a space-scoped one only into its own team space. Personal spaces are refused. An end user's connection is never shared. The sharer must hold `integrations:connect` in the target space, and a space blocking user connections for the integration also needs `integrations:configure` there. Idempotent: a connection already shared into the space answers 204 again. The share is audited in the target space as `integration.connection.share_added`.";
+  "Shares the connection into `spaceId`. Owner only. The target must be a team space of the connection's org that the owning member reaches, and one the connection can serve: an org-scoped connection into any team space of its org, a space-scoped one only into its own team space. Personal spaces are refused. An end user's connection is never shared. The sharer must hold `integrations:connect` in the target space, and a space blocking user connections for the integration also needs `integrations:configure` there. Refused with 409 `space_covered_by_axis` while `all_team_spaces` is true: the axis reaches every team space, so none is added alone (turn it off with `PUT .../access` to choose spaces one by one). Idempotent: a connection already shared into the space answers 204 again. The share is audited in the target space as `integration.connection.share_added`.";
 
 const connectionShareDeleteDescription =
   "Withdraws the connection from `spaceId`. The owner may withdraw it from any space it is shared into; a principal holding `integrations:configure` may withdraw it from the space the request is made from only. Refused with 409 `connection_pinned` while an admin pin or an org default of that space names the connection. In the same transaction, every enabled schedule of that space of another actor than the owner whose `connection_overrides` name the connection is disabled (`disabled_reason: connection_unshared`, jobs removed), its overrides kept; when the owner's own use no longer reaches the space either, the owner's schedules there are disabled too and the connection leaves the owner's member pins there. Refused with 409 `space_covered_by_axis` while `all_team_spaces` reaches the space: turn the axis off with `PUT .../access` to choose spaces one by one. Idempotent: 204 whether the share existed or not. The withdrawal is audited in the target space as `integration.connection.share_removed`.";
 
 export const connectionSharePutConflicts = {
   description:
-    "Sharing an end user's connection (`end_user_connection_not_shareable`), or sharing it into a space its owning member no longer reaches (`connection_owner_without_access`)",
+    "Sharing an end user's connection (`end_user_connection_not_shareable`), sharing it into a space its owning member no longer reaches (`connection_owner_without_access`), or into a team space while `all_team_spaces` reaches them all (`space_covered_by_axis`)",
   headers: STD_RESPONSE_HEADERS,
   content: problemJson,
 } as const;
@@ -2327,9 +2322,11 @@ export const integrationsPaths = {
         "PUT: every field is required, the body is the complete state): which personal spaces it reaches " +
         "(`all_personal_spaces`), whether it reaches every team space (`all_team_spaces`) and the team " +
         "spaces chosen one by one (`space_ids`, sorted and unique, neither the home, always reached, " +
-        "nor a personal space: 400, field `spaceId`; stored as given whatever `all_team_spaces` says: " +
-        "the client reaches their union, and turning the flag off keeps exactly `space_ids`). " +
-        "Chosen spaces the caller cannot see are outside what the body can say: they stay. " +
+        "nor a personal space: 400, field `spaceId`). The team axis and the chosen spaces never stand " +
+        "together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` " +
+        "on `space_ids`), and turning the flag on clears every chosen space, those the caller cannot " +
+        "see included. With the flag off, chosen spaces the caller cannot see are outside what the " +
+        "body can say: they stay. " +
         "Permissions: an axis of the organization on either side (`all_personal_spaces` or " +
         "`all_team_spaces`, set or removed) requires `org-integrations:configure`; otherwise " +
         "`integrations:configure` in the client's home, and in each space added; a change only " +
@@ -2346,7 +2343,8 @@ export const integrationsPaths = {
         "resolved when read (see the client list's `default`). Its connections serve only where it " +
         "reaches. Auto-provisioned (DCR) clients reach every space and are " +
         "rejected with 400. Idempotent: an identical body writes and audits nothing. Audited as " +
-        "`integration.oauth_client.access_changed` in the client's home, and as " +
+        "`integration.oauth_client.access_changed` in the client's home (`after.leftSpaceIds`, " +
+        "`after.enteredSpaceIds`, `after.disabledScheduleIds` when schedules were disabled), and as " +
         "`integration.oauth_client.space_entered` / `space_left` in each space it enters or leaves. " +
         "Answers the access as stored; `space_ids` names only the spaces the caller can see.",
       parameters: [

@@ -62,10 +62,10 @@ export interface ConnectionReach {
   spaceId: string | null;
   /** Shared into the space the request is made from; false where none is (account surface, connect responses). */
   shared_here: boolean;
-  /** The owner only (absent otherwise): every space it is shared into, within its credential's binding. */
+  /** The owner only (absent otherwise): every space it reaches, within its credential's binding. */
   shared_space_ids?: string[];
-  /** Owner only: shared with every current team space and automatically with future ones. */
-  all_team_spaces?: boolean;
+  /** The owner only: its access as `PUT …/access` takes it (the chosen spaces within that binding). */
+  access?: TeamReachAccessWire;
   /** The owner only (absent otherwise): where an org-scoped row was connected from, within that binding. */
   origin_space_id?: string | null;
 }
@@ -182,21 +182,32 @@ export interface IntegrationSystemClientOption {
 }
 
 /**
- * The two axes of a reach, on the wire: whether every personal space and whether every team space,
- * present and future. Shared by an organization offer and an integration OAuth client.
+ * A whole access on the wire, as `PUT …/access` takes it: whether every personal space and every
+ * team space, present and future, is reached, and the spaces chosen one by one.
  */
-export interface ReachAxesWire {
+export interface ReachAccessWire {
   all_personal_spaces: boolean;
   all_team_spaces: boolean;
+  /** Chosen spaces, sorted; empty while `all_team_spaces` is on. A reader sees the ones it can see. */
+  space_ids: string[];
 }
 
-export interface IntegrationOAuthClient extends ReachAxesWire {
+/** The access of a subject without a personal axis (a connection). */
+export type TeamReachAccessWire = Omit<ReachAccessWire, "all_personal_spaces">;
+
+/** Writes a caller may make on an OAuth client, listed on every client read. */
+export const OAUTH_CLIENT_ACTIONS = ["edit", "delete", "manage_access"] as const;
+export type OAuthClientAction = (typeof OAUTH_CLIENT_ACTIONS)[number];
+
+export interface IntegrationOAuthClient {
   /** Row UUID — the `client_ref` handle for rotate / delete / default-client. */
   id: string;
   /** The space it lives in, whose governors govern it while it has no axis of the organization. */
   home_space_id: string;
-  /** The team spaces it reaches one by one, beside its home; the caller sees the ones it can see. */
-  space_ids: string[];
+  /** Where it serves beside its home, as `PUT …/access` takes it. */
+  access: ReachAccessWire;
+  /** The writes THIS caller may make on it. */
+  allowed_actions: OAuthClientAction[];
   integration_package_id: string;
   auth_key: string;
   /**

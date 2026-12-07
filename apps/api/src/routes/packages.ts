@@ -30,11 +30,7 @@ import {
   assertHasPublishedVersion,
 } from "../services/space-packages.ts";
 import { listPackageShares, revokePackageShare, sharePackage } from "../services/package-shares.ts";
-import {
-  offerClosureWarnings,
-  packageAccessWire,
-  setPackageAccess,
-} from "../services/package-org-offers.ts";
+import { offerClosureWarnings, setPackageAccess } from "../services/package-org-offers.ts";
 import { reconcilePlacementsAfterRehome } from "../services/package-placement.ts";
 import { removeScheduleJobs } from "../services/scheduler.ts";
 import { getAllPackageIds } from "../services/package-catalog.ts";
@@ -89,7 +85,8 @@ import { packageAvailabilityIn } from "../services/package-library.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { VERSION_SELECTOR_DRAFT } from "../services/agent-version-resolver.ts";
-import { recordAuditFromContext } from "../services/audit.ts";
+import { recordAuditFromContext, recordReachChange } from "../services/audit.ts";
+import { reachAccessFromBody, reachAccessWire } from "../services/space-reach.ts";
 import {
   assertCatalogPackageAccess,
   assertDraftSelectorAllowed,
@@ -2222,34 +2219,31 @@ export function createPackagesRouter() {
       visibleSpaceId: null,
       record: (ids) => recordDispatchSpaces(c, [...ids, ...body.space_ids]),
     });
-    const { before, after, changed, disabledScheduleIds } = await setPackageAccess({
+    const change = await setPackageAccess({
       orgId,
       packageId,
       actor: c.get("user").id,
-      next: {
-        allPersonalSpaces: body.all_personal_spaces,
-        allTeamSpaces: body.all_team_spaces,
-        spaceIds: body.space_ids,
-      },
+      next: reachAccessFromBody(body),
       offerAuthorizeHome: !mayOffer ? null : system ? () => true : placeAs.authorizeHome,
       placeAs,
       destinations,
     });
-    await removeScheduleJobs(disabledScheduleIds);
-    if (changed) {
-      await recordAuditFromContext(c, {
-        action: "package.access_changed",
+    await removeScheduleJobs(change.disabledScheduleIds);
+    if (change.changed) {
+      await recordReachChange(c, {
+        prefix: "package",
         resourceType: "package",
         resourceId: packageId,
-        before: { ...before },
-        after: {
-          ...after,
-          ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
-        },
+        homeSpaceId: change.homeSpaceId,
+        before: { ...change.before },
+        after: { ...change.after },
+        left: change.left,
+        entered: change.entered,
+        disabledScheduleIds: change.disabledScheduleIds,
       });
     }
     return c.json({
-      ...packageAccessWire(after),
+      ...reachAccessWire(change.after),
       warnings: await offerClosureWarnings(orgId, packageId, pkg.type),
     });
   });

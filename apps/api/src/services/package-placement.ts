@@ -11,19 +11,12 @@ import { and, asc, eq, exists, inArray, isNotNull, isNull, ne, or, sql } from "d
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { orgPackageOffers, packages, schedules, spacePackages, spaces } from "@appstrate/db/schema";
-import type { OrgOfferWire } from "@appstrate/shared-types";
 import { lockOrganizationRow, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import { disableSchedules } from "./schedules-naming-connection.ts";
 import { reachesKind, reachesSpaceSql, SPACE_KINDS, type ReachAxes } from "./space-reach.ts";
 
 /** An offer to the organization (`org_package_offers`). Never both axes false. */
 export type OrgOffer = ReachAxes;
-
-export function orgOfferWire(offer: OrgOffer | null): OrgOfferWire | null {
-  return offer === null
-    ? null
-    : { all_personal_spaces: offer.allPersonalSpaces, all_team_spaces: offer.allTeamSpaces };
-}
 
 /** Does `a` reach a kind of space `b` does not? Offers are compared kind by kind. */
 export function offerReachesBeyond(a: OrgOffer | null, b: OrgOffer | null): boolean {

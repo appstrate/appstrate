@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { OrgOfferWire } from "@appstrate/shared-types";
+import type { ReachAccessWire } from "@appstrate/shared-types";
 import type { Context } from "hono";
 import { eq, and, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
@@ -34,8 +34,8 @@ import { sharerView } from "./package-shares.ts";
 import { mayLandInPersonalSpace } from "./space-packages.ts";
 import type { AppEnv } from "../types/index.ts";
 import { callerPersonalOwnerId } from "../lib/view-as.ts";
-import { listOrgOffers, orgOfferWire } from "./package-placement.ts";
-import { reachesKind, spaceKind } from "./space-reach.ts";
+import { listOrgOffers } from "./package-placement.ts";
+import { reachAccessWire, reachesKind, spaceKind } from "./space-reach.ts";
 
 /** Whether the space RUNS what it was placed. */
 type PlacementState = "active" | "inactive" | "none";
@@ -80,11 +80,15 @@ interface LibraryPackage {
   home_deletable: boolean;
   home_shareable: boolean;
   /**
-   * The offer to the organization, placed and active in the spaces it reaches that hold no row of
-   * their own, on its two axes.
+   * Its whole access as `PUT …/access` takes it: the offer's two axes and the team spaces it is
+   * placed in one by one, those the caller can see.
    */
-  org_offer: OrgOfferWire | null;
-  /** Whether THIS caller may offer it or withdraw the offer (`PUT …/access`). */
+  access: ReachAccessWire;
+  /**
+   * Whether THIS caller may change the offer's axes (`PUT …/access`). An axis turned on also needs a
+   * published version for a homed package: with an offer and nothing published, only a narrowing
+   * passes (a widening is `409 package_has_no_version`).
+   */
   org_offerable: boolean;
   /** Active in every space by the deployment's default: an offer would change nothing. */
   active_by_default: boolean;
@@ -331,7 +335,22 @@ async function readPackageLibrary(
       // §6.10): the home's id only when this caller reaches that space, and the
       // write, delete and share verdicts themselves.
       ...home,
-      org_offer: orgOfferWire(orgOffer),
+      access: reachAccessWire({
+        allPersonalSpaces: orgOffer?.allPersonalSpaces ?? false,
+        allTeamSpaces: orgOffer?.allTeamSpaces ?? false,
+        spaceIds:
+          row.source === "system"
+            ? []
+            : [...(rowsBySpace ?? [])]
+                .filter(
+                  ([space, placement]) =>
+                    !placement.placedByOffer &&
+                    space !== row.homeSpaceId &&
+                    kindOf.get(space) === "team",
+                )
+                .map(([space]) => space)
+                .sort(),
+      }),
       // The axis rule of `PUT …/access`: the role and ceiling (`callerMayOffer`), the home's
       // `share` (`home_shareable`) and, before a homed package's offer reaches a new kind of
       // space, a published version; a system package already active by default takes no new offer.
@@ -391,7 +410,7 @@ export async function packageAvailabilityIn(
   const { space_id: _space, ...here } = placement;
   return {
     ...here,
-    org_offer: entry.org_offer,
+    access: entry.access,
     org_offerable: entry.org_offerable,
     active_by_default: entry.active_by_default,
   };

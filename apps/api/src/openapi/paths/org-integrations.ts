@@ -64,7 +64,10 @@ export const orgIntegrationsPaths = {
       summary: "List every OAuth client of an integration auth in the organization",
       description:
         "Returns every client of the organization, oldest first, wherever it is homed, with its access " +
-        "and the caller's `actions` on it. `default` names the organization default; " +
+        "and the caller's `allowed_actions` on it. `default` names the organization default; a space's " +
+        "own default is never stored for it: it is resolved when read (the space's choice, else the " +
+        "organization default reaching it, else the one client reaching it; see the space list's " +
+        "`default` and `automatic`), and `automatic` is always `null` here. " +
         "`default_in_space_ids` names, per client, the spaces " +
         "the caller can see that explicitly chose it. Secrets are never returned. Only oauth2 auths " +
         "whose client is not auto-provisioned (client metadata document or DCR) are listed here — the org's machine " +
@@ -90,7 +93,7 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Set the organization default OAuth client of an integration auth",
       description:
-        "Flags a manual client reaching every space (`all_personal_spaces: true` and `all_team_spaces: true`) " +
+        "Flags a manual client reaching every space (`access.all_personal_spaces` and `access.all_team_spaces` true) " +
         "the organization default, which every space that has not chosen its own default inherits. The " +
         "default cannot be cleared. Any other `client_ref` is a 400. " +
         "Returns the refreshed client list. " +

@@ -49,7 +49,7 @@ import {
 } from "@appstrate/db/schema";
 import { encryptCredentials, decryptCredentials } from "@appstrate/connect";
 import type { AuthorizationServerBinding, ResolvedOAuthClient } from "@appstrate/connect";
-import type { IntegrationOAuthClient } from "@appstrate/shared-types";
+import type { IntegrationOAuthClient, OAuthClientAction } from "@appstrate/shared-types";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import { acquiresByConnectLogin } from "@appstrate/core/integration";
 import {
@@ -81,14 +81,21 @@ import {
   type AfpsManifestAuth,
 } from "./integration-manifest-helpers.ts";
 import {
-  hasOrgAxis,
   loadChosenSpaces,
   reachesEverySpace,
   clientReachesSpaceSql,
-  spacesClientReaches,
-  type ClientAccess,
 } from "./oauth-client-reach.ts";
-import { loadReachSpaces, type ReachSpace } from "./space-reach.ts";
+import {
+  hasAnyAxis,
+  keepUnnameable,
+  loadReachSpaces,
+  normalizeAccess,
+  reachAccessWire,
+  reachDiff,
+  sameAccess,
+  type ReachAccess,
+  type ReachSpace,
+} from "./space-reach.ts";
 import {
   assertConnectionsUnpinned,
   deletedConnectionOwner,
@@ -115,7 +122,12 @@ import type { AppEnv } from "../types/index.ts";
  * row that adopted a system client, `client_id` and `clientSecret` are that client's, read from the
  * registry, and `client_id` is a deployment secret: it never leaves through this shape.
  */
-export interface IntegrationOAuthClientWithSecret extends IntegrationOAuthClient {
+export interface IntegrationOAuthClientWithSecret extends Omit<
+  IntegrationOAuthClient,
+  "access" | "allowed_actions"
+> {
+  /** Every chosen space, seen by the caller or not. */
+  access: ReachAccess;
   clientSecret: string;
   /** Whether this row is its org's default (`is_default`). */
   isDefault: boolean;
@@ -150,8 +162,8 @@ interface GovernedClient {
   systemClientRef: string | null;
 }
 
-/** A write a caller may hold on one client, as the lists offer them and the services enforce them. */
-type ClientAction = "edit" | "delete" | "manage_access";
+/** A write a caller may hold on one client, as the reads offer them and the services enforce them. */
+type ClientAction = OAuthClientAction;
 
 /**
  * Who governs a client: with an axis of the organization, `org-integrations:configure`; otherwise
@@ -162,7 +174,7 @@ async function clientActions(
   governor: ClientGovernor,
 ): Promise<ClientAction[]> {
   if (client.autoProvisioned) return governor.configuresOrg ? ["delete"] : [];
-  const governs = hasOrgAxis(client)
+  const governs = hasAnyAxis(client)
     ? governor.configuresOrg
     : await governor.configuresSpace(client.homeSpaceId);
   if (!governs) return [];
@@ -187,9 +199,11 @@ type IntegrationOAuthClientRow = typeof integrationOauthClients.$inferSelect;
 function accessOf(row: IntegrationOAuthClientRow, spaceIds: readonly string[]) {
   return {
     home_space_id: row.homeSpaceId,
-    all_personal_spaces: row.allPersonalSpaces,
-    all_team_spaces: row.allTeamSpaces,
-    space_ids: [...spaceIds],
+    access: {
+      allPersonalSpaces: row.allPersonalSpaces,
+      allTeamSpaces: row.allTeamSpaces,
+      spaceIds: [...spaceIds],
+    },
   };
 }
 
@@ -293,10 +307,14 @@ function visibleSpaceIds(spaceIds: readonly string[], seen: ReadonlySet<string>)
   return spaceIds.filter((id) => seen.has(id));
 }
 
-/** The public wire shape: no secret, no adopted system client `client_id` (its fingerprint stands for it). */
-export function toPublicClient(
+/**
+ * The public wire shape: no secret, no adopted system client `client_id` (its fingerprint stands
+ * for it), the chosen spaces among `seen`, and the writes the caller may make.
+ */
+function toPublicClient(
   client: IntegrationOAuthClientWithSecret,
   seen: ReadonlySet<string>,
+  allowedActions: ClientAction[],
 ): IntegrationOAuthClient {
   const {
     clientSecret: _clientSecret,
@@ -309,9 +327,22 @@ export function toPublicClient(
   } = client;
   return {
     ...rest,
-    space_ids: visibleSpaceIds(client.space_ids, seen),
+    access: reachAccessWire({
+      ...client.access,
+      spaceIds: visibleSpaceIds(client.access.spaceIds, seen),
+    }),
+    allowed_actions: allowedActions,
     client_id: publicClientId(client),
   };
+}
+
+/** {@link toPublicClient} with the writes `governor` may make: what a client write answers. */
+export async function publicClient(
+  client: IntegrationOAuthClientWithSecret,
+  governor: ClientGovernor,
+  seen: ReadonlySet<string>,
+): Promise<IntegrationOAuthClient> {
+  return toPublicClient(client, seen, await clientActions(reachRow(client), governor));
 }
 
 /** The `client_id` a response may carry: an adopted platform client's is a deployment secret, so `null`. */
@@ -323,9 +354,7 @@ function publicClientId(client: IntegrationOAuthClientWithSecret): string | null
 function reachRow(client: IntegrationOAuthClientWithSecret) {
   return {
     homeSpaceId: client.home_space_id,
-    allPersonalSpaces: client.all_personal_spaces,
-    allTeamSpaces: client.all_team_spaces,
-    spaceIds: client.space_ids,
+    ...client.access,
     autoProvisioned: client.autoProvisioned,
     systemClientRef: client.system_client_ref,
   };
@@ -483,15 +512,14 @@ export async function loadConnectDefaults(
   scope: SpaceScope,
   packageId: string,
   authKey: string,
-): Promise<Pick<ResolvedOAuthConnect, "spaceChoice" | "orgDefault" | "spaceHasOwnClients">> {
+): Promise<Pick<ResolvedOAuthConnect, "spaceDefault" | "spaceHasOwnClients">> {
   const reaching = await loadScopeClients(scope, packageId, authKey, "selectable", db);
   const resolved = resolveSpaceDefault(
     reaching,
     await readSpaceChoice(scope, packageId, authKey, db),
   );
   return {
-    spaceChoice: resolved?.client ?? null,
-    orgDefault: null,
+    spaceDefault: resolved?.client ?? null,
     spaceHasOwnClients: reaching.length > 0,
   };
 }
@@ -631,20 +659,20 @@ export function encodeClientAuthForStorage(input: {
 }
 
 /** The access of a client created for the whole organization: every space. */
-const WHOLE_ORGANIZATION: ClientAccess = {
+const WHOLE_ORGANIZATION: ReachAccess = {
   allPersonalSpaces: true,
   allTeamSpaces: true,
   spaceIds: [],
 };
 /** The access of a client created in a space with none named: that space alone. */
-const HOME_ONLY: ClientAccess = { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [] };
+const HOME_ONLY: ReachAccess = { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [] };
 
 /** Where a new client lives: a space (its home, with the access named or itself alone), or the org's default space reaching all. */
 async function newClientPlacement(
   scope: ClientListScope,
-  requested: ClientAccess | undefined,
+  requested: ReachAccess | undefined,
   executor: DbOrTx,
-): Promise<{ homeSpaceId: string; access: ClientAccess }> {
+): Promise<{ homeSpaceId: string; access: ReachAccess }> {
   if (!isSpaceScope(scope)) {
     return { homeSpaceId: await defaultSpaceOf(scope.orgId, executor), access: WHOLE_ORGANIZATION };
   }
@@ -670,7 +698,7 @@ export async function createIntegrationOAuthClient(
     governor: ClientGovernor;
     autoProvisioned?: boolean;
     issuer?: string | null;
-    access?: ClientAccess;
+    access?: ReachAccess;
   },
 ): Promise<IntegrationOAuthClientWithSecret> {
   if (isSpaceScope(scope)) await assertSpaceInScope(scope);
@@ -699,7 +727,7 @@ async function insertClient(
   scope: ClientListScope,
   packageId: string,
   authKey: string,
-  requested: ClientAccess | undefined,
+  requested: ReachAccess | undefined,
   governor: ClientGovernor,
   values: Omit<
     typeof integrationOauthClients.$inferInsert,
@@ -724,7 +752,7 @@ async function insertClient(
     await lockClientWriteScope(tx, scope.orgId, packageId, authKey, "share");
     const placement = await newClientPlacement(scope, requested, tx);
     const { homeSpaceId } = placement;
-    const access = normalizedAccess(
+    const access = checkedAccess(
       placement.access,
       homeSpaceId,
       await loadReachSpaces(scope.orgId, tx),
@@ -782,19 +810,14 @@ async function writeChosenSpaces(
   }
 }
 
-/**
- * `access` as stored: every chosen space checked ({@link assertChosenSpace}), sorted and unique.
- */
-function normalizedAccess(
-  access: ClientAccess,
+/** `access` as stored: every chosen space checked ({@link assertChosenSpace}), sorted and unique. */
+function checkedAccess(
+  access: ReachAccess,
   homeSpaceId: string,
   all: readonly ReachSpace[],
-): ClientAccess {
+): ReachAccess {
   for (const spaceId of access.spaceIds) assertChosenSpace(spaceId, homeSpaceId, all);
-  return {
-    ...access,
-    spaceIds: [...new Set(access.spaceIds)].sort(),
-  };
+  return normalizeAccess(access);
 }
 
 /** A space chosen one by one is a team space of the organization, never the client's home. */
@@ -825,10 +848,10 @@ function assertChosenSpace(spaceId: string, homeSpaceId: string, all: readonly R
 async function assertAccessChangeAllowed(
   governor: ClientGovernor,
   homeSpaceId: string,
-  before: ClientAccess | null,
-  after: ClientAccess,
+  before: ReachAccess | null,
+  after: ReachAccess,
 ): Promise<void> {
-  if (hasOrgAxis(after) || (before !== null && hasOrgAxis(before))) {
+  if (hasAnyAxis(after) || (before !== null && hasAnyAxis(before))) {
     if (!governor.configuresOrg) {
       throw forbidden(
         "Only an organization administrator (org-integrations:configure) can make an OAuth client reach every personal or team space, or narrow one that does",
@@ -892,7 +915,7 @@ async function assertClientAction(
 ): Promise<void> {
   if ((await clientActions(client, governor)).includes(action)) return;
   throw forbidden(
-    hasOrgAxis(client) || client.autoProvisioned
+    hasAnyAxis(client) || client.autoProvisioned
       ? `OAuth client '${client.id}' serves the whole organization: only an organization administrator (org-integrations:configure) can ${action === "delete" ? "delete" : "change"} it`
       : `OAuth client '${client.id}' is governed by its home space: integrations:configure there is required`,
   );
@@ -904,7 +927,7 @@ export async function adoptSystemIntegrationClient(
   packageId: string,
   authKey: string,
   systemClientRef: string,
-  opts: { governor: ClientGovernor; access?: ClientAccess },
+  opts: { governor: ClientGovernor; access?: ReachAccess },
 ): Promise<IntegrationOAuthClientWithSecret> {
   await assertSpaceInScope(scope);
   assertClientAuth(await loadManifestOrThrow(scope, packageId), authKey, false);
@@ -1044,24 +1067,25 @@ interface ClientAccessChange {
   client: IntegrationOAuthClientWithSecret;
   /** False when the access was already as asked: nothing was written. */
   changed: boolean;
-  leftSpaceIds: string[];
-  enteredSpaceIds: string[];
+  left: string[];
+  entered: string[];
   /** Schedules disabled in the spaces it left. */
   disabledScheduleIds: string[];
 }
 
 /**
- * Replace a manual client's whole access: both axes and the team spaces chosen one by one. The body
- * states what is kept, except the chosen spaces the caller cannot see (`seen`): they stay. Reaching
- * every space with no org default makes it the default; the org default narrowed is refused (409
- * `default_client_in_use`) while another client reaches every space. In each space it leaves, the
- * connections it minted stop serving ({@link leaveSpaces}).
+ * Replace a manual client's whole access: both axes and the team spaces chosen one by one. With
+ * the team axis off the body states what is kept, except the chosen spaces the caller cannot see
+ * (`seen`): they stay; turning it on clears every chosen space. Reaching every space with no org
+ * default makes it the default; the org default narrowed is refused (409 `default_client_in_use`)
+ * while another client reaches every space. In each space it leaves, the connections it minted
+ * stop serving ({@link leaveSpaces}).
  */
 export async function setIntegrationOAuthClientAccess(
   orgId: string,
   packageId: string,
   clientId: string,
-  requested: ClientAccess,
+  requested: ReachAccess,
   governor: ClientGovernor,
   seen: ReadonlySet<string>,
 ): Promise<ClientAccessChange> {
@@ -1081,31 +1105,21 @@ export async function setIntegrationOAuthClientAccess(
         `OAuth client '${clientId}' is auto-provisioned (DCR): it serves every space of the organization and its access does not change.`,
       );
     }
-    const before: ClientAccess = {
-      allPersonalSpaces: row.allPersonalSpaces,
-      allTeamSpaces: row.allTeamSpaces,
-      spaceIds: previous.space_ids,
-    };
-    const after = normalizedAccess(
-      {
-        ...requested,
-        spaceIds: [...before.spaceIds.filter((id) => !seen.has(id)), ...requested.spaceIds],
-      },
+    const before = previous.access;
+    const all = await loadReachSpaces(orgId, tx);
+    const after = checkedAccess(
+      keepUnnameable(before.spaceIds, requested, (id) => seen.has(id)),
       row.homeSpaceId,
-      await loadReachSpaces(orgId, tx),
+      all,
     );
     await assertAccessChangeAllowed(answered, row.homeSpaceId, before, after);
-    const changed =
-      before.allPersonalSpaces !== after.allPersonalSpaces ||
-      before.allTeamSpaces !== after.allTeamSpaces ||
-      before.spaceIds.join() !== after.spaceIds.join();
-    if (!changed) {
+    if (sameAccess(before, after)) {
       return {
         previous,
         client: previous,
-        changed,
-        leftSpaceIds: [],
-        enteredSpaceIds: [],
+        changed: false,
+        left: [],
+        entered: [],
         disabledScheduleIds: [],
       };
     }
@@ -1118,7 +1132,6 @@ export async function setIntegrationOAuthClientAccess(
       isDefault = (await orgDefaultId(orgId, packageId, row.authKey, tx)) === null;
     }
 
-    const reachedBefore = await spacesClientReaches(tx, row.id);
     const [updated] = await tx
       .update(integrationOauthClients)
       .set({
@@ -1130,14 +1143,17 @@ export async function setIntegrationOAuthClientAccess(
       .where(eq(integrationOauthClients.id, row.id))
       .returning();
     await writeChosenSpaces(tx, row.id, orgId, before.spaceIds, after.spaceIds);
-    const reachedAfter = await spacesClientReaches(tx, row.id);
-    const left = reachedBefore.filter((id) => !reachedAfter.includes(id));
+    const { left, entered } = reachDiff(
+      before,
+      after,
+      all.filter((space) => space.id !== row.homeSpaceId),
+    );
     return {
       previous,
       client: await projectClient(updated!, tx),
-      changed,
-      leftSpaceIds: left,
-      enteredSpaceIds: reachedAfter.filter((id) => !reachedBefore.includes(id)),
+      changed: true,
+      left,
+      entered,
       disabledScheduleIds: await leaveSpaces(tx, orgId, row.id, left),
     };
   });
@@ -1366,9 +1382,9 @@ function customConnectClient(
  */
 export interface ResolvedOAuthConnect {
   /** A classic auth's default in the space ({@link resolveSpaceDefault}); `null` when it has none. */
-  spaceChoice: IntegrationOAuthClientWithSecret | null;
-  /** The org's one machine client for an auto-provisioned auth. */
-  orgDefault: IntegrationOAuthClientWithSecret | null;
+  spaceDefault: IntegrationOAuthClientWithSecret | null;
+  /** The org's one machine client for an auto-provisioned auth (DCR). */
+  provisionedClient: IntegrationOAuthClientWithSecret | null;
   /** Whether manual clients reach the space; absent for an auto-provisioned auth. */
   spaceHasOwnClients?: boolean;
   /** The client the caller chose for this connect ({@link resolveClientChoice}); ahead of any default. */
@@ -1400,7 +1416,7 @@ export function resolveConnectClient(
 ): ResolvedConnectClient {
   const autoProvisioned = usesAutoProvisionedClient(manifest, auth);
   // An explicit choice was checked against the target by `resolveClientChoice`.
-  const picked = resolved.explicitChoice ?? resolved.spaceChoice ?? resolved.orgDefault;
+  const picked = resolved.explicitChoice ?? resolved.spaceDefault ?? resolved.provisionedClient;
   if (picked) {
     // The server a per-server redirect URI may name: this flow's, when its client is provisioned.
     const flowIssuer = autoProvisioned ? resolved.authorizationServer?.issuer : undefined;
@@ -1561,17 +1577,9 @@ export async function recordClientRefreshError(
  */
 type IntegrationClientDescriptor = Omit<
   IntegrationOAuthClient,
-  | "id"
-  | "integration_package_id"
-  | "auth_key"
-  | "updatedAt"
-  | "all_personal_spaces"
-  | "all_team_spaces"
-  | "space_ids"
+  "id" | "integration_package_id" | "auth_key" | "updatedAt"
 > & {
   client_ref: string;
-  access: { all_personal_spaces: boolean; all_team_spaces: boolean; space_ids: string[] };
-  allowed_actions: ClientAction[];
   available: boolean;
   auto_provisioned: boolean;
   connection_count: number;
@@ -1584,10 +1592,15 @@ function fingerprintSystemClientId(clientId: string): string {
   return `sys_${hex.slice(0, 16)}`;
 }
 
-/** What a client list answers: the clients and the effective default (`inherited` when the org's). */
+/**
+ * What a client list answers: the clients, the effective default (`inherited` when not the space's
+ * own choice), what the space would resolve to without its choice (`automatic`, space lists only)
+ * and the org default.
+ */
 interface IntegrationClientList {
   clients: IntegrationClientDescriptor[];
   default: { client_ref: string; inherited: boolean } | null;
+  automatic: { client_ref: string } | null;
   org_default_ref: string | null;
 }
 
@@ -1611,6 +1624,7 @@ export async function listIntegrationClients(
   const resolved = isSpaceScope(scope)
     ? resolveSpaceDefault(manual, await readSpaceChoice(scope, packageId, authKey, db))
     : orgDefault && { client: orgDefault, inherited: false };
+  const automatic = isSpaceScope(scope) ? resolveSpaceDefault(manual, null) : null;
   const counts = await countMintedConnections(
     scope.orgId,
     listed.map((c) => c.id),
@@ -1633,6 +1647,7 @@ export async function listIntegrationClients(
   return {
     clients,
     default: resolved ? { client_ref: resolved.client.id, inherited: resolved.inherited } : null,
+    automatic: automatic ? { client_ref: automatic.client.id } : null,
     org_default_ref: orgDefault?.id ?? null,
   };
 }
@@ -1707,16 +1722,11 @@ function describeClient(
     integration_package_id: _package,
     auth_key: _auth,
     updatedAt: _updatedAt,
-    all_personal_spaces,
-    all_team_spaces,
-    space_ids,
     ...wire
-  } = toPublicClient(client, seen);
+  } = toPublicClient(client, seen, allowedActions);
   return {
     client_ref: id,
     ...wire,
-    access: { all_personal_spaces, all_team_spaces, space_ids },
-    allowed_actions: allowedActions,
     available: !client.systemClientUnavailable,
     auto_provisioned: client.autoProvisioned,
     connection_count: connectionCount,
@@ -1846,7 +1856,8 @@ export async function setOrgDefaultIntegrationClient(
 
 /** What a deletion of a client reports. */
 interface ClientDeletion {
-  client: IntegrationOAuthClient;
+  /** Every chosen space, for the audit trail. */
+  client: IntegrationOAuthClientWithSecret;
   deletedConnections: number;
   disabledScheduleIds: string[];
 }
@@ -1967,10 +1978,8 @@ async function deleteClientInTx(
   for (const row of deletedConns) {
     disabledScheduleIds.push(...(await forgetDeletedConnection(tx, row, schedulesByPin)));
   }
-  const projected = await projectClient(deleted!, tx);
   return {
-    // The audit trail records every chosen space, seen or not.
-    client: toPublicClient(projected, new Set(projected.space_ids)),
+    client: await projectClient(deleted!, tx),
     deletedConnections: deletedConns.length,
     disabledScheduleIds,
   };
@@ -2034,7 +2043,7 @@ export async function rehomeOrDeleteClientsOf(
     const spaceIds = chosen.get(row.id) ?? [];
     const target = [
       ...spaceIds,
-      ...(hasOrgAxis(row) && !spaceIds.includes(defaultSpaceId) ? [defaultSpaceId] : []),
+      ...(hasAnyAxis(row) && !spaceIds.includes(defaultSpaceId) ? [defaultSpaceId] : []),
     ].find((id) => id !== spaceId);
     if (target === undefined) {
       await deleteClientInTx(tx, orgId, row.integrationId, row.id, SYSTEM_GOVERNOR, spaceId);

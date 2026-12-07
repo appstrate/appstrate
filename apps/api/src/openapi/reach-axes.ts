@@ -11,24 +11,6 @@ const spaceIds = (description: string) =>
     description,
   }) as const;
 
-/** The two axes alone, as the library's `org_offer` carries them. */
-export function reachAxesSchema(text: {
-  description: string;
-  all_personal_spaces: string;
-  all_team_spaces: string;
-}) {
-  return {
-    type: "object",
-    additionalProperties: false,
-    required: ["all_personal_spaces", "all_team_spaces"],
-    description: text.description,
-    properties: {
-      all_personal_spaces: boolean(text.all_personal_spaces),
-      all_team_spaces: boolean(text.all_team_spaces),
-    },
-  } as const;
-}
-
 /** The whole access of a package or an OAuth client: both axes and the spaces chosen one by one. */
 export function reachAccessSchema(text: {
   description: string;
@@ -50,7 +32,7 @@ export function reachAccessSchema(text: {
 }
 
 /** The whole access of a connection: the team axis and the spaces chosen one by one. */
-export function connectionAccessSchema(text: {
+export function teamReachAccessSchema(text: {
   description: string;
   all_team_spaces: string;
   space_ids: string;

@@ -23,7 +23,7 @@ import {
 } from "@appstrate/runner-pi";
 
 // --- End-User schemas (routes/end-users.ts) ---
-import { reachAccessSchema } from "../lib/reach-axes.ts";
+import { reachAccessSchema, teamReachAccessSchema } from "../lib/reach-axes.ts";
 import { createEndUserSchema, updateEndUserSchema } from "../routes/end-users.ts";
 
 // --- Model schemas (routes/models.ts) ---
@@ -141,9 +141,7 @@ import {
   setOrgDefaultSchema,
   oauthClientCreateSchema,
   oauthClientUpdateSchema,
-  clientAccessSchema,
   updateConnectionSchema,
-  connectionAccessSchema,
   connectSessionSchema,
   connectSubmitSchema,
   setDefaultClientSchema,
@@ -720,13 +718,13 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   {
     method: "PUT",
     path: "/api/integrations/{packageId}/connections/{connectionId}/access",
-    jsonSchema: toJsonSchema(connectionAccessSchema),
+    jsonSchema: toJsonSchema(teamReachAccessSchema),
     description: "Set the complete access of a connection",
   },
   {
     method: "PUT",
     path: "/api/me/connections/{connectionId}/access",
-    jsonSchema: toJsonSchema(connectionAccessSchema),
+    jsonSchema: toJsonSchema(teamReachAccessSchema),
     description: "Set the complete access of an owned connection",
   },
   {
@@ -750,7 +748,7 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   {
     method: "PUT",
     path: "/api/integrations/{packageId}/oauth-clients/{clientId}/access",
-    jsonSchema: toJsonSchema(clientAccessSchema),
+    jsonSchema: toJsonSchema(reachAccessSchema),
     description: "Set where an integration OAuth client serves",
   },
   {

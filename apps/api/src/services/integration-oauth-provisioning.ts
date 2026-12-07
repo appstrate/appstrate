@@ -262,12 +262,12 @@ export async function ensureIntegrationOAuthClient(
   if (hasPerConnectionAuthServer(manifest, auth)) {
     return ensurePerConnectionOAuthClient(scope, packageId, authKey, manifest, auth, variables);
   }
-  // Classic: the caller's choice, else the space's choice and the org default (the connect
-  // resolver picks one); the caller takes the endpoints from the manifest.
+  // Classic: the caller's choice, else the space's default; the caller takes the endpoints from
+  // the manifest.
   if (!usesAutoProvisionedClient(manifest, auth)) {
     const clients = explicitChoice
-      ? { spaceChoice: null, orgDefault: null, explicitChoice }
-      : await loadConnectDefaults(scope, packageId, authKey);
+      ? { spaceDefault: null, provisionedClient: null, explicitChoice }
+      : { ...(await loadConnectDefaults(scope, packageId, authKey)), provisionedClient: null };
     const serverMetadata = await preRegisteredServerMetadata(packageId, authKey, manifest, auth);
     return { ...clients, ...(serverMetadata ? { serverMetadata } : {}) };
   }
@@ -498,14 +498,14 @@ async function provisionClient(
   metadata: ServerMetadata & { issuer: string },
   connect: Omit<
     ResolvedOAuthConnect,
-    "spaceChoice" | "orgDefault" | "spaceHasOwnClients" | "authorizationServer"
+    "spaceDefault" | "provisionedClient" | "spaceHasOwnClients" | "authorizationServer"
   >,
   chosenPerConnection: boolean,
 ): Promise<ResolvedOAuthConnect> {
   const { issuer } = metadata;
   const resolved: ResolvedOAuthConnect = {
-    spaceChoice: null,
-    orgDefault: null,
+    spaceDefault: null,
+    provisionedClient: null,
     ...connect,
     authorizationServer: {
       issuer,
@@ -523,7 +523,7 @@ async function provisionClient(
         .set({ updatedAt: new Date() })
         .where(eq(integrationOauthClients.id, existing.id));
     }
-    return { ...resolved, orgDefault: existing };
+    return { ...resolved, provisionedClient: existing };
   }
   if (chosenPerConnection) await pruneUnusedPerConnectionClients(scope, packageId, authKey);
   return registerAutoProvisionedClient(
@@ -624,7 +624,7 @@ async function registerAutoProvisionedClient(
 
   // Narrow the window of a parallel Connect registering for the same (org, package, auth, issuer).
   const racedClient = await getAutoProvisionedClient(org, packageId, authKey, issuer, db);
-  if (racedClient) return { ...resolved, orgDefault: racedClient };
+  if (racedClient) return { ...resolved, provisionedClient: racedClient };
 
   try {
     const dcrAuthMethod = toSupportedTokenEndpointAuthMethod(auth.token_endpoint_auth_method);
@@ -707,7 +707,7 @@ async function registerAutoProvisionedClient(
             authKey,
             clientId: winner.client_id,
           });
-          return { ...resolved, orgDefault: winner };
+          return { ...resolved, provisionedClient: winner };
         }
       }
       throw insertErr;
@@ -718,7 +718,7 @@ async function registerAutoProvisionedClient(
       clientId: registration.clientId,
       ...(issuer ? { issuer } : {}),
     });
-    return { ...resolved, orgDefault: client };
+    return { ...resolved, provisionedClient: client };
   } catch (err) {
     if (err instanceof DynamicClientRegistrationError) {
       logger.warn("auto-DCR: dynamic client registration failed", {

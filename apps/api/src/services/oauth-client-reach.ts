@@ -16,20 +16,9 @@ import {
 import type { DbOrTx } from "../lib/db-helpers.ts";
 import { reachesSpaceSql, type ReachAxes } from "./space-reach.ts";
 
-/** A client's access: the two axes, and the team spaces chosen one by one. */
-export interface ClientAccess extends ReachAxes {
-  /** Chosen team spaces, never the home nor a personal space; sorted. */
-  spaceIds: string[];
-}
-
 /** Every space of the organization, present and future: the org default's and a machine client's reach. */
 export function reachesEverySpace(access: ReachAxes) {
   return access.allPersonalSpaces && access.allTeamSpaces;
-}
-
-/** An axis of the whole organization: governed at the organization level (`org-integrations:configure`). */
-export function hasOrgAxis(access: ReachAxes) {
-  return access.allPersonalSpaces || access.allTeamSpaces;
 }
 
 /**

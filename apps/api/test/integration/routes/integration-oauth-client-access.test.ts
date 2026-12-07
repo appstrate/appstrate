@@ -280,16 +280,31 @@ describe("PUT /oauth-clients/{id}/access: the body", () => {
     expect(await chosenOf(client)).toEqual([spaceC]);
   });
 
-  it("stores space_ids as given under the team axis", async () => {
-    const client = await seedClient("app");
+  it("refuses space_ids beside the team axis (400 on space_ids) and writes nothing", async () => {
+    const client = await seedClient("app", { access: { spaceIds: [spaceC] } });
     const res = await putAccess(client, {
       all_personal_spaces: false,
       all_team_spaces: true,
       space_ids: [spaceB],
     });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { code: string; errors: { field: string }[] };
+    expect(body.code).toBe("validation_failed");
+    expect(body.errors.map((e) => e.field)).toEqual(["space_ids"]);
+    expect(await chosenOf(client)).toEqual([spaceC]);
+    expect(await clientRow(client)).toMatchObject({ allTeamSpaces: false });
+  });
+
+  it("turning the team axis on clears the chosen spaces", async () => {
+    const client = await seedClient("app", { access: { spaceIds: [spaceB, spaceC] } });
+    const res = await putAccess(client, { ...HOME_ONLY, all_team_spaces: true });
     expect(res.status, await res.clone().text()).toBe(200);
-    expect(((await res.json()) as { space_ids: string[] }).space_ids).toEqual([spaceB]);
-    expect(await chosenOf(client)).toEqual([spaceB]);
+    expect(await res.json()).toEqual({
+      all_personal_spaces: false,
+      all_team_spaces: true,
+      space_ids: [],
+    });
+    expect(await chosenOf(client)).toEqual([]);
   });
 
   it("leaving the team axis keeps exactly the spaces the body names", async () => {

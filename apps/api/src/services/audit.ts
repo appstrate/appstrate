@@ -219,3 +219,56 @@ function requestAuditMeta(c: Context<AppEnv>) {
     requestId: c.get("requestId") ?? null,
   };
 }
+
+/**
+ * Both ends of a whole-access change (`PUT …/access` of a package, an OAuth client, a connection):
+ * `<prefix>.access_changed` in the subject's home (the organization when it has none), and
+ * `<prefix>.space_entered` / `<prefix>.space_left` in each space it entered or left.
+ */
+export async function recordReachChange(
+  c: Context<AppEnv>,
+  change: {
+    prefix: string;
+    resourceType: string;
+    resourceId: string;
+    /** The subject's organization when the request names none (the account surface). */
+    orgId?: string;
+    homeSpaceId: string | null;
+    before: AuditPayload;
+    after: AuditPayload;
+    left: readonly string[];
+    entered: readonly string[];
+    disabledScheduleIds: readonly string[];
+  },
+): Promise<void> {
+  const { prefix, resourceType, resourceId, orgId, left, entered, disabledScheduleIds } = change;
+  await recordAuditFromContext(c, {
+    action: `${prefix}.access_changed`,
+    resourceType,
+    resourceId,
+    before: change.before,
+    after: {
+      ...change.after,
+      leftSpaceIds: [...left],
+      enteredSpaceIds: [...entered],
+      ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds: [...disabledScheduleIds] } : {}),
+    },
+    orgIdOverride: orgId,
+    spaceIdOverride: change.homeSpaceId,
+  });
+  for (const [suffix, spaceIds] of [
+    ["space_entered", entered],
+    ["space_left", left],
+  ] as const) {
+    for (const spaceId of spaceIds) {
+      await recordAuditFromContext(c, {
+        action: `${prefix}.${suffix}`,
+        resourceType,
+        resourceId,
+        after: { spaceId },
+        orgIdOverride: orgId,
+        spaceIdOverride: spaceId,
+      });
+    }
+  }
+}

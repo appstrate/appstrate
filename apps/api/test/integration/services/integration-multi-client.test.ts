@@ -571,6 +571,7 @@ describe("integration multi-client", () => {
       ).toEqual({
         clients: [],
         default: null,
+        automatic: null,
         org_default_ref: null,
       });
     });
@@ -766,9 +767,7 @@ describe("integration multi-client", () => {
       return {
         id,
         home_space_id: homeSpaceId,
-        all_personal_spaces: wholeOrg,
-        all_team_spaces: wholeOrg,
-        space_ids: [] as string[],
+        access: { allPersonalSpaces: wholeOrg, allTeamSpaces: wholeOrg, spaceIds: [] as string[] },
         integration_package_id: INTEGRATION,
         auth_key: AUTH_KEY,
         client_id: clientId,
@@ -791,26 +790,31 @@ describe("integration multi-client", () => {
     }
     const A = "11111111-1111-4111-8111-111111111111";
     const B = "22222222-2222-4222-8222-222222222222";
-    const spaceChoice = client(
+    const spaceDefault = client(
       A,
       "space-client-id",
       "spc_00000000-0000-4000-8000-000000000000",
       false,
     );
-    const orgDefault = client(B, "org-client-id", "spc_00000000-0000-4000-8000-000000000000", true);
+    const provisionedClient = client(
+      B,
+      "machine-client-id",
+      "spc_00000000-0000-4000-8000-000000000000",
+      true,
+    );
 
-    it("uses the space's choice over the org default", () => {
+    it("uses the space's default over the provisioned machine client", () => {
       const out = resolveConnectClient(INTEGRATION, AUTH_KEY, LOCAL_MANIFEST, OAUTH2_AUTH, {
-        spaceChoice,
-        orgDefault,
+        spaceDefault,
+        provisionedClient,
       });
       expect(out.clientRef).toBe(A);
     });
 
-    it("inherits the org default when the space chose nothing", () => {
+    it("falls back to the provisioned machine client when the space has no default", () => {
       const out = resolveConnectClient(INTEGRATION, AUTH_KEY, LOCAL_MANIFEST, OAUTH2_AUTH, {
-        spaceChoice: null,
-        orgDefault,
+        spaceDefault: null,
+        provisionedClient,
       });
       expect(out.clientRef).toBe(B);
     });
@@ -855,8 +859,8 @@ describe("integration multi-client", () => {
     it("with no default anywhere, the space's own clients decide the refusal", () => {
       const resolve = (spaceHasOwnClients: boolean) => () =>
         resolveConnectClient(INTEGRATION, AUTH_KEY, LOCAL_MANIFEST, OAUTH2_AUTH, {
-          spaceChoice: null,
-          orgDefault: null,
+          spaceDefault: null,
+          provisionedClient: null,
           spaceHasOwnClients,
         });
       expect(resolve(true)).toThrow(
@@ -906,8 +910,8 @@ describe("integration multi-client", () => {
       seedSystemClient("sys-secret");
       expect(() =>
         resolveConnectClient(INTEGRATION, AUTH_KEY, LOCAL_MANIFEST, OAUTH2_AUTH, {
-          spaceChoice: null,
-          orgDefault: null,
+          spaceDefault: null,
+          provisionedClient: null,
         }),
       ).toThrow(/Administrator must register OAuth client credentials/);
     });
@@ -916,8 +920,8 @@ describe("integration multi-client", () => {
       seedSystemClient("sys-secret");
       expect(() =>
         resolveConnectClient(INTEGRATION, AUTH_KEY, LOCAL_MANIFEST, OAUTH2_AUTH, {
-          spaceChoice: null,
-          orgDefault: null,
+          spaceDefault: null,
+          provisionedClient: null,
         }),
       ).toThrow(
         expect.objectContaining({
@@ -932,8 +936,8 @@ describe("integration multi-client", () => {
     it("offers no platform client when the deployment provides none", () => {
       expect(() =>
         resolveConnectClient(INTEGRATION, AUTH_KEY, LOCAL_MANIFEST, OAUTH2_AUTH, {
-          spaceChoice: null,
-          orgDefault: null,
+          spaceDefault: null,
+          provisionedClient: null,
         }),
       ).toThrow(
         expect.objectContaining({
@@ -990,7 +994,7 @@ describe("integration multi-client", () => {
         AUTH_KEY,
         "00000000-0000-4000-8000-000000000000",
       );
-      expect((await loadConnectDefaults(scope, INTEGRATION, AUTH_KEY)).spaceChoice?.id).toBe(only);
+      expect((await loadConnectDefaults(scope, INTEGRATION, AUTH_KEY)).spaceDefault?.id).toBe(only);
     });
   });
 

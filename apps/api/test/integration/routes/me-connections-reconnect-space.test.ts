@@ -18,10 +18,14 @@ import {
   memberContext,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { localIntegrationManifest } from "../../helpers/integration-manifests.ts";
+import {
+  httpHeaderDelivery,
+  localIntegrationManifest,
+} from "../../helpers/integration-manifests.ts";
 import {
   seedApiKey,
   seedEndUser,
+  seedOAuthClient,
   seedPackage,
   seedPackageShare,
   seedPublishedVersion,
@@ -214,5 +218,58 @@ describe("GET /api/me/connections: where a renewal starts", () => {
     const row = await listed(await endUserHeaders(viewer), id);
     expect(row.allowed_actions).not.toContain("reconnect");
     expect(row.reconnect_space_id).toBeNull();
+  });
+
+  it("skips a space where several OAuth clients reach and none is its default, for one that resolves", async () => {
+    const oauthId = "@reorg/oauth";
+    await seedPackage({
+      id: oauthId,
+      orgId: owner.orgId,
+      type: "integration",
+      draftManifest: localIntegrationManifest({
+        name: oauthId,
+        auths: {
+          google: {
+            type: "oauth2",
+            authorizationEndpoint: "https://accounts.example.com/authorize",
+            tokenEndpoint: "https://accounts.example.com/token",
+            authorizedUris: ["https://api.example.com/**"],
+            delivery: httpHeaderDelivery({
+              name: "Authorization",
+              prefix: "Bearer ",
+              field: "access_token",
+            }),
+          },
+        },
+      }),
+    });
+    const gestion = await seedSpace({ orgId: owner.orgId, name: "Gestion" });
+    const team = await seedSpace({ orgId: owner.orgId, name: "Team" });
+    for (const spaceId of [gestion.id, team.id]) await seedPackageShare(spaceId, oauthId);
+    const client = { orgId: owner.orgId, integrationId: oauthId, authKey: "google" };
+    const minting = await seedOAuthClient({
+      ...client,
+      homeSpaceId: gestion.id,
+      access: { spaceIds: [team.id] },
+    });
+    // A second client in the origin and no default there: a connect there would be a 409.
+    await seedOAuthClient({ ...client, homeSpaceId: gestion.id });
+    const [row] = await db
+      .insert(integrationConnections)
+      .values({
+        integrationId: oauthId,
+        authKey: "google",
+        accountId: "alice@example.test",
+        orgId: owner.orgId,
+        spaceId: null,
+        originSpaceId: gestion.id,
+        userId: owner.user.id,
+        clientRef: minting,
+        credentialsEncrypted: "x",
+        scopesGranted: [],
+        label: "Google",
+      })
+      .returning({ id: integrationConnections.id });
+    expect((await listed(authHeaders(owner), row!.id)).reconnect_space_id).toBe(team.id);
   });
 });

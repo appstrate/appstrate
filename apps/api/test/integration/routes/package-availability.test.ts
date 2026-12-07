@@ -34,7 +34,7 @@ interface Availability {
   via: string;
   state: string;
   shared_by: { user_id: string; name: string } | null;
-  org_offer: { all_personal_spaces: boolean; all_team_spaces: boolean } | null;
+  access: { all_personal_spaces: boolean; all_team_spaces: boolean; space_ids: string[] };
   org_offerable: boolean;
   active_by_default: boolean;
 }
@@ -68,7 +68,7 @@ async function read(as: TestContext, type: Kind, id: string) {
       Kind,
       {
         id: string;
-        org_offer: { all_personal_spaces: boolean; all_team_spaces: boolean } | null;
+        access: { all_personal_spaces: boolean; all_team_spaces: boolean; space_ids: string[] };
         org_offerable: boolean;
         active_by_default: boolean;
         placements: {
@@ -86,7 +86,7 @@ async function read(as: TestContext, type: Kind, id: string) {
     via: placement.via,
     state: placement.state,
     shared_by: placement.shared_by,
-    org_offer: entry.org_offer,
+    access: entry.access,
     org_offerable: entry.org_offerable,
     active_by_default: entry.active_by_default,
   });
@@ -131,7 +131,7 @@ for (const type of ["agent", "skill"] as const) {
       expect(a).toMatchObject({
         via: "home",
         shared_by: null,
-        org_offer: null,
+        access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
         active_by_default: false,
       });
     });
@@ -152,7 +152,7 @@ for (const type of ["agent", "skill"] as const) {
       expect(a).toMatchObject({
         via: "organization",
         state: "active",
-        org_offer: { all_personal_spaces: true, all_team_spaces: true },
+        access: { all_personal_spaces: true, all_team_spaces: true, space_ids: [] },
       });
     });
 
@@ -173,7 +173,7 @@ for (const type of ["agent", "skill"] as const) {
       const a = await read(reader, type, offered);
       expect(a).toMatchObject({
         via: "organization",
-        org_offer: { all_personal_spaces: true, all_team_spaces: true },
+        access: { all_personal_spaces: true, all_team_spaces: true, space_ids: [] },
         org_offerable: false,
       });
     });

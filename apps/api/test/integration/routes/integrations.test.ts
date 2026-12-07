@@ -1153,6 +1153,13 @@ describe("OAuth client CRUD", () => {
       body: JSON.stringify({ client_secret: "different" }),
     });
     expect(rotate.status).toBe(200);
+    // The answer carries the access as the PUT takes it, and the caller's actions.
+    const rotated = (await rotate.json()) as Record<string, unknown>;
+    expect(rotated).toMatchObject({
+      access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
+      allowed_actions: ["edit", "delete", "manage_access"],
+    });
+    expect(rotated).not.toHaveProperty("all_team_spaces");
     const clients = await listClients();
     expect(clients.find((c) => !c.access.all_team_spaces)?.client_id).toBe("abc");
 
@@ -2053,9 +2060,11 @@ describe("PATCH/PUT/DELETE /api/integrations/:packageId/connections/:connectionI
       label: string;
       shared_here: boolean;
       shared_space_ids: string[];
+      access: { all_team_spaces: boolean; space_ids: string[] };
     };
     expect(body).toMatchObject({ scope: "org", label: "Renamed", shared_here: true });
     expect(body.shared_space_ids).toEqual([ctx.defaultSpaceId]);
+    expect(body.access).toEqual({ all_team_spaces: false, space_ids: [ctx.defaultSpaceId] });
   });
 
   it("refuses shared_space_ids on the PATCH: a share is its own sub-resource (400)", async () => {
@@ -2105,17 +2114,30 @@ describe("PATCH/PUT/DELETE /api/integrations/:packageId/connections/:connectionI
     expect(retired.status).toBeGreaterThanOrEqual(400);
   });
 
-  it("DELETE of a team space the axis covers is a 409 space_covered_by_axis", async () => {
-    const id = await seedConn({ userId: ctx.user.id });
-    const on = await app.request(`/api/integrations/@myorg/gmail/connections/${id}/access`, {
-      method: "PUT",
-      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: JSON.stringify({ all_team_spaces: true, space_ids: [] }),
-    });
+  it("the team axis stands alone: beside a space it is a 400, turned on it clears the shares, and no single space is added or withdrawn under it (409)", async () => {
+    const id = await seedConn({ userId: ctx.user.id, sharedSpaceIds: [spaceB] });
+    const put = (body: unknown) =>
+      app.request(`/api/integrations/@myorg/gmail/connections/${id}/access`, {
+        method: "PUT",
+        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const both = await put({ all_team_spaces: true, space_ids: [spaceB] });
+    expect(both.status).toBe(400);
+    expect(
+      ((await both.json()) as { errors: { field: string }[] }).errors.map((e) => e.field),
+    ).toEqual(["space_ids"]);
+    expect(await sharesOf(id)).toEqual([spaceB]);
+
+    const on = await put({ all_team_spaces: true, space_ids: [] });
     expect(on.status, await on.clone().text()).toBe(200);
-    const res = await share("DELETE", authHeaders(ctx), id, spaceB);
-    expect(res.status).toBe(409);
-    expect(((await res.json()) as { code: string }).code).toBe("space_covered_by_axis");
+    expect(await sharesOf(id)).toEqual([]);
+    for (const method of ["PUT", "DELETE"] as const) {
+      const res = await share(method, authHeaders(ctx), id, spaceB);
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { code: string }).code).toBe("space_covered_by_axis");
+    }
+    expect(await sharesOf(id)).toEqual([]);
   });
 
   it("PUT shares into a space with 204, audited in that space; a repeat is idempotent", async () => {

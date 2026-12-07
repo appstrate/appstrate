@@ -1044,7 +1044,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       setEnv("APP_URL", appUrl);
       const { resolved, picked } = await connectClient();
       expect(resolved.metadataDocumentClient).toBeUndefined();
-      used.push(resolved.orgDefault?.id, picked?.clientRef);
+      used.push(resolved.provisionedClient?.id, picked?.clientRef);
     }
     expect(meta.registrations).toBe(1);
     // Every connect after the first reuses the client the first one registered.
@@ -1285,9 +1285,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
     const row = {
       id: "00000000-0000-4000-8000-000000000001",
       home_space_id: ctx.defaultSpaceId,
-      all_personal_spaces: true,
-      all_team_spaces: true,
-      space_ids: [],
+      access: { allPersonalSpaces: true, allTeamSpaces: true, spaceIds: [] },
       integration_package_id: INTEGRATION,
       auth_key: AUTH_KEY,
       client_id: "dcr-x",
@@ -1318,8 +1316,8 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       }) as unknown as IntegrationManifest;
     const pick = (auth: AfpsManifestAuth, flowIssuer: string) =>
       resolveConnectClient(INTEGRATION, AUTH_KEY, manifestOf(auth), auth, {
-        spaceChoice: null,
-        orgDefault: row,
+        spaceDefault: null,
+        provisionedClient: row,
         authorizationServer: { issuer: flowIssuer, issParameterSupported: false },
       } as Parameters<typeof resolveConnectClient>[4]);
 

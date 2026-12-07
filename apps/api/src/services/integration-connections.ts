@@ -2710,7 +2710,7 @@ export function connectionViewOf(
   };
 }
 
-/** Where a row reaches for one reader: `shared_here`; for its owner, its shares and origin. */
+/** Where a row reaches for one reader: `shared_here`; for its owner, its reach, access and origin. */
 export function connectionReach(
   row: Pick<
     typeof integrationConnections.$inferSelect,
@@ -2728,7 +2728,11 @@ export function connectionReach(
     ...(view.owner
       ? {
           shared_space_ids: seen(view.shares),
-          ...(bound === null ? { all_team_spaces: row.allTeamSpaces } : {}),
+          // With the axis off, the spaces reached are exactly the shares.
+          access: {
+            all_team_spaces: row.allTeamSpaces,
+            space_ids: row.allTeamSpaces ? [] : seen(view.shares),
+          },
           origin_space_id: seen([row.originSpaceId])[0] ?? null,
         }
       : {}),

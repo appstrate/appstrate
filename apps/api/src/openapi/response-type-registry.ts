@@ -60,11 +60,6 @@ export const responseTypeRegistry: ResponseTypeEntry[] = [
     description: "Schedule ↔ EnrichedSchedule (every schedule response is actor-enriched)",
   },
   // --- Package domain ---
-  {
-    specSchemaName: "OrgOffer",
-    sharedTypeName: "OrgOfferWire",
-    description: "OrgOffer ↔ OrgOfferWire (reach of a package offer)",
-  },
   { specSchemaName: "AgentDetail", sharedTypeName: "AgentDetail", description: "AgentDetail" },
   {
     specSchemaName: "AgentListItem",
@@ -154,6 +149,16 @@ export const responseTypeRegistry: ResponseTypeEntry[] = [
     specSchemaName: "IntegrationPin",
     sharedTypeName: "IntegrationPin",
     description: "IntegrationPin",
+  },
+  {
+    specSchemaName: "ReachAccess",
+    sharedTypeName: "ReachAccessWire",
+    description: "ReachAccess ↔ ReachAccessWire (package and OAuth client access)",
+  },
+  {
+    specSchemaName: "TeamReachAccess",
+    sharedTypeName: "TeamReachAccessWire",
+    description: "TeamReachAccess ↔ TeamReachAccessWire (connection access)",
   },
   // Inline oauth-client response (create 201 / update 200) — both return the
   // secret-stripped public client via `toPublicClient`. Registered so the
@@ -313,10 +318,6 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
     "package detail sub-object (integration, agent, skill); mirrored by the optional `availability` of the AgentDetail / OrgPackageItemDetail shared-types",
   PackageShare:
     "share-audience wire projected by `listPackageShares` (team spaces only); no persisted row shape and no shared-type — the SPA consumes the generated spec type",
-  ReachAccess:
-    "body and answer of `PUT …/access` for a package or an OAuth client; no persisted row shape and no shared-type — the SPA consumes the generated spec type",
-  ConnectionAccess:
-    "body and answer of a connection's `PUT …/access`; no persisted row shape and no shared-type — the SPA consumes the generated spec type",
   PackageAccess:
     "flat answer of `PUT …/access` (ReachAccess + warnings); no persisted row shape and no shared-type — the SPA consumes the generated spec type",
   OrgDetail: "composite org-detail response (members+invitations+settings); no single shared-type",

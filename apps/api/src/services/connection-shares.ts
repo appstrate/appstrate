@@ -47,6 +47,14 @@ import {
   lockMintingClient,
 } from "./integration-connections.ts";
 import { isUserConnectionCreationBlocked } from "./integration-connection-resolver.ts";
+import {
+  keepUnnameable,
+  normalizeAccess,
+  reachDiff,
+  sameAccess,
+  spaceCoveredByAxis,
+  type TeamReachAccess,
+} from "./space-reach.ts";
 import { recordAudit, recordAuditFromContext } from "./audit.ts";
 
 interface EditInput {
@@ -220,6 +228,7 @@ export async function shareConnection(
     if (!connectionActions(row, caller, false).includes("share")) {
       throw forbidden("Only the connection owner can share it");
     }
+    if (row.allTeamSpaces) throw spaceCoveredByAxis(spaceId, "PUT …/access");
     const [existing] = await tx
       .select({ id: c.id })
       .from(c)
@@ -266,13 +275,8 @@ export async function unshareConnection(input: ShareInput): Promise<{
     }
     assertAdmittedTarget(caller, spaceId);
     if (!existing) return { connection: row, removed: false, disabledScheduleIds: [] };
-    // The axis reaches the space: it is withdrawn by turning the axis off (`PUT …/access`).
-    if (row.allTeamSpaces && (await allTeamSpaceIds(tx, row)).includes(spaceId)) {
-      throw conflict(
-        "space_covered_by_axis",
-        `Space '${spaceId}' is reached by all_team_spaces: turn the axis off with PUT …/access to choose spaces one by one`,
-      );
-    }
+    // With the axis on, a reached space is the axis's: it holds no share of its own.
+    if (row.allTeamSpaces) throw spaceCoveredByAxis(spaceId, "PUT …/access");
     await assertConnectionsUnpinned(
       tx,
       [connectionId],
@@ -295,23 +299,18 @@ export async function unshareConnection(input: ShareInput): Promise<{
   });
 }
 
-/** A connection's access: every team space its client reaches, and the team spaces chosen one by one. */
-export interface ConnectionAccess {
-  allTeamSpaces: boolean;
-  /** Sorted, unique; kept whatever `allTeamSpaces` says. */
-  spaceIds: string[];
-}
-
 /** The outcome of {@link setConnectionAccess}. */
 export interface ConnectionAccessChange {
   orgId: string;
-  before: ConnectionAccess;
-  after: ConnectionAccess;
+  /** The connection's own space, `null` for an org-scoped row: where the change is recorded. */
+  homeSpaceId: string | null;
+  before: TeamReachAccess;
+  after: TeamReachAccess;
   /** False when the access was already as asked: nothing was written. */
   changed: boolean;
   /** Spaces the connection stopped serving, and those it began to serve. */
-  leftSpaceIds: string[];
-  enteredSpaceIds: string[];
+  left: string[];
+  entered: string[];
   /** Schedules disabled in the spaces left (the caller removes their jobs). */
   disabledScheduleIds: string[];
 }
@@ -322,17 +321,18 @@ function difference(a: readonly string[], b: readonly string[]): string[] {
 
 /**
  * Replace the whole access of a connection (the owner's `share` action): the all-team-spaces flag
- * and the team spaces shared one by one, in one transaction. The flag needs the connection owner
- * to administer the organization (`share_all_team_spaces`); each space added needs the item door's
- * gates; a space the change stops serving is refused (409 `connection_pinned`) while an admin pin
- * names the row there, and the row is forgotten there ({@link forgetConnectionsInSpaces}). The
- * shares are stored as given, whatever the flag says; a share the credential cannot name stays.
+ * or the team spaces shared one by one, in one transaction. The flag needs the connection owner to
+ * administer the organization (`share_all_team_spaces`); turning it on withdraws every share, since
+ * it covers them. Each space added needs the item door's gates; a space the change stops serving is
+ * refused (409 `connection_pinned`) while an admin pin names the row there, and the row is
+ * forgotten there ({@link forgetConnectionsInSpaces}). With the flag off, a share the credential
+ * cannot name stays.
  */
 export async function setConnectionAccess(
-  input: EditInput & { access: ConnectionAccess },
+  input: EditInput & { access: TeamReachAccess },
 ): Promise<ConnectionAccessChange> {
   const { caller, connectionId } = input;
-  const requested = [...new Set(input.access.spaceIds)].sort();
+  const requested = normalizeAccess(input.access);
   const [read] = await db
     .select({ orgId: c.orgId, integrationId: c.integrationId, clientRef: c.clientRef })
     .from(c)
@@ -346,7 +346,7 @@ export async function setConnectionAccess(
     .where(eq(shares.connectionId, connectionId));
   const refusals = new Map<string, ApiError | null>();
   for (const spaceId of difference(
-    requested,
+    requested.spaceIds,
     current.map((share) => share.spaceId),
   )) {
     assertAdmittedTarget(caller, spaceId);
@@ -370,18 +370,18 @@ export async function setConnectionAccess(
             )
         : [];
     // Every space named is a team space of the connection's organization.
-    if (requested.length > 0) {
+    if (requested.spaceIds.length > 0) {
       const found = await tx
         .select({ id: spaces.id })
         .from(spaces)
         .where(
           and(
-            inArray(spaces.id, requested),
+            inArray(spaces.id, requested.spaceIds),
             eq(spaces.orgId, read.orgId),
             sql`${spaces.ownerUserId} IS NULL`,
           ),
         );
-      const missing = requested.find((id) => !found.some((space) => space.id === id));
+      const missing = requested.spaceIds.find((id) => !found.some((space) => space.id === id));
       if (missing !== undefined) {
         throw invalidShareTarget(`'${missing}' is not a team space of this organization`);
       }
@@ -406,34 +406,20 @@ export async function setConnectionAccess(
         .select({ spaceId: shares.spaceId })
         .from(shares)
         .where(eq(shares.connectionId, connectionId))
-    )
-      .map((share) => share.spaceId)
-      .sort();
-    const covered = await allTeamSpaceIds(tx, row);
-    const before: ConnectionAccess = { allTeamSpaces: row.allTeamSpaces, spaceIds: sharedBefore };
-    const after: ConnectionAccess = {
-      allTeamSpaces: input.access.allTeamSpaces,
-      // A share the credential cannot name (`admitsSpace`) is outside what the body can say: it stays.
-      spaceIds: [
-        ...new Set([...sharedBefore.filter((id) => !caller.admitsSpace(id)), ...requested]),
-      ].sort(),
+    ).map((share) => share.spaceId);
+    const before = normalizeAccess({ allTeamSpaces: row.allTeamSpaces, spaceIds: sharedBefore });
+    const after = keepUnnameable(sharedBefore, requested, caller.admitsSpace);
+    const unchanged: ConnectionAccessChange = {
+      orgId: row.orgId,
+      homeSpaceId: row.spaceId,
+      before,
+      after: before,
+      changed: false,
+      left: [],
+      entered: [],
+      disabledScheduleIds: [],
     };
-    const reached = (access: ConnectionAccess) =>
-      [...new Set([...(access.allTeamSpaces ? covered : []), ...access.spaceIds])].sort();
-    const unchanged =
-      before.allTeamSpaces === after.allTeamSpaces &&
-      before.spaceIds.join() === after.spaceIds.join();
-    if (unchanged) {
-      return {
-        orgId: row.orgId,
-        before,
-        after,
-        changed: false,
-        leftSpaceIds: [],
-        enteredSpaceIds: [],
-        disabledScheduleIds: [],
-      };
-    }
+    if (sameAccess(before, after)) return unchanged;
 
     if (
       before.allTeamSpaces !== after.allTeamSpaces &&
@@ -460,13 +446,20 @@ export async function setConnectionAccess(
         );
       }
     }
-    for (const spaceId of removed) assertAdmittedTarget(caller, spaceId);
+    // With the axis off, only the shares the credential names are withdrawn; turning it on
+    // withdraws them all, as the axis covers them.
+    if (!after.allTeamSpaces) for (const spaceId of removed) assertAdmittedTarget(caller, spaceId);
 
-    const reachedBefore = reached(before);
-    const reachedAfter = reached(after);
-    const leftSpaceIds = difference(reachedBefore, reachedAfter);
-    const enteredSpaceIds = difference(reachedAfter, reachedBefore);
-    for (const spaceId of leftSpaceIds) {
+    const covered = await allTeamSpaceIds(tx, row);
+    const { left, entered } = reachDiff(
+      before,
+      after,
+      [...new Set([...covered, ...before.spaceIds, ...after.spaceIds])].map((id) => ({
+        id,
+        kind: "team" as const,
+      })),
+    );
+    for (const spaceId of left) {
       await assertConnectionsUnpinned(
         tx,
         [connectionId],
@@ -492,18 +485,10 @@ export async function setConnectionAccess(
     const owner = actorFromIds(connection!.userId, connection!.endUserId)!;
     const disabledScheduleIds = await forgetConnectionsInSpaces(
       tx,
-      leftSpaceIds.map((inSpaceId) => ({ id: connectionId, owner, inSpaceId })),
+      left.map((inSpaceId) => ({ id: connectionId, owner, inSpaceId })),
       "connection_unshared",
     );
-    return {
-      orgId: row.orgId,
-      before,
-      after,
-      changed: true,
-      leftSpaceIds,
-      enteredSpaceIds,
-      disabledScheduleIds,
-    };
+    return { ...unchanged, after, changed: true, left, entered, disabledScheduleIds };
   });
 }
 

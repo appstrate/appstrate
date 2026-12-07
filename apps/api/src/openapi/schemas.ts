@@ -13,7 +13,7 @@ import {
 import { MODEL_CREDENTIAL_OWNERS, MODEL_PAYERS } from "@appstrate/core/model-payer";
 import { runStatusValues } from "@appstrate/core/run-status";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "./needs-reconnection-record.ts";
-import { connectionAccessSchema, reachAccessSchema, reachAxesSchema } from "./reach-axes.ts";
+import { reachAccessSchema, teamReachAccessSchema } from "./reach-axes.ts";
 import {
   RUN_AND_WAIT_RESUME_INSTRUCTION,
   RUN_RESULT_INLINE_MAX_BYTES,
@@ -57,7 +57,7 @@ import {
   originSpaceIdSchema,
   sharedHereSchema,
   sharedSpaceIdsSchema,
-  allTeamSpacesSchema,
+  connectionAccessPropSchema,
   spaceIdSchema,
 } from "./paths/integrations.ts";
 
@@ -71,11 +71,11 @@ const MODEL_CONFIG_CONNECTION_STATES = [
 
 const REACH_ACCESS_TEXT = {
   description:
-    "The complete access of a package or an OAuth client: the two axes of its reach and the team spaces chosen one by one. `PUT …/access` takes and answers exactly this; every field is required.",
+    "The complete access of a package or an OAuth client: the two axes of its reach and the team spaces chosen one by one. `PUT …/access` takes and answers exactly this; every field is required. `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids` otherwise): the axis covers every team space.",
   all_personal_spaces: "Whether every member's personal space is reached.",
   all_team_spaces: "Whether every team space is reached, present and future.",
   space_ids:
-    "The team spaces chosen one by one (`spc_…`): sorted, unique, never the home. A space the caller cannot see is not listed in a read.",
+    "The team spaces chosen one by one (`spc_…`): sorted, unique, never the home, empty while `all_team_spaces` is true. A space the caller cannot see is not listed in a read, and is kept by a write while the team axis stays off.",
 };
 
 const activationWarningsSchema = {
@@ -151,7 +151,7 @@ const PACKAGE_PLACEMENT_STATE_PROPERTIES = {
     type: "string",
     enum: ["active", "inactive", "none"],
     description:
-      "Whether the space RUNS it. `active`: yes. `inactive`: its row here says off — switched off, or placed by someone who could not switch it on here — and its per-space model, proxy and input settings are kept. `none`: no row here, the deployment's default is off and no offer to the organization reaches this space. Activate with `POST /api/spaces/{id}/packages`, deactivate with `DELETE /api/spaces/{id}/packages/{scope}/{name}`. The placement ROW always wins, for every package type: a system one switched off here reads `inactive`. With NO row the deployment's default decides — `source: 'system'`, and for an integration only the ones bound to the runtime, so any other system integration reads `none` — unless an offer to the organization reaches this space (`org_offer`), which activates it.",
+      "Whether the space RUNS it. `active`: yes. `inactive`: its row here says off — switched off, or placed by someone who could not switch it on here — and its per-space model, proxy and input settings are kept. `none`: no row here, the deployment's default is off and no offer to the organization reaches this space. Activate with `POST /api/spaces/{id}/packages`, deactivate with `DELETE /api/spaces/{id}/packages/{scope}/{name}`. The placement ROW always wins, for every package type: a system one switched off here reads `inactive`. With NO row the deployment's default decides — `source: 'system'`, and for an integration only the ones bound to the runtime, so any other system integration reads `none` — unless an offer to the organization reaches this space (an axis of `access`), which activates it.",
   },
   shared_by: {
     type: ["object", "null"],
@@ -2879,7 +2879,7 @@ export const schemas = {
             spaceId: spaceIdSchema,
             shared_here: sharedHereSchema,
             shared_space_ids: sharedSpaceIdsSchema,
-            all_team_spaces: allTeamSpacesSchema,
+            access: connectionAccessPropSchema,
             origin_space_id: originSpaceIdSchema,
             needs_reconnection: { type: "boolean" },
             missing_scopes: { type: "array", items: { type: "string" } },
@@ -3519,7 +3519,7 @@ export const schemas = {
         "home_writable",
         "home_deletable",
         "home_shareable",
-        "org_offer",
+        "access",
         "org_offerable",
         "active_by_default",
         "placements",
@@ -3544,15 +3544,15 @@ export const schemas = {
             "Description from the package draft manifest; empty string when not provided.",
         },
         ...PACKAGE_HOME_PROPERTIES,
-        org_offer: {
-          oneOf: [{ $ref: "#/components/schemas/OrgOffer" }, { type: "null" }],
+        access: {
+          $ref: "#/components/schemas/ReachAccess",
           description:
-            "The offer to the organization, or `null` when there is none. An offer PLACES and ACTIVATES the package in every space it reaches that holds no `space_packages` row of its own (a row always wins; `enabled = false` keeps it off).",
+            "The package's whole access, as `PUT /api/packages/{scope}/{name}/access` takes it. Its two axes are the offer to the organization (both false: no offer); an offer PLACES and ACTIVATES the package in every space it reaches that holds no `space_packages` row of its own (a row always wins; `enabled = false` keeps it off). `space_ids` are the team spaces it is placed in one by one outside its home, those the caller can see; always empty for a system package.",
         },
         org_offerable: {
           type: "boolean",
           description:
-            "Whether THIS caller may change the offer's axes through `PUT /api/packages/{scope}/{name}/access`: an owner or admin user credential unconfined to spaces whose scope ceiling leaves the type's `share`, and for a package homed in a space the type's `share` permission in that home. Turning an axis on also requires a published version for a homed package. The route stays the authority; this is its verdict served in advance.",
+            "Whether THIS caller may change the offer's axes through `PUT /api/packages/{scope}/{name}/access`: an owner or admin user credential unconfined to spaces whose scope ceiling leaves the type's `share`, and for a package homed in a space the type's `share` permission in that home. Turning an axis on also requires a published version for a homed package, which this flag does not judge once an offer exists: with an offer and nothing published, only a narrowing passes (a widening is `409 package_has_no_version`). The route stays the authority; this is its verdict served in advance.",
         },
         active_by_default: {
           type: "boolean",
@@ -3594,12 +3594,12 @@ export const schemas = {
     type: "object",
     description:
       "What the library says about one package in the current space: the placement of that space (`PackagePlacement` without `space_id`) and the package's offer fields. A projection of `GET /api/spaces/{id}/library`, never a second computation, carried by the detail of every package type (`getIntegration`, `getAgentPackage`, `getSkill`, `getIntegrationPackage`).",
-    required: ["via", "state", "shared_by", "org_offer", "org_offerable", "active_by_default"],
+    required: ["via", "state", "shared_by", "access", "org_offerable", "active_by_default"],
     properties: {
       ...PACKAGE_PLACEMENT_STATE_PROPERTIES,
-      org_offer: {
-        oneOf: [{ $ref: "#/components/schemas/OrgOffer" }, { type: "null" }],
-        description: "The offer to the organization (`org_offer` of the library entry).",
+      access: {
+        $ref: "#/components/schemas/ReachAccess",
+        description: "The package's whole access (`access` of the library entry).",
       },
       org_offerable: {
         type: "boolean",
@@ -3660,20 +3660,13 @@ export const schemas = {
       },
     },
   },
-  OrgOffer: reachAxesSchema({
-    description:
-      "The reach of an offer of a package to its organization, on two independent boolean axes. An offer reaching nothing is no offer: `org_offer` is `null` then.",
-    all_personal_spaces:
-      "Whether the offer reaches every member's personal space. A personal space also receives the packages it owns and the deployment's defaults (system packages active by default), which are no part of an offer.",
-    all_team_spaces:
-      "Whether the offer reaches every team space of the organization, present and future. A team space can also receive the package on its own, by a placement (`space_ids` of `PUT …/access`, `POST …/shares`), which is no part of the offer.",
-  }),
   ReachAccess: reachAccessSchema(REACH_ACCESS_TEXT),
-  ConnectionAccess: connectionAccessSchema({
+  TeamReachAccess: teamReachAccessSchema({
     description:
-      "The complete access of a connection: the team axis and the team spaces it is shared with one by one. A connection has no personal axis. `PUT …/access` takes and answers exactly this; every field is required.",
+      "The complete access of a connection: the team axis and the team spaces it is shared with one by one. A connection has no personal axis. `PUT …/access` takes and answers exactly this; every field is required. `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids` otherwise).",
     all_team_spaces: "Whether the connection is shared with every team space, present and future.",
-    space_ids: "The team spaces shared one by one (`spc_…`): sorted, unique.",
+    space_ids:
+      "The team spaces shared one by one (`spc_…`): sorted, unique, empty while `all_team_spaces` is true. A share the credential cannot name is not listed, and is kept by a write while the team axis stays off.",
   }),
   PackageAccess: (() => {
     const access = reachAccessSchema({

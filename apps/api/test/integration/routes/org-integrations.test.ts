@@ -153,8 +153,17 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
       body: JSON.stringify({ client_id: clientId, client_secret: "s3cret", access: WHOLE_ORG }),
     });
     expect(res.status, await res.clone().text()).toBe(201);
-    const body = (await res.json()) as { id: string; all_team_spaces: boolean };
-    expect(body.all_team_spaces).toBe(true);
+    const body = (await res.json()) as {
+      id: string;
+      access: { all_personal_spaces: boolean; all_team_spaces: boolean; space_ids: string[] };
+      allowed_actions: string[];
+    };
+    expect(body.access).toEqual({
+      all_personal_spaces: true,
+      all_team_spaces: true,
+      space_ids: [],
+    });
+    expect(body.allowed_actions).toEqual(["edit", "delete", "manage_access"]);
     return body.id;
   }
 

@@ -43,6 +43,8 @@ import {
 import { activeHereSql } from "./package-activation.ts";
 import { listPackagePlacements } from "./space-packages.ts";
 import { readOAuthClientRegistrations, reconnectMethods } from "./reconnect-methods.ts";
+import { usesAutoProvisionedClient } from "./integration-manifest-helpers.ts";
+import { loadConnectDefaults } from "./oauth-clients.ts";
 import {
   governingIntegrationManifest,
   readPublishedIntegrationManifests,
@@ -127,8 +129,12 @@ async function spacesServedToOwner(
   return { byConnection, orgOfSpace };
 }
 
-/** Choose a space where the hosted session can open: the caller may connect there, the
- * integration is placed there and its connect manifest still declares the row's auth. */
+/**
+ * Choose a space where the hosted session can open: the caller may connect there, the integration
+ * is placed there, the row serves its owner there, the connect manifest still declares the row's
+ * auth, and an OAuth auth needing a registered client resolves one there (`loadConnectDefaults`:
+ * several clients and no default is the connect's 409). The row's own or origin space first.
+ */
 async function reconnectSpaces(
   caller: ConnectionCaller,
   rows: readonly {
@@ -148,6 +154,7 @@ async function reconnectSpaces(
   const renewable = rows.filter((r) => connectionActions(r, caller, false).includes("reconnect"));
   const byOrg = Map.groupBy(renewable, (row) => row.orgId);
   const out = new Map<string, string>();
+  const actor = caller.principal.actor;
   await Promise.all(
     [...byOrg].map(async ([orgId, connections]) => {
       const seen = await caller.spacesSeen(orgId, orgRoles.get(orgId));
@@ -166,15 +173,43 @@ async function reconnectSpaces(
         const manifest = governingIntegrationManifest(id, published, drafts.get(id));
         if (manifest) manifests.set(id, manifest);
       }
+      const ids = connections.map((r) => r.connectionId);
+      const servedIn = new Map<string, Set<string>>();
+      await Promise.all(
+        [...new Set(placements.map((p) => p.spaceId))].map(async (spaceId) => {
+          const usable = await db
+            .select({ id: integrationConnections.id })
+            .from(integrationConnections)
+            .where(and(inArray(integrationConnections.id, ids), ownUsableInSpace(spaceId, actor)));
+          for (const { id } of usable)
+            servedIn.set(id, (servedIn.get(id) ?? new Set()).add(spaceId));
+        }),
+      );
       const byPackage = Map.groupBy(placements, (p) => p.packageId);
       const methodAvailable = reconnectMethods(manifests, registrations);
       for (const row of connections) {
-        const placed = byPackage.get(row.packageId);
+        const manifest = manifests.get(row.packageId);
+        const auth = manifest?.auths?.[row.authKey];
+        if (!manifest || !auth) continue;
+        const needsClient = auth.type === "oauth2" && !usesAutoProvisionedClient(manifest, auth);
         const preferred = row.spaceId ?? row.originSpaceId;
-        const home = placed?.find((p) => p.spaceId === preferred);
-        const target = home ?? (row.spaceId === null ? placed?.[0] : undefined);
-        if (target && methodAvailable(row.packageId, row.authKey, target.spaceId)) {
-          out.set(row.connectionId, target.spaceId);
+        const candidates = (byPackage.get(row.packageId) ?? [])
+          .map((p) => p.spaceId)
+          .filter(
+            (spaceId) =>
+              servedIn.get(row.connectionId)?.has(spaceId) &&
+              methodAvailable(row.packageId, row.authKey, spaceId),
+          )
+          .sort((a, b) => Number(b === preferred) - Number(a === preferred));
+        for (const spaceId of candidates) {
+          const resolves =
+            !needsClient ||
+            (await loadConnectDefaults({ orgId, spaceId }, row.packageId, row.authKey))
+              .spaceDefault !== null;
+          if (resolves) {
+            out.set(row.connectionId, spaceId);
+            break;
+          }
         }
       }
     }),
@@ -423,7 +458,7 @@ export async function listMeConnections(
       auth_key: row.authKey,
       scope: reach.scope,
       shared_spaces: sharesOf(row.connectionId).flatMap((id) => spaceRef(id) ?? []),
-      all_team_spaces: reach.all_team_spaces,
+      access: reach.access!,
       allowed_actions: connectionActions(row, caller, false, orgRoles.get(row.orgId)).filter(
         (action) => action !== "reconnect" || reconnectSpaceId !== null,
       ),

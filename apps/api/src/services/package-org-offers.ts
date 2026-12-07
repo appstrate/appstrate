@@ -27,12 +27,20 @@ import {
   offerReachesSpaceSql,
   withdrawPlacement,
   withdrawPlacementPairs,
-  type OrgOffer,
 } from "./package-placement.ts";
 import { selectorlessAgentManifest } from "./agent-version-resolver.ts";
 import { usedIntegrations } from "./integration-connection-resolver.ts";
 import type { PackageType } from "@appstrate/core/validation";
 import { lockOrganizationRow, type Tx } from "../lib/db-helpers.ts";
+import {
+  hasAnyAxis,
+  keepUnnameable,
+  loadReachSpaces,
+  normalizeAccess,
+  reachDiff,
+  sameAccess,
+  type ReachAccess,
+} from "./space-reach.ts";
 
 async function loadOfferablePackage(
   tx: Tx,
@@ -100,32 +108,6 @@ async function retractOffers(
   return { packageIds, disabledScheduleIds };
 }
 
-/** The complete access of a package: the offer's two axes and the team spaces chosen one by one. */
-export interface PackageAccess {
-  allPersonalSpaces: boolean;
-  allTeamSpaces: boolean;
-  /** Sorted, unique, never the home. */
-  spaceIds: string[];
-}
-
-/** `ReachAccess` on the wire. */
-export function packageAccessWire(access: PackageAccess) {
-  return {
-    all_personal_spaces: access.allPersonalSpaces,
-    all_team_spaces: access.allTeamSpaces,
-    space_ids: access.spaceIds,
-  };
-}
-
-/** The offer row an access stands for: none when neither axis is on. */
-function offerOf(
-  access: Pick<PackageAccess, "allPersonalSpaces" | "allTeamSpaces">,
-): OrgOffer | null {
-  return access.allPersonalSpaces || access.allTeamSpaces
-    ? { allPersonalSpaces: access.allPersonalSpaces, allTeamSpaces: access.allTeamSpaces }
-    : null;
-}
-
 /** The team spaces outside the home holding a placement of their own (a row not placed by the offer). */
 export async function listExplicitPlacements(
   tx: Tx,
@@ -153,7 +135,9 @@ export async function listExplicitPlacements(
 
 /**
  * The one write of a package's access: the offer's axes AND the explicit placements outside the
- * home become `next`, in one transaction. Idempotent: an identical `next` writes nothing.
+ * home become `next`, in one transaction. Idempotent: an identical `next` writes nothing. With the
+ * team axis on, no team space is chosen: turning it on makes every explicit placement outside the
+ * home an offer row (`enabled`, settings and schedules kept), those the caller cannot see included.
  *
  * Authority: changing an axis needs `offerAuthorizeHome` (an organization owner or admin, plus the
  * share permission in the home; `null` when the caller is not one); changing `spaceIds` needs
@@ -161,10 +145,10 @@ export async function listExplicitPlacements(
  *
  * @param destinations the spaces the caller can see, with whether a new placement lands on (the
  *   caller may activate there); a chosen space absent from it is a 404, whatever is stored there.
- *   A placement of a space the caller cannot see is outside what the body can say: it is kept, and
- *   never listed.
- * @returns what stood before and what stands now, and the schedules disabled, whose jobs the
- *   caller removes once committed.
+ *   With the team axis off, a placement of a space the caller cannot see is outside what the body
+ *   can say: it is kept, and never listed.
+ * @returns what stood before and what stands now (as the caller sees them), the spaces the package
+ *   left and entered, and the schedules disabled, whose jobs the caller removes once committed.
  * @throws 403 without the authority; 400 when an axis is set on a package already active by the
  *   deployment's default, or a system package is given `space_ids`; 404 for a space outside
  *   `destinations`; 409 `package_has_no_version` when the offer reaches a new kind of space; the
@@ -174,19 +158,21 @@ export async function setPackageAccess(params: {
   orgId: string;
   packageId: string;
   actor: string;
-  next: PackageAccess;
+  next: ReachAccess;
   offerAuthorizeHome: PlacementAuthority["authorizeHome"] | null;
   placeAs: PlacementAuthority;
   destinations: ReadonlyMap<string, { enabled: boolean }>;
 }): Promise<{
-  before: PackageAccess;
-  after: PackageAccess;
+  before: ReachAccess;
+  after: ReachAccess;
   changed: boolean;
+  homeSpaceId: string | null;
+  left: string[];
+  entered: string[];
   disabledScheduleIds: string[];
 }> {
   const { orgId, packageId, actor, offerAuthorizeHome, placeAs, destinations } = params;
-  const spaceIds = [...new Set(params.next.spaceIds)].sort();
-  const next: PackageAccess = { ...params.next, spaceIds };
+  const requested = normalizeAccess(params.next);
   return db.transaction(async (tx) => {
     const pkg = await loadOfferablePackage(
       tx,
@@ -194,32 +180,42 @@ export async function setPackageAccess(params: {
       packageId,
       offerAuthorizeHome ?? placeAs.authorizeHome,
     );
-    if (pkg.source === "system" && spaceIds.length > 0) {
+    if (pkg.source === "system" && requested.spaceIds.length > 0) {
       throw invalidRequest(
         `'${packageId}' ships with the deployment and is placed in every space: only the offer's axes apply to it, so space_ids must be empty.`,
         "space_ids",
       );
     }
-    const unseen = spaceIds.find((id) => !destinations.has(id));
+    const unseen = requested.spaceIds.find((id) => !destinations.has(id));
     if (unseen) throw notFound(`Space '${unseen}' not found`);
     const previous = pkg.orgOffer;
-    const visibleExplicit = (await listExplicitPlacements(tx, orgId, pkg)).filter((id) =>
-      destinations.has(id),
-    );
-    const before: PackageAccess = {
+    const explicit = await listExplicitPlacements(tx, orgId, pkg);
+    const canName = (id: string) => destinations.has(id);
+    const before: ReachAccess = {
       allPersonalSpaces: previous?.allPersonalSpaces ?? false,
       allTeamSpaces: previous?.allTeamSpaces ?? false,
-      spaceIds: visibleExplicit,
+      spaceIds: explicit.filter(canName),
     };
-    const nextOffer = offerOf(next);
+    const next = keepUnnameable(explicit, requested, canName);
+    const after: ReachAccess = { ...next, spaceIds: next.spaceIds.filter(canName) };
+    const unchanged = {
+      before,
+      after: before,
+      changed: false,
+      homeSpaceId: pkg.homeSpaceId,
+      left: [],
+      entered: [],
+      disabledScheduleIds: [],
+    };
+    if (sameAccess(before, after)) return unchanged;
+    const nextOffer = hasAnyAxis(next)
+      ? { allPersonalSpaces: next.allPersonalSpaces, allTeamSpaces: next.allTeamSpaces }
+      : null;
     const axesChanged =
       before.allPersonalSpaces !== next.allPersonalSpaces ||
       before.allTeamSpaces !== next.allTeamSpaces;
-    const added = spaceIds.filter((id) => !visibleExplicit.includes(id));
-    const removed = visibleExplicit.filter((id) => !spaceIds.includes(id));
-    if (!axesChanged && added.length === 0 && removed.length === 0) {
-      return { before, after: before, changed: false, disabledScheduleIds: [] };
-    }
+    const added = next.spaceIds.filter((id) => !explicit.includes(id));
+    const removed = explicit.filter((id) => !next.spaceIds.includes(id));
     if (axesChanged && !offerAuthorizeHome) {
       throw forbidden(
         `Changing which spaces the organization offers '${packageId}' to requires an owner or admin user credential, unconfined to spaces.`,
@@ -260,8 +256,8 @@ export async function setPackageAccess(params: {
         enabled: destinations.get(spaceId)!.enabled,
       });
     }
-    // A removed space the new offer still reaches is no longer chosen but still reached: its row
-    // becomes an offer row, enabled state, settings and schedules kept. The others lose it.
+    // A removed space the new offer reaches keeps its row as an offer row (enabled state, settings
+    // and schedules kept): with the team axis on, that is every explicit placement.
     const { disabledScheduleIds } = await withdrawPlacement(tx, orgId, packageId, removed);
     if (axesChanged && offerReachesBeyond(previous, nextOffer)) {
       const retracted = await retractOffers(
@@ -271,7 +267,20 @@ export async function setPackageAccess(params: {
       );
       disabledScheduleIds.push(...retracted.disabledScheduleIds);
     }
-    return { before, after: next, changed: true, disabledScheduleIds };
+    const { left, entered } = reachDiff(
+      before,
+      after,
+      (await loadReachSpaces(orgId, tx)).filter((space) => space.id !== pkg.homeSpaceId),
+    );
+    return {
+      before,
+      after,
+      changed: true,
+      homeSpaceId: pkg.homeSpaceId,
+      left,
+      entered,
+      disabledScheduleIds,
+    };
   });
 }
 
