@@ -32,7 +32,6 @@ import {
   type SeedClientAccess,
 } from "../../helpers/seed.ts";
 import {
-  integrationConnectionShares,
   integrationConnections,
   integrationOauthClientSpaces,
   integrationOauthClients,
@@ -44,7 +43,12 @@ import {
 } from "@appstrate/db/schema";
 import { withdrawPlacement } from "../../../src/services/package-placement.ts";
 import { updateSpacePackage } from "../../../src/services/space-packages.ts";
-import { seedShares } from "../../helpers/connection-shares.ts";
+import {
+  chosenSpaceIds as chosenSpaces,
+  seedShares,
+  sharedSpaceIds as sharesOf,
+  testCaller,
+} from "../../helpers/connection-shares.ts";
 import { getIntegrationAuthStatuses } from "../../../src/services/integration-connections.ts";
 import {
   adoptSystemIntegrationClient,
@@ -67,7 +71,6 @@ import {
 } from "../../../src/services/reconnect-methods.ts";
 import type { ConnectionCaller } from "../../../src/services/connection-reach.ts";
 import type { ClientGovernor } from "../../../src/services/oauth-clients.ts";
-import { testCaller } from "../../helpers/connection-shares.ts";
 import {
   initSystemIntegrations,
   __resetSystemIntegrationsForTest,
@@ -1599,25 +1602,6 @@ describe("integration OAuth clients by reach", () => {
       addIntegrationOAuthClientSpace(ctx.orgId, INTEGRATION, clientId, scope.spaceId, governor);
     const remove = (clientId: string, scope: SpaceScope, governor = FULL) =>
       removeIntegrationOAuthClientSpace(ctx.orgId, INTEGRATION, clientId, scope.spaceId, governor);
-    const chosenSpaces = async (clientId: string) =>
-      (
-        await db
-          .select({ spaceId: integrationOauthClientSpaces.spaceId })
-          .from(integrationOauthClientSpaces)
-          .where(eq(integrationOauthClientSpaces.clientId, clientId))
-      )
-        .map((r) => r.spaceId)
-        .sort();
-    const sharesOf = async (connectionId: string) =>
-      (
-        await db
-          .select({ spaceId: integrationConnectionShares.spaceId })
-          .from(integrationConnectionShares)
-          .where(eq(integrationConnectionShares.connectionId, connectionId))
-      )
-        .map((r) => r.spaceId)
-        .sort();
-
     beforeEach(async () => {
       for (const scope of [spaceB, spaceC]) await seedSpacePackage(scope.spaceId, INTEGRATION);
     });

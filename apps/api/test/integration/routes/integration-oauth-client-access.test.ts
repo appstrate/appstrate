@@ -34,16 +34,17 @@ import {
   spaceClientChoice,
   WHOLE_ORG_ACCESS,
 } from "../../helpers/seed.ts";
-import { seedShares } from "../../helpers/connection-shares.ts";
+import {
+  chosenSpaceIds as chosenOf,
+  seedShares,
+  sharedSpaceIds as sharesOf,
+} from "../../helpers/connection-shares.ts";
 import { expectRejectedField } from "../../helpers/body-validation.ts";
 import {
   auditEvents,
-  integrationConnectionShares,
   integrationConnections,
-  integrationOauthClientSpaces,
   integrationPins,
   integrationOauthClients,
-  schedules,
   spaces,
 } from "@appstrate/db/schema";
 import type { IntegrationManifest } from "@appstrate/core/integration";
@@ -209,26 +210,6 @@ const deleteShare = (clientId: string, spaceId: string, headers?: Record<string,
 const clientRow = async (id: string) =>
   (await db.select().from(integrationOauthClients).where(eq(integrationOauthClients.id, id)))[0];
 
-const chosenOf = async (clientId: string) =>
-  (
-    await db
-      .select({ spaceId: integrationOauthClientSpaces.spaceId })
-      .from(integrationOauthClientSpaces)
-      .where(eq(integrationOauthClientSpaces.clientId, clientId))
-  )
-    .map((r) => r.spaceId)
-    .sort();
-
-const sharesOf = async (connectionId: string) =>
-  (
-    await db
-      .select({ spaceId: integrationConnectionShares.spaceId })
-      .from(integrationConnectionShares)
-      .where(eq(integrationConnectionShares.connectionId, connectionId))
-  )
-    .map((r) => r.spaceId)
-    .sort();
-
 describe("PUT /oauth-clients/{id}/access: the body", () => {
   it("is strict: an unknown field is a 400 naming it", async () => {
     const client = await seedClient("app");
@@ -387,10 +368,9 @@ describe("PUT and DELETE /oauth-clients/{id}/shares/{spaceId}: the space", () =>
   it("removing a space that is not chosen is an idempotent 204", async () => {
     const client = await seedClient("app", { access: { spaceIds: [spaceB] } });
     expect((await deleteShare(client, spaceC)).status).toBe(204);
-    expect(await chosenOf(client)).toEqual([spaceB]);
   });
 
-  it("removing one space while the team axis is on keeps the others, and needs org-integrations:configure", async () => {
+  it("removing one space while the team axis is on needs org-integrations:configure", async () => {
     const client = await seedClient("app", { access: { allTeamSpaces: true } });
     const homeAdmin = await memberContext(ctx, "member");
     await seedSpaceGrant({
@@ -403,16 +383,13 @@ describe("PUT and DELETE /oauth-clients/{id}/shares/{spaceId}: the space", () =>
     expect(refused.status).toBe(403);
     expect(await clientRow(client)).toMatchObject({ allTeamSpaces: true });
 
+    // What the removal leaves (the other team spaces chosen, the flag cleared) is the service's.
     expect((await deleteShare(client, spaceB)).status).toBe(204);
-    expect(await clientRow(client)).toMatchObject({ allTeamSpaces: false });
-    expect(await chosenOf(client)).toEqual([spaceC]);
   });
 
   it("adding a space while the team axis is on is an idempotent 204 that chooses nothing", async () => {
     const client = await seedClient("app", { access: { allTeamSpaces: true } });
     expect((await putShare(client, spaceB)).status).toBe(204);
-    expect(await chosenOf(client)).toEqual([]);
-    expect(await clientRow(client)).toMatchObject({ allTeamSpaces: true });
   });
 
   it("records one event in the home and one in the space concerned", async () => {
@@ -434,16 +411,11 @@ describe("PUT and DELETE /oauth-clients/{id}/shares/{spaceId}: the space", () =>
 });
 
 describe("PUT /oauth-clients/{id}/access: narrowing", () => {
-  it("withdraws the shares of the connections it minted in the spaces it leaves, disables the schedules there and audits it", async () => {
+  // The DB effects of narrowing (choice, shares, bystanders, schedules) are the service's
+  // (`integration-org-clients.test.ts`); the wire adds the 204 and the audit event.
+  it("answers 204 and audits the spaces left and the schedules disabled", async () => {
     const client = await seedClient("app", { access: { spaceIds: [spaceB, spaceC] } });
     const minted = await seedConnection({ clientRef: client, sharedSpaceIds: [spaceB, spaceC] });
-    // Another client's connection shared into B stays.
-    const bystanderClient = await seedClient("bystander", { access: WHOLE_ORG_ACCESS });
-    const bystander = await seedConnection({
-      clientRef: bystanderClient,
-      label: "Connexion 2",
-      sharedSpaceIds: [spaceB],
-    });
     const member = await memberContext(ctx, "member");
     const AGENT = "@myorg/agent-b";
     await seedAgent({ id: AGENT, orgId: ctx.orgId, homeSpaceId: spaceB });
@@ -457,14 +429,6 @@ describe("PUT /oauth-clients/{id}/access: narrowing", () => {
 
     const res = await deleteShare(client, spaceB);
     expect(res.status).toBe(204);
-    expect(await chosenOf(client)).toEqual([spaceC]);
-    expect(await sharesOf(minted)).toEqual([spaceC]);
-    expect(await sharesOf(bystander)).toEqual([spaceB]);
-    const [row] = await db
-      .select({ enabled: schedules.enabled, reason: schedules.disabledReason })
-      .from(schedules)
-      .where(eq(schedules.id, schedule.id));
-    expect(row).toEqual({ enabled: false, reason: "connection_unshared" });
 
     const audits = await db
       .select()
@@ -513,7 +477,6 @@ describe("PUT /oauth-clients/{id}/access: narrowing", () => {
     const res = await putAccess(orgDefault, HOME_ONLY);
     expect(res.status).toBe(409);
     expect(((await res.json()) as { code: string }).code).toBe("default_client_in_use");
-    expect(await clientRow(orgDefault)).toMatchObject({ isDefault: true, allTeamSpaces: true });
 
     // Once the other is the default, the former default narrows freely.
     const set = await app.request(
@@ -831,23 +794,6 @@ describe("a credential confined to spaces never holds the organization axis", ()
     expect(await db.select().from(integrationOauthClients)).toEqual([]);
     const ok = await create();
     expect(ok.status, await ok.clone().text()).toBe(201);
-  });
-});
-
-describe("leaving the team axis keeps the team spaces", () => {
-  it("turns every team space the client reached into a chosen one, whatever else the request holds", async () => {
-    const client = await seedClient("app", { access: { allTeamSpaces: true } });
-    const res = await putAccess(client, HOME_ONLY);
-    expect(res.status).toBe(204);
-    expect(await clientRow(client)).toMatchObject({ allTeamSpaces: false });
-    expect(await chosenOf(client)).toEqual([spaceB, spaceC].sort());
-  });
-
-  it("keeps them while the personal axis narrows in the same request", async () => {
-    const client = await seedClient("app", { access: WHOLE_ORG_ACCESS });
-    expect((await putAccess(client, HOME_ONLY)).status).toBe(204);
-    expect(await clientRow(client)).toMatchObject({ personalSpaces: "none", allTeamSpaces: false });
-    expect(await chosenOf(client)).toEqual([spaceB, spaceC].sort());
   });
 });
 

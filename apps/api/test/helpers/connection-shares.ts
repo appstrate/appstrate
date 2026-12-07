@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { eq } from "drizzle-orm";
-import { integrationConnections, integrationConnectionShares } from "@appstrate/db/schema";
+import {
+  integrationConnections,
+  integrationConnectionShares,
+  integrationOauthClientSpaces,
+} from "@appstrate/db/schema";
 import type { ConnectionCaller } from "../../src/services/connection-reach.ts";
 import { boundSpacesOf, type ConnectionPrincipal } from "../../src/lib/connection-principal.ts";
 import { db } from "./db.ts";
@@ -44,4 +48,22 @@ export async function seedShares(connectionId: string, spaceIds: string[]): Prom
     .insert(integrationConnectionShares)
     .values(spaceIds.map((spaceId) => ({ connectionId, spaceId, orgId: connection.orgId })))
     .onConflictDoNothing();
+}
+
+/** The team spaces an OAuth client chose one by one (`integration_oauth_client_spaces`), sorted. */
+export async function chosenSpaceIds(clientId: string): Promise<string[]> {
+  const rows = await db
+    .select({ spaceId: integrationOauthClientSpaces.spaceId })
+    .from(integrationOauthClientSpaces)
+    .where(eq(integrationOauthClientSpaces.clientId, clientId));
+  return rows.map((r) => r.spaceId).sort();
+}
+
+/** The spaces a connection is explicitly shared into (`integration_connection_shares`), sorted. */
+export async function sharedSpaceIds(connectionId: string): Promise<string[]> {
+  const rows = await db
+    .select({ spaceId: integrationConnectionShares.spaceId })
+    .from(integrationConnectionShares)
+    .where(eq(integrationConnectionShares.connectionId, connectionId));
+  return rows.map((r) => r.spaceId).sort();
 }
