@@ -923,14 +923,16 @@ function createDockerIntegrationRuntimeAdapter(): IntegrationRuntimeAdapter {
       // copy the directory's *contents* into /bundle (already exists in
       // the runner image as the WORKDIR), so the runner's entrypoint
       // sees `/bundle/server/index.js` at the path the manifest declared.
-      const copyBundle = dockerExec(["cp", `${bundleRoot}/.`, `${containerId}:/bundle/`]);
       // Deliver the run CA only for a TLS-terminating MITM listener. A plain
       // CONNECT egress listener does not terminate TLS, so the runner needs no
-      // extra CA (null caCertHostPath).
-      const copyCa =
-        egress && egress.caCertHostPath !== null
-          ? dockerExec(["cp", egress.caCertHostPath, `${containerId}:${CA_CONTAINER_PATH}`])
-          : Promise.resolve("");
+      // extra CA (null caCertHostPath). The two copies write disjoint paths and
+      // are each a CLI process plus a daemon round trip, so they overlap.
+      await Promise.all([
+        dockerExec(["cp", `${bundleRoot}/.`, `${containerId}:/bundle/`]),
+        ...(egress && egress.caCertHostPath !== null
+          ? [dockerExec(["cp", egress.caCertHostPath, `${containerId}:${CA_CONTAINER_PATH}`])]
+          : []),
+      ]);
 
       // AFPS §7.6 (CC-5) — materialise `delivery.files` entries into the
       // runner container BEFORE `docker start -ai` so the entrypoint observes
@@ -939,32 +941,11 @@ function createDockerIntegrationRuntimeAdapter(): IntegrationRuntimeAdapter {
       // directories (see `stageFileMountsOnHost`). The staging dir is
       // registered for cleanup BEFORE the copy, so `shutdown()` reclaims the
       // decrypted bytes even when the copy throws.
-      const stageFiles = async (): Promise<Uint8Array | null> => {
-        if (!spec.fileMounts || Object.keys(spec.fileMounts).length === 0) return null;
+      if (spec.fileMounts && Object.keys(spec.fileMounts).length > 0) {
         const stagedDir = await stageFileMountsOnHost(spec.fileMounts);
         hostTempDirsByContainer.set(containerId, [stagedDir]);
-        return archiveStagedTree(stagedDir);
-      };
-
-      // The bundle and CA copies write disjoint paths (`/bundle/`, one file
-      // under `/tmp/`) and the staging is host-side work, so the three overlap:
-      // each `docker cp` is its own CLI process and daemon round trip, and
-      // paying them in turn put them all on the integration's boot path.
-      // `allSettled`, then rethrow: a copy still in flight when its sibling
-      // fails must finish before the caller's cleanup removes the container.
-      const [bundleCopy, caCopy, staged] = await Promise.allSettled([
-        copyBundle,
-        copyCa,
-        stageFiles(),
-      ]);
-      for (const result of [bundleCopy, caCopy, staged]) {
-        if (result.status === "rejected") throw result.reason;
+        await dockerCpArchive(containerId, await archiveStagedTree(stagedDir));
       }
-      // The credential files go in LAST, alone: a `delivery.files` entry may
-      // sit under `/tmp/`, and it must land on top of what the copies above
-      // wrote, never under it.
-      const archive = staged.status === "fulfilled" ? staged.value : null;
-      if (archive) await dockerCpArchive(containerId, archive);
 
       // `docker start -ai <id>` starts the entrypoint AND attaches stdio.
       // SubprocessTransport spawns this as a child, pipes the JSON-RPC

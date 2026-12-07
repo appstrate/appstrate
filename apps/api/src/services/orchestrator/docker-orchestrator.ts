@@ -337,10 +337,9 @@ export class DockerOrchestrator implements RunOrchestrator {
 
     // Run network (agent reaches the sidecar via the "sidecar" DNS alias) and,
     // when the platform runs in a container, the platform's own network. The
-    // two attachments are independent, so they go out together rather than as
-    // two Engine round trips in a row on the run-boot path. Declaring them on
-    // the create call would drop both, but more than one endpoint at create
-    // needs Engine API 1.44 (Docker 25) and the documented floor is Docker 20.
+    // attachments are independent Engine round trips, so they overlap. (More
+    // than one endpoint on the create call needs Engine API 1.44, above the
+    // documented Docker floor.)
     await Promise.all([
       docker.connectContainerToNetwork(boundary.id, containerId, ["sidecar"]),
       ...(platformNetwork

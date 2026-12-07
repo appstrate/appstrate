@@ -258,11 +258,31 @@ async function emitError(message: string, data?: Record<string, unknown>): Promi
 }
 
 /**
+ * Boot breadcrumbs in flight. Each one is a round trip to the platform through
+ * the sidecar forward proxy, so none is awaited where it is emitted: the sink
+ * stamps the sequence number synchronously and the ingestion endpoint reorders
+ * by it (run-event-ingestion.ts), which keeps the run log in emit order.
+ * {@link settleBootEvents} joins them before the next event that must follow
+ * the trail — "runtime ready", or the error of a boot that dies.
+ */
+const bootEvents: Promise<void>[] = [];
+
+function trackBootEvent(emit: Promise<void>): void {
+  // Best-effort, like every boot breadcrumb: a sink hiccup must not abort a run.
+  bootEvents.push(emit.catch(() => {}));
+}
+
+async function settleBootEvents(): Promise<void> {
+  await Promise.all(bootEvents);
+}
+
+/**
  * Fatal bootstrap failure. Emits one `appstrate.error`, attempts to
  * finalize the run as `failed`, and exits. `finalize` is best-effort —
  * server-side synthesis covers the case where even finalize POST fails.
  */
 async function die(message: string, data?: Record<string, unknown>): Promise<never> {
+  await settleBootEvents();
   await emitError(message, data);
   try {
     await sink.finalize({ ...emptyRunResult(), status: "failed", error: { message } });
@@ -288,29 +308,6 @@ async function die(message: string, data?: Record<string, unknown>): Promise<nev
  */
 function progress(message: string, data?: Record<string, unknown>): void {
   trackBootEvent(emitBootProgress(sink, AGENT_RUN_ID!, message, { data: { boot: true, ...data } }));
-}
-
-/**
- * Boot breadcrumbs still on the wire. Each one is a full round trip to the
- * platform (through the sidecar forward proxy), so awaiting them in turn put
- * one round trip per breadcrumb — and one per integration boot phase — on the
- * boot critical path. They are sent without waiting instead: the sink stamps
- * the sequence number synchronously at emit time and the ingestion endpoint
- * reorders by it (run-event-ingestion.ts), so the run log keeps its order
- * whatever order the POSTs land in. {@link settleBootEvents} joins them before
- * "runtime ready", so the trail has landed by the time the run starts.
- */
-const pendingBootEvents = new Set<Promise<void>>();
-
-function trackBootEvent(emit: Promise<void>): void {
-  // Best-effort, like every boot breadcrumb: a sink hiccup must not abort a run.
-  const settled = emit.catch(() => {});
-  pendingBootEvents.add(settled);
-  void settled.finally(() => pendingBootEvents.delete(settled));
-}
-
-async function settleBootEvents(): Promise<void> {
-  await Promise.all(pendingBootEvents);
 }
 
 const exists = (p: string) =>
@@ -344,12 +341,9 @@ const extensionFactories: ExtensionFactory[] = [];
 // (timeOrigin), so it quantifies the cold-start gap the dashboard otherwise
 // shows as dead air before the run goes `running`.
 //
-// Not awaited, like every boot breadcrumb (see `trackBootEvent`). It matters
-// most here: this POST rides the sidecar's forward proxy (the agent's only
-// route out), which boots in parallel — awaiting it would serialize the whole
-// boot behind the proxy coming up (~2s of HttpSink backoff on a cold host).
-// Provisioning below retries through the same proxy, so nothing downstream
-// depends on this event having landed.
+// Not awaited (see `trackBootEvent`): this POST rides the sidecar's forward
+// proxy, which boots in parallel, and nothing downstream depends on it having
+// landed — provisioning below retries through the same proxy.
 progress(`runtime starting (${Math.round(performance.now())}ms cold start)`, {
   coldStartMs: Math.round(performance.now()),
 });
@@ -398,16 +392,20 @@ const provisionDeps: ProvisionDeps = {
   sinkSecret: env.sink.secret,
   workspace: WORKSPACE,
   die,
-  // The bundle GET is the first request to cross the sidecar forward proxy, so
-  // its attempt count and time-to-headers say how long the agent waited for the
-  // proxy to bind — the part of `provisioningMs` that is not download.
-  onResponse: ({ url, attempts, elapsedMs }) => {
-    if (url !== env.sink.workspaceUrl) return;
-    phaseTimings.provisionAttempts = attempts;
-    phaseTimings.provisionHeadersMs = Math.round(elapsedMs);
-  },
 };
-await Promise.all([provisionWorkspace(provisionDeps), provisionFiles(provisionDeps)]);
+await Promise.all([
+  provisionWorkspace({
+    ...provisionDeps,
+    // The bundle GET is the first request to cross the sidecar forward proxy:
+    // its attempt count and time-to-headers are the agent's wait for the proxy
+    // to bind, the part of `provisioningMs` that is not download.
+    onResponse: ({ attempts, elapsedMs }) => {
+      phaseTimings.provisionAttempts = attempts;
+      phaseTimings.provisionHeadersMs = Math.round(elapsedMs);
+    },
+  }),
+  provisionFiles(provisionDeps),
+]);
 
 // The bundle is unconditionally present here: `provisionWorkspace` above either
 // wrote `agent-package.afps` into the workspace or called `die()` (process.exit)
