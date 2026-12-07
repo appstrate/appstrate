@@ -227,8 +227,11 @@ describe("platform OAuth client adoption", () => {
           // An org row carries the org default flag; a space's default is its own choice row.
           isDefault: tier === "org",
         });
-        // A client created in a space becomes that space's choice, whatever its reach.
-        expect(await spaceClientChoice(ctx.defaultSpaceId, GMAIL, "google")).toBe(body.id);
+        // A client created in a space becomes that space's choice, unless it became the org
+        // default, which the space inherits.
+        expect(await spaceClientChoice(ctx.defaultSpaceId, GMAIL, "google")).toBe(
+          tier === "org" ? undefined : body.id,
+        );
 
         const listed = await listEnvelope("space");
         expect(listed.data).toEqual([
@@ -240,7 +243,7 @@ describe("platform OAuth client adoption", () => {
             available: true,
           }),
         ]);
-        expect(listed.default).toEqual({ client_ref: body.id, inherited: false });
+        expect(listed.default).toEqual({ client_ref: body.id, inherited: tier === "org" });
 
         // Connectable with the PLATFORM credentials.
         const start = await connectStart();

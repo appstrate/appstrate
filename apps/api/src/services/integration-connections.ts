@@ -1472,10 +1472,11 @@ export async function createIntegrationOAuthClient(
 /**
  * Insert a client row homed per {@link newClientPlacement}, its chosen spaces, and the defaults it
  * takes (read inside the transaction, under the auth's lock): a manual client reaching every space
- * becomes the org default when there is none; every space it reaches that has no choice and no org
- * default to inherit chooses it, its home included (404 where the integration is not placed in its
- * home, rolling the insert back). An auto-provisioned client is never a default: connect finds it
- * by its issuer.
+ * becomes the org default when there is none; created in a space, it becomes that space's choice
+ * (404 where the integration is not placed there, rolling the insert back) unless it became the org
+ * default, which the space then inherits; every other space it reaches that has no choice and no
+ * org default to inherit chooses it. An auto-provisioned client is never a default: connect finds
+ * it by its issuer.
  */
 async function insertClient(
   scope: ClientListScope,
@@ -1535,8 +1536,10 @@ async function insertClient(
     await writeChosenSpaces(tx, row.id, scope.orgId, [], access.spaceIds);
     if (manual) {
       const reached = reachedSpaceIds({ ...access, homeSpaceId }, all);
-      // The home first: a refusal there (not placed) rolls the insert back.
-      if (isSpaceScope(scope)) {
+      // The home first: a refusal there (not placed) rolls the insert back. A client that became
+      // the org default is inherited there instead: a choice of its own would stop the home from
+      // following the org default when it changes.
+      if (isSpaceScope(scope) && !makeOrgDefault) {
         await chooseWhereNoDefault(tx, scope.orgId, packageId, authKey, [homeSpaceId], row.id, {
           strict: true,
           evenWithOrgDefault: true,
@@ -1557,8 +1560,8 @@ async function insertClient(
 
 /**
  * Write a choice naming `clientId` in each of `spaceIds` that has none, when the org has no default
- * the space would inherit (`evenWithOrgDefault`: whatever the org holds, as a client created in its
- * home becomes that space's choice). A space where the integration is not placed takes none (404),
+ * the space would inherit (`evenWithOrgDefault`: whatever the org holds, for the home of a client
+ * created in a space). A space where the integration is not placed takes none (404),
  * unless `strict`, which lets the refusal through.
  */
 async function chooseWhereNoDefault(

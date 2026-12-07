@@ -28,7 +28,7 @@ import { usePermissions } from "../../hooks/use-permissions";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
 import { useOverviewMode, useWorkingSpaceWording } from "../../hooks/use-overview-mode";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
-import { useSpaces } from "../../hooks/use-spaces";
+import { useSpaceLabelOf, useSpaces } from "../../hooks/use-spaces";
 import { SettingsGroup } from "../settings/setting-row";
 import { DefaultClientField, type DefaultClientOption } from "./default-client-field";
 import { ClientAccessDialog } from "./client-access-dialog";
@@ -179,6 +179,7 @@ function OAuthClientModal({
   onClose: () => void;
 }) {
   const { t } = useTranslation("settings");
+  const homeLabel = useSpaceLabelOf()(homeSpaceId);
   const create = useCreateIntegrationOAuthClient();
   const update = useUpdateIntegrationOAuthClient();
   const mutation = mode === "create" ? create : update;
@@ -266,6 +267,15 @@ function OAuthClientModal({
         mode === "create"
           ? t("integration.oauthClient.modalCreateTitle")
           : t("integration.oauthClient.btnEdit")
+      }
+      description={
+        mode !== "create"
+          ? undefined
+          : access
+            ? t("integration.oauthClient.createFor.org")
+            : t("integration.oauthClient.createFor.space", {
+                space: homeLabel ?? t("integration.clients.owner.hidden"),
+              })
       }
       onSubmit={submit}
       isPending={pending}

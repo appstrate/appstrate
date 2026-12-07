@@ -1245,8 +1245,8 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
     expect(created.status).toBe(201);
     const adminApp = ((await created.json()) as { id: string }).id;
     const after = await clientsOf();
-    // Created in the space: the space chooses it (and it is the org default, the first whole-org client).
-    expect(after.default).toEqual({ client_ref: adminApp, inherited: false });
+    // The first whole-org client becomes the org default, which the space it was created in inherits.
+    expect(after.default).toEqual({ client_ref: adminApp, inherited: true });
     const [stored] = await db
       .select({ isDefault: integrationOauthClients.isDefault })
       .from(integrationOauthClients)

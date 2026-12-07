@@ -82,7 +82,7 @@ export function useIntegrationClientColumns({
       cell: ({ client }) => {
         const name = clientDisplayName(client);
         return (
-          <span className="flex items-center gap-2">
+          <span className="flex min-w-0 items-center gap-2">
             <CellText title={name} className="min-w-0 text-sm">
               {name}
             </CellText>

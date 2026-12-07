@@ -347,10 +347,9 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
   it("a space chooses an org client; the org list names the choosing space, and null inherits again", async () => {
     const a = await createOrgClient("org-a");
     const b = await createOrgClient("org-b");
-    // Registered in the default space, `a` is that space's choice from the start.
-    expect((await listOrg()).find((c) => c.client_ref === a)?.default_in_space_ids).toEqual([
-      ctx.defaultSpaceId,
-    ]);
+    // `a` became the org default: the default space it is registered in inherits it, and so does
+    // every other space, with no choice of its own.
+    expect((await listOrg()).find((c) => c.client_ref === a)?.default_in_space_ids).toEqual([]);
 
     const chosen = await putDefault(SPACE_BASE, spaceJson, b);
     expect(chosen.status).toBe(200);
