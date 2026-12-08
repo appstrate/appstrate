@@ -42,6 +42,8 @@ import {
   sharedSpaceIds as sharesOf,
 } from "../../helpers/connection-shares.ts";
 import { expectRejectedField } from "../../helpers/body-validation.ts";
+import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
 import {
   auditEvents,
   integrationConnections,
@@ -1088,6 +1090,58 @@ describe("a credential confined to spaces never holds the organization axis", ()
     const ok = await create();
     expect(ok.status, await ok.clone().text()).toBe(201);
   });
+});
+
+describe("creating a client with an organization axis, whatever the credential", () => {
+  const ADMIN = ["integrations:read", "integrations:configure", "org-integrations:configure"];
+  const CREDENTIALS: Record<
+    string,
+    { headers: () => Promise<Record<string, string>>; status: number }
+  > = {
+    "the chat's loopback bearer of an administrator, bound to a space": {
+      headers: async () =>
+        loopbackHeaders(ctx, ctx.orgId, {
+          orgRole: "owner",
+          permissions: ADMIN,
+          spaceIds: [ctx.defaultSpaceId],
+        }),
+      status: 403,
+    },
+    "the chat's loopback bearer of an administrator, unbound": {
+      headers: async () =>
+        loopbackHeaders(ctx, ctx.orgId, { orgRole: "owner", permissions: ADMIN }),
+      status: 201,
+    },
+    "an MCP instance token of a space administrator": {
+      headers: async () =>
+        mcpInstanceDispatchHeaders(app, await memberContext(ctx, "member", "admin")),
+      status: 403,
+    },
+    "an MCP instance token of an organization administrator": {
+      headers: async () => mcpInstanceDispatchHeaders(app, ctx),
+      status: 201,
+    },
+  };
+
+  for (const [credential, { headers, status }] of Object.entries(CREDENTIALS)) {
+    it(`answers ${status} to ${credential}`, async () => {
+      const res = await app.request(`${BASE}/auths/google/oauth-clients`, {
+        method: "POST",
+        headers: {
+          ...(await headers()),
+          "X-Space-Id": ctx.defaultSpaceId,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          client_id: `cid-${crypto.randomUUID()}`,
+          client_secret: "shh",
+          access: WHOLE_ORG,
+        }),
+      });
+      expect(res.status, await res.clone().text()).toBe(status);
+      expect(await db.select().from(integrationOauthClients)).toHaveLength(status === 201 ? 1 : 0);
+    });
+  }
 });
 
 describe("converting a personal space to a team space", () => {

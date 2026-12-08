@@ -33,10 +33,12 @@ import { offerClosureWarnings, setPackageAccess } from "../services/package-org-
 import { reconcilePlacementsAfterRehome } from "../services/package-placement.ts";
 import { removeScheduleJobs } from "../services/scheduler.ts";
 import {
+  homeMoveRefusal,
   lockClientsFollowingHome,
   moveClientsWithHome,
   recordClientsFollowingHome,
 } from "../services/oauth-clients.ts";
+import { clientCaller } from "./integrations.ts";
 import { getAllPackageIds } from "../services/package-catalog.ts";
 import { isSystemPackage } from "../services/system-packages.ts";
 import { orgOrSystemFilter, notEphemeralFilter } from "../lib/package-helpers.ts";
@@ -1899,6 +1901,9 @@ export function createPackagesRouter() {
     }
 
     if (target !== pkg.homeSpaceId) {
+      // An integration's clients follow its home: judged as every client door judges them, read
+      // before the transaction (one connection on PGlite).
+      const clientGovernor = pkg.type === "integration" ? (await clientCaller(c)).governor : null;
       // `updatedAt` is deliberately NOT stamped: it is the DRAFT's timestamp,
       // and `has_unarchived_changes` compares it against the latest version's
       // (`computeHasUnpublishedChanges`). Moving the home changes no bytes, so
@@ -1943,17 +1948,13 @@ export function createPackagesRouter() {
             : null;
         // Its clients' governor moves with the home and their reach may narrow: an integration
         // with clients moves only for a governor of both homes.
-        if (following && following.clients.length > 0) {
-          const configures = (spaceId: string) =>
-            accessible
-              .find((space) => space.id === spaceId)
-              ?.permissions.has("integrations:configure") ?? false;
-          if (!configures(following.from) || !configures(following.to)) {
-            reportPermissionDenial(c, "integrations:configure");
-            throw forbidden(
-              `Moving '${packageId}' moves its OAuth clients: it requires 'integrations:configure' in both its current and its new home space.`,
-            );
-          }
+        const refusal =
+          following && following.clients.length > 0 && clientGovernor
+            ? homeMoveRefusal(clientGovernor, packageId, following)
+            : null;
+        if (refusal !== null) {
+          reportPermissionDenial(c, "integrations:configure");
+          throw forbidden(refusal);
         }
         await tx
           .update(packages)

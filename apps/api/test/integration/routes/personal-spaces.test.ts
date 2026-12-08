@@ -1276,7 +1276,7 @@ describe("personal spaces — offboarding", () => {
     expect(await agentExecutionBlock({ orgId: owner.orgId, spaceId: team.id }, SHARED)).toBeNull();
   });
 
-  it("re-homes an integration the org still runs: its clients follow it, the new home leaving their chosen spaces, and each entering it is audited as the platform", async () => {
+  it("re-homes an integration the org still runs: its clients follow it, the new home leaving their chosen spaces, and each change of access or reach is audited as the platform", async () => {
     const INTEGRATION = "@leaving/integration";
     const team = await seedSpace({ orgId: owner.orgId, name: "Team" });
     await seedPackage({
@@ -1327,18 +1327,35 @@ describe("personal spaces — offboarding", () => {
     const ofClients = (action: string) =>
       audits.filter((event) => event.action === `integration.oauth_client.${action}`);
     const resourceId = `${INTEGRATION}#google#${homeOnly}`;
-    expect(ofClients("access_changed")).toMatchObject([
-      {
-        resourceId,
-        spaceId: owner.defaultSpaceId,
-        actorType: "system",
-        after: {
-          reason: "personal_space_swept",
-          enteredSpaceIds: [owner.defaultSpaceId],
-          leftSpaceIds: [],
-        },
+    const changed = new Map(ofClients("access_changed").map((event) => [event.resourceId, event]));
+    expect(changed.size).toBe(2);
+    expect(changed.get(resourceId)).toMatchObject({
+      spaceId: owner.defaultSpaceId,
+      actorType: "system",
+      before: { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [] },
+      after: {
+        allPersonalSpaces: false,
+        allTeamSpaces: false,
+        spaceIds: [],
+        integrationHomeSpaceId: owner.defaultSpaceId,
+        reason: "personal_space_swept",
+        enteredSpaceIds: [owner.defaultSpaceId],
+        leftSpaceIds: [],
       },
-    ]);
+    });
+    // The default space left its chosen spaces: it reached it already, so it enters none.
+    expect(changed.get(`${INTEGRATION}#google#${client}`)).toMatchObject({
+      spaceId: owner.defaultSpaceId,
+      actorType: "system",
+      before: { spaceIds: [owner.defaultSpaceId, team.id].sort() },
+      after: {
+        spaceIds: [team.id],
+        integrationHomeSpaceId: owner.defaultSpaceId,
+        reason: "personal_space_swept",
+        enteredSpaceIds: [],
+        leftSpaceIds: [],
+      },
+    });
     expect(ofClients("space_entered")).toMatchObject([
       { resourceId, spaceId: owner.defaultSpaceId, actorType: "system" },
     ]);

@@ -551,9 +551,10 @@ function clientIdOf(c: Context<AppEnv>): string {
  * (`org-integrations:configure`, and `integrations:configure` in an integration's home, read for
  * the request space from its permissions and for any other from its permissions there), and those
  * spaces, among which a client read names its chosen spaces and an organization list the spaces
- * that chose it. Every client door, the organization's list included, judges its client with it.
+ * that chose it. Every client door, the organization's list and an integration's home move
+ * (`routes/packages.ts`) included, judges its client with it.
  */
-async function clientCaller(
+export async function clientCaller(
   c: Context<AppEnv>,
 ): Promise<{ governor: ClientGovernor; seen: Set<string> }> {
   const here = c.get("spaceId");

@@ -25,9 +25,9 @@ import { packageStorageDeletionJobs } from "./package-storage-deletion.ts";
 import {
   clientsFollowingSweptHome,
   lockClientsLeavingConvertedSpace,
-  recordClientsEnteringSweptHome,
+  recordClientsSweptHome,
   withdrawClientsFromConvertedSpace,
-  type ClientEnteringHome,
+  type ClientSweptHome,
   type ConvertedSpaceWithdrawal,
 } from "./oauth-clients.ts";
 import { isPlacedElsewhere, normalizeHomeRow } from "./package-placement.ts";
@@ -707,7 +707,7 @@ export async function emptyAndDeletePersonalSpace(
 
     let rehomedPackages = 0;
     let deletedPackages = 0;
-    const clientsEntering: ClientEnteringHome[] = [];
+    const clientsSwept: ClientSweptHome[] = [];
     for (const pkg of homed) {
       // PLACED elsewhere — the ONE placement rule, asked of every space but the
       // one being emptied, by the module that owns it.
@@ -729,9 +729,7 @@ export async function emptyAndDeletePersonalSpace(
           .set({ homeSpaceId: defaultSpace.id })
           .where(eq(packages.id, pkg.id));
         await normalizeHomeRow(tx, pkg.id, defaultSpace.id);
-        clientsEntering.push(
-          ...(await clientsFollowingSweptHome(tx, orgId, pkg.id, defaultSpace.id)),
-        );
+        clientsSwept.push(...(await clientsFollowingSweptHome(tx, orgId, pkg.id, defaultSpace.id)));
         rehomedPackages++;
         continue;
       }
@@ -752,8 +750,8 @@ export async function emptyAndDeletePersonalSpace(
     // Inside the same transaction, so the space and the packages it homed
     // commit or roll back together.
     const { removedShares } = await deleteLockedSpace(tx, orgId, current, "sweeper");
-    return { counts: { rehomedPackages, deletedPackages }, removedShares, clientsEntering };
+    return { counts: { rehomedPackages, deletedPackages }, removedShares, clientsSwept };
   });
-  await recordClientsEnteringSweptHome(orgId, swept.clientsEntering);
+  await recordClientsSweptHome(orgId, swept.clientsSwept);
   return { counts: swept.counts, removedShares: swept.removedShares };
 }

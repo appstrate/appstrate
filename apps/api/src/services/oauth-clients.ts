@@ -224,6 +224,21 @@ function governsIntegration(governor: ClientGovernor, homeSpaceId: string | null
 }
 
 /**
+ * Why `governor` may not move the home of `packageId`, an integration with OAuth clients, from
+ * `move.from` to `move.to`, `null` when it may: its clients' governor moves with the home and their
+ * reach may narrow, so the move needs a governor of both homes.
+ */
+export function homeMoveRefusal(
+  governor: ClientGovernor,
+  packageId: string,
+  move: { from: string; to: string },
+): string | null {
+  return governsIntegration(governor, move.from) && governsIntegration(governor, move.to)
+    ? null
+    : `Moving '${packageId}' moves its OAuth clients: it requires 'integrations:configure' in both its current and its new home space.`;
+}
+
+/**
  * The one governance rule of a client's reach: why `governor` may not move a client of the
  * integration homed in `homeSpaceId` from `before` (`null`: a new client) to `after`, `null` when
  * it may. An organization axis on either side needs `org-integrations:configure`; otherwise the
@@ -778,21 +793,31 @@ export async function lockClientsLeavingConvertedSpace(
   return clients;
 }
 
-/** A home move of an integration, as its clients follow it ({@link lockClientsFollowingHome}). */
+/** A client as a home move of its integration reads it. */
+type FollowingClient = Pick<
+  LockedClient,
+  "id" | "integrationId" | "authKey" | "allPersonalSpaces" | "allTeamSpaces"
+>;
+
+/**
+ * A home move of an integration, as its clients follow it ({@link lockClientsFollowingHome}, and
+ * {@link clientsFollowingSweptHome} for the sweeper's).
+ */
 export interface ClientsFollowingHome {
   integrationId: string;
-  from: string;
+  /** The previous home; `null` for the sweeper's, a space it deletes: no client keeps or leaves it. */
+  from: string | null;
   to: string;
   /** The previous home's owner when it is a personal space, which no client audit names by id. */
   fromOwnerUserId: string | null;
-  /** Every client of the integration, locked. */
-  clients: readonly LockedClient[];
+  /** Every client of the integration. */
+  clients: readonly FollowingClient[];
   /** Those given the previous home as a chosen space: a team space kept, not covered by their axis. */
-  keeping: readonly LockedClient[];
+  keeping: readonly FollowingClient[];
   /** Those that stop reaching the previous home. */
-  leaving: readonly LockedClient[];
+  leaving: readonly FollowingClient[];
   /** Those whose axes do not cover the new home: they enter it unless they chose it. */
-  entering: readonly LockedClient[];
+  entering: readonly FollowingClient[];
 }
 
 /**
@@ -808,7 +833,7 @@ export async function lockClientsFollowingHome(
   orgId: string,
   integrationId: string,
   move: { from: string; to: string; keep: boolean },
-): Promise<ClientsFollowingHome> {
+): Promise<ClientsFollowingHome & { from: string }> {
   const none = {
     integrationId,
     ...move,
@@ -859,7 +884,7 @@ export async function lockClientsFollowingHome(
 
 /** A client whose access or reach a home move changed, for its audit. */
 interface ClientFollowingHome {
-  client: LockedClient;
+  client: FollowingClient;
   before: ReachAccess;
   after: ReachAccess;
   left: string[];
@@ -867,10 +892,11 @@ interface ClientFollowingHome {
 }
 
 /**
- * The integration of `move` is homed in `move.to` now ({@link lockClientsFollowingHome} ran first):
- * its clients reach the new home through it, which leaves their chosen spaces
- * ({@link dropChosenHome}); the previous home becomes a chosen space of those keeping it, and those
- * leaving it lose it as a narrowing of their access does ({@link leaveSpaces}).
+ * The integration of `move` is homed in `move.to` now ({@link lockClientsFollowingHome} or
+ * {@link clientsFollowingSweptHome} ran first): its clients reach the new home through it, which
+ * leaves their chosen spaces ({@link dropChosenHome}); the previous home becomes a chosen space of
+ * those keeping it, and those leaving it lose it as a narrowing of their access does
+ * ({@link leaveSpaces}). Returns each client whose access or reach changed.
  */
 export async function moveClientsWithHome(
   tx: Tx,
@@ -886,19 +912,19 @@ export async function moveClientsWithHome(
     tx,
   );
   await dropChosenHome(tx, move.integrationId, move.to);
-  if (move.keeping.length > 0) {
-    await tx
-      .insert(integrationOauthClientSpaces)
-      .values(move.keeping.map((client) => ({ clientId: client.id, spaceId: move.from, orgId })));
-  }
-  const { disabledScheduleIds } = await leaveSpaces(tx, orgId, move.leaving, [move.from]);
+  const previous = move.from === null ? [] : [move.from];
+  const keeping = previous.flatMap((spaceId) =>
+    move.keeping.map((client) => ({ clientId: client.id, spaceId, orgId })),
+  );
+  if (keeping.length > 0) await tx.insert(integrationOauthClientSpaces).values(keeping);
+  const { disabledScheduleIds } = await leaveSpaces(tx, orgId, move.leaving, previous);
   const changes = move.clients.flatMap((client) => {
     const was = chosenBefore.get(client.id) ?? [];
     const is = [
       ...was.filter((id) => id !== move.to),
-      ...(move.keeping.includes(client) ? [move.from] : []),
+      ...(move.keeping.includes(client) ? previous : []),
     ].sort();
-    const left = move.leaving.includes(client) ? [move.from] : [];
+    const left = move.leaving.includes(client) ? previous : [];
     const entered = move.entering.includes(client) && !was.includes(move.to) ? [move.to] : [];
     if (left.length === 0 && entered.length === 0 && is.join() === was.join()) return [];
     const axes = {
@@ -933,28 +959,29 @@ async function dropChosenHome(tx: Tx, integrationId: string, homeSpaceId: string
     );
 }
 
-/** A client the sweeper's re-homing of its integration made reach the new home. */
-export interface ClientEnteringHome {
-  id: string;
-  integrationId: string;
-  authKey: string;
+/** A client whose access or reach the sweeper's re-homing of its integration changed. */
+export interface ClientSweptHome {
   homeSpaceId: string;
+  change: ClientFollowingHome;
 }
 
 /**
- * The sweeper re-homed `integrationId` (a package of any type) into `homeSpaceId`: its clients
- * reach it through the integration ({@link dropChosenHome}). Returns those that did not reach it
- * before, for {@link recordClientsEnteringSweptHome}. The caller holds the package row FOR UPDATE.
+ * The sweeper re-homed `integrationId` (a package of any type) into `homeSpaceId`, out of a personal
+ * space it deletes: its clients follow the new home as a move's do ({@link moveClientsWithHome}),
+ * none keeping or leaving the deleted space. Returns those whose access or reach changed, for
+ * {@link recordClientsSweptHome}. The caller holds the package row FOR UPDATE, which every
+ * writer of its clients takes first (step 1).
  */
 export async function clientsFollowingSweptHome(
   tx: Tx,
   orgId: string,
   integrationId: string,
   homeSpaceId: string,
-): Promise<ClientEnteringHome[]> {
+): Promise<ClientSweptHome[]> {
   const clients = await tx
     .select({
       id: integrationOauthClients.id,
+      integrationId: integrationOauthClients.integrationId,
       authKey: integrationOauthClients.authKey,
       allPersonalSpaces: integrationOauthClients.allPersonalSpaces,
       allTeamSpaces: integrationOauthClients.allTeamSpaces,
@@ -967,42 +994,38 @@ export async function clientsFollowingSweptHome(
       ),
     );
   if (clients.length === 0) return [];
-  const chosen = await loadChosenSpaces(
-    clients.map((client) => client.id),
-    tx,
-  );
-  await dropChosenHome(tx, integrationId, homeSpaceId);
   const [home] = await tx
     .select({ ownerUserId: spaces.ownerUserId })
     .from(spaces)
     .where(eq(spaces.id, homeSpaceId))
     .limit(1);
   const kind = spaceKind(home!);
-  return clients
-    .filter(
-      (client) =>
-        !reachesKind(client, kind) && !(chosen.get(client.id) ?? []).includes(homeSpaceId),
-    )
-    .map((client) => ({ id: client.id, integrationId, authKey: client.authKey, homeSpaceId }));
+  const { changes } = await moveClientsWithHome(tx, orgId, {
+    integrationId,
+    from: null,
+    to: homeSpaceId,
+    fromOwnerUserId: null,
+    clients,
+    keeping: [],
+    leaving: [],
+    entering: clients.filter((client) => !reachesKind(client, kind)),
+  });
+  return changes.map((change) => ({ homeSpaceId, change }));
 }
 
-/** Record, as the platform, each client the sweeper made enter its integration's new home. */
-export async function recordClientsEnteringSweptHome(
+/** Record, as the platform, each client the sweeper changed ({@link clientsFollowingSweptHome}). */
+export async function recordClientsSweptHome(
   orgId: string,
-  clients: readonly ClientEnteringHome[],
+  clients: readonly ClientSweptHome[],
 ): Promise<void> {
-  for (const client of clients) {
+  for (const { homeSpaceId, change } of clients) {
     await recordSystemReachChange({
-      prefix: "integration.oauth_client",
-      resourceType: "integration",
-      resourceId: `${client.integrationId}#${client.authKey}#${client.id}`,
+      ...homeMoveReachChange(
+        { from: null, to: homeSpaceId, fromOwnerUserId: null },
+        change,
+        "personal_space_swept",
+      ),
       orgId,
-      homeSpaceId: client.homeSpaceId,
-      before: {},
-      after: { integrationHomeSpaceId: client.homeSpaceId, reason: "personal_space_swept" },
-      left: [],
-      entered: [client.homeSpaceId],
-      disabledScheduleIds: [],
     });
   }
 }
@@ -2590,23 +2613,39 @@ export async function recordClientsFollowingHome(
   move: Pick<ClientsFollowingHome, "from" | "to" | "fromOwnerUserId">,
   changes: readonly ClientFollowingHome[],
 ): Promise<void> {
+  for (const change of changes) {
+    await recordReachChange(c, homeMoveReachChange(move, change, "package_home_moved"));
+  }
+}
+
+/**
+ * The reach change of one client following its integration's home `move`, under the new home. The
+ * previous home is named by its owner when personal (RBAC §3.6), not at all when the sweeper
+ * deletes it.
+ */
+function homeMoveReachChange(
+  move: Pick<ClientsFollowingHome, "from" | "to" | "fromOwnerUserId">,
+  { client, before, after, left, entered }: ClientFollowingHome,
+  reason: "package_home_moved" | "personal_space_swept",
+): Parameters<typeof recordReachChange>[1] {
   const personal = move.fromOwnerUserId !== null;
   // camelCase audit keys: carve-out 4m (`docs/CASING_CONVENTIONS.md`).
-  const previousHome = personal
-    ? { integrationHomeSpaceId: null, integrationHomeOwnerUserId: move.fromOwnerUserId }
-    : { integrationHomeSpaceId: move.from };
-  for (const { client, before, after, left, entered } of changes) {
-    await recordReachChange(c, {
-      prefix: "integration.oauth_client",
-      resourceType: "integration",
-      resourceId: `${client.integrationId}#${client.authKey}#${client.id}`,
-      homeSpaceId: move.to,
-      before: { ...before, ...previousHome },
-      after: { ...after, integrationHomeSpaceId: move.to, reason: "package_home_moved" },
-      left: personal ? [] : left,
-      unnamedLeft: personal ? left : [],
-      entered,
-      disabledScheduleIds: [],
-    });
-  }
+  const previousHome =
+    move.from === null
+      ? {}
+      : personal
+        ? { integrationHomeSpaceId: null, integrationHomeOwnerUserId: move.fromOwnerUserId }
+        : { integrationHomeSpaceId: move.from };
+  return {
+    prefix: "integration.oauth_client",
+    resourceType: "integration",
+    resourceId: `${client.integrationId}#${client.authKey}#${client.id}`,
+    homeSpaceId: move.to,
+    before: { ...before, ...previousHome },
+    after: { ...after, integrationHomeSpaceId: move.to, reason },
+    left: personal ? [] : left,
+    unnamedLeft: personal ? left : [],
+    entered,
+    disabledScheduleIds: [],
+  };
 }

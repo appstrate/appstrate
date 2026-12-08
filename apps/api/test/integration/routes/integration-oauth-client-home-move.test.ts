@@ -36,6 +36,8 @@ import {
   spaceClientChoice,
 } from "../../helpers/seed.ts";
 import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
+import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
 import { chosenSpaceIds as chosenOf } from "../../helpers/connection-shares.ts";
 import {
   auditEvents,
@@ -344,5 +346,48 @@ describe("PUT /api/packages/{scope}/{name}/home of an integration", () => {
     const moved = await moveHome(spaceB, false, writer);
     expect(moved.status, await moved.clone().text()).toBe(200);
     expect(await homeOfIntegration()).toBe(spaceB);
+  });
+  /** A home move to B, sent with `headers` entering `enter`. */
+  const moveWith = (headers: Record<string, string>, enter: string) =>
+    app.request(`/api/packages/${INTEGRATION}/home`, {
+      method: "PUT",
+      headers: { ...headers, "X-Space-Id": enter, "Content-Type": "application/json" },
+      body: JSON.stringify({ home_space_id: spaceB, keep_in_previous_home: false }),
+    });
+
+  it("refuses (403) an MCP instance token of a writer without integrations:configure, and moves for an administrator's", async () => {
+    const writer = await memberContext(ctx, "member");
+    for (const spaceId of [spaceA, spaceB]) {
+      await seedSpaceGrant({
+        orgId: ctx.orgId,
+        spaceId,
+        userId: writer.user.id,
+        permissions: ["integrations:read", "integrations:write"],
+      });
+    }
+    await seedClient("home-only");
+
+    const refused = await moveWith(await mcpInstanceDispatchHeaders(app, writer), spaceA);
+    expect(refused.status, await refused.clone().text()).toBe(403);
+    expect(((await refused.json()) as { detail: string }).detail).toContain("OAuth clients");
+    expect(await homeOfIntegration()).toBe(spaceA);
+
+    const moved = await moveWith(await mcpInstanceDispatchHeaders(app, ctx), spaceA);
+    expect(moved.status, await moved.clone().text()).toBe(200);
+    expect(await homeOfIntegration()).toBe(spaceB);
+  });
+
+  it("refuses (403) the chat's loopback bearer bound to both homes: it governs only the space it entered", async () => {
+    await seedClient("home-only");
+    const bound = loopbackHeaders(ctx, ctx.orgId, {
+      orgRole: "owner",
+      permissions: ["integrations:read", "integrations:write", "integrations:configure"],
+      spaceIds: [spaceA, spaceB],
+    });
+
+    const res = await moveWith(bound, spaceB);
+    expect(res.status, await res.clone().text()).toBe(403);
+    expect(await homeOfIntegration()).toBe(spaceA);
+    expect(await clientAudits("integration.oauth_client.access_changed")).toEqual([]);
   });
 });
