@@ -69,7 +69,8 @@ export function PackageAudienceDialog({
   const orgId = useCurrentOrgId();
   const library = useCatalogueLibrary();
   const listing = useSpaces();
-  const { targets } = useReachSpaceTargets();
+  // Team spaces only: the personal axis covers personal spaces as a whole, orphaned ones included.
+  const { targets } = useReachSpaceTargets({ teamOnly: true });
   const hereSpaceId = useHereSpaceId();
   // Listed first and marked « ici »: the space an activation opened the dialog for, else the
   // working one.

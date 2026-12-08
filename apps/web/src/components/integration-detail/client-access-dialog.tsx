@@ -15,7 +15,6 @@ import {
   useSetIntegrationOAuthClientAccess,
   type IntegrationClient,
 } from "../../hooks/use-integrations";
-import { errorMessage } from "../../lib/mutation-error";
 import {
   clientDisplayName,
   clientSpaceRow,
@@ -107,11 +106,13 @@ export function ClientAccessForm({
   const gate = useNarrowingGate(
     current,
     teamSpaces,
-    (body: ReachAccess) =>
-      setAccess.mutate(
-        { params: { path: { packageId, clientId: client.client_ref } }, body },
-        { onSuccess: onClose },
-      ),
+    async (body: ReachAccess) => {
+      await setAccess.mutateAsync({
+        params: { path: { packageId, clientId: client.client_ref } },
+        body,
+      });
+      onClose();
+    },
     {
       consequence: t("integration.clients.accessDialog.narrowing"),
       noteOf: (body) =>
@@ -122,6 +123,12 @@ export function ClientAccessForm({
     },
   );
 
+  // A new draft answers the refusal of the save before it.
+  const changeDraft = (next: ReachAccess) => {
+    gate.reset();
+    onDraftChange(next);
+  };
+
   return (
     <FormBody
       onCancel={onClose}
@@ -130,7 +137,7 @@ export function ClientAccessForm({
         gate.request(next);
       }}
       isPending={setAccess.isPending}
-      error={setAccess.error ? errorMessage(setAccess.error) : null}
+      error={gate.error}
       submitLabel={t("btn.save", { ns: "common" })}
       submitDisabled={sameAccess(current, next) || defaultLocked || isLoading}
       submitTestId={`oauth-client-access-save-${client.client_ref}`}
@@ -145,7 +152,7 @@ export function ClientAccessForm({
           title: t("reach.personal.title"),
           value: draft.all_personal_spaces,
           onChange: configuresOrg
-            ? (all) => onDraftChange({ ...draft, all_personal_spaces: all })
+            ? (all) => changeDraft({ ...draft, all_personal_spaces: all })
             : undefined,
           label: t("reach.personal.label"),
           help: t("integration.clients.accessDialog.personal.allHelp"),
@@ -162,7 +169,7 @@ export function ClientAccessForm({
           title: t("reach.team.title"),
           all: draft.all_team_spaces,
           onAllChange: configuresOrg
-            ? (all) => onDraftChange(accessAfterAxis(draft, stored, all, teamSpaceIds))
+            ? (all) => changeDraft(accessAfterAxis(draft, stored, all, teamSpaceIds))
             : undefined,
           allHelp: t("integration.clients.accessDialog.allTeamsSummary"),
           loading: isLoading,
@@ -189,7 +196,7 @@ export function ClientAccessForm({
               orgUnlocked,
             ),
           })),
-          onToggle: (spaceId, checked) => onDraftChange(accessAfterToggle(draft, spaceId, checked)),
+          onToggle: (spaceId, checked) => changeDraft(accessAfterToggle(draft, spaceId, checked)),
         }}
       />
       {gate.confirm}

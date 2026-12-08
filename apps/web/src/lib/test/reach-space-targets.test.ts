@@ -35,6 +35,20 @@ describe("selectReachSpaceTargets", () => {
     expect(ids(true)).toEqual(["spc_team", "spc_unlisted", "spc_closed"]);
   });
 
+  it("leaves out an orphaned personal space with teamOnly: the audience lists team spaces only", () => {
+    const orphan = {
+      ...listed("spc_orphan", { personal: true }),
+      orphaned_at: "2026-01-01T00:00:00Z",
+    };
+    const withOrphan = selectReachSpaceTargets(
+      [...library, { id: "spc_orphan", name: "spc_orphan" }],
+      [...listing, orphan],
+      grants,
+      { teamOnly: true },
+    );
+    expect(withOrphan.map((t) => t.id)).not.toContain("spc_orphan");
+  });
+
   it("flags membership from the listing: an unlisted or closed space is not entered", () => {
     const member = Object.fromEntries(
       selectReachSpaceTargets(library, listing, grants).map((t) => [t.id, t.member]),

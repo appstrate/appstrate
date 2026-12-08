@@ -11,7 +11,6 @@ import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
 import { ReachEditor } from "../reach-editor";
 import type { TeamSpace } from "../../lib/team-space";
 import { reachSummaryText } from "../../lib/reach-summary";
-import { errorMessage } from "../../lib/mutation-error";
 import { useNarrowingGate } from "../../hooks/use-narrowing-gate";
 import {
   accessAfterAxis,
@@ -80,19 +79,13 @@ export function ConnectionShareEditor({
   const [open, setOpen] = useState(false);
   // `null`: the popover shows what is stored. Reset each time it opens.
   const [draft, setDraft] = useState<TeamReachAccess | null>(null);
-  // A refusal keeps the popover and its draft open, as the client and package dialogs do.
-  const [refusal, setRefusal] = useState<string | null>(null);
   const gate = useNarrowingGate(
     access,
     targets,
+    // A refusal keeps the popover and its draft open, as the client and package dialogs do.
     async (next: TeamReachAccess) => {
-      setRefusal(null);
-      try {
-        await onAccessChange(next);
-        setOpen(false);
-      } catch (err) {
-        setRefusal(errorMessage(err));
-      }
+      await onAccessChange(next);
+      setOpen(false);
     },
     { consequence: t("integration.connection.share.narrowing"), pending },
   );
@@ -142,7 +135,7 @@ export function ConnectionShareEditor({
             setOpen(next);
             if (next) {
               setDraft(null);
-              setRefusal(null);
+              gate.reset();
             }
           }}
         >
@@ -168,11 +161,14 @@ export function ConnectionShareEditor({
               connectionId={connectionId}
               stored={access}
               draft={draft ?? access}
-              onDraftChange={setDraft}
+              onDraftChange={(next) => {
+                gate.reset();
+                setDraft(next);
+              }}
               targets={targets}
               canShareAllTeamSpaces={canShareAllTeamSpaces}
               pending={pending}
-              error={refusal}
+              error={gate.error}
               onSave={gate.request}
             />
           </PopoverContent>

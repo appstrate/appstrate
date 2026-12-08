@@ -184,7 +184,12 @@ export function useIntegrationClientColumns({
                 ? t("integration.clients.orgDefault.deleteLocked")
                 : undefined,
               destructive: true,
-              hidden: !client.allowed_actions.includes("delete") && !client.default_in_use,
+              // The server drops `delete` while the default is in use; whoever governs the client
+              // (`manage_access` is the same governance) sees why.
+              hidden: !(
+                client.allowed_actions.includes("delete") ||
+                (client.default_in_use && client.allowed_actions.includes("manage_access"))
+              ),
               testId: `oauth-client-delete-${client.client_ref}`,
             },
           ]}

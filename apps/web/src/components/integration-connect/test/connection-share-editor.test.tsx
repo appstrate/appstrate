@@ -17,6 +17,7 @@ import { elementsByTestId, type TestIdProps } from "../../../test/testid-walker.
 import { ConnectionAccessForm, ConnectionShareEditor } from "../connection-share-editor.tsx";
 import type { TeamReachAccess } from "../../../lib/reach-axes.ts";
 import { ApiError } from "../../../api/errors.ts";
+import { refusalOf } from "../../../hooks/use-narrowing-gate.tsx";
 import { ConnectionScopeBadge } from "../connection-scope-badge.tsx";
 
 await i18nReady;
@@ -214,6 +215,18 @@ describe("ConnectionAccessForm — the owner's draft", () => {
     expect(drafts).toEqual([{ all_team_spaces: false, space_ids: [HERE, "spc_other"] }]);
   });
 
+  it("says a refused save in the reader's language, beneath the kept draft", async () => {
+    const refused = await refusalOf(
+      () => Promise.reject(new ApiError("connection_pinned", "pinned", 409)),
+      { all_team_spaces: false, space_ids: [] },
+    );
+    expect(refused).toBe(i18n.t("error.connectionPinned", { ns: "agents" }));
+    const wider = { all_team_spaces: false, space_ids: [HERE, "spc_other"] };
+    const { tree } = form({ draft: wider, error: refused });
+    expect(tree.get(`share-error-${CONN}`)?.children).toBe(refused);
+    expect(await refusalOf(async () => {}, wider)).toBeNull();
+  });
+
   it("keeps the draft and shows the server's refusal beneath it", () => {
     const wider = { all_team_spaces: false, space_ids: [HERE, "spc_other"] };
     const { tree } = form({ draft: wider, error: "Connexion épinglée" });
@@ -263,20 +276,6 @@ describe("ConnectionShareEditor — the owner's save", () => {
     render(<Probe />);
     return { save: found!, accessed };
   }
-
-  it("answers a refused save in the popover instead of leaving it unhandled", async () => {
-    const sent: TeamReachAccess[] = [];
-    const { save } = onSaveOf({
-      onAccessChange: (next) => {
-        sent.push(next);
-        return Promise.reject(new ApiError("connection_pinned", "pinned", 409));
-      },
-    });
-    const next = { all_team_spaces: false, space_ids: [HERE, "spc_other"] };
-    save(next);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(sent).toEqual([next]);
-  });
 
   it("asks before saving an access that withdraws a space, and saves a wider one at once", () => {
     const narrow = onSaveOf({ access: { all_team_spaces: false, space_ids: [HERE, "spc_other"] } });

@@ -181,6 +181,11 @@ describe("what may be done to an OAuth client follows the server's verdict", () 
     });
   });
 
+  it("hides Delete from a caller who does not govern the client, even while its default is in use", () => {
+    const row = clientRow({ default_in_use: true, allowed_actions: [] });
+    expect(actionsOf(row).find((a) => a.id === "delete")?.hidden).toBe(true);
+  });
+
   it("disables Delete only on the row with a write in flight", () => {
     const row = clientRow();
     expect(

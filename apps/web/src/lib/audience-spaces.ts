@@ -12,7 +12,7 @@ import {
   runsIn,
   type ActivationRefusal,
 } from "./catalogue-gates";
-import { isListedSpace, type TeamSpace } from "./team-space";
+import type { TeamSpace } from "./team-space";
 import {
   chosenWhenTeamAxisOff,
   hasOrgAxis,
@@ -107,9 +107,6 @@ export type SaveStep =
   | { kind: "access"; access: ReachAccess }
   | { kind: "space"; spaceId: string; verb: "activate" | "deactivate" | "remove" };
 
-/** A listed personal space (an orphaned one shows to administrators); an unlisted space counts as team. */
-const isPersonalRow = (space: AudienceSpace) => isListedSpace(space) && space.personal;
-
 /** The placements that hold the package in a team space apart from its home, an offer's included. */
 const holdsPackage = (placement: LibraryPlacement | undefined) =>
   !!placement &&
@@ -155,13 +152,11 @@ export function audiencePlan(
     row.placements.find((entry) => entry.space_id === spaceId);
   const rows: AudienceSpaceRow[] = ordered.map((space) => {
     const placement = placementOf(space.id);
-    const teamRow = !isPersonalRow(space);
-    const projected = projectedAfter(placement, chosen, choosable || !teamRow);
+    const projected = projectedAfter(placement, chosen, choosable);
     const { verb, refusal } = spaceVerb(row, space, placement, projected);
     // The access names team spaces only; under the team axis a space is only switched on or off.
     const removable =
       choosable &&
-      teamRow &&
       !chosen.all_team_spaces &&
       mayRemoveFromSpace(row, space.id, ["shared", "organization"]);
     const tick = verb ? ticks[space.id] : undefined;
@@ -172,7 +167,7 @@ export function audiencePlan(
           ? verb
           : null;
     const unplaced = !placement || placement.state === "none";
-    const joins = choosable && (write === "share" || (write === "activate" && unplaced && teamRow));
+    const joins = choosable && (write === "share" || (write === "activate" && unplaced));
     const after = write ? AFTER_VERB[write] : projected;
     return {
       ...space,
@@ -193,12 +188,7 @@ export function audiencePlan(
   const leaving = choosable && current.all_team_spaces && !chosen.all_team_spaces;
   const holders = leaving
     ? rows
-        .filter(
-          (entry) =>
-            !isPersonalRow(entry) &&
-            entry.id !== row.home_space_id &&
-            holdsPackage(placementOf(entry.id)),
-        )
+        .filter((entry) => entry.id !== row.home_space_id && holdsPackage(placementOf(entry.id)))
         .map((entry) => entry.id)
     : [];
   const nextIds = new Set(chosenWhenTeamAxisOff(current.space_ids, holders));
@@ -250,10 +240,7 @@ export function audiencePlan(
      * of the space's own (it stands whatever the access) aside.
      */
     teamSpaces: rows.filter(
-      (entry) =>
-        !isPersonalRow(entry) &&
-        entry.id !== row.home_space_id &&
-        placementOf(entry.id)?.via !== "system",
+      (entry) => entry.id !== row.home_space_id && placementOf(entry.id)?.via !== "system",
     ),
     steps: [
       ...(access ? [{ kind: "access" as const, access }] : []),

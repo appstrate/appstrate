@@ -24,7 +24,7 @@ function requested(next: ReachAccess) {
   let confirm: Confirm | null = null;
   let fired = false;
   function Probe() {
-    const gate = useNarrowingGate(STORED, TEAMS, (value: ReachAccess) => saved.push(value), {
+    const gate = useNarrowingGate(STORED, TEAMS, (value: ReachAccess) => void saved.push(value), {
       consequence: "…",
     });
     // A render-phase update: the component renders again with the gate's state set.
