@@ -256,11 +256,13 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    `SpaceTileStack`; the integrations an agent connects to, on its card, its row or a run's line in the chat, with
    `IntegrationLogoStack` (`@appstrate/ui/components/integration-logo-stack`). Both are `TileStack`
    (`@appstrate/ui/components/tile-stack`), the one overlapping
-   stack: a new kind of stacked tile renders through it, never a stack of its own. A per-space
-   section or tab shown in the mode opens with the space it is read in (`ConfigurationSpace`,
-   `components/configuration-space.tsx`: the working space when the header names it,
-   « Configurer dans {space} » for the one other, the menu of several), entered through the
-   page's `useSpaceEntry`.
+   stack: a new kind of stacked tile renders through it, never a stack of its own. A package's
+   settings never ask for a space: the switcher decides the level (`useSettingLevel`,
+   `hooks/use-org-package-settings.ts`). In « Tous les espaces » a settings section edits the
+   ORGANIZATION's value, which every space inherits (read as text without the org permission);
+   with a space selected, the space's own. What is only ever a space's (an agent's connections,
+   an integration's default connection and exceptions) is one plain sentence in the mode, saying
+   it is set in each space: no picker, no button.
 3. **The band** between the header and the tabs, for a **present state that
    blocks and asks for an act** only: a model missing, an agent switched off
    here (`AgentInactiveAlert`), a schedule the platform disabled. An `Alert`
@@ -370,7 +372,11 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   deletion). A control that stays visible but dead is for a right the person lacks, with its
   reason (section 11), not for a setting the object cannot have.
 - "Inherit" is always an explicit option and names what it inherits
-  (« Hériter (Mistral Medium) »).
+  (« Hériter (Mistral Medium) »). A space's model, proxy and run size name the level above them,
+  « Hériter de l’organisation (X) », X being the organization's choice for the package, else its
+  default (`inheritOptionLabel`, `lib/setting-level.ts`, the one source of the wording); a space's
+  empty input reads the organization's value as its placeholder, and a block the organization
+  set reads « Imposé par l’organisation », disabled.
 - **An auth's default OAuth client** (`DefaultClientField`,
   `integration-detail/default-client-field.tsx`): two select fields above the clients table,
   applied at once with `SaveFeedback`. The space's (« Client par défaut de cet espace »: its own

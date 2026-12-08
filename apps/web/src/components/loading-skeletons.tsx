@@ -48,18 +48,7 @@ import { useCurrentOrgId } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
 import { useChatFilter } from "../modules/chat/use-chat-runtime";
 import { useListView } from "../stores/list-view-store";
-import { useAdmittingSpaces, useHereSpaceId, useOverviewMode } from "../hooks/use-overview-mode";
-import {
-  agentSectionVisible,
-  isSpaceSetting,
-  resolveAgentSettingsSection,
-  SECTION_PERMISSION,
-} from "../lib/agent-settings-sections";
-import {
-  isIntegrationSpaceSection,
-  resolveIntegrationSettingsSection,
-} from "../lib/integration-settings-sections";
-import { useSpacesFor } from "../hooks/use-space-action";
+import { useHereSpaceId, useOverviewMode } from "../hooks/use-overview-mode";
 import { CardGridSkeleton } from "./card-grid";
 import { FileTileSkeleton } from "./file-tile";
 import { ShellHeaderActions } from "./shell-header-slots";
@@ -201,16 +190,6 @@ function useOpenTab(): string {
   return useLocation().hash.replace(/^#/, "");
 }
 
-/** The space a per-space tab is read in (`ConfigurationSpace`): its label, then its button. */
-function SpaceLineBlocks() {
-  return (
-    <div className="mb-6 flex min-h-8 items-center gap-2">
-      <SkeletonLine className="w-36 text-sm" />
-      <Skeleton className="h-8 w-32" />
-    </div>
-  );
-}
-
 /** {@link ListTabBlocks} on its own, while a tab's rows load inside the page. */
 export function ListTabSkeleton() {
   return (
@@ -222,16 +201,13 @@ export function ListTabSkeleton() {
 
 /** A list tab (runs, connections, usage): its toolbar over the table's own card. */
 function ListTabBlocks({
-  spaceLine = false,
   footerLine = false,
 }: {
-  spaceLine?: boolean;
   /** The one line under the table: an integration's default account (`DefaultConnectionLine`). */
   footerLine?: boolean;
 }) {
   return (
     <>
-      {spaceLine && <SpaceLineBlocks />}
       <ToolbarBlocks columns />
       <TableBlocks framed />
       {footerLine && <SkeletonLine className="mt-4 w-72 text-sm" />}
@@ -240,59 +216,10 @@ function ListTabBlocks({
 }
 
 /**
- * Whether a package's open tab starts with the space it is read in, in « Tous les espaces »
- * (`ConfigurationSpace`): the section the page opens (its own resolver, from the reader's grants
- * in any space, before the detail says which spaces are the package's), when it asks a permission
- * of its space: always for an agent's setting set there, else when the working space refuses it;
- * an integration's Connexions, and its Authentification or Accès.
- */
-function useOpensWithSpaceLine(type: PackageType, tab: string): boolean {
-  const { on } = useOverviewMode();
-  const { can } = usePermissions();
-  const search = new URLSearchParams(useLocation().search);
-  const configures = useSpacesFor({ permission: "agents:configure" }).offered;
-  const readsIntegrations = useSpacesFor({ permission: "integrations:read" }).offered;
-  const readsAgent = useSpacesFor({ permission: "agents:read" }).offered;
-  const readsSchedules = useAdmittingSpaces("schedules").length > 0;
-  const configuresIntegration = useSpacesFor({ permission: "integrations:configure" }).offered;
-  if (!on) return false;
-  if (type === "agent" && tab === "settings") {
-    const grants: Record<string, boolean> = {
-      "agents:configure": configures,
-      "integrations:read": readsIntegrations,
-      "agents:read": readsAgent,
-    };
-    // An organization agent, its definition read only: what most readers open.
-    const sectionGrants = {
-      grants: (permission: string) => !!grants[permission],
-      readsSchedules,
-      canEditDefinition: false,
-      isSystem: false,
-    };
-    const section = resolveAgentSettingsSection(search.get("agentSettings"), sectionGrants);
-    const permission = SECTION_PERMISSION[section];
-    return (
-      !!permission &&
-      agentSectionVisible(section, sectionGrants) &&
-      (isSpaceSetting(section) || !can(permission))
-    );
-  }
-  if (type !== "integration") return false;
-  if (tab !== "settings") return false;
-  // A section named in the address exists: the rail offers it.
-  const section = resolveIntegrationSettingsSection(search.get("integrationSettings"), {
-    canConfigure: configuresIntegration,
-    isOwned: true,
-    hasDefinition: true,
-  });
-  return isIntegrationSpaceSection(section);
-}
-
-/**
  * A framed two-pane tab (settings, a run's results): `AgentDetailSplit`'s rail beside its section,
  * in the tab panel's card.
  */
-function RailPanelBlocks({ spaceLine = false }: { spaceLine?: boolean }) {
+function RailPanelBlocks() {
   return (
     <Card className="@container/split overflow-hidden">
       <div className="grid min-h-[610px] grid-cols-1 @xl/split:grid-cols-[14rem_minmax(0,1fr)]">
@@ -307,7 +234,6 @@ function RailPanelBlocks({ spaceLine = false }: { spaceLine?: boolean }) {
             <Skeleton className="h-11 w-full" />
           </div>
           <div className="p-6">
-            {spaceLine && <SpaceLineBlocks />}
             {/* The open section's `SettingsHeading` (title over its hint), then its rows. */}
             <header className="mb-6">
               <SkeletonLine className="w-32 text-xl font-semibold" />
@@ -398,7 +324,6 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
   const listCrumb = usePackageListCrumb(type);
   const title = useCachedPackageName(type, packageId);
   const tab = useOpenTab();
-  const spaceLine = useOpensWithSpaceLine(type, tab);
   const { on: overview } = useOverviewMode();
   return (
     <DetailPageSkeleton
@@ -411,12 +336,11 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
       spaces
       panel={
         tab === "settings" ? (
-          <RailPanelBlocks spaceLine={spaceLine} />
+          <RailPanelBlocks />
         ) : tab === "memory" ? (
           <MemoryTabBlocks />
         ) : tab === "runs" || tab === "connections" || tab === "usedBy" ? (
           <ListTabBlocks
-            spaceLine={spaceLine}
             footerLine={type === "integration" && tab === "connections" && !overview}
           />
         ) : type === "agent" ? (

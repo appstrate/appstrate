@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * An agent's settings sections: the rail's order, which are a space's, which one opens. Read by
- * the settings view and by its skeleton (`loading-skeletons.tsx`), which must not load the view
- * to draw it.
- */
+/** An agent's settings sections: the rail's order, which are a space's, which one opens. */
 
 import { AGENT_DEFINITION_SECTIONS, type AgentSettingsSection } from "./settings-section-href";
 

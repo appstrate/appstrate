@@ -12,6 +12,7 @@ export function InputFieldRow({
   fieldKey,
   wrapper,
   value,
+  placeholder,
   disabled,
   labels,
   upload,
@@ -22,6 +23,8 @@ export function InputFieldRow({
   fieldKey: string;
   wrapper: SchemaWrapper;
   value: unknown;
+  /** Read in the empty field: the value it takes when left empty. */
+  placeholder?: string;
   disabled?: boolean;
   labels: ReturnType<typeof useSchemaFormLabels>;
   upload: ReturnType<typeof useUploadClient>;
@@ -35,7 +38,18 @@ export function InputFieldRow({
   // means "not decided — ask at launch", not "invalid".
   const fieldSchema = { ...subset.schema };
   delete fieldSchema.required;
-  const fieldWrapper: SchemaWrapper = { ...subset, schema: fieldSchema };
+  const fieldWrapper: SchemaWrapper = {
+    ...subset,
+    schema: fieldSchema,
+    ...(placeholder === undefined
+      ? {}
+      : {
+          ui_hints: {
+            ...subset.ui_hints,
+            [fieldKey]: { ...subset.ui_hints?.[fieldKey], placeholder },
+          },
+        }),
+  };
 
   return (
     <div className="flex flex-col gap-1.5" data-testid={`input-setting-${fieldKey}`}>

@@ -619,16 +619,13 @@ describe("IntegrationToolPolicySection", () => {
     expect(html).not.toContain("integration-tool-policy");
   });
 
-  it("frames the table with the banner, and draws no notice while the policy loads", () => {
+  it("draws the table and no notice while the policy loads", () => {
     const html = render(
-      <IntegrationToolPolicySection
-        access={{ packageId: "@acme/crm", review: true, banner: <i data-testid="banner" /> }}
-        tools={tools}
-      >
+      <IntegrationToolPolicySection access={{ packageId: "@acme/crm", review: true }} tools={tools}>
         {table}
       </IntegrationToolPolicySection>,
     );
-    expect(html.indexOf('data-testid="banner"')).toBeLessThan(html.indexOf('data-testid="table"'));
+    expect(html).toContain('data-testid="table"');
     expect(html).not.toContain("tool-review-notice");
   });
 });

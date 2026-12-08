@@ -735,11 +735,13 @@ export interface AgentDetail {
    * The agent's single parameter schema plus the per-space layers the
    * launch form needs: `values` are the editor's stored defaults (layer 2 of
    * the input resolution) and `locked_fields` the fields it froze — not asked
-   * at launch, and refused if a caller sets them.
+   * at launch, and refused if a caller sets them. `organization.values` are
+   * the organization's, which a field the space leaves unset takes at launch.
    */
   input: SchemaWrapper & {
     values: Record<string, unknown>;
     locked_fields: string[];
+    organization: { values: Record<string, unknown> };
   };
   output?: SchemaWrapper;
   running_runs: number;

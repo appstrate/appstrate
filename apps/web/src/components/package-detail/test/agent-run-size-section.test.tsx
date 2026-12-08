@@ -60,6 +60,7 @@ function renderSection(state: {
     {
       ...body,
       applied,
+      organization: { run_size: null },
       sizes: SIZES.map((s) => ({
         ...s,
         allowed:
@@ -94,7 +95,7 @@ describe("RunSizeSection ceiling hint", () => {
     expect(html).toContain("les exécutions utilisent la taille M.");
   });
 
-  it("shows no hint when nothing is stored, and the default option names the default size", () => {
+  it("shows no hint when nothing is stored, and the inherit option names the size runs get", () => {
     const html = renderSection({
       run_size: null,
       effective_size: "s",
@@ -102,7 +103,7 @@ describe("RunSizeSection ceiling hint", () => {
       ceiling: "s",
     });
     expect(html).not.toContain(HINT);
-    expect(html).toContain("Par défaut (S ");
+    expect(html).toContain("Hériter de l’organisation (S ");
   });
 });
 

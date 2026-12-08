@@ -68,8 +68,6 @@ export interface ToolPolicyAccess {
   organization?: boolean;
   /** Present when the reader edits the draft: tools can be declared in the integration. */
   declaration?: ToolDeclaration;
-  /** Drawn above the table: the space the decisions are for, and why they may be out of reach. */
-  banner?: ReactNode;
 }
 
 /** What the tools table takes from the policy: entries for its menus, rows it lacks. */
@@ -200,10 +198,15 @@ export function IntegrationToolPolicySection({
   tools: readonly CatalogRow[];
   children: (controls: ToolPolicyControls) => ReactNode;
 }) {
-  // Only the decisions read the policy (the space's read carries the organization's rows too):
-  // declaring works from the catalog alone.
+  // Only the decisions read the policy: the space's read carries the organization's rows too, so
+  // the organization's own is read where the space decides nothing. Declaring works from the
+  // catalog alone.
   const decides = !!access && (access.review || !!access.organization);
-  const query = useIntegrationToolPolicy(access?.packageId, decides);
+  const query = useIntegrationToolPolicy(
+    access?.packageId,
+    decides,
+    access?.review ? "space" : "organization",
+  );
   const space = useIntegrationToolPolicyActions(access?.packageId ?? "", "space");
   const organization = useIntegrationToolPolicyActions(access?.packageId ?? "", "organization");
   if (!access) return children(NO_CONTROLS);
@@ -214,7 +217,6 @@ export function IntegrationToolPolicySection({
       tools={tools}
       review={access.review}
       declaration={access.declaration}
-      banner={access.banner}
       space={space}
       organization={access.organization ? organization : undefined}
     >
@@ -224,7 +226,7 @@ export function IntegrationToolPolicySection({
 }
 
 /**
- * The section's structure: the banner, the notice counting the tools that wait (with the way into
+ * The section's structure: the notice counting the tools that wait (with the way into
  * their review), the table `children` draws with the controls, then the review dialog.
  */
 export function ToolPolicyView({
@@ -233,7 +235,6 @@ export function ToolPolicyView({
   tools,
   review,
   declaration,
-  banner,
   space,
   organization,
   children,
@@ -245,7 +246,6 @@ export function ToolPolicyView({
   /** Approve, block and the review: the space's decisions. */
   review: boolean;
   declaration?: ToolDeclaration;
-  banner?: ReactNode;
   /** The working space's writes. */
   space: ToolPolicyWrites;
   /** The organization's writes, offered to a holder of `org-integrations:configure`. */
@@ -436,7 +436,6 @@ export function ToolPolicyView({
 
   return (
     <div className="flex flex-col gap-4" data-testid="integration-tool-policy">
-      {banner}
       {decides && !policy && error ? <ErrorState error={error} /> : null}
       {items.length > 0 && (
         <Alert

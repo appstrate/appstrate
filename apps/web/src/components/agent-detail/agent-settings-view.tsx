@@ -22,9 +22,7 @@ import type { Versioned } from "../../hooks/use-packages";
 import { RoleLimitNotice } from "../role-limit-notice";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useAdmittingSpaces, useOverviewMode } from "../../hooks/use-overview-mode";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useSpacesFor } from "../../hooks/use-space-action";
-import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import {
   AGENT_DEFINITION_SECTIONS,
   type AgentDefinitionSection,
@@ -41,7 +39,7 @@ import {
   SECTION_PERMISSION,
 } from "../../lib/agent-settings-sections";
 import { SettingsRailView } from "../settings/settings-rail-view";
-import { AgentConfigurationSpace, AgentConfigurationView } from "./agent-configuration-view";
+import { AgentConfigurationView } from "./agent-configuration-view";
 import { EditorPanelSkeleton } from "../loading-skeletons";
 import {
   PackageCommonSection,
@@ -95,16 +93,16 @@ export function AgentSettingsView({
 }) {
   const { t } = useTranslation("agents");
   const { can } = usePermissions();
-  const workingSpaceId = useCurrentSpaceId();
-  const spaceLabelOf = useSpaceLabelOf();
   // In « Tous les espaces » a section opens where some space of the agent's grants it: a space
-  // setting among its active spaces (the header's tiles), the others among its readable
-  // placements; the schedules, which span spaces, where some space admits their list. With a
-  // space selected, each is that space's verdict.
+  // setting among its active spaces (the header's tiles), and for whoever sets the organization's
+  // level; the others among its readable placements; the schedules, which span spaces, where some
+  // space admits their list. With a space selected, each is that space's verdict.
   const { on: overview } = useOverviewMode();
   const scheduleSpaces = useAdmittingSpaces("schedules");
   const readsSchedules = overview ? scheduleSpaces.length > 0 : can("schedules:read");
-  const configures = useSpacesFor({ permission: "agents:configure" }, detail.space_ids).offered;
+  const configures =
+    useSpacesFor({ permission: "agents:configure" }, detail.space_ids).offered ||
+    (overview && can("org-agents:configure"));
   const readsIntegrations = useSpacesFor(
     { permission: "integrations:read" },
     detail.space_ids,
@@ -154,39 +152,12 @@ export function AgentSettingsView({
     >
       {({ active, file, href }) => {
         const permission = SECTION_PERMISSION[active];
-        const placements = isSpaceSetting(active) ? detail.space_ids : detail.read_space_ids;
-        const shownFrom = !!workingSpaceId && placements.includes(workingSpaceId);
-        // In the mode, a section another space opens, from a space the header does not name or
-        // whose role refuses it: the space to show it from comes first.
-        const elsewhere =
-          overview &&
-          visible(active) &&
-          !!permission &&
-          ((isSpaceSetting(active) && !shownFrom) || !can(permission));
-        if (elsewhere) {
-          return (
-            <div className="p-6">
-              <AgentConfigurationSpace
-                packageId={packageId}
-                spaceIds={placements}
-                permission={permission}
-              />
-              {/* The working space is named only where the page shows it. */}
-              {shownFrom ? (
-                <RoleLimitNotice>
-                  {t("detail.roleLimit.sectionIn", {
-                    space: spaceLabelOf(workingSpaceId) ?? "",
-                  })}
-                </RoleLimitNotice>
-              ) : (
-                <p className="text-muted-foreground text-sm">
-                  {t("detail.configuration.pickSpaceHint")}
-                </p>
-              )}
-            </div>
-          );
-        }
-        return !visible(active) ? (
+        // In the mode, a section read in a space (files, versions) is read in the working one,
+        // hidden: its role decides, as with a space selected.
+        const refused =
+          !visible(active) ||
+          (overview && !!permission && !isSpaceSetting(active) && !can(permission));
+        return refused ? (
           <div className="p-6">
             <RoleLimitNotice>
               {t(
@@ -220,7 +191,6 @@ export function AgentSettingsView({
             isHistorical={isHistorical}
             // Past the branches above, only configuration sections remain.
             section={active as ConfigurationSection}
-            permission={permission}
           />
         );
       }}

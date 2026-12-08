@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { OptionSelect } from "@/components/app-ui/option-select";
 import { SaveFeedback } from "../settings/save-feedback";
 import { useUpdateIntegrationSettings } from "../../hooks/use-integrations";
+import { useSettingLevel, useUpdateOrgPackageSettings } from "../../hooks/use-org-package-settings";
 import { OrgDefaultSection } from "./org-default-section";
 import { PinManagementSection } from "./pin-management-section";
 
@@ -13,74 +14,157 @@ import { PinManagementSection } from "./pin-management-section";
  * when one is created (`scopeSets`), the space's default and the per-agent exceptions. Set by a
  * configurer.
  *
- * `existingOnly` (no authentication method left): the default and the exceptions show only what
- * is stored, so a configurer can still remove it.
+ * In « Tous les espaces » who may create a connection is the organization's (it holds in every
+ * space, which cannot lift it), and the default and the exceptions, each space's own, are only
+ * said to be set there. `existingOnly` (no authentication method left): the default and the
+ * exceptions show only what is stored, so a configurer can still remove it.
  */
 export function AccessRulesSection({
   packageId,
-  blockUserConnections,
+  blocked,
+  blockedByOrganization,
   existingOnly = false,
   scopeSets,
 }: {
   packageId: string;
-  blockUserConnections: boolean;
+  /** In force in the working space: it or its organization blocks members' own connections. */
+  blocked: boolean;
+  blockedByOrganization: boolean;
   existingOnly?: boolean;
   scopeSets?: ReactNode;
 }) {
+  const { t } = useTranslation("settings");
+  const { level, canWrite } = useSettingLevel("org-integrations:configure");
   return (
     <div className="flex flex-col gap-8" data-testid="access-rules-section">
-      <BlockUserConnectionsToggle packageId={packageId} initialBlocked={blockUserConnections} />
+      {level === "organization" ? (
+        <OrgBlockToggle packageId={packageId} blocked={blockedByOrganization} canWrite={canWrite} />
+      ) : (
+        <SpaceBlockToggle packageId={packageId} blocked={blocked} imposed={blockedByOrganization} />
+      )}
       {scopeSets}
-      <OrgDefaultSection packageId={packageId} existingOnly={existingOnly} />
-      <PinManagementSection packageId={packageId} existingOnly={existingOnly} />
+      {level === "organization" ? (
+        <p className="text-muted-foreground text-sm" data-testid="connection-rules-per-space">
+          {t("integration.config.connectionRulesPerSpace")}
+        </p>
+      ) : (
+        <>
+          <OrgDefaultSection packageId={packageId} existingOnly={existingOnly} />
+          <PinManagementSection packageId={packageId} existingOnly={existingOnly} />
+        </>
+      )}
     </div>
   );
 }
 
-function BlockUserConnectionsToggle({
+/** The working space's block, or the organization's it cannot lift. */
+function SpaceBlockToggle({
   packageId,
-  initialBlocked,
+  blocked,
+  imposed,
 }: {
   packageId: string;
-  initialBlocked: boolean;
+  blocked: boolean;
+  imposed: boolean;
+}) {
+  const update = useUpdateIntegrationSettings();
+  // A pending write reads the about-to-be-applied value, idle the latest fetched one.
+  const shown =
+    update.isPending && update.variables?.params.path.packageId === packageId
+      ? update.variables.body.block_user_connections
+      : blocked;
+  return (
+    <BlockUserConnectionsField
+      blocked={shown}
+      imposed={imposed}
+      canWrite
+      mutation={update}
+      onChange={(next) =>
+        update.mutate({
+          params: { path: { packageId } },
+          body: { block_user_connections: next },
+        })
+      }
+    />
+  );
+}
+
+/** The organization's block, read as text without `org-integrations:configure`. */
+function OrgBlockToggle({
+  packageId,
+  blocked,
+  canWrite,
+}: {
+  packageId: string;
+  blocked: boolean;
+  canWrite: boolean;
+}) {
+  const update = useUpdateOrgPackageSettings(packageId);
+  const shown = update.isPending
+    ? (update.variables?.body.block_user_connections ?? blocked)
+    : blocked;
+  return (
+    <BlockUserConnectionsField
+      blocked={shown}
+      imposed={false}
+      canWrite={canWrite}
+      mutation={update}
+      onChange={(next) => update.set({ block_user_connections: next })}
+    />
+  );
+}
+
+function BlockUserConnectionsField({
+  blocked,
+  imposed,
+  canWrite,
+  mutation,
+  onChange,
+}: {
+  blocked: boolean;
+  /** The organization blocks them: the space's own choice no longer counts. */
+  imposed: boolean;
+  canWrite: boolean;
+  mutation: { isPending: boolean; isSuccess: boolean; isError: boolean };
+  onChange: (blocked: boolean) => void;
 }) {
   const { t } = useTranslation("settings");
-  const updateSettings = useUpdateIntegrationSettings();
-  // Drives the control from server state. A pending mutation reads the
-  // about-to-be-applied value, idle reads the latest fetched value.
-  const blocked =
-    updateSettings.isPending && updateSettings.variables?.params.path.packageId === packageId
-      ? updateSettings.variables.body.block_user_connections
-      : initialBlocked;
+  const options = imposed
+    ? [{ value: "organization", label: t("integration.admin.creation.organization") }]
+    : (["admins", "members"] as const).map((value) => ({
+        value,
+        label: t(`integration.admin.creation.${value}`),
+      }));
+  const value = imposed ? "organization" : blocked ? "admins" : "members";
   return (
     <div className="grid gap-6 md:grid-cols-2" data-testid="block-user-connections-section">
       <div className="min-w-0">
         <p id="account-creation-label" className="mb-3 text-sm font-medium">
           {t("integration.admin.creation.title")}
         </p>
-        <OptionSelect
-          value={blocked ? "admins" : "members"}
-          disabled={updateSettings.isPending}
-          onValueChange={(value) =>
-            updateSettings.mutate({
-              params: { path: { packageId } },
-              body: { block_user_connections: value === "admins" },
-            })
-          }
-          aria-labelledby="account-creation-label"
-          data-testid="block-user-connections-toggle"
-          options={(["admins", "members"] as const).map((value) => ({
-            value,
-            label: t(`integration.admin.creation.${value}`),
-          }))}
-        />
-        <div className="mt-1.5">
-          <SaveFeedback
-            pending={updateSettings.isPending}
-            success={updateSettings.isSuccess}
-            error={updateSettings.isError}
-          />
-        </div>
+        {canWrite ? (
+          <>
+            <OptionSelect
+              value={value}
+              disabled={imposed || mutation.isPending}
+              onValueChange={(next) => onChange(next === "admins")}
+              aria-labelledby="account-creation-label"
+              data-testid="block-user-connections-toggle"
+              options={options}
+            />
+            <div className="mt-1.5">
+              <SaveFeedback
+                pending={mutation.isPending}
+                success={mutation.isSuccess}
+                error={mutation.isError}
+              />
+            </div>
+          </>
+        ) : (
+          <p className="text-sm" data-testid="block-user-connections-toggle">
+            {options.find((option) => option.value === value)?.label}
+          </p>
+        )}
       </div>
     </div>
   );

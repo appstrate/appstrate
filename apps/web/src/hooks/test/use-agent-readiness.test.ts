@@ -69,7 +69,12 @@ function agent(over: Partial<AgentDetail> = {}): AgentDetail {
     color: null,
     source: "local",
     dependencies: { skills: [], integrations: [] },
-    input: { schema: { type: "object", properties: {} }, values: {}, locked_fields: [] },
+    input: {
+      schema: { type: "object", properties: {} },
+      values: {},
+      locked_fields: [],
+      organization: { values: {} },
+    },
     running_runs: 0,
     last_run: null,
     prompt: "Do the thing.",
