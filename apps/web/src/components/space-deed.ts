@@ -4,8 +4,7 @@
  * A deed that acts in one space (an Actions menu entry, a page button). With a space selected it
  * acts there under its own label. In « Tous les espaces » it asks which space: one possible space
  * is one click labelled « X dans {space} », several open the menu of them (`SpaceChoiceSubmenu`,
- * `SpaceChoiceDropdown`) labelled « X dans… », none hides it. Placing a package is not one: in
- * the mode it is « Accès », which decides every space at once.
+ * `SpaceChoiceDropdown`) labelled « X dans… », none hides it.
  */
 
 import type { TFunction } from "i18next";

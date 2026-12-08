@@ -257,12 +257,16 @@ export function libraryRow(
 /**
  * What `/api/library` says to the reader across spaces: `audience`, « Gérer l'accès… » is theirs
  * (`mayOpenAudience`, the one criterion of the page's menu and its availability card);
- * `activatable`, somewhere it does not run they may switch it on. `enabled: false` reads nothing:
- * both are `false`.
+ * `activatable`, somewhere it does not run they may switch it on; `activatableIn` and
+ * `deactivatableIn`, the spaces a switch acts in at once (one where activating asks the audience
+ * first is « Accès »'s, {@link audienceAsked}). `enabled: false` reads nothing: all are empty.
  */
 export function usePackageAcrossSpaces(packageId: string, { enabled = true } = {}) {
   const { data, isLoading } = useCatalogueLibrary({ enabled });
+  const { data: spaces } = useSpaces();
   const row = enabled ? libraryRow(data, packageId) : undefined;
+  const spacesWhere = (switches: (row: LibraryPackageItem, spaceId: string) => boolean) =>
+    row ? (spaces ?? []).filter((space) => switches(row, space.id)) : [];
   return {
     loading: isLoading,
     audience: !!row && mayOpenAudience(row),
@@ -271,6 +275,13 @@ export function usePackageAcrossSpaces(packageId: string, { enabled = true } = {
       row.activation.some(
         ({ spaceId }) => !runsIn(row, spaceId) && activationGate(row, spaceId, true).allowed,
       ),
+    activatableIn: spacesWhere((pkg, spaceId) => {
+      const gate = activationGate(pkg, spaceId, true);
+      return !runsIn(pkg, spaceId) && gate.allowed && !audienceAsked(pkg, gate, pkg);
+    }),
+    deactivatableIn: spacesWhere(
+      (pkg, spaceId) => runsIn(pkg, spaceId) && activationGate(pkg, spaceId, false).allowed,
+    ),
   };
 }
 

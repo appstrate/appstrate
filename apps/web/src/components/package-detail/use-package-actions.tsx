@@ -40,7 +40,13 @@ import { usePackageActivationFlow } from "../package-audience/use-package-activa
 import { useCatalogueEntry } from "./catalogue-link";
 import { menuSections, type PackageMenuEntry } from "./package-menu";
 import { usePackageAcrossSpaces, usePackagePlacement } from "../../hooks/use-library";
-import { deedEntry, deedOfAction, spaceDeedLabels, type SpaceDeed } from "../space-deed";
+import {
+  deedEntry,
+  deedInSpaces,
+  deedOfAction,
+  spaceDeedLabels,
+  type SpaceDeed,
+} from "../space-deed";
 
 /**
  * What the menu reads off the detail response: the home verdicts gating each act, and the facts
@@ -106,8 +112,9 @@ export interface PackageActionsDropdownProps {
 
 /**
  * The menu's sections and the dialogs its entries open. With a working space every deed acts
- * there; in « Tous les espaces » a deed naming no space asks it (`SpaceDeed`), except placing the
- * package: there « Gérer l'accès… » alone decides every space it runs in.
+ * there; in « Tous les espaces » a deed naming no space asks it (`SpaceDeed`): switching the
+ * package on or off acts in the space picked without entering it, and « Gérer l'accès… » decides
+ * where it is offered.
  */
 export function usePackageActions({
   packageId,
@@ -171,7 +178,7 @@ export function usePackageActions({
     type === "agent" &&
     (overview ? !inFlight.isError && inFlight.total !== 0 : (detail?.running_runs ?? 0) > 0);
 
-  // The placement deeds act in the working space; in « Tous les espaces » they are the dialog's.
+  // The placement deeds act in the working space; in « Tous les espaces », in the space picked.
   const placement = usePackagePlacement(packageId, { enabled: !overview });
   // « Gérer l'accès… »: `mayOpenAudience` on the organization library row, as the availability
   // card's « Modifier ». The detail carries the facts that open it alone (`homeOpensAudience`):
@@ -184,7 +191,9 @@ export function usePackageActions({
       home_shareable: detail.home_shareable,
       home_writable: detail.home_writable,
     });
-  const across = usePackageAcrossSpaces(packageId, { enabled: !!detail && !homeOpens });
+  const across = usePackageAcrossSpaces(packageId, {
+    enabled: !!detail && (overview || !homeOpens),
+  });
   const audienceOpen = homeOpens || across.audience;
   // A catalogue overlaid on this page reads the same parameter for its own package.
   const access = useUrlModalTarget(
@@ -193,16 +202,36 @@ export function usePackageActions({
     { ownsValue: (value) => value === packageId },
   );
   const activation = usePackageActivationFlow(packageId, { enabled: !overview });
-  const activate: SpaceDeed = {
-    offered: !overview && activation.mayActivate,
-    onSelect: () => activation.activate(),
-    disabled: activation.pending,
-  };
-  const deactivate: SpaceDeed = {
-    offered: placement.deactivatable,
-    onSelect: () => askConfirm(spaceId),
-    disabled: placement.pending,
-  };
+  const activate: SpaceDeed = overview
+    ? {
+        ...deedInSpaces(
+          true,
+          across.activatableIn,
+          spaceDeedLabels(t, "spaceChoice.activate", "spaceChoice.activateIn"),
+          (target) => placement.setActive(target, true),
+        ),
+        disabled: placement.pending,
+      }
+    : {
+        offered: activation.mayActivate,
+        onSelect: () => activation.activate(),
+        disabled: activation.pending,
+      };
+  const deactivate: SpaceDeed = overview
+    ? {
+        ...deedInSpaces(
+          true,
+          across.deactivatableIn,
+          spaceDeedLabels(t, "spaceChoice.deactivate", "spaceChoice.deactivateIn"),
+          askConfirm,
+        ),
+        disabled: placement.pending,
+      }
+    : {
+        offered: placement.deactivatable,
+        onSelect: () => askConfirm(spaceId),
+        disabled: placement.pending,
+      };
   const remove: SpaceDeed = {
     offered: placement.removable,
     onSelect: () => setRemoving(spaceId),

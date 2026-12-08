@@ -154,12 +154,12 @@ const disabledEntry = (html: string, id: string) =>
 const AUDIENCE = "access|Gérer l'accès…|";
 
 describe("the Actions menu in the mode", () => {
-  it("places the agent through « Gérer l'accès… » alone, for a placement-only reader", () => {
+  it("switches the agent on or off in a space it names, beside « Gérer l'accès… »", () => {
     const html = renderIn(true, <MenuProbe isActiveHere={false} />);
-    // Off in Atelier, running in Studio, not placed in Coffre: every placement deed is the
-    // dialog's, even where one space alone would fit.
-    expect(entry(html, "activate")).toBeNull();
-    expect(entry(html, "deactivate")).toBeNull();
+    // Off in Atelier, running in Studio, not placed in Coffre: on asks among the two spaces
+    // whose verdict allows it, off names the one space it runs in.
+    expect(entry(html, "activate")).toBe("Activer dans…|spc_a,spc_c");
+    expect(entry(html, "deactivate")).toBe("Désactiver dans Studio|");
     expect(entry(html, "remove-here")).toBeNull();
     // The reader does not share it (`home_shareable: false`), yet holds placement deeds.
     expect(html).toContain(`<li>${AUDIENCE}</li>`);
