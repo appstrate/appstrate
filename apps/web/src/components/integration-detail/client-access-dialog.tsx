@@ -20,6 +20,7 @@ import {
 import {
   accessAfterAxis,
   accessAfterToggle,
+  chosenSpaceRow,
   sameAccess,
   type ReachAccess,
 } from "../../lib/reach-axes";
@@ -27,8 +28,8 @@ import { useIntegrationHome, type IntegrationHome } from "./use-integration-home
 
 /**
  * « Gérer l'accès… » of one OAuth client: the personal spaces (none or all) and the team spaces
- * (every one, or those chosen) it serves, its integration's owner space first in its section,
- * ticked and locked (none for a platform integration), saved as one `PUT .../access` and
+ * (every one, ticked and locked, or those chosen) it serves, its integration's owner space first in
+ * its section, ticked and locked (none for a platform integration), saved as one `PUT .../access` and
  * confirmed first when it narrows. Both axes of the organization are
  * `org-integrations:configure`'s; the chosen team spaces are the integration's governor's alone.
  * The dialog holds the draft and reads the integration's home; the form renders them.
@@ -198,7 +199,7 @@ export function ClientAccessForm({
           testId: `oauth-client-access-team-${client.client_ref}`,
           rows: [
             ...(team ? [ownerRow(team)] : []),
-            ...teamSpaces.map((space) => ({ space, checked: draft.space_ids.includes(space.id) })),
+            ...teamSpaces.map((space) => ({ space, ...chosenSpaceRow(draft, space.id) })),
           ],
           onToggle: (spaceId, checked) => onDraftChange(accessAfterToggle(draft, spaceId, checked)),
         }}

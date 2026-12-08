@@ -62,16 +62,17 @@ describe("ReachEditor team axis", () => {
     expect(controls(withTeam({ all: true })).get("pick-axis")?.value).toBe("all");
   });
 
-  it("hides the list while every team space is on, and lists the rows otherwise", () => {
-    const off = html(base);
-    for (const part of [id("spc_studio"), id("spc_far"), "Studio", "Ailleurs", "Pas d'accès"])
-      expect(off).toContain(part);
-    expect(off).toContain("row-action");
-    // Listed spaces draw their tile, unlisted ones their plain name.
-    expect(off).toContain("Ailleurs");
-    const on = html(withTeam({ all: true }));
-    expect(on).not.toContain("Studio");
-    expect(on).not.toContain("Ailleurs");
+  it("lists the rows whatever the axis, each in the state its caller gives", () => {
+    for (const all of [false, true]) {
+      const out = html(withTeam({ all }));
+      for (const part of [id("spc_studio"), id("spc_far"), "Studio", "Ailleurs", "Pas d'accès"])
+        expect(out).toContain(part);
+      expect(out).toContain("row-action");
+      const tree = controls(withTeam({ all }));
+      expect(tree.get("pick-spc_studio")).toMatchObject({ checked: true });
+      expect(tree.get("pick-spc_studio")?.disabled).toBeFalsy();
+      expect(tree.get("pick-spc_far")).toMatchObject({ checked: false, disabled: true });
+    }
   });
 
   it("reports either side at once: the caller's save confirms", () => {
@@ -85,7 +86,9 @@ describe("ReachEditor team axis", () => {
 
   it("drops the pointer cursor on an axis the reader cannot move", () => {
     expect(html(base)).toContain("cursor-pointer");
-    expect(html(withTeam({ all: true, onAllChange: undefined }))).not.toContain("cursor-pointer");
+    // No rows: theirs carry a pointer of their own.
+    const frozen = withTeam({ all: true, onAllChange: undefined, rows: [] });
+    expect(html(frozen)).not.toContain("cursor-pointer");
   });
 
   it("names the chosen list and, without a title, the axis", () => {
@@ -193,12 +196,15 @@ describe("ReachEditor owner row", () => {
     expect(none.has("pick-empty")).toBe(true);
   });
 
-  it("stays alone under « every team space », with no search and no empty sentence", () => {
+  it("opens the list under « every team space », with its search", () => {
     const keys = [...controls(withTeam({ all: true, rows: many })).keys()];
-    expect(keys.filter((key) => /^pick-s\d|^pick-spc/.test(key))).toEqual(["pick-spc_home"]);
-    expect(keys).not.toContain("pick-search");
+    expect(keys.filter((key) => /^pick-s\d|^pick-spc/.test(key))).toEqual([
+      "pick-spc_home",
+      ...many.slice(1).map((row) => `pick-${row.space.id}`),
+    ]);
+    expect(keys).toContain("pick-search");
     expect(keys).not.toContain("pick-empty");
-    expect(html(withTeam({ all: true, rows: [OWNER, ...ROWS] }))).toContain("Qui modifie");
+    expect(html(withTeam({ all: true, rows: [] }))).toContain(t("reach.team.none"));
   });
 
   it("is no empty list on its own", () => {

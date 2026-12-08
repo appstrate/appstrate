@@ -4,6 +4,7 @@ import { describe, expect, it } from "bun:test";
 import {
   accessAfterAxis,
   accessAfterToggle,
+  chosenSpaceRow,
   chosenWhenTeamAxisOff,
   sameAccess,
   type ReachAccess,
@@ -109,5 +110,15 @@ describe("accessAfterToggle", () => {
     const draft: SubjectAccess = { all_team_spaces: true, space_ids: [] };
     expect(accessAfterToggle(draft, "c", true)).toEqual(draft);
     expect(accessAfterToggle(draft, "c", false)).toEqual(draft);
+  });
+});
+
+describe("chosenSpaceRow", () => {
+  it("ticks a chosen space, editable, and every space, locked, under the team axis", () => {
+    const chosen: SubjectAccess = { all_team_spaces: false, space_ids: ["a"] };
+    expect(chosenSpaceRow(chosen, "a")).toEqual({ checked: true, disabled: false });
+    expect(chosenSpaceRow(chosen, "b")).toEqual({ checked: false, disabled: false });
+    const all: SubjectAccess = { all_team_spaces: true, space_ids: [] };
+    expect(chosenSpaceRow(all, "b")).toEqual({ checked: true, disabled: true });
   });
 });

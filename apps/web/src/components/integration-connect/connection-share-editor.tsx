@@ -15,6 +15,7 @@ import { useNarrowingGate } from "../../hooks/use-narrowing-gate";
 import {
   accessAfterAxis,
   accessAfterToggle,
+  chosenSpaceRow,
   sameAccess,
   type TeamReachAccess,
 } from "../../lib/reach-axes";
@@ -223,9 +224,10 @@ export function ConnectionShareEditor({
 
 /**
  * The owner's popover body: the draft on the reach editor, then « Enregistrer », which hands the
- * whole access to `onSave`. Leaving « Tous les espaces d'équipe » ticks the stored choices and the
- * team spaces the owner may share into; a space it may not share into and does not hold stays
- * unticked and disabled. The caller holds the draft.
+ * whole access to `onSave`. Under « Tous les espaces d'équipe » every team space is ticked and
+ * locked; leaving it ticks the stored choices and the team spaces the owner may share into, and a
+ * space it may not share into and does not hold stays unticked and disabled. The caller holds the
+ * draft.
  */
 export function ConnectionAccessForm({
   connectionId,
@@ -269,11 +271,13 @@ export function ConnectionAccessForm({
           allHelp: t("integration.connection.share.allSummary"),
           rows: targets.map((space) => ({
             space,
-            checked: draft.all_team_spaces || draft.space_ids.includes(space.id),
-            ...(refusedOf(space.id) && {
-              disabled: true,
-              description: t("integration.connection.share.notShareable"),
-            }),
+            ...chosenSpaceRow(draft, space.id),
+            // Under the axis the connection is shared there whatever the owner may add.
+            ...(!draft.all_team_spaces &&
+              refusedOf(space.id) && {
+                disabled: true,
+                description: t("integration.connection.share.notShareable"),
+              }),
           })),
           onToggle: (spaceId, checked) => onDraftChange(accessAfterToggle(draft, spaceId, checked)),
           disabled: pending,

@@ -65,3 +65,14 @@ export function accessAfterToggle<A extends SubjectAccess>(
   const rest = draft.space_ids.filter((id) => id !== spaceId);
   return { ...draft, space_ids: checked ? [...rest, spaceId] : rest };
 }
+
+/**
+ * A team space's row of a subject that only reaches it, with nothing to switch there: under the
+ * team axis it is reached and nothing is left to choose, so ticked and locked.
+ */
+export function chosenSpaceRow(access: TeamReachAccess, spaceId: string) {
+  return {
+    checked: access.all_team_spaces || access.space_ids.includes(spaceId),
+    disabled: access.all_team_spaces,
+  };
+}

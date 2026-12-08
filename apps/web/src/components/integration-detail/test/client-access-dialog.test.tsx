@@ -254,11 +254,13 @@ describe("ClientAccessForm", () => {
     expect(drafts).toEqual([access(["spc_b", "spc_c"])]);
   });
 
-  it("keeps the home's locked row under « Tous les espaces d'équipe », alone", () => {
+  it("ticks and locks every team space under « Tous les espaces d'équipe », the home first", () => {
     const html = page(client({ all_team_spaces: true }));
-    expect(html).toContain(ROW(HOME));
     expect(html).toContain(OWNER);
-    expect(html).not.toContain(ROW("spc_b"));
+    expect(html.indexOf(ROW(HOME))).toBeLessThan(html.indexOf(ROW("spc_b")));
+    const found = rows(client({ all_team_spaces: true }));
+    for (const id of [HOME, "spc_b", "spc_c", "spc_hidden"])
+      expect(found.get(ROW(id))).toMatchObject({ checked: true, disabled: true });
   });
 
   it("leaves every team space to the integration's governor, with no grant asked there", () => {
@@ -278,7 +280,6 @@ describe("ClientAccessForm", () => {
   it("names the client's own sentence for every team space, not the packages'", () => {
     const html = page(client({ all_team_spaces: true }));
     expect(html).toContain(settingsFr["integration.clients.accessDialog.allTeamsSummary"]);
-    expect(html).not.toContain("oauth-client-access-team-icl_1-spc_b");
   });
 
   it("leaves the axes to the org's integration administrators, and says so", () => {

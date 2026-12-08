@@ -126,15 +126,15 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
     );
   });
 
-  it("offers no space to tick while the stored team axis covers them all", () => {
+  it("ticks and locks every space while the stored team axis covers them all", () => {
     const found = controls({
       ...base,
       access: { all_team_spaces: true, space_ids: [] },
       sharedSpaceIds: [HERE, "spc_other"],
     });
     expect(found.get(`${PICKER}-axis`)?.value).toBe("all");
-    expect(found.has(`${PICKER}-${HERE}`)).toBe(false);
-    expect(found.has(`${PICKER}-spc_other`)).toBe(false);
+    for (const id of [HERE, "spc_other"])
+      expect(found.get(`${PICKER}-${id}`)).toMatchObject({ checked: true, disabled: true });
   });
 
   it("leaves removing a space enabled under a lock: the owner's edits ignore it", () => {
@@ -209,6 +209,16 @@ describe("ConnectionAccessForm — the owner's draft", () => {
     const { tree, drafts } = form();
     choose(tree, "all");
     expect(drafts).toEqual([{ all_team_spaces: true, space_ids: [] }]);
+  });
+
+  it("ticks and locks every space under the axis, with no refusal and nothing a tick can write", () => {
+    const axis = { all_team_spaces: true, space_ids: [] };
+    const { tree, drafts } = form({ stored: STORED, draft: axis, shareableSpaceIds: [HERE] });
+    for (const id of [HERE, "spc_other"])
+      expect(tree.get(`${PICKER}-${id}`)).toMatchObject({ checked: true, disabled: true });
+    expect(formHtml({ draft: axis, shareableSpaceIds: [HERE] })).not.toContain(REASON);
+    (tree.get(`${PICKER}-spc_other`)?.onCheckedChange as (v: boolean) => void)(false);
+    expect(drafts.every((draft) => draft.space_ids.length === 0)).toBe(true);
   });
 
   it("leaving a stored axis ticks every team space it reached", () => {

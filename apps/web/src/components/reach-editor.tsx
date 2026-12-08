@@ -26,10 +26,7 @@ interface ReachRow {
   checked: boolean;
   /** This row alone cannot be changed (a space the reader may not act in). */
   disabled?: boolean;
-  /**
-   * The subject's owner space: « Espace propriétaire » under the name, kept by the search and under
-   * « every team space ».
-   */
+  /** The subject's owner space: « Espace propriétaire » under the name, kept by the search. */
   owner?: boolean;
   /** Follows the name (« Ici »). */
   marker?: ReactNode;
@@ -66,9 +63,8 @@ interface ReachTeam {
   onAllChange?: (all: boolean) => void;
   /** What « every team space » means for this subject, one sentence. */
   allHelp: string;
+  /** Shown whatever the axis: under « every team space » the caller ticks and locks what it covers. */
   rows: readonly ReachRow[];
-  /** The rows stay under « every team space »: each then switches its space on or off. */
-  rowsUnderAll?: boolean;
   onToggle: (spaceId: string, checked: boolean) => void;
   /** The spaces are still being read: the list is a skeleton, never an empty text. */
   loading?: boolean;
@@ -211,7 +207,6 @@ function TeamAxis({
   onAllChange,
   allHelp,
   rows,
-  rowsUnderAll = false,
   onToggle,
   loading = false,
   disabled = false,
@@ -223,14 +218,12 @@ function TeamAxis({
   const titleId = useId();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLocaleLowerCase();
-  const collapsed = all && !rowsUnderAll;
-  // The owner row stays whatever the query or the axis: the subject always reaches it.
-  const pool = collapsed ? rows.filter((row) => row.owner) : rows;
+  // The owner row stays whatever the query: the subject always reaches it.
   const shown = needle
-    ? pool.filter(
+    ? rows.filter(
         (row) => row.owner || spaceLabel(row.space, t).toLocaleLowerCase().includes(needle),
       )
-    : pool;
+    : rows;
   const empty = needle ? shown.every((row) => row.owner) : shown.length === 0;
   const list = shown.length > 0 && (
     <ul
@@ -294,35 +287,31 @@ function TeamAxis({
               ))}
             </RadioGroup>
           )}
-          {collapsed ? (
-            list
-          ) : (
-            <div className="flex flex-col gap-2">
-              {rows.length >= SEARCH_FROM && (
-                <Input
-                  type="search"
-                  className="h-8"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder={t("reach.team.search")}
-                  aria-label={t("reach.team.search")}
-                  data-testid={`${testId}-search`}
-                />
-              )}
-              {loading ? (
-                <TextSkeleton lines={3} />
-              ) : (
-                <>
-                  {list}
-                  {empty && (
-                    <p className="text-muted-foreground text-sm" data-testid={`${testId}-empty`}>
-                      {needle ? t("toolbar.noResults", { ns: "common" }) : t("reach.team.none")}
-                    </p>
-                  )}
-                </>
-              )}
-            </div>
-          )}
+          <div className="flex flex-col gap-2">
+            {rows.length >= SEARCH_FROM && (
+              <Input
+                type="search"
+                className="h-8"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={t("reach.team.search")}
+                aria-label={t("reach.team.search")}
+                data-testid={`${testId}-search`}
+              />
+            )}
+            {loading ? (
+              <TextSkeleton lines={3} />
+            ) : (
+              <>
+                {list}
+                {empty && (
+                  <p className="text-muted-foreground text-sm" data-testid={`${testId}-empty`}>
+                    {needle ? t("toolbar.noResults", { ns: "common" }) : t("reach.team.none")}
+                  </p>
+                )}
+              </>
+            )}
+          </div>
         </div>
       </section>
       {note}

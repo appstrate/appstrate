@@ -160,11 +160,11 @@ describe("AudienceReach", () => {
       expect(found.get("audience-space-spc_off")?.disabled).toBeFalsy();
       expect(found.get("audience-space-spc_locked")?.disabled).toBe(true);
     }
-    // Nothing to switch anywhere: the axis alone.
+    // Nothing to switch anywhere: the list stays, ticked where the axis runs it, locked.
     const locked = { ...plan, rows: [switches[2]!] };
-    expect(controls({ offerEditable: false, plan: locked }).has("audience-space-spc_locked")).toBe(
-      false,
-    );
+    expect(
+      controls({ offerEditable: false, plan: locked }).get("audience-space-spc_locked"),
+    ).toMatchObject({ checked: true, disabled: true });
   });
 
   it("reports the personal checkbox as a boolean, and holds it, with the reason, when the activation needs the offer", () => {
@@ -232,7 +232,7 @@ describe("AudienceReach owner row", () => {
     expect(out.indexOf(settingsFr["packages.homeTeam"])).toBeLessThan(out.indexOf(">hint<"));
   });
 
-  it("keeps the home row, with who edits and the members link, under every team space when nothing else switches", () => {
+  it("keeps the home row first, with who edits and the members link, under every team space when nothing switches", () => {
     const locked = space("spc_home", { after: "viaOffer", verb: null, home: true });
     const rows = [locked, space("spc_other", { after: "viaOffer", verb: null })];
     const out = render(
@@ -242,7 +242,9 @@ describe("AudienceReach owner row", () => {
     expect(out).toContain(OWNER);
     expect(out).toContain(settingsFr["packages.homeTeam"]);
     expect(count(out, MEMBERS)).toBe(1);
-    expect(out).not.toContain("audience-space-spc_other");
+    expect(out.indexOf("audience-space-spc_home")).toBeLessThan(
+      out.indexOf("audience-space-spc_other"),
+    );
   });
 
   it("draws a personal home under the personal axis, ticked where it runs, locked, its sentence for the reader's own only", () => {
