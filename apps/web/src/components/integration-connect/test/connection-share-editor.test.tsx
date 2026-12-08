@@ -37,6 +37,7 @@ const base: Props = {
     { id: HERE, name: "Ici" },
     { id: "spc_other", name: "Ailleurs" },
   ],
+  shareableSpaceIds: [HERE, "spc_other"],
   sharedSpaceIds: [],
   sharedHere: false,
   canShare: true,
@@ -173,6 +174,7 @@ describe("ConnectionAccessForm — the owner's draft", () => {
           draft: STORED,
           onDraftChange: (next) => drafts.push(next),
           targets: TARGETS,
+          shareableSpaceIds: base.shareableSpaceIds,
           canShareAllTeamSpaces: true,
           pending: false,
           onSave: (next) => saved.push(next),
@@ -184,6 +186,22 @@ describe("ConnectionAccessForm — the owner's draft", () => {
     render(<Probe />);
     return { tree, drafts, saved };
   }
+  const formHtml = (over: Partial<Parameters<typeof ConnectionAccessForm>[0]>) =>
+    render(
+      <ConnectionAccessForm
+        connectionId={CONN}
+        stored={STORED}
+        draft={STORED}
+        onDraftChange={() => {}}
+        targets={TARGETS}
+        shareableSpaceIds={base.shareableSpaceIds}
+        canShareAllTeamSpaces
+        pending={false}
+        onSave={() => {}}
+        {...over}
+      />,
+    );
+  const REASON = i18n.t("settings:integration.connection.share.notShareable");
   const choose = (tree: Map<string, TestIdProps>, axis: string) =>
     (tree.get(`${PICKER}-axis`)?.onValueChange as (value: string) => void)(axis);
 
@@ -198,6 +216,25 @@ describe("ConnectionAccessForm — the owner's draft", () => {
     const { tree, drafts } = form({ stored: axis, draft: axis });
     choose(tree, "chosen");
     expect(drafts).toEqual([{ all_team_spaces: false, space_ids: [HERE, "spc_other"] }]);
+  });
+
+  it("leaving a stored axis ticks only the spaces the owner may share into, the others held with their reason", () => {
+    const axis = { all_team_spaces: true, space_ids: [] };
+    const { tree, drafts } = form({ stored: axis, draft: axis, shareableSpaceIds: [HERE] });
+    choose(tree, "chosen");
+    expect(drafts).toEqual([{ all_team_spaces: false, space_ids: [HERE] }]);
+    const chosen = { all_team_spaces: false, space_ids: [HERE] };
+    const after = form({ stored: axis, draft: chosen, shareableSpaceIds: [HERE] }).tree;
+    expect(after.get(`${PICKER}-spc_other`)).toMatchObject({ checked: false, disabled: true });
+    expect(after.get(`${PICKER}-${HERE}`)?.disabled).toBeFalsy();
+    expect(formHtml({ stored: axis, draft: chosen, shareableSpaceIds: [HERE] })).toContain(REASON);
+  });
+
+  it("keeps a stored share the owner may no longer add editable, so it can be withdrawn", () => {
+    const stored = { all_team_spaces: false, space_ids: ["spc_other"] };
+    const { tree } = form({ stored, draft: stored, shareableSpaceIds: [HERE] });
+    expect(tree.get(`${PICKER}-spc_other`)?.disabled).toBeFalsy();
+    expect(formHtml({ stored, draft: stored, shareableSpaceIds: [HERE] })).not.toContain(REASON);
   });
 
   it("lets an owner without the axis right leave a stored axis, never choose it", () => {

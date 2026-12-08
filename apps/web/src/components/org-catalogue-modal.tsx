@@ -56,10 +56,12 @@ import {
 } from "../hooks/use-library";
 import {
   activationGate,
+  audienceActivation,
   catalogueAdd,
   catalogueDeeds,
   catalogueOpenPage,
   mayOpenAudience,
+  type AddedThroughAudience,
 } from "../lib/catalogue-gates";
 import { isSpaceEnterable } from "../lib/space-lists";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
@@ -299,6 +301,18 @@ export function OrgCatalogueModal({
       : undefined,
   );
   const accessRow = access.target;
+  // Set by « Ajouter » only: any other opening of « Accès » edits the access alone.
+  const [addedThroughAudience, setAddedThroughAudience] = useState<AddedThroughAudience | null>(
+    null,
+  );
+  const openAccess = (packageId: string, addingIn: string | null = null) => {
+    setAddedThroughAudience(addingIn ? { packageId, spaceId: addingIn } : null);
+    access.open(packageId);
+  };
+  const closeAccess = () => {
+    setAddedThroughAudience(null);
+    access.close();
+  };
   const [removing, setRemoving] = useState<RemovalTarget | null>(null);
   // « Retirer » acts in the current space only (`revokeHere`).
   const revokeHere = (item: CardItem) => {
@@ -377,10 +391,10 @@ export function OrgCatalogueModal({
           busy={activate.isPending}
           onAdd={() => {
             if (!spaceId) return;
-            if (addOf(row) === "audience") access.open(item.id);
+            if (addOf(row) === "audience") openAccess(item.id, spaceId);
             else void onSetActive(row, spaceId, true);
           }}
-          onOpenAudience={mayOpenAudience(item) ? () => access.open(item.id) : undefined}
+          onOpenAudience={mayOpenAudience(item) ? () => openAccess(item.id) : undefined}
         />
       ),
       meta: (
@@ -509,7 +523,7 @@ export function OrgCatalogueModal({
     isPending: activate.isPending,
     deedsOf,
     onOpen: (item) => preview.open(item.id),
-    onAccess: (item) => access.open(item.id),
+    onAccess: (item) => openAccess(item.id),
     onRevoke: revokeHere,
   });
 
@@ -653,7 +667,7 @@ export function OrgCatalogueModal({
                       }
                     : undefined
                 }
-                onAccess={(item) => access.open(item.id)}
+                onAccess={(item) => openAccess(item.id)}
                 onRevoke={revokeHere}
               />
             </PageActionsMenu>
@@ -710,7 +724,7 @@ export function OrgCatalogueModal({
           // sheet.
           rowAction={(item) =>
             layout === "table" && deedsOf(item)?.audience
-              ? access.open(item.id)
+              ? openAccess(item.id)
               : preview.open(item.id)
           }
           actions={
@@ -763,8 +777,9 @@ export function OrgCatalogueModal({
       {accessRow && (
         <PackageAudienceDialog
           item={accessRow}
+          activation={audienceActivation(addedThroughAudience, accessRow.id)}
           beforeActivate={(targetSpaceId) => askClosure(toCardItem(accessRow), targetSpaceId)}
-          onClose={access.close}
+          onClose={closeAccess}
         />
       )}
     </PanelLayout>

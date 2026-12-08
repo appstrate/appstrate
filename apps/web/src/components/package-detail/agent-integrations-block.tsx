@@ -220,10 +220,13 @@ function IntegrationPinActions({
 
 /**
  * Owns the « Accès » dialog of « Activer »: the cell outlives the switch (the body below swaps the
- * button for the picker), and the dialog's `onActivated` and a partial-save refusal need it.
+ * button for the picker), and the dialog's `onActivated` and a partial-save refusal need it. An
+ * integration active here reads the libraries from the cache only: it offers no activation.
  */
 function IntegrationConnectionCell(props: IntegrationConnectionCellProps) {
-  const flow = usePackageActivationFlow(props.entry.id);
+  const flow = usePackageActivationFlow(props.entry.id, {
+    enabled: props.state.detail?.active !== true,
+  });
   return (
     <>
       <IntegrationConnectionBody {...props} flow={flow} />

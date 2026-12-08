@@ -98,7 +98,8 @@ test("« Ajouter » adds to the working space, and in « Tous les espaces » to 
       `/api/packages/${scope}/${name}/access`,
     );
     // Beta, where « Ajouter » placed it, stays chosen; Default joins it.
-    expect(response.request().postDataJSON()).toEqual({
+    const body = response.request().postDataJSON() as { space_ids: string[] };
+    expect({ ...body, space_ids: [...body.space_ids].sort() }).toEqual({
       all_personal_spaces: false,
       all_team_spaces: false,
       space_ids: [beta.id, browserCtx.org.defaultSpaceId].sort(),

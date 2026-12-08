@@ -2,7 +2,8 @@
 
 /**
  * What the catalogue map says of a package in each team space, read-only: running, placed and
- * switched off, or absent; how many team spaces run it, or « Toutes » for every one.
+ * switched off, or absent; how many team spaces « Accès » chose beyond its home, or « Tous » for
+ * every one.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -85,7 +86,7 @@ describe("the map", () => {
     }
   });
 
-  it("counts the team spaces it runs in, or says « Toutes » for every one", () => {
+  it("counts the team spaces chosen beyond its home, or says « Tous » for every one", () => {
     expect(html["team-spaces"]).toContain(">1<");
     expect(cells(true)["team-spaces"]).toContain(`>${settingsFr["catalogue.allTeamsShort"]}<`);
   });

@@ -30,6 +30,7 @@ export function ConnectionShareEditor({
   rowSpaceId,
   hereSpaceId,
   targets,
+  shareableSpaceIds,
   sharedSpaceIds,
   sharedHere,
   canShare,
@@ -51,6 +52,8 @@ export function ConnectionShareEditor({
   hereSpaceId: string | null;
   /** Spaces offered in the picker: listed ones draw their tile. */
   targets: readonly TeamSpace[];
+  /** The targets the server lets the owner share into now (`shareable_spaces`). */
+  shareableSpaceIds: readonly string[];
   /** Every space the owner's connection reaches, the team axis included; empty for anyone else. */
   sharedSpaceIds: string[];
   /** Whether the connection is shared into `hereSpaceId`. */
@@ -162,6 +165,7 @@ export function ConnectionShareEditor({
               draft={draft ?? access}
               onDraftChange={setDraft}
               targets={targets}
+              shareableSpaceIds={shareableSpaceIds}
               canShareAllTeamSpaces={canShareAllTeamSpaces}
               pending={pending}
               error={gate.error}
@@ -219,8 +223,9 @@ export function ConnectionShareEditor({
 
 /**
  * The owner's popover body: the draft on the reach editor, then « Enregistrer », which hands the
- * whole access to `onSave`. Leaving « Tous les espaces d'équipe » ticks every team space the
- * stored axis reached. The caller holds the draft.
+ * whole access to `onSave`. Leaving « Tous les espaces d'équipe » ticks the stored choices and the
+ * team spaces the owner may share into; a space it may not share into and does not hold stays
+ * unticked and disabled. The caller holds the draft.
  */
 export function ConnectionAccessForm({
   connectionId,
@@ -228,6 +233,7 @@ export function ConnectionAccessForm({
   draft,
   onDraftChange,
   targets,
+  shareableSpaceIds,
   canShareAllTeamSpaces,
   pending,
   error,
@@ -238,6 +244,7 @@ export function ConnectionAccessForm({
   draft: TeamReachAccess;
   onDraftChange: (next: TeamReachAccess) => void;
   targets: readonly TeamSpace[];
+  shareableSpaceIds: readonly string[];
   canShareAllTeamSpaces: boolean;
   pending: boolean;
   /** The server's refusal of the last save, shown beneath the picker. */
@@ -245,7 +252,9 @@ export function ConnectionAccessForm({
   onSave: (next: TeamReachAccess) => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
-  const teamSpaceIds = targets.map((space) => space.id);
+  // A stored share stays editable: withdrawing it, or keeping it, adds nothing.
+  const refusedOf = (spaceId: string) =>
+    !shareableSpaceIds.includes(spaceId) && !stored.space_ids.includes(spaceId);
   return (
     <>
       <p className="text-muted-foreground text-xs">{t("integration.connection.share.help")}</p>
@@ -255,12 +264,16 @@ export function ConnectionAccessForm({
           // Leaving a stored axis takes no right: coming back to it restores what is stored.
           onAllChange:
             canShareAllTeamSpaces || stored.all_team_spaces
-              ? (all) => onDraftChange(accessAfterAxis(draft, stored, all, teamSpaceIds))
+              ? (all) => onDraftChange(accessAfterAxis(draft, stored, all, shareableSpaceIds))
               : undefined,
           allHelp: t("integration.connection.share.allSummary"),
           rows: targets.map((space) => ({
             space,
             checked: draft.all_team_spaces || draft.space_ids.includes(space.id),
+            ...(refusedOf(space.id) && {
+              disabled: true,
+              description: t("integration.connection.share.notShareable"),
+            }),
           })),
           onToggle: (spaceId, checked) => onDraftChange(accessAfterToggle(draft, spaceId, checked)),
           disabled: pending,

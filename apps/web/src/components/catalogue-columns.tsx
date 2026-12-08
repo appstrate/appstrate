@@ -140,8 +140,8 @@ export function useCatalogueSourceColumn<T = CardItem>(
 }
 
 /**
- * The « Par espace » map: how many team spaces run the package (`reachOf`), then one column per
- * team space saying its state there. A map, not a control: the row opens « Accès ».
+ * The « Par espace » map: how many team spaces « Accès » chose for the package beyond its home
+ * (`reachOf`), then one column per team space saying its state there. A map, not a control: the row opens « Accès ».
  */
 export function useCatalogueSpaceColumns({
   spaces,
@@ -153,7 +153,7 @@ export function useCatalogueSpaceColumns({
   spaces: readonly { id: string; name: string }[];
   currentSpaceId: string | null;
   placementOf: (item: CardItem) => CataloguePlacement | undefined;
-  /** The team spaces holding the package: `"all"` when it reaches every one, else how many. */
+  /** `"all"` under the team axis, else how many team spaces « Accès » chose beyond the home. */
   reachOf: (item: CardItem) => "all" | number;
 }): DataColumn<CardItem>[] {
   const { t } = useTranslation("settings");

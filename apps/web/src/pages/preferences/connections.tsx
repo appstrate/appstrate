@@ -170,6 +170,7 @@ function ConnectionRow({
             rowSpaceId={conn.space?.id ?? null}
             hereSpaceId={null}
             targets={shareTargets}
+            shareableSpaceIds={conn.shareable_spaces.map((s) => s.id)}
             sharedSpaceIds={conn.shared_spaces.map((s) => s.id)}
             sharedHere={false}
             canShare={canShare}

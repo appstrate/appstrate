@@ -168,6 +168,23 @@ export function catalogueAdd(
   return gate.allowed ? "activate" : null;
 }
 
+/** The space « Ajouter » was clicked in for a package whose activation asks « Accès » first. */
+export interface AddedThroughAudience {
+  packageId: string;
+  spaceId: string;
+}
+
+/**
+ * « Accès » on `packageId` activates where « Ajouter » opened it, as the package page's « Activer »
+ * does; opened any other way (« Gérer l'accès… », a link), it only edits the access.
+ */
+export function audienceActivation(
+  added: AddedThroughAudience | null,
+  packageId: string,
+): { spaceId: string } | undefined {
+  return added?.packageId === packageId ? { spaceId: added.spaceId } : undefined;
+}
+
 type PagePlacement = Pick<CataloguePlacement, "here" | "activeIn" | "inactiveIn" | "homeSpaceId">;
 
 /**

@@ -6,7 +6,7 @@
  * locks read from what is stored, the skeleton while the spaces load.
  */
 
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
@@ -127,6 +127,7 @@ afterEach(() => {
   puts.length = 0;
   drafts.length = 0;
 });
+afterAll(() => putSpy.mockRestore());
 
 /** Submits the form as the save button does, then lets the mutation start. */
 async function submit(row: IntegrationClient, extra: Extra) {
@@ -288,8 +289,6 @@ describe("ClientAccessForm", () => {
     expect(html).not.toContain(settingsFr["audience.owner.change"]);
   });
 });
-
-putSpy.mockClear();
 
 describe("AccessCell", () => {
   // The server never names the home among the chosen spaces: it is always reached.

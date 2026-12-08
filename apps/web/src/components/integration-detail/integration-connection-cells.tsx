@@ -191,6 +191,10 @@ export function SharingCell({
   const labelOf = useSpaceLabelOf();
   // Only the owner carries either list.
   const { targets: orgSpaces } = useReachSpaceTargets({ enabled: canShare });
+  const shareableSpaceIds = useMemo(
+    () => (connection.shareable_spaces ?? []).map((space) => space.id),
+    [connection.shareable_spaces],
+  );
   const shareTargets = useMemo(
     () =>
       connectionShareTargets(
@@ -209,6 +213,7 @@ export function SharingCell({
         rowSpaceId={connection.spaceId}
         hereSpaceId={spaceId}
         targets={shareTargets}
+        shareableSpaceIds={shareableSpaceIds}
         sharedSpaceIds={connection.shared_space_ids ?? []}
         sharedHere={connection.shared_here}
         canShare={canShare}

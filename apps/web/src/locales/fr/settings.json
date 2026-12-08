@@ -926,6 +926,7 @@
   "integration.connection.share.help": "Partager donne aux autres membres des espaces cochés accès à cette connexion pour leurs runs. Leurs administrateurs et créateurs peuvent aussi l'utiliser directement, hors run.",
   "integration.connection.share.allSummary": "Partagée avec chaque espace d'équipe. Les espaces personnels restent privés.",
   "integration.connection.share.narrowing": "Les membres de ces espaces ne pourront plus l'utiliser, et leurs planifications qui l'utilisent seront désactivées.",
+  "integration.connection.share.notShareable": "Vous ne pouvez pas la partager ici : il faut y avoir le droit de connecter l'intégration, et que l'espace accepte les connexions personnelles.",
   "integration.connection.share.thisSpace": "Partager avec cet espace",
   "integration.connection.share.thisSpaceHelp": "Les autres utilisateurs de l'espace pourront la choisir pour leurs runs. Ses administrateurs et créateurs pourront aussi l'appeler directement, hors run.",
   "integration.connection.share.thisSpaceHelpIn": "Les autres utilisateurs de {{space}} pourront la choisir pour leurs runs. Ses administrateurs et créateurs pourront aussi l'appeler directement, hors run.",

@@ -925,6 +925,7 @@
   "integration.connection.share.help": "Sharing gives other members of the checked spaces access to this connection for their runs. Their admins and builders can also use it directly, outside a run.",
   "integration.connection.share.allSummary": "Shared with every team space. Personal spaces stay private.",
   "integration.connection.share.narrowing": "Members of those spaces will no longer be able to use it, and their schedules that use it will be disabled.",
+  "integration.connection.share.notShareable": "You cannot share it here: you need the right to connect the integration in this space, and the space must accept personal connections.",
   "integration.connection.share.thisSpace": "Share with this space",
   "integration.connection.share.thisSpaceHelp": "Other users of this space will be able to pick it for their runs. Its admins and builders can also call it directly, outside a run.",
   "integration.connection.share.thisSpaceHelpIn": "Other users of {{space}} will be able to pick it for their runs. Its admins and builders can also call it directly, outside a run.",
