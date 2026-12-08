@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { and, eq, inArray, isNull, ne, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { and, eq, inArray, ne, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { type PgColumn, type PgTable } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { organizations, orgPackageSettings, spacePackages, spaces } from "@appstrate/db/schema";
 import { findCause } from "@appstrate/core/error-cause";
 import { notFound } from "./errors.ts";
+import { orgSettingsEmptyExceptSql } from "../services/package-settings.ts";
 import { logger } from "./logger.ts";
 
 /**
@@ -441,19 +442,9 @@ export function createDefaultPointer(opts: CreateDefaultPointerOptions): Default
         inArray(orgPackageSettings[placementField], ids),
       );
       // One row, one fact: an organization row the clear would leave at every default goes.
-      const other = placementField === "modelId" ? "proxyId" : "modelId";
       await tx
         .delete(orgPackageSettings)
-        .where(
-          and(
-            named,
-            isNull(orgPackageSettings[other]),
-            isNull(orgPackageSettings.generationConfig),
-            isNull(orgPackageSettings.runSize),
-            eq(orgPackageSettings.blockUserConnections, false),
-            sql`${orgPackageSettings.inputValues} = '{}'::jsonb`,
-          ),
-        );
+        .where(and(named, orgSettingsEmptyExceptSql(placementField)));
       await tx
         .update(orgPackageSettings)
         .set({ [placementField]: null, updatedAt: new Date() })

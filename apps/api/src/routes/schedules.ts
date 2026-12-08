@@ -50,8 +50,8 @@ import {
   resolveModelCascade,
   validateGenerationOverride,
 } from "../services/org-models.ts";
-import { getSpacePackageSettings } from "../services/space-packages.ts";
-import type { SpacePackageSettings } from "../services/package-settings.ts";
+import { getPackageSettingsInForce } from "../services/space-packages.ts";
+import type { PackageSettingsInForce } from "../services/package-settings.ts";
 import { resolveAndValidateScheduleInput } from "../services/input-resolution.ts";
 import { getPackage } from "../services/package-catalog.ts";
 import { resolveAgentRunVersion } from "../services/agent-version-resolver.ts";
@@ -230,7 +230,7 @@ function movedDependencyOverrides(
 function assertScheduleTargetValid(args: {
   /** The agent at the version every fire replays ({@link scheduledDefinition}). */
   definition: LoadedPackage;
-  packageSettings: SpacePackageSettings;
+  packageSettings: PackageSettingsInForce;
   input: Record<string, unknown> | undefined;
 }): void {
   const inputSchema = args.definition.manifest.input?.schema;
@@ -527,7 +527,7 @@ export function createSchedulesRouter() {
 
       const scope = getSpaceScope(c);
 
-      const packageSettings = await getSpacePackageSettings(scope, agent.id);
+      const packageSettings = await getPackageSettingsInForce(scope, agent.id);
       // A creation names every selector it carries, so every one of them is an
       // act: `version_override: "draft"` here IS the request to freeze the
       // author's working copy onto a row that replays it forever.
@@ -683,7 +683,7 @@ export function createSchedulesRouter() {
     // The agent's per-space settings — read once and shared by the
     // locked-field refusal and the generation-config reconciliation below,
     // which can both run on the same request.
-    const packageSettings = await getSpacePackageSettings(scope, existing.packageId);
+    const packageSettings = await getPackageSettingsInForce(scope, existing.packageId);
 
     // The selector this row will replay after the patch: `null` clears the
     // override, i.e. back to the unified default; omitted leaves whatever the

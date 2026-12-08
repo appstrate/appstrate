@@ -4,7 +4,8 @@
  * The organization's level of a package's settings is an operation like its space twins: the
  * session, a minted MCP instance token re-entering through `invoke_operation`'s in-process
  * dispatch and the chat's loopback bearer all reach it, under the same rule
- * (`org-agents:configure` for an agent's write).
+ * (`org-agents:configure` for an agent's write), and only a credential unconfined to spaces writes
+ * it: the level governs every space.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
@@ -15,11 +16,12 @@ import { getTestApp } from "../../../../../test/helpers/app.ts";
 import { truncateAll } from "../../../../../test/helpers/db.ts";
 import { flushRedis } from "../../../../../test/helpers/redis.ts";
 import { createTestContext, type TestContext } from "../../../../../test/helpers/auth.ts";
+import { MCP_ACCEPT, type JsonRpcEnvelope } from "../../../../../test/helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../../../../test/helpers/platform-app.ts";
 import { loopbackHeaders } from "../../../../../test/helpers/loopback.ts";
 import { seedAgent } from "../../../../../test/helpers/seed.ts";
 import { internalDispatchHeader } from "../../../../lib/internal-dispatch.ts";
-import { getMcpOrgResourceUri } from "../../../../lib/audiences.ts";
+import { getMcpOrgResourceUri, getMcpSpaceResourceUri } from "../../../../lib/audiences.ts";
 import { authorizationCodeFlow } from "../../../oidc/test/helpers/authorization-code-flow.ts";
 import { getCatalog } from "../../catalog.ts";
 import mcpModule from "../../index.ts";
@@ -31,7 +33,10 @@ const AGENT = "@acme/agent";
 const REDIRECT_URI = "http://localhost:9918/callback";
 
 /** A real MCP instance token for `ctx.user` (DCR client, authorization-code flow, MCP audience). */
-async function mintInstanceToken(ctx: TestContext): Promise<string> {
+async function mintInstanceToken(
+  ctx: TestContext,
+  resource = getMcpOrgResourceUri(ctx.orgId),
+): Promise<string> {
   const registered = await app.request("/api/auth/oauth2/register", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -49,7 +54,7 @@ async function mintInstanceToken(ctx: TestContext): Promise<string> {
     clientId,
     redirectUri: REDIRECT_URI,
     scope: "openid mcp:read mcp:invoke",
-    resource: getMcpOrgResourceUri(ctx.orgId),
+    resource,
   });
   return String(token.access_token);
 }
@@ -124,13 +129,70 @@ describe("the organization's package settings, through every door", () => {
     expect(res.status, await res.clone().text()).toBe(200);
     expect(await storedSize()).toBe("m");
 
-    // A conversation limited to spaces reaches none from an org-level route: not confirmed to exist.
+    // A conversation limited to a space does not write a level governing every space.
     const limited = loopbackHeaders(ctx, ctx.orgId, {
       orgRole: "owner",
       permissions: ["agents:read", "org-agents:configure"],
       spaceIds: [ctx.defaultSpaceId],
     });
-    expect((await patch(limited, { run_size: "l" })).status).toBe(404);
+    expect((await patch(limited, { run_size: "l" })).status).toBe(403);
     expect(await storedSize()).toBe("m");
+  });
+
+  /** `operationId` on an MCP endpoint (the default space's pinned one unless named), relayed. */
+  async function invokeOn(
+    token: string,
+    operationId: string,
+    body?: unknown,
+    endpoint = `/api/mcp/o/${ctx.orgId}/s/${ctx.defaultSpaceId}`,
+  ) {
+    const res = await app.request(endpoint, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        Accept: MCP_ACCEPT,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "invoke_operation",
+          arguments: {
+            operation_id: operationId,
+            path_params: { scope: "@acme", name: "agent" },
+            ...(body === undefined ? {} : { body }),
+          },
+        },
+      }),
+    });
+    const envelope = (await res.json()) as JsonRpcEnvelope;
+    const content = envelope.result?.content as Array<{ text: string }>;
+    return JSON.parse(content[0]!.text) as { status: number; body: Record<string, unknown> };
+  }
+
+  it("refuses an owner's token pinned to a space the write, and lets it read what the space reads", async () => {
+    const spaceBound = await mintInstanceToken(
+      ctx,
+      getMcpSpaceResourceUri(ctx.orgId, ctx.defaultSpaceId),
+    );
+    const orgBound = await mintInstanceToken(ctx);
+    for (const token of [spaceBound, orgBound]) {
+      const refused = await invokeOn(token, "updateOrgPackageSettings", { run_size: "s" });
+      expect(refused.status, JSON.stringify(refused.body)).toBe(403);
+      expect(await storedSize()).toBeNull();
+      const read = await invokeOn(token, "getOrgPackageSettings");
+      expect(read.status, JSON.stringify(read.body)).toBe(200);
+    }
+    // The same organization-bound token on the organization's endpoint writes.
+    const written = await invokeOn(
+      orgBound,
+      "updateOrgPackageSettings",
+      { run_size: "s" },
+      `/api/mcp/o/${ctx.orgId}`,
+    );
+    expect(written.status, JSON.stringify(written.body)).toBe(200);
+    expect(await storedSize()).toBe("s");
   });
 });

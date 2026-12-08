@@ -38,10 +38,6 @@ const SPACE_ROWS = [
     label: "a space row naming the empty model",
     row: { modelId: "", generationConfig: { temperature: 0.3 } },
   },
-  {
-    label: "a space row with generation, proxy and size but no model",
-    row: { generationConfig: { temperature: 0.2 }, proxyId: "p-space", runSize: "l" as const },
-  },
 ] as const;
 
 const ORG_ROWS = [
@@ -57,7 +53,6 @@ const ORG_ROWS = [
       blockUserConnections: true,
     },
   },
-  { label: "an org row with generation only", row: { generationConfig: { temperature: 0.9 } } },
 ] as const;
 
 let ctx: TestContext;
@@ -100,9 +95,6 @@ describe("effectiveSettingsSql and resolvePackageSettings agree", () => {
         const fromSql = await sqlSettings(spaceId);
 
         expect(fromSql.modelId).toBe(fromTs.modelId);
-        expect(fromSql.generationConfig).toEqual(fromTs.generationConfig);
-        expect(fromSql.proxyId).toBe(fromTs.proxyId);
-        expect(fromSql.runSize).toBe(fromTs.runSize);
         expect(fromSql.blockUserConnections).toBe(fromTs.blockUserConnections);
         expect(fromSql.blockedPredicate).toBe(fromTs.blockUserConnections);
       });

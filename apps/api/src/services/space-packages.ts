@@ -65,7 +65,7 @@ import {
   readPackageSettingLayers,
   resolvePackageSettings,
   userConnectionsBlocked,
-  type SpacePackageSettings,
+  type PackageSettingsInForce,
 } from "./package-settings.ts";
 import type { AfpsManifestAuth } from "./integration-manifest-helpers.ts";
 import {
@@ -990,10 +990,10 @@ export async function isPackageActiveHere(scope: SpaceScope, packageId: string):
  * The settings a package runs with in the space: the space's row, else the organization's, field
  * by field. The org boundary is in the query, so another organization's package yields defaults.
  */
-export async function getSpacePackageSettings(
+export async function getPackageSettingsInForce(
   scope: SpaceScope,
   packageId: string,
-): Promise<SpacePackageSettings> {
+): Promise<PackageSettingsInForce> {
   const { space, organization } = await readPackageSettingLayers(scope, packageId);
   return resolvePackageSettings(space, organization);
 }
@@ -1012,9 +1012,9 @@ export async function getSpacePackageSettings(
 
 /**
  * The run configuration of `(spaceId, packageId)`: the settings it runs with there
- * ({@link getSpacePackageSettings}). `null` when the package is not placed in the space or
- * neither the space nor its organization holds settings for it — the caller (route or CLI)
- * decides whether that is a 404 or a "no inheritance, fall back to flags + defaults" signal.
+ * ({@link getPackageSettingsInForce}), empty when neither level stores any. `null` when the
+ * package is not placed in the space — the caller (route or CLI) decides whether that is a 404 or
+ * a "no inheritance, fall back to flags + defaults" signal.
  *
  * `input` republishes the effective stored input values and the space's locks — layer 2 of
  * `services/input-resolution.ts`. The CLI needs them because `appstrate run
@@ -1038,9 +1038,7 @@ export async function getResolvedRunConfig(
     )
     .limit(1);
   if (!placed) return null;
-  const { space, organization } = await readPackageSettingLayers(scope, packageId);
-  if (!space && !organization) return null;
-  const settings = resolvePackageSettings(space, organization);
+  const settings = await getPackageSettingsInForce(scope, packageId);
   return {
     generation: settings.generationConfig,
     modelId: settings.modelId,

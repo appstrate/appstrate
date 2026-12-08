@@ -48,6 +48,7 @@ import { ApiError, forbidden, notFound, invalidRequest } from "./errors.ts";
 import {
   callerReachableSpaces,
   credentialReachableSpaces,
+  endpointPin,
   unnameableSpace,
   type ReachableSpace,
 } from "./reachable-spaces.ts";
@@ -336,7 +337,7 @@ type PackageAccessRow = Awaited<ReturnType<typeof loadPackageRow>>;
  * hand-written copies of `orgOrSystemFilter` + `notEphemeralFilter` is exactly
  * how that drifts.
  */
-export async function findPackageRow(packageId: string, orgId: string) {
+async function findPackageRow(packageId: string, orgId: string) {
   const [pkg] = await db
     .select({
       id: packages.id,
@@ -651,9 +652,17 @@ export async function callerPlacementAuthority(
   };
 }
 
-/** An organization owner or admin acting through a user credential unconfined to spaces: the role half of the offer door. */
+/**
+ * The person acting through a user credential unconfined to spaces, on no space-pinned endpoint:
+ * who may write a level governing every space.
+ */
+export function callerActsOrgWide(c: Context<AppEnv>): boolean {
+  return isUserPrincipal(c) && !credentialConfinedToSpaces(c) && endpointPin(c) === undefined;
+}
+
+/** An organization owner or admin acting org-wide ({@link callerActsOrgWide}): the role half of the offer door. */
 function callerAdministersOrg(c: Context<AppEnv>): boolean {
-  return isUserPrincipal(c) && !credentialConfinedToSpaces(c) && hasFullAccess(callerOrgRole(c));
+  return callerActsOrgWide(c) && hasFullAccess(callerOrgRole(c));
 }
 
 /** {@link callerAdministersOrg}, and the credential's scope ceiling leaves `<type>:share` in reach (RBAC spec §7.1). */

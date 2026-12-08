@@ -11,7 +11,7 @@ import {
   listPinnedSlots,
   scopeFromActor,
 } from "./state/package-persistence.ts";
-import { getSpacePackageSettings } from "./space-packages.ts";
+import { getPackageSettingsInForce } from "./space-packages.ts";
 import type { Actor } from "../lib/actor.ts";
 import { buildAgentPackage } from "./package-storage.ts";
 import { getLatestVersionInfo } from "./package-versions.ts";
@@ -166,7 +166,7 @@ export async function buildRunContext(params: {
 }> {
   const { runId, agent, orgId, spaceId, actor, input, files } = params;
 
-  // Skip getSpacePackageSettings when all values are already provided by the caller (from preflight)
+  // Skip getPackageSettingsInForce when all values are already provided by the caller (from preflight)
   const skipSettingsFetch =
     params.modelId !== undefined &&
     params.proxyId !== undefined &&
@@ -205,7 +205,7 @@ export async function buildRunContext(params: {
   const persistenceScope = scopeFromActor(actor);
   const [spaceSettings, previousCheckpoint, agentPackageResult, latestVersion, pinnedSlotRows] =
     await Promise.all([
-      skipSettingsFetch ? null : getSpacePackageSettings({ orgId, spaceId }, agent.id),
+      skipSettingsFetch ? null : getPackageSettingsInForce({ orgId, spaceId }, agent.id),
       getCheckpoint(agent.id, spaceId, persistenceScope),
       buildAgentPackage(agent, orgId, {
         integrationVersions: params.resolvedIntegrationVersions,

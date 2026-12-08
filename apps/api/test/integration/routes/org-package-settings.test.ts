@@ -218,14 +218,13 @@ describe("who writes and reads the organization's level", () => {
     expect((await get(AGENT, orgOnlyHeaders(reader))).status).toBe(200);
   });
 
-  it("answers 404 to everyone else for a package homed in a member's personal space, wherever it is placed", async () => {
+  it("sees a package homed in another member's personal space only where it is placed", async () => {
     const personal = "@acme/personal";
     await seedAgent({
       id: personal,
       orgId: ctx.orgId,
       homeSpaceId: await seedUnreachableSpace(ctx.orgId),
     });
-    await seedSpacePackage(ctx.defaultSpaceId, personal);
     const admin = await memberContext(ctx, "admin");
     for (const caller of [ctx, admin]) {
       expect((await get(personal, orgOnlyHeaders(caller))).status).toBe(404);
@@ -233,11 +232,20 @@ describe("who writes and reads the organization's level", () => {
     }
     expect(await orgRow(personal)).toBeUndefined();
 
-    // Its owner configures it.
+    // Placed in a team space they read: the organization's row governs it there, so they see
+    // and clear it, whoever wrote it.
+    await seedSpacePackage(ctx.defaultSpaceId, personal);
+    expect((await patch(personal, { run_size: "s" }, orgOnlyHeaders(admin))).status).toBe(200);
+    expect((await get(personal)).status).toBe(200);
+    expect((await patch(personal, { run_size: null })).status).toBe(200);
+    expect(await orgRow(personal)).toBeUndefined();
+
+    // Its owner configures it from its home.
     const own = "@acme/own";
     const space = await ensurePersonalSpaceFor(ctx.orgId, admin.user.id);
     await seedAgent({ id: own, orgId: ctx.orgId, homeSpaceId: space.id });
     expect((await patch(own, { run_size: "s" }, orgOnlyHeaders(admin))).status).toBe(200);
+    expect((await get(own)).status).toBe(404);
   });
 
   it("lets an admin configure a package homed in a private team space they are no member of", async () => {
@@ -305,6 +313,39 @@ describe("what the organization's level takes", () => {
     await patch(AGENT, { modelId: null, run_size: null, proxyId: null });
     expect(await orgRow(AGENT)).toBeUndefined();
     expect(await audits()).toHaveLength(3);
+  });
+
+  it("leaves no row and no event for a body changing nothing on a package with no row", async () => {
+    for (const body of [{}, { run_size: null }, { values: {} }]) {
+      expect((await patch(AGENT, body)).status).toBe(200);
+      expect(await orgRow(AGENT)).toBeUndefined();
+    }
+    expect(await audits()).toHaveLength(0);
+  });
+
+  it("keeps both of two first writes landing together", async () => {
+    const [first, second] = await Promise.all([
+      patch(AGENT, { run_size: "s" }),
+      patch(AGENT, { values: { topic: "both" } }),
+    ]);
+    expect([first.status, second.status]).toEqual([200, 200]);
+    expect(await orgRow(AGENT)).toMatchObject({ runSize: "s", inputValues: { topic: "both" } });
+    expect(await audits()).toHaveLength(2);
+  });
+
+  it("audits the names of the input fields that changed, never their values", async () => {
+    await patch(AGENT, { values: { topic: "secret topic", tone: "dry" } });
+    await patch(AGENT, { values: { topic: "secret topic", tone: "warm" }, run_size: "s" });
+    const events = await audits();
+    expect(events).toHaveLength(2);
+    const updated = events.find((e) => (e.after as Record<string, unknown>).runSize)!;
+    const created = events.find((e) => e !== updated)!;
+    expect(created).toMatchObject({ before: null, after: { values: ["tone", "topic"] } });
+    expect(updated).toMatchObject({
+      before: { runSize: null },
+      after: { runSize: "s", values: ["tone"] },
+    });
+    expect(JSON.stringify([created, updated])).not.toContain("secret topic");
   });
 
   it("never touches a space's row", async () => {
@@ -488,6 +529,42 @@ describe("every space inherits the organization's level", () => {
       headers: orgOnlyHeaders(ctx),
     });
     expect(res.status).toBeLessThan(300);
+    expect(await orgRow(AGENT)).toMatchObject({ modelId: null, runSize: "s" });
+    expect(await orgRow(OTHER)).toBeUndefined();
+  });
+
+  it("nulls the organization's pointer when its proxy is deleted, and deletes a row left empty", async () => {
+    const OTHER = "@acme/other";
+    await seedAgent({ id: OTHER, orgId: ctx.orgId, homeSpaceId: ctx.defaultSpaceId });
+    const proxyId = await createOrgProxy(
+      ctx.orgId,
+      "Gone",
+      "http://proxy.example.com:3128",
+      ctx.user.id,
+    );
+    await patch(AGENT, { proxyId, values: { topic: "kept" } });
+    await patch(OTHER, { proxyId });
+    const res = await app.request(`/api/proxies/${proxyId}`, {
+      method: "DELETE",
+      headers: orgOnlyHeaders(ctx),
+    });
+    expect(res.status).toBeLessThan(300);
+    expect(await orgRow(AGENT)).toMatchObject({ proxyId: null, inputValues: { topic: "kept" } });
+    expect(await orgRow(OTHER)).toBeUndefined();
+  });
+
+  it("clears the organization's rows inside the transaction deleting a model's configuration", async () => {
+    const OTHER = "@acme/other";
+    await seedAgent({ id: OTHER, orgId: ctx.orgId, homeSpaceId: ctx.defaultSpaceId });
+    const configId = await seedModelConfigFor(ctx.orgId, "anthropic");
+    const modelC = await createOrgModel(ctx.orgId, "Doomed", "claude-x", ctx.user.id, configId);
+    await patch(AGENT, { modelId: modelC, run_size: "s" });
+    await patch(OTHER, { modelId: modelC });
+    const res = await app.request(`/api/model-configs/${configId}`, {
+      method: "DELETE",
+      headers: orgOnlyHeaders(ctx),
+    });
+    expect(res.status, await res.clone().text()).toBeLessThan(300);
     expect(await orgRow(AGENT)).toMatchObject({ modelId: null, runSize: "s" });
     expect(await orgRow(OTHER)).toBeUndefined();
   });

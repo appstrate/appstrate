@@ -58,7 +58,7 @@ const ORG_PACKAGE_SETTINGS = {
 } as const;
 
 const notConfigurable =
-  "404 for a skill (which has no settings), for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable, and for a package homed in another member's personal space, wherever it is placed: configuring the type adds no sight.";
+  "404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.";
 
 export const orgPackagesPaths = {
   "/api/org-packages/{scope}/{name}/settings": {
@@ -86,11 +86,11 @@ export const orgPackagesPaths = {
       tags: ["Packages"],
       summary: "Update the organization's settings of an agent or integration",
       description:
-        "Merge semantics (RFC 7396): an absent field is unchanged, null clears it. An agent takes `modelId`, `generation_config`, `proxyId`, `run_size` and `values`; " +
+        "Merge semantics: an absent field is unchanged, null clears a nullable one; `values` is the one exception to RFC 7396, replaced whole rather than merged key by key. An agent takes `modelId`, `generation_config`, `proxyId`, `run_size` and `values`; " +
         "an integration takes `block_user_connections`; a field of the other type is a 400 naming it. " +
         "`modelId` must name a model of the organization or a system preset (404 otherwise); an absent `generation_config` keeps the stored one, reconciled against the model. " +
-        "`values` replaces the stored values, held to the agent's input schema. A body that changes nothing writes and audits nothing; one that leaves no setting stored deletes the row. " +
-        "No space's own settings change. Requires `org-agents:configure` for an agent, `org-integrations:configure` for an integration, neither ever granted to an API key. " +
+        "`values` is held to the agent's input schema; the audit event names the input fields that changed, never their values. A body that changes nothing writes and audits nothing; one that leaves no setting stored deletes the row. " +
+        "No space's own settings change. Requires `org-agents:configure` for an agent, `org-integrations:configure` for an integration, neither ever granted to an API key, and a user credential unconfined to spaces (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). " +
         `${INHERITANCE} ${notConfigurable}`,
       parameters: [...packageParams],
       requestBody: {

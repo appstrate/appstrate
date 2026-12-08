@@ -13,7 +13,12 @@ import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { parseBody } from "../lib/errors.ts";
 import { orgInputValuesSchema } from "../lib/jsonb-schemas.ts";
 import type { DbOrTx } from "../lib/db-helpers.ts";
-import { EMPTY_ORG_SETTINGS, orgLayerOf, type OrgPackageSettings } from "./package-settings.ts";
+import {
+  emptyOrgSettings,
+  ORG_SETTINGS_FIELDS,
+  orgLayerOf,
+  type OrgPackageSettings,
+} from "./package-settings.ts";
 import { lockPlaceablePackage } from "./space-packages.ts";
 import { assertRunSizeAllowed } from "./run-limits.ts";
 
@@ -43,7 +48,7 @@ export async function readOrgPackageSettings(
     .where(and(eq(orgPackageSettings.orgId, orgId), eq(orgPackageSettings.packageId, packageId)))
     .limit(1);
   const [row] = await (lock ? query.for(lock) : query);
-  return row ? orgLayerOf(row) : EMPTY_ORG_SETTINGS;
+  return row ? orgLayerOf(row) : emptyOrgSettings();
 }
 
 /**
@@ -65,37 +70,31 @@ export async function updateOrgPackageSettings(
 
   return db.transaction(async (tx) => {
     await lockPlaceablePackage(tx, orgId, packageId, "share");
+    // `FOR UPDATE` locks no absent row: a first write inserts it, so concurrent writers queue on it.
+    await tx.insert(orgPackageSettings).values({ orgId, packageId }).onConflictDoNothing();
     const before = await readOrgPackageSettings(orgId, packageId, tx, "update");
     const generationConfig = patch.generationConfig?.(before.generationConfig);
     const defined = Object.fromEntries(
       Object.entries({ ...patch, values, generationConfig }).filter(([, v]) => v !== undefined),
     ) as Partial<OrgPackageSettings>;
     const after: OrgPackageSettings = { ...before, ...defined };
-    if (Bun.deepEquals(before, after)) return { before, after };
     const where = and(
       eq(orgPackageSettings.orgId, orgId),
       eq(orgPackageSettings.packageId, packageId),
     );
-    if (Bun.deepEquals(after, EMPTY_ORG_SETTINGS)) {
+    // One row, one fact: a level at every default holds no row, the one inserted above included.
+    if (Bun.deepEquals(after, emptyOrgSettings())) {
       await tx.delete(orgPackageSettings).where(where);
       return { before, after };
     }
-    const columns = {
-      modelId: after.modelId,
-      generationConfig: after.generationConfig,
-      proxyId: after.proxyId,
-      runSize: after.runSize,
-      blockUserConnections: after.blockUserConnections,
-      inputValues: after.values,
-      updatedAt: new Date(),
-    };
+    if (Bun.deepEquals(before, after)) return { before, after };
+    const columns = Object.fromEntries(
+      Object.entries(ORG_SETTINGS_FIELDS).map(([column, field]) => [column, after[field]]),
+    );
     await tx
-      .insert(orgPackageSettings)
-      .values({ orgId, packageId, ...columns })
-      .onConflictDoUpdate({
-        target: [orgPackageSettings.orgId, orgPackageSettings.packageId],
-        set: columns,
-      });
+      .update(orgPackageSettings)
+      .set({ ...columns, updatedAt: new Date() })
+      .where(where);
     return { before, after };
   });
 }

@@ -12,23 +12,19 @@ import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation"
 import { asJSONSchemaObject } from "@appstrate/core/form";
 import type { AppEnv } from "../types/index.ts";
 import { getOrgScope } from "../lib/scope.ts";
-import { invalidRequest, notFound } from "../lib/errors.ts";
+import { forbidden, invalidRequest, notFound } from "../lib/errors.ts";
 import {
   assertPermission,
   requireAnyCeiling,
   requireAnyPermission,
 } from "../middleware/require-permission.ts";
-import { eq } from "drizzle-orm";
-import { db } from "@appstrate/db/client";
-import { spaces } from "@appstrate/db/schema";
 import { packagePermission } from "@appstrate/core/permissions";
 import {
+  callerActsOrgWide,
   defaultDefinitionSelector,
-  findPackageRow,
   packageAccessSpaces,
   resolvePackageHome,
 } from "../lib/package-access.ts";
-import { callerPersonalOwnerId } from "../lib/view-as.ts";
 import { getPackage } from "../services/package-catalog.ts";
 import { resolveAgentRunVersion } from "../services/agent-version-resolver.ts";
 import { storedInputValues } from "../services/input-resolution.ts";
@@ -84,31 +80,22 @@ function wire(packageId: string, settings: OrgPackageSettings) {
 /**
  * The package, when it has settings and the caller holds the type's read in a space where it is
  * readable by `GET …/home`'s rule (`resolvePackageHome`): an agent's `agents:run` opens its
- * launch form, not its settings. Configuring the type adds nothing to that sight, and a package
- * homed in a personal space is its owner's alone, wherever it is placed (RBAC spec §3.6). 404
- * otherwise: a skill has no settings, and an unreadable package is not confirmed to exist.
+ * launch form, not its settings, and configuring the type adds nothing to that sight. A package
+ * homed in another member's personal space is seen where it is placed, never in its home (RBAC
+ * spec §3.6). 404 otherwise: a skill has no settings, and an unreadable package is not confirmed
+ * to exist.
  */
 async function loadConfigurable(c: Context<AppEnv>, packageId: string) {
-  const pkg = await findPackageRow(packageId, getOrgScope(c).orgId);
-  if (pkg?.type === "agent" || pkg?.type === "integration") {
-    const [home, accessible, [homeSpace]] = await Promise.all([
-      resolvePackageHome(c, packageId),
-      packageAccessSpaces(c),
-      pkg.homeSpaceId
-        ? db
-            .select({ ownerUserId: spaces.ownerUserId })
-            .from(spaces)
-            .where(eq(spaces.id, pkg.homeSpaceId))
-        : [],
-    ]);
-    const read = packagePermission(pkg.type, "read");
-    const reads = home?.read_space_ids.some((id) =>
+  const [home, accessible] = await Promise.all([
+    resolvePackageHome(c, packageId),
+    packageAccessSpaces(c),
+  ]);
+  if (home?.type === "agent" || home?.type === "integration") {
+    const read = packagePermission(home.type, "read");
+    const reads = home.read_space_ids.some((id) =>
       accessible.find((space) => space.id === id)?.permissions.has(read),
     );
-    const owner = homeSpace?.ownerUserId ?? null;
-    if (reads && (owner === null || owner === callerPersonalOwnerId(c))) {
-      return { id: packageId, type: pkg.type };
-    }
+    if (reads) return { id: packageId, type: home.type };
   }
   throw notFound(`Package '${packageId}' not found`);
 }
@@ -148,6 +135,11 @@ export function createOrgPackagesRouter() {
     // Before any read: a caller who configures no type learns nothing about the package.
     requireAnyPermission(["org-agents:configure", "org-integrations:configure"]),
     async (c) => {
+      if (!callerActsOrgWide(c)) {
+        throw forbidden(
+          "Writing the organization's settings of a package requires a user credential unconfined to spaces.",
+        );
+      }
       const { orgId } = getOrgScope(c);
       const pkg = await loadConfigurable(c, packageIdOf(c));
       const [resource, action] = CONFIGURE[pkg.type];
@@ -160,6 +152,8 @@ export function createOrgPackagesRouter() {
         throw invalidRequest(`An ${pkg.type} has no setting '${foreign[0]}'`, foreign[0]);
       }
 
+      // The stored model is read outside the write's transaction: resolving models queries `db`,
+      // which PGlite's one connection cannot serve under it. The result applies to the locked row.
       const patch: OrgSettingsPatch = {
         modelId: body.modelId,
         generationConfig: await generationForModelPatch(
@@ -184,15 +178,19 @@ export function createOrgPackagesRouter() {
         generationConfig: [before.generationConfig, after.generationConfig],
         proxyId: [before.proxyId, after.proxyId],
         runSize: [before.runSize, after.runSize],
-        values: [before.values, after.values],
         blockUserConnections: [before.blockUserConnections, after.blockUserConnections],
       });
-      if (diff) {
+      // Input values are the agent's data: the trail names the fields that changed, never a value.
+      const values = [...new Set([...Object.keys(before.values), ...Object.keys(after.values)])]
+        .filter((field) => !Bun.deepEquals(before.values[field], after.values[field]))
+        .sort();
+      if (diff || values.length > 0) {
         await recordAuditFromContext(c, {
           action: "package.org_settings_updated",
           resourceType: "package",
           resourceId: pkg.id,
-          ...diff,
+          before: diff?.before ?? null,
+          after: { ...diff?.after, ...(values.length > 0 ? { values } : {}) },
         });
       }
       return c.json(wire(pkg.id, after));

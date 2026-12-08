@@ -69,7 +69,7 @@ import { createRun } from "../services/run-creation.ts";
 import { resolveRunnerContext } from "../lib/runner-context.ts";
 import { resolveRegistryAgent } from "../services/registry-run-resolver.ts";
 import { validateInput } from "../services/schema.ts";
-import { getSpacePackageSettings } from "../services/space-packages.ts";
+import { getPackageSettingsInForce } from "../services/space-packages.ts";
 import { resolveEffectiveInput } from "../services/input-resolution.ts";
 import { resolveRunPreflight } from "../services/run-pipeline.ts";
 import { launchSpacesLookup } from "../lib/launch-spaces.ts";
@@ -324,7 +324,7 @@ export function createRunsRemoteRouter() {
         // resolves through the same four layers as a platform run: author
         // defaults < editor defaults < caller input, with locked fields
         // refused (400 `locked_input_field`). There is no schedule layer here.
-        const { values: storedValues, locked: lockedFields } = await getSpacePackageSettings(
+        const { values: storedValues, locked: lockedFields } = await getPackageSettingsInForce(
           { orgId, spaceId },
           agentForRun.id,
         );

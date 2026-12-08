@@ -2,14 +2,14 @@
 
 import { describe, expect, it } from "bun:test";
 import {
-  EMPTY_ORG_SETTINGS,
+  emptyOrgSettings,
   resolvePackageSettings,
   type OrgPackageSettings,
   type SpacePackageSettings,
 } from "../../src/services/package-settings.ts";
 
-const SPACE: SpacePackageSettings = { ...EMPTY_ORG_SETTINGS, locked: [] };
-const ORG: OrgPackageSettings = EMPTY_ORG_SETTINGS;
+const SPACE: SpacePackageSettings = { ...emptyOrgSettings(), locked: [] };
+const ORG: OrgPackageSettings = emptyOrgSettings();
 
 describe("resolvePackageSettings", () => {
   it("is the space's row alone when the organization holds none", () => {
