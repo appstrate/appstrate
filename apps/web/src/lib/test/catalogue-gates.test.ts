@@ -4,7 +4,7 @@
  * The catalogue's verdicts: an activation switch reads the server's verdict on the library row
  * (`activation`, judged by `getPackageLibrary` as the routes judge it), and words each refusal by
  * the half that is missing. The deeds read the row's home verdicts; « Accès » opens for a sharer,
- * a reader who may move the home, or a holder of any placement deed.
+ * a reader who may set the offer, or a holder of any placement deed.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -125,12 +125,6 @@ describe("catalogueDeeds", () => {
     expect(
       catalogueDeeds(packageRow("agent", placements, { home_space_id: "spc_home" }), "spc_home"),
     ).toEqual({ audience: false, revokeHere: false });
-  });
-
-  it("opens the access dialog to a writer who may not share: its owner section moves the home", () => {
-    expect(
-      catalogueDeeds(packageRow("agent", placements, { home_writable: true }), "spc_home"),
-    ).toEqual({ audience: true, revokeHere: false });
   });
 
   it("lets a sharer remove it from the current space only where it is shared there", () => {
@@ -301,10 +295,8 @@ describe("mayOpenAudience", () => {
     expect(mayOpenAudience(row({ org_offerable: true }))).toBe(true);
   });
 
-  it("opens for a reader who may only move the home, to reach the owner's « Changer… »", () => {
-    expect(mayOpenAudience(row({ home_writable: true }))).toBe(true);
-    // CONTROL: the same row without the write verdict.
-    expect(mayOpenAudience(row({ home_writable: false }))).toBe(false);
+  it("stays closed for a reader who may only edit the package: moving its home is no access deed", () => {
+    expect(mayOpenAudience(row({ home_writable: true }))).toBe(false);
   });
 
   it("opens for a placement-only reader: switch on, switch off, or take a share out", () => {
@@ -368,7 +360,7 @@ describe("homeOpensAudience", () => {
   it("opens for each home verdict alone, and for none without one", () => {
     expect(homeOpensAudience(packageRow("agent", [], { org_offerable: true }))).toBe(true);
     expect(homeOpensAudience(packageRow("agent", [], { home_shareable: true }))).toBe(true);
-    expect(homeOpensAudience(packageRow("agent", [], { home_writable: true }))).toBe(true);
+    expect(homeOpensAudience(packageRow("agent", [], { home_writable: true }))).toBe(false);
     expect(homeOpensAudience(packageRow("agent", []))).toBe(false);
   });
 });

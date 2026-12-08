@@ -4,7 +4,6 @@ import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { PackageType } from "@appstrate/core/validation";
-import { Button } from "@appstrate/ui/components/button";
 import type { SpaceListed } from "../space-name";
 import { OwnerSpaceName } from "../owner-space-name";
 import { homeOwnerKind } from "../../lib/package-owner";
@@ -25,22 +24,16 @@ const WHO_EDITS: Record<
 };
 
 /**
- * The top of « Accès »: the owner, named as the move dialog names it; « Changer… » moves the home.
- * Who may edit it is said for a package (`type`), its pronoun agreeing with the type.
+ * The top of « Accès »: the owner, read-only, named as the move dialog names it. Who may edit it is
+ * said for a package (`type`), its pronoun agreeing with the type.
  */
 export function AudienceOwner({
   space,
   type,
-  onMoveHome,
-  disabled,
   onManageMembers,
 }: {
   space: OwnerSpace;
   type?: PackageType;
-  /** Passed by the caller only for a reader who may move the home. */
-  onMoveHome?: () => void;
-  /** « Changer… » is held (a save is running). */
-  disabled?: boolean;
   /** Stands in the home space; absent when the caller cannot enter it. */
   onManageMembers?: () => void;
 }) {
@@ -55,35 +48,21 @@ export function AudienceOwner({
   return (
     <section className="flex flex-col gap-2" data-testid="audience-owner">
       <h3 className="text-sm font-medium">{t("audience.owner.title")}</h3>
-      <div className="flex items-start justify-between gap-3 rounded-lg border px-3 py-2.5">
-        <div className="flex min-w-0 flex-col gap-1">
-          {listed ? (
-            <OwnerSpaceName space={listed} />
-          ) : (
-            <span className="truncate text-sm">{space.name}</span>
-          )}
-          {whoEdits && <p className="text-muted-foreground text-xs">{whoEdits(t, type)}</p>}
-          {members && (
-            <Link
-              to="/workspace-settings/members"
-              onClick={members}
-              className="self-start text-xs underline"
-            >
-              {t("packages.homeManageMembers", { context: type })}
-            </Link>
-          )}
-        </div>
-        {onMoveHome && (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="shrink-0"
-            disabled={disabled}
-            onClick={onMoveHome}
+      <div className="flex min-w-0 flex-col gap-1 rounded-lg border px-3 py-2.5">
+        {listed ? (
+          <OwnerSpaceName space={listed} />
+        ) : (
+          <span className="truncate text-sm">{space.name}</span>
+        )}
+        {whoEdits && <p className="text-muted-foreground text-xs">{whoEdits(t, type)}</p>}
+        {members && (
+          <Link
+            to="/workspace-settings/members"
+            onClick={members}
+            className="self-start text-xs underline"
           >
-            {t("audience.owner.change")}
-          </Button>
+            {t("packages.homeManageMembers", { context: type })}
+          </Link>
         )}
       </div>
     </section>

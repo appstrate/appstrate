@@ -84,14 +84,6 @@ export function MoveHomeSpaceDialog({
       : null;
   const destination = writable.find((space) => space.id === target);
 
-  // The dialog stays mounted between openings, so every exit clears the selection.
-  const close = () => {
-    setTarget("");
-    setKeepInPreviousHome(true);
-    move.reset();
-    onClose();
-  };
-
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!destination) return;
@@ -100,7 +92,7 @@ export function MoveHomeSpaceDialog({
       {
         onSuccess: () => {
           toast.success(t("packages.moveHomeDone", { owner: packageOwner(destination, t) }));
-          close();
+          onClose();
         },
       },
     );
@@ -108,7 +100,7 @@ export function MoveHomeSpaceDialog({
 
   return (
     <FormModal
-      onClose={close}
+      onClose={onClose}
       onSubmit={submit}
       title={t("packages.moveHomeTitle")}
       isPending={move.isPending}

@@ -14,7 +14,6 @@ import { ApiError } from "../../api/errors";
 import { FormModal } from "../form-modal";
 import { TextSkeleton } from "../loading-skeletons";
 import { OrgOfferClosureDialog } from "../org-offer-closure-dialog";
-import { MoveHomeSpaceDialog } from "../package-detail/move-home-space-dialog";
 import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { packageDetailQueryOptions, useCreateVersion } from "../../hooks/use-packages";
 import { useSpaces } from "../../hooks/use-spaces";
@@ -95,7 +94,6 @@ export function PackageAudienceDialog({
   const [removals, setRemovals] = useState<ReadonlySet<string>>(() => new Set());
   const [needsVersion, setNeedsVersion] = useState(false);
   const [closure, setClosure] = useState<OfferedClosure | null>(null);
-  const [moving, setMoving] = useState(false);
 
   const listed = new Map((listing.data ?? []).map((entry) => [entry.id, entry]));
   const workingEntry = activation && listed.get(activation.spaceId);
@@ -133,18 +131,6 @@ export function PackageAudienceDialog({
     consequence: t("reach.narrowing.schedules"),
     draft,
   });
-
-  // Swaps in place: the draft above lives in this component, so « Annuler » returns to it intact.
-  if (moving && loaded) {
-    return (
-      <MoveHomeSpaceDialog
-        onClose={() => setMoving(false)}
-        packageId={item.id}
-        type={loaded.type}
-        homeSpaceId={loaded.home_space_id}
-      />
-    );
-  }
 
   if (closure) {
     return (
@@ -234,8 +220,6 @@ export function PackageAudienceDialog({
               <AudienceOwner
                 space={ownerSpace}
                 type={loaded.type}
-                onMoveHome={loaded.home_writable ? () => setMoving(true) : undefined}
-                disabled={pending}
                 onManageMembers={manageMembers}
               />
             )}

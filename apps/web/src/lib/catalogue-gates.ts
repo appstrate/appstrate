@@ -103,17 +103,17 @@ export function mayRemoveFromSpace(
 
 type AudienceFacts = Pick<
   LibraryPackageItem,
-  "access" | "org_offerable" | "home_shareable" | "home_writable" | "placements" | "activation"
+  "access" | "org_offerable" | "home_shareable" | "placements" | "activation"
 >;
 
 /**
  * The facts a package's detail also carries that open « Accès » on their own: the reader may set
- * the organization offer, share the package or move its home.
+ * the organization offer or share the package.
  */
 export function homeOpensAudience(
-  pkg: Pick<LibraryPackageItem, "org_offerable" | "home_shareable" | "home_writable">,
+  pkg: Pick<LibraryPackageItem, "org_offerable" | "home_shareable">,
 ): boolean {
-  return pkg.org_offerable || pkg.home_shareable || pkg.home_writable;
+  return pkg.org_offerable || pkg.home_shareable;
 }
 
 /**

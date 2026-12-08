@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import {
+  ArrowRightLeft,
   Download,
   Package,
   GitBranchPlus,
@@ -34,6 +35,7 @@ import { PACKAGE_TYPE_ICON } from "../../lib/package-type-icon";
 import { ConfirmModal } from "../confirm-modal";
 import { RemoveFromSpaceConfirm } from "../remove-from-space-confirm";
 import { isOwnedSource } from "./owned-source";
+import { MoveHomeSpaceDialog } from "./move-home-space-dialog";
 import { usePackageFork } from "./use-package-fork";
 import { PackageAudienceDialog, ACCESS_PARAM } from "../package-audience/audience-dialog";
 import { usePackageActivationFlow } from "../package-audience/use-package-activation-flow";
@@ -113,8 +115,8 @@ export interface PackageActionsDropdownProps {
 /**
  * The menu's sections and the dialogs its entries open. With a working space every deed acts
  * there; in « Tous les espaces » a deed naming no space asks it (`SpaceDeed`): switching the
- * package on or off acts in the space picked without entering it, and « Gérer l'accès… » decides
- * where it is offered.
+ * package on or off acts in the space picked without entering it, « Gérer l'accès… » decides
+ * where it is offered, and « Changer de propriétaire… » moves its home in either view.
  */
 export function usePackageActions({
   packageId,
@@ -135,6 +137,7 @@ export function usePackageActions({
   // The space each act targets, kept while its dialog fades out.
   const [removing, setRemoving] = useState<string | null>(null);
   const [deactivating, setDeactivating] = useState<string | null>(null);
+  const [movingHome, setMovingHome] = useState(false);
   const spaceId = useCurrentSpaceId();
   const spaceLabelOf = useSpaceLabelOf();
   const navigate = useNavigate();
@@ -189,7 +192,6 @@ export function usePackageActions({
     homeOpensAudience({
       org_offerable: detail.availability?.org_offerable === true,
       home_shareable: detail.home_shareable,
-      home_writable: detail.home_writable,
     });
   const across = usePackageAcrossSpaces(packageId, {
     enabled: !!detail && (overview || !homeOpens),
@@ -365,6 +367,15 @@ export function usePackageActions({
       onSelect: () => access.open(packageId),
     },
     {
+      id: "move-home",
+      group: "administration",
+      icon: ArrowRightLeft,
+      label: t("packages.changeOwner", { ns: "settings" }),
+      // The move (`PUT …/home`) is the package's, gated like any edit of it.
+      hidden: !isMutable,
+      onSelect: () => setMovingHome(true),
+    },
+    {
       id: "delete",
       group: "administration",
       icon: Trash2,
@@ -387,6 +398,14 @@ export function usePackageActions({
     <>
       {access.target && (
         <PackageAudienceDialog item={{ id: packageId, name: displayName }} onClose={access.close} />
+      )}
+      {movingHome && detail && (
+        <MoveHomeSpaceDialog
+          packageId={packageId}
+          type={type}
+          homeSpaceId={detail.home_space_id}
+          onClose={() => setMovingHome(false)}
+        />
       )}
       {!isOwned && fork.modal}
       {activation.dialog}

@@ -113,17 +113,19 @@ function MenuProbe({
   source = "local",
   deletable = false,
   writable = false,
+  historical = false,
 }: {
   isActiveHere?: boolean;
   source?: AgentDetail["source"];
   deletable?: boolean;
   writable?: boolean;
+  historical?: boolean;
 }) {
   const { sections } = usePackageActions({
     packageId: PACKAGE_ID,
     type: "agent",
     detail: reporter({ source, home_deletable: deletable, home_writable: writable }),
-    isHistoricalVersion: false,
+    isHistoricalVersion: historical,
     isActiveHere,
     agent: {
       runWithOptions: NONE,
@@ -152,6 +154,7 @@ const disabledEntry = (html: string, id: string) =>
   new RegExp(`<li data-disabled="">${id}\\|`).test(html);
 
 const AUDIENCE = "access|Gérer l'accès…|";
+const MOVE_HOME = "move-home|Changer de propriétaire…|";
 
 describe("the Actions menu in the mode", () => {
   it("switches the agent on or off in a space it names, beside « Gérer l'accès… »", () => {
@@ -187,10 +190,18 @@ describe("the Actions menu in the mode", () => {
     expect(entry(html, "access")).toBeNull();
   });
 
-  it("opens « Gérer l'accès… » to a writer who may not share, for its « Changer… »", () => {
-    // `home_shareable: false` and no placement deed: editing the package is the one way in.
-    expect(renderIn(true, <MenuProbe writable />, noDeeds)).toContain(`<li>${AUDIENCE}</li>`);
-    expect(entry(renderIn(true, <MenuProbe />, noDeeds), "access")).toBeNull();
+  it("offers « Changer de propriétaire… » to a writer, without « Gérer l'accès… »", () => {
+    // `home_shareable: false` and no placement deed: moving the home is the writer's one deed.
+    const html = renderIn(true, <MenuProbe writable />, noDeeds);
+    expect(html).toContain(`<li>${MOVE_HOME}</li>`);
+    expect(entry(html, "access")).toBeNull();
+    // CONTROL: the same reader without the write verdict.
+    expect(entry(renderIn(true, <MenuProbe />, noDeeds), "move-home")).toBeNull();
+  });
+
+  it("offers no move for a system package or a historical version", () => {
+    expect(entry(renderIn(true, <MenuProbe writable source="system" />), "move-home")).toBeNull();
+    expect(entry(renderIn(true, <MenuProbe writable historical />), "move-home")).toBeNull();
   });
 
   it("CONTROL: acts in the working space out of the mode", () => {
@@ -213,6 +224,8 @@ describe("the Actions menu in the mode", () => {
     expect(html).toContain(`<li>${AUDIENCE}</li>`);
     // Atelier does not grant `agents:write`: no fork.
     expect(entry(renderIn(false, <MenuProbe source="system" />), "fork")).toBeNull();
+    // Moving the home is not bound to the working space: the writer has it here too.
+    expect(renderIn(false, <MenuProbe writable />)).toContain(`<li>${MOVE_HOME}</li>`);
   });
 });
 

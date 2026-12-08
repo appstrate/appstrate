@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The owner atop « Accès »: the home and who may edit it, the members link, « Changer… ».
+// The owner atop « Accès », read-only: the home and who may edit it, the members link.
 
 import { describe, expect, it } from "bun:test";
 import i18n, { i18nReady } from "../../../i18n.ts";
@@ -12,7 +12,7 @@ await i18n.changeLanguage("fr");
 
 const t = (key: string) => i18n.t(`settings:${key}`);
 const MEMBERS = 'href="/workspace-settings/members"';
-const [TITLE, CHANGE] = [t("audience.owner.title"), t("audience.owner.change")] as const;
+const TITLE = t("audience.owner.title");
 const TEAM = t("packages.homeTeam");
 const ORG = t("packages.homeOrg");
 const PERSONAL = t("packages.homePersonal");
@@ -22,27 +22,26 @@ const space = (overrides: Partial<Extract<OwnerSpace, { personal: boolean }>> = 
   ...{ id: "spc_team", name: "Studio", personal: false, icon: null, color: null },
   ...{ isDefault: false, access: "member" as const, ...overrides },
 });
-const move = { onMoveHome: () => {}, onManageMembers: () => {} };
 const members = { onManageMembers: () => {} };
 const team = space();
 const foreign = { personal: true, access: "none" as const };
 
 // [case, owner, callbacks, rendered, absent]
 const CASES: [string, OwnerSpace, object, string[], string[]][] = [
+  // Moving the home is its own Actions entry: the block offers no control.
   [
-    "team: editors, members link, change",
+    "team: editors, members link, no control",
     team,
-    move,
-    [TITLE, "L'équipe Studio", TEAM, MEMBERS, CHANGE],
-    [],
+    members,
+    [TITLE, "L'équipe Studio", TEAM, MEMBERS],
+    ["<button"],
   ],
-  ["no change for a reader who may not move it", team, members, [MEMBERS], [CHANGE]],
   ["default space: the organization's editors", space({ isDefault: true }), {}, [ORG], [TEAM]],
   [
     "personal home: private, no members link",
     space({ personal: true }),
-    move,
-    [PERSONAL, CHANGE],
+    members,
+    [PERSONAL],
     [MEMBERS],
   ],
   ["no members link without access to the home", team, {}, [], [MEMBERS]],
@@ -51,8 +50,8 @@ const CASES: [string, OwnerSpace, object, string[], string[]][] = [
   [
     "a name alone: no editors, no members",
     { name: "Coffre" },
-    move,
-    ["Coffre", CHANGE],
+    members,
+    ["Coffre"],
     [TEAM, MEMBERS],
   ],
   // An admin's view of a member's personal space, orphaned or not, says nothing of who edits.
