@@ -3,10 +3,11 @@
 /**
  * Script `0069` on a database at drizzle `0125` (beta.74's last entry, where it runs in production):
  * writes the switched-off rows of the `available` offers and turns them `on_by_default`, merges
- * the default space's adoption of a platform client into its organization's, widens to the
+ * every adoption of a platform client in an organization into one, widens to the
  * organization a user's connection a space's own client made there, and unflags an
  * auto-provisioned client flagged default, so drizzle `0126`, `0127` and `0128` then apply. What
- * the team axis leaves chosen one by one and the unflagged system rows are left as they are, for
+ * the team axis leaves chosen one by one, the unflagged system rows and a client's former space
+ * tier are left as they are, for
  * script `0070` after `0128`: the chain ends with it and the boot guard cleared. The migrations are
  * applied by the platform's own migrators: drizzle's for PostgreSQL, the boot's for PGlite.
  */
@@ -62,16 +63,18 @@ const SYS_SKILL = "@mig0069/sys-skill"; // system skill: active by default every
 const ON = "@mig0069/on"; // explicitly placed in TEAM, with settings, by USER
 const NO_OFFER = "@mig0069/no-offer"; // explicitly placed in TEAM, never offered
 const SYS_PLACED = "@mig0069/sys-placed"; // no offer: system integration with beta.74 unflagged rows
-// A platform client adopted by the organization, by its default space and by a team space.
+// An organization integration homed in HOME. Its platform client is adopted by the organization,
+// by its default space and by a team space; TEAM also has a client of its own.
 const GMAIL = "@mig0069/gmail";
 const ORG_ADOPTION = "e0000000-0000-4000-8000-0000000000a1";
 const SPACE_ADOPTION = "e0000000-0000-4000-8000-0000000000a2";
 const TEAM_ADOPTION = "e0000000-0000-4000-8000-0000000000a3";
+const TEAM_CLIENT = "e0000000-0000-4000-8000-0000000000a4";
 const CONNECTION = "e0000000-0000-4000-8000-0000000000c1";
 const SHARED_ALL = "e0000000-0000-4000-8000-0000000000c2"; // share_all_spaces: one copied share per team space
 const PICKED = "e0000000-0000-4000-8000-0000000000c3"; // shared with TEAM one by one
-const MADE_IN_TEAM = "e0000000-0000-4000-8000-0000000000c4"; // through TEAM's own client, shared there
-const END_USER_ROW = "e0000000-0000-4000-8000-0000000000c5"; // an end user's, through TEAM's client
+const MADE_IN_TEAM = "e0000000-0000-4000-8000-0000000000c4"; // through TEAM_CLIENT, shared there
+const END_USER_ROW = "e0000000-0000-4000-8000-0000000000c5"; // an end user's, through TEAM_CLIENT
 const DELEGATED = "e0000000-0000-4000-8000-0000000000c6"; // the member's, in TEAM through ORG_ADOPTION
 const END_USER = "eu_0069";
 const SETTINGS = '{"values": {"tone": "dry"}, "locked": ["tone"]}';
@@ -92,7 +95,7 @@ const FIXTURE = `
     ('${RUNTIME_INT}', 'integration', 'system', '{"name": "${RUNTIME_INT}", "_meta": {"dev.appstrate/platform": {}}}'),
     ('${SYS_SKILL}', 'skill', 'system', NULL),
     ('${SYS_PLACED}', 'integration', 'system', '{"name": "${SYS_PLACED}", "_meta": {}}');
-  INSERT INTO packages (id, type) VALUES ('${GMAIL}', 'integration');
+  INSERT INTO packages (id, org_id, type, home_space_id) VALUES ('${GMAIL}', '${ORG}', 'integration', '${HOME}');
   INSERT INTO space_packages (space_id, package_id, enabled, placed_by_offer) VALUES
     ('${HOME}', '${SKILL}', true, false), ('${TEAM_ON}', '${SKILL}', true, true), ('${MINE_OFF}', '${SKILL}', false, true),
     ('${MINE}', '${SYS_PLACED}', true, false), ('${TEAM}', '${SYS_PLACED}', true, false), ('${MINE}', '${RUNTIME_INT}', true, false),
@@ -107,7 +110,8 @@ const FIXTURE = `
   VALUES
     ('${ORG_ADOPTION}', '${ORG}', NULL, '${GMAIL}', 'primary', 'google', '', '', true),
     ('${SPACE_ADOPTION}', '${ORG}', '${HOME}', '${GMAIL}', 'primary', 'google', '', '', false),
-    ('${TEAM_ADOPTION}', '${ORG}', '${TEAM}', '${GMAIL}', 'primary', 'google', '', '', false);
+    ('${TEAM_ADOPTION}', '${ORG}', '${TEAM}', '${GMAIL}', 'primary', 'google', '', '', false),
+    ('${TEAM_CLIENT}', '${ORG}', '${TEAM}', '${GMAIL}', 'primary', NULL, 'team-app', 'x', false);
   -- TEAM_ON's choice of the default space's adoption is out of place, and rewritten all the same.
   INSERT INTO space_packages (space_id, package_id, enabled, oauth_client_defaults) VALUES
     ('${HOME}', '${GMAIL}', true, '{"primary": "${SPACE_ADOPTION}"}'),
@@ -127,13 +131,13 @@ const FIXTURE = `
     (id, integration_package_id, auth_key, account_id, org_id, space_id, user_id,
      credentials_encrypted, label, client_ref)
   VALUES ('${MADE_IN_TEAM}', '${GMAIL}', 'primary', 'acct-team', '${ORG}', '${TEAM}', '${USER}',
-    'x', 'Picked', '${TEAM_ADOPTION}');
+    'x', 'Picked', '${TEAM_CLIENT}');
   INSERT INTO end_users (id, space_id, org_id) VALUES ('${END_USER}', '${TEAM}', '${ORG}');
   INSERT INTO integration_connections
     (id, integration_package_id, auth_key, account_id, org_id, space_id, user_id, end_user_id,
      credentials_encrypted, label, client_ref)
   VALUES ('${END_USER_ROW}', '${GMAIL}', 'primary', 'acct-eu', '${ORG}', '${TEAM}', NULL, '${END_USER}',
-      'x', 'Picked', '${TEAM_ADOPTION}'),
+      'x', 'Picked', '${TEAM_CLIENT}'),
     ('${DELEGATED}', '${GMAIL}', 'primary', 'acct-del', '${ORG}', '${TEAM}', '${MEMBER}', NULL,
       'x', 'Delegated', '${ORG_ADOPTION}');
   INSERT INTO integration_connection_shares (connection_id, org_id, space_id) VALUES
@@ -170,7 +174,7 @@ const OFFER_IDS = [BARE, ON, RUNTIME_INT, SKILL, SYS_INT, SYS_SKILL];
 const offers = (mode: (id: string) => string) =>
   OFFER_IDS.map((id) => ({ package_id: id, mode: mode(id) }));
 const SUMMARY =
-  "offers turned on_by_default: 5, switched-off rows written: 11, adoptions merged: 1, connections re-pointed: 1, space choices rewritten: 2, connections widened: 1, auto-provisioned clients unflagged: 0";
+  "offers turned on_by_default: 5, switched-off rows written: 11, adoptions merged: 2, adoptions widened to the organization: 0, connections re-pointed: 1, space choices rewritten: 4, connections widened: 1, auto-provisioned clients unflagged: 0";
 const SHARES =
   "SELECT connection_id, space_id FROM integration_connection_shares ORDER BY connection_id, space_id";
 const CONNECTIONS = `SELECT id, space_id, origin_space_id, label FROM integration_connections
@@ -202,7 +206,7 @@ describe("0069 — prepare the space reach", () => {
     expect(await query(dataDir, OFFERS)).toEqual(
       offers((id) => (id === ON ? "on_by_default" : "available")),
     );
-    expect(await query(dataDir, "SELECT 1 FROM integration_oauth_clients")).toHaveLength(3);
+    expect(await query(dataDir, "SELECT 1 FROM integration_oauth_clients")).toHaveLength(4);
     expect(await query(dataDir, "SELECT 1 FROM audit_events")).toHaveLength(0);
     expect(await query(dataDir, SHARES)).toHaveLength(5);
     expect(await query(dataDir, CONNECTIONS)).toEqual(UNWIDENED);
@@ -300,13 +304,13 @@ describe("0069 — prepare the space reach", () => {
       },
     ]);
 
-    // The default space's adoption is merged into the organization's: every choice naming it
-    // follows, whatever the space; another adoption is left alone.
+    // Both space adoptions are merged into the organization's: every choice naming one follows,
+    // whatever the space; a client of the space's own is left alone.
     expect(
       await query(dataDir, "SELECT id, space_id FROM integration_oauth_clients ORDER BY id"),
     ).toEqual([
       { id: ORG_ADOPTION, space_id: null },
-      { id: TEAM_ADOPTION, space_id: TEAM },
+      { id: TEAM_CLIENT, space_id: TEAM },
     ]);
     expect(
       await query(
@@ -316,24 +320,29 @@ describe("0069 — prepare the space reach", () => {
     ).toEqual([{ client_ref: ORG_ADOPTION, needs_reconnection: true }]);
     expect(await query(dataDir, CHOICES)).toEqual([
       { space_id: HOME, oauth_client_defaults: { primary: ORG_ADOPTION } },
-      { space_id: TEAM, oauth_client_defaults: { primary: TEAM_ADOPTION } },
-      { space_id: TEAM_ON, oauth_client_defaults: { primary: ORG_ADOPTION, other: TEAM_ADOPTION } },
+      { space_id: TEAM, oauth_client_defaults: { primary: ORG_ADOPTION } },
+      { space_id: TEAM_ON, oauth_client_defaults: { primary: ORG_ADOPTION, other: ORG_ADOPTION } },
     ]);
     expect(
       await query(
         dataDir,
-        `SELECT space_id, actor_type, resource_type, resource_id, after FROM audit_events
-         WHERE action = 'integration.oauth_client.merged'`,
+        `SELECT space_id, actor_type, resource_type, resource_id, before, after FROM audit_events
+         WHERE action = 'integration.oauth_client.merged' ORDER BY resource_id`,
       ),
-    ).toEqual([
-      {
+    ).toEqual(
+      [
+        [SPACE_ADOPTION, HOME],
+        [TEAM_ADOPTION, TEAM],
+      ].map(([id, spaceId]) => ({
+        // In the integration's home.
         space_id: HOME,
         actor_type: "system",
         resource_type: "integration",
-        resource_id: `${GMAIL}#primary#${SPACE_ADOPTION}`,
+        resource_id: `${GMAIL}#primary#${id}`,
+        before: { spaceId },
         after: { keptClientId: ORG_ADOPTION, systemClientRef: "google" },
-      },
-    ]);
+      })),
+    );
     expect(
       await query(
         dataDir,
@@ -347,30 +356,38 @@ describe("0069 — prepare the space reach", () => {
     );
 
     expect(run(dataDir, true)).toContain(
-      "offers turned on_by_default: 0, switched-off rows written: 0, adoptions merged: 0, connections re-pointed: 0, space choices rewritten: 0, connections widened: 0, auto-provisioned clients unflagged: 0",
+      "offers turned on_by_default: 0, switched-off rows written: 0, adoptions merged: 0, adoptions widened to the organization: 0, connections re-pointed: 0, space choices rewritten: 0, connections widened: 0, auto-provisioned clients unflagged: 0",
     );
   }, 60_000);
 
-  it("then drizzle 0126–0128 apply, the boot guard refuses until 0070 has settled the team axis and the personal system rows", async () => {
+  it("then drizzle 0126–0128 apply, the boot guard refuses until 0070 has settled the team axis, the personal system rows and the former space tier", async () => {
     const dataDir = await floorDatabase(FLOOR, FIXTURE);
     run(dataDir, true);
     await migrateEmbedded(dataDir, RELEASE);
-    // `0128` homes the organization's adoption in the default space without a duplicate.
-    expect(
-      await query(dataDir, "SELECT id, home_space_id FROM integration_oauth_clients ORDER BY id"),
-    ).toEqual([
-      { id: ORG_ADOPTION, home_space_id: HOME },
-      { id: TEAM_ADOPTION, home_space_id: TEAM },
+    const CLIENTS = `SELECT id, space_id, all_personal_spaces, all_team_spaces
+      FROM integration_oauth_clients ORDER BY id`;
+    // `0128` gives every client the whole organization, the former space tier kept for `0070`.
+    expect(await query(dataDir, CLIENTS)).toEqual([
+      { id: ORG_ADOPTION, space_id: null, all_personal_spaces: true, all_team_spaces: true },
+      { id: TEAM_CLIENT, space_id: TEAM, all_personal_spaces: true, all_team_spaces: true },
     ]);
     const pending = () =>
       inspectDataDir(dataDir, (pg) => SETTLE_ENTRY.pending(drizzle({ client: pg })));
-    // ON's placement in TEAM, SHARED_ALL's three shares, MINE_OFF's and MINE's unflagged rows.
-    expect(await pending()).toBe(6);
+    // ON's placement in TEAM, SHARED_ALL's three shares, MINE_OFF's and MINE's unflagged rows,
+    // TEAM_CLIENT's tier.
+    expect(await pending()).toBe(7);
 
     const lines = run(dataDir, true, SETTLE);
     expect(lines).toContain(
-      "team placements made offer rows: 1, connection shares deleted: 3, offers written: 1, rows deleted: 0, rows flagged: 2",
+      "team placements made offer rows: 1, connection shares deleted: 3, offers written: 1, rows deleted: 0, rows flagged: 2, former space-tier clients settled: 1",
     );
+    expect(await query(dataDir, CLIENTS)).toEqual([
+      { id: ORG_ADOPTION, space_id: null, all_personal_spaces: true, all_team_spaces: true },
+      { id: TEAM_CLIENT, space_id: null, all_personal_spaces: false, all_team_spaces: false },
+    ]);
+    expect(
+      await query(dataDir, "SELECT client_id, space_id FROM integration_oauth_client_spaces"),
+    ).toEqual([{ client_id: TEAM_CLIENT, space_id: TEAM }]);
     expect(lines.at(-1)).toBe("0070: APPLIED — committed.");
     expect(await pending()).toBe(0);
     expect(await query(dataDir, SHARES)).toEqual([
@@ -451,6 +468,28 @@ describe("0069 — prepare the space reach", () => {
       },
     ]);
 
+    expect(
+      await query(
+        dataDir,
+        `SELECT space_id, resource_id, before, after FROM audit_events
+         WHERE action LIKE 'integration.oauth_client.%' AND action <> 'integration.oauth_client.merged'`,
+      ),
+    ).toEqual([
+      {
+        space_id: HOME,
+        resource_id: `${GMAIL}#primary#${TEAM_CLIENT}`,
+        before: { spaceId: TEAM },
+        after: {
+          allPersonalSpaces: false,
+          allTeamSpaces: false,
+          spaceIds: [TEAM],
+          leftSpaceIds: [],
+          enteredSpaceIds: [],
+          reason: "upgrade_former_space_tier",
+        },
+      },
+    ]);
+
     // TEAM's client reaches TEAM alone: the widened row serves there, and follows the client.
     const usable = (spaceId: string) =>
       inspectDataDir(
@@ -472,7 +511,7 @@ describe("0069 — prepare the space reach", () => {
     expect(await usable(TEAM_ON)).toBe(false);
     await query(
       dataDir,
-      `UPDATE integration_oauth_clients SET all_team_spaces = true WHERE id = '${TEAM_ADOPTION}'`,
+      `UPDATE integration_oauth_clients SET all_team_spaces = true WHERE id = '${TEAM_CLIENT}'`,
     );
     expect(await usable(TEAM_ON)).toBe(true);
   }, 60_000);
@@ -481,7 +520,7 @@ describe("0069 — prepare the space reach", () => {
     const dataDir = await floorDatabase(FLOOR, FIXTURE);
     const refused = await migrateEmbedded(dataDir, RELEASE).catch((e: unknown) => e);
     expect(refusal(refused)).toContain(
-      "5 offer(s) in the retired mode available, 1 platform client(s) adopted by both an organization and its default space, 2 member connection(s) scoped to the space whose client minted them, 0 auto-provisioned client(s) flagged default: run scripts/migration/0069-prepare-space-reach.ts",
+      "5 offer(s) in the retired mode available, 2 platform client adoption(s) beside another of the same client in their organization, 2 member connection(s) scoped to the space whose client minted them, 0 auto-provisioned client(s) flagged default: run scripts/migration/0069-prepare-space-reach.ts",
     );
     const lastApplied = `SELECT hash FROM "__drizzle_migrations" ORDER BY id DESC LIMIT 1`;
     expect(await query(dataDir, lastApplied)).toEqual([{ hash: "0127_space_package_run_size" }]);
@@ -491,10 +530,10 @@ describe("0069 — prepare the space reach", () => {
     await migrateEmbedded(dataDir, RELEASE);
     expect(await query(dataDir, lastApplied)).toEqual([{ hash: RELEASE }]);
     expect(
-      await query(dataDir, "SELECT id, home_space_id FROM integration_oauth_clients ORDER BY id"),
+      await query(dataDir, "SELECT id, space_id FROM integration_oauth_clients ORDER BY id"),
     ).toEqual([
-      { id: ORG_ADOPTION, home_space_id: HOME },
-      { id: TEAM_ADOPTION, home_space_id: TEAM },
+      { id: ORG_ADOPTION, space_id: null },
+      { id: TEAM_CLIENT, space_id: TEAM },
     ]);
   }, 60_000);
 
@@ -544,7 +583,7 @@ describe("0069 — prepare the space reach", () => {
     );
     const refused = await migrateEmbedded(dataDir, RELEASE).catch((e: unknown) => e);
     expect(refusal(refused)).toContain(
-      "0 offer(s) in the retired mode available, 0 platform client(s) adopted by both an organization and its default space, 1 member connection(s) scoped to the space whose client minted them",
+      "0 offer(s) in the retired mode available, 0 platform client adoption(s) beside another of the same client in their organization, 1 member connection(s) scoped to the space whose client minted them",
     );
     expect(run(dataDir, true).at(-1)).toBe("0069: APPLIED — committed.");
     await migrateEmbedded(dataDir, RELEASE);
@@ -604,13 +643,70 @@ describe("0069 — prepare the space reach", () => {
     );
     const lines = run(dataDir, true);
     expect(lines).toContain(
-      "offers turned on_by_default: 0, switched-off rows written: 0, adoptions merged: 0, connections re-pointed: 0, space choices rewritten: 0, connections widened: 0, auto-provisioned clients unflagged: 1",
+      "offers turned on_by_default: 0, switched-off rows written: 0, adoptions merged: 0, adoptions widened to the organization: 0, connections re-pointed: 0, space choices rewritten: 0, connections widened: 0, auto-provisioned clients unflagged: 1",
     );
     expect(lines.at(-1)).toBe("0069: APPLIED — committed.");
     await migrateEmbedded(dataDir, RELEASE);
     expect(await query(dataDir, "SELECT is_default FROM integration_oauth_clients")).toEqual([
       { is_default: false },
     ]);
+  }, 60_000);
+
+  it("merges space adoptions with no organization adoption into the lowest id, widened to the organization", async () => {
+    const dataDir = await floorDatabase(
+      FLOOR,
+      `INSERT INTO "user" (id, name, email) VALUES ('${USER}', 'Owner', 'o-0069@test.com');
+      INSERT INTO organizations (id, name, slug) VALUES ('${ORG}', 'Mig 0069', 'mig0069');
+      INSERT INTO spaces (id, org_id, name, is_default) VALUES
+        ('${HOME}', '${ORG}', 'Home', true), ('${TEAM}', '${ORG}', 'Team', false);
+      INSERT INTO packages (id, type) VALUES ('${GMAIL}', 'integration');
+      INSERT INTO integration_oauth_clients
+        (id, org_id, space_id, integration_package_id, auth_key, system_client_ref, client_id, client_secret_encrypted)
+      VALUES ('${TEAM_ADOPTION}', '${ORG}', '${TEAM}', '${GMAIL}', 'primary', 'google', '', ''),
+        ('${SPACE_ADOPTION}', '${ORG}', '${HOME}', '${GMAIL}', 'primary', 'google', '', '');
+      INSERT INTO integration_connections
+        (id, integration_package_id, auth_key, account_id, org_id, space_id, user_id,
+         credentials_encrypted, label, client_ref)
+      VALUES ('${MADE_IN_TEAM}', '${GMAIL}', 'primary', 'acct', '${ORG}', '${TEAM}', '${USER}',
+        'x', 'Gmail', '${TEAM_ADOPTION}');`,
+    );
+    expect(run(dataDir, true)).toContain(
+      "offers turned on_by_default: 0, switched-off rows written: 0, adoptions merged: 1, adoptions widened to the organization: 1, connections re-pointed: 1, space choices rewritten: 0, connections widened: 0, auto-provisioned clients unflagged: 0",
+    );
+    expect(
+      await query(dataDir, "SELECT id, space_id FROM integration_oauth_clients ORDER BY id"),
+    ).toEqual([{ id: SPACE_ADOPTION, space_id: null }]);
+    expect(await query(dataDir, "SELECT client_ref FROM integration_connections")).toEqual([
+      { client_ref: SPACE_ADOPTION },
+    ]);
+    expect(
+      await query(
+        dataDir,
+        "SELECT space_id, action, resource_id, before, after FROM audit_events ORDER BY action",
+      ),
+    ).toEqual([
+      {
+        // An integration with no home: the event is the organization's.
+        space_id: null,
+        action: "integration.oauth_client.access_changed",
+        resource_id: `${GMAIL}#primary#${SPACE_ADOPTION}`,
+        before: { spaceId: HOME },
+        after: {
+          spaceId: null,
+          leftSpaceIds: [],
+          enteredSpaceIds: [],
+          reason: "upgrade_merged_adoptions",
+        },
+      },
+      {
+        space_id: null,
+        action: "integration.oauth_client.merged",
+        resource_id: `${GMAIL}#primary#${TEAM_ADOPTION}`,
+        before: { spaceId: TEAM },
+        after: { keptClientId: SPACE_ADOPTION, systemClientRef: "google" },
+      },
+    ]);
+    await migrateEmbedded(dataDir, RELEASE);
   }, 60_000);
 
   it("on a database past drizzle 0128 says so and writes nothing", async () => {
@@ -642,7 +738,7 @@ describeRequiresPostgres("0069 — on PostgreSQL", () => {
 
       const refused = await migratePostgres(url, RELEASE).catch((e: unknown) => e);
       expect(refusal(refused)).toContain(
-        "5 offer(s) in the retired mode available, 1 platform client(s) adopted by both an organization and its default space, 2 member connection(s) scoped to the space whose client minted them, 0 auto-provisioned client(s) flagged default: run scripts/migration/0069-prepare-space-reach.ts",
+        "5 offer(s) in the retired mode available, 2 platform client adoption(s) beside another of the same client in their organization, 2 member connection(s) scoped to the space whose client minted them, 0 auto-provisioned client(s) flagged default: run scripts/migration/0069-prepare-space-reach.ts",
       );
       expect(await applied()).toEqual([atFloor]);
       expect(await pg.unsafe(NEW_0126_COLUMN)).toHaveLength(0);
@@ -656,10 +752,10 @@ describeRequiresPostgres("0069 — on PostgreSQL", () => {
       await migratePostgres(url, RELEASE);
       expect(await applied()).toEqual([{ n: atFloor.n + 3 }]);
       expect(
-        await pg.unsafe("SELECT id, home_space_id FROM integration_oauth_clients ORDER BY id"),
+        await pg.unsafe("SELECT id, space_id FROM integration_oauth_clients ORDER BY id"),
       ).toEqual([
-        { id: ORG_ADOPTION, home_space_id: HOME },
-        { id: TEAM_ADOPTION, home_space_id: TEAM },
+        { id: ORG_ADOPTION, space_id: null },
+        { id: TEAM_CLIENT, space_id: TEAM },
       ]);
     } finally {
       await pg.close();

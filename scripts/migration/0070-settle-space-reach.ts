@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * 0070 — settle the rows drizzle `0128` leaves out of the space reach (#2569). Run after `0128` has
- * applied and BEFORE the app starts (`pg_dump` first): the release refuses to boot while any step
- * below has work left (the `0070` entry of `PENDING_DATA_SCRIPTS`,
+ * 0070 — settle the rows drizzle `0128` leaves out of the space reach (#2569, #2578). Run after
+ * `0128` has applied and BEFORE the app starts (`pg_dump` first): the release refuses to boot while
+ * any step below has work left (the `0070` entry of `PENDING_DATA_SCRIPTS`,
  * `apps/api/src/lib/boot-guards/pending-data-scripts.ts`). Why each step, and rollback:
  * scripts/migration/README.md, "0070".
  *
@@ -28,6 +28,13 @@
  *    each personal space. An existing offer is left as it is.
  * 4. Delete the unflagged rows no offer reaches, with their per-space settings.
  * 5. Flag `placed_by_offer` on the others.
+ * 6. Every OAuth client still in its former space tier (`space_id` X set, `0128` gave it both axes)
+ *    reaches X instead, then `space_id` is set NULL: nothing to add when X is its integration's home
+ *    (`packages.home_space_id`, reached implicitly), X chosen when it is another team space, every
+ *    personal space (`all_personal_spaces`) when it is another personal space. Audited by the
+ *    `system` actor in the integration's home as `integration.oauth_client.access_changed`
+ *    (`before.spaceId` X, `after.reason: upgrade_former_space_tier`), plus
+ *    `integration.oauth_client.space_entered` in each personal space it enters.
  * Dry run by default (rolled back); `--apply` commits and exits 1 unless nothing is left; a second
  * `--apply` writes nothing. Targets `DATABASE_URL` or `PGLITE_DATA_DIR`, exits 2 with neither
  * (`lib/database-target.ts`).
@@ -47,6 +54,8 @@ const AXIS_REASON = "upgrade_axis_covers_team_spaces";
 
 type Row = { space_id: string; package_id: string };
 type Subject = { orgId: string; subjectId: string; spaceIds: string[] };
+/** How a former space-tier client reaches its former space: implicitly, chosen, or every personal space. */
+type FormerTierReach = "home" | "chosen" | "personal";
 
 export interface SettleSpaceReach {
   placements: Subject[];
@@ -54,6 +63,7 @@ export interface SettleSpaceReach {
   offered: { orgId: string; packageId: string }[];
   deleted: Row[];
   flagged: Row[];
+  clients: { orgId: string; clientId: string; spaceId: string; reach: FormerTierReach }[];
 }
 
 const byPackageThenSpace = (a: Row, b: Row) =>
@@ -69,7 +79,7 @@ export async function runSettleSpaceReach(options: {
   // The boot guard's own predicates: what it counts is exactly what this script clears.
   const { PENDING_DATA_SCRIPTS, SPACE_REACH_ROWS } =
     await import("../../apps/api/src/lib/boot-guards/pending-data-scripts.ts");
-  const { axisTeamPlacement, axisConnectionShare, unflagged } = SPACE_REACH_ROWS;
+  const { axisTeamPlacement, axisConnectionShare, unflagged, formerTierClient } = SPACE_REACH_ROWS;
   out(await describeDatabaseTarget());
   const subjects = (result: unknown) =>
     toRows<{ org_id: string; subject_id: string; space_ids: string[] }>(result).map((row) => ({
@@ -84,6 +94,7 @@ export async function runSettleSpaceReach(options: {
     offered: [],
     deleted: [],
     flagged: [],
+    clients: [],
   };
   try {
     await db.transaction(async (tx) => {
@@ -206,9 +217,66 @@ export async function runSettleSpaceReach(options: {
         out(`  ${row.package_id} in ${row.space_id}: placed_by_offer false → true`);
       }
 
+      result.clients = toRows<{
+        org_id: string;
+        client_id: string;
+        space_id: string;
+        reach: FormerTierReach;
+      }>(
+        await tx.execute(sql`WITH former AS (
+            SELECT c.id, c.org_id, c.space_id, p.home_space_id,
+              c.integration_package_id || '#' || c.auth_key || '#' || c.id AS resource_id,
+              CASE WHEN p.home_space_id IS NOT DISTINCT FROM c.space_id THEN 'home'
+                WHEN s.owner_user_id IS NULL THEN 'chosen' ELSE 'personal' END AS reach
+            FROM integration_oauth_clients c
+            JOIN packages p ON p.id = c.integration_package_id
+            JOIN spaces s ON s.id = c.space_id
+            WHERE ${formerTierClient}
+          ), chosen AS (
+            INSERT INTO integration_oauth_client_spaces (client_id, space_id, org_id)
+            SELECT id, space_id, org_id FROM former WHERE reach = 'chosen'
+          ), settled AS (
+            UPDATE integration_oauth_clients c
+            SET space_id = NULL, all_personal_spaces = (f.reach = 'personal'),
+              all_team_spaces = false, updated_at = now()
+            FROM former f WHERE c.id = f.id
+          ), entered AS (
+            SELECT f.id, s.id AS space_id
+            FROM former f JOIN spaces s ON s.org_id = f.org_id AND s.owner_user_id IS NOT NULL
+            WHERE f.reach = 'personal' AND s.id <> f.space_id
+          ), audited AS (
+            INSERT INTO audit_events (org_id, space_id, actor_type, action, resource_type, resource_id, before, after)
+            SELECT f.org_id, f.home_space_id, 'system', 'integration.oauth_client.access_changed',
+              'integration', f.resource_id, jsonb_build_object('spaceId', f.space_id),
+              jsonb_build_object('allPersonalSpaces', f.reach = 'personal', 'allTeamSpaces', false,
+                'spaceIds', CASE WHEN f.reach = 'chosen' THEN jsonb_build_array(f.space_id)
+                  ELSE '[]'::jsonb END,
+                'leftSpaceIds', '[]'::jsonb,
+                'enteredSpaceIds', coalesce((SELECT jsonb_agg(e.space_id ORDER BY e.space_id)
+                  FROM entered e WHERE e.id = f.id), '[]'::jsonb),
+                'reason', 'upgrade_former_space_tier')
+            FROM former f
+            UNION ALL
+            SELECT f.org_id, e.space_id, 'system', 'integration.oauth_client.space_entered',
+              'integration', f.resource_id, NULL, jsonb_build_object('spaceId', e.space_id)
+            FROM entered e JOIN former f ON f.id = e.id
+          )
+          SELECT org_id, id AS client_id, space_id, reach FROM former ORDER BY org_id, id`),
+      ).map((row) => ({
+        orgId: row.org_id,
+        clientId: row.client_id,
+        spaceId: row.space_id,
+        reach: row.reach,
+      }));
+      for (const client of result.clients) {
+        out(
+          `  client ${client.clientId} in ${client.orgId}: former space ${client.spaceId} reached ${client.reach === "home" ? "as its integration's home" : client.reach === "chosen" ? "as a chosen team space" : "with every personal space"}`,
+        );
+      }
+
       const count = (subjects: Subject[]) => subjects.reduce((n, s) => n + s.spaceIds.length, 0);
       out(
-        `team placements made offer rows: ${count(result.placements)}, connection shares deleted: ${count(result.shares)}, offers written: ${result.offered.length}, rows deleted: ${result.deleted.length}, rows flagged: ${result.flagged.length}`,
+        `team placements made offer rows: ${count(result.placements)}, connection shares deleted: ${count(result.shares)}, offers written: ${result.offered.length}, rows deleted: ${result.deleted.length}, rows flagged: ${result.flagged.length}, former space-tier clients settled: ${result.clients.length}`,
       );
       if (!apply) throw new DryRunRollback();
     });

@@ -311,8 +311,8 @@ export const integrationConnectionShares = pgTable(
 );
 
 /**
- * OAuth2 clients of integration auths. A client belongs to one space, its HOME
- * (`home_space_id`, in the client's org: composite FK), and REACHES the spaces of
+ * OAuth2 clients of integration auths. A client has no home of its own: it REACHES its
+ * integration's home (`packages.home_space_id`, none for a system integration) and the spaces of
  * its org on two axes: `all_personal_spaces` and the team spaces,
  * every one (`all_team_spaces`) or those chosen in `integration_oauth_client_spaces`.
  * The one reach rule is `clientReachesSpaceSql` (apps/api `services/oauth-client-reach.ts`).
@@ -328,8 +328,11 @@ export const integrationOauthClients = pgTable(
     orgId: uuid("org_id")
       .notNull()
       .references(() => organizations.id, { onDelete: "cascade" }),
-    /** The space the client belongs to (composite FK below keeps it in the client's org). */
-    homeSpaceId: text("home_space_id").notNull(),
+    /**
+     * The former tier (NULL: the organization; else the one space served), read and written by no
+     * application code. Script `0070` turns it into reach and sets it NULL; the next release drops it.
+     */
+    spaceId: text("space_id").references(() => spaces.id, { onDelete: "cascade" }),
     /** Every personal space of the org, current and future. */
     allPersonalSpaces: boolean("all_personal_spaces").notNull(),
     /** Every team space of the org, current and future; otherwise the chosen ones only. */
@@ -405,12 +408,6 @@ export const integrationOauthClients = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
-    // SET NULL never: a home is moved (re-homed) or the client deleted before its space goes.
-    foreignKey({
-      name: "ioc_home_space_org_fk",
-      columns: [table.homeSpaceId, table.orgId],
-      foreignColumns: [spaces.id, spaces.orgId],
-    }).onDelete("restrict"),
     // Referenced target of the chosen spaces' composite FK, which keeps them in the client's org.
     uniqueIndex("uq_ioc_id_org_id").on(table.id, table.orgId),
     // One org default per (org, integration, auth).
@@ -462,21 +459,15 @@ export const integrationOauthClients = pgTable(
       "ioc_system_xor_own",
       sql`(${table.systemClientRef} IS NULL AND ${table.clientId} IS NOT NULL AND ${table.clientId} <> '') OR (${table.systemClientRef} IS NOT NULL AND ${table.clientId} IS NULL AND ${table.clientSecretEncrypted} = '' AND ${table.tokenEndpointAuthMethod} IS NULL AND ${table.redirectUri} IS NULL AND NOT ${table.autoProvisioned})`,
     ),
-    // A space adopts a given system client once.
+    // An organization adopts a given system client once.
     uniqueIndex("idx_ioc_one_adoption")
-      .on(table.orgId, table.homeSpaceId, table.integrationId, table.authKey, table.systemClientRef)
+      .on(table.orgId, table.integrationId, table.authKey, table.systemClientRef)
       .where(sql`${table.systemClientRef} IS NOT NULL`),
     check(
       "ioc_issuer_is_auto",
       sql`${table.issuer} IS NULL OR (${table.autoProvisioned} AND ${table.issuer} <> '')`,
     ),
     index("idx_integration_oauth_clients_package").on(table.integrationId),
-    // A space's own clients for an (integration, auth); also the home FK's referencing side.
-    index("idx_integration_oauth_clients_lookup").on(
-      table.homeSpaceId,
-      table.integrationId,
-      table.authKey,
-    ),
     index("idx_integration_oauth_clients_org_lookup").on(
       table.orgId,
       table.integrationId,
@@ -486,10 +477,10 @@ export const integrationOauthClients = pgTable(
 );
 
 /**
- * One row per team space an OAuth client was chosen for, beside its home: the client serves it
- * (`clientReachesSpaceSql`). Never a personal space, never the home (the service checks both under
- * the client's row lock). Both FKs are composite on `org_id`, so a chosen space is of the client's
- * org; deleting the space or the client takes the row with it.
+ * One row per team space an OAuth client was chosen for: the client serves it
+ * (`clientReachesSpaceSql`). Never a personal space, never its integration's home (the service
+ * checks both under the client's row lock). Both FKs are composite on `org_id`, so a chosen space
+ * is of the client's org; deleting the space or the client takes the row with it.
  */
 export const integrationOauthClientSpaces = pgTable(
   "integration_oauth_client_spaces",

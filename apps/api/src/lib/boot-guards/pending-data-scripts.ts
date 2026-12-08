@@ -56,6 +56,8 @@ export const SPACE_REACH_ROWS = {
    * on an offer. */
   unflagged: sql`(NOT sp.placed_by_offer AND p.source = 'system' AND NOT ${UPGRADE_ACTIVE_BY_DEFAULT}
     AND s.owner_user_id IS NOT NULL AND p.home_space_id IS DISTINCT FROM s.id)`,
+  /** Over `integration_oauth_clients c`: a client still in its former space tier. */
+  formerTierClient: sql`(c.space_id IS NOT NULL)`,
 };
 
 /**
@@ -159,18 +161,22 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
             WHERE ${SPACE_REACH_ROWS.axisTeamPlacement} OR ${SPACE_REACH_ROWS.unflagged})
           + (SELECT count(*) FROM integration_connection_shares sh
             JOIN integration_connections c ON c.id = sh.connection_id JOIN spaces s ON s.id = sh.space_id
-            WHERE ${SPACE_REACH_ROWS.axisConnectionShare}))::int AS pending`,
+            WHERE ${SPACE_REACH_ROWS.axisConnectionShare})
+          + (SELECT count(*) FROM integration_oauth_clients c
+            WHERE ${SPACE_REACH_ROWS.formerTierClient}))::int AS pending`,
       ),
     consequence:
       "Space reach not settled (migration 0128 applied, `0070` not). Offers and connections hold " +
       "team spaces chosen one by one beside their team axis, an access their door refuses, and " +
       "turning that axis off would keep every one of them; personal spaces hold system " +
       "integrations on no offer, so the other personal spaces do not get the integration its " +
-      "members switched on, and withdrawing an offer would leave those rows in place.",
+      "members switched on, and withdrawing an offer would leave those rows in place; OAuth " +
+      "clients of a single space (`integration_oauth_clients.space_id`) reach every space.",
     removeWhen:
       "the release after the one that ships `0070`: delete this entry, `SPACE_REACH_ROWS`, " +
       "`UPGRADE_ACTIVE_BY_DEFAULT` and their test case, and scripts `0069` and `0070` with them " +
-      "(they import them).",
+      "(they import them), and add the drizzle migration that drops " +
+      "`integration_oauth_clients.space_id`.",
   },
 ];
 

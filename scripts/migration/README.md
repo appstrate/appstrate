@@ -1768,11 +1768,11 @@ Rollback: none needed; `fulfilled_at` is derivable again by a re-run.
 ## Detail — prepare the space reach (script `0069`, drizzle `0128`)
 
 Beta.74's `available` offer mode has no image under the offer reach (#2569), and drizzle `0128`
-homes every org-tier OAuth client in its organization's default space (#2578), where a platform
-client adopted by both the organization and that space would be adopted twice; and beta.74 kept in
-its space a user's connection made through a space's own client, which the release scopes to the
-organization and which `0128`, once that client is homed, leaves indistinguishable from a delegated
-row; and an auto-provisioned client still flagged default (script `0051`'s leftover) would hold the
+allows one adoption of a platform client per organization (#2578), where beta.74 allowed one per
+tier (the organization and each space); and beta.74 kept in its space a user's connection made
+through a space's own client, which the release scopes to the organization and reads as a
+delegated row once script `0070` has turned that client's tier into reach; and an
+auto-provisioned client still flagged default (script `0051`'s leftover) would hold the
 organization's default slot `0128` rebuilds. `0128` raises on each. Beta.74's journal ends at `0125`. A refused `0128` leaves
 a PostgreSQL database at `0125` (drizzle applies the pending migrations in one transaction), but an
 embedded (PGlite) database at `0127`: it applies one transaction per file, so `0126` and `0127` are
@@ -1795,21 +1795,25 @@ In one transaction it:
   offer's package off with no row, then turns each `available` offer `on_by_default`, audited by
   the `system` actor as `package.offer_mode_changed` (beta.74's name for a change of the `mode`
   `0128` maps; the release writes `package.access_changed`) with `after.switchedOffSpaceIds`;
-- merges each platform client adopted both by an organization and by its default space into the
-  organization's adoption: its connections are re-pointed and otherwise left as they are (both
-  name the same platform registration, so their refresh tokens stay valid), every space choice
-  naming it names the organization's, and the space adoption is deleted, audited
-  `integration.oauth_client.merged` with `after.keptClientId`;
+- merges every group of adoptions of one platform client in one organization, whatever their
+  tiers, into one: the organization's adoption if the group has it, otherwise the lowest id, which
+  is widened to the organization (`space_id` NULL; audited `integration.oauth_client.access_changed`,
+  `after.reason: upgrade_merged_adoptions`): an adoption is never deleted without one that reaches
+  where it did. Each other adoption's connections are re-pointed and otherwise left as they are
+  (all name the same platform registration, so their refresh tokens stay valid), every space
+  choice naming it names the kept one, and it is deleted, audited `integration.oauth_client.merged`
+  (`before.spaceId`, `after.keptClientId`). Both events are the `system` actor's, in the
+  integration's home (the organization's for an integration with none);
 - then widens to the organization each user's connection scoped to the space whose own client
   minted it, as beta.74's `0041` did: `space_id` NULL, `origin_space_id` that space, shares kept,
   and a label the owner already holds at organization scope renamed `<label> (n)`, audited by the
   `system` actor as the release's `integration.connection.access_changed` in the organization
   (`before` and `after` naming the scope and the label, `after.reason:
 upgrade_former_space_client`). A row delegated in the user's name cannot be told apart and is
-  widened too: after `0128` its client reaches that space alone, so the row serves where it did,
-  and follows the client like any member connection once an administrator widens it. End users'
-  rows keep their space, and so do the rows the merge above re-pointed to the organization's
-  client, which reaches every space;
+  widened too: after `0070` its client reaches that space (and, for a personal space, every
+  personal space), so the row serves where it did, and follows the client like any member
+  connection once an administrator widens it. End users' rows keep their space, and so do the rows
+  the merge above re-pointed to the kept adoption, which reaches every space;
 - clears `is_default` (and bumps `updated_at`) on every auto-provisioned client still flagged, the
   one statement of beta.74's `0051`; no flow or picker reads that flag.
 
@@ -1834,8 +1838,9 @@ is repaired by running `0069` with the new image, then restarting; or reset the 
 
 Rollback: restore the `pg_dump`. Without one, before `0128`: delete the rows listed in
 `after.switchedOffSpaceIds` and set the offer back to `available`; put a widened connection back
-from its audit event (`space_id` and `label` from `before`, `origin_space_id` NULL); a merge is not
-undone (the space adoption is deleted), nor is a cleared flag (nothing read it). After `0128`,
+from its audit event (`space_id` and `label` from `before`, `origin_space_id` NULL), and a widened
+adoption likewise (`space_id` from `before`); a merge is not undone (the space adoption is
+deleted), nor is a cleared flag (nothing read it). After `0128`,
 restore the dump.
 
 ## Detail — settle the space reach (script `0070`, drizzle `0128`)
@@ -1845,7 +1850,9 @@ while any of the rows below is left (the `0070` entry of `PENDING_DATA_SCRIPTS`)
 migrate, boot refused by the guard, run the script, restart.** Staging applies it unattended.
 
 `0128` gives every offer and every `share_all_spaces` connection the team axis (`all_team_spaces`),
-which leaves no team space chosen one by one. In one transaction:
+which leaves no team space chosen one by one, and every OAuth client both axes, keeping a
+space-tier client's `space_id`, which the release does not read: until this script runs, a client
+that served one space reaches every space. In one transaction:
 
 - each explicit placement (`placed_by_offer = false`) of an offered organization package in a team
   space other than its home, where the offer's team axis is on, becomes an offer row:
@@ -1881,6 +1888,17 @@ the same transaction:
   have written; the space's default is resolved when read, once the integration is switched on
   there again) and `block_user_connections`;
 - it flags `placed_by_offer` on the others, keeping their settings.
+
+And for each OAuth client whose `space_id` names a space X (its former tier), still in the same
+transaction, it clears both axes, sets `space_id` NULL, and keeps X reached: nothing to add when X is
+its integration's home (`packages.home_space_id`, reached implicitly); X a chosen space when it is
+another team space; every personal space (`all_personal_spaces`) when it is another personal space,
+since a chosen space is never a personal one: the client widens to its organization's personal
+spaces rather than leave the one it served. Audited by the `system` actor in the integration's home
+(the organization's for a system integration) as `integration.oauth_client.access_changed`,
+`before.spaceId` X, `after.reason: upgrade_former_space_tier`, and as
+`integration.oauth_client.space_entered` in each personal space it enters. The release after this
+one drops `integration_oauth_clients.space_id`, with the `0070` entry.
 
 `set -a && . ./.env && set +a && bun scripts/migration/0070-settle-space-reach.ts [--apply]`;
 under PGlite, the database named and the app stopped (`lib/database-target.ts`). It prints what each

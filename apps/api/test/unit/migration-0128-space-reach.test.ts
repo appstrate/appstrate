@@ -2,15 +2,15 @@
 
 /**
  * `0128_space_reach.sql` on the chain through `0127` (script `0069` ran before, at `0125`). It
- * refuses (and applies nothing) while, in `0069`'s scope, an `available` offer, a platform client
- * adopted by both an org and its default space, a user's connection scoped to the space whose own
+ * refuses (and applies nothing) while, in `0069`'s scope, an `available` offer, two adoptions of one
+ * platform client in an organization (any tiers), a user's connection scoped to the space whose own
  * client minted it, or an auto-provisioned client flagged default remains; and, below the upgrade
  * floor, while a space-tier auto-provisioned or default client remains. An explicit team
- * placement of an offered package, a team share of a connection shared with all spaces and an
- * unflagged system row in a personal space are `0070`'s, after it. Otherwise `on_by_default`
- * becomes `all` personal + all team spaces, `share_all_spaces` becomes `all_team_spaces`, an
- * org-tier OAuth client is homed in its org's default space and reaches every space, and the
- * CHECKs and FKs refuse an unknown or empty reach.
+ * placement of an offered package, a team share of a connection shared with all spaces, an
+ * unflagged system row in a personal space and a client's former space tier are `0070`'s, after
+ * it. Otherwise `on_by_default` becomes all personal + all team spaces, `share_all_spaces` becomes
+ * `all_team_spaces`, every OAuth client reaches every space and keeps `space_id`, and the CHECKs,
+ * FKs and unique indexes refuse an unknown or empty reach and a second adoption.
  */
 
 import { expect, it } from "bun:test";
@@ -161,28 +161,27 @@ const FIXTURE = `
   INSERT INTO packages (id,type) VALUES ('@ioc/gmail','integration');
 `;
 
-it("refuses to apply while an org and its default space both adopted a platform client", async () => {
+it("refuses to apply while an organization adopted a platform client twice, in any tiers", async () => {
   const pg = await journalPGlite({ through: FLOOR });
   try {
     await pg.exec(`${FIXTURE}
       INSERT INTO integration_oauth_clients
         (org_id, space_id, integration_package_id, auth_key, system_client_ref, client_secret_encrypted)
       VALUES
-        ('${oauthOrg}', NULL, '@ioc/gmail', 'primary', 'google', ''),
-        ('${oauthOrg}', 'spc_0128_default', '@ioc/gmail', 'primary', 'google', '');
+        ('${oauthOrg}', 'spc_0128_default', '@ioc/gmail', 'primary', 'google', ''),
+        ('${oauthOrg}', 'spc_0128_team', '@ioc/gmail', 'primary', 'google', ''),
+        ('${otherOrg}', 'spc_0128_other', '@ioc/gmail', 'primary', 'google', '');
     `);
     const message = (
       await refusal(async () => pg.transaction(async (tx) => tx.exec(await migration())))
     )?.message;
-    expect(message).toContain("1 platform client(s) adopted by both");
+    expect(message).toContain(
+      "1 platform client adoption(s) beside another of the same client in their organization",
+    );
     expect(message).toContain("scripts/migration/0069-prepare-space-reach.ts");
     expect(
-      (
-        await pg.query(
-          "SELECT count(*)::int AS n FROM integration_oauth_clients WHERE space_id IS NULL",
-        )
-      ).rows,
-    ).toEqual([{ n: 1 }]);
+      (await pg.query("SELECT count(*)::int AS n FROM integration_oauth_clients")).rows,
+    ).toEqual([{ n: 3 }]);
   } finally {
     await pg.close();
   }
@@ -212,7 +211,7 @@ it("refuses to apply while a user's connection is scoped to the space whose clie
       await refusal(async () => pg.transaction(async (tx) => tx.exec(await migration())))
     )?.message;
     expect(message).toContain(
-      "0 offer(s) in the retired mode available, 0 platform client(s) adopted by both an organization and its default space, 1 member connection(s) scoped to the space whose client minted them",
+      "0 offer(s) in the retired mode available, 0 platform client adoption(s) beside another of the same client in their organization, 1 member connection(s) scoped to the space whose client minted them",
     );
     expect(message).toContain("scripts/migration/0069-prepare-space-reach.ts");
   } finally {
@@ -232,10 +231,10 @@ async function expectClientRefusal(seed: string, ...expected: string[]) {
     expect(
       (
         await pg.query(
-          "SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'integration_oauth_clients' AND column_name = 'space_id'",
+          "SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'integration_oauth_clients' AND column_name = 'all_team_spaces'",
         )
       ).rows,
-    ).toEqual([{ n: 1 }]);
+    ).toEqual([{ n: 0 }]);
   } finally {
     await pg.close();
   }
@@ -280,7 +279,7 @@ it("refuses to apply, naming the floor, while a space-tier client is still flagg
     "below the upgrade floor v1.0.0-beta.74",
   ));
 
-it("homes an org client in the default space with the whole organization as reach", async () => {
+it("gives every client the whole organization, keeps its former tier for 0070, and refuses a reach or an adoption the model forbids", async () => {
   const pg = await journalPGlite({ through: FLOOR });
   try {
     await pg.exec(`${FIXTURE}
@@ -289,66 +288,66 @@ it("homes an org client in the default space with the whole organization as reac
       VALUES
         ('01280000-0000-4000-a000-0000000000a1', '${oauthOrg}', NULL, '@ioc/gmail', 'primary', 'org-app', 'x', true),
         ('01280000-0000-4000-a000-0000000000a2', '${oauthOrg}', 'spc_0128_team', '@ioc/gmail', 'primary', 'team-app', 'x', false);
+      INSERT INTO integration_oauth_clients
+        (org_id, space_id, integration_package_id, auth_key, system_client_ref, client_secret_encrypted)
+      VALUES ('${oauthOrg}', 'spc_0128_team', '@ioc/gmail', 'primary', 'google', '');
     `);
     await pg.exec(await migration());
     expect(
       (
         await pg.query(
-          "SELECT client_id, home_space_id, all_personal_spaces, all_team_spaces, is_default FROM integration_oauth_clients ORDER BY client_id",
+          "SELECT client_id, space_id, all_personal_spaces, all_team_spaces, is_default FROM integration_oauth_clients WHERE client_id IS NOT NULL ORDER BY client_id",
         )
       ).rows,
     ).toEqual([
       {
         client_id: "org-app",
-        home_space_id: "spc_0128_default",
+        space_id: null,
         all_personal_spaces: true,
         all_team_spaces: true,
         is_default: true,
       },
       {
         client_id: "team-app",
-        home_space_id: "spc_0128_team",
-        all_personal_spaces: false,
-        all_team_spaces: false,
+        space_id: "spc_0128_team",
+        all_personal_spaces: true,
+        all_team_spaces: true,
         is_default: false,
       },
     ]);
 
     const insert = (values: string) => () =>
       pg.exec(`INSERT INTO integration_oauth_clients
-        (org_id, home_space_id, all_personal_spaces, all_team_spaces, integration_package_id, auth_key,
+        (org_id, all_personal_spaces, all_team_spaces, integration_package_id, auth_key,
          client_id, client_secret_encrypted, is_default, auto_provisioned)
         VALUES ${values}`);
     // A default that does not reach every space.
     expect(
       (
         await refusal(
-          insert(
-            `('${oauthOrg}', 'spc_0128_team', true, false, '@ioc/gmail', 'primary', 'd', 'x', true, false)`,
-          ),
+          insert(`('${oauthOrg}', true, false, '@ioc/gmail', 'primary', 'd', 'x', true, false)`),
         )
       )?.code,
     ).toBe("23514");
-    // A machine client confined to its home.
+    // A machine client that does not reach every space.
     expect(
       (
         await refusal(
-          insert(
-            `('${oauthOrg}', 'spc_0128_team', false, false, '@ioc/gmail', 'primary', 'm', 'x', false, true)`,
-          ),
+          insert(`('${oauthOrg}', false, false, '@ioc/gmail', 'primary', 'm', 'x', false, true)`),
         )
       )?.code,
     ).toBe("23514");
-    // A home in another organization.
+    // A second adoption of the platform client in the organization, whatever its reach.
     expect(
       (
-        await refusal(
-          insert(
-            `('${oauthOrg}', 'spc_0128_other', false, false, '@ioc/gmail', 'primary', 'h', 'x', false, false)`,
-          ),
+        await refusal(() =>
+          pg.exec(`INSERT INTO integration_oauth_clients
+            (org_id, all_personal_spaces, all_team_spaces, integration_package_id, auth_key,
+             system_client_ref, client_secret_encrypted)
+            VALUES ('${oauthOrg}', false, false, '@ioc/gmail', 'primary', 'google', '')`),
         )
       )?.code,
-    ).toBe("23503");
+    ).toBe("23505");
     // A chosen space must be of the client's org.
     expect(
       (
@@ -358,10 +357,6 @@ it("homes an org client in the default space with the whole organization as reac
         )
       )?.code,
     ).toBe("23503");
-    // A home in use cannot be deleted out from under its client.
-    expect(
-      (await refusal(() => pg.exec(`DELETE FROM spaces WHERE id = 'spc_0128_team'`)))?.code,
-    ).toBe("23001");
   } finally {
     await pg.close();
   }

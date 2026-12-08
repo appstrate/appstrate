@@ -16,13 +16,15 @@
  *    `on_by_default`. Audited by the `system` actor as `package.offer_mode_changed`,
  *    `after.reason: offer_reach`, `after.switchedOffSpaceIds`. A written row's `placed_by_offer`
  *    is the release's `offerOnlyRow` (`services/space-packages.ts`).
- * 2. For every platform client (`system_client_ref`) adopted both by an organization (org tier)
- *    and by its default space, merge the space's adoption into the organization's: its connections
- *    are re-pointed (`client_ref`), every space choice naming it
- *    (`space_packages.oauth_client_defaults`) names the organization's, and it is deleted, audited
- *    by the `system` actor in the default space as `integration.oauth_client.merged`,
- *    `after: { keptClientId, systemClientRef }` (the release's `recordHomedClients` payload).
- * 3. After step 2, so a merged adoption's rows stay in the default space: each user's connection
+ * 2. Every group of adoptions of one platform client (`system_client_ref`) in one organization, in
+ *    any tiers, merges into one kept adoption: the organization's if the group has it, else the
+ *    lowest id, which is widened to the organization (`space_id` NULL, audited
+ *    `integration.oauth_client.access_changed`, `after.reason: upgrade_merged_adoptions`). Each other
+ *    adoption's connections are re-pointed (`client_ref`), every space choice naming it
+ *    (`space_packages.oauth_client_defaults`) names the kept one, and it is deleted, audited
+ *    `integration.oauth_client.merged`, `before: { spaceId }`, `after: { keptClientId,
+ *    systemClientRef }`. Both by the `system` actor in the integration's home.
+ * 3. After step 2, so a merged adoption's rows stay in their space: each user's connection
  *    scoped to the space whose own client minted it is widened to the organization (`space_id`
  *    NULL, `origin_space_id` that space, shares kept, a label the owner holds at organization scope
  *    renamed `<label> (n)`), a row delegated in the user's name included. Audited as
@@ -59,7 +61,7 @@ async function runPrepareSpaceReach(options: {
       await tx.execute("SET LOCAL lock_timeout = '5s'");
       await tx.execute("SET LOCAL statement_timeout = '300s'");
 
-      // `0128` drops `mode` and renames `space_id` in one transaction: one probe answers for both.
+      // `0128` drops `mode`: its absence says `0128` is applied.
       const [schema] = toRows<{ has_mode: boolean }>(
         await tx.execute(sql`SELECT EXISTS (SELECT 1 FROM information_schema.columns
           WHERE table_schema = current_schema() AND table_name = 'org_package_offers'
@@ -125,58 +127,84 @@ async function runPrepareSpaceReach(options: {
         );
       }
 
-      const pairs = toRows<{
-        org_id: string;
-        space_id: string;
-        removed_id: string;
+      // Every adoption of one platform client in one organization, in any tier, beside another:
+      // the org-tier one is kept if the group has it, else the lowest id. Audited in the
+      // integration's home, where the release audits a client.
+      const adoptions = toRows<{
+        id: string;
         kept_id: string;
-        integration_package_id: string;
-        auth_key: string;
+        org_id: string;
+        space_id: string | null;
+        audit_space_id: string | null;
+        resource_id: string;
         system_client_ref: string;
       }>(
-        await tx.execute(sql`SELECT o.org_id, s.id AS space_id, d.id AS removed_id, o.id AS kept_id,
-            o.integration_package_id, o.auth_key, o.system_client_ref
-          FROM integration_oauth_clients o
-          JOIN spaces s ON s.org_id = o.org_id AND s.is_default
-          JOIN integration_oauth_clients d
-            ON d.org_id = o.org_id AND d.space_id = s.id
-           AND d.integration_package_id = o.integration_package_id
-           AND d.auth_key = o.auth_key AND d.system_client_ref = o.system_client_ref
-          WHERE o.space_id IS NULL AND o.system_client_ref IS NOT NULL
-          ORDER BY o.org_id, d.id
-          FOR UPDATE OF o, d`),
+        await tx.execute(sql`WITH grouped AS (
+            SELECT c.id, c.org_id, c.space_id, c.system_client_ref, p.home_space_id,
+              c.integration_package_id || '#' || c.auth_key || '#' || c.id AS resource_id,
+              first_value(c.id) OVER adoption AS kept_id, count(*) OVER adoption AS n
+            FROM integration_oauth_clients c
+            JOIN packages p ON p.id = c.integration_package_id
+            WHERE c.system_client_ref IS NOT NULL
+            WINDOW adoption AS (
+              PARTITION BY c.org_id, c.integration_package_id, c.auth_key, c.system_client_ref
+              ORDER BY c.space_id IS NOT NULL, c.id
+              ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
+          )
+          SELECT id, kept_id, org_id, space_id, home_space_id AS audit_space_id, resource_id,
+            system_client_ref
+          FROM grouped WHERE n > 1
+          ORDER BY org_id, kept_id, id`),
       );
+      let merged = 0;
+      let promoted = 0;
       let repointedTotal = 0;
       let choicesTotal = 0;
-      for (const pair of pairs) {
+      for (const row of adoptions) {
+        if (row.id === row.kept_id) {
+          if (row.space_id === null) continue;
+          await tx.execute(sql`UPDATE integration_oauth_clients SET space_id = NULL, updated_at = now()
+            WHERE id = ${row.id}`);
+          await tx.execute(sql`INSERT INTO audit_events
+              (org_id, space_id, actor_type, action, resource_type, resource_id, before, after)
+            VALUES (${row.org_id}, ${row.audit_space_id}, 'system',
+              'integration.oauth_client.access_changed', 'integration', ${row.resource_id},
+              jsonb_build_object('spaceId', ${row.space_id}::text),
+              jsonb_build_object('spaceId', NULL, 'leftSpaceIds', '[]'::jsonb,
+                'enteredSpaceIds', '[]'::jsonb, 'reason', 'upgrade_merged_adoptions'))`);
+          out(`  ${row.id} (space ${row.space_id}) kept and widened to the organization`);
+          promoted += 1;
+          continue;
+        }
         const repointed = toRows<{ id: string }>(
           await tx.execute(sql`UPDATE integration_connections
-            SET client_ref = ${pair.kept_id}, updated_at = now()
-            WHERE client_ref = ${pair.removed_id}
+            SET client_ref = ${row.kept_id}, updated_at = now()
+            WHERE client_ref = ${row.id}
             RETURNING id`),
         );
         const choices = toRows<{ space_id: string }>(
           await tx.execute(sql`UPDATE space_packages sp
             SET oauth_client_defaults = (
               SELECT jsonb_object_agg(e.key,
-                CASE WHEN e.value = to_jsonb(${pair.removed_id}::text)
-                  THEN to_jsonb(${pair.kept_id}::text) ELSE e.value END)
+                CASE WHEN e.value = to_jsonb(${row.id}::text)
+                  THEN to_jsonb(${row.kept_id}::text) ELSE e.value END)
               FROM jsonb_each(sp.oauth_client_defaults) e),
               updated_at = now()
             WHERE EXISTS (SELECT 1 FROM jsonb_each_text(sp.oauth_client_defaults) e
-              WHERE e.value = ${pair.removed_id})
+              WHERE e.value = ${row.id})
             RETURNING sp.space_id`),
         );
-        await tx.execute(sql`DELETE FROM integration_oauth_clients WHERE id = ${pair.removed_id}`);
+        await tx.execute(sql`DELETE FROM integration_oauth_clients WHERE id = ${row.id}`);
         await tx.execute(sql`INSERT INTO audit_events
-            (org_id, space_id, actor_type, action, resource_type, resource_id, after)
-          VALUES (${pair.org_id}, ${pair.space_id}, 'system', 'integration.oauth_client.merged',
-            'integration', ${`${pair.integration_package_id}#${pair.auth_key}#${pair.removed_id}`},
-            jsonb_build_object('keptClientId', ${pair.kept_id}::text,
-              'systemClientRef', ${pair.system_client_ref}::text))`);
+            (org_id, space_id, actor_type, action, resource_type, resource_id, before, after)
+          VALUES (${row.org_id}, ${row.audit_space_id}, 'system', 'integration.oauth_client.merged',
+            'integration', ${row.resource_id}, jsonb_build_object('spaceId', ${row.space_id}::text),
+            jsonb_build_object('keptClientId', ${row.kept_id}::text,
+              'systemClientRef', ${row.system_client_ref}::text))`);
         out(
-          `  ${pair.removed_id} (default space ${pair.space_id}) merged into ${pair.kept_id}: ${repointed.length} connection(s) re-pointed, ${choices.length} space choice(s) rewritten`,
+          `  ${row.id} (space ${row.space_id}) merged into ${row.kept_id}: ${repointed.length} connection(s) re-pointed, ${choices.length} space choice(s) rewritten`,
         );
+        merged += 1;
         repointedTotal += repointed.length;
         choicesTotal += choices.length;
       }
@@ -238,7 +266,7 @@ async function runPrepareSpaceReach(options: {
       );
 
       out(
-        `offers turned on_by_default: ${turned.length}, switched-off rows written: ${written}, adoptions merged: ${pairs.length}, connections re-pointed: ${repointedTotal}, space choices rewritten: ${choicesTotal}, connections widened: ${toWiden.length}, auto-provisioned clients unflagged: ${unflagged.length}`,
+        `offers turned on_by_default: ${turned.length}, switched-off rows written: ${written}, adoptions merged: ${merged}, adoptions widened to the organization: ${promoted}, connections re-pointed: ${repointedTotal}, space choices rewritten: ${choicesTotal}, connections widened: ${toWiden.length}, auto-provisioned clients unflagged: ${unflagged.length}`,
       );
       if (!apply) throw new DryRunRollback();
     });
