@@ -32,7 +32,7 @@ import { readBodyPrefix, readBodyUnder } from "../lib/capped-body.ts";
 import { logger } from "../lib/logger.ts";
 import {
   presentsClientMetadataDocument,
-  provisionabilityProblems,
+  advertisesPkceS256,
 } from "../lib/integration-client-metadata.ts";
 import { fetchServerIcon, siteIconFetch } from "./integration-icon.ts";
 
@@ -453,7 +453,11 @@ async function discoverAuth(
   return { key: "primary", auth: apiKeyAuth(origin), provenance: "guessed", warnings: [] };
 }
 
-/** What connect refuses at this server for an integration created from it (`provisionabilityProblems`). */
+/**
+ * What this server's metadata lacks: PKCE S256, which connect refuses, and for a client this
+ * instance provisions RFC 9207 `iss`, which it does not — the response is then not verifiable as
+ * this server's own (`mixUpRefusal`).
+ */
 function provisionabilityWarnings(
   server: string,
   endpoints: {
@@ -462,13 +466,24 @@ function provisionabilityWarnings(
   },
   preRegistered: boolean,
 ): { code: string; message: string }[] {
-  return provisionabilityProblems(endpoints, { mcp: true, vouched: preRegistered }).map((code) => ({
-    code,
-    message:
-      code === "authorization_server_pkce_unsupported"
-        ? `The authorization server ${server} does not advertise PKCE S256 (code_challenge_methods_supported): an integration created from this server cannot connect.`
-        : `The authorization server ${server} does not support RFC 9207 issuer identification (authorization_response_iss_parameter_supported): an integration created from this server cannot connect.`,
-  }));
+  return [
+    ...(advertisesPkceS256(endpoints)
+      ? []
+      : [
+          {
+            code: "authorization_server_pkce_unsupported",
+            message: `The authorization server ${server} does not advertise PKCE S256 (code_challenge_methods_supported): an integration created from this server cannot connect.`,
+          },
+        ]),
+    ...(preRegistered || endpoints.authorizationResponseIssParameterSupported === true
+      ? []
+      : [
+          {
+            code: "authorization_server_iss_unsupported",
+            message: `The authorization server ${server} does not support RFC 9207 issuer identification (authorization_response_iss_parameter_supported): its authorization responses cannot be verified as its own, so create this integration only from a server you trust.`,
+          },
+        ]),
+  ];
 }
 
 /**

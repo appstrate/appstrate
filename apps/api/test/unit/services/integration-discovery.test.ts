@@ -234,7 +234,7 @@ describe("discoverRemoteIntegration", () => {
     ]);
   });
 
-  it("warns before saving that a server without RFC 9207 iss cannot be connected", async () => {
+  it("warns before saving that a server without RFC 9207 iss sends unverifiable responses", async () => {
     const { fetchImpl } = fakeFetch(protectedServer("mcp.noiss.test", { iss: false }));
     const proposal = await discoverRemoteIntegration(
       { url: "https://mcp.noiss.test/mcp", orgSlug: "acme" },

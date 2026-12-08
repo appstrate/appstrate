@@ -747,7 +747,7 @@
   "integrationEditor.source.errorRemoteUrl": "The remote server URL is required, as an absolute URL or a URL template: fill it in on the Source tab, or pick another source type.",
   "integrationEditor.source.transport": "Transport",
   "integrationEditor.discover.warning.manual_client_required": "This server offers no client registration this instance can use (neither a client metadata document, which needs a public https address, nor dynamic registration): create an OAuth app with the provider and enter its client ID and secret in the integration settings.",
-  "integrationEditor.discover.warning.authorization_server_iss_unsupported": "This authorization server does not support issuer identification (RFC 9207): an integration created from this server cannot connect.",
+  "integrationEditor.discover.warning.authorization_server_iss_unsupported": "This authorization server does not support issuer identification (RFC 9207): its responses cannot be verified as its own. Create this integration only from a server you trust.",
   "integrationEditor.discover.warning.authorization_server_pkce_unsupported": "This authorization server does not advertise PKCE with the S256 method: an integration created from this server cannot connect, the connection will be refused.",
   "integrationEditor.discover.warning.authorization_server_blocked": "The authorization server this MCP server points to is at a refused address: it was not queried.",
   "integrationEditor.discover.warning.instructions_truncated": "The server's instructions exceed the limit: they are cut at the last line that fits.",

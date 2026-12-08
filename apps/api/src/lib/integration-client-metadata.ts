@@ -39,28 +39,15 @@ export function presentsClientMetadataDocument(metadata: {
   );
 }
 
-export type ProvisionabilityProblem =
-  "authorization_server_pkce_unsupported" | "authorization_server_iss_unsupported";
-
 /**
- * What a server's validated metadata lacks for a client this platform provisions, in refusal order:
- * PKCE S256 on an MCP server, RFC 9207 `iss` unless the platform vouches for it (RFC 9700 §4.4.2.2).
+ * Whether a server's validated metadata lists PKCE S256, which an MCP connection requires. RFC 9207
+ * `iss` is not required of a DCR client's server: a response carrying one is checked, and one
+ * lacking it is refused only where the metadata advertised it (`mixUpRefusal`).
  */
-export function provisionabilityProblems(
-  metadata: {
-    codeChallengeMethodsSupported?: string[];
-    authorizationResponseIssParameterSupported?: boolean;
-  },
-  policy: { mcp: boolean; vouched: boolean },
-): ProvisionabilityProblem[] {
-  const problems: ProvisionabilityProblem[] = [];
-  if (policy.mcp && !metadata.codeChallengeMethodsSupported?.includes("S256")) {
-    problems.push("authorization_server_pkce_unsupported");
-  }
-  if (!policy.vouched && metadata.authorizationResponseIssParameterSupported !== true) {
-    problems.push("authorization_server_iss_unsupported");
-  }
-  return problems;
+export function advertisesPkceS256(metadata: {
+  codeChallengeMethodsSupported?: string[];
+}): boolean {
+  return metadata.codeChallengeMethodsSupported?.includes("S256") === true;
 }
 
 const documentName = (issuer: string) => `${Buffer.from(issuer).toString("base64url")}.json`;
