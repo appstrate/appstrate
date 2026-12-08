@@ -5,12 +5,10 @@ import { isSpaceEnterable } from "./space-lists";
 import type { SpaceListed } from "../components/space-name";
 import type { TeamSpace } from "./team-space";
 
-/** A space a reach editor can place something in, with what the reader may do in it. */
+/** A space a reach editor can place something in. */
 export type ReachSpaceTarget = TeamSpace & {
   /** The reader belongs to it (a share needs it). */
   member: boolean;
-  /** The reader holds `permission` in it. */
-  governs: (permission: string) => boolean;
 };
 
 type ListedForTargets = SpaceListed & { id: string; access: "member" | "none"; personal: boolean };
@@ -23,15 +21,13 @@ type ListedForTargets = SpaceListed & { id: string; access: "member" | "none"; p
 export function selectReachSpaceTargets(
   librarySpaces: readonly { id: string; name: string }[],
   listing: readonly ListedForTargets[],
-  governsIn: (spaceId: string, permission: string) => boolean,
   { teamOnly = false }: { teamOnly?: boolean } = {},
 ): ReachSpaceTarget[] {
   const listed = new Map(listing.map((entry) => [entry.id, entry]));
   return librarySpaces.flatMap<ReachSpaceTarget>((space) => {
-    const governs = (permission: string) => governsIn(space.id, permission);
     const entry = listed.get(space.id);
-    if (!entry) return [{ id: space.id, name: space.name, member: false, governs }];
+    if (!entry) return [{ id: space.id, name: space.name, member: false }];
     if (isOwnPersonalSpace(entry) || (teamOnly && entry.personal)) return [];
-    return [{ ...entry, member: isSpaceEnterable(entry), governs }];
+    return [{ ...entry, member: isSpaceEnterable(entry) }];
   });
 }

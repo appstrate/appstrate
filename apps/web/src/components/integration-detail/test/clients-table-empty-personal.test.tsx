@@ -2,7 +2,8 @@
 
 /**
  * An empty clients table lists the working space's clients. In the caller's own personal space it
- * says so, with a hint that depends on whether they may register a client; in a team space, in
+ * says so, with a hint that depends on whether they may register a client serving it (the
+ * integration is homed there and they configure it); in a team space, in
  * « Tous les espaces » and on an auto-provisioned auth it keeps its generic text.
  */
 
@@ -29,11 +30,14 @@ function renderEmpty({
   permissions = ["integrations:read", "integrations:configure"],
   overview = false,
   autoProvisioned = false,
+  home = "spc_a",
 }: {
   personal: boolean;
   permissions?: string[];
   overview?: boolean;
   autoProvisioned?: boolean;
+  /** The integration's home. */
+  home?: string;
 }) {
   // « Tous les espaces » is only offered from two spaces the caller may list.
   const queryClient = memberSpaceClient([
@@ -48,6 +52,14 @@ function renderEmpty({
       },
     }).queryKey,
     { object: "list", hasMore: false, default: null, org_default_ref: null, data: [] },
+  );
+  queryClient.setQueryData(
+    $api.queryOptions("get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } })
+      .queryKey,
+    {
+      spaces: [],
+      packages: { agent: [], skill: [], integration: [{ id: PACKAGE, home_space_id: home }] },
+    },
   );
   // An organization integrations administrator reads the organization's list too.
   queryClient.setQueryData(
@@ -94,6 +106,12 @@ describe("the clients table's empty state", () => {
     expect(html).toContain(tr(ADMIN));
     expect(html).not.toContain(tr(REGISTER));
     expect(html).not.toContain(tr(ASK));
+  });
+
+  it("says to ask an administrator when the integration is homed elsewhere: a registration would not serve here", () => {
+    const html = renderEmpty({ personal: true, home: "spc_b" });
+    expect(html).toContain(tr(ASK));
+    expect(html).not.toContain(tr(REGISTER));
   });
 
   it("only says to ask an administrator to a caller who may not register", () => {

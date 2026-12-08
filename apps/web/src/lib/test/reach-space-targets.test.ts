@@ -21,10 +21,8 @@ const listing = [
   listed("spc_theirs", { personal: true, access: "none" }),
   listed("spc_closed", { access: "none" }),
 ];
-const grants = (spaceId: string, permission: string) =>
-  spaceId === "spc_team" && permission === "agents:share";
 const ids = (teamOnly: boolean) =>
-  selectReachSpaceTargets(library, listing, grants, { teamOnly }).map((t) => t.id);
+  selectReachSpaceTargets(library, listing, { teamOnly }).map((t) => t.id);
 
 describe("selectReachSpaceTargets", () => {
   it("leaves out the reader's own personal space and keeps other personal ones", () => {
@@ -43,7 +41,6 @@ describe("selectReachSpaceTargets", () => {
     const withOrphan = selectReachSpaceTargets(
       [...library, { id: "spc_orphan", name: "spc_orphan" }],
       [...listing, orphan],
-      grants,
       { teamOnly: true },
     );
     expect(withOrphan.map((t) => t.id)).not.toContain("spc_orphan");
@@ -51,7 +48,7 @@ describe("selectReachSpaceTargets", () => {
 
   it("flags membership from the listing: an unlisted or closed space is not entered", () => {
     const member = Object.fromEntries(
-      selectReachSpaceTargets(library, listing, grants).map((t) => [t.id, t.member]),
+      selectReachSpaceTargets(library, listing).map((t) => [t.id, t.member]),
     );
     expect(member).toEqual({
       spc_team: true,
@@ -59,11 +56,5 @@ describe("selectReachSpaceTargets", () => {
       spc_unlisted: false,
       spc_closed: false,
     });
-  });
-
-  it("asks the grants about the target's own space", () => {
-    const [team, , unlisted] = selectReachSpaceTargets(library, listing, grants);
-    expect(team?.governs("agents:share")).toBe(true);
-    expect(unlisted?.governs("agents:share")).toBe(false);
   });
 });

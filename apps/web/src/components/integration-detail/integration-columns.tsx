@@ -34,7 +34,7 @@ import { ScopeSummaryText } from "../integration-connect/scope-summary-text";
 import { formatDateField } from "../../lib/format-date";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { clientDisplayName, defaultBadges, type ClientRow } from "../../lib/integration-clients";
-import { AccessCell, ConnectionsCell, DefaultInCell, OwnerCell } from "./client-cells";
+import { AccessCell, ConnectionsCell, DefaultInCell } from "./client-cells";
 import {
   AccountCell,
   ConnectionActionsCell,
@@ -120,12 +120,6 @@ export function useIntegrationClientColumns({
           </span>
         );
       },
-    },
-    {
-      id: "owner",
-      header: t("integration.clients.col.owner"),
-      width: 150,
-      cell: (row) => <OwnerCell row={row} />,
     },
     {
       id: "access",

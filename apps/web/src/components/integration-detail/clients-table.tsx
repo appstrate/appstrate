@@ -26,9 +26,10 @@ import { SettingsSkeleton } from "../loading-skeletons";
 import { SkeletonLine } from "../skeleton-line";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
-import { useOverviewMode, useWorkingSpaceWording } from "../../hooks/use-overview-mode";
+import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useCurrentSpaceId, useInOwnPersonalSpace } from "../../hooks/use-current-space";
-import { usePackageOwnerOf, useSpaces } from "../../hooks/use-spaces";
+import { useRowSpaceGrants } from "../../hooks/use-permissions";
+import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { SettingsGroup } from "../settings/setting-row";
 import { DefaultClientField, type DefaultClientOption } from "./default-client-field";
 import { ClientAccessDialog } from "./client-access-dialog";
@@ -83,8 +84,8 @@ import {
 type ModalState =
   { mode: "create"; target: RegisterTarget } | { mode: "edit"; client: IntegrationClient } | null;
 
-/** Where a registration lives: the working space alone, or the whole organization (homed in its default space). */
-type RegisterTarget = "space" | "org";
+/** Where a registration serves: its integration's home alone, or every space of the organization. */
+type RegisterTarget = "home" | "org";
 
 /**
  * The client's redirect URI override and the exact redirect_uri connect sends — none for a
@@ -150,13 +151,11 @@ export function OAuthClientRedirectFields({
   );
 }
 
-/** What the modal does: register a client in a home space, or edit one that has its own. */
+/** What the modal does: register a client, or edit one. */
 type OAuthClientTarget =
   | {
       mode: "create";
-      /** The space the registration lives in (sent as `X-Space-Id`). */
-      homeSpaceId: string;
-      /** The registration's access; its home alone when absent. */
+      /** The registration's access; its integration's home alone when absent. */
       access?: ReachAccess;
     }
   | { mode: "edit"; existing: IntegrationClient };
@@ -183,7 +182,6 @@ function OAuthClientModal({
   const { mode } = target;
   const existing = target.mode === "edit" ? target.existing : undefined;
   const access = target.mode === "create" ? target.access : undefined;
-  const owner = usePackageOwnerOf()(target.mode === "create" ? target.homeSpaceId : null);
   const create = useCreateIntegrationOAuthClient();
   const update = useUpdateIntegrationOAuthClient();
   const mutation = mode === "create" ? create : update;
@@ -241,10 +239,7 @@ function OAuthClientModal({
           : { origin: "own", clientId, clientSecret, publicClient, redirectUri },
         access,
       );
-      create.mutate(
-        { params: { path: { packageId, authKey } }, homeSpaceId: target.homeSpaceId, body },
-        { onSuccess: onClose },
-      );
+      create.mutate({ params: { path: { packageId, authKey } }, body }, { onSuccess: onClose });
     } else {
       // PATCH: `client_id` is immutable and never sent; a cleared redirect URI
       // is `null`; an untouched secret field is OMITTED rather than sent as `""`.
@@ -273,14 +268,11 @@ function OAuthClientModal({
           : t("integration.oauthClient.btnEdit")
       }
       description={
-        mode === "create" && owner
+        mode === "create"
           ? t(
               access
                 ? "integration.oauthClient.createFor.org"
-                : "integration.oauthClient.createFor.space",
-              {
-                owner,
-              },
+                : "integration.oauthClient.createFor.home",
             )
           : undefined
       }
@@ -393,13 +385,12 @@ function useDefaultClientOptions(
 /**
  * The admin hub for an auth's OAuth clients, in ONE table. In a space it lists the clients
  * reaching that space; in « Tous les espaces », for an org integrations admin, every client of the
- * organization. Each row names the space the client lives in and where it serves; what may be done
- * to it is the server's verdict (`allowed_actions`): edit, « Gérer l'accès… », delete. Two fields
+ * organization. Each row says where the client serves; what may be done to it is the server's verdict (`allowed_actions`): edit, « Gérer l'accès… », delete. Two fields
  * above the table choose the defaults: the working space's (its own pick, or the one the server
  * resolves without) and, with
  * `org-integrations:configure`, the organization's, among the clients reaching every space. A
- * registration lives in the working space and serves it alone until its access is widened, or, for
- * the whole organization, lives in the default space and serves every space. Auto-provisioned
+ * registration serves its integration's home until its access is widened, or every space of the
+ * organization. Auto-provisioned
  * (remote MCP DCR/CIMD) auths keep ONE machine client, shown read-only with a delete action that
  * re-triggers registration; an opt-in manual path covers the rare server needing a pre-registered
  * public client. Secrets are never returned by the endpoint.
@@ -418,14 +409,14 @@ export function ClientsTable({
   systemClients: IntegrationAuthStatus["system_clients"];
 }) {
   const { t } = useTranslation("settings");
-  const spaceWording = useWorkingSpaceWording("settings");
   // A space's own setting is set from inside that space, never from « Tous les espaces ».
   const { on: overview } = useOverviewMode();
   const { can } = usePermissions();
   const workingSpaceId = useCurrentSpaceId();
   const inPersonal = useInOwnPersonalSpace();
-  const { data: spaces } = useSpaces();
-  const defaultSpaceId = spaces?.find((space) => space.isDefault)?.id ?? null;
+  const grants = useRowSpaceGrants();
+  // None for a platform integration, nor for a home the caller does not reach.
+  const integrationHome = libraryRow(useCatalogueLibrary().data, packageId)?.home_space_id ?? null;
   const canConfigure = can("integrations:configure");
   const configuresOrg = can("org-integrations:configure");
   // An auto-provisioned auth has no client an admin chooses for the organization.
@@ -488,13 +479,14 @@ export function ClientsTable({
   // auths only via the opt-in escape hatch (and only when none is registered yet).
   const canRegister = !autoProvisioned || (showManual && !hasAutoClient);
   const registerTargets: RegisterTarget[] = [
-    ...(canConfigure && workingSpaceId && !listsOrg ? (["space"] as const) : []),
-    ...(configuresOrg && defaultSpaceId && !autoProvisioned ? (["org"] as const) : []),
+    // Whoever governs the integration registers for its home.
+    ...(integrationHome && grants(integrationHome, "integrations:configure")
+      ? (["home"] as const)
+      : []),
+    ...(configuresOrg && !autoProvisioned ? (["org"] as const) : []),
   ];
   // The caller's own personal space is the table's subject only when it lists that space's clients.
   const personalEmpty = inPersonal && !overview && !autoProvisioned;
-  const homeOf = (target: RegisterTarget) =>
-    (target === "org" ? defaultSpaceId : workingSpaceId) ?? "";
   // A parameter typed in the URL opens only what the table itself would offer.
   const editClient = useUrlModalTarget(
     EDIT_OAUTH_CLIENT_PARAM,
@@ -544,11 +536,8 @@ export function ClientsTable({
       <DropdownMenu>
         <DropdownMenuTrigger render={trigger} />
         <DropdownMenuContent align="end">
-          <DropdownMenuItem onClick={() => setNewTarget("space")}>
-            {spaceWording(
-              "integration.clients.registerSpace",
-              "integration.clients.registerSpaceIn",
-            )}
+          <DropdownMenuItem onClick={() => setNewTarget("home")}>
+            {t("integration.clients.registerHome")}
           </DropdownMenuItem>
           <DropdownMenuItem
             onClick={() => setNewTarget("org")}
@@ -654,7 +643,9 @@ export function ClientsTable({
                 t(
                   registerTargets.includes("org")
                     ? "integration.clients.emptyPersonalHintAdmin"
-                    : canRegister && registerTargets.length > 0
+                    : canRegister &&
+                        integrationHome === workingSpaceId &&
+                        registerTargets.includes("home")
                       ? "integration.clients.emptyPersonalHintRegister"
                       : "integration.clients.emptyPersonalHintAsk",
                 )
@@ -687,7 +678,6 @@ export function ClientsTable({
             modal.mode === "create"
               ? {
                   mode: "create",
-                  homeSpaceId: homeOf(modal.target),
                   access: modal.target === "org" ? WHOLE_ORGANIZATION_ACCESS : undefined,
                 }
               : { mode: "edit", existing: modal.client }
@@ -699,7 +689,6 @@ export function ClientsTable({
           systemClientRefs={adoptableSystemClientRefs(
             systemClients.map((option) => option.system_client_ref),
             [...(orgList?.clients ?? []), ...(spaceList?.clients ?? [])],
-            modal.mode === "create" ? homeOf(modal.target) : null,
           )}
           onClose={closeModal}
         />

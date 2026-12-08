@@ -6,7 +6,7 @@ import type { ReachAccess } from "../lib/reach-axes.ts";
 /** A client's fields, its access's parts named at the top level. */
 export type ClientOverrides = Partial<Omit<IntegrationClient, "access">> & Partial<ReachAccess>;
 
-/** An OAuth client as a list reads it: homed in `spc_home`, reaching nothing else, every action allowed. */
+/** An OAuth client as a list reads it: reaching its integration's home alone, every action allowed. */
 export function integrationClient(
   ref: string,
   {
@@ -18,7 +18,6 @@ export function integrationClient(
 ): IntegrationClient {
   return {
     client_ref: ref,
-    home_space_id: "spc_home",
     access: { all_personal_spaces, all_team_spaces, space_ids },
     allowed_actions: ["edit", "delete", "manage_access"],
     default_in_use: false,

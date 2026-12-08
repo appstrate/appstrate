@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCatalogueLibrary } from "./use-library";
-import { useRowSpaceGrants } from "./use-permissions";
 import { useSpaces } from "./use-spaces";
 import { selectReachSpaceTargets, type ReachSpaceTarget } from "../lib/reach-space-targets";
 
@@ -19,8 +18,7 @@ export function useReachSpaceTargets({
 } {
   const library = useCatalogueLibrary({ enabled });
   const listing = useSpaces(enabled);
-  const grants = useRowSpaceGrants();
-  const targets = selectReachSpaceTargets(library.data?.spaces ?? [], listing.data ?? [], grants, {
+  const targets = selectReachSpaceTargets(library.data?.spaces ?? [], listing.data ?? [], {
     teamOnly,
   });
   return { targets, isLoading: enabled && (library.isLoading || listing.isLoading) };

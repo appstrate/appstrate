@@ -7,8 +7,6 @@ import {
   AUTOMATIC_CLIENT,
   WHOLE_ORGANIZATION_ACCESS,
   adoptableSystemClientRefs,
-  clientSpaceRow,
-  orgUnlocksSpaces,
   clientDisplayName,
   clientRows,
   defaultBadges,
@@ -424,35 +422,11 @@ describe("access", () => {
     it("keeps the personal axis unchanged and an empty choice as is", () => {
       expect(normalizeClientAccess(access(), "spc_home")).toEqual(access());
     });
-  });
 
-  describe("clientSpaceRow, orgUnlocksSpaces", () => {
-    it("locks a space from what is stored, never from the draft", () => {
-      // Stored and unticked in the draft: still the governor's to put back.
-      expect(clientSpaceRow(["spc_1"], [], "spc_1", false, false)).toEqual({
-        checked: false,
-        disabled: false,
-      });
-      // Not stored: ticking it needs the permission there, and the tick does not unlock it.
-      expect(clientSpaceRow(["spc_1"], ["spc_2"], "spc_2", false, false)).toEqual({
-        checked: true,
-        disabled: true,
-      });
-      expect(clientSpaceRow([], [], "spc_2", true, false).disabled).toBe(false);
-    });
-
-    it("unlocks every space once the organization unlocks them", () => {
-      expect(clientSpaceRow([], [], "spc_2", false, true).disabled).toBe(false);
-    });
-
-    it("unlocks for an organization configurer when the stored or drafted access has an org axis", () => {
-      const none = { all_personal_spaces: false, all_team_spaces: false } as const;
-      const personal = { all_personal_spaces: true, all_team_spaces: false } as const;
-      const teams = { all_personal_spaces: false, all_team_spaces: true } as const;
-      expect(orgUnlocksSpaces(true, none, none)).toBe(false);
-      expect(orgUnlocksSpaces(true, personal, none)).toBe(true);
-      expect(orgUnlocksSpaces(true, none, teams)).toBe(true);
-      expect(orgUnlocksSpaces(false, personal, teams)).toBe(false);
+    it("removes nothing for a platform integration, which has no home", () => {
+      expect(normalizeClientAccess(access({ space_ids: ["spc_a"] }), null)).toEqual(
+        access({ space_ids: ["spc_a"] }),
+      );
     });
   });
 });
@@ -530,24 +504,18 @@ describe("oauthClientCreateBody", () => {
 });
 
 describe("adoptableSystemClientRefs", () => {
-  const adopted = (ref: string, home: string, systemRef: string, over = {}) =>
-    client(ref, { home_space_id: home, system_client_ref: systemRef, ...over });
+  const adopted = (ref: string, systemRef: string, over = {}) =>
+    client(ref, { system_client_ref: systemRef, ...over });
 
-  it("keeps the refs the home space has not adopted yet", () => {
-    const clients = [adopted("c1", "spc_a", "sys_a"), client("c2", { home_space_id: "spc_a" })];
-    expect(adoptableSystemClientRefs(["sys_a", "sys_b"], clients, "spc_a")).toEqual(["sys_b"]);
-  });
-
-  it("looks at the registering home space only", () => {
-    const clients = [adopted("c1", "spc_a", "sys_a")];
-    expect(adoptableSystemClientRefs(["sys_a"], clients, "spc_b")).toEqual(["sys_a"]);
-    expect(adoptableSystemClientRefs(["sys_a"], clients, "spc_a")).toEqual([]);
-    expect(adoptableSystemClientRefs(["sys_a"], clients, null)).toEqual(["sys_a"]);
+  it("keeps the refs the organization has not adopted yet, whatever reaches them", () => {
+    const clients = [adopted("c1", "sys_a", { all_team_spaces: true }), client("c2")];
+    expect(adoptableSystemClientRefs(["sys_a", "sys_b"], clients)).toEqual(["sys_b"]);
+    expect(adoptableSystemClientRefs(["sys_a"], [client("c2")])).toEqual(["sys_a"]);
   });
 
   it("counts an adopted client that is no longer available", () => {
-    const clients = [adopted("c1", "spc_a", "sys_a", { available: false })];
-    expect(adoptableSystemClientRefs(["sys_a"], clients, "spc_a")).toEqual([]);
+    const clients = [adopted("c1", "sys_a", { available: false })];
+    expect(adoptableSystemClientRefs(["sys_a"], clients)).toEqual([]);
   });
 });
 

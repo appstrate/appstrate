@@ -10,7 +10,7 @@ import type {
   IntegrationClientDefault,
   IntegrationClientList,
 } from "../hooks/use-integrations";
-import { hasOrgAxis, type ReachAccess, type ReachAxes } from "./reach-axes";
+import type { ReachAccess, ReachAxes } from "./reach-axes";
 
 /** The two routes own the same published edit-modal parameter; only an integration scopes its value by auth. */
 export const EDIT_OAUTH_CLIENT_PARAM = "editOauthClient";
@@ -121,44 +121,18 @@ export function reachesEverySpace(access: ReachAxes) {
 }
 
 /**
- * The access the dialog asks for, normalised: never the home, once each, and none at all
- * under the team axis, which covers every team space.
+ * The access the dialog asks for, normalised: never the integration's home (always reached),
+ * once each, and none at all under the team axis, which covers every team space.
  */
-export function normalizeClientAccess(access: ReachAccess, homeSpaceId: string): ReachAccess {
+export function normalizeClientAccess(
+  access: ReachAccess,
+  homeSpaceId: string | null,
+): ReachAccess {
   const chosen = access.all_team_spaces ? [] : access.space_ids;
   return {
     all_personal_spaces: access.all_personal_spaces,
     all_team_spaces: access.all_team_spaces,
     space_ids: [...new Set(chosen)].filter((id) => id !== homeSpaceId),
-  };
-}
-
-/**
- * Whether the caller may change any space of the client: whoever configures the organization,
- * once the stored or the drafted access has an organization axis (as the server's check does).
- */
-export function orgUnlocksSpaces(
-  configuresOrg: boolean,
-  current: ReachAxes,
-  next: ReachAxes,
-): boolean {
-  return configuresOrg && (hasOrgAxis(current) || hasOrgAxis(next));
-}
-
-/**
- * One row of the dialog's list: ticked from the draft, locked from what is STORED, never the
- * draft. A row not stored is the governor's of that space alone, unless the organization unlocks it.
- */
-export function clientSpaceRow(
-  stored: readonly string[],
-  chosen: readonly string[],
-  spaceId: string,
-  governs: boolean,
-  orgUnlocked: boolean,
-): { checked: boolean; disabled: boolean } {
-  return {
-    checked: chosen.includes(spaceId),
-    disabled: !stored.includes(spaceId) && !governs && !orgUnlocked,
   };
 }
 
@@ -222,17 +196,12 @@ export function clientDisplayName(client: IntegrationClient): string {
 /** Whose OAuth application a registration uses: one the platform provides, or the admin's own. */
 export type ClientOrigin = "platform" | "own";
 
-/** The platform clients a registration homed in `homeSpaceId` may still adopt: a space adopts each once. */
+/** The platform clients a registration may still adopt: the organization adopts each once. */
 export function adoptableSystemClientRefs(
   offeredRefs: readonly string[],
   clients: readonly IntegrationClient[],
-  homeSpaceId: string | null,
 ): string[] {
-  const adopted = new Set(
-    clients
-      .filter((c) => c.home_space_id === homeSpaceId && c.system_client_ref !== null)
-      .map((c) => c.system_client_ref),
-  );
+  const adopted = new Set(clients.map((c) => c.system_client_ref));
   return offeredRefs.filter((ref) => !adopted.has(ref));
 }
 

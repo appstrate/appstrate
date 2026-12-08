@@ -65,7 +65,7 @@ describe("OAuth client writes", () => {
   });
 
   it("a registration refreshes the readiness it may unblock", async () => {
-    const vars = { params: AUTH, homeSpaceId: "spc_a", body: { client_id: "id" } as never };
+    const vars = { params: AUTH, body: { client_id: "id" } as never };
     expect(await staleAfter(hooks.useCreateIntegrationOAuthClient, vars)).toContain("readiness");
   });
 });

@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
-import { integrationClient, type ClientOverrides } from "../../../test/integration-client.ts";
+import { integrationClient } from "../../../test/integration-client.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
@@ -24,14 +24,9 @@ await i18nModule.default.changeLanguage("fr");
 const PACKAGE = "@acme/gmail";
 const ORG_MANAGER = ["integrations:read", "integrations:configure", "org-integrations:configure"];
 
-/** A client homed in `home`; `over` widens its reach. */
-function client(ref: string, home: string, over: ClientOverrides = {}): IntegrationClient {
-  return integrationClient(ref, { home_space_id: home, ...over });
-}
-
 /** Reaches every space of the organization. */
-const orgWide = (ref: string, home: string) =>
-  client(ref, home, { all_personal_spaces: true, all_team_spaces: true });
+const orgWide = (ref: string) =>
+  integrationClient(ref, { all_personal_spaces: true, all_team_spaces: true });
 
 function renderTable({
   overview,
@@ -80,7 +75,7 @@ function renderTable({
           header: { "X-Org-Id": "org_1", "X-Space-Id": "spc_a" },
         },
       }).queryKey,
-      envelope([orgWide("org_a", "spc_b"), client("sp_1", "spc_a")], "space"),
+      envelope([orgWide("org_a"), integrationClient("sp_1")], "space"),
     );
     queryClient.setQueryData(
       $api.queryOptions("get", "/api/org-integrations/{scope}/{name}/auths/{authKey}/clients", {
@@ -89,10 +84,7 @@ function renderTable({
           header: { "X-Org-Id": "org_1" },
         },
       }).queryKey,
-      envelope(
-        [orgWide("org_a", "spc_b"), client("sp_1", "spc_a"), client("sp_9", "spc_b")],
-        "org",
-      ),
+      envelope([orgWide("org_a"), integrationClient("sp_1"), integrationClient("sp_9")], "org"),
     );
   }
   return renderInSpace(
@@ -129,21 +121,14 @@ describe("the default-client fields", () => {
     );
   });
 
-  it("lists, inside the space, only the clients reaching it, each under its home space", () => {
+  it("lists, inside the space, only the clients reaching it, with no owner of their own", () => {
     const html = renderTable({ overview: false });
     expect(html).toContain("oauth-client-access-org_a");
     expect(html).toContain("oauth-client-access-sp_1");
     expect(html).not.toContain("oauth-client-access-sp_9");
-    // Each owner as « Accès » names it: the default space is the organization's.
-    expect(html).toContain('data-testid="oauth-client-owner-org_a"><span');
-    expect(html).toContain(
-      i18nModule.default.t("settings:packages.ownerName.org", { space: "Atelier" }),
-    );
-    expect(html).toContain(
-      i18nModule.default.t("settings:packages.ownerName.team", { space: "Studio" }),
-    );
+    expect(html).not.toContain("oauth-client-owner-");
     expect(html).toContain('title="Tous les espaces"');
-    expect(html).toContain('title="Son espace seulement"');
+    expect(html).toContain("title=\"L'espace de l'intégration seulement\"");
   });
 
   it("lists, in « Tous les espaces », the org list's clients", () => {

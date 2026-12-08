@@ -232,7 +232,7 @@ describe("the client choice at reconnect", () => {
       disabled: true,
       reason: i18nModule.default.t("settings:integration.connection.reconnectNoClient"),
     });
-    const listed = integrationClient("icl_b", { home_space_id: "spc_a" });
+    const listed = integrationClient("icl_b");
     expect(reconnectAction([listed])).toMatchObject({ disabled: false, reason: undefined });
   });
 });

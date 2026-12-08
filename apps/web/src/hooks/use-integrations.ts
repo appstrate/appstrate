@@ -648,25 +648,18 @@ export function useIntegrationClients(
 }
 
 /**
- * Register a custom (BYO-app) client or adopt a platform one, homed in `homeSpaceId` (sent as
- * `X-Space-Id`); its `access` in the body, its home alone when absent.
+ * Register a custom (BYO-app) client or adopt a platform one; its `access` in the body, its
+ * integration's home alone (every space for a platform integration) when absent.
  */
 export function useCreateIntegrationOAuthClient() {
   const onSuccess = useClientMutationSuccess();
   return useMutation({
     // The client form shows a refusal under its fields.
     meta: { errorHandledByCaller: true },
-    mutationFn: async (vars: {
-      params: AuthPath;
-      homeSpaceId: string;
-      body: CreateOAuthClientBody;
-    }) => {
+    mutationFn: async (vars: { params: AuthPath; body: CreateOAuthClientBody }) => {
       const { data } = await client.POST(
         "/api/integrations/{packageId}/auths/{authKey}/oauth-clients",
-        {
-          params: { path: vars.params.path, header: { "X-Space-Id": vars.homeSpaceId } },
-          body: vars.body,
-        },
+        vars,
       );
       return data;
     },

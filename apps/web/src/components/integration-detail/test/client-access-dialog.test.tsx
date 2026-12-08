@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * « Gérer l'accès » of an OAuth client, as its body renders (the modal is a portal): the editor it
- * hands the shared reach editor, the org's team spaces it lists (the caller's membership aside), the
- * locks read from what is stored, the skeleton while the spaces load.
+ * « Gérer l'accès » of an OAuth client, as its body renders (the modal is a portal): its
+ * integration's owner, the editor it hands the shared reach editor, the org's team spaces it lists
+ * beside that owner (the caller's membership aside), the skeleton while the spaces load.
  */
 
 import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test";
@@ -34,11 +34,15 @@ const HOME = "spc_a";
 const HEADER = { "X-Org-Id": "org_1" };
 
 const client = (over: ClientOverrides = {}) =>
-  integrationClient("icl_1", { home_space_id: HOME, client_id: "id.apps.example.com", ...over });
+  integrationClient("icl_1", { client_id: "id.apps.example.com", ...over });
 
-/** The org's spaces; `listed` are the ones the caller's own listing carries, with their grants. */
+/**
+ * The org's spaces; `listed` are the ones the caller's own listing carries, with their grants. The
+ * integration is homed in HOME, or the platform's (`system`), homed nowhere.
+ */
 function cache({
   orgOwner = true,
+  system = false,
   library = ["spc_a", "spc_b", "spc_c", "spc_hidden"],
   listed = [
     // With a space selected `can` reads that space's set: the org permission rides on it.
@@ -46,7 +50,12 @@ function cache({
     testSpace("spc_b", ["integrations:configure"]),
     testSpace("spc_c", []),
   ],
-}: { orgOwner?: boolean; library?: string[]; listed?: ReturnType<typeof testSpace>[] } = {}) {
+}: {
+  orgOwner?: boolean;
+  system?: boolean;
+  library?: string[];
+  listed?: ReturnType<typeof testSpace>[];
+} = {}) {
   const qc = new QueryClient();
   qc.setQueryData(
     ["orgs"],
@@ -72,8 +81,19 @@ function cache({
     qc.setQueryData(
       $api.queryOptions("get", "/api/library", { params: { header: HEADER } }).queryKey,
       {
-        spaces: library.map((id) => ({ id, name: id })),
-        packages: { agent: [], skill: [], integration: [] },
+        spaces: library.map((id) => ({ id, name: id, isDefault: id === "spc_a" })),
+        packages: {
+          agent: [],
+          skill: [],
+          integration: [
+            {
+              id: "@acme/gmail",
+              type: "integration",
+              source: system ? "system" : "local",
+              home_space_id: system ? null : HOME,
+            },
+          ],
+        },
       },
     );
   return qc;
@@ -179,20 +199,22 @@ const access = (space_ids: string[], over: Partial<Draft> = {}): Draft => ({
 const ROW = (id: string) => `oauth-client-access-team-icl_1-${id}`;
 
 describe("ClientAccessForm", () => {
-  it("lists every team space the org's map names beside the home, members or not", () => {
+  it("lists every team space the org's map names beside the integration's home, members or not", () => {
     const html = page(client());
     for (const id of ["spc_b", "spc_c", "spc_hidden"]) expect(html).toContain(ROW(id));
     expect(html).not.toContain(ROW(HOME));
   });
 
-  it("locks a space the caller cannot configure, from what is stored: unticked or not, a served space stays free", () => {
-    const found = rows(client({ space_ids: ["spc_c"] }));
-    // spc_c is served though the caller has no grant there: the governor may remove it.
-    expect(found.get(ROW("spc_c"))?.disabled).toBeFalsy();
+  it("lists every team space of a platform integration's client, which has no home", () => {
+    expect(page(client(), cache({ system: true }))).toContain(ROW(HOME));
+  });
+
+  it("leaves every team space to the integration's governor, with no grant asked there", () => {
+    const found = rows(client({ space_ids: ["spc_c"] }), cache({ orgOwner: false }));
     expect(found.get(ROW("spc_c"))?.checked).toBe(true);
-    // Not served, no grant: locked. With a grant: free.
-    expect(found.get(ROW("spc_hidden"))?.disabled).toBe(true);
-    expect(found.get(ROW("spc_b"))?.disabled).toBeFalsy();
+    for (const id of ["spc_b", "spc_c", "spc_hidden"]) {
+      expect(found.get(ROW(id))?.disabled).toBeFalsy();
+    }
   });
 
   it("holds a skeleton, not the empty sentence, while the spaces load", () => {
@@ -215,17 +237,6 @@ describe("ClientAccessForm", () => {
     expect(found.get("oauth-client-access-personal")?.disabled).toBe(true);
     expect(found.get("oauth-client-access-team-icl_1-axis")).toBeUndefined();
     expect(rows(client()).get("oauth-client-access-personal")?.disabled).toBeFalsy();
-  });
-
-  it("unlocks every space for the org administrator once an organization axis is in play", () => {
-    // spc_hidden: not served, no grant: locked until the personal axis is open to every space.
-    expect(rows(client()).get(ROW("spc_hidden"))?.disabled).toBe(true);
-    expect(
-      rows(client({ all_personal_spaces: true })).get(ROW("spc_hidden"))?.disabled,
-    ).toBeFalsy();
-    // Without the organization permission the axis opens nothing.
-    const found = rows(client({ all_personal_spaces: true }), cache({ orgOwner: false }));
-    expect(found.get(ROW("spc_hidden"))?.disabled).toBe(true);
   });
 
   it("offers nothing to save until something changes", () => {
@@ -287,10 +298,19 @@ describe("ClientAccessForm", () => {
     expect(drafts).toEqual([access(["spc_b", "spc_c", "spc_hidden"])]);
   });
 
-  it("opens on the owner, with no way to move it", () => {
-    const html = page(client());
-    expect(html).toContain('data-testid="audience-owner"');
-    expect(html).not.toContain(settingsFr["audience.owner.change"]);
+  it("opens on the integration's owner, the organization for a platform integration", () => {
+    const owner = i18nModule.default.t("settings:packages.ownerName.org", { space: "Atelier" });
+    for (const system of [false, true]) {
+      const html = page(client(), cache({ system }));
+      expect(html).toContain('data-testid="audience-owner"');
+      expect(html).toContain(owner);
+    }
+  });
+
+  it("names no owner the reader cannot see", () => {
+    const unseen = cache({ library: ["spc_b"], listed: [testSpace("spc_b", [])] });
+    const html = page(client(), unseen);
+    expect(html).not.toContain('data-testid="audience-owner"');
   });
 });
 
@@ -304,6 +324,8 @@ describe("AccessCell", () => {
       orgDefault: false,
       defaultSpaceIds: [],
     };
-    expect(render(<AccessCell row={row} />)).toContain(settingsFr["reach.summary.homeOnly"]);
+    expect(render(<AccessCell row={row} />)).toContain(
+      settingsFr["integration.clients.reach.homeOnly"],
+    );
   });
 });

@@ -119,10 +119,9 @@ function offeredActions(row: ClientRow) {
 }
 
 describe("the client table's columns", () => {
-  it("lists client, owner, access, default-in, connections and actions, in that order", () => {
+  it("lists client, access, default-in, connections and actions, in that order", () => {
     expect(clientColumns().map((column) => column.id)).toEqual([
       "client",
-      "owner",
       "access",
       "defaultIn",
       "connections",
@@ -224,14 +223,7 @@ describe("an adopted platform client the deployment no longer provides", () => {
   });
 });
 
-describe("the owner and access columns", () => {
-  it("names the owner space, or says it is not visible when the listing lacks it", async () => {
-    await i18n.changeLanguage("fr");
-    const html = render(<>{clientColumnCell("owner")(clientRow())}</>);
-    expect(html).toContain("oauth-client-owner-icl_a");
-    expect(html).toContain("Espace non visible");
-  });
-
+describe("the access column", () => {
   it("sums the access up in words, in French", async () => {
     await i18n.changeLanguage("fr");
     const access = (over: ClientOverrides) =>
@@ -240,7 +232,7 @@ describe("the owner and access columns", () => {
     expect(access({ all_personal_spaces: true, all_team_spaces: true })).toContain(
       "Tous les espaces",
     );
-    expect(access({})).toContain("Son espace seulement");
+    expect(access({})).toContain("L'espace de l'intégration seulement");
     expect(access({ all_personal_spaces: true, space_ids: ["spc_1", "spc_2"] })).toContain(
       "Tous les espaces personnels · 2 espaces d'équipe",
     );

@@ -8,6 +8,7 @@ import { Modal } from "../modal";
 import { ReachEditor } from "../reach-editor";
 import { AudienceOwner } from "../package-audience/audience-owner";
 import { useSpaces } from "../../hooks/use-spaces";
+import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useNarrowingGate } from "../../hooks/use-narrowing-gate";
@@ -17,9 +18,7 @@ import {
 } from "../../hooks/use-integrations";
 import {
   clientDisplayName,
-  clientSpaceRow,
   normalizeClientAccess,
-  orgUnlocksSpaces,
   reachesEverySpace,
 } from "../../lib/integration-clients";
 import {
@@ -30,12 +29,11 @@ import {
 } from "../../lib/reach-axes";
 
 /**
- * « Gérer l'accès… » of one OAuth client: its owner, then the personal spaces (none or all) and
- * the team spaces (every one, or those chosen) it serves beside its home, saved as one
- * `PUT .../access` and confirmed first when it narrows. Both axes of the organization are
- * `org-integrations:configure`'s; a team space is added only by whoever configures the
- * integration there, or by that organization administrator once an axis is in play. The dialog
- * holds the draft; the form renders it.
+ * « Gérer l'accès… » of one OAuth client: its integration's owner, then the personal spaces (none
+ * or all) and the team spaces (every one, or those chosen) it serves beside that owner, saved as
+ * one `PUT .../access` and confirmed first when it narrows. Both axes of the organization are
+ * `org-integrations:configure`'s; the chosen team spaces are the integration's governor's alone.
+ * The dialog holds the draft; the form renders it.
  */
 export function ClientAccessDialog({
   packageId,
@@ -76,7 +74,7 @@ interface ClientAccessProps {
   onClose: () => void;
 }
 
-/** The dialog's body, apart from its frame: the owner, the editor on the draft and the save. */
+/** The dialog's body, apart from its frame: the integration's owner, the editor on the draft and the save. */
 export function ClientAccessForm({
   packageId,
   client,
@@ -89,19 +87,23 @@ export function ClientAccessForm({
   const { t } = useTranslation("settings");
   const { can } = usePermissions();
   const { data: listing } = useSpaces();
+  const { data: library } = useCatalogueLibrary();
   const { targets, isLoading } = useReachSpaceTargets({ teamOnly: true });
   const configuresOrg = can("org-integrations:configure");
-  const home = client.home_space_id;
+  const integration = libraryRow(library, packageId);
+  const home = integration?.home_space_id ?? null;
+  // A platform integration has no home: its owner is the organization, its default space standing for it.
+  const ownerId =
+    integration?.source === "system" ? library?.spaces.find((space) => space.isDefault)?.id : home;
+  const owner =
+    listing?.find((space) => space.id === ownerId) ??
+    library?.spaces.find((space) => space.id === ownerId);
   const teamSpaces = targets.filter((space) => space.id !== home);
   const teamSpaceIds = teamSpaces.map((space) => space.id);
   const stored = client.access;
   const current = normalizeClientAccess(stored, home);
   const next = normalizeClientAccess(draft, home);
   const defaultLocked = client.default_in_use && !reachesEverySpace(next);
-  const orgUnlocked = orgUnlocksSpaces(configuresOrg, stored, draft);
-  const owner = listing?.find((space) => space.id === home) ?? {
-    name: t("integration.clients.owner.hidden"),
-  };
 
   const gate = useNarrowingGate(
     current,
@@ -140,7 +142,7 @@ export function ClientAccessForm({
         "data-testid": `oauth-client-access-form-${client.client_ref}`,
       }}
     >
-      <AudienceOwner space={owner} />
+      {owner && <AudienceOwner space={owner} />}
       <ReachEditor
         personal={{
           title: t("reach.personal.title"),
@@ -180,16 +182,7 @@ export function ClientAccessForm({
             </Alert>
           ),
           testId: `oauth-client-access-team-${client.client_ref}`,
-          rows: teamSpaces.map((space) => ({
-            space,
-            ...clientSpaceRow(
-              stored.space_ids,
-              draft.space_ids,
-              space.id,
-              space.governs("integrations:configure"),
-              orgUnlocked,
-            ),
-          })),
+          rows: teamSpaces.map((space) => ({ space, checked: draft.space_ids.includes(space.id) })),
           onToggle: (spaceId, checked) => onDraftChange(accessAfterToggle(draft, spaceId, checked)),
         }}
       />
