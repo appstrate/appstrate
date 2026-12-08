@@ -1159,7 +1159,7 @@
         "operationId": "getAgentProxy",
         "tags": ["Agents"],
         "summary": "Get agent proxy configuration",
-        "description": "Returns the proxy configuration for an agent (override ID and resolution status).",
+        "description": "Returns the proxy chosen for an agent in this space (null inherits) and the organization's choice beside it.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -1189,12 +1189,25 @@
               "application/json": {
                 "schema": {
                   "type": "object",
+                  "required": ["proxyId", "resolved", "organization"],
                   "properties": {
                     "proxyId": {
-                      "type": ["string", "null"]
+                      "type": ["string", "null"],
+                      "description": "The proxy chosen in this space: an id, \"none\" to opt out, or null to inherit the organization's choice for this agent, else the organization default."
                     },
                     "resolved": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "description": "False when the choice in force (the space's, else the organization's) is \"none\"."
+                    },
+                    "organization": {
+                      "type": "object",
+                      "required": ["proxyId"],
+                      "description": "The organization's level of this agent's settings, which the space inherits where it sets none (`PATCH /api/org-packages/{scope}/{name}/settings`).",
+                      "properties": {
+                        "proxyId": {
+                          "type": ["string", "null"]
+                        }
+                      }
                     }
                   }
                 }
@@ -1216,7 +1229,7 @@
         "operationId": "setAgentProxy",
         "tags": ["Agents"],
         "summary": "Set agent proxy override",
-        "description": "Set a proxy override for this agent. Pass a proxy ID, \"none\" to disable proxying, or null to use org default.",
+        "description": "Set a proxy override for this agent in this space. Pass a proxy ID, \"none\" to disable proxying, or null to inherit the organization's choice for this agent, else the org default.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -1264,13 +1277,25 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["proxyId", "resolved"],
+                  "required": ["proxyId", "resolved", "organization"],
                   "properties": {
                     "proxyId": {
-                      "type": ["string", "null"]
+                      "type": ["string", "null"],
+                      "description": "The proxy chosen in this space: an id, \"none\" to opt out, or null to inherit the organization's choice for this agent, else the organization default."
                     },
                     "resolved": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "description": "False when the choice in force (the space's, else the organization's) is \"none\"."
+                    },
+                    "organization": {
+                      "type": "object",
+                      "required": ["proxyId"],
+                      "description": "The organization's level of this agent's settings, which the space inherits where it sets none (`PATCH /api/org-packages/{scope}/{name}/settings`).",
+                      "properties": {
+                        "proxyId": {
+                          "type": ["string", "null"]
+                        }
+                      }
                     }
                   }
                 }
@@ -1327,22 +1352,41 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["run_size", "effective_size", "default_size", "applied", "sizes"],
+                  "required": [
+                    "run_size",
+                    "organization",
+                    "effective_size",
+                    "default_size",
+                    "applied",
+                    "sizes"
+                  ],
                   "properties": {
                     "run_size": {
                       "type": ["string", "null"],
                       "enum": ["s", "m", "l", "xl", null],
-                      "description": "The size stored for this agent in this space; null = the default size."
+                      "description": "The size stored for this agent in this space; null = inherit the organization's size, else the default size."
+                    },
+                    "organization": {
+                      "type": "object",
+                      "required": ["run_size"],
+                      "description": "The organization's level of this agent's settings, which the space inherits where it stores none (`PATCH /api/org-packages/{scope}/{name}/settings`).",
+                      "properties": {
+                        "run_size": {
+                          "type": ["string", "null"],
+                          "enum": ["s", "m", "l", "xl", null],
+                          "description": "The size the organization stores for this agent; null = none."
+                        }
+                      }
                     },
                     "effective_size": {
                       "type": "string",
                       "enum": ["s", "m", "l", "xl"],
-                      "description": "The size a run launched now gets: the stored or default size, held under the ceiling."
+                      "description": "The size a run launched now gets: the space's size, else the organization's, else the default size, held under the ceiling."
                     },
                     "default_size": {
                       "type": "string",
                       "enum": ["s", "m", "l", "xl"],
-                      "description": "The size a run gets on this instance when nothing is stored: the default size, held under the ceiling."
+                      "description": "The size a run gets on this instance when nothing is stored at either level: the default size, held under the ceiling."
                     },
                     "applied": {
                       "type": "boolean",
@@ -1443,22 +1487,41 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["run_size", "effective_size", "default_size", "applied", "sizes"],
+                  "required": [
+                    "run_size",
+                    "organization",
+                    "effective_size",
+                    "default_size",
+                    "applied",
+                    "sizes"
+                  ],
                   "properties": {
                     "run_size": {
                       "type": ["string", "null"],
                       "enum": ["s", "m", "l", "xl", null],
-                      "description": "The size stored for this agent in this space; null = the default size."
+                      "description": "The size stored for this agent in this space; null = inherit the organization's size, else the default size."
+                    },
+                    "organization": {
+                      "type": "object",
+                      "required": ["run_size"],
+                      "description": "The organization's level of this agent's settings, which the space inherits where it stores none (`PATCH /api/org-packages/{scope}/{name}/settings`).",
+                      "properties": {
+                        "run_size": {
+                          "type": ["string", "null"],
+                          "enum": ["s", "m", "l", "xl", null],
+                          "description": "The size the organization stores for this agent; null = none."
+                        }
+                      }
                     },
                     "effective_size": {
                       "type": "string",
                       "enum": ["s", "m", "l", "xl"],
-                      "description": "The size a run launched now gets: the stored or default size, held under the ceiling."
+                      "description": "The size a run launched now gets: the space's size, else the organization's, else the default size, held under the ceiling."
                     },
                     "default_size": {
                       "type": "string",
                       "enum": ["s", "m", "l", "xl"],
-                      "description": "The size a run gets on this instance when nothing is stored: the default size, held under the ceiling."
+                      "description": "The size a run gets on this instance when nothing is stored at either level: the default size, held under the ceiling."
                     },
                     "applied": {
                       "type": "boolean",
@@ -2170,7 +2233,7 @@
         "operationId": "getAgentModel",
         "tags": ["Agents"],
         "summary": "Get agent model configuration",
-        "description": "Returns the LLM model override and persisted generation defaults for an agent (null values inherit organization/runtime defaults). Readable with `agents:read` or `agents:run`: the launch form resolves the model a run will use from it, and the body carries no manifest and no prompt.",
+        "description": "Returns the LLM model chosen for an agent in this space and its persisted generation defaults (null values inherit the organization's choice for this agent, else the organization/runtime defaults), with the organization's choice beside it. Readable with `agents:read` or `agents:run`: the launch form resolves the model a run will use from it, and the body carries no manifest and no prompt.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -2200,10 +2263,11 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["modelId", "generation"],
+                  "required": ["modelId", "generation", "organization"],
                   "properties": {
                     "modelId": {
-                      "type": ["string", "null"]
+                      "type": ["string", "null"],
+                      "description": "The model chosen in this space; null inherits the organization's choice for this agent, else the organization default."
                     },
                     "generation": {
                       "oneOf": [
@@ -2214,6 +2278,26 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "organization": {
+                      "type": "object",
+                      "required": ["modelId", "generation"],
+                      "description": "The organization's level of this agent's settings, which the space inherits where it sets none (`PATCH /api/org-packages/{scope}/{name}/settings`). The generation settings in force come from the level that names the model.",
+                      "properties": {
+                        "modelId": {
+                          "type": ["string", "null"]
+                        },
+                        "generation": {
+                          "oneOf": [
+                            {
+                              "$ref": "#/components/schemas/ModelGenerationSettings"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      }
                     }
                   }
                 }
@@ -2293,10 +2377,11 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["modelId", "generation"],
+                  "required": ["modelId", "generation", "organization"],
                   "properties": {
                     "modelId": {
-                      "type": ["string", "null"]
+                      "type": ["string", "null"],
+                      "description": "The model chosen in this space; null inherits the organization's choice for this agent, else the organization default."
                     },
                     "generation": {
                       "oneOf": [
@@ -2307,6 +2392,26 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "organization": {
+                      "type": "object",
+                      "required": ["modelId", "generation"],
+                      "description": "The organization's level of this agent's settings, which the space inherits where it sets none (`PATCH /api/org-packages/{scope}/{name}/settings`). The generation settings in force come from the level that names the model.",
+                      "properties": {
+                        "modelId": {
+                          "type": ["string", "null"]
+                        },
+                        "generation": {
+                          "oneOf": [
+                            {
+                              "$ref": "#/components/schemas/ModelGenerationSettings"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      }
                     }
                   }
                 }
@@ -7344,7 +7449,7 @@
           {
             "name": "fields",
             "in": "query",
-            "description": "Comma-separated allowlist of fields to return per item (`id` is always included). Allowed: id, manifest, orgId, source, active, block_user_connections. An unknown field is a 400.",
+            "description": "Comma-separated allowlist of fields to return per item (`id` is always included). Allowed: id, manifest, orgId, source, active, block_user_connections, organization. An unknown field is a 400.",
             "schema": {
               "type": "string"
             }
@@ -7421,7 +7526,18 @@
                             "type": "boolean"
                           },
                           "block_user_connections": {
-                            "type": "boolean"
+                            "type": "boolean",
+                            "description": "Members' own connections are blocked in this space: the space or its organization blocks them."
+                          },
+                          "organization": {
+                            "type": "object",
+                            "required": ["block_user_connections"],
+                            "description": "The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it.",
+                            "properties": {
+                              "block_user_connections": {
+                                "type": "boolean"
+                              }
+                            }
                           }
                         }
                       }
@@ -9035,6 +9151,7 @@
                     "allow_undeclared_tools",
                     "active",
                     "block_user_connections",
+                    "organization",
                     "platform_redirect_uri",
                     "proxy_connection",
                     "availability"
@@ -9440,7 +9557,18 @@
                       "type": "boolean"
                     },
                     "block_user_connections": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "description": "Members' own connections are blocked in this space: the space or its organization blocks them."
+                    },
+                    "organization": {
+                      "type": "object",
+                      "required": ["block_user_connections"],
+                      "description": "The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it.",
+                      "properties": {
+                        "block_user_connections": {
+                          "type": "boolean"
+                        }
+                      }
                     },
                     "platform_redirect_uri": {
                       "type": "string",
@@ -12688,6 +12816,7 @@
                     "allow_undeclared_tools",
                     "active",
                     "block_user_connections",
+                    "organization",
                     "platform_redirect_uri",
                     "proxy_connection",
                     "availability"
@@ -13093,7 +13222,18 @@
                       "type": "boolean"
                     },
                     "block_user_connections": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "description": "Members' own connections are blocked in this space: the space or its organization blocks them."
+                    },
+                    "organization": {
+                      "type": "object",
+                      "required": ["block_user_connections"],
+                      "description": "The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it.",
+                      "properties": {
+                        "block_user_connections": {
+                          "type": "boolean"
+                        }
+                      }
                     },
                     "platform_redirect_uri": {
                       "type": "string",
@@ -15163,6 +15303,243 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/org-packages/{scope}/{name}/settings": {
+      "get": {
+        "operationId": "getOrgPackageSettings",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Packages"],
+        "summary": "Get the organization's settings of an agent or integration",
+        "description": "The settings stored for this package at the organization's level; a field none is stored for reads null (`values` {}, `block_user_connections` false). Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: blocked when either level blocks. 404 for a skill (which has no settings), and for a package the caller neither configures (`org-agents:configure` for an agent, `org-integrations:configure` for an integration) nor reads in some space of the organization.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/PackageScope"
+          },
+          {
+            "$ref": "#/components/parameters/PackageName"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The organization's settings of the package",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "packageId",
+                    "modelId",
+                    "generation_config",
+                    "proxyId",
+                    "run_size",
+                    "values",
+                    "block_user_connections"
+                  ],
+                  "properties": {
+                    "packageId": {
+                      "type": "string"
+                    },
+                    "modelId": {
+                      "type": ["string", "null"],
+                      "description": "Agent only; null = none."
+                    },
+                    "generation_config": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/ModelGenerationSettings"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Agent only; null = none."
+                    },
+                    "proxyId": {
+                      "type": ["string", "null"],
+                      "description": "Agent only; `none` disables the proxy, null = none stored."
+                    },
+                    "run_size": {
+                      "type": ["string", "null"],
+                      "enum": ["s", "m", "l", "xl", null],
+                      "description": "Agent only; null = none."
+                    },
+                    "values": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "Agent only: input values every space inherits field by field."
+                    },
+                    "block_user_connections": {
+                      "type": "boolean",
+                      "description": "Integration only: refuses members' own connections in every space."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateOrgPackageSettings",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Packages"],
+        "summary": "Update the organization's settings of an agent or integration",
+        "description": "Merge semantics (RFC 7396): an absent field is unchanged, null clears it. An agent takes `modelId`, `generation_config`, `proxyId`, `run_size` and `values`; an integration takes `block_user_connections`; a field of the other type is a 400 naming it. `modelId` must name a model of the organization or a system preset (404 otherwise); an absent `generation_config` keeps the stored one, reconciled against the model. `values` replaces the stored values, held to the agent's input schema. A body that changes nothing writes and audits nothing; one that leaves no setting stored deletes the row. No space's own settings change. Requires `org-agents:configure` for an agent, `org-integrations:configure` for an integration, neither ever granted to an API key. Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: blocked when either level blocks. 404 for a skill (which has no settings), and for a package the caller neither configures (`org-agents:configure` for an agent, `org-integrations:configure` for an integration) nor reads in some space of the organization.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/PackageScope"
+          },
+          {
+            "$ref": "#/components/parameters/PackageName"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "modelId": {
+                    "type": ["string", "null"]
+                  },
+                  "generation_config": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/ModelGenerationSettings"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "proxyId": {
+                    "type": ["string", "null"]
+                  },
+                  "run_size": {
+                    "type": ["string", "null"],
+                    "enum": ["s", "m", "l", "xl", null]
+                  },
+                  "values": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "block_user_connections": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The organization's settings of the package after the update",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "packageId",
+                    "modelId",
+                    "generation_config",
+                    "proxyId",
+                    "run_size",
+                    "values",
+                    "block_user_connections"
+                  ],
+                  "properties": {
+                    "packageId": {
+                      "type": "string"
+                    },
+                    "modelId": {
+                      "type": ["string", "null"],
+                      "description": "Agent only; null = none."
+                    },
+                    "generation_config": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/ModelGenerationSettings"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Agent only; null = none."
+                    },
+                    "proxyId": {
+                      "type": ["string", "null"],
+                      "description": "Agent only; `none` disables the proxy, null = none stored."
+                    },
+                    "run_size": {
+                      "type": ["string", "null"],
+                      "enum": ["s", "m", "l", "xl", null],
+                      "description": "Agent only; null = none."
+                    },
+                    "values": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "Agent only: input values every space inherits field by field."
+                    },
+                    "block_user_connections": {
+                      "type": "boolean",
+                      "description": "Integration only: refuses members' own connections in every space."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           }
         }
       }
@@ -42791,11 +43168,23 @@
               },
               {
                 "type": "object",
-                "required": ["schema"],
+                "required": ["schema", "organization"],
                 "properties": {
                   "schema": {
                     "type": "object",
                     "description": "Pure JSON Schema 2020-12 object"
+                  },
+                  "organization": {
+                    "type": "object",
+                    "required": ["values"],
+                    "description": "The organization's level of this agent's settings, which the space inherits field by field (`PATCH /api/org-packages/{scope}/{name}/settings`).",
+                    "properties": {
+                      "values": {
+                        "type": "object",
+                        "additionalProperties": true,
+                        "description": "Values the organization stores; a field absent from `values` above runs with this one. A summary read omits the fields the space locked, as it does from `values`."
+                      }
+                    }
                   },
                   "file_constraints": {
                     "$ref": "#/components/schemas/FileConstraintsMap"
@@ -42813,7 +43202,7 @@
                 }
               }
             ],
-            "description": "AFPS schema wrapper for the agent's parameters, plus the per-space stored values and field locks. Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of."
+            "description": "AFPS schema wrapper for the agent's parameters, plus the per-space stored values and field locks. Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`, else `organization.values`, per field) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of."
           },
           "output": {
             "type": "object",

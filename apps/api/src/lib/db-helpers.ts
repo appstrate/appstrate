@@ -3,7 +3,7 @@
 import { and, eq, inArray, ne, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { type PgColumn, type PgTable } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
-import { organizations, spacePackages, spaces } from "@appstrate/db/schema";
+import { organizations, orgPackageSettings, spacePackages, spaces } from "@appstrate/db/schema";
 import { findCause } from "@appstrate/core/error-cause";
 import { notFound } from "./errors.ts";
 import { logger } from "./logger.ts";
@@ -339,7 +339,7 @@ interface DefaultPointer {
 /** Org `organizations` columns usable as a default pointer (nullable `text`). */
 type OrgPointerField = "defaultModelId" | "defaultProxyId";
 
-/** The `space_packages` column holding an agent's own pick of the same domain. */
+/** The column holding an agent's own pick of the same domain, at either level of its settings. */
 const PLACEMENT_FIELD = {
   defaultModelId: "modelId",
   defaultProxyId: "proxyId",
@@ -433,8 +433,14 @@ export function createDefaultPointer(opts: CreateDefaultPointerOptions): Default
       .update(organizations)
       .set(set)
       .where(and(eq(organizations.id, orgId), inArray(pointerColumn, ids)));
-    // Free text (system ids, `none`): no FK clears the agent setting.
+    // Free text (system ids, `none`): no FK clears the agent settings, at either level.
     const placementField = PLACEMENT_FIELD[pointerField];
+    await executor
+      .update(orgPackageSettings)
+      .set({ [placementField]: null, updatedAt: new Date() })
+      .where(
+        and(eq(orgPackageSettings.orgId, orgId), inArray(orgPackageSettings[placementField], ids)),
+      );
     await executor
       .update(spacePackages)
       .set({ [placementField]: null, updatedAt: new Date() })

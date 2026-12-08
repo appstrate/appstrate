@@ -61,7 +61,12 @@ import {
 } from "./integration-service.ts";
 import { isAuthConnectable, readOAuthClientRegistrations } from "./reconnect-methods.ts";
 import { loadEffectiveToolCatalog } from "./integration-tool-catalog.ts";
-import { userConnectionsBlocked } from "./connection-reach.ts";
+import {
+  readPackageSettingLayers,
+  resolvePackageSettings,
+  userConnectionsBlocked,
+  type EffectivePackageSettings,
+} from "./package-settings.ts";
 import type { AfpsManifestAuth } from "./integration-manifest-helpers.ts";
 import {
   inactiveAmong,
@@ -977,70 +982,24 @@ export async function isPackageActiveHere(scope: SpaceScope, packageId: string):
 }
 
 // ---------------------------------------------------------------------------
-// Space-package settings (per-space) — single source of truth for everything
-// the `space_packages` row carries about one package: the agent's stored
-// input values, their locks, and the model/proxy overrides.
+// The settings a package runs with in a space: its own row, else its
+// organization's (`services/package-settings.ts` states the rule).
 // ---------------------------------------------------------------------------
 
-/** Per-space settings for one package — the whole row, projected. */
-export interface SpacePackageSettings {
-  /**
-   * Editor-set default values for the agent's input fields — layer 2 of the
-   * input resolution (`services/input-resolution.ts`).
-   */
-  values: Record<string, unknown>;
-  /** Input fields no caller may set at launch. */
-  locked: string[];
-  modelId: string | null;
-  generationConfig: import("@appstrate/core/model-generation").ModelGenerationSettings | null;
-  proxyId: string | null;
-  /** The run size chosen here, or `null` for the default size. */
-  runSize: RunSize | null;
-}
+/** What a run of the package in the space gets ({@link resolvePackageSettings}). */
+export type SpacePackageSettings = EffectivePackageSettings;
 
 /**
- * The `space_packages` row of `(space, package)` as settings, or defaults when
- * none exists. The org boundary is in the query, so another organization's row
- * yields defaults rather than its model and proxy override.
+ * The settings a package runs with in the space: the space's row, else the organization's, field
+ * by field. The org boundary is in the query, so another organization's package yields defaults.
  */
 export async function getSpacePackageSettings(
   scope: SpaceScope,
   packageId: string,
 ): Promise<SpacePackageSettings> {
-  const [row] = await db
-    .select({
-      inputSettings: spacePackages.inputSettings,
-      generationConfig: spacePackages.generationConfig,
-      modelId: spacePackages.modelId,
-      proxyId: spacePackages.proxyId,
-      runSize: spacePackages.runSize,
-    })
-    .from(spacePackages)
-    .innerJoin(packages, eq(packages.id, spacePackages.packageId))
-    .where(
-      and(
-        eq(spacePackages.spaceId, scope.spaceId),
-        eq(spacePackages.packageId, packageId),
-        orgOrSystemFilter(scope.orgId),
-      ),
-    )
-    .limit(1);
-  // JSONB read: narrow both members rather than trusting the column's
-  // declared `$type`.
-  const stored = row?.inputSettings;
-  return {
-    values: asRecord(stored?.values),
-    locked: Array.isArray(stored?.locked) ? stored.locked : [],
-    modelId: row?.modelId ?? null,
-    generationConfig: row?.generationConfig ?? null,
-    proxyId: row?.proxyId ?? null,
-    runSize: row?.runSize ?? null,
-  };
+  const { space, organization } = await readPackageSettingLayers(scope, packageId);
+  return resolvePackageSettings(space, organization);
 }
-
-// ---------------------------------------------------------------------------
-// Updates
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Resolved run-config — single source of truth for both the UI's per-space
@@ -1055,16 +1014,12 @@ export async function getSpacePackageSettings(
 // ---------------------------------------------------------------------------
 
 /**
- * Resolve the per-space run configuration for `(spaceId,
- * packageId)`. Returns `null` when the space holds no `space_packages` row it
- * may act on for the pair — the caller (route or CLI) decides whether that is
- * a 404 or a "no inheritance, fall back to flags + defaults" signal.
+ * The run configuration of `(spaceId, packageId)`: the settings it runs with there
+ * ({@link getSpacePackageSettings}). `null` when the package is not placed in the space or
+ * neither the space nor its organization holds settings for it — the caller (route or CLI)
+ * decides whether that is a 404 or a "no inheritance, fall back to flags + defaults" signal.
  *
- * The org filter lands in the SQL WHERE (`orgOrSystemFilter`) so a stray
- * association row pointing at another org's package id resolves to `null`
- * instead of leaking its model/proxy override.
- *
- * `input` republishes the row's stored input values and locks — layer 2 of
+ * `input` republishes the effective stored input values and the space's locks — layer 2 of
  * `services/input-resolution.ts`. The CLI needs them because `appstrate run
  * @scope/agent --local` executes the bundle on the caller's machine, where no
  * server-side resolution runs.
@@ -1073,39 +1028,27 @@ export async function getResolvedRunConfig(
   scope: SpaceScope,
   packageId: string,
 ): Promise<ResolvedRunConfig | null> {
-  const [row] = await db
-    .select({
-      inputSettings: spacePackages.inputSettings,
-      generationConfig: spacePackages.generationConfig,
-      modelId: spacePackages.modelId,
-      proxyId: spacePackages.proxyId,
-      draftManifest: packages.draftManifest,
-    })
-    .from(spacePackages)
-    .innerJoin(packages, eq(packages.id, spacePackages.packageId))
+  const [placed] = await db
+    .select({ id: packages.id })
+    .from(packages)
+    .leftJoin(spacePackages, placementRowJoin(packages.id, scope.spaceId))
     .where(
       and(
-        eq(spacePackages.spaceId, scope.spaceId),
-        eq(spacePackages.packageId, packageId),
+        eq(packages.id, packageId),
         orgOrSystemFilter(scope.orgId),
+        placementReadFilter(scope.spaceId),
       ),
     )
     .limit(1);
-
-  if (!row) return null;
-
-  // JSONB read: narrow both members rather than trusting the column's
-  // declared `$type` (same narrowing as `getSpacePackageSettings`).
-  const stored = row.inputSettings;
-
+  if (!placed) return null;
+  const { space, organization } = await readPackageSettingLayers(scope, packageId);
+  if (!space && !organization) return null;
+  const settings = resolvePackageSettings(space, organization);
   return {
-    generation: row.generationConfig ?? null,
-    modelId: row.modelId ?? null,
-    proxyId: row.proxyId ?? null,
-    input: {
-      values: asRecord(stored?.values),
-      locked_fields: Array.isArray(stored?.locked) ? stored.locked : [],
-    },
+    generation: settings.generationConfig,
+    modelId: settings.modelId,
+    proxyId: settings.proxyId,
+    input: { values: settings.values, locked_fields: settings.locked },
   };
 }
 

@@ -37,6 +37,7 @@ import {
   integrationOauthClients,
   integrationOrgDefaults,
   integrationPins,
+  orgPackageSettings,
   packages,
   schedules,
   spaces,
@@ -54,6 +55,7 @@ import {
   placementReadFilter,
   placementRowJoin,
 } from "./package-placement.ts";
+import { effectiveSettingsSql, orgSettingsJoin } from "./package-settings.ts";
 import { isUuid, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import { inIds } from "../lib/sql-lists.ts";
 import { clientInOrg, spacesClientsReach } from "./oauth-client-reach.ts";
@@ -829,12 +831,15 @@ function resolutionConflict(error: ConnectionResolutionError): ApiError {
   });
 }
 
-/** An integration's activation in a space; `blockUserConnections` is `false` without a row. */
+/** An integration's activation in a space. */
 interface IntegrationActivation {
   active: boolean;
   /** Why the integration is placed in the space (`placementVia`); `null`: it is not placed there. */
   via: PlacementVia | null;
+  /** Members' own connections are blocked there: by the space or by its organization. */
   blockUserConnections: boolean;
+  /** The organization's block alone, which the space cannot lift. */
+  organizationBlocksUserConnections: boolean;
 }
 
 /**
@@ -861,10 +866,13 @@ export async function resolveIntegrationActivations(
       packageId: spacePackages.packageId,
       enabled: spacePackages.enabled,
       placedByOffer: spacePackages.placedByOffer,
-      blockUserConnections: spacePackages.blockUserConnections,
+      blockUserConnections: effectiveSettingsSql.blockUserConnections,
+      organizationBlocks: orgPackageSettings.blockUserConnections,
     })
     .from(packages)
+    .innerJoin(spaces, eq(spaces.id, spaceId))
     .leftJoin(spacePackages, placementRowJoin(packages.id, spaceId))
+    .leftJoin(orgPackageSettings, orgSettingsJoin(packages.id, spaces.orgId))
     .where(inArray(packages.id, packageIds as string[]));
   const byId = new Map(rows.map((r) => [r.id, r]));
   const offered = await listOffersReachingSpace(spaceId, packageIds);
@@ -884,6 +892,7 @@ export async function resolveIntegrationActivations(
       active: isActiveHere(pkg, row),
       via: placementVia(pkg, spaceId, row),
       blockUserConnections: found?.blockUserConnections === true,
+      organizationBlocksUserConnections: found?.organizationBlocks === true,
     });
   }
   return result;
@@ -3156,8 +3165,10 @@ export async function getIntegrationAuthStatuses(
   default_tools: readonly string[] | "*" | undefined;
   /** AFPS §7.8, verbatim: gates the editor's "include all upstream tools" toggle. */
   allow_undeclared_tools: boolean;
-  /** Only org admins may create personal connections here (`false` when not active). */
+  /** Only org admins may create personal connections here: the space or its organization blocks them. */
   block_user_connections: boolean;
+  /** The organization's own settings that the space inherits and cannot lift. */
+  organization: { block_user_connections: boolean };
   /**
    * The platform's own OAuth callback, from the helper connect uses. Not always the effective
    * redirect: a registered client's `redirect_uri` wins, so a consumer naming the URI to register
@@ -3177,10 +3188,9 @@ export async function getIntegrationAuthStatuses(
     [scope.spaceId],
   );
   const allConnections = await listIntegrationConnections(scope, packageId, caller, orgRole);
-  const [settings] = await db
-    .select({ blocked: spacePackages.blockUserConnections })
-    .from(spacePackages)
-    .where(and(eq(spacePackages.packageId, packageId), eq(spacePackages.spaceId, scope.spaceId)));
+  const activation = (await resolveIntegrationActivations([packageId], scope.spaceId)).get(
+    packageId,
+  )!;
   const { catalog: toolCatalog, snapshots } = await loadEffectiveToolCatalog({
     orgId: scope.orgId,
     spaceId: scope.spaceId,
@@ -3215,7 +3225,8 @@ export async function getIntegrationAuthStatuses(
     tool_snapshot: summariseToolSnapshot(snapshots, toolCatalog),
     default_tools: readDefaultTools(manifest),
     allow_undeclared_tools: allowsUndeclaredTools(manifest),
-    block_user_connections: settings?.blocked === true,
+    block_user_connections: activation.blockUserConnections,
+    organization: { block_user_connections: activation.organizationBlocksUserConnections },
     platform_redirect_uri: integrationCallbackUrl(),
     proxy_connection: await proxyConnectionVerdict(
       packageId,

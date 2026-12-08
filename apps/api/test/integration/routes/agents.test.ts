@@ -1818,6 +1818,7 @@ describe("Agents API", () => {
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({
         run_size: null,
+        organization: { run_size: null },
         effective_size: "m",
         default_size: "m",
         applied: false,

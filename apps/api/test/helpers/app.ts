@@ -83,6 +83,7 @@ import { getDiscoveredModules } from "./test-modules.ts";
 import healthRouter from "../../src/routes/health.ts";
 import { createIntegrationsRouter } from "../../src/routes/integrations.ts";
 import { createOrgIntegrationsRouter } from "../../src/routes/org-integrations.ts";
+import { createOrgPackagesRouter } from "../../src/routes/org-packages.ts";
 import { createConnectionRequestsRouter } from "../../src/routes/connection-requests.ts";
 import { createCrossSpaceReadsRouter } from "../../src/routes/cross-space-reads.ts";
 import orgsRouter from "../../src/routes/organizations.ts";
@@ -324,6 +325,7 @@ export function getTestApp(options?: GetTestAppOptions): Hono<AppEnv> {
   app.route("/api/realtime", createRealtimeRouter());
   app.route("/api/integrations", createIntegrationsRouter());
   app.route("/api/org-integrations", createOrgIntegrationsRouter());
+  app.route("/api/org-packages", createOrgPackagesRouter());
   app.route("/api/connection-requests", createConnectionRequestsRouter());
   app.route("/api/credential-proxy", createCredentialProxyRouter());
   app.route(LLM_PROXY_MOUNT, createLlmProxyRouter());

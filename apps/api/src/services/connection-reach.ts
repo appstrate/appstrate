@@ -7,7 +7,7 @@
  * space only. Each is bounded by the reach of the client that minted it (`client_ref`,
  * `services/oauth-client-reach.ts`): a row never serves a space its client does not reach. Within
  * that reach, an actor uses their own rows and the rows shared into the space;
- * `block_user_connections` restricts their own rows to the shared ones and those made in the space
+ * `block_user_connections` (the space's or the organization's, `userConnectionsBlocked`) restricts their own rows to the shared ones and those made in the space
  * (`coalesce(space_id, origin_space_id)`: they passed its creation gate, or predate the block).
  *
  * Every predicate is over the unaliased `integration_connections` table.
@@ -33,7 +33,6 @@ import {
   integrationConnectionShares as shares,
   integrationConnections as c,
   integrationOauthClients,
-  spacePackages,
   spaces,
 } from "@appstrate/db/schema";
 import type { DbOrTx } from "../lib/db-helpers.ts";
@@ -48,6 +47,7 @@ import {
 import { hasFullAccess, type Permission } from "../lib/permissions.ts";
 import { clientReachesSpaceSql } from "./oauth-client-reach.ts";
 import { reachesSpaceSql } from "./space-reach.ts";
+import { userConnectionsBlocked } from "./package-settings.ts";
 
 /** The minting client, aliased: inside `sql` an alias renders as its name only, so `FROM` names both. */
 const mint = alias(integrationOauthClients, "mint");
@@ -136,16 +136,6 @@ function spacesWhere(
     sql`, `,
   );
   return sql<string[]>`array_remove(ARRAY[${cases}], NULL)`;
-}
-
-/** The space's own `space_packages` row locks members' connections to the integration. */
-export function userConnectionsBlocked(
-  spaceId: string | SQLWrapper,
-  integrationId: SQLWrapper | string,
-): SQL {
-  return sql`EXISTS (SELECT 1 FROM ${spacePackages}
-    WHERE ${spacePackages.spaceId} = ${spaceId} AND ${spacePackages.packageId} = ${integrationId}
-    AND ${spacePackages.blockUserConnections})`;
 }
 
 /** An own row may be bound in `spaceId`: unblocked there, or made there. */

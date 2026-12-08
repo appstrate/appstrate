@@ -18,6 +18,15 @@ import {
   OAUTH_CLIENT_ACTIONS,
 } from "@appstrate/shared-types";
 
+/** The organization's level of an integration's settings, which every space inherits. */
+const ORGANIZATION_BLOCK = {
+  type: "object",
+  required: ["block_user_connections"],
+  description:
+    "The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it.",
+  properties: { block_user_connections: { type: "boolean" } },
+} as const;
+
 /**
  * OpenAPI paths for the AFPS integration marketplace.
  *
@@ -277,7 +286,12 @@ const integrationSummarySchema = {
     orgId: { type: ["string", "null"] },
     source: { type: "string", enum: [...packageSourceValues] },
     active: { type: "boolean" },
-    block_user_connections: { type: "boolean" },
+    block_user_connections: {
+      type: "boolean",
+      description:
+        "Members' own connections are blocked in this space: the space or its organization blocks them.",
+    },
+    organization: ORGANIZATION_BLOCK,
   },
 } as const;
 
@@ -967,6 +981,7 @@ const integrationDetailSchema = {
     "allow_undeclared_tools",
     "active",
     "block_user_connections",
+    "organization",
     "platform_redirect_uri",
     "proxy_connection",
     "availability",
@@ -1042,8 +1057,13 @@ const integrationDetailSchema = {
     // (GET detail, PATCH settings).
     active: { type: "boolean" },
     // Admin gate (`block_user_connections`): when `true`, only org admins
-    // may create personal connections. `false` when not activated.
-    block_user_connections: { type: "boolean" },
+    // may create personal connections.
+    block_user_connections: {
+      type: "boolean",
+      description:
+        "Members' own connections are blocked in this space: the space or its organization blocks them.",
+    },
+    organization: ORGANIZATION_BLOCK,
     // The platform's own OAuth callback — what connect sends when the resolved
     // client declares no `redirect_uri` override of its own. Same helper the
     // connect strategy uses, so this value cannot drift from the sent one; a
@@ -1493,7 +1513,7 @@ export const integrationsPaths = {
           name: "fields",
           in: "query",
           description:
-            "Comma-separated allowlist of fields to return per item (`id` is always included). Allowed: id, manifest, orgId, source, active, block_user_connections. An unknown field is a 400.",
+            "Comma-separated allowlist of fields to return per item (`id` is always included). Allowed: id, manifest, orgId, source, active, block_user_connections, organization. An unknown field is a 400.",
           schema: { type: "string" },
         },
         {

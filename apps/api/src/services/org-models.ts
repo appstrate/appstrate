@@ -70,6 +70,7 @@ import { resolveOAuthTokenForSidecar } from "./model-providers/token-resolver.ts
 import {
   MODEL_REASONING_LEVELS,
   ModelGenerationError,
+  reconcileModelGenerationSettings,
   resolveModelGenerationSettings,
   type ModelGenerationCapabilities,
   type ModelGenerationSettings,
@@ -1648,6 +1649,37 @@ export function validateGenerationOverride(
     }
     throw error;
   }
+}
+
+/**
+ * The generation settings a merge-patch of a stored model setting writes, or `undefined` to leave
+ * them as stored. One rule for every door storing a model choice (an agent's in a space, its
+ * placement, the organization's level): settings sent are validated against the model they will
+ * run on; settings not sent are re-clamped to it only when the patch names the model, since only
+ * then may the model have changed; `null` clears them.
+ */
+export async function generationForModelPatch(
+  orgId: string,
+  packageId: string,
+  patch: { modelId?: string | null; generation?: ModelGenerationSettings | null },
+  stored: { modelId: string | null; generationConfig: ModelGenerationSettings | null },
+  param: string,
+): Promise<ModelGenerationSettings | null | undefined> {
+  const { modelId, generation } = patch;
+  if (modelId === undefined && generation === undefined) return undefined;
+  // Reject unknown/cross-org ids like run and schedule overrides do; null clears.
+  const explicitModel =
+    modelId !== undefined ? await assertExplicitModelExists(orgId, modelId) : null;
+  const selectedModel =
+    explicitModel ??
+    (await resolveModel(orgId, packageId, modelId !== undefined ? modelId : stored.modelId, null));
+  if (generation && Object.keys(generation).length > 0) {
+    return validateGenerationOverride(generation, selectedModel, param);
+  }
+  if (generation === undefined && modelId !== undefined && stored.generationConfig) {
+    return reconcileModelGenerationSettings(stored.generationConfig, selectedModel?.generation);
+  }
+  return generation;
 }
 
 /**

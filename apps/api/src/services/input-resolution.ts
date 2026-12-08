@@ -23,9 +23,9 @@
  * has no caller. No path has both.
  */
 
-import { ApiError } from "../lib/errors.ts";
+import { ApiError, validationFailed } from "../lib/errors.ts";
 import { asJSONSchemaObject, authorDefaults, type JSONSchemaObject } from "@appstrate/core/form";
-import { validateInput } from "./schema.ts";
+import { validateAgainstSchema, validateInput } from "./schema.ts";
 import {
   resolveEffectiveInput as resolveEffectiveInputCore,
   type InputLayers,
@@ -56,6 +56,39 @@ export function resolveEffectiveInput(
   layers: Omit<InputLayers, "lockedFieldError">,
 ): Record<string, unknown> {
   return resolveEffectiveInputCore({ ...layers, lockedFieldError });
+}
+
+/**
+ * Stored input values (layer 2) as a settings door writes them, at either level: the WHOLE
+ * document, pruned to the properties `schema` declares, then validated as a partial layer.
+ *
+ * Pruning, not refusing: the editor form only renders declared properties, so a key naming none is
+ * invisible and un-removable there, and the launch form would seed it as caller input on every
+ * run. This is not the silent drop of a caller value `assertFieldsUnlocked` refuses: the editor
+ * replaces the whole document, and a key matching no property has nothing to resolve into.
+ * Pruning BEFORE validation also keeps an `additionalProperties: false` schema saveable.
+ *
+ * Validated with `required` dropped: a required field left empty is legitimately asked at launch,
+ * while a wrong-typed value is refused here rather than at every run.
+ */
+export function storedInputValues(
+  schema: JSONSchemaObject,
+  values: Record<string, unknown>,
+): Record<string, unknown> {
+  const declared = new Set(Object.keys(schema.properties ?? {}));
+  const kept = Object.fromEntries(Object.entries(values).filter(([key]) => declared.has(key)));
+  const validation = validateAgainstSchema(kept, { ...schema, required: [] });
+  if (!validation.valid) {
+    throw validationFailed(
+      validation.errors.map((e) => ({
+        field: e.field ? `values.${e.field}` : "values",
+        code: "invalid_input",
+        title: "Invalid Input",
+        message: e.message,
+      })),
+    );
+  }
+  return kept;
 }
 
 /**

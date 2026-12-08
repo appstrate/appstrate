@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * "Which settings does this package run with in this space?" — THE definition, stated twice and
+ * nowhere else: once as SQL for the queries that read it, once as a pure function for the callers
+ * holding both rows. A parity test (`package-settings-parity.test.ts`) holds them equal.
+ *
+ * A package's settings live at two levels: the space's (`space_packages`) and the organization's
+ * (`org_package_settings`), which every space inherits.
+ *
+ *   model, proxy, run size  = the space's own, else the organization's (else the org-wide default
+ *                             stage, resolved downstream: `resolveModelCascade`, `resolveProxy`,
+ *                             the instance's default size)
+ *   generation settings     = the layer that names the model; when neither does, the space's own,
+ *                             else the organization's
+ *   input values            = per field, the space's, else the organization's
+ *   locked inputs           = the space's alone
+ *   block user connections  = when either level blocks
+ *
+ * A space that sets nothing inherits, and a package with no organization row runs as the space's
+ * row alone says.
+ */
+
+import { and, eq, exists, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { db } from "@appstrate/db/client";
+import {
+  orgPackageSettings,
+  packages,
+  spacePackages,
+  spaces,
+  type RunSize,
+} from "@appstrate/db/schema";
+import { asRecord } from "@appstrate/core/safe-json";
+import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
+import { orgOrSystemFilter } from "../lib/package-helpers.ts";
+import type { DbOrTx } from "../lib/db-helpers.ts";
+import type { SpaceScope } from "../lib/scope.ts";
+import { placementRowJoin } from "./package-placement.ts";
+
+/** The settings both levels hold. */
+interface SharedSettings {
+  modelId: string | null;
+  generationConfig: ModelGenerationSettings | null;
+  proxyId: string | null;
+  /** `null`: the default size. */
+  runSize: RunSize | null;
+  blockUserConnections: boolean;
+  /** Default input values: layer 2 of `services/input-resolution.ts`. */
+  values: Record<string, unknown>;
+}
+
+/** A space's row: its own settings, plus the input fields it locked. */
+export interface SpaceSettingsLayer extends SharedSettings {
+  locked: string[];
+}
+
+/** The organization's row: defaults only, never locks. */
+export type OrgSettingsLayer = SharedSettings;
+
+/** What a run in the space gets. */
+export type EffectivePackageSettings = SpaceSettingsLayer;
+
+/** The organization's level of a package with no row. */
+export const EMPTY_ORG_SETTINGS: OrgSettingsLayer = {
+  modelId: null,
+  generationConfig: null,
+  proxyId: null,
+  runSize: null,
+  blockUserConnections: false,
+  values: {},
+};
+
+/** The rule, in memory. A `null` layer is a level holding no row. */
+export function resolvePackageSettings(
+  space: SpaceSettingsLayer | null,
+  org: OrgSettingsLayer | null,
+): EffectivePackageSettings {
+  const modelLayer = space?.modelId
+    ? space
+    : org?.modelId
+      ? org
+      : space?.generationConfig
+        ? space
+        : org;
+  return {
+    modelId: space?.modelId ?? org?.modelId ?? null,
+    generationConfig: modelLayer?.generationConfig ?? null,
+    proxyId: space?.proxyId ?? org?.proxyId ?? null,
+    runSize: space?.runSize ?? org?.runSize ?? null,
+    blockUserConnections:
+      (space?.blockUserConnections ?? false) || (org?.blockUserConnections ?? false),
+    values: { ...org?.values, ...space?.values },
+    locked: space?.locked ?? [],
+  };
+}
+
+/** The ON clause joining the organization's row of a package; `orgId` may be a column. */
+export function orgSettingsJoin(packageId: string | AnyPgColumn, orgId: string | AnyPgColumn): SQL {
+  return and(eq(orgPackageSettings.packageId, packageId), eq(orgPackageSettings.orgId, orgId))!;
+}
+
+/**
+ * The rule, in SQL, for the scalar settings a query filters or projects. Each expression reads
+ * `space_packages` and `org_package_settings` LEFT JOINed on the pair under question
+ * (`placementRowJoin`, {@link orgSettingsJoin}). Input values have no SQL reader.
+ */
+export const effectiveSettingsSql = {
+  modelId: sql<string | null>`COALESCE(${spacePackages.modelId}, ${orgPackageSettings.modelId})`,
+  generationConfig: sql<ModelGenerationSettings | null>`CASE
+    WHEN ${spacePackages.modelId} IS NOT NULL THEN ${spacePackages.generationConfig}
+    WHEN ${orgPackageSettings.modelId} IS NOT NULL THEN ${orgPackageSettings.generationConfig}
+    ELSE COALESCE(${spacePackages.generationConfig}, ${orgPackageSettings.generationConfig}) END`,
+  proxyId: sql<string | null>`COALESCE(${spacePackages.proxyId}, ${orgPackageSettings.proxyId})`,
+  runSize: sql<RunSize | null>`COALESCE(${spacePackages.runSize}, ${orgPackageSettings.runSize})`,
+  blockUserConnections: sql<boolean>`(COALESCE(${spacePackages.blockUserConnections}, false) OR COALESCE(${orgPackageSettings.blockUserConnections}, false))`,
+};
+
+// Aliased: a caller may pass a column of its own `spaces` as the space.
+const blockSpace = alias(spaces, "block_space");
+
+/**
+ * Members' own connections to the integration are blocked in the space: {@link
+ * effectiveSettingsSql}'s `blockUserConnections`, as a predicate. Both arguments may be outer
+ * columns, except of `space_packages` and `org_package_settings`, which it reads itself.
+ */
+export function userConnectionsBlocked(
+  spaceId: string | SQLWrapper,
+  integrationId: string | SQLWrapper,
+): SQL {
+  return exists(
+    db
+      .select({ one: sql`1` })
+      .from(blockSpace)
+      .leftJoin(
+        spacePackages,
+        sql`${spacePackages.spaceId} = ${blockSpace.id} AND ${spacePackages.packageId} = ${integrationId}`,
+      )
+      .leftJoin(
+        orgPackageSettings,
+        sql`${orgPackageSettings.orgId} = ${blockSpace.orgId} AND ${orgPackageSettings.packageId} = ${integrationId}`,
+      )
+      .where(sql`${blockSpace.id} = ${spaceId} AND ${effectiveSettingsSql.blockUserConnections}`),
+  );
+}
+
+/** The narrowed input document of a `space_packages` row (JSONB: never trust the `$type`). */
+function readInputSettings(stored: unknown): { values: Record<string, unknown>; locked: string[] } {
+  const doc = asRecord(stored);
+  return {
+    values: asRecord(doc.values),
+    locked: Array.isArray(doc.locked) ? (doc.locked as string[]) : [],
+  };
+}
+
+/**
+ * Both levels of a package's settings for a space, in one query: the space's row and the
+ * organization's, each `null` when absent. The org boundary is in the query: another
+ * organization's package yields two `null`s.
+ */
+export async function readPackageSettingLayers(
+  scope: SpaceScope,
+  packageId: string,
+  executor: DbOrTx = db,
+): Promise<{ space: SpaceSettingsLayer | null; organization: OrgSettingsLayer | null }> {
+  const [row] = await executor
+    .select({
+      space: {
+        packageId: spacePackages.packageId,
+        inputSettings: spacePackages.inputSettings,
+        modelId: spacePackages.modelId,
+        generationConfig: spacePackages.generationConfig,
+        proxyId: spacePackages.proxyId,
+        runSize: spacePackages.runSize,
+        blockUserConnections: spacePackages.blockUserConnections,
+      },
+      organization: {
+        packageId: orgPackageSettings.packageId,
+        inputValues: orgPackageSettings.inputValues,
+        modelId: orgPackageSettings.modelId,
+        generationConfig: orgPackageSettings.generationConfig,
+        proxyId: orgPackageSettings.proxyId,
+        runSize: orgPackageSettings.runSize,
+        blockUserConnections: orgPackageSettings.blockUserConnections,
+      },
+    })
+    .from(packages)
+    .leftJoin(spacePackages, placementRowJoin(packages.id, scope.spaceId))
+    .leftJoin(orgPackageSettings, orgSettingsJoin(packages.id, scope.orgId))
+    .where(and(eq(packages.id, packageId), orgOrSystemFilter(scope.orgId)))
+    .limit(1);
+  const space = row?.space?.packageId ? row.space : null;
+  const organization = row?.organization?.packageId ? row.organization : null;
+  return {
+    space: space && {
+      modelId: space.modelId,
+      generationConfig: space.generationConfig,
+      proxyId: space.proxyId,
+      runSize: space.runSize,
+      blockUserConnections: space.blockUserConnections === true,
+      ...readInputSettings(space.inputSettings),
+    },
+    organization: organization && orgLayerOf(organization),
+  };
+}
+
+/** An `org_package_settings` row as a layer. */
+export function orgLayerOf(row: {
+  modelId: string | null;
+  generationConfig: ModelGenerationSettings | null;
+  proxyId: string | null;
+  runSize: RunSize | null;
+  blockUserConnections: boolean | null;
+  inputValues: unknown;
+}): OrgSettingsLayer {
+  return {
+    modelId: row.modelId,
+    generationConfig: row.generationConfig,
+    proxyId: row.proxyId,
+    runSize: row.runSize,
+    blockUserConnections: row.blockUserConnections === true,
+    values: asRecord(row.inputValues),
+  };
+}
+
+/** {@link readPackageSettingLayers} with an absent row read as the level's defaults: what an editor shows. */
+export async function readSettingLevels(
+  scope: SpaceScope,
+  packageId: string,
+): Promise<{ space: SpaceSettingsLayer; organization: OrgSettingsLayer }> {
+  const { space, organization } = await readPackageSettingLayers(scope, packageId);
+  return {
+    space: space ?? { ...EMPTY_ORG_SETTINGS, locked: [] },
+    organization: organization ?? EMPTY_ORG_SETTINGS,
+  };
+}

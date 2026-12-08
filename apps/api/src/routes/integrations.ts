@@ -1139,6 +1139,7 @@ export function createIntegrationsRouter() {
     "source",
     "active",
     "block_user_connections",
+    "organization",
   ] as const;
 
   router.get("/", requirePermission("integrations", "read"), async (c) => {
@@ -1164,6 +1165,7 @@ export function createIntegrationsRouter() {
         ...s,
         active: a.active,
         block_user_connections: a.blockUserConnections,
+        organization: { block_user_connections: a.organizationBlocksUserConnections },
       };
     });
     const { page, total, hasMore } = paginate(enriched, pagination);

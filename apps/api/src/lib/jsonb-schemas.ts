@@ -59,6 +59,15 @@ export const inputSettingsSchema = z
   .superRefine(withByteCap(16 * KB));
 
 /**
+ * `org_package_settings.input_values` — the organization's default input values of an agent,
+ * which a space inherits field by field. The same kind of payload, and cap, as the `values` of
+ * {@link inputSettingsSchema}.
+ */
+export const orgInputValuesSchema = z
+  .record(z.string(), jsonValueSchema)
+  .superRefine(withByteCap(16 * KB));
+
+/**
  * `runs.result` — terminal payload persisted by `finalizeRun`. Closed shape:
  * `output` (runner-produced structured output) and nothing else. Unknown keys
  * are stripped and the byte cap bounds the row-sized JSONB column.

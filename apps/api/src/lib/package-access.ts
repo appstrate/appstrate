@@ -336,7 +336,7 @@ type PackageAccessRow = Awaited<ReturnType<typeof loadPackageRow>>;
  * hand-written copies of `orgOrSystemFilter` + `notEphemeralFilter` is exactly
  * how that drifts.
  */
-async function findPackageRow(packageId: string, orgId: string) {
+export async function findPackageRow(packageId: string, orgId: string) {
   const [pkg] = await db
     .select({
       id: packages.id,

@@ -541,6 +541,9 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
   ...rowDecided("the package's home space", [
     [["GET", "PUT"], "/api/packages/{scope}/{name}/home"],
   ]),
+  ...rowDecided("the type's org-level configure permission, or the package read in some space", [
+    [["GET"], "/api/org-packages/{scope}/{name}/settings"],
+  ]),
   ...rowDecided("`assertPackageShareAccess`: `<type>:share` in the package's home", [
     [["GET", "POST"], "/api/packages/{scope}/{name}/shares"],
     [["DELETE"], "/api/packages/{scope}/{name}/shares/{spaceId}"],

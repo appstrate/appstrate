@@ -75,7 +75,7 @@ import {
 import { ApiError, type ResolutionFieldError, type ValidationFieldError } from "../lib/errors.ts";
 import { actorFromIds, actorOwns, type Actor } from "../lib/actor.ts";
 import { CONNECTION_LABEL_MAX } from "../lib/connection-label.ts";
-import { userConnectionsBlocked } from "./connection-reach.ts";
+import { userConnectionsBlocked } from "./package-settings.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import {
   fetchIntegrationManifest,
@@ -1288,7 +1288,7 @@ async function loadPins(
 
 /**
  * Used at POST /api/integration-connections — refuses non-admin actors
- * when the (space, integration) row has block_user_connections=true.
+ * when the space or its organization sets block_user_connections on the integration.
  * Surfaced as a permission check, not a resolution error, because it
  * fires *before* the connection exists. The predicate is the one
  * resolution applies ({@link userConnectionsBlocked}). `enabled` is
