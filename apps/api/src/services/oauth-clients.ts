@@ -33,7 +33,8 @@
  * withdraws ({@link lockClientsLeavingConvertedSpace}), then the space row. A space deletion locks
  * no client row: it takes 2, which every writer of chosen spaces takes before them, the space's
  * placement rows its cascade deletes, then the space row; the sweeper re-homing an integration
- * drops its new home from its clients' chosen spaces under 1 alone ({@link dropChosenHome}).
+ * drops its new home from its clients' chosen spaces under 1 alone
+ * ({@link clientsFollowingSweptHome}).
  * One exception to 7: an armed schedule write locks its agent's placement row
  * (`currentPlacement`) before 4 and 5. So a space deletion locks the placement rows after 2 and
  * before 4; every other writer that holds 4 and then writes a placement row (a client writer
@@ -86,7 +87,14 @@ import {
   type DbOrTx,
   type Tx,
 } from "../lib/db-helpers.ts";
-import { ApiError, conflict, forbidden, invalidRequest, notFound } from "../lib/errors.ts";
+import {
+  ApiError,
+  conflict,
+  forbidden,
+  invalidRequest,
+  notFound,
+  validationFailed,
+} from "../lib/errors.ts";
 import {
   decryptForDisplay,
   decryptStoredCredential,
@@ -148,7 +156,7 @@ import { inIds } from "../lib/sql-lists.ts";
 import { schedulesNamingAny } from "./schedules-naming-connection.ts";
 import { assertSpaceInScope } from "./space-lookup.ts";
 import { lockPlaceablePackage, updateSpacePackage } from "./space-packages.ts";
-import { recordAuditsFromContext, recordReachChange } from "./audit.ts";
+import { recordAuditsFromContext, recordReachChange, recordSystemReachChange } from "./audit.ts";
 import { pinAuditResourceId } from "./integration-pins-service.ts";
 import type { Context } from "hono";
 import type { AppEnv } from "../types/index.ts";
@@ -219,7 +227,8 @@ function governsIntegration(governor: ClientGovernor, homeSpaceId: string | null
  * The one governance rule of a client's reach: why `governor` may not move a client of the
  * integration homed in `homeSpaceId` from `before` (`null`: a new client) to `after`, `null` when
  * it may. An organization axis on either side needs `org-integrations:configure`; otherwise the
- * integration's governor decides, chosen spaces included, as a package's `space_ids`.
+ * integration's governor decides, chosen spaces included: as a package's `space_ids`, a chosen
+ * space asks no permission there, only to be one the caller sees ({@link checkedAccess}).
  */
 function accessChangeRefusal(
   governor: ClientGovernor,
@@ -774,12 +783,16 @@ export interface ClientsFollowingHome {
   integrationId: string;
   from: string;
   to: string;
+  /** The previous home's owner when it is a personal space, which no client audit names by id. */
+  fromOwnerUserId: string | null;
   /** Every client of the integration, locked. */
   clients: readonly LockedClient[];
   /** Those given the previous home as a chosen space: a team space kept, not covered by their axis. */
   keeping: readonly LockedClient[];
   /** Those that stop reaching the previous home. */
   leaving: readonly LockedClient[];
+  /** Those whose axes do not cover the new home: they enter it unless they chose it. */
+  entering: readonly LockedClient[];
 }
 
 /**
@@ -796,7 +809,15 @@ export async function lockClientsFollowingHome(
   integrationId: string,
   move: { from: string; to: string; keep: boolean },
 ): Promise<ClientsFollowingHome> {
-  const none = { integrationId, ...move, clients: [], keeping: [], leaving: [] };
+  const none = {
+    integrationId,
+    ...move,
+    fromOwnerUserId: null,
+    clients: [],
+    keeping: [],
+    leaving: [],
+    entering: [],
+  };
   if (move.from === move.to) return none;
   const clients = await lockClientsOfReachChange(
     tx,
@@ -807,23 +828,33 @@ export async function lockClientsFollowingHome(
     )!,
   );
   if (clients.length === 0) return none;
-  const [previous] = await tx
-    .select({ ownerUserId: spaces.ownerUserId })
+  const ends = await tx
+    .select({ id: spaces.id, ownerUserId: spaces.ownerUserId })
     .from(spaces)
-    .where(eq(spaces.id, move.from))
-    .limit(1);
-  // `packages.home_space_id` references it: the previous home is a live space.
-  const kind = spaceKind(previous!);
+    .where(inArray(spaces.id, [move.from, move.to]));
+  // `packages.home_space_id` references the previous home and the caller checked the new one live.
+  const previous = ends.find((space) => space.id === move.from)!;
+  const next = ends.find((space) => space.id === move.to)!;
+  const kind = spaceKind(previous);
   const keepAsChosen = move.keep && kind === "team";
   const keeping = keepAsChosen ? clients.filter((client) => !client.allTeamSpaces) : [];
   const leaving = keepAsChosen ? [] : clients.filter((client) => !reachesKind(client, kind));
+  const entering = clients.filter((client) => !reachesKind(client, spaceKind(next)));
   await lockGovernanceOfMinted(
     tx,
     orgId,
     leaving,
     leaving.length > 0 ? [{ spaceId: move.from, integrationId }] : [],
   );
-  return { integrationId, ...move, clients, keeping, leaving };
+  return {
+    integrationId,
+    ...move,
+    fromOwnerUserId: previous.ownerUserId,
+    clients,
+    keeping,
+    leaving,
+    entering,
+  };
 }
 
 /** A client whose access or reach a home move changed, for its audit. */
@@ -832,6 +863,7 @@ interface ClientFollowingHome {
   before: ReachAccess;
   after: ReachAccess;
   left: string[];
+  entered: string[];
 }
 
 /**
@@ -844,7 +876,10 @@ export async function moveClientsWithHome(
   tx: Tx,
   orgId: string,
   move: ClientsFollowingHome,
-): Promise<{ changes: ClientFollowingHome[]; disabledScheduleIds: string[] }> {
+): Promise<{
+  changes: ClientFollowingHome[];
+  disabledScheduleIds: string[];
+}> {
   if (move.clients.length === 0) return { changes: [], disabledScheduleIds: [] };
   const chosenBefore = await loadChosenSpaces(
     move.clients.map((client) => client.id),
@@ -864,12 +899,14 @@ export async function moveClientsWithHome(
       ...(move.keeping.includes(client) ? [move.from] : []),
     ].sort();
     const left = move.leaving.includes(client) ? [move.from] : [];
-    if (left.length === 0 && is.join() === was.join()) return [];
+    const entered = move.entering.includes(client) && !was.includes(move.to) ? [move.to] : [];
+    if (left.length === 0 && entered.length === 0 && is.join() === was.join()) return [];
     const axes = {
       allPersonalSpaces: client.allPersonalSpaces,
       allTeamSpaces: client.allTeamSpaces,
     };
-    return [{ client, before: { ...axes, spaceIds: was }, after: { ...axes, spaceIds: is }, left }];
+    const before = { ...axes, spaceIds: was };
+    return [{ client, before, after: { ...axes, spaceIds: is }, left, entered }];
   });
   return { changes, disabledScheduleIds };
 }
@@ -879,11 +916,7 @@ export async function moveClientsWithHome(
  * of its clients: they reach it through the integration. The caller holds the package row FOR
  * UPDATE, which every writer of its clients takes first (step 1).
  */
-export async function dropChosenHome(
-  tx: Tx,
-  integrationId: string,
-  homeSpaceId: string,
-): Promise<void> {
+async function dropChosenHome(tx: Tx, integrationId: string, homeSpaceId: string): Promise<void> {
   await tx
     .delete(integrationOauthClientSpaces)
     .where(
@@ -898,6 +931,80 @@ export async function dropChosenHome(
         ),
       ),
     );
+}
+
+/** A client the sweeper's re-homing of its integration made reach the new home. */
+export interface ClientEnteringHome {
+  id: string;
+  integrationId: string;
+  authKey: string;
+  homeSpaceId: string;
+}
+
+/**
+ * The sweeper re-homed `integrationId` (a package of any type) into `homeSpaceId`: its clients
+ * reach it through the integration ({@link dropChosenHome}). Returns those that did not reach it
+ * before, for {@link recordClientsEnteringSweptHome}. The caller holds the package row FOR UPDATE.
+ */
+export async function clientsFollowingSweptHome(
+  tx: Tx,
+  orgId: string,
+  integrationId: string,
+  homeSpaceId: string,
+): Promise<ClientEnteringHome[]> {
+  const clients = await tx
+    .select({
+      id: integrationOauthClients.id,
+      authKey: integrationOauthClients.authKey,
+      allPersonalSpaces: integrationOauthClients.allPersonalSpaces,
+      allTeamSpaces: integrationOauthClients.allTeamSpaces,
+    })
+    .from(integrationOauthClients)
+    .where(
+      and(
+        eq(integrationOauthClients.orgId, orgId),
+        eq(integrationOauthClients.integrationId, integrationId),
+      ),
+    );
+  if (clients.length === 0) return [];
+  const chosen = await loadChosenSpaces(
+    clients.map((client) => client.id),
+    tx,
+  );
+  await dropChosenHome(tx, integrationId, homeSpaceId);
+  const [home] = await tx
+    .select({ ownerUserId: spaces.ownerUserId })
+    .from(spaces)
+    .where(eq(spaces.id, homeSpaceId))
+    .limit(1);
+  const kind = spaceKind(home!);
+  return clients
+    .filter(
+      (client) =>
+        !reachesKind(client, kind) && !(chosen.get(client.id) ?? []).includes(homeSpaceId),
+    )
+    .map((client) => ({ id: client.id, integrationId, authKey: client.authKey, homeSpaceId }));
+}
+
+/** Record, as the platform, each client the sweeper made enter its integration's new home. */
+export async function recordClientsEnteringSweptHome(
+  orgId: string,
+  clients: readonly ClientEnteringHome[],
+): Promise<void> {
+  for (const client of clients) {
+    await recordSystemReachChange({
+      prefix: "integration.oauth_client",
+      resourceType: "integration",
+      resourceId: `${client.integrationId}#${client.authKey}#${client.id}`,
+      orgId,
+      homeSpaceId: client.homeSpaceId,
+      before: {},
+      after: { integrationHomeSpaceId: client.homeSpaceId, reason: "personal_space_swept" },
+      left: [],
+      entered: [client.homeSpaceId],
+      disabledScheduleIds: [],
+    });
+  }
 }
 
 /**
@@ -1026,6 +1133,17 @@ const WHOLE_ORGANIZATION: ReachAccess = {
 /** The default access of an organization's integration's client: its integration's home alone. */
 const HOME_ONLY: ReachAccess = { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [] };
 
+/** Who registers a client and what it reaches ({@link insertClient}). */
+interface ClientWriteOptions {
+  governor: ClientGovernor;
+  /** Absent: the integration's default ({@link HOME_ONLY}, {@link WHOLE_ORGANIZATION}). */
+  access?: ReachAccess;
+  /** The spaces the caller sees, among which its chosen spaces are; absent, none. */
+  seen?: ReadonlySet<string>;
+}
+
+const NO_SPACE: ReadonlySet<string> = new Set();
+
 /** A new client's credentials; `tokenEndpointAuthMethod: "none"` registers a public one. */
 interface NewClientInput {
   clientId: string;
@@ -1043,7 +1161,7 @@ export async function createIntegrationOAuthClient(
   packageId: string,
   authKey: string,
   input: NewClientInput,
-  opts: { governor: ClientGovernor; access?: ReachAccess },
+  opts: ClientWriteOptions,
 ): Promise<IntegrationOAuthClientWithSecret> {
   assertRedirectUriNotReserved(input.redirectUri, false);
   assertClientAuth(await loadManifestOrThrow(scope, packageId), authKey);
@@ -1072,7 +1190,7 @@ async function insertNewClient(
   orgId: string,
   packageId: string,
   authKey: string,
-  opts: { governor: ClientGovernor; access?: ReachAccess },
+  opts: ClientWriteOptions,
   input: NewClientInput,
   auto: { issuer: string | null } | null,
 ): Promise<IntegrationOAuthClientWithSecret> {
@@ -1098,7 +1216,7 @@ async function insertClient(
   orgId: string,
   packageId: string,
   authKey: string,
-  { governor, access: requested }: { governor: ClientGovernor; access?: ReachAccess },
+  { governor, access: requested, seen = NO_SPACE }: ClientWriteOptions,
   values: Omit<
     typeof integrationOauthClients.$inferInsert,
     | "orgId"
@@ -1119,6 +1237,7 @@ async function insertClient(
       requested ?? (home === null ? WHOLE_ORGANIZATION : HOME_ONLY),
       home,
       await loadReachSpaces(orgId, tx),
+      { seen, before: [] },
     );
     assertAccessChangeAllowed(governor, home, null, access);
     const makeOrgDefault =
@@ -1172,13 +1291,31 @@ async function writeChosenSpaces(
   }
 }
 
-/** `access` as stored: every chosen space checked ({@link assertChosenSpace}), sorted and unique. */
+/**
+ * `access` as stored, sorted and unique. A chosen space added (not in `before`) the caller does not
+ * see is answered as one that does not exist, as a package's `space_ids`, before
+ * {@link assertChosenSpace} says anything of it. A client of a system integration has no home to
+ * reach: it must reach some space.
+ */
 function checkedAccess(
   access: ReachAccess,
   homeSpaceId: string | null,
   all: readonly ReachSpace[],
+  { seen, before }: { seen: ReadonlySet<string>; before: readonly string[] },
 ): ReachAccess {
+  const unseen = access.spaceIds.find((id) => !seen.has(id) && !before.includes(id));
+  if (unseen !== undefined) throw notFound(`Space '${unseen}' not found`);
   for (const spaceId of access.spaceIds) assertChosenSpace(spaceId, homeSpaceId, all);
+  if (homeSpaceId === null && !hasAnyAxis(access) && access.spaceIds.length === 0) {
+    throw validationFailed([
+      {
+        field: "access",
+        code: "reaches_no_space",
+        message:
+          "a client of a platform integration has no home space to reach: turn on all_personal_spaces or all_team_spaces, or choose a team space",
+      },
+    ]);
+  }
   return normalizeAccess(access);
 }
 
@@ -1240,7 +1377,7 @@ export async function adoptSystemIntegrationClient(
   packageId: string,
   authKey: string,
   systemClientRef: string,
-  opts: { governor: ClientGovernor; access?: ReachAccess },
+  opts: ClientWriteOptions,
 ): Promise<IntegrationOAuthClientWithSecret> {
   assertClientAuth(await loadManifestOrThrow(scope, packageId), authKey);
   if (!resolveSystemClientForAuth(systemClientRef, packageId, authKey)) {
@@ -1269,15 +1406,20 @@ const ADOPTION_INDEX = "idx_ioc_one_adoption";
 /**
  * {@link loadClientRow}, 404 as well when the client reaches none of the spaces the caller sees
  * (`seen`): a client the caller cannot see is answered as one that does not exist, never a 403.
+ * An organization administrator sees every client, as the organization's list shows them, one
+ * reaching no space included.
  */
 async function loadVisibleClientRow(
   orgId: string,
   packageId: string,
   clientId: string,
+  governor: ClientGovernor,
   seen: ReadonlySet<string>,
 ): Promise<IntegrationOAuthClientRow> {
   const row = await loadClientRow(orgId, packageId, clientId, db);
-  const visible = seen.size > 0 && (await spacesClientsReach(db, [row.id], [...seen])).has(row.id);
+  const visible =
+    governor.configuresOrg ||
+    (seen.size > 0 && (await spacesClientsReach(db, [row.id], [...seen])).has(row.id));
   if (!visible) throw notFound(`OAuth client '${clientId}' not found`);
   return row;
 }
@@ -1324,7 +1466,7 @@ export async function updateIntegrationOAuthClient(
 }> {
   // Only a manual client reaches an edit (auto-provisioned ones are refused below).
   assertRedirectUriNotReserved(input.redirectUri, false);
-  const read = await loadVisibleClientRow(orgId, packageId, clientId, seen);
+  const read = await loadVisibleClientRow(orgId, packageId, clientId, governor, seen);
   return db.transaction(async (tx) => {
     const home = await lockClientWriteScope(tx, orgId, packageId, read.authKey, "share");
     const existingRow = await loadClientRow(orgId, packageId, clientId, tx, "update");
@@ -1416,7 +1558,7 @@ export async function setIntegrationOAuthClientAccess(
   governor: ClientGovernor,
   seen: ReadonlySet<string>,
 ): Promise<ClientAccessChange> {
-  const read = await loadVisibleClientRow(orgId, packageId, clientId, seen);
+  const read = await loadVisibleClientRow(orgId, packageId, clientId, governor, seen);
   return db.transaction(async (tx) => {
     // The org row orders this with space creation, which reads the axes after it.
     const home = await lockClientWriteScope(tx, orgId, packageId, read.authKey, "no key update");
@@ -1433,6 +1575,7 @@ export async function setIntegrationOAuthClientAccess(
       keepUnnameable(before.spaceIds, requested, (id) => seen.has(id)),
       home,
       all,
+      { seen, before: before.spaceIds },
     );
     assertAccessChangeAllowed(governor, home, before, after);
     if (sameAccess(before, after)) {
@@ -2271,7 +2414,7 @@ export async function deleteIntegrationOAuthClient(
   governor: ClientGovernor,
   seen: ReadonlySet<string>,
 ): Promise<ClientDeletion> {
-  const read = await loadVisibleClientRow(orgId, packageId, clientId, seen);
+  const read = await loadVisibleClientRow(orgId, packageId, clientId, governor, seen);
   return db.transaction(async (tx) => {
     const home = await lockClientWriteScope(tx, orgId, packageId, read.authKey, "share");
     const client = await loadClientRow(orgId, packageId, clientId, tx, "update");
@@ -2437,24 +2580,32 @@ export async function recordConvertedSpaceWithdrawal(
 
 /**
  * Record what an integration's home move did to its clients ({@link moveClientsWithHome}): each
- * client's access change, under the integration's new home, leaving the previous home when it did
- * ({@link recordReachChange}). The schedules disabled are the move's own event's.
+ * client's access change, under the integration's new home, leaving the previous home or entering
+ * the new one when it did ({@link recordReachChange}). A personal previous home is named by its
+ * owner, as the move's own event names it (RBAC §3.6); only its own `space_left` carries its id.
+ * The schedules disabled are the move's own event's.
  */
 export async function recordClientsFollowingHome(
   c: Context<AppEnv>,
-  homeSpaceId: string,
+  move: Pick<ClientsFollowingHome, "from" | "to" | "fromOwnerUserId">,
   changes: readonly ClientFollowingHome[],
 ): Promise<void> {
-  for (const { client, before, after, left } of changes) {
+  const personal = move.fromOwnerUserId !== null;
+  // camelCase audit keys: carve-out 4m (`docs/CASING_CONVENTIONS.md`).
+  const previousHome = personal
+    ? { integrationHomeSpaceId: null, integrationHomeOwnerUserId: move.fromOwnerUserId }
+    : { integrationHomeSpaceId: move.from };
+  for (const { client, before, after, left, entered } of changes) {
     await recordReachChange(c, {
       prefix: "integration.oauth_client",
       resourceType: "integration",
       resourceId: `${client.integrationId}#${client.authKey}#${client.id}`,
-      homeSpaceId,
-      before: { ...before },
-      after: { ...after, reason: "package_home_moved" },
-      left,
-      entered: [],
+      homeSpaceId: move.to,
+      before: { ...before, ...previousHome },
+      after: { ...after, integrationHomeSpaceId: move.to, reason: "package_home_moved" },
+      left: personal ? [] : left,
+      unnamedLeft: personal ? left : [],
+      entered,
       disabledScheduleIds: [],
     });
   }

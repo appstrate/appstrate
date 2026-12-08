@@ -240,6 +240,8 @@ interface ReachChange {
   before: AuditPayload;
   after: AuditPayload;
   left: readonly string[];
+  /** Spaces left that `<prefix>.access_changed` does not name (a personal space, RBAC §3.6); each still gets its `space_left`. */
+  unnamedLeft?: readonly string[];
   entered: readonly string[];
   disabledScheduleIds: readonly string[];
 }
@@ -277,7 +279,7 @@ function reachChangeEvents(
       spaceIdOverride: change.homeSpaceId,
     },
     ...entered.map((spaceId) => inSpace("space_entered", spaceId)),
-    ...left.map((spaceId) => inSpace("space_left", spaceId)),
+    ...[...left, ...(change.unnamedLeft ?? [])].map((spaceId) => inSpace("space_left", spaceId)),
   ];
 }
 

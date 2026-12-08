@@ -23,9 +23,11 @@ import { decrementOrgFileBytes, storageKeyToDeletionJob } from "./files.ts";
 import { runWorkspaceDeletionJobs } from "./run-workspace-storage.ts";
 import { packageStorageDeletionJobs } from "./package-storage-deletion.ts";
 import {
-  dropChosenHome,
+  clientsFollowingSweptHome,
   lockClientsLeavingConvertedSpace,
+  recordClientsEnteringSweptHome,
   withdrawClientsFromConvertedSpace,
+  type ClientEnteringHome,
   type ConvertedSpaceWithdrawal,
 } from "./oauth-clients.ts";
 import { isPlacedElsewhere, normalizeHomeRow } from "./package-placement.ts";
@@ -655,7 +657,7 @@ export async function emptyAndDeletePersonalSpace(
   counts: { rehomedPackages: number; deletedPackages: number };
   removedShares: ConnectionShare[];
 }> {
-  return db.transaction(async (tx) => {
+  const swept = await db.transaction(async (tx) => {
     // `packages` before the organization row, as the activation doors take them: the packages
     // re-homed or deleted below first, exclusively and in id order.
     await tx
@@ -705,6 +707,7 @@ export async function emptyAndDeletePersonalSpace(
 
     let rehomedPackages = 0;
     let deletedPackages = 0;
+    const clientsEntering: ClientEnteringHome[] = [];
     for (const pkg of homed) {
       // PLACED elsewhere — the ONE placement rule, asked of every space but the
       // one being emptied, by the module that owns it.
@@ -726,7 +729,9 @@ export async function emptyAndDeletePersonalSpace(
           .set({ homeSpaceId: defaultSpace.id })
           .where(eq(packages.id, pkg.id));
         await normalizeHomeRow(tx, pkg.id, defaultSpace.id);
-        await dropChosenHome(tx, pkg.id, defaultSpace.id);
+        clientsEntering.push(
+          ...(await clientsFollowingSweptHome(tx, orgId, pkg.id, defaultSpace.id)),
+        );
         rehomedPackages++;
         continue;
       }
@@ -747,6 +752,8 @@ export async function emptyAndDeletePersonalSpace(
     // Inside the same transaction, so the space and the packages it homed
     // commit or roll back together.
     const { removedShares } = await deleteLockedSpace(tx, orgId, current, "sweeper");
-    return { counts: { rehomedPackages, deletedPackages }, removedShares };
+    return { counts: { rehomedPackages, deletedPackages }, removedShares, clientsEntering };
   });
+  await recordClientsEnteringSweptHome(orgId, swept.clientsEntering);
+  return { counts: swept.counts, removedShares: swept.removedShares };
 }

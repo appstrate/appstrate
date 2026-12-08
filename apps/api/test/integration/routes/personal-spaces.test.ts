@@ -1276,7 +1276,7 @@ describe("personal spaces — offboarding", () => {
     expect(await agentExecutionBlock({ orgId: owner.orgId, spaceId: team.id }, SHARED)).toBeNull();
   });
 
-  it("re-homes an integration the org still runs: its clients follow it, the new home leaving their chosen spaces", async () => {
+  it("re-homes an integration the org still runs: its clients follow it, the new home leaving their chosen spaces, and each entering it is audited as the platform", async () => {
     const INTEGRATION = "@leaving/integration";
     const team = await seedSpace({ orgId: owner.orgId, name: "Team" });
     await seedPackage({
@@ -1293,6 +1293,21 @@ describe("personal spaces — offboarding", () => {
       authKey: "google",
       access: { spaceIds: [owner.defaultSpaceId, team.id] },
     });
+    // Reaching the personal home alone: it enters the default space.
+    const homeOnly = await seedOAuthClient({
+      orgId: owner.orgId,
+      integrationId: INTEGRATION,
+      authKey: "google",
+      clientId: "home-only",
+    });
+    // Its team axis covers the default space already.
+    await seedOAuthClient({
+      orgId: owner.orgId,
+      integrationId: INTEGRATION,
+      authKey: "google",
+      clientId: "teams",
+      access: { allTeamSpaces: true },
+    });
 
     await removeMember(owner.orgId, member.user.id, ownerActor(owner));
     await ageOrphan(personalId);
@@ -1307,6 +1322,27 @@ describe("personal spaces — offboarding", () => {
       .from(integrationOauthClientSpaces)
       .where(eq(integrationOauthClientSpaces.clientId, client));
     expect(chosen).toEqual([{ spaceId: team.id }]);
+
+    const audits = await db.select().from(auditEvents).where(eq(auditEvents.orgId, owner.orgId));
+    const ofClients = (action: string) =>
+      audits.filter((event) => event.action === `integration.oauth_client.${action}`);
+    const resourceId = `${INTEGRATION}#google#${homeOnly}`;
+    expect(ofClients("access_changed")).toMatchObject([
+      {
+        resourceId,
+        spaceId: owner.defaultSpaceId,
+        actorType: "system",
+        after: {
+          reason: "personal_space_swept",
+          enteredSpaceIds: [owner.defaultSpaceId],
+          leftSpaceIds: [],
+        },
+      },
+    ]);
+    expect(ofClients("space_entered")).toMatchObject([
+      { resourceId, spaceId: owner.defaultSpaceId, actorType: "system" },
+    ]);
+    expect(JSON.stringify(ofClients("access_changed"))).not.toContain(personalId);
   });
 
   it("re-homes a package placed elsewhere switched OFF, and leaves that row standing", async () => {

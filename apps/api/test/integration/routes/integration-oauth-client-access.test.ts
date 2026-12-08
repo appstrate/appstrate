@@ -245,17 +245,28 @@ describe("PUT /oauth-clients/{id}/access: the body", () => {
     expect(await chosenOf(client)).toEqual([]);
   });
 
-  it("refuses the home, an unknown space and a personal space in space_ids (400)", async () => {
+  it("refuses the home and a personal space it sees (400), and answers 404 to a space it does not see, whatever it is", async () => {
     const client = await seedClient("app");
-    const personal = await seedSpace({
+    const own = await seedSpace({
+      orgId: ctx.orgId,
+      name: "Mine",
+      ownerUserId: ctx.user.id,
+      visibility: "private",
+    });
+    const strangers = await seedSpace({
       orgId: ctx.orgId,
       name: "Personal",
       ownerUserId: (await memberContext(ctx, "member")).user.id,
       visibility: "private",
     });
-    for (const spaceId of [ctx.defaultSpaceId, personal.id, "spc_unknown"]) {
+    for (const [spaceId, status] of [
+      [ctx.defaultSpaceId, 400],
+      [own.id, 400],
+      [strangers.id, 404],
+      ["spc_unknown", 404],
+    ] as const) {
       const res = await putAccess(client, { ...HOME_ONLY, space_ids: [spaceId] });
-      expect([spaceId, res.status]).toEqual([spaceId, 400]);
+      expect([spaceId, res.status]).toEqual([spaceId, status]);
     }
     expect(await chosenOf(client)).toEqual([]);
   });
@@ -450,7 +461,7 @@ describe("PUT /oauth-clients/{id}/access: who may move it", () => {
     expect(res.status).toBe(403);
   });
 
-  it("lets a credential pinned to the home add a team space it cannot enter", async () => {
+  it("refuses a credential pinned to the home a team space outside its pin (404: it does not see it)", async () => {
     const client = await seedClient("app");
     const key = await seedApiKey({
       orgId: ctx.orgId,
@@ -462,6 +473,30 @@ describe("PUT /oauth-clients/{id}/access: who may move it", () => {
       client,
       { ...HOME_ONLY, space_ids: [spaceB] },
       { Authorization: `Bearer ${key.rawKey}`, "Content-Type": "application/json" },
+    );
+    expect(res.status, await res.clone().text()).toBe(404);
+    expect(await chosenOf(client)).toEqual([]);
+  });
+
+  it("lets the home's governor add a team space it sees without any permission there", async () => {
+    const client = await seedClient("app");
+    const member = await memberContext(ctx, "member");
+    await seedSpaceGrant({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      userId: member.user.id,
+      permissions: ["integrations:read", "integrations:configure"],
+    });
+    await seedSpaceGrant({
+      orgId: ctx.orgId,
+      spaceId: spaceB,
+      userId: member.user.id,
+      permissions: ["integrations:read"],
+    });
+    const res = await putAccess(
+      client,
+      { ...HOME_ONLY, space_ids: [spaceB] },
+      asSpace(ctx.defaultSpaceId, member),
     );
     expect(res.status, await res.clone().text()).toBe(200);
     expect(await chosenOf(client)).toEqual([spaceB]);
@@ -1182,6 +1217,7 @@ describe("a client the caller cannot see", () => {
     const hidden = await seedClient("hidden");
     const visible = await seedClient("visible", { access: { spaceIds: [ctx.defaultSpaceId] } });
     const reader = await memberContext(ctx, "member", "viewer");
+    const spaceAdmin = await memberContext(ctx, "member", "admin");
     const writes = (clientId: string, headers: Record<string, string>) => [
       () =>
         app.request(`${BASE}/oauth-clients/${clientId}`, {
@@ -1193,9 +1229,14 @@ describe("a client the caller cannot see", () => {
       () => app.request(`${BASE}/oauth-clients/${clientId}`, { method: "DELETE", headers }),
     ];
 
-    for (const write of writes(hidden, asSpace(ctx.defaultSpaceId))) {
+    for (const write of writes(hidden, asSpace(ctx.defaultSpaceId, spaceAdmin))) {
       const res = await write();
       expect(res.status, await res.clone().text()).toBe(404);
+    }
+    // An organization administrator sees every client, as the organization's list shows them.
+    for (const write of writes(hidden, asSpace(ctx.defaultSpaceId))) {
+      const res = await write();
+      expect(res.status, await res.clone().text()).toBe(403);
     }
     for (const write of writes(visible, asSpace(ctx.defaultSpaceId, reader))) {
       const res = await write();

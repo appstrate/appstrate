@@ -138,11 +138,7 @@ import {
   reachOutsideRun,
   reachOutsideRunIfPermitted,
 } from "../services/credential-proxy/access.ts";
-import {
-  assertPackageMutationAccess,
-  holdsHomeAuthority,
-  packageAccessSpaces,
-} from "../lib/package-access.ts";
+import { assertPackageMutationAccess, packageAccessSpaces } from "../lib/package-access.ts";
 import { packageAvailabilityIn } from "../services/package-library.ts";
 import { getActor } from "../lib/actor.ts";
 import {
@@ -570,7 +566,9 @@ async function clientCaller(
       configuresSpace: (spaceId) =>
         spaceId === here
           ? canConfigureIntegrations(c)
-          : holdsHomeAuthority({ homeSpaceId: spaceId }, listed, "integrations:configure"),
+          : (listed
+              .find((space) => space.id === spaceId)
+              ?.permissions.has("integrations:configure") ?? false),
     },
     seen: new Set(listed.map((space) => space.id)),
   };
@@ -679,6 +677,7 @@ const oauthClientWriteHandlers = {
     const { governor, seen } = await clientCaller(c);
     const opts = {
       governor,
+      seen,
       ...(body.access ? { access: reachAccessFromBody(body.access) } : {}),
     };
     const client =

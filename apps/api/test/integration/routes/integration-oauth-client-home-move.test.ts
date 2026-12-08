@@ -7,15 +7,23 @@
  * without it, each client its axes do not cover leaves the space as an access narrowing does (the
  * space's choice of it cleared, the schedules there naming a connection it minted disabled, refused
  * with 409 `connection_pinned` while an admin pin there names one). The new home leaves every
- * client's chosen spaces. Each client changed is audited `integration.oauth_client.access_changed`
- * under the new home, `after.reason: "package_home_moved"`.
+ * client's chosen spaces; a client its axes did not bring there enters it. Each client changed is
+ * audited `integration.oauth_client.access_changed` under the new home,
+ * `after.reason: "package_home_moved"`, with its `space_entered` / `space_left`; a personal previous
+ * home is named there by its owner, never by id. With clients, the move needs
+ * `integrations:configure` in both homes.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
-import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
+import {
+  authHeaders,
+  createTestContext,
+  memberContext,
+  type TestContext,
+} from "../../helpers/auth.ts";
 import {
   seedAgent,
   seedOAuthClient,
@@ -23,13 +31,16 @@ import {
   seedSchedule,
   seedSpace,
   seedSpaceClientChoice,
+  seedSpaceGrant,
   seedSpacePackage,
   spaceClientChoice,
 } from "../../helpers/seed.ts";
+import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
 import { chosenSpaceIds as chosenOf } from "../../helpers/connection-shares.ts";
 import {
   auditEvents,
   integrationConnections,
+  integrationOauthClients,
   integrationPins,
   packages,
   schedules,
@@ -93,10 +104,10 @@ beforeEach(async () => {
   for (const spaceId of [spaceA, spaceB, spaceC]) await seedSpacePackage(spaceId, INTEGRATION);
 });
 
-const moveHome = (to: string, keep: boolean) =>
+const moveHome = (to: string, keep: boolean, who: TestContext = ctx) =>
   app.request(`/api/packages/${INTEGRATION}/home`, {
     method: "PUT",
-    headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+    headers: { ...authHeaders(who), "Content-Type": "application/json" },
     body: JSON.stringify({ home_space_id: to, keep_in_previous_home: keep }),
   });
 
@@ -182,15 +193,29 @@ describe("PUT /api/packages/{scope}/{name}/home of an integration", () => {
     expect(changed).toHaveLength(2);
     expect(byResource.get(`${INTEGRATION}#${AUTH}#${homeOnly}`)).toMatchObject({
       spaceId: spaceB,
-      before: { spaceIds: [] },
-      after: { spaceIds: [spaceA], leftSpaceIds: [], reason: "package_home_moved" },
+      before: { spaceIds: [], integrationHomeSpaceId: spaceA },
+      after: {
+        spaceIds: [spaceA],
+        integrationHomeSpaceId: spaceB,
+        leftSpaceIds: [],
+        enteredSpaceIds: [spaceB],
+        reason: "package_home_moved",
+      },
     });
     expect(byResource.get(`${INTEGRATION}#${AUTH}#${chosenB}`)).toMatchObject({
       spaceId: spaceB,
       before: { spaceIds: [spaceB, spaceC].sort() },
-      after: { spaceIds: [spaceA, spaceC].sort(), reason: "package_home_moved" },
+      // B was chosen: it reached B already.
+      after: {
+        spaceIds: [spaceA, spaceC].sort(),
+        enteredSpaceIds: [],
+        reason: "package_home_moved",
+      },
     });
     expect(await clientAudits("integration.oauth_client.space_left")).toEqual([]);
+    expect(await clientAudits("integration.oauth_client.space_entered")).toMatchObject([
+      { spaceId: spaceB, resourceId: `${INTEGRATION}#${AUTH}#${homeOnly}` },
+    ]);
   });
 
   it("without keeping it, a client its axes do not cover leaves the previous home: the choice there cleared, the schedules naming what it minted disabled", async () => {
@@ -223,7 +248,12 @@ describe("PUT /api/packages/{scope}/{name}/home of an integration", () => {
     expect(changed).toMatchObject({
       spaceId: spaceB,
       resourceId: `${INTEGRATION}#${AUTH}#${homeOnly}`,
-      after: { spaceIds: [], leftSpaceIds: [spaceA], reason: "package_home_moved" },
+      after: {
+        spaceIds: [],
+        leftSpaceIds: [spaceA],
+        enteredSpaceIds: [spaceB],
+        reason: "package_home_moved",
+      },
     });
     expect(
       (await clientAudits("integration.oauth_client.space_left")).map((e) => e.spaceId),
@@ -256,5 +286,63 @@ describe("PUT /api/packages/{scope}/{name}/home of an integration", () => {
     expect(await reaching(spaceA)).toEqual([homeOnly]);
     expect(await clientAudits("integration.oauth_client.access_changed")).toEqual([]);
     expect(await clientAudits("package.home_space_changed")).toEqual([]);
+  });
+
+  it("audits a client that only enters the new home, and never names a personal previous home by id outside its own space_left", async () => {
+    const personal = await ensurePersonalSpaceFor(ctx.orgId, ctx.user.id);
+    await db.update(packages).set({ homeSpaceId: personal.id }).where(eq(packages.id, INTEGRATION));
+    await seedSpacePackage(personal.id, INTEGRATION);
+    const personalAxis = await seedClient("personal-axis", { allPersonalSpaces: true });
+    const homeOnly = await seedClient("home-only");
+
+    const res = await moveHome(spaceB, false);
+    expect(res.status, await res.clone().text()).toBe(200);
+
+    const changed = await clientAudits("integration.oauth_client.access_changed");
+    const byResource = new Map(changed.map((event) => [event.resourceId, event]));
+    expect(changed).toHaveLength(2);
+    // Its access is unchanged: only its reach, entering B.
+    expect(byResource.get(`${INTEGRATION}#${AUTH}#${personalAxis}`)).toMatchObject({
+      spaceId: spaceB,
+      before: { allPersonalSpaces: true, spaceIds: [] },
+      after: { allPersonalSpaces: true, spaceIds: [], leftSpaceIds: [], enteredSpaceIds: [spaceB] },
+    });
+    // It left the personal home: named by its owner, as the package's own event names it.
+    expect(byResource.get(`${INTEGRATION}#${AUTH}#${homeOnly}`)).toMatchObject({
+      spaceId: spaceB,
+      before: { integrationHomeSpaceId: null, integrationHomeOwnerUserId: ctx.user.id },
+      after: { leftSpaceIds: [], enteredSpaceIds: [spaceB] },
+    });
+    expect(JSON.stringify(changed)).not.toContain(personal.id);
+    expect(await clientAudits("integration.oauth_client.space_left")).toMatchObject([
+      { spaceId: personal.id, resourceId: `${INTEGRATION}#${AUTH}#${homeOnly}` },
+    ]);
+    expect(
+      (await clientAudits("integration.oauth_client.space_entered")).map((e) => e.spaceId),
+    ).toEqual([spaceB, spaceB]);
+  });
+
+  it("with OAuth clients, requires integrations:configure in both homes (403), on top of the write permission", async () => {
+    const writer = await memberContext(ctx, "member");
+    for (const spaceId of [spaceA, spaceB]) {
+      await seedSpaceGrant({
+        orgId: ctx.orgId,
+        spaceId,
+        userId: writer.user.id,
+        permissions: ["integrations:read", "integrations:write"],
+      });
+    }
+    const client = await seedClient("home-only");
+
+    const refused = await moveHome(spaceB, false, writer);
+    expect(refused.status, await refused.clone().text()).toBe(403);
+    expect(await homeOfIntegration()).toBe(spaceA);
+    expect(await chosenOf(client)).toEqual([]);
+    expect(await clientAudits("package.home_space_changed")).toEqual([]);
+
+    await db.delete(integrationOauthClients).where(eq(integrationOauthClients.id, client));
+    const moved = await moveHome(spaceB, false, writer);
+    expect(moved.status, await moved.clone().text()).toBe(200);
+    expect(await homeOfIntegration()).toBe(spaceB);
   });
 });

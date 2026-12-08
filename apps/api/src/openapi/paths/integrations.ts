@@ -2189,7 +2189,10 @@ export const integrationsPaths = {
         "`system_clients`), in which case it holds none; the organization adopts a platform client " +
         "once per auth. A client has no home of its own: it always reaches its integration's home " +
         "space, and without `access` serves it alone; a platform integration has no home, so its " +
-        "client reaches every space by default. Repeatable — N clients per auth (model-provider " +
+        "client reaches every space by default, and an `access` reaching no space is refused (400 " +
+        "`validation_failed` on `access`). A chosen space (`access.space_ids`) must be one the " +
+        "caller sees (404 otherwise, as one that does not exist), and is neither the integration's " +
+        "home nor a personal space (400). Repeatable — N clients per auth (model-provider " +
         "pattern). Reaching every space with no organization default, it becomes the organization " +
         "default. No space choice is written: a space it reaches resolves its default when read " +
         "(see the client list's `default`). Rejected for auto-provisioned (client metadata " +
@@ -2248,7 +2251,7 @@ export const integrationsPaths = {
         "`org-integrations:configure` for a client with an axis of the organization or of a " +
         "platform integration, otherwise `integrations:configure` in its integration's home space; " +
         "neither is ever granted to an API key. Audited in the integration's home (the " +
-        "organization for a platform integration). A client reaching no space the caller sees answers 404, as one that does not exist.",
+        "organization for a platform integration). A client reaching no space the caller sees answers 404, as one that does not exist, except to an organization administrator (`org-integrations:configure`), who sees every client of the organization.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2295,7 +2298,7 @@ export const integrationsPaths = {
         "with `pinned_connection_unavailable`. Another actor's enabled schedules naming a deleted " +
         "connection are disabled (`disabled_reason: connection_deleted`), their overrides kept. " +
         `${droppedPinEffect} ` +
-        "Neither permission is ever granted to an API key. A client reaching no space the caller sees answers 404, as one that does not exist.",
+        "Neither permission is ever granted to an API key. A client reaching no space the caller sees answers 404, as one that does not exist, except to an organization administrator (`org-integrations:configure`), who sees every client of the organization.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2331,8 +2334,11 @@ export const integrationsPaths = {
         "Replaces the whole access of a client, by id, in one transaction (RFC 9110 " +
         "PUT: every field is required, the body is the complete state): which personal spaces it reaches " +
         "(`all_personal_spaces`), whether it reaches every team space (`all_team_spaces`) and the team " +
-        "spaces chosen one by one (`space_ids`, sorted and unique, neither the integration's home, always reached, " +
-        "nor a personal space: 400, field `spaceId`). The team axis and the chosen spaces never stand " +
+        "spaces chosen one by one (`space_ids`, sorted and unique). A space added there must be one the " +
+        "caller sees: any other answers 404, as one that does not exist, before anything else is said " +
+        "of it, as a package's `space_ids` does; a seen space is neither the integration's home, always " +
+        "reached, nor a personal space (400, field `spaceId`). A client of a platform integration has " +
+        "no home: an access reaching no space is refused (400 `validation_failed` on `access`). The team axis and the chosen spaces never stand " +
         "together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` " +
         "on `space_ids`), and turning the flag on clears every chosen space, those the caller cannot " +
         "see included. With the flag off, chosen spaces the caller cannot see are outside what the " +
@@ -2340,7 +2346,7 @@ export const integrationsPaths = {
         "Permissions: an axis of the organization on either side (`all_personal_spaces` or " +
         "`all_team_spaces`, set or removed) requires `org-integrations:configure`; otherwise " +
         "the integration's governance alone, chosen spaces included (no permission is asked in a " +
-        "space added): `integrations:configure` in the integration's home space, " +
+        "space added, only that the caller sees it): `integrations:configure` in the integration's home space, " +
         "`org-integrations:configure` for a platform integration. Narrowing withdraws: in each space " +
         "the client stops reaching, the connections it minted stop serving, their shares there are " +
         "withdrawn, every enabled schedule there naming one of them is disabled, its owner's " +
@@ -2358,7 +2364,10 @@ export const integrationsPaths = {
         "`after.enteredSpaceIds`, `after.disabledScheduleIds` when schedules were disabled), and as " +
         "`integration.oauth_client.space_entered` / `space_left` in each space it enters or leaves. " +
         "Answers the access as stored; `space_ids` names only the spaces the caller can see. A client " +
-        "reaching no space the caller sees answers 404, as one that does not exist.",
+        "reaching no space the caller sees answers 404, as one that does not exist, except to an " +
+        "organization administrator (`org-integrations:configure`), who sees every client of the " +
+        "organization: a client of a platform integration left reaching no space stays theirs to " +
+        "fix or delete.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

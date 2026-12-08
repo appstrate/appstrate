@@ -1210,6 +1210,7 @@ describe("integration OAuth clients by reach", () => {
 
     it("an organization integration's client is created by its home's governor from any space it is placed in", async () => {
       await seedSpacePackage(spaceB.spaceId, INTEGRATION);
+      const seen = await orgSpaceIds(ctx.orgId);
       const create = (governor: ClientGovernor, spaceIds: string[] = []) =>
         createIntegrationOAuthClient(
           spaceB,
@@ -1218,6 +1219,7 @@ describe("integration OAuth clients by reach", () => {
           { clientId: `x-${spaceIds.length}`, clientSecret: "s" },
           {
             governor,
+            seen,
             ...(spaceIds.length > 0
               ? { access: { allPersonalSpaces: false, allTeamSpaces: false, spaceIds } }
               : {}),
@@ -1251,6 +1253,7 @@ describe("integration OAuth clients by reach", () => {
         source: "system",
         draftManifest: probeManifest(SYSTEM_INTEGRATION),
       });
+      const seen = await orgSpaceIds(ctx.orgId);
       const create = (governor: ClientGovernor, spaceIds?: string[]) =>
         createIntegrationOAuthClient(
           spaceA,
@@ -1259,6 +1262,7 @@ describe("integration OAuth clients by reach", () => {
           { clientId: `sys-${spaceIds?.length ?? "all"}`, clientSecret: "s" },
           {
             governor,
+            seen,
             ...(spaceIds
               ? { access: { allPersonalSpaces: false, allTeamSpaces: false, spaceIds } }
               : {}),
@@ -1276,6 +1280,174 @@ describe("integration OAuth clients by reach", () => {
         access: { allPersonalSpaces: true, allTeamSpaces: true, spaceIds: [] },
       });
       expect((await create(orgOnly, [spaceB.spaceId])).access.spaceIds).toEqual([spaceB.spaceId]);
+    });
+
+    it("a system integration's client must reach a space: an empty access is a 400 at create (adoption's too) and access change", async () => {
+      const SYSTEM_INTEGRATION = "@appstrate/probe-system";
+      await seedPackage({
+        id: SYSTEM_INTEGRATION,
+        orgId: null,
+        type: "integration",
+        source: "system",
+        draftManifest: probeManifest(SYSTEM_INTEGRATION),
+      });
+      const seen = await orgSpaceIds(ctx.orgId);
+      const NOTHING = { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [] };
+      await expect(
+        createIntegrationOAuthClient(
+          spaceA,
+          SYSTEM_INTEGRATION,
+          AUTH_KEY,
+          { clientId: "empty", clientSecret: "s" },
+          { governor: FULL, seen, access: NOTHING },
+        ),
+      ).rejects.toMatchObject({ status: 400, code: "validation_failed" });
+      expect(await db.select().from(integrationOauthClients)).toHaveLength(0);
+      const client = await createIntegrationOAuthClient(
+        spaceA,
+        SYSTEM_INTEGRATION,
+        AUTH_KEY,
+        { clientId: "b", clientSecret: "s" },
+        { governor: FULL, seen, access: { ...NOTHING, spaceIds: [spaceB.spaceId] } },
+      );
+      await expect(
+        setIntegrationOAuthClientAccess(
+          ctx.orgId,
+          SYSTEM_INTEGRATION,
+          client.id,
+          NOTHING,
+          FULL,
+          seen,
+        ),
+      ).rejects.toMatchObject({ status: 400, code: "validation_failed" });
+      expect(
+        await db
+          .select({ spaceId: integrationOauthClientSpaces.spaceId })
+          .from(integrationOauthClientSpaces)
+          .where(eq(integrationOauthClientSpaces.clientId, client.id)),
+      ).toEqual([{ spaceId: spaceB.spaceId }]);
+    });
+
+    it("a system integration's client orphaned by the deletion of its chosen spaces stays an organization administrator's to fix or delete", async () => {
+      const SYSTEM_INTEGRATION = "@appstrate/probe-system";
+      await seedPackage({
+        id: SYSTEM_INTEGRATION,
+        orgId: null,
+        type: "integration",
+        source: "system",
+        draftManifest: probeManifest(SYSTEM_INTEGRATION),
+      });
+      const seen = await orgSpaceIds(ctx.orgId);
+      const orphan = await seedOAuthClient({
+        orgId: ctx.orgId,
+        integrationId: SYSTEM_INTEGRATION,
+        authKey: AUTH_KEY,
+        clientId: "orphan",
+        access: { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [] },
+      });
+      // A space governor seeing every space does not see a client reaching none of them.
+      const spaceGovernor: ClientGovernor = { configuresOrg: false, configuresSpace: () => true };
+      await expect(
+        setIntegrationOAuthClientAccess(
+          ctx.orgId,
+          SYSTEM_INTEGRATION,
+          orphan,
+          EVERY_SPACE,
+          spaceGovernor,
+          seen,
+        ),
+      ).rejects.toMatchObject({ status: 404 });
+      await expect(
+        deleteIntegrationOAuthClient(ctx.orgId, SYSTEM_INTEGRATION, orphan, spaceGovernor, seen),
+      ).rejects.toMatchObject({ status: 404 });
+      // The organization administrator sees it, as the organization's list shows it.
+      const orgAdmin: ClientGovernor = { configuresOrg: true, configuresSpace: () => false };
+      const fixed = await setIntegrationOAuthClientAccess(
+        ctx.orgId,
+        SYSTEM_INTEGRATION,
+        orphan,
+        { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [spaceB.spaceId] },
+        orgAdmin,
+        seen,
+      );
+      expect(fixed.entered).toEqual([spaceB.spaceId]);
+      await db
+        .delete(integrationOauthClientSpaces)
+        .where(eq(integrationOauthClientSpaces.clientId, orphan));
+      await deleteIntegrationOAuthClient(
+        ctx.orgId,
+        SYSTEM_INTEGRATION,
+        orphan,
+        orgAdmin,
+        new Set(),
+      );
+      expect(
+        await db
+          .select()
+          .from(integrationOauthClients)
+          .where(eq(integrationOauthClients.id, orphan)),
+      ).toEqual([]);
+    });
+
+    it("a chosen space must be one the caller sees: an unseen one is a 404 before any other refusal", async () => {
+      const hidden = await seedUnreachableSpace(ctx.orgId);
+      const seen = await orgSpaceIds(ctx.orgId);
+      seen.delete(hidden);
+      seen.delete(spaceC.spaceId);
+      const create = (spaceIds: string[]) =>
+        createIntegrationOAuthClient(
+          spaceA,
+          INTEGRATION,
+          AUTH_KEY,
+          { clientId: `c-${spaceIds.join()}`, clientSecret: "s" },
+          {
+            governor: FULL,
+            seen,
+            access: { allPersonalSpaces: false, allTeamSpaces: false, spaceIds },
+          },
+        );
+      // An unseen personal space and an unseen team space alike: never told apart.
+      await expect(create([hidden])).rejects.toMatchObject({ status: 404 });
+      await expect(create([spaceC.spaceId])).rejects.toMatchObject({ status: 404 });
+      await expect(create(["spc_unknown"])).rejects.toMatchObject({ status: 404 });
+      // A seen space that may not be chosen still says why.
+      await expect(create([spaceA.spaceId])).rejects.toMatchObject({ status: 400 });
+      expect(await db.select().from(integrationOauthClients)).toHaveLength(0);
+      // Without a listing of the spaces it sees, a caller (the platform's DCR) chooses none.
+      await expect(
+        createIntegrationOAuthClient(
+          spaceA,
+          INTEGRATION,
+          AUTH_KEY,
+          { clientId: "platform", clientSecret: "s" },
+          {
+            governor: FULL,
+            access: { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [spaceB.spaceId] },
+          },
+        ),
+      ).rejects.toMatchObject({ status: 404 });
+
+      // An unseen chosen space already there is kept; adding one is a 404.
+      const client = await seedClient({ clientId: "kept", access: { spaceIds: [spaceC.spaceId] } });
+      const kept = await setIntegrationOAuthClientAccess(
+        ctx.orgId,
+        INTEGRATION,
+        client,
+        { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [spaceB.spaceId] },
+        FULL,
+        seen,
+      );
+      expect(kept.client.access.spaceIds).toEqual([spaceB.spaceId, spaceC.spaceId].sort());
+      await expect(
+        setIntegrationOAuthClientAccess(
+          ctx.orgId,
+          INTEGRATION,
+          client,
+          { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [hidden] },
+          FULL,
+          seen,
+        ),
+      ).rejects.toMatchObject({ status: 404 });
     });
   });
 

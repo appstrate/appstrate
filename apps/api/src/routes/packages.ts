@@ -1941,6 +1941,20 @@ export function createPackagesRouter() {
                 keep: body.keep_in_previous_home,
               })
             : null;
+        // Its clients' governor moves with the home and their reach may narrow: an integration
+        // with clients moves only for a governor of both homes.
+        if (following && following.clients.length > 0) {
+          const configures = (spaceId: string) =>
+            accessible
+              .find((space) => space.id === spaceId)
+              ?.permissions.has("integrations:configure") ?? false;
+          if (!configures(following.from) || !configures(following.to)) {
+            reportPermissionDenial(c, "integrations:configure");
+            throw forbidden(
+              `Moving '${packageId}' moves its OAuth clients: it requires 'integrations:configure' in both its current and its new home space.`,
+            );
+          }
+        }
         await tx
           .update(packages)
           .set({ homeSpaceId: target })
@@ -1964,6 +1978,7 @@ export function createPackagesRouter() {
         return {
           ...activation,
           kept: rehome.kept,
+          clientMove: following,
           clientChanges: clients.changes,
           disabledScheduleIds: [...rehome.disabledScheduleIds, ...clients.disabledScheduleIds],
         };
@@ -1991,7 +2006,9 @@ export function createPackagesRouter() {
             : {}),
         },
       });
-      await recordClientsFollowingHome(c, target, activation.clientChanges);
+      if (activation.clientMove) {
+        await recordClientsFollowingHome(c, activation.clientMove, activation.clientChanges);
+      }
       // Recorded only when the destination actually started running the package.
       if (activation.placement.enabled && !activation.wasActive) {
         await recordAuditFromContext(c, {

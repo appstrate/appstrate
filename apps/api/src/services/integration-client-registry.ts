@@ -7,7 +7,7 @@
  * `auths.{key}` of some integrations via `SYSTEM_INTEGRATIONS`: one verified app
  * (e.g. the Appstrate Google app) so an organization need not register its own.
  * An entry activates nothing and is no connect fallback: an administrator ADOPTS
- * a client per tier, an `integration_oauth_clients` row whose `system_client_ref`
+ * a client once per organization, an `integration_oauth_clients` row whose `system_client_ref`
  * names its id here, and connections pin that row.
  *
  *   SYSTEM_INTEGRATIONS = [
