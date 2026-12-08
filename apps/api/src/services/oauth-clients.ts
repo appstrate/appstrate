@@ -7,7 +7,7 @@
  *
  * Lock order: ONE for every writer touching these rows, client writers, connection writers, offer
  * writers (`setPackageAccess`), space deletion and conversion alike. A writer skips the steps it
- * does not need and takes none out of order:
+ * does not need and takes none out of order, but for the two exceptions named below:
  *   1. `packages` rows (an integration's FOR SHARE in a client writer);
  *   2. the organization row: "no key update" for a write that changes a reach (access change,
  *      space creation, conversion or deletion), "share" for one that only reads it (create, adopt,
@@ -28,6 +28,11 @@
  * writes a placement row (a client writer clearing choices, a conversion retracting the
  * offer-placed rows of a personal space, whose schedule writes take the organization row "share"
  * first) holds the organization row, which orders it against both.
+ * One exception to 4: a writer forgetting connections (a delete, a withdrawal, a client leaving
+ * spaces) takes the governance of the member pins naming them before 6
+ * (`lockGovernanceOfPinsNaming`), but a member pin written between that read and the row locks is
+ * governed after 6 (`forgetDeletedConnection`, `forgetConnectionsInSpaces`): a deadlock with a
+ * schedule write holding it is detected by Postgres and fails the write, never a race.
  *
  * A space's default client is resolved at read time ({@link resolveSpaceDefault}); no writer
  * materializes one. Governance fails closed: every write takes a `ClientGovernor`; the platform's
@@ -584,13 +589,17 @@ export async function loadConnectDefaults(
 
 /**
  * {@link resolveSpaceDefault} of every space of `spaceIds` for every auth of `packageIds`, in two
- * statements whatever their number: the default client's id, `null` when the space has none.
+ * statements whatever their number: the default client's id, and whether it serves a connect (an
+ * adoption of a platform client the deployment no longer provides answers 409
+ * `system_client_unavailable`); `null` when the space has none.
  */
 export async function resolveSpaceDefaults(
   orgId: string,
   packageIds: readonly string[],
   spaceIds: readonly string[],
-): Promise<(spaceId: string, packageId: string, authKey: string) => string | null> {
+): Promise<
+  (spaceId: string, packageId: string, authKey: string) => { id: string; available: boolean } | null
+> {
   if (packageIds.length === 0 || spaceIds.length === 0) return () => null;
   const [reaching, choices] = await Promise.all([
     db
@@ -599,6 +608,7 @@ export async function resolveSpaceDefaults(
         isDefault: integrationOauthClients.isDefault,
         packageId: integrationOauthClients.integrationId,
         authKey: integrationOauthClients.authKey,
+        systemClientRef: integrationOauthClients.systemClientRef,
         spaceId: spaces.id,
       })
       .from(integrationOauthClients)
@@ -635,11 +645,20 @@ export async function resolveSpaceDefaults(
   const choiceOf = new Map(
     choices.map((row) => [`${row.spaceId}\u0000${row.packageId}`, row.choices]),
   );
-  return (spaceId, packageId, authKey) =>
-    resolveSpaceDefault(
+  return (spaceId, packageId, authKey) => {
+    const client = resolveSpaceDefault(
       bySpaceAuth.get(key(spaceId, packageId, authKey)) ?? [],
       choiceOf.get(`${spaceId}\u0000${packageId}`)?.[authKey] ?? null,
-    )?.client.id ?? null;
+    )?.client;
+    if (!client) return null;
+    const { id, systemClientRef } = client;
+    return {
+      id,
+      available:
+        systemClientRef === null ||
+        resolveSystemClientForAuth(systemClientRef, packageId, authKey) !== null,
+    };
+  };
 }
 
 /** The auto-provisioned client of `(packageId, authKey, issuer)` (at most one, `idx_ioc_one_auto`). */
@@ -1317,8 +1336,6 @@ export async function setIntegrationOAuthClientAccess(
     // The org row orders this with space creation, which reads the axes after it.
     await lockClientWriteScope(tx, orgId, packageId, read.authKey, "no key update");
     const row = await loadClientRow(orgId, packageId, clientId, tx, "update");
-    // Before the chosen spaces' rows, which writing them key-shares; {@link leaveSpaces} relies on it.
-    await lockGovernanceOfMinted(tx, orgId, [row]);
     const previous = await projectClient(row, tx);
     if (row.autoProvisioned) {
       throw invalidRequest(
@@ -1343,6 +1360,19 @@ export async function setIntegrationOAuthClientAccess(
         disabledScheduleIds: [],
       };
     }
+    const { left, entered } = reachDiff(
+      before,
+      after,
+      all.filter((space) => space.id !== row.homeSpaceId),
+    );
+    // Before the chosen spaces' rows, which writing them key-shares; {@link leaveSpaces} relies on
+    // it, and on the governance of each space left, where a pin write checks its targets.
+    await lockGovernanceOfMinted(
+      tx,
+      orgId,
+      [row],
+      left.map((spaceId) => ({ spaceId, integrationId: row.integrationId })),
+    );
 
     let isDefault = row.isDefault;
     if (row.isDefault && !reachesEverySpace(after)) {
@@ -1363,11 +1393,6 @@ export async function setIntegrationOAuthClientAccess(
       .where(eq(integrationOauthClients.id, row.id))
       .returning();
     await writeChosenSpaces(tx, row.id, orgId, before.spaceIds, after.spaceIds);
-    const { left, entered } = reachDiff(
-      before,
-      after,
-      all.filter((space) => space.id !== row.homeSpaceId),
-    );
     return {
       previous,
       client: await projectClient(updated!, tx),
@@ -1444,8 +1469,9 @@ type ClientKey = { id: string; integrationId: string; authKey: string };
 
 /**
  * `clients` stop reaching `spaceIds`, their reach already narrowed and the governance of the
- * member pins naming what they minted held ({@link lockGovernanceOfMinted}): the choices of those
- * spaces naming them go, and the connections they minted stop serving there, nor their owners
+ * member pins naming what they minted, and of `spaceIds` for their integrations, held
+ * ({@link lockGovernanceOfMinted}: a pin write there checks its targets after): the choices of
+ * those spaces naming them go, and the connections they minted stop serving there, nor their owners
  * ({@link connectionsLeavingWhereNamed}). An admin pin or org default there naming one refuses it
  * (`pinned` "refuse") or loses it (`"drop"`, {@link dropFromAdminLayers}, returned rewritten);
  * their shares there are withdrawn and every schedule there naming one is disabled, the owner's

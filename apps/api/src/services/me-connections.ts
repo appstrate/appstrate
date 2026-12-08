@@ -42,7 +42,6 @@ import {
 } from "../lib/package-helpers.ts";
 import { activeHereSql } from "./package-activation.ts";
 import { listPackagePlacements } from "./space-packages.ts";
-import { readOAuthClientRegistrations, reconnectMethods } from "./reconnect-methods.ts";
 import { usesAutoProvisionedClient } from "./integration-manifest-helpers.ts";
 import { resolveSpaceDefaults } from "./oauth-clients.ts";
 import { spacesClientsReach } from "./oauth-client-reach.ts";
@@ -136,8 +135,9 @@ async function spacesServedToOwner(
  * Choose a space where the hosted session can open: the caller may connect there, the integration
  * is placed there, the row serves its owner there, the connect manifest still declares the row's
  * auth, and an OAuth auth needing a registered client resolves one there (`resolveSpaceDefaults`:
- * several clients and no default is the connect's 409) that reaches every space the row is used
- * in (else the reconnect's 409 `client_reach_too_narrow`). The row's own or origin space first.
+ * several clients and no default is the connect's 409) that the deployment can serve (else 409
+ * `system_client_unavailable`) and that reaches every space the row is used in (else the
+ * reconnect's 409 `client_reach_too_narrow`). The row's own or origin space first.
  * A bounded number of statements per organization, whatever the number of rows and spaces.
  */
 async function reconnectSpaces(
@@ -168,10 +168,9 @@ async function reconnectSpaces(
         .map((s) => s.id);
       if (!spaceIds.length) return;
       const packageIds = [...new Set(connections.map((r) => r.packageId))];
-      const [placements, published, registrations, defaultOf, usedIn] = await Promise.all([
+      const [placements, published, defaultOf, usedIn] = await Promise.all([
         listPackagePlacements(orgId, packageIds, spaceIds, "integration"),
         readPublishedIntegrationManifests(packageIds, orgId),
-        readOAuthClientRegistrations(orgId, packageIds, spaceIds),
         resolveSpaceDefaults(orgId, packageIds, spaceIds),
         spacesConnectionsAreUsedIn(
           db,
@@ -190,13 +189,13 @@ async function reconnectSpaces(
         (spaceId) => ownUsableInSpace(spaceId, actor),
       );
       const byPackage = Map.groupBy(placements, (p) => p.packageId);
-      const methodAvailable = reconnectMethods(manifests, registrations);
       const defaultIds = [
         ...new Set(
           connections.flatMap((row) =>
-            (byPackage.get(row.packageId) ?? []).flatMap(
-              (p) => defaultOf(p.spaceId, row.packageId, row.authKey) ?? [],
-            ),
+            (byPackage.get(row.packageId) ?? []).flatMap((p) => {
+              const client = defaultOf(p.spaceId, row.packageId, row.authKey);
+              return client?.available ? [client.id] : [];
+            }),
           ),
         ),
       ];
@@ -216,10 +215,9 @@ async function reconnectSpaces(
           .map((p) => p.spaceId)
           .filter((spaceId) => {
             if (!servedIn.get(row.connectionId)?.includes(spaceId)) return false;
-            if (!methodAvailable(row.packageId, row.authKey, spaceId)) return false;
             if (!needsClient) return true;
             const client = defaultOf(spaceId, row.packageId, row.authKey);
-            return !!client && used.every((id) => reach.get(client)?.includes(id));
+            return !!client?.available && used.every((id) => reach.get(client.id)?.includes(id));
           })
           .sort((a, b) => Number(b === preferred) - Number(a === preferred))[0];
         if (spaceId) out.set(row.connectionId, spaceId);

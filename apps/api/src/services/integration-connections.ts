@@ -139,20 +139,14 @@ import {
   schedulesNamingAny,
 } from "./schedules-naming-connection.ts";
 import {
-  disableSchedulesLeftUnnamed,
   disableSchedulesLeftUnnamedByLayers,
   disableSchedulesSelectingWithin,
   orgDefaultLayer,
   pinLayer,
-  schedulesLayerMayName,
   type NamingLayer,
   schedulesLayersMayName,
 } from "./schedules-named-by-layer.ts";
-import {
-  lockIntegrationGovernance,
-  codeUnitOrder,
-  lockIntegrationGovernances,
-} from "./integration-pins-service.ts";
+import { codeUnitOrder, lockIntegrationGovernances } from "./integration-pins-service.ts";
 import {
   actorIdentityOf,
   candidateOf,
@@ -2439,25 +2433,26 @@ export async function forgetDeletedConnection(
     { id: row.id, owner },
     { lock: true, alsoLock: schedulesIn(schedulesByPin) },
   );
-  const unnamed: string[] = [];
-  for (const pin of plan.pins) {
-    // An emptied set drops the pin: only an explicit write pins to none.
-    if (pin.nextConnectionIds.length === 0) {
-      const naming = schedulesByPin.get(pin.id);
-      // A pin created since the read holds no lock yet: taken after the row locks, a deadlock with
-      // a schedule write holding it is detected by Postgres and fails the delete, never a race.
-      if (!naming) await lockIntegrationGovernance(tx, pin.spaceId, pin.integrationId);
-      await tx.delete(integrationPins).where(eq(integrationPins.id, pin.id));
-      const layer = pinLayer(pin, owner.id);
-      const judged = await schedulesLayerMayName(layer, tx);
-      unnamed.push(...(await disableSchedulesLeftUnnamed(tx, layer, judged, "connection_deleted")));
-    } else {
-      await tx
-        .update(integrationPins)
-        .set({ connectionIds: pin.nextConnectionIds, updatedAt: new Date() })
-        .where(eq(integrationPins.id, pin.id));
-    }
-  }
+  // A pin emptied by the delete goes (only an explicit write pins to none). One created since the
+  // read holds no lock yet: taken after the row locks, a deadlock with a schedule write holding it
+  // is detected by Postgres and fails the delete, never a race.
+  await lockIntegrationGovernances(
+    tx,
+    plan.pins.filter((pin) => pin.nextConnectionIds.length === 0 && !schedulesByPin.has(pin.id)),
+  );
+  const emptied = await rewriteConnectionSets(
+    tx,
+    integrationPins,
+    plan.pins,
+    new Map(plan.pins.map((pin) => [pin.id, pin.nextConnectionIds])),
+  );
+  const layers = emptied.map((pin) => pinLayer(pin, owner.id));
+  const mayName = await schedulesLayersMayName(layers, tx);
+  const unnamed = await disableSchedulesLeftUnnamedByLayers(
+    tx,
+    layers.map((layer, index) => ({ layer, scheduleIds: mayName[index]! })),
+    "connection_deleted",
+  );
   for (const schedule of plan.schedules) {
     await tx
       .update(schedules)

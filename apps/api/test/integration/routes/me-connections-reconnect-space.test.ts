@@ -271,6 +271,24 @@ describe("GET /api/me/connections: where a renewal starts", () => {
     await seedShares(id, [team.id]);
     expect((await listed(authHeaders(owner), id)).reconnect_space_id).toBe(team.id);
   });
+
+  it("skips a space whose default adopts a platform client the deployment no longer provides", async () => {
+    const { gestion, team, client } = await seedOAuthSpaces();
+    const minting = await seedOAuthClient({
+      ...client,
+      homeSpaceId: gestion.id,
+      access: { spaceIds: [team.id] },
+    });
+    // The origin chose an adoption: a connect there answers 409 system_client_unavailable.
+    const adoption = await seedOAuthClient({
+      ...client,
+      homeSpaceId: gestion.id,
+      systemClientRef: "retired-platform-client",
+    });
+    await seedSpaceClientChoice(gestion.id, OAUTH_ID, "google", adoption);
+    const id = await seedOAuthConnection(gestion.id, minting);
+    expect((await listed(authHeaders(owner), id)).reconnect_space_id).toBe(team.id);
+  });
 });
 
 const OAUTH_ID = "@reorg/oauth";

@@ -801,6 +801,43 @@ describe("connection shares", () => {
     expect(added).toBe(true);
   });
 
+  it("the access door keeps a share it would refuse today, and judges one withdrawn meanwhile as added", async () => {
+    await seedSpacePackage(other, INTEGRATION, { blockUserConnections: true });
+    const kept = await seedConnection({ spaceId: here, orgScope: true, userId: memberId });
+    await seedShare(kept, other);
+    await setConnectionAccess({
+      connectionId: kept,
+      integrationId: INTEGRATION,
+      caller: owner(CONNECT),
+      access: { allTeamSpaces: false, spaceIds: [here, other] },
+    });
+    expect(await reachOf(kept)).toEqual([here, other].sort());
+
+    const raced = await seedConnection({ spaceId: here, orgScope: true, userId: memberId });
+    await seedShare(raced, other);
+    // The share goes while the door judges the request, before its transaction.
+    let withdrawn = false;
+    const caller = owner();
+    caller.permissionsIn = async () => {
+      if (!withdrawn) {
+        withdrawn = true;
+        await db
+          .delete(integrationConnectionShares)
+          .where(eq(integrationConnectionShares.connectionId, raced));
+      }
+      return CONNECT;
+    };
+    await expect(
+      setConnectionAccess({
+        connectionId: raced,
+        integrationId: INTEGRATION,
+        caller,
+        access: { allTeamSpaces: false, spaceIds: [here, other] },
+      }),
+    ).rejects.toMatchObject({ status: 403, code: "connection_blocked_by_admin" });
+    expect(await sharesOf(raced)).toEqual([]);
+  });
+
   it("a governor withdraws a colleague's share here, never another space's (403)", async () => {
     const id = await seedConnection({ spaceId: here, orgScope: true, userId: memberId });
     await seedShare(id, here);

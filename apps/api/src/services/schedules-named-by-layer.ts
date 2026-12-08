@@ -183,21 +183,6 @@ function inSomeLayerScope(layers: readonly NamingLayer[]): SQL {
     AND (ly.user_id IS NULL OR ly.user_id = ${schedules.userId}))`;
 }
 
-async function unnamedAmong(
-  executor: DbOrTx,
-  layer: NamingLayer,
-  scheduleIds: readonly string[],
-): Promise<string[]> {
-  if (scheduleIds.length === 0) return [];
-  const rows = await executor
-    .select({ id: schedules.id })
-    .from(schedules)
-    .where(
-      and(inArray(schedules.id, [...scheduleIds]), inLayerScope(layer), leftUnnamedBesides(layer)),
-    );
-  return rows.map((row) => row.id);
-}
-
 /**
  * The definition `schedule` fires, as its catalog manifest, or `null` when no version is selected
  * (none published, none matching): that fire fails on its own. The archive is never read — this
@@ -285,7 +270,14 @@ export async function schedulesLayersMayName(
 
 /** The schedules removing `layer` would disable, read while it stands. */
 export async function schedulesLeftUnnamedWithout(layer: NamingLayer): Promise<string[]> {
-  return unnamedAmong(db, layer, await schedulesLayerMayName(layer));
+  // In the layer's scope already (`schedulesLayerMayName`).
+  const mayName = await schedulesLayerMayName(layer);
+  if (mayName.length === 0) return [];
+  const rows = await db
+    .select({ id: schedules.id })
+    .from(schedules)
+    .where(and(inArray(schedules.id, mayName), leftUnnamedBesides(layer)));
+  return rows.map((row) => row.id);
 }
 
 /**

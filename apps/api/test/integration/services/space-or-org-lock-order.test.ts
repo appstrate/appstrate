@@ -9,7 +9,8 @@
  * its space's placement rows come before the governance, as an armed schedule write takes them.
  * Narrowing a client's access waits on the organization row holding none of the connection or
  * client rows the deletion's cascade locks next; no write in a race with a deletion or a
- * conversion ends in a deadlock, an armed schedule write's included.
+ * conversion ends in a deadlock, an armed schedule write's included. An admin pin write and a
+ * client leaving its space meet on the space's governance: the later one sees the other's write.
  */
 
 import { beforeEach, expect, it } from "bun:test";
@@ -20,6 +21,7 @@ import {
   integrationConnections,
   integrationOauthClientSpaces,
   integrationOauthClients,
+  integrationOrgDefaults,
   integrationPins,
   organizationMembers,
   organizations,
@@ -41,10 +43,14 @@ import { describeRequiresPostgres } from "../../helpers/tier.ts";
 import { seedOAuthClient, seedPackage, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
 import { persistCredentialBundle } from "../../../src/services/integration-connections.ts";
 import { setIntegrationOAuthClientAccess } from "../../../src/services/oauth-clients.ts";
-import { lockIntegrationGovernance } from "../../../src/services/integration-pins-service.ts";
+import { upsertOrgDefault } from "../../../src/services/integration-org-defaults-service.ts";
+import {
+  lockIntegrationGovernance,
+  upsertIntegrationPin,
+} from "../../../src/services/integration-pins-service.ts";
 import { convertPersonalSpaceToTeam, deleteSpace } from "../../../src/services/spaces.ts";
 import { shareConnection } from "../../../src/services/connection-shares.ts";
-import { testCaller } from "../../helpers/connection-shares.ts";
+import { seedShares, testCaller } from "../../helpers/connection-shares.ts";
 import type { Permission } from "../../../src/lib/permissions.ts";
 
 const INTEGRATION = "@lockorg/svc";
@@ -176,15 +182,15 @@ describeRequiresPostgres(
     for (const [path, { hold, write, expectDone }] of Object.entries(writers)) {
       it(`${path} waits on the space or organization lock before locking its rows`, async () => {
         const ids = await seedSpaceRow();
-        const locked = Promise.withResolvers<void>();
+        const locked = Promise.withResolvers<number>();
         const release = Promise.withResolvers<void>();
         // The first lock a space deletion or creation takes, held open.
         const deletion = db.transaction(async (tx) => {
           await hold(tx);
-          locked.resolve();
+          locked.resolve(await backendPid(tx));
           await release.promise;
         });
-        await locked.promise;
+        const holderPid = await locked.promise;
         let settled = false;
         const outcome = write(ids).then(
           () => {
@@ -200,14 +206,7 @@ describeRequiresPostgres(
           let waiting = false;
           const deadline = Date.now() + 5000;
           while (!settled && !waiting && Date.now() < deadline) {
-            const rows = toRows<{ waiting: boolean }>(
-              await db.execute(sql`
-              SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-                WHERE datname = current_database() AND pid <> pg_backend_pid()
-                  AND wait_event_type = 'Lock') AS waiting
-            `),
-            );
-            waiting = rows[0]!.waiting;
+            waiting = await blockedBy(holderPid);
             if (!settled && !waiting) await Bun.sleep(10);
           }
           expect(settled).toBe(false);
@@ -401,6 +400,32 @@ describeRequiresPostgres(
       expect(((share as PromiseRejectedResult).reason as { status?: number }).status).toBe(400);
       expect(conversion!.status).toBe("fulfilled");
     });
+
+    /** The backend serving `tx`, whose locks a writer may wait on. */
+    async function backendPid(
+      tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+    ): Promise<number> {
+      return toRows<{ pid: number }>(await tx.execute(sql`SELECT pg_backend_pid() AS pid`))[0]!.pid;
+    }
+
+    /** Does a session wait on a lock backend `pid` holds? */
+    async function blockedBy(pid: number): Promise<boolean> {
+      const [row] = toRows<{ blocked: boolean }>(
+        await db.execute(sql`SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+          WHERE ${pid}::int = ANY(pg_blocking_pids(pid))) AS blocked`),
+      );
+      return row!.blocked;
+    }
+
+    /** Wait until a session waits on a lock backend `pid` holds, failing once `settled()` is true. */
+    async function untilBlockedBy(pid: number, settled: () => boolean): Promise<void> {
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline && !settled()) {
+        if (await blockedBy(pid)) return;
+        await Bun.sleep(10);
+      }
+      throw new Error(`no session waited on backend ${pid}'s locks`);
+    }
 
     /** Wait until `n` other sessions wait on a lock. */
     async function untilWaiting(n: number): Promise<void> {
@@ -716,6 +741,123 @@ describeRequiresPostgres(
         .from(packages)
         .where(eq(packages.id, skill));
       expect(row).toEqual({ homeSpaceId: ctx.defaultSpaceId });
+    });
+
+    /** An agent active in `space` and the connection `seedSpaceRow` mints, shared into it. */
+    async function seedPinnable(): Promise<Ids & { agent: string }> {
+      const agent = "@lockorg/pinned";
+      await seedPackage({ id: agent, orgId: ctx.orgId, type: "agent", homeSpaceId: space });
+      await seedSpacePackage(space, agent);
+      const ids = await seedSpaceRow();
+      await seedShares(ids.connection, [space]);
+      return { ...ids, agent };
+    }
+
+    /**
+     * A transaction holding the governance of (`space`, integration), as a pin write or a client
+     * leaving takes it, after `write`: resolves once both are done, with the holder's backend.
+     */
+    async function holdGovernance(write: (tx: Parameters<Hold>[0]) => Promise<unknown>) {
+      const locked = Promise.withResolvers<number>();
+      const release = Promise.withResolvers<void>();
+      const holder = db.transaction(async (tx) => {
+        await lockIntegrationGovernance(tx, space, INTEGRATION);
+        await write(tx);
+        locked.resolve(await backendPid(tx));
+        await release.promise;
+      });
+      holder.catch(locked.reject);
+      return { pid: await locked.promise, release: () => release.resolve(), holder };
+    }
+
+    it("an admin pin written while its client leaves the space checks its target behind the governance (404)", async () => {
+      const { client, connection, agent } = await seedPinnable();
+      // The client leaving `space`, its governance held: its chosen space and shares there go.
+      const leaving = await holdGovernance(async (tx) => {
+        await tx
+          .delete(integrationOauthClientSpaces)
+          .where(eq(integrationOauthClientSpaces.clientId, client));
+        await tx
+          .delete(integrationConnectionShares)
+          .where(eq(integrationConnectionShares.connectionId, connection));
+      });
+      let settled = false;
+      const pin = upsertIntegrationPin({ orgId: ctx.orgId, spaceId: space }, INTEGRATION, {
+        agentPackageId: agent,
+        connectionIds: [connection],
+        allowAdditionalConnections: false,
+      }).finally(() => (settled = true));
+      pin.catch(() => {});
+      try {
+        await untilBlockedBy(leaving.pid, () => settled);
+      } finally {
+        leaving.release();
+        await leaving.holder;
+      }
+      await expect(pin).rejects.toMatchObject({ status: 404 });
+      expect(
+        await db.select().from(integrationPins).where(eq(integrationPins.spaceId, space)),
+      ).toEqual([]);
+    });
+
+    it("an org default written while its client leaves the space checks its target behind the governance (404)", async () => {
+      const { client, connection } = await seedPinnable();
+      const leaving = await holdGovernance(async (tx) => {
+        await tx
+          .delete(integrationOauthClientSpaces)
+          .where(eq(integrationOauthClientSpaces.clientId, client));
+        await tx
+          .delete(integrationConnectionShares)
+          .where(eq(integrationConnectionShares.connectionId, connection));
+      });
+      let settled = false;
+      const orgDefault = upsertOrgDefault({ orgId: ctx.orgId, spaceId: space }, INTEGRATION, {
+        connectionIds: [connection],
+        enforce: false,
+      }).finally(() => (settled = true));
+      orgDefault.catch(() => {});
+      try {
+        await untilBlockedBy(leaving.pid, () => settled);
+      } finally {
+        leaving.release();
+        await leaving.holder;
+      }
+      await expect(orgDefault).rejects.toMatchObject({ status: 404 });
+      expect(
+        await db
+          .select()
+          .from(integrationOrgDefaults)
+          .where(eq(integrationOrgDefaults.spaceId, space)),
+      ).toEqual([]);
+    });
+
+    it("a client leaving a space while an admin pin there is written waits on its governance, then refuses (409)", async () => {
+      const { client, connection, agent } = await seedPinnable();
+      const pinning = await holdGovernance((tx) =>
+        tx.insert(integrationPins).values({
+          spaceId: space,
+          packageId: agent,
+          integrationId: INTEGRATION,
+          userId: null,
+          connectionIds: [connection],
+        }),
+      );
+      let settled = false;
+      const narrowing = withdrawFromSpace(client).finally(() => (settled = true));
+      narrowing.catch(() => {});
+      try {
+        await untilBlockedBy(pinning.pid, () => settled);
+      } finally {
+        pinning.release();
+        await pinning.holder;
+      }
+      await expect(narrowing).rejects.toMatchObject({ status: 409, code: "connection_pinned" });
+      expect(
+        await db
+          .select({ spaceId: integrationOauthClientSpaces.spaceId })
+          .from(integrationOauthClientSpaces)
+          .where(eq(integrationOauthClientSpaces.clientId, client)),
+      ).toEqual([{ spaceId: space }]);
     });
   },
 );

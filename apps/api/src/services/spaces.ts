@@ -229,27 +229,22 @@ function spaceHasActiveRuns() {
 }
 
 /**
- * Delete a space. Throws 404 if not found, 409 if it is the default space, the
- * home of any package (RBAC spec §6.9) or if it is a personal space and the
- * caller is not the sweeper (§3.6).
+ * Delete a space (`DELETE /api/spaces/{id}`). Throws 404 if not found, 409 if it is the default
+ * space, the home of any package (RBAC spec §6.9) or a personal space (§3.6): a personal space is
+ * not an administrative object, and its owner cannot delete it either (`spaces:delete` is
+ * org-level). It goes away when its owner leaves and the 30-day window closes —
+ * {@link emptyAndDeletePersonalSpace}, the sweeper — or after an admin converted it to a team space.
  *
- * `actor` is what separates `DELETE /api/spaces/{id}` from the offboarding
- * routine: a personal space is not an administrative object, and its owner
- * cannot delete it either (`spaces:delete` is org-level). It goes away when
- * its owner leaves and the 30-day window closes —
- * {@link emptyAndDeletePersonalSpace} — or after an admin converted it to a
- * team space.
- *
- * Returns the connection shares the space held, which the cascade drops, for the caller's audit.
+ * Returns, for the caller's audit, the connection shares the space held, which the cascade drops,
+ * and what became of the clients homed there.
  */
 export async function deleteSpace(
   orgId: string,
   spaceId: string,
-  actor: "request" | "sweeper" = "request",
 ): Promise<{ removedShares: ConnectionShare[]; clients: HomedClientsOutcome }> {
   return db.transaction(async (tx) => {
     const space = await lockSpaceForDeletion(tx, orgId, spaceId);
-    return deleteLockedSpace(tx, orgId, space, actor);
+    return deleteLockedSpace(tx, orgId, space, "request");
   });
 }
 
@@ -446,7 +441,7 @@ export type SpaceAdminAct = "delete" | "convert-to-team" | "sweep";
  *   - anything else — a live personal space that is not the caller's: **404**.
  *
  * `delete` therefore never returns "proceed" for a personal space at all; the
- * sweeper reaches {@link deleteSpace} directly with `actor: "sweeper"`.
+ * sweeper deletes one through {@link emptyAndDeletePersonalSpace}.
  *
  * `caller.userId` is the principal's PERSONAL-SPACE identity
  * (`callerPersonalOwnerId`), not simply the authenticated user: `null` for a

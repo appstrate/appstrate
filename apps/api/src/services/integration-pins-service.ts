@@ -42,7 +42,7 @@ import {
 } from "./space-packages.ts";
 import { getPackageDisplayName } from "../lib/package-helpers.ts";
 import { conflict, notFound } from "../lib/errors.ts";
-import type { Tx } from "../lib/db-helpers.ts";
+import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import type { OrgRole } from "@appstrate/core/permissions";
 import type { ValidationFieldError } from "../lib/errors.ts";
@@ -428,7 +428,7 @@ export function codeUnitOrder(a: string, b: string): number {
 /**
  * Raw SQL: `onConflictDoUpdate` cannot target the index's `coalesce`; the
  * returned row goes through drizzle's column mappers (drivers differ). The
- * targets are validated first; the governance read, the write and the purge it
+ * governance lock, the target and governance checks, the write and the purge it
  * implies are one transaction, every statement on `tx`.
  */
 async function upsertPin(args: {
@@ -448,9 +448,10 @@ async function upsertPin(args: {
     connectionIds.map((id) => sql`${id}`),
     sql`, `,
   )}]::uuid[]`;
-  await validatePinTargets(scope, integrationId, connectionIds, args.validateOpts);
   return db.transaction(async (tx) => {
     await lockIntegrationGovernance(tx, scope.spaceId, integrationId);
+    // Behind the governance a client leaving the space takes, so a target it withdrew is refused.
+    await validatePinTargets(scope, integrationId, connectionIds, args.validateOpts, tx);
     if (allow) await assertNoEnforcedDefault(tx, scope, agentPackageId, integrationId);
     if (userIdValue !== null) {
       await assertMemberPinBinds(tx, scope, agentPackageId, integrationId, connectionIds);
@@ -649,10 +650,11 @@ export async function validatePinTargets(
   integrationId: string,
   connectionIds: string[],
   opts: { allowOwnedBy?: string } = {},
+  executor: DbOrTx = db,
 ): Promise<void> {
   if (connectionIds.length === 0) return;
   const c = integrationConnections;
-  const reachable = await db
+  const reachable = await executor
     .select({ id: c.id })
     .from(c)
     .where(

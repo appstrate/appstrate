@@ -353,16 +353,11 @@ export async function setConnectionAccess(
     .where(visibleTo(input))
     .limit(1);
   if (!read) throw connectionNotFound(connectionId);
-  // Resolved outside the transaction, on `db`: for each space the request would add.
-  const current = await db
-    .select({ spaceId: shares.spaceId })
-    .from(shares)
-    .where(eq(shares.connectionId, connectionId));
+  // Judged outside the transaction, on `db`, for every space named: which of them the change adds
+  // is known only under the row lock, where a concurrent withdrawal may have turned a kept share
+  // into an added one.
   const refusals = new Map<string, ApiError | null>();
-  for (const spaceId of difference(
-    requested.spaceIds,
-    current.map((share) => share.spaceId),
-  )) {
+  for (const spaceId of requested.spaceIds) {
     assertAdmittedTarget(caller, spaceId);
     refusals.set(spaceId, await shareRefusal(caller, read.orgId, read.integrationId, spaceId));
   }
@@ -402,16 +397,18 @@ export async function setConnectionAccess(
         throw invalidShareTarget(`'${missing}' is not a team space of this organization`);
       }
     }
-    // The gates of an added share, in the item door's lock order, before the row.
-    const gated = new Set<string>();
-    const gate = async (spaceId: string) => {
-      if (gated.has(spaceId)) return;
-      gated.add(spaceId);
-      await lockMintingClientThenSpaces(tx, read.orgId, read.clientRef, [spaceId], () =>
-        assertConnectionShareable(tx, connectionId, spaceId),
-      );
-    };
-    for (const spaceId of refusals.keys()) await gate(spaceId);
+    // The gates of a share into each space named, in the item door's lock order, before the row.
+    await lockMintingClientThenSpaces(
+      tx,
+      read.orgId,
+      read.clientRef,
+      requested.spaceIds,
+      async () => {
+        for (const spaceId of requested.spaceIds) {
+          await assertConnectionShareable(tx, connectionId, spaceId);
+        }
+      },
+    );
     const row = await lockVisible(tx, input);
     const actions = connectionActions(row, caller, false, member?.role);
     if (!actions.includes("share")) {
@@ -450,13 +447,8 @@ export async function setConnectionAccess(
     }
     const added = difference(after.spaceIds, before.spaceIds);
     const removed = difference(before.spaceIds, after.spaceIds);
+    // Added spaces are among those named (`keepUnnameable` keeps the others as they were).
     for (const spaceId of added) {
-      // A concurrent withdrawal may have turned a kept share into an added one.
-      if (!refusals.has(spaceId)) {
-        assertAdmittedTarget(caller, spaceId);
-        refusals.set(spaceId, await shareRefusal(caller, read.orgId, read.integrationId, spaceId));
-        await gate(spaceId);
-      }
       const refusal = refusals.get(spaceId);
       if (refusal) throw refusal;
       if (row.spaceId !== null && row.spaceId !== spaceId) {
@@ -465,9 +457,6 @@ export async function setConnectionAccess(
         );
       }
     }
-    // With the axis off, only the shares the credential names are withdrawn; turning it on
-    // withdraws them all, as the axis covers them.
-    if (!after.allTeamSpaces) for (const spaceId of removed) assertAdmittedTarget(caller, spaceId);
 
     const covered = await allTeamSpaceIds(tx, row);
     const { left, entered } = reachDiff(
