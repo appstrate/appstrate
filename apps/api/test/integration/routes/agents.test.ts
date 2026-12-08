@@ -30,11 +30,8 @@ import {
   getSystemModels,
   initSystemModelProviderKeys,
 } from "../../../src/services/model-registry.ts";
-import {
-  getPackageSettingsInForce,
-  activatePackage,
-  updateSpacePackage,
-} from "../../../src/services/space-packages.ts";
+import { activatePackage, updateSpacePackage } from "../../../src/services/space-packages.ts";
+import { getPackageSettingsInForce } from "../../../src/services/package-settings.ts";
 import { createVersionFromDraft } from "../../../src/services/package-versions.ts";
 import { _setRunLimitsForTesting } from "../../../src/services/run-limits.ts";
 import { assertDbCount, expectDbViolation } from "../../helpers/assertions.ts";

@@ -321,7 +321,7 @@ export interface paths {
         head?: never;
         /**
          * Set agent model override
-         * @description Set a model override and optional generation defaults for this agent. Pass a model ID or null to revert to org default; null generation settings inherit runtime defaults. The model ID must name a system model preset or an org model owned by the organization — unknown or cross-org IDs are rejected with 404. Merge semantics (RFC 7396): an absent `generation` keeps the stored settings, reconciled against the selected model. While the organization's level names a model and this space names none, generation settings come from the organization's level: sent here they are a 400 on `generation`, and the stored ones are cleared. Generation settings this space stored before the organization named a model stay stored, ignored while it names one, and are in force again if it clears it.
+         * @description Set a model override and optional generation defaults for this agent. Pass a model ID, or null to inherit the organization's choice for this agent, else the organization-wide default; null generation settings inherit runtime defaults. The model ID must name a system model preset or an org model owned by the organization — unknown or cross-org IDs are rejected with 404. Merge semantics (RFC 7396): an absent `generation` keeps the stored settings, reconciled against the selected model. While the organization's level names a model and this space names none, generation settings come from the organization's level: sent here they are a 400 on `generation`, and any write here leaving this space naming no model clears the ones it stored. Until such a write, those this space stored before the organization named a model stay stored, ignored while it names one, and are in force again if it clears it.
          */
         patch: operations["setAgentModel"];
         trace?: never;
@@ -1829,7 +1829,7 @@ export interface paths {
         };
         /**
          * List the connections the caller can use for an integration
-         * @description Returns the connections the caller can use from this space — the same set the runtime resolver picks from: the caller's own that reach the space (space-scoped ones of this space, and every org-scoped one), unless the space blocks member connections for this integration (`block_user_connections`), in which case only those shared into it; **plus** every connection another member shares into the space. Oldest first. Rows the caller does not own carry `owner_name` and have `identity_claims` redacted to `null`. Every row carries `spaceId` and `shared_here`, and the owner's own rows also carry `shared_space_ids`, `origin_space_id` and `shareable_spaces`. Rows on this list carry `allowed_actions`.
+         * @description Returns the connections the caller can use from this space — the same set the runtime resolver picks from: the caller's own that reach the space (space-scoped ones of this space, and every org-scoped one), unless the space or its organization blocks member connections for this integration (`block_user_connections` at either level, which no permission lifts here), in which case only those shared into it; **plus** every connection another member shares into the space. Oldest first. Rows the caller does not own carry `owner_name` and have `identity_claims` redacted to `null`. Every row carries `spaceId` and `shared_here`, and the owner's own rows also carry `shared_space_ids`, `origin_space_id` and `shareable_spaces`. Rows on this list carry `allowed_actions`.
          */
         get: operations["listIntegrationConnections"];
         put?: never;
@@ -2070,7 +2070,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Toggle the per-(space, integration) block_user_connections gate (admin) */
+        /**
+         * Toggle the per-(space, integration) block_user_connections gate (admin)
+         * @description Sets this space's own block of members' own connections to the integration. The response's `block_user_connections` is the value stored for this space; the organization's block (`organization.block_user_connections`) is not changed here and still holds.
+         */
         patch: operations["updateIntegrationSettings"];
         trace?: never;
     };
@@ -3513,7 +3516,7 @@ export interface paths {
         };
         /**
          * Get the organization's settings of an agent or integration
-         * @description The settings stored for this package at the organization's level; a field none is stored for reads null (`values` {}, `block_user_connections` false). Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: blocked when either level blocks. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.
+         * @description The settings stored for this package at the organization's level; a field none is stored for reads null (`values` {}, `block_user_connections` false). Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` the organization's. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.
          */
         get: operations["getOrgPackageSettings"];
         put?: never;
@@ -3523,7 +3526,7 @@ export interface paths {
         head?: never;
         /**
          * Update the organization's settings of an agent or integration
-         * @description Merge semantics: an absent field is unchanged, null clears a nullable one; `values` is the one exception to RFC 7396, replaced whole rather than merged key by key. An agent takes `modelId`, `generation_config`, `proxyId`, `run_size` and `values`; an integration takes `block_user_connections`; a field of the other type is a 400 naming it. `modelId` must name a model of the organization or a system preset (404 otherwise); an absent `generation_config` keeps the stored one, reconciled against the model. `values` is held to the agent's input schema; the audit event names the input fields that changed, never their values. A body that changes nothing writes and audits nothing; one that leaves no setting stored deletes the row. No space's own settings change. Requires `org-agents:configure` for an agent, `org-integrations:configure` for an integration, neither ever granted to an API key, and a user credential unconfined to spaces (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: blocked when either level blocks. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.
+         * @description Merge semantics: an absent field is unchanged, null clears a nullable one; `values` is the one exception to RFC 7396, replaced whole rather than merged key by key. An agent takes `modelId`, `generation_config`, `proxyId`, `run_size` and `values`; an integration takes `block_user_connections`; a field of the other type is a 400 naming it. `modelId` must name a model of the organization or a system preset (404 otherwise); an absent `generation_config` keeps the stored one, reconciled against the model. `values` is held to the agent's input schema; the audit event names the input fields that changed, never their values. A body that changes nothing writes and audits nothing; one that leaves no setting stored deletes the row. No space's own settings change. Requires `org-agents:configure` for an agent, `org-integrations:configure` for an integration, neither ever granted to an API key, and a user credential unconfined to spaces (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` the organization's. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.
          */
         patch: operations["updateOrgPackageSettings"];
         trace?: never;
@@ -5833,7 +5836,7 @@ export interface paths {
         head?: never;
         /**
          * Configure how this space runs a placed package
-         * @description Update the model/proxy overrides and generation settings of a package PLACED in this space. Merge semantics (RFC 7396): an absent field is left unchanged, `null` clears a nullable one. Requires the package type's `configure` grant, personal space included: selecting a model spends the organization's budget. While the organization's level names a model and this space names none, generation settings come from the organization's level: sent here they are a 400 on `generation_config`, and the stored ones are cleared. Generation settings this space stored before the organization named a model stay stored, ignored while it names one, and are in force again if it clears it. There is no `enabled` field: activating and deactivating are their own acts, on `POST /api/spaces/{id}/packages` and `DELETE /api/spaces/{id}/packages/{scope}/{name}`, where the placement rule and the placement that may have to be created with it are stated once. Sending it is a `400`. There is no version field either: a placement carries no version — outside its home space a package runs its latest published version, and its draft runs for whoever can write it. The agent's stored input values are NOT settable here — use `PUT /api/agents/{scope}/{name}/input-settings`, which validates them against the manifest input schema.
+         * @description Update the model/proxy overrides and generation settings of a package PLACED in this space. Merge semantics (RFC 7396): an absent field is left unchanged, `null` clears a nullable one. Requires the package type's `configure` grant, personal space included: selecting a model spends the organization's budget. While the organization's level names a model and this space names none, generation settings come from the organization's level: sent here they are a 400 on `generation_config`, and a write of `modelId` or `generation_config` leaving this space naming no model clears the ones it stored. Until such a write, those this space stored before the organization named a model stay stored, ignored while it names one, and are in force again if it clears it. There is no `enabled` field: activating and deactivating are their own acts, on `POST /api/spaces/{id}/packages` and `DELETE /api/spaces/{id}/packages/{scope}/{name}`, where the placement rule and the placement that may have to be created with it are stated once. Sending it is a `400`. There is no version field either: a placement carries no version — outside its home space a package runs its latest published version, and its draft runs for whoever can write it. The agent's stored input values are NOT settable here — use `PUT /api/agents/{scope}/{name}/input-settings`, which validates them against the manifest input schema.
          */
         patch: operations["updateSpacePackage"];
         trace?: never;
@@ -5847,7 +5850,7 @@ export interface paths {
         };
         /**
          * Get the resolved per-space run configuration
-         * @description Returns the configuration applied when this space runs the given package: model override, generation settings, proxy override, and the stored input layer (editor values plus locked fields). It carries no version — which bytes run is decided per launch by the `version` selector, defaulting to the latest published version. Used by the CLI to reproduce a UI run without stitching together three separate calls; the UI uses the same source for its run-from-space flow.
+         * @description Returns the configuration applied when this space runs the given agent: model override, generation settings, proxy override, and the stored input layer (editor values plus locked fields). It carries no version — which bytes run is decided per launch by the `version` selector, defaulting to the latest published version. Used by the CLI to reproduce a UI run without stitching together three separate calls; the UI uses the same source for its run-from-space flow. 404 `package_not_placed` for a package that is not an agent placed in the space.
          */
         get: operations["getSpacePackageRunConfig"];
         put?: never;
@@ -7209,7 +7212,7 @@ export interface components {
             org_default_enforced: boolean;
             /** @description Whether the run's selection — a launch override, else the caller's member pin — is bound on top of the imposed set: true only under an admin pin with `allow_additional_connections`, and no enforced org default for the integration. `false` with nothing imposed (no floor to add to: the selection binds alone) and under a closed one (it is masked, and an override outside the set is `override_outranked`). */
             additional_connections_allowed: boolean;
-            /** @description Whether the caller may create a connection for this integration: holds `integrations:connect`, and either holds `integrations:configure` or the space does not block member connections. */
+            /** @description Whether the caller may create a connection for this integration: holds `integrations:connect`, and member connections are blocked at no level the caller does not lift (`integrations:configure` lifts the space's block, `org-integrations:configure` the organization's). */
             can_add_connection: boolean;
             /** @description Every connection accessible to the caller on an auth serving the agent's selected tools — the list a `must_choose_connection` 409 carries — least privilege first: by `scope_fit`, then fewest missing scopes, least excess beyond the agent's scopes and the auth's manifest `required_scopes`, fewest of those missed, fewest scopes granted, live before dead, then oldest first. An integration with no selection keeps every auth. */
             candidates: {
@@ -9953,7 +9956,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Model ID or null to use org default */
+                    /** @description Model ID, or null to inherit the organization's choice for this agent, else the organization-wide default */
                     modelId: string | null;
                     generation?: components["schemas"]["ModelGenerationSettings"] | null;
                 };
@@ -10241,7 +10244,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Proxy ID, "none" to opt out, or null for org default */
+                    /** @description Proxy ID, "none" to opt out, or null to inherit the organization's choice for this agent, else the org default */
                     proxyId: string | null;
                 };
             };
@@ -14958,9 +14961,9 @@ export interface operations {
                             /** @enum {string} */
                             source?: "local" | "system";
                             active?: boolean;
-                            /** @description Members' own connections are blocked in this space: the space or its organization blocks them. */
+                            /** @description This space's own block of members' own connections (`PATCH /api/integrations/{packageId}/settings`); the organization's is `organization.block_user_connections`, and the block in force is either. Holders of `integrations:configure` here lift the space's, holders of `org-integrations:configure` the organization's. */
                             block_user_connections?: boolean;
-                            /** @description The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it. */
+                            /** @description The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it; only holders of `org-integrations:configure` are exempt. */
                             organization?: {
                                 block_user_connections: boolean;
                             };
@@ -15804,9 +15807,9 @@ export interface operations {
                         default_tools?: string[] | "*";
                         allow_undeclared_tools: boolean;
                         active: boolean;
-                        /** @description Members' own connections are blocked in this space: the space or its organization blocks them. */
+                        /** @description This space's own block of members' own connections (`PATCH /api/integrations/{packageId}/settings`); the organization's is `organization.block_user_connections`, and the block in force is either. Holders of `integrations:configure` here lift the space's, holders of `org-integrations:configure` the organization's. */
                         block_user_connections: boolean;
-                        /** @description The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it. */
+                        /** @description The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it; only holders of `org-integrations:configure` are exempt. */
                         organization: {
                             block_user_connections: boolean;
                         };
@@ -16857,7 +16860,7 @@ export interface operations {
             };
             /** @description A malformed `spaceId` (`invalid_request`), or a personal-space target, a target that is not (or no longer) a space of the connection's org, or one the connection cannot serve — another space than its own for a space-scoped connection (`invalid_share_target`). */
             400: components["responses"]["ValidationError"];
-            /** @description The caller is not the owner of the connection; a credential bound to another space than the target; `integrations:connect` missing in the target space; or the target blocks user connections for the integration and the caller lacks `integrations:configure` there (`connection_blocked_by_admin`). */
+            /** @description The caller is not the owner of the connection; a credential bound to another space than the target; `integrations:connect` missing in the target space; or user connections to the integration are blocked there at a level the caller does not lift: the target space's block without `integrations:configure` there, the organization's without `org-integrations:configure` (`connection_blocked_by_admin`, whose `detail` names the level). */
             403: components["responses"]["Forbidden"];
             /** @description No connection with this id visible from this space: unknown, another integration's, or not reaching this space. */
             404: components["responses"]["NotFound"];
@@ -17742,9 +17745,9 @@ export interface operations {
                         default_tools?: string[] | "*";
                         allow_undeclared_tools: boolean;
                         active: boolean;
-                        /** @description Members' own connections are blocked in this space: the space or its organization blocks them. */
+                        /** @description This space's own block of members' own connections (`PATCH /api/integrations/{packageId}/settings`); the organization's is `organization.block_user_connections`, and the block in force is either. Holders of `integrations:configure` here lift the space's, holders of `org-integrations:configure` the organization's. */
                         block_user_connections: boolean;
-                        /** @description The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it. */
+                        /** @description The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it; only holders of `org-integrations:configure` are exempt. */
                         organization: {
                             block_user_connections: boolean;
                         };
@@ -19905,7 +19908,7 @@ export interface operations {
             /** @description A malformed `spaceId` (`invalid_request`), or a personal-space target, a target that is not (or no longer) a space of the connection's org, or one the connection cannot serve — another space than its own for a space-scoped connection (`invalid_share_target`). */
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
-            /** @description The credential's scope ceiling lacks `integrations:connect`; `integrations:connect` missing in the target space; or the target blocks user connections for the integration and the caller lacks `integrations:configure` there (`connection_blocked_by_admin`). */
+            /** @description The credential's scope ceiling lacks `integrations:connect`; `integrations:connect` missing in the target space; or user connections to the integration are blocked there at a level the caller does not lift: the target space's block without `integrations:configure` there, the organization's without `org-integrations:configure` (`connection_blocked_by_admin`, whose `detail` names the level). */
             403: components["responses"]["Forbidden"];
             /** @description No connection with this id that the caller owns inside its credential's binding. */
             404: components["responses"]["NotFound"];
@@ -20122,7 +20125,7 @@ export interface operations {
                             /** @description Whether this space is one member's personal space (always `private`, no other members) rather than a team space. */
                             personal: boolean;
                         };
-                        /** @description Ids of the integrations active in the current space that the caller has not connected and for which a connect flow can start (an `oauth2` auth needs a usable client), sorted by id. One whose only connection needs reconnection is not listed: it stays in `connections`, flagged `needs_reconnection`. Empty unless the caller holds `integrations:read` and `integrations:connect`; one whose member connections the space blocks is listed only under `integrations:configure`. */
+                        /** @description Ids of the integrations active in the current space that the caller has not connected and for which a connect flow can start (an `oauth2` auth needs a usable client), sorted by id. One whose only connection needs reconnection is not listed: it stays in `connections`, flagged `needs_reconnection`. Empty unless the caller holds `integrations:read` and `integrations:connect`; one whose member connections are blocked is listed only for a caller lifting the block: `integrations:configure` the space's, `org-integrations:configure` the organization's. */
                         connectable_integrations?: {
                             /** @description The entries, whole; empty when `truncated` is true. */
                             data: string[];

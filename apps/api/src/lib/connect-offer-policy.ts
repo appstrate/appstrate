@@ -16,8 +16,10 @@ import type { AppEnv } from "../types/index.ts";
 export interface ConnectOfferPolicy {
   /** Actor holds `integrations:connect` — may be handed a connect capability. */
   canConnect: boolean;
-  /** Actor holds `integrations:configure` — overrides `block_user_connections`. */
+  /** Actor holds `integrations:configure`: lifts the space's `block_user_connections`. */
   canConfigure: boolean;
+  /** Actor holds `org-integrations:configure`: lifts the organization's. */
+  canConfigureOrg: boolean;
   /** The caller is bound (`writesDelegated`): its links write and reconnect space-scope rows only. */
   delegated: boolean;
 }
@@ -38,6 +40,7 @@ export function connectOfferPolicyFromRequest(c: Context<AppEnv>): ConnectOfferP
   return {
     canConnect: permissions.has("integrations:connect"),
     canConfigure: permissions.has("integrations:configure"),
+    canConfigureOrg: permissions.has("org-integrations:configure"),
     delegated: writesDelegated(connectionPrincipal(c)),
   };
 }

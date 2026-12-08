@@ -11,7 +11,7 @@ import {
   listPinnedSlots,
   scopeFromActor,
 } from "./state/package-persistence.ts";
-import { getPackageSettingsInForce } from "./space-packages.ts";
+import { getPackageSettingsInForce } from "./package-settings.ts";
 import type { Actor } from "../lib/actor.ts";
 import { buildAgentPackage } from "./package-storage.ts";
 import { getLatestVersionInfo } from "./package-versions.ts";

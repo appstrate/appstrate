@@ -62,10 +62,9 @@ import {
 import { isAuthConnectable, readOAuthClientRegistrations } from "./reconnect-methods.ts";
 import { loadEffectiveToolCatalog } from "./integration-tool-catalog.ts";
 import {
-  readPackageSettingLayers,
-  resolvePackageSettings,
+  getPackageSettingsInForce,
   userConnectionsBlocked,
-  type PackageSettingsInForce,
+  type BlockLifts,
 } from "./package-settings.ts";
 import type { AfpsManifestAuth } from "./integration-manifest-helpers.ts";
 import {
@@ -982,23 +981,6 @@ export async function isPackageActiveHere(scope: SpaceScope, packageId: string):
 }
 
 // ---------------------------------------------------------------------------
-// The settings a package runs with in a space: its own row, else its
-// organization's (`services/package-settings.ts` states the rule).
-// ---------------------------------------------------------------------------
-
-/**
- * The settings a package runs with in the space: the space's row, else the organization's, field
- * by field. The org boundary is in the query, so another organization's package yields defaults.
- */
-export async function getPackageSettingsInForce(
-  scope: SpaceScope,
-  packageId: string,
-): Promise<PackageSettingsInForce> {
-  const { space, organization } = await readPackageSettingLayers(scope, packageId);
-  return resolvePackageSettings(space, organization);
-}
-
-// ---------------------------------------------------------------------------
 // Resolved run-config — single source of truth for both the UI's per-space
 // agent run and the CLI's `appstrate run @scope/agent` invocation. The
 // CLI reads this endpoint after profile resolution to reproduce the UI
@@ -1011,10 +993,10 @@ export async function getPackageSettingsInForce(
 // ---------------------------------------------------------------------------
 
 /**
- * The run configuration of `(spaceId, packageId)`: the settings it runs with there
- * ({@link getPackageSettingsInForce}), empty when neither level stores any. `null` when the
- * package is not placed in the space — the caller (route or CLI) decides whether that is a 404 or
- * a "no inheritance, fall back to flags + defaults" signal.
+ * The run configuration of the agent `packageId` in the space: the settings it runs with there
+ * ({@link getPackageSettingsInForce}), empty when neither level stores any. `null` when it is not
+ * an agent placed in the space — the caller (route or CLI) decides whether that is a 404 or a "no
+ * inheritance, fall back to flags + defaults" signal.
  *
  * `input` republishes the effective stored input values and the space's locks — layer 2 of
  * `services/input-resolution.ts`. The CLI needs them because `appstrate run
@@ -1032,6 +1014,7 @@ export async function getResolvedRunConfig(
     .where(
       and(
         eq(packages.id, packageId),
+        eq(packages.type, "agent"),
         orgOrSystemFilter(scope.orgId),
         placementReadFilter(scope.spaceId),
       ),
@@ -1241,14 +1224,14 @@ function wholeOrWithheld<T>(entries: T[]): { data: T[]; truncated: boolean; tota
  * The integrations active here, outside the runtime-bound ones, that `connected` does not name,
  * in two lists sorted by id, each whole or withheld. `connectable`: those for which a connect flow
  * can start ({@link isAuthConnectable} on at least one auth), empty unless the caller `canConnect`;
- * one whose members' connections the space blocks is left out unless the caller `canConfigure`, as
- * connection creation refuses it. `unauthenticated`: those declaring no auths (AFPS §7.2), which
+ * one blocking members' own connections at a level the caller does not lift (`lifts`) is left out,
+ * as connection creation refuses it. `unauthenticated`: those declaring no auths (AFPS §7.2), which
  * bind no connection and so appear in neither `connected` nor `connectable`.
  */
 export async function listUnconnectedIntegrations(
   scope: SpaceScope,
   connected: ReadonlySet<string>,
-  opts: { canConnect: boolean; canConfigure: boolean },
+  opts: { canConnect: boolean; lifts: BlockLifts },
 ): Promise<{
   connectable: { data: string[]; truncated: boolean; total: number };
   unauthenticated: { data: UnauthenticatedIntegration[]; truncated: boolean; total: number };
@@ -1295,7 +1278,7 @@ export async function listUnconnectedIntegrations(
     : [];
   const authenticatedIds = authenticated.map(({ row }) => row.id);
   const [blocked, registrations] = await Promise.all([
-    opts.canConfigure || authenticatedIds.length === 0
+    authenticatedIds.length === 0
       ? []
       : db
           .select({ id: packages.id })
@@ -1303,7 +1286,7 @@ export async function listUnconnectedIntegrations(
           .where(
             and(
               inArray(packages.id, authenticatedIds),
-              userConnectionsBlocked(scope.spaceId, packages.id),
+              userConnectionsBlocked(scope.spaceId, packages.id, opts.lifts),
             ),
           ),
     authenticatedIds.length === 0

@@ -46,7 +46,7 @@ import {
   lockMintingClient,
   lockMintingClientThenSpaces,
 } from "./integration-connections.ts";
-import { isUserConnectionCreationBlocked } from "./integration-connection-resolver.ts";
+import { blockLiftsOf, userConnectionsBlockedBy } from "./package-settings.ts";
 import {
   keepUnnameable,
   normalizeAccess,
@@ -150,9 +150,9 @@ function assertAdmittedTarget(caller: ConnectionCaller, spaceId: string): void {
 }
 
 /**
- * Why the caller may not share into `spaceId` (`integrations:connect` there, and the space not
- * blocking personal connections of the integration unless the caller configures it), or `null`.
- * Read on `db`: the target's permissions and gate resolve outside the transaction.
+ * Why the caller may not share into `spaceId` (`integrations:connect` there, and personal
+ * connections of the integration not blocked there at a level the caller does not lift), or
+ * `null`. Read on `db`: the target's permissions and gate resolve outside the transaction.
  */
 async function shareRefusal(
   caller: ConnectionCaller,
@@ -164,15 +164,20 @@ async function shareRefusal(
   if (!permissions.has("integrations:connect")) {
     return forbidden(`Sharing into space '${spaceId}' requires integrations:connect there`);
   }
-  if (
-    !permissions.has("integrations:configure") &&
-    (await isUserConnectionCreationBlocked(spaceId, integrationId))
-  ) {
+  const blockedBy = await userConnectionsBlockedBy(
+    spaceId,
+    integrationId,
+    blockLiftsOf(permissions),
+  );
+  if (blockedBy) {
     return new ApiError({
       status: 403,
       code: "connection_blocked_by_admin",
       title: "Connection Blocked by Admin",
-      detail: `Personal connections to '${integrationId}' are disabled in space '${spaceId}': only a principal with integrations:configure there may share one into it.`,
+      detail:
+        blockedBy === "space"
+          ? `Personal connections to '${integrationId}' are disabled in space '${spaceId}': only a principal with integrations:configure there may share one into it.`
+          : `Personal connections to '${integrationId}' are disabled by the organization in every space: only a principal with org-integrations:configure may share one into space '${spaceId}'.`,
     });
   }
   return null;
@@ -549,8 +554,8 @@ interface ShareTargetSpace {
 /**
  * Per row the caller may share (`share` action), the spaces it may be shared into: those the
  * caller sees holding `integrations:connect` (within what its credential may name) that
- * the row reaches and that do not block its integration's personal connections, unless the caller
- * also configures them there. One listing and one query per org, never one per row or space.
+ * the row reaches and that do not block its integration's personal connections at a level the
+ * caller does not lift. One listing and one query per org, never one per row or space.
  */
 export async function shareableSpaces(
   caller: ConnectionCaller,
@@ -581,10 +586,10 @@ export async function shareableSpaces(
           spaceIds: shareableIn({
             spaceIds: targets.map((space) => space.id),
             configures: new Set(
-              targets
-                .filter((space) => space.permissions.has("integrations:configure"))
-                .map((space) => space.id),
+              targets.filter((space) => blockLiftsOf(space.permissions).space).map((s) => s.id),
             ),
+            // An org-level permission: every space's set carries it alike.
+            configuresOrg: targets.some((space) => blockLiftsOf(space.permissions).organization),
           }),
         })
         .from(c)

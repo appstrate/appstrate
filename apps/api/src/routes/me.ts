@@ -111,6 +111,7 @@ import {
   listActiveSkills,
   listUnconnectedIntegrations,
 } from "../services/space-packages.ts";
+import { blockLiftsOf } from "../services/package-settings.ts";
 import { homeWireForCaller, packageAccessSpaces } from "../lib/package-access.ts";
 import { listRecentForActor } from "../services/state/runs.ts";
 import { VIEW_AS_HEADER, canReadRuns } from "@appstrate/core/permissions";
@@ -605,7 +606,7 @@ router.get("/context", optionalSpaceContext(), async (c) => {
           new Set(usable.map((entry) => entry.integration_package_id)),
           {
             canConnect: permissions.has("integrations:connect"),
-            canConfigure: permissions.has("integrations:configure"),
+            lifts: blockLiftsOf(permissions),
           },
         )),
       }))

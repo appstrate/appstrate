@@ -56,13 +56,13 @@ import {
   mergeSystemAndDb,
   buildUpdateSet,
   scopedWhere,
-  createDefaultPointer,
   isInvalidTextRepresentation,
   isUniqueViolation,
   inTransaction,
   type DbOrTx,
   type Tx,
 } from "../lib/db-helpers.ts";
+import { createDefaultPointer } from "./org-default-pointer.ts";
 import { mapFetchErrorToTestResult } from "../lib/network-error.ts";
 import { getModelProvider, isOAuthModelProvider } from "./model-providers/registry.ts";
 import { listedModelIds } from "./model-providers/model-listing.ts";

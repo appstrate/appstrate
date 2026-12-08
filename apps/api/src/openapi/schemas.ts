@@ -263,6 +263,11 @@ export const ORG_SETTINGS_PROPERTIES = {
   },
 };
 
+/** Generation settings stored for an agent at one level; `null`: none. */
+export const NULLABLE_GENERATION = {
+  oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
+} as const;
+
 /**
  * The two members of the per-space input layer, shared by the
  * `AgentInputSettings` component (below), by `AgentDetail.input`, and by the
@@ -2850,7 +2855,7 @@ export const schemas = {
       can_add_connection: {
         type: "boolean",
         description:
-          "Whether the caller may create a connection for this integration: holds `integrations:connect`, and either holds `integrations:configure` or the space does not block member connections.",
+          "Whether the caller may create a connection for this integration: holds `integrations:connect`, and member connections are blocked at no level the caller does not lift (`integrations:configure` lifts the space's block, `org-integrations:configure` the organization's).",
       },
       candidates: {
         type: "array",

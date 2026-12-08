@@ -29,7 +29,8 @@ import {
   extractRunAgentDenorm,
 } from "./run-pipeline.ts";
 import { getPackageDisplayName, orgOrSystemFilter } from "../lib/package-helpers.ts";
-import { assertScheduleAgentActive, getPackageSettingsInForce } from "./space-packages.ts";
+import { assertScheduleAgentActive } from "./space-packages.ts";
+import { getPackageSettingsInForce } from "./package-settings.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
 import { resolveAndValidateScheduleInput } from "./input-resolution.ts";
 import { withoutLockedFields } from "@appstrate/core/input-resolution";

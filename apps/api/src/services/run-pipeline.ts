@@ -175,7 +175,7 @@ interface RunPipelineParams {
  *
  * Returns the launch response's `warnings`. The per-space run settings
  * (model, generation config, proxy) are read by each origin from the
- * `PackageSettingsInForce` it already loaded to resolve the input
+ * settings in force (`getPackageSettingsInForce`) it already loaded to resolve the input
  * layers — projecting them back through here only duplicated that read.
  *
  * Connection overrides are forwarded to readiness so a caller that

@@ -13,9 +13,9 @@ import type { OrgProxyInfo, TestResult } from "@appstrate/shared-types";
 import {
   mergeSystemAndDb,
   buildUpdateSet,
-  createDefaultPointer,
   isInvalidTextRepresentation,
 } from "../lib/db-helpers.ts";
+import { createDefaultPointer } from "./org-default-pointer.ts";
 import { toISORequired } from "../lib/date-helpers.ts";
 import { mapFetchErrorToTestResult } from "../lib/network-error.ts";
 

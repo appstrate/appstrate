@@ -50,8 +50,10 @@ import {
   resolveModelCascade,
   validateGenerationOverride,
 } from "../services/org-models.ts";
-import { getPackageSettingsInForce } from "../services/space-packages.ts";
-import type { PackageSettingsInForce } from "../services/package-settings.ts";
+import {
+  getPackageSettingsInForce,
+  type SpacePackageSettings,
+} from "../services/package-settings.ts";
 import { resolveAndValidateScheduleInput } from "../services/input-resolution.ts";
 import { getPackage } from "../services/package-catalog.ts";
 import { resolveAgentRunVersion } from "../services/agent-version-resolver.ts";
@@ -230,7 +232,7 @@ function movedDependencyOverrides(
 function assertScheduleTargetValid(args: {
   /** The agent at the version every fire replays ({@link scheduledDefinition}). */
   definition: LoadedPackage;
-  packageSettings: PackageSettingsInForce;
+  packageSettings: SpacePackageSettings;
   input: Record<string, unknown> | undefined;
 }): void {
   const inputSchema = args.definition.manifest.input?.schema;

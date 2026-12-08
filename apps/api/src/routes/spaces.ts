@@ -1018,7 +1018,7 @@ export function createSpacesRouter() {
           status: 404,
           code: "package_not_placed",
           title: "Package Not Placed",
-          detail: `Package '${packageId}' is not placed in this space`,
+          detail: `No agent '${packageId}' is placed in this space`,
         });
       }
       return c.json(resolved);

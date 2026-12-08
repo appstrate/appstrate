@@ -33,7 +33,7 @@
 import { and, eq, or, inArray, isNull } from "drizzle-orm";
 import { dedupeLabel } from "@appstrate/core/dedupe-label";
 import { db } from "@appstrate/db/client";
-import { integrationPins, spaces } from "@appstrate/db/schema";
+import { integrationPins } from "@appstrate/db/schema";
 import type {
   IntegrationConnectionRow as ConnectionRow,
   IntegrationPinRow as PinRow,
@@ -75,7 +75,6 @@ import {
 import { ApiError, type ResolutionFieldError, type ValidationFieldError } from "../lib/errors.ts";
 import { actorFromIds, actorOwns, type Actor } from "../lib/actor.ts";
 import { CONNECTION_LABEL_MAX } from "../lib/connection-label.ts";
-import { userConnectionsBlocked } from "./package-settings.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import {
   fetchIntegrationManifest,
@@ -1284,25 +1283,4 @@ async function loadPins(
       ),
     );
   return rows;
-}
-
-/**
- * Used at POST /api/integration-connections — refuses non-admin actors
- * when the space or its organization sets block_user_connections on the integration.
- * Surfaced as a permission check, not a resolution error, because it
- * fires *before* the connection exists. The predicate is the one
- * resolution applies ({@link userConnectionsBlocked}). `enabled` is
- * deliberately NOT required — a lock on a switched-off integration is
- * still the space's call.
- */
-export async function isUserConnectionCreationBlocked(
-  spaceId: string,
-  integrationId: string,
-): Promise<boolean> {
-  // In WHERE position, unlike a select field, drizzle qualifies the predicate's columns.
-  const rows = await db
-    .select({ id: spaces.id })
-    .from(spaces)
-    .where(and(eq(spaces.id, spaceId), userConnectionsBlocked(spaceId, integrationId)));
-  return rows.length > 0;
 }

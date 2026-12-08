@@ -33,7 +33,7 @@ import {
 } from "@appstrate/db/schema";
 import { seedShares } from "../../helpers/connection-shares.ts";
 import { insertShadowPackage } from "../../../src/services/inline-run.ts";
-import { getPackageSettingsInForce } from "../../../src/services/space-packages.ts";
+import { getPackageSettingsInForce } from "../../../src/services/package-settings.ts";
 import { _setRunLimitsForTesting } from "../../../src/services/run-limits.ts";
 import type { AgentManifest } from "../../../src/types/index.ts";
 

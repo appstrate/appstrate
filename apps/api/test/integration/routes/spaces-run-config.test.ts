@@ -112,6 +112,23 @@ describe("GET /api/spaces/:id/packages/:scope/:name/run-config", () => {
     expect(body.code).toBe("package_not_placed");
   });
 
+  it("returns 404 for a placed package that is not an agent", async () => {
+    for (const type of ["integration", "skill"] as const) {
+      await seedPackage({
+        orgId: ctx.orgId,
+        id: `@testorg/${type}`,
+        type,
+        homeSpaceId: ctx.defaultSpaceId,
+      });
+      const res = await app.request(
+        `/api/spaces/${ctx.defaultSpaceId}/packages/@testorg/${type}/run-config`,
+        { headers: authHeaders(ctx) },
+      );
+      expect(res.status).toBe(404);
+      expect(((await res.json()) as { code: string }).code).toBe("package_not_placed");
+    }
+  });
+
   it("emits the empty shape for a package placed at home with no settings at either level", async () => {
     await seedPackage({
       orgId: ctx.orgId,

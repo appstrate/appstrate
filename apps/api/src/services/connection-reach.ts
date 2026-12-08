@@ -7,7 +7,8 @@
  * space only. Each is bounded by the reach of the client that minted it (`client_ref`,
  * `services/oauth-client-reach.ts`): a row never serves a space its client does not reach. Within
  * that reach, an actor uses their own rows and the rows shared into the space;
- * `block_user_connections` (the space's or the organization's, `userConnectionsBlocked`) restricts their own rows to the shared ones and those made in the space
+ * `block_user_connections` (the space's or the organization's, `userConnectionsBlocked`, which
+ * nothing lifts at binding) restricts their own rows to the shared ones and those made in the space
  * (`coalesce(space_id, origin_space_id)`: they passed its creation gate, or predate the block).
  *
  * Every predicate is over the unaliased `integration_connections` table.
@@ -234,6 +235,8 @@ export interface ConnectionCaller {
   canShareAllTeamSpaces?: (orgId: string) => boolean;
   /** Holds `integrations:configure` in `spaceId`. */
   governs: boolean;
+  /** Holds `org-integrations:configure`, acting from `spaceId` (false from none). */
+  configuresOrg: boolean;
   /** The credential may name this space at all (its pin, its allowlist): a share's target must be one. */
   admitsSpace: (spaceId: string) => boolean;
   /** The caller's permissions in one space of `orgId` (empty outside it). */
@@ -242,22 +245,31 @@ export interface ConnectionCaller {
   spacesSeen: (orgId: string, orgRole: OrgRole | undefined) => Promise<SpaceSeen[]>;
 }
 
-/** Where the owner may share: `integrations:connect` there; `configures` also holds `configure`. */
+/**
+ * Where the owner may share: `integrations:connect` there. `configures`: the spaces where it also
+ * holds `integrations:configure`; `configuresOrg`: it holds `org-integrations:configure`.
+ */
 interface ShareTargets {
   spaceIds: string[];
   configures: ReadonlySet<string>;
+  configuresOrg: boolean;
 }
 
 /**
  * Of `t.spaceIds`, those the row may be shared into: it reaches the space, and personal connections
- * of its integration are not blocked there unless the owner also configures it.
+ * of its integration are not blocked there at a level the owner does not lift.
  */
 export function shareableIn(t: ShareTargets): SQL<string[]> {
   return spacesWhere(t.spaceIds, (spaceId) =>
     and(
       connectionInSpace(spaceId),
       sql`EXISTS (SELECT 1 FROM ${spaces} WHERE ${spaces.id} = ${spaceId} AND ${spaces.ownerUserId} IS NULL)`,
-      t.configures.has(spaceId) ? sql`TRUE` : not(userConnectionsBlocked(spaceId, c.integrationId)),
+      not(
+        userConnectionsBlocked(spaceId, c.integrationId, {
+          space: t.configures.has(spaceId),
+          organization: t.configuresOrg,
+        }),
+      ),
     )!,
   );
 }

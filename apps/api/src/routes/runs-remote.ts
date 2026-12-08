@@ -69,7 +69,7 @@ import { createRun } from "../services/run-creation.ts";
 import { resolveRunnerContext } from "../lib/runner-context.ts";
 import { resolveRegistryAgent } from "../services/registry-run-resolver.ts";
 import { validateInput } from "../services/schema.ts";
-import { getPackageSettingsInForce } from "../services/space-packages.ts";
+import { getPackageSettingsInForce } from "../services/package-settings.ts";
 import { resolveEffectiveInput } from "../services/input-resolution.ts";
 import { resolveRunPreflight } from "../services/run-pipeline.ts";
 import { launchSpacesLookup } from "../lib/launch-spaces.ts";

@@ -55,7 +55,7 @@ import {
   placementReadFilter,
   placementRowJoin,
 } from "./package-placement.ts";
-import { effectiveSettingsSql, orgSettingsJoin } from "./package-settings.ts";
+import { orgSettingsJoin, userConnectionsBlockedBy } from "./package-settings.ts";
 import { isUuid, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import { inIds } from "../lib/sql-lists.ts";
 import { clientInOrg, spacesClientsReach } from "./oauth-client-reach.ts";
@@ -153,7 +153,6 @@ import { codeUnitOrder, lockIntegrationGovernances } from "./integration-pins-se
 import {
   actorIdentityOf,
   candidateOf,
-  isUserConnectionCreationBlocked,
   proxyRequirement,
   resolveConnections,
   toLaunchOverrides,
@@ -260,11 +259,12 @@ export interface ReconnectTarget {
 /**
  * Authorize a credential write before the interactive, direct or run-offered connect flow starts.
  * An existing connection must be the caller's own in the requested scope. Only a creation is
- * subject to the space's block, which an integration governor may override.
+ * subject to the block of each level, which its governor lifts (`canConfigure` the space's,
+ * `canConfigureOrg` the organization's).
  */
 export async function connectTarget(
   input: { spaceId: string; integrationId: string; authKey: string; connectionId?: string },
-  writer: { actor: Actor; delegated: boolean; canConfigure: boolean },
+  writer: { actor: Actor; delegated: boolean; canConfigure: boolean; canConfigureOrg: boolean },
 ): Promise<ReconnectTarget | null> {
   if (input.connectionId) {
     const target = await readReconnectTarget({
@@ -276,15 +276,16 @@ export async function connectTarget(
     assertDelegatedReconnect(writer.delegated, target.spaceId, input.spaceId);
     return target;
   }
-  if (
-    !writer.canConfigure &&
-    (await isUserConnectionCreationBlocked(input.spaceId, input.integrationId))
-  ) {
+  const blockedBy = await userConnectionsBlockedBy(input.spaceId, input.integrationId, {
+    space: writer.canConfigure,
+    organization: writer.canConfigureOrg,
+  });
+  if (blockedBy) {
     throw new ApiError({
       status: 403,
       code: "connection_blocked_by_admin",
       title: "Connection Blocked by Admin",
-      detail: `Creation of personal connections to '${input.integrationId}' is disabled by an admin of this space. Use the shared connection instead.`,
+      detail: `Creation of personal connections to '${input.integrationId}' is disabled ${blockedBy === "space" ? "by an admin of this space" : "by the organization, in every space"}. Use the shared connection instead.`,
     });
   }
   return null;
@@ -836,9 +837,9 @@ interface IntegrationActivation {
   active: boolean;
   /** Why the integration is placed in the space (`placementVia`); `null`: it is not placed there. */
   via: PlacementVia | null;
-  /** Members' own connections are blocked there: by the space or by its organization. */
+  /** The space's own block of members' own connections. */
   blockUserConnections: boolean;
-  /** The organization's block alone, which the space cannot lift. */
+  /** The organization's block, which holds in every space. */
   organizationBlocksUserConnections: boolean;
 }
 
@@ -866,7 +867,7 @@ export async function resolveIntegrationActivations(
       packageId: spacePackages.packageId,
       enabled: spacePackages.enabled,
       placedByOffer: spacePackages.placedByOffer,
-      blockUserConnections: effectiveSettingsSql.blockUserConnections,
+      blockUserConnections: spacePackages.blockUserConnections,
       organizationBlocks: orgPackageSettings.blockUserConnections,
     })
     .from(packages)

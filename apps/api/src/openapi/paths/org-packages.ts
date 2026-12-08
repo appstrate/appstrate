@@ -2,6 +2,7 @@
 
 import { RUN_SIZES } from "@appstrate/db/schema";
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
+import { NULLABLE_GENERATION } from "../schemas.ts";
 
 /**
  * The organization's level of a package's settings (org context, no `X-Space-Id`): every space
@@ -11,17 +12,13 @@ import { STD_RESPONSE_HEADERS } from "../headers.ts";
 const INHERITANCE =
   "Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. " +
   "The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; " +
-  "locks are the space's alone. `block_user_connections`: blocked when either level blocks.";
+  "locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` the organization's.";
 
 const packageParams = [
   { $ref: "#/components/parameters/XOrgId" },
   { $ref: "#/components/parameters/PackageScope" },
   { $ref: "#/components/parameters/PackageName" },
 ] as const;
-
-const NULLABLE_GENERATION = {
-  oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
-};
 
 const NULLABLE_RUN_SIZE = { type: ["string", "null"], enum: [...RUN_SIZES, null] };
 

@@ -15,7 +15,7 @@ import {
 } from "../services/state/runs.ts";
 import { resolveAgentRunVersion, versionRefOf } from "../services/agent-version-resolver.ts";
 import { parseRequestInput, type ParsedInput } from "../services/input-parser.ts";
-import { getPackageSettingsInForce } from "../services/space-packages.ts";
+import { getPackageSettingsInForce } from "../services/package-settings.ts";
 import { deleteRunWorkspace } from "../services/run-workspace-storage.ts";
 import { asJSONSchemaObject } from "@appstrate/core/form";
 import { abortRun } from "../services/run-tracker.ts";

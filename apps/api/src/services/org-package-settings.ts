@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The organization's level of a package's settings (`org_package_settings`): read and written
- * here, resolved against a space's own in `package-settings.ts`. Writing never touches a space's
- * row. One row, one fact: a write leaving every field at its default deletes the row.
+ * The organization's level of a package's settings (`org_package_settings`), resolved against a
+ * space's own in `package-settings.ts`. One row, one fact: a write leaving every default deletes it.
  */
 
 import { and, eq } from "drizzle-orm";
@@ -52,9 +51,8 @@ export async function readOrgPackageSettings(
 }
 
 /**
- * Merge `patch` into the organization's level, under the `packages` row (`FOR SHARE`, step 1 of
- * the lock order in `oauth-clients.ts`) then the settings row. Returns both states; equal when
- * the patch changed nothing, in which case nothing was written.
+ * Merge `patch` into the organization's level under the `packages` row (`FOR SHARE`, step 1 of
+ * `oauth-clients.ts`'s lock order), then the settings row. Both states, equal if nothing was written.
  */
 export async function updateOrgPackageSettings(
   orgId: string,
@@ -82,7 +80,6 @@ export async function updateOrgPackageSettings(
       eq(orgPackageSettings.orgId, orgId),
       eq(orgPackageSettings.packageId, packageId),
     );
-    // One row, one fact: a level at every default holds no row, the one inserted above included.
     if (Bun.deepEquals(after, emptyOrgSettings())) {
       await tx.delete(orgPackageSettings).where(where);
       return { before, after };

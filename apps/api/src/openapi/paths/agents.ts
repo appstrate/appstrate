@@ -2,7 +2,7 @@
 
 import { STD_RESPONSE_HEADERS, REQUEST_ID_ONLY_HEADERS } from "../headers.ts";
 import { agentNotActiveContent } from "../responses.ts";
-import { AGENT_INPUT_SETTINGS_PROPERTIES } from "../schemas.ts";
+import { AGENT_INPUT_SETTINGS_PROPERTIES, NULLABLE_GENERATION } from "../schemas.ts";
 import { ORG_READ_REACH } from "../parameters.ts";
 import { SPACE_ID_RE } from "@appstrate/db/ids";
 import { RUN_SIZES } from "@appstrate/db/schema";
@@ -306,10 +306,6 @@ const AGENT_PROXY_RESPONSE = {
   },
 } as const;
 
-const NULLABLE_GENERATION = {
-  oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
-} as const;
-
 /** The model-setting resource of an agent in a space: GET and PATCH …/model. */
 const AGENT_MODEL_RESPONSE = {
   type: "object",
@@ -467,7 +463,8 @@ export const agentsPaths = {
               properties: {
                 proxyId: {
                   type: ["string", "null"],
-                  description: 'Proxy ID, "none" to opt out, or null for org default',
+                  description:
+                    'Proxy ID, "none" to opt out, or null to inherit the organization\'s choice for this agent, else the org default',
                 },
               },
               additionalProperties: false,
@@ -781,7 +778,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "Set agent model override",
       description:
-        "Set a model override and optional generation defaults for this agent. Pass a model ID or null to revert to org default; null generation settings inherit runtime defaults. The model ID must name a system model preset or an org model owned by the organization — unknown or cross-org IDs are rejected with 404. Merge semantics (RFC 7396): an absent `generation` keeps the stored settings, reconciled against the selected model. While the organization's level names a model and this space names none, generation settings come from the organization's level: sent here they are a 400 on `generation`, and the stored ones are cleared. Generation settings this space stored before the organization named a model stay stored, ignored while it names one, and are in force again if it clears it.",
+        "Set a model override and optional generation defaults for this agent. Pass a model ID, or null to inherit the organization's choice for this agent, else the organization-wide default; null generation settings inherit runtime defaults. The model ID must name a system model preset or an org model owned by the organization — unknown or cross-org IDs are rejected with 404. Merge semantics (RFC 7396): an absent `generation` keeps the stored settings, reconciled against the selected model. While the organization's level names a model and this space names none, generation settings come from the organization's level: sent here they are a 400 on `generation`, and any write here leaving this space naming no model clears the ones it stored. Until such a write, those this space stored before the organization named a model stay stored, ignored while it names one, and are in force again if it clears it.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -798,7 +795,8 @@ export const agentsPaths = {
               properties: {
                 modelId: {
                   type: ["string", "null"],
-                  description: "Model ID or null to use org default",
+                  description:
+                    "Model ID, or null to inherit the organization's choice for this agent, else the organization-wide default",
                 },
                 generation: {
                   oneOf: [

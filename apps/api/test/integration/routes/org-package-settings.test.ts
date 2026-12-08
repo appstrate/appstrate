@@ -32,6 +32,7 @@ import {
   seedPackage,
   seedSchedule,
   seedSpace,
+  seedSpaceMember,
   seedSpacePackage,
   seedUnreachableSpace,
 } from "../../helpers/seed.ts";
@@ -568,15 +569,101 @@ describe("every space inherits the organization's level", () => {
     expect(await orgRow(AGENT)).toMatchObject({ modelId: null, runSize: "s" });
     expect(await orgRow(OTHER)).toBeUndefined();
   });
+
+  it("keeps the organization's generation settings when its model's configuration is deleted, for the org-wide default", async () => {
+    const configId = await seedModelConfigFor(ctx.orgId, "anthropic");
+    const modelC = await createOrgModel(
+      ctx.orgId,
+      "Doomed",
+      "claude-sonnet-4-5",
+      ctx.user.id,
+      configId,
+    );
+    const res = await patch(AGENT, {
+      modelId: modelC,
+      generation_config: { reasoning_level: "low" },
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+    const deleted = await app.request(`/api/model-configs/${configId}`, {
+      method: "DELETE",
+      headers: orgOnlyHeaders(ctx),
+    });
+    expect(deleted.status, await deleted.clone().text()).toBeLessThan(300);
+    expect(await orgRow(AGENT)).toMatchObject({
+      modelId: null,
+      generationConfig: { reasoning_level: "low" },
+    });
+
+    // No level names a model: the generation settings go with the org-wide default, as a
+    // space's own do.
+    const run = await launchedRun();
+    expect(run.modelId).toBe(modelA);
+    expect(run.generationConfig).toEqual({ reasoning_level: "low" });
+  });
 });
 
 describe("a block at either level blocks a member's own connection", () => {
-  const connect = (member: TestContext) =>
+  const connect = (member: TestContext, spaceId = ctx.defaultSpaceId) =>
     app.request(`/api/integrations/${INTEGRATION}/auths/api/connect/fields`, {
       method: "POST",
-      headers: { ...authHeaders(member), "Content-Type": "application/json" },
+      headers: {
+        ...authHeaders(member, { "X-Space-Id": spaceId }),
+        "Content-Type": "application/json",
+      },
       body: JSON.stringify({ credentials: { api_key: "secret" } }),
     });
+
+  /** `connect` refused with the block of `level`. */
+  async function expectBlocked(res: Response, level: "space" | "organization") {
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as { code: string; detail: string };
+    expect(body.code).toBe("connection_blocked_by_admin");
+    expect(body.detail).toContain(level === "space" ? "this space" : "the organization");
+  }
+
+  /** An org-scoped connection of `owner`'s, made in `originSpaceId`. */
+  async function ownConnection(owner: TestContext, originSpaceId: string): Promise<string> {
+    const [row] = await db
+      .insert(integrationConnections)
+      .values({
+        integrationId: INTEGRATION,
+        authKey: "api",
+        accountId: `acct-${owner.user.id}`,
+        orgId: ctx.orgId,
+        spaceId: null,
+        originSpaceId,
+        userId: owner.user.id,
+        credentialsEncrypted: "x",
+        label: "Own",
+      })
+      .returning({ id: integrationConnections.id });
+    return row!.id;
+  }
+
+  const share = (owner: TestContext, connectionId: string, from: string, into: string) =>
+    app.request(`/api/integrations/${INTEGRATION}/connections/${connectionId}/shares/${into}`, {
+      method: "PUT",
+      headers: authHeaders(owner, { "X-Space-Id": from }),
+    });
+
+  /** The spaces `owner`'s connection is offered to be shared into, listed from `from`. */
+  async function shareableSpaces(owner: TestContext, connectionId: string, from: string) {
+    const res = await app.request(`/api/integrations/${INTEGRATION}/connections`, {
+      headers: authHeaders(owner, { "X-Space-Id": from }),
+    });
+    const { data } = (await res.json()) as {
+      data: { id: string; shareable_spaces?: { id: string }[] }[];
+    };
+    return (data.find((row) => row.id === connectionId)?.shareable_spaces ?? []).map((s) => s.id);
+  }
+
+  /** A team space placing the integration, where `member` holds `role`. */
+  async function teamSpace(member: TestContext, role: "admin" | "builder"): Promise<string> {
+    const team = await seedSpace({ orgId: ctx.orgId, name: `Team ${role}` });
+    await seedSpacePackage(team.id, INTEGRATION);
+    await seedSpaceMember({ spaceId: team.id, userId: member.user.id, presetRole: role });
+    return team.id;
+  }
 
   const connections = () =>
     db
@@ -605,20 +692,71 @@ describe("a block at either level blocks a member's own connection", () => {
     expect(((await res.json()) as { code: string }).code).toBe("connection_blocked_by_admin");
     expect(await connections()).toHaveLength(0);
 
-    // The space's own flag is off; the detail reports the effective block and its level.
+    // Each level's own flag: the space's off, the organization's on.
     const detail = await app.request(`/api/integrations/${INTEGRATION}`, {
       headers: authHeaders(ctx),
     });
     expect(await detail.json()).toMatchObject({
-      block_user_connections: true,
+      block_user_connections: false,
+      organization: { block_user_connections: true },
+    });
+    const list = await app.request(`/api/integrations?id=${INTEGRATION}`, {
+      headers: authHeaders(ctx),
+    });
+    expect(((await list.json()) as { data: unknown[] }).data[0]).toMatchObject({
+      block_user_connections: false,
       organization: { block_user_connections: true },
     });
   });
 
-  it("blocks when the space blocks", async () => {
+  it("holds the organization's block for a member administering their own personal space", async () => {
+    const member = await memberContext(ctx, "member");
+    const personal = await ensurePersonalSpaceFor(ctx.orgId, member.user.id);
+    await seedSpacePackage(personal.id, INTEGRATION);
+    // The personal space's own block is lifted by its administrator, the member.
+    await seedSpacePackage(personal.id, INTEGRATION, { blockUserConnections: true });
+    expect((await connect(member, personal.id)).status).toBeLessThan(300);
+
+    await seedSpacePackage(personal.id, INTEGRATION, { blockUserConnections: false });
+    await patch(INTEGRATION, { block_user_connections: true });
+    await expectBlocked(await connect(member, personal.id), "organization");
+
+    // Nor may they share their own connection into a team space they administer.
+    const team = await teamSpace(member, "admin");
+    const own = await ownConnection(member, personal.id);
+    expect(await shareableSpaces(member, own, personal.id)).not.toContain(team);
+    const res = await share(member, own, personal.id, team);
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as { code: string; detail: string };
+    expect(body.code).toBe("connection_blocked_by_admin");
+    expect(body.detail).toContain("org-integrations:configure");
+  });
+
+  it("holds the organization's block for a team space's builder", async () => {
+    const member = await memberContext(ctx, "member");
+    const team = await teamSpace(member, "builder");
+    await patch(INTEGRATION, { block_user_connections: true });
+    await expectBlocked(await connect(member, team), "organization");
+  });
+
+  it("lets an organization administrator connect and share under the organization's block", async () => {
+    await patch(INTEGRATION, { block_user_connections: true });
+    const admin = await memberContext(ctx, "admin");
+    expect((await connect(admin)).status).toBeLessThan(300);
+
+    const team = await seedSpace({ orgId: ctx.orgId, name: "Team" });
+    await seedSpacePackage(team.id, INTEGRATION);
+    const own = await ownConnection(ctx, ctx.defaultSpaceId);
+    expect(await shareableSpaces(ctx, own, ctx.defaultSpaceId)).toContain(team.id);
+    expect((await share(ctx, own, ctx.defaultSpaceId, team.id)).status).toBeLessThan(300);
+  });
+
+  it("blocks when the space blocks, except for who configures the space", async () => {
     await setSpaceBlock(true);
     const member = await memberContext(ctx, "member");
-    expect((await connect(member)).status).toBe(403);
+    await expectBlocked(await connect(member), "space");
+    const spaceAdmin = await memberContext(ctx, "member", "admin");
+    expect((await connect(spaceAdmin)).status).toBeLessThan(300);
 
     // Lifted at both levels: the member connects.
     await setSpaceBlock(false);

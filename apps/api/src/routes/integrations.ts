@@ -801,6 +801,7 @@ function connectWriter(c: Context<AppEnv>) {
     actor: principal.actor,
     delegated: writesDelegated(principal),
     canConfigure: canConfigureIntegrations(c),
+    canConfigureOrg: canConfigureIntegrations(c, true),
   };
 }
 
@@ -2291,6 +2292,7 @@ export function connectionCaller(c: Context<AppEnv>, spaceId: string | null): Co
         ? ceilingAllows(c, "integrations:connect")
         : (c.get("permissions")?.has("integrations:connect") ?? false),
     governs: spaceId !== null && canConfigureIntegrations(c),
+    configuresOrg: spaceId !== null && canConfigureIntegrations(c, true),
     // `integrations:connect` is already `canConnect`, which `connectionActions` requires first.
     // Consent to every space is not given by a credential confined to some of them.
     canShareAllTeamSpaces: (orgId) =>
