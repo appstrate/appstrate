@@ -14,6 +14,7 @@ import {
   inheritedValue,
   inheritOptionLabel,
   inheritsGeneration,
+  initialModelDraft,
   orgModelBody,
   spaceModelBody,
 } from "../setting-level";
@@ -154,5 +155,20 @@ describe("effectiveProxyId", () => {
     );
     expect(effectiveProxyId({ proxyId: null, organization: { proxyId: null } })).toBeNull();
     expect(effectiveProxyId(undefined)).toBeNull();
+  });
+});
+
+describe("initialModelDraft", () => {
+  const stale = { modelId: null, generation: { temperature: 0.2 } };
+
+  it("drops the hidden stored generation of a space inheriting the organization's model", () => {
+    expect(initialModelDraft("space", stale, "m_org")).toEqual({ modelId: null, generation: {} });
+  });
+
+  it("keeps the stored draft where the generation settings are the level's own", () => {
+    expect(initialModelDraft("space", stale, null)).toEqual(stale);
+    const own = { modelId: "m_1", generation: { temperature: 0.2 } };
+    expect(initialModelDraft("space", own, "m_org")).toEqual(own);
+    expect(initialModelDraft("organization", stale, "m_org")).toEqual(stale);
   });
 });

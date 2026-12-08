@@ -3,16 +3,10 @@
 import type { TFunction } from "i18next";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 
-/**
- * Where an agent's or an integration's settings are edited: the organization's level, which every
- * space inherits (« Tous les espaces »), or the working space's own.
- */
+/** Where settings are edited: the organization's level (« Tous les espaces »), or the working space's. */
 export type SettingLevel = "space" | "organization";
 
-/**
- * What a model, proxy or run size left unset at `level` falls back to: in a space, the
- * organization's choice for the package, else its default; at the organization's level, its default.
- */
+/** What an unset model, proxy or run size falls back to: in a space the organization's choice, else its default. */
 export function inheritedValue<T>(
   level: SettingLevel,
   organization: T | null,
@@ -21,11 +15,7 @@ export function inheritedValue<T>(
   return level === "space" ? (organization ?? orgDefault) : orgDefault;
 }
 
-/**
- * The inherit option of a model, proxy or run size select, naming what it inherits (`inherited`,
- * from {@link inheritedValue}; null when nothing): « Hériter de l’organisation (X) » in a space,
- * « Hériter (X) » at the organization's level.
- */
+/** The inherit option of a select, naming what it inherits (« Hériter de l’organisation (X) » in a space). */
 export function inheritOptionLabel(
   t: TFunction,
   level: SettingLevel,
@@ -41,9 +31,8 @@ export function inheritOptionLabel(
 }
 
 /**
- * Whether a model left unset at `level` takes its generation settings from the organization:
- * they come from the level naming the model, so a space inheriting the organization's own model
- * sets none (the server refuses any sent there).
+ * Generation settings come from the level naming the model: a space inheriting the organization's
+ * model sets none (the server refuses any sent there).
  */
 export function inheritsGeneration(
   level: SettingLevel,
@@ -54,9 +43,20 @@ export function inheritsGeneration(
 }
 
 /**
- * A space's model write from the editor's draft: no generation setting clears them, and none is
- * sent while the space inherits them (see {@link inheritsGeneration}).
+ * The editor's draft at mount. An inheriting space's stored generation settings are hidden
+ * behind the organization's, so they must not seed a draft a later model pick would reconcile.
  */
+export function initialModelDraft(
+  level: SettingLevel,
+  stored: { modelId: string | null; generation: ModelGenerationSettings },
+  organizationModelId: string | null,
+): { modelId: string | null; generation: ModelGenerationSettings } {
+  return inheritsGeneration(level, stored.modelId, organizationModelId)
+    ? { modelId: stored.modelId, generation: {} }
+    : stored;
+}
+
+/** A space's model write: no generation setting clears them, and none is sent while inheriting. */
 export function spaceModelBody(
   draft: { modelId: string | null; generation: ModelGenerationSettings },
   organizationModelId: string | null,
@@ -67,7 +67,7 @@ export function spaceModelBody(
   return { modelId: draft.modelId, generation: sends ? draft.generation : null };
 }
 
-/** The organization's model write from the editor's draft: no generation setting clears them. */
+/** The organization's model write: no generation setting clears them. */
 export function orgModelBody(draft: {
   modelId: string | null;
   generation: ModelGenerationSettings;
@@ -85,12 +85,7 @@ interface SpaceModelRead {
   organization: { modelId: string | null; generation: ModelGenerationSettings | null };
 }
 
-/**
- * The model and generation settings a run in the space starts from, before the org-wide default
- * (`null` model): the space's model, else the organization's; the generation settings of the level
- * naming the model, else the space's own, else the organization's. The server's rule,
- * `resolvePackageSettings`.
- */
+/** The server's `resolvePackageSettings`: the model and generation settings a run in the space starts from. */
 export function effectiveModelSetting(read: SpaceModelRead | undefined): {
   modelId: string | null;
   generation: ModelGenerationSettings | null;
@@ -107,7 +102,7 @@ export function effectiveModelSetting(read: SpaceModelRead | undefined): {
   };
 }
 
-/** The proxy a run in the space starts from, before the org-wide default: its own, else the organization's. */
+/** The proxy a run in the space starts from: its own, else the organization's. */
 export function effectiveProxyId(
   read: { proxyId: string | null; organization: { proxyId: string | null } } | undefined,
 ): string | null {

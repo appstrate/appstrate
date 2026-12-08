@@ -1277,7 +1277,7 @@
   "permissions.label.spaces.write": "Create and edit spaces",
   "permissions.label.spaces.delete": "Delete spaces",
   "permissions.label.llm-proxy.call": "Call the configured models through the platform",
-  "permissions.label.org-integrations.configure": "Configure integration OAuth clients for the whole organization",
+  "permissions.label.org-integrations.configure": "Configure integration OAuth clients and block connection creation for the whole organization",
   "permissions.label.org-agents.configure": "Configure the agent settings every space inherits",
   "permissions.label.oauth-clients.read": "View OAuth clients",
   "permissions.label.oauth-clients.write": "Create and edit OAuth clients",

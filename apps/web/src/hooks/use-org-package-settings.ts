@@ -12,11 +12,7 @@ import { usePermissions } from "./use-permissions";
 
 const SETTINGS = "/api/org-packages/{scope}/{name}/settings";
 
-/**
- * The level a package's settings sections edit: the organization's in « Tous les espaces », where
- * `orgPermission` writes them (read-only without it), else the working space's, whose sections
- * open only to whoever configures them there.
- */
+/** The level settings sections edit: the organization's in « Tous les espaces » (`orgPermission` writes), else the space's. */
 export function useSettingLevel(orgPermission: string): {
   level: SettingLevel;
   canWrite: boolean;
@@ -43,11 +39,7 @@ export function useOrgPackageSettings(packageId: string | undefined, enabled = t
   );
 }
 
-/**
- * Merges into the organization's settings of `packageId`, an agent or an integration (absent
- * unchanged, null clears). Every space read of that type carrying the organization's value
- * (`organization`) is refreshed with it.
- */
+/** Merges into the organization's settings of `packageId`, refreshing every space read carrying them. */
 export function useUpdateOrgPackageSettings(packageId: string, type: "agent" | "integration") {
   const qc = useQueryClient();
   const mutation = $api.useMutation("patch", SETTINGS, {

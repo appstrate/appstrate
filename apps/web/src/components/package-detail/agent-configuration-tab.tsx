@@ -47,6 +47,7 @@ import {
 import {
   inheritedValue,
   inheritsGeneration,
+  initialModelDraft,
   inheritOptionLabel,
   spaceModelBody,
   orgModelBody,
@@ -322,7 +323,13 @@ function ModelSectionEditor({
   const setAgentModel = useSetAgentModel(packageId);
   const setOrgModel = useUpdateOrgPackageSettings(packageId, "agent");
   const pending = setAgentModel.isPending || setOrgModel.isPending;
-  const draft = useSettingDraft({ modelId: initialModelId, generation: initialGeneration });
+  const draft = useSettingDraft(
+    initialModelDraft(
+      level,
+      { modelId: initialModelId, generation: initialGeneration },
+      organizationModelId,
+    ),
+  );
   const { modelId, generation } = draft.value;
 
   // Unfiltered on purpose — see the same call in `run-overrides-panel.tsx`:

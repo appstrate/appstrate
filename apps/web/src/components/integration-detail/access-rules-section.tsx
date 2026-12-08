@@ -27,7 +27,7 @@ export function AccessRulesSection({
   scopeSets,
 }: {
   packageId: string;
-  /** In force in the working space: it or its organization blocks members' own connections. */
+  /** The working space's own block of members' own connections. */
   blocked: boolean;
   blockedByOrganization: boolean;
   existingOnly?: boolean;
@@ -57,7 +57,7 @@ export function AccessRulesSection({
   );
 }
 
-/** The working space's block, or the organization's it cannot lift. */
+/** The working space's own block, or the organization's it cannot lift. */
 function SpaceBlockToggle({
   packageId,
   blocked,
