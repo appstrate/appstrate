@@ -63,7 +63,7 @@ import { enterSpaceById } from "../middleware/space-context.ts";
 import { isUserPrincipal } from "../lib/principal.ts";
 import {
   activatePackage,
-  activationWarnings,
+  activationWarningsIn,
   assertPlacedForSettings,
   deactivatePackage,
   listSpacePackages,
@@ -885,8 +885,9 @@ export function createSpacesRouter() {
       {
         object: "space_package",
         ...activation.placement,
-        warnings: await activationWarnings(
-          scope,
+        warnings: await activationWarningsIn(
+          scope.orgId,
+          [scope.spaceId],
           data.packageId,
           activation.placement.package_type,
         ),

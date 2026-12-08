@@ -26,7 +26,6 @@ import { assertImportedType, readExpectedImportType } from "../lib/import-type.t
 import {
   activatePackage,
   activatePackageWithin,
-  activationWarnings,
   activationWarningsIn,
 } from "../services/space-packages.ts";
 import { listPackageShares, revokePackageShare, sharePackage } from "../services/package-shares.ts";
@@ -2151,7 +2150,7 @@ export function createPackagesRouter() {
     // set by the recipient must not leak the target's integration state.
     const warnings =
       enabled && view.enabled
-        ? await activationWarnings({ orgId, spaceId }, packageId, pkg.type)
+        ? await activationWarningsIn(orgId, [spaceId], packageId, pkg.type)
         : [];
     return c.json({ object: "package_share", ...view, warnings }, 201);
   });
@@ -2536,7 +2535,7 @@ export function createPackagesRouter() {
       ...collectAgentImportWarnings(manifest),
       ...collectLoginCriteriaWarnings(manifest),
       ...(activated
-        ? await activationWarnings({ orgId, spaceId }, packageId, packageType)
+        ? await activationWarningsIn(orgId, [spaceId], packageId, packageType)
         : []
       ).map((w) => w.message),
     ];

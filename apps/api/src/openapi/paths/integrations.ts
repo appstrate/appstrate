@@ -48,7 +48,7 @@ export const connectionAccessOperation = {
     "404": { $ref: "#/components/responses/NotFound" },
     "409": {
       description:
-        "`connection_pinned`: an admin pin or an org default of a space the change stops serving names the connection; `end_user_connection_not_shareable`; `connection_owner_without_access`: the owner no longer reaches a space added",
+        "`connection_pinned`: an admin pin or an org default of a space the change stops serving names the connection; `end_user_connection_not_shareable`; `connection_owner_without_access`: the owner no longer reaches a space added; `client_reach_too_narrow`: the OAuth client that minted the connection does not reach a space of `space_ids` (`space_ids` of the problem lists them); `connection_modified_concurrently`: a reconnect replaced the connection's OAuth client while the change was judged (nothing written: reload and retry)",
       headers: STD_RESPONSE_HEADERS,
       content: {
         "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
@@ -1434,7 +1434,7 @@ const connectionShareDeleteDescription =
 
 export const connectionSharePutConflicts = {
   description:
-    "Sharing an end user's connection (`end_user_connection_not_shareable`), sharing it into a space its owning member no longer reaches (`connection_owner_without_access`), or into a team space while `all_team_spaces` reaches them all (`space_covered_by_axis`)",
+    "Sharing an end user's connection (`end_user_connection_not_shareable`), sharing it into a space its owning member no longer reaches (`connection_owner_without_access`), into a space the OAuth client that minted it does not reach (`client_reach_too_narrow`), or into a team space while `all_team_spaces` reaches them all (`space_covered_by_axis`); `connection_modified_concurrently`: a reconnect replaced the connection's OAuth client while the change was judged (nothing written: reload and retry)",
   headers: STD_RESPONSE_HEADERS,
   content: problemJson,
 } as const;

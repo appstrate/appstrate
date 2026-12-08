@@ -402,18 +402,9 @@ export async function activatePackageWithin(
 export type ActivationWarning = ResolutionFieldError & { required: boolean };
 
 /**
- * Declared integrations of an agent not active in `spaceId` (`[]` for any other
- * `type`); activates nothing, since that opens credentials to the space.
+ * Declared integrations of an agent not active in each of `spaceIds`, in order (`[]` for any other
+ * `type`), the manifest read once; activates nothing, since that opens credentials to the space.
  */
-export async function activationWarnings(
-  scope: SpaceScope,
-  packageId: string,
-  type: PackageType,
-): Promise<ActivationWarning[]> {
-  return activationWarningsIn(scope.orgId, [scope.spaceId], packageId, type);
-}
-
-/** {@link activationWarnings} for each of `spaceIds` in order, the agent's manifest read once. */
 export async function activationWarningsIn(
   orgId: string,
   spaceIds: readonly string[],

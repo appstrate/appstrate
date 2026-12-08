@@ -15,7 +15,11 @@ import { orgPackageOffers, packages, schedules, spacePackages, spaces } from "@a
 import { forbidden, invalidRequest, notFound } from "../lib/errors.ts";
 import { assertHasPublishedVersion, lockPlaceablePackage, placePackage } from "./space-packages.ts";
 import type { ActivationWarning, PlacementAuthority } from "./space-packages.ts";
-import { isActiveByDefault, isActiveEverywhereByDefault } from "./package-activation.ts";
+import {
+  activeByDefaultSql,
+  isActiveByDefault,
+  isActiveEverywhereByDefault,
+} from "./package-activation.ts";
 import {
   listOrgOffers,
   offerReachesBeyond,
@@ -35,6 +39,7 @@ import {
   reachDiff,
   reachesKind,
   sameAccess,
+  spaceKind,
   type ReachAccess,
   type SpaceKind,
 } from "./space-reach.ts";
@@ -44,7 +49,8 @@ const standingRow = alias(spacePackages, "standing_row");
 /**
  * Retract the packages matching `offered` from the spaces matching `lost` their offer no longer
  * reaches, under the organization row lock: offer rows go and armed schedules are disabled there,
- * a row-less space included; the home and the space's own rows stay. The caller removes the jobs.
+ * a row-less space included; the home, the space's own rows and a package the deployment activates
+ * by default (it still runs there) stay. The caller removes the jobs.
  */
 async function retractOffers(
   tx: Tx,
@@ -72,6 +78,7 @@ async function retractOffers(
     .where(
       and(
         offered,
+        not(activeByDefaultSql()),
         or(isNull(packages.homeSpaceId), ne(spaces.id, packages.homeSpaceId)),
         not(offerReachesSpaceSql(spaces.id, packages.id)),
         or(
@@ -86,7 +93,7 @@ async function retractOffers(
 }
 
 /**
- * The team spaces outside the home holding a placement of their own (a row not placed by the offer):
+ * The team spaces outside the home holding a placement of their own ({@link isExplicitPlacement}):
  * the spaces `PUT …/access` names in `space_ids`, in id order.
  */
 export async function listExplicitPlacements(
@@ -94,24 +101,22 @@ export async function listExplicitPlacements(
   orgId: string,
   pkg: { id: string; source: string | null; homeSpaceId: string | null },
 ): Promise<string[]> {
-  if (pkg.source === "system") return [];
   const rows = await tx
-    .select({ spaceId: spacePackages.spaceId })
+    .select({
+      spaceId: spacePackages.spaceId,
+      placedByOffer: spacePackages.placedByOffer,
+      ownerUserId: spaces.ownerUserId,
+    })
     .from(spacePackages)
     .innerJoin(spaces, eq(spaces.id, spacePackages.spaceId))
-    .where(
-      and(
-        eq(spacePackages.packageId, pkg.id),
-        eq(spaces.orgId, orgId),
-        eq(spacePackages.placedByOffer, false),
-        isNull(spaces.ownerUserId),
-        pkg.homeSpaceId === null ? undefined : ne(spacePackages.spaceId, pkg.homeSpaceId),
-      ),
-    );
-  return rows.map((row) => row.spaceId).sort();
+    .where(and(eq(spacePackages.packageId, pkg.id), eq(spaces.orgId, orgId)));
+  return rows
+    .filter((row) => isExplicitPlacement(pkg, { ...row, kind: spaceKind(row) }))
+    .map((row) => row.spaceId)
+    .sort();
 }
 
-/** {@link listExplicitPlacements}' filter, for rows already loaded. A system package's rows are never an audience. */
+/** Is `row` a placement of the space's own, outside the home? A system package's rows never are. */
 export function isExplicitPlacement(
   pkg: { source: string | null; homeSpaceId: string | null },
   row: { spaceId: string; placedByOffer: boolean; kind: SpaceKind },

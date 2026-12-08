@@ -282,7 +282,7 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
   ActivationWarnings:
     "`warnings` envelope merged by allOf into the activation and share success bodies (PackageAccess carries it inline); its items are ActivationWarning, no shared-type",
   ActivationWarning:
-    "ResolutionFieldError narrowed to `integration_not_active` | `integration_not_offered` plus the agent's `required` flag; built by activationWarnings in services/space-packages.ts and offerClosureWarnings in services/package-org-offers.ts, no shared-type",
+    "ResolutionFieldError narrowed to `integration_not_active` | `integration_not_offered` plus the agent's `required` flag; built by activationWarningsIn in services/space-packages.ts and offerClosureWarnings in services/package-org-offers.ts, no shared-type",
   RunAndWaitResult:
     "MCP `run_and_wait` structuredContent and outputSchema; projected by @appstrate/core/run-and-wait-client, no shared-type",
   RunAndWaitPending: "RunAndWaitResult branch for `done: false`; no shared-type",

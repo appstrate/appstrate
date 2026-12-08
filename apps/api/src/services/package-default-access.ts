@@ -41,24 +41,18 @@ export async function applyFirstPublishDefaultAccess(
   tx: Tx,
   packageId: string,
 ): Promise<DefaultAccess | null> {
-  // Type and organization never change: an unlocked read spares every other publish the lock.
   const [pkg] = await tx
-    .select({ type: packages.type, orgId: packages.orgId })
+    .select({ orgId: packages.orgId, homeSpaceId: packages.homeSpaceId, source: packages.source })
     .from(packages)
-    .where(eq(packages.id, packageId))
-    .limit(1);
-  if (!pkg || pkg.type !== "integration" || pkg.orgId === null) return null;
-  const { orgId } = pkg;
-
-  const [home] = await tx
-    .select({ homeSpaceId: packages.homeSpaceId, source: packages.source })
-    .from(packages)
-    .where(eq(packages.id, packageId))
+    .where(
+      and(eq(packages.id, packageId), eq(packages.type, "integration"), isNotNull(packages.orgId)),
+    )
     .limit(1)
-    // Excludes the doors' FOR SHARE and the writers' FOR UPDATE, not the foreign-key checks.
+    // Type and organization never change, so only an organization's integration is locked: other
+    // publishes take no lock. Excludes the doors' FOR SHARE and the writers' FOR UPDATE.
     .for("no key update", { of: packages });
-  if (!home || home.homeSpaceId === null) return null;
-  const { homeSpaceId } = home;
+  if (!pkg || pkg.orgId === null || pkg.homeSpaceId === null) return null;
+  const { orgId, homeSpaceId } = pkg;
 
   await lockOrganizationRow(tx, orgId);
   // Read after the organization lock: a personal/team conversion flips the kind under that lock.
@@ -76,7 +70,7 @@ export async function applyFirstPublishDefaultAccess(
     .where(eq(organizations.id, orgId))
     .limit(1);
   const memberRole = defaultPersonalSpaceRole("member", personalSpaceDefaultRef(org!));
-  if (!spacePermissions(memberRole).has(packagePermission(pkg.type, "write"))) return null;
+  if (!spacePermissions(memberRole).has(packagePermission("integration", "write"))) return null;
 
   const [written] = await tx
     .insert(orgPackageOffers)
@@ -86,7 +80,7 @@ export async function applyFirstPublishDefaultAccess(
   if (!written) return null;
   const spaceIds = await listExplicitPlacements(tx, orgId, {
     id: packageId,
-    source: home.source,
+    source: pkg.source,
     homeSpaceId,
   });
   // No offer stood before, so the default enters exactly the personal spaces.

@@ -372,27 +372,40 @@ describe("PUT /api/packages/{scope}/{name}/access: who may offer", () => {
     expect((await withdraw(authHeaders(ctx), "@offers/bundled")).status).toBe(200);
   });
 
-  it("narrows an existing offer on a package the deployment already activates everywhere, and refuses widening it", async () => {
+  it("narrows an existing offer on a package the deployment already activates everywhere, keeping it where it runs, and refuses widening it", async () => {
+    const bundled = "@offers/bundled";
     await seedPackage({
-      id: "@offers/bundled",
+      id: bundled,
       orgId: null,
-      type: "skill",
+      type: "agent",
       source: "system",
-      draftManifest: { name: "@offers/bundled", version: "1.0.0", type: "skill" },
+      draftManifest: { name: bundled, version: "1.0.0", type: "agent" },
     });
-    await seedOrgOffer(ctx.orgId, "@offers/bundled", {
-      allPersonalSpaces: true,
-      allTeamSpaces: true,
+    await seedOrgOffer(ctx.orgId, bundled, { allPersonalSpaces: true, allTeamSpaces: true });
+    const configured = await teamSpace("Configured");
+    await db.insert(spacePackages).values({
+      spaceId: configured,
+      packageId: bundled,
+      enabled: false,
+      placedByOffer: true,
     });
-    const narrowed = await offer(authHeaders(ctx), "@offers/bundled", PERSONAL);
+    const rowless = await armedIn(teamId, bundled);
+    const onRow = await armedIn(configured, bundled);
+
+    const narrowed = await offer(authHeaders(ctx), bundled, PERSONAL);
     expect(narrowed.status, await narrowed.clone().text()).toBe(200);
-    expect(await offerRows("@offers/bundled")).toMatchObject([
+    expect(await offerRows(bundled)).toMatchObject([
       { allPersonalSpaces: true, allTeamSpaces: false },
     ]);
-    await expectProblem(await offer(authHeaders(ctx), "@offers/bundled", EVERYWHERE), 400, {
+    expect(await activeIn(teamId, bundled)).toBe(true);
+    expect(await rowIn(configured, bundled)).toMatchObject({ enabled: false, placedByOffer: true });
+    for (const schedule of [rowless, onRow]) {
+      expect(await scheduleOf(schedule.id)).toMatchObject({ enabled: true });
+    }
+    await expectProblem(await offer(authHeaders(ctx), bundled, EVERYWHERE), 400, {
       code: "invalid_request",
     });
-    expect(await offerRows("@offers/bundled")).toMatchObject([
+    expect(await offerRows(bundled)).toMatchObject([
       { allPersonalSpaces: true, allTeamSpaces: false },
     ]);
   });
@@ -1333,6 +1346,41 @@ describe("converting an orphaned personal space to a team space", () => {
     });
     expect(await activeIn(member.personalSpaceId, SHARED)).toBe(true);
     expect(await scheduleOf(shared.id)).toMatchObject({ enabled: true });
+  });
+
+  it("leaves a package the deployment activates by default running, its schedules armed", async () => {
+    const bundled = "@offers/bundled";
+    await seedPackage({
+      id: bundled,
+      orgId: null,
+      type: "agent",
+      source: "system",
+      draftManifest: { name: bundled, version: "1.0.0", type: "agent" },
+    });
+    await seedOrgOffer(ctx.orgId, bundled, { allPersonalSpaces: true, allTeamSpaces: false });
+    const configured = await principal("member");
+    await db.insert(spacePackages).values({
+      spaceId: configured.personalSpaceId,
+      packageId: bundled,
+      enabled: false,
+      placedByOffer: true,
+    });
+    await removeMember(member);
+    await removeMember(configured);
+    const rowless = await armedIn(member.personalSpaceId, bundled);
+    const onRow = await armedIn(configured.personalSpaceId, bundled);
+
+    await convert(member.personalSpaceId);
+    await convert(configured.personalSpaceId);
+
+    expect(await activeIn(member.personalSpaceId, bundled)).toBe(true);
+    expect(await rowIn(configured.personalSpaceId, bundled)).toMatchObject({
+      enabled: false,
+      placedByOffer: false,
+    });
+    for (const schedule of [rowless, onRow]) {
+      expect(await scheduleOf(schedule.id)).toMatchObject({ enabled: true });
+    }
   });
 
   it("leaves a package offered to every team space where it is", async () => {

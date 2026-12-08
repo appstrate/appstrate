@@ -126,28 +126,32 @@ export function placementVia(
 }
 
 /**
- * The rule, in SQL. Expects a LEFT JOIN of `spacePackages` on (package, the
- * space asked about) — `placementRowJoin` (`services/package-placement.ts`) —
- * and takes that same space as `spaceId` (a value, or a column of the outer
- * query), against which the organization's offer is read. A query that omits it loses the row half silently rather than loudly: every
- * package falls back to the deployment default, which is not the same question.
- *
- * The `IN (…)` list is the runtime-bound integration ids, read from memory at
- * query-build time: it is a boot-time constant (a handful of ids), so inlining
- * it costs nothing and keeps the default identical to the in-memory twin
- * instead of approximating it with `source = 'system'`.
+ * {@link isActiveByDefault} in SQL, over the `packages` row. The `IN (…)` list is the runtime-bound
+ * integration ids, read from memory at query-build time: a boot-time constant (a handful of ids),
+ * so inlining it keeps the default identical to the in-memory twin instead of approximating it
+ * with `source = 'system'`.
  */
-export function activeHereSql(spaceId: string | AnyPgColumn) {
+export function activeByDefaultSql() {
   const runtimeBound = [...activeWithoutRowIntegrationIds()];
-  const systemDefault = or(
+  return or(
     and(ne(packages.type, "integration"), eq(packages.source, "system")),
     and(
       eq(packages.type, "integration"),
       runtimeBound.length > 0 ? inArray(packages.id, runtimeBound) : sql`false`,
     ),
-  );
+  )!;
+}
+
+/**
+ * The rule, in SQL. Expects a LEFT JOIN of `spacePackages` on (package, the
+ * space asked about) — `placementRowJoin` (`services/package-placement.ts`) —
+ * and takes that same space as `spaceId` (a value, or a column of the outer
+ * query), against which the organization's offer is read. A query that omits it loses the row half silently rather than loudly: every
+ * package falls back to the deployment default, which is not the same question.
+ */
+export function activeHereSql(spaceId: string | AnyPgColumn) {
   return or(
     and(isNotNull(spacePackages.packageId), eq(spacePackages.enabled, true)),
-    and(isNull(spacePackages.packageId), or(systemDefault, offerReachesSpaceSql(spaceId))),
+    and(isNull(spacePackages.packageId), or(activeByDefaultSql(), offerReachesSpaceSql(spaceId))),
   );
 }

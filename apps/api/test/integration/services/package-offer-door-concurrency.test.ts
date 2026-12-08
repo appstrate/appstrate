@@ -11,11 +11,17 @@
 import { beforeEach, expect, it } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { db, toRows } from "@appstrate/db/client";
-import { packages, spacePackages, spaces } from "@appstrate/db/schema";
+import { orgPackageOffers, packages, schedules, spacePackages, spaces } from "@appstrate/db/schema";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
 import { backendPid, waitsOn } from "../../helpers/pg-locks.ts";
-import { seedOrgOffer, seedPackage, seedPublishedVersion, seedSpace } from "../../helpers/seed.ts";
+import {
+  seedOrgOffer,
+  seedPackage,
+  seedPublishedVersion,
+  seedSchedule,
+  seedSpace,
+} from "../../helpers/seed.ts";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
 import { lockOrganizationRow } from "../../../src/lib/db-helpers.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
@@ -166,10 +172,22 @@ describeRequiresPostgres("an activation door serializes with a shrinking reach",
   it("a home move reads the reach behind the organization row lock", async () => {
     const teamId = (await seedSpace({ orgId: ctx.orgId, name: "Team" })).id;
     await seedOrgOffer(ctx.orgId, AGENT, PERSONAL_ONLY);
+    const schedule = await seedSchedule({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      packageId: AGENT,
+      userId: ctx.user.id,
+    });
     const locked = Promise.withResolvers<number>();
     const release = Promise.withResolvers<void>();
+    // Widens the offer to every team space under the organization row: a move reading the reach
+    // before that lock would withdraw the previous home the offer now reaches.
     const blocker = db.transaction(async (tx) => {
       await lockOrganizationRow(tx, ctx.orgId);
+      await tx
+        .update(orgPackageOffers)
+        .set({ allTeamSpaces: true })
+        .where(eq(orgPackageOffers.packageId, AGENT));
       locked.resolve(await backendPid(tx));
       await release.promise;
     });
@@ -189,6 +207,8 @@ describeRequiresPostgres("an activation door serializes with a shrinking reach",
       release.resolve();
       await blocker;
     }
-    await move;
+    expect(await move).toEqual({ kept: "offer", disabledScheduleIds: [] });
+    const [row] = await db.select().from(schedules).where(eq(schedules.id, schedule.id));
+    expect(row).toMatchObject({ enabled: true });
   });
 });
