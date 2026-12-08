@@ -63,8 +63,8 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "List every OAuth client of an integration auth in the organization",
       description:
-        "Returns every client of the organization, oldest first, wherever it is homed, with its access " +
-        "and the caller's `allowed_actions` on it. `default` names the organization default; a space's " +
+        "Returns every client of the organization, oldest first, with its access " +
+        "and the caller's `allowed_actions` on it, judged as on the space list (its integration's governance). `default` names the organization default; a space's " +
         "own default is never stored for it: it is resolved when read (the space's choice, else the " +
         "organization default reaching it, else the one client reaching it; see the space list's " +
         "`default` and `automatic`), and `automatic` is always `null` here. " +

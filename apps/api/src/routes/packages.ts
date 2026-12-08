@@ -32,6 +32,11 @@ import { listPackageShares, revokePackageShare, sharePackage } from "../services
 import { offerClosureWarnings, setPackageAccess } from "../services/package-org-offers.ts";
 import { reconcilePlacementsAfterRehome } from "../services/package-placement.ts";
 import { removeScheduleJobs } from "../services/scheduler.ts";
+import {
+  lockClientsFollowingHome,
+  moveClientsWithHome,
+  recordClientsFollowingHome,
+} from "../services/oauth-clients.ts";
 import { getAllPackageIds } from "../services/package-catalog.ts";
 import { isSystemPackage } from "../services/system-packages.ts";
 import { orgOrSystemFilter, notEphemeralFilter } from "../lib/package-helpers.ts";
@@ -1917,8 +1922,10 @@ export function createPackagesRouter() {
           // No special case for a concurrent move onto `target`: the steps below are idempotent.
         }
         // The organization row before the UPDATE key-shares the target space row: a space
-        // deletion holds it, then locks the space (the `oauth-clients.ts` header order).
-        await lockOrganizationRow(tx, orgId, "share");
+        // deletion holds it, then locks the space (the `oauth-clients.ts` header order). An
+        // integration's clients reach its home: moving it is a reach write.
+        const integration = pkg.type === "integration";
+        await lockOrganizationRow(tx, orgId, integration ? "no key update" : "share");
         // A deletion that ran before this lock is visible now, and none can run until commit.
         const [live] = await tx
           .select({ id: spaces.id })
@@ -1926,10 +1933,21 @@ export function createPackagesRouter() {
           .where(and(eq(spaces.id, target), eq(spaces.orgId, orgId)))
           .limit(1);
         if (!live) throw notFound(`Space '${target}' not found`);
+        const following =
+          integration && locked.homeSpaceId
+            ? await lockClientsFollowingHome(tx, orgId, packageId, {
+                from: locked.homeSpaceId,
+                to: target,
+                keep: body.keep_in_previous_home,
+              })
+            : null;
         await tx
           .update(packages)
           .set({ homeSpaceId: target })
           .where(and(eq(packages.id, packageId), eq(packages.orgId, orgId)));
+        const clients = following
+          ? await moveClientsWithHome(tx, orgId, following)
+          : { changes: [], disabledScheduleIds: [] };
         // `locked`, not `pkg`: the space left is the one this transaction holds.
         const rehome = locked.homeSpaceId
           ? await reconcilePlacementsAfterRehome(tx, {
@@ -1943,7 +1961,12 @@ export function createPackagesRouter() {
         const activation = await activatePackageWithin(tx, { orgId, spaceId: target }, packageId, {
           keepExistingDecision: true,
         });
-        return { ...activation, ...rehome };
+        return {
+          ...activation,
+          kept: rehome.kept,
+          clientChanges: clients.changes,
+          disabledScheduleIds: [...rehome.disabledScheduleIds, ...clients.disabledScheduleIds],
+        };
       });
       await removeScheduleJobs(activation.disabledScheduleIds);
       // A personal old home is audited as its owner, never by space id (§3.6).
@@ -1968,6 +1991,7 @@ export function createPackagesRouter() {
             : {}),
         },
       });
+      await recordClientsFollowingHome(c, target, activation.clientChanges);
       // Recorded only when the destination actually started running the package.
       if (activation.placement.enabled && !activation.wasActive) {
         await recordAuditFromContext(c, {

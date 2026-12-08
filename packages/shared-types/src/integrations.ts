@@ -202,9 +202,7 @@ export type OAuthClientAction = (typeof OAUTH_CLIENT_ACTIONS)[number];
 export interface IntegrationOAuthClient {
   /** Row UUID — the `client_ref` handle for rotate / delete / default-client. */
   id: string;
-  /** The space it lives in, whose governors govern it while it has no axis of the organization. */
-  home_space_id: string;
-  /** Where it serves beside its home, as `PUT …/access` takes it. */
+  /** Where it serves beside its integration's home space, as `PUT …/access` takes it. */
   access: ReachAccessWire;
   /** The writes THIS caller may make on it. */
   allowed_actions: OAuthClientAction[];

@@ -138,8 +138,9 @@ export async function isPlacedElsewhere(
 
 /**
  * What a home move (`PUT …/home`) does to the home it leaves, in the caller's transaction. The
- * caller holds the `packages` row FOR UPDATE and the organization row shared, in that order (the
- * `oauth-clients.ts` header), before the home UPDATE key-shares the new home's space row.
+ * caller holds the `packages` row FOR UPDATE and the organization row (shared, "no key update" for
+ * an integration, whose clients follow its home), in that order (the `oauth-clients.ts` header),
+ * before the home UPDATE key-shares the new home's space row.
  * @returns `kept`: `true` when that space keeps a row of its own (`keep`, a team space the offer
  *   does not reach), `"offer"` when an offer reaches it, else `false`; and the disabled schedules.
  */

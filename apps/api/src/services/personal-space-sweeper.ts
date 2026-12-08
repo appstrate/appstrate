@@ -25,8 +25,6 @@ import { logger } from "../lib/logger.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { emptyAndDeletePersonalSpace, listSweepablePersonalSpaces } from "./spaces.ts";
 import { recordSharesRemoved } from "./connection-shares.ts";
-import { recordHomedClients } from "./oauth-clients.ts";
-import { removeScheduleJobs } from "./scheduler.ts";
 
 interface SweepResult {
   sweptSpaces: number;
@@ -52,13 +50,8 @@ export async function sweepOrphanedPersonalSpaces(now = new Date()): Promise<Swe
   let failedSpaces = 0;
   for (const space of due) {
     try {
-      const { counts, removedShares, clients } = await emptyAndDeletePersonalSpace(
-        space.orgId,
-        space.id,
-      );
-      await removeScheduleJobs(clients.deleted.flatMap((d) => d.disabledScheduleIds));
+      const { counts, removedShares } = await emptyAndDeletePersonalSpace(space.orgId, space.id);
       await recordSharesRemoved(null, space.orgId, removedShares, "space_deleted");
-      await recordHomedClients(null, space.orgId, clients);
       sweptSpaces++;
       logger.info("Swept an orphaned personal space", {
         spaceId: space.id,

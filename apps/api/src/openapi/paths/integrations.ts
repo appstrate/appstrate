@@ -461,23 +461,18 @@ const clientFingerprintAndRefreshErrorProps = {
   last_refresh_error_at: { type: ["string", "null"], format: "date-time" },
 } as const;
 
-/** Where a client serves: its home, and beyond it its access; and what the caller may do with it. */
+/** Where a client serves beyond its integration's home, and what the caller may do with it. */
 const clientAccessProps = {
-  home_space_id: {
-    type: "string",
-    description:
-      "The space the client lives in, always reached. While the client has no axis of the organization, `integrations:configure` there governs it.",
-  },
   access: {
     $ref: "#/components/schemas/ReachAccess",
     description:
-      "Where the client serves beyond its home, as PUT .../oauth-clients/{clientId}/access takes it. `space_ids` names only the spaces the caller can see (an organization administrator sees them all).",
+      "Where the client serves beyond its integration's home space (always reached; a platform integration has none), as PUT .../oauth-clients/{clientId}/access takes it. `space_ids` names only the spaces the caller can see (an organization administrator sees them all).",
   },
   allowed_actions: {
     type: "array",
     items: { type: "string", enum: [...OAUTH_CLIENT_ACTIONS] },
     description:
-      "What the caller may do with this client: `edit` (PATCH), `delete` (DELETE), `manage_access` (PUT .../access). Judged with `org-integrations:configure` when the client has an axis of the organization, otherwise with `integrations:configure` in its home. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it. `delete` is absent while `default_in_use` is true.",
+      "What the caller may do with this client: `edit` (PATCH), `delete` (DELETE), `manage_access` (PUT .../access). Judged with `org-integrations:configure` when the client has an axis of the organization, otherwise by its integration's governance: `integrations:configure` in the integration's home space, `org-integrations:configure` for a platform integration. An adopted platform client has nothing to edit; an auto-provisioned one is never edited, its access never changes, and only `org-integrations:configure` deletes it. `delete` is absent while `default_in_use` is true.",
   },
   default_in_use: {
     type: "boolean",
@@ -490,7 +485,7 @@ const clientAccessProps = {
 const clientCreateAccessProp = {
   $ref: "#/components/schemas/ReachAccess",
   description:
-    "Optional: where the client serves beyond this space, its home (see PUT .../oauth-clients/{clientId}/access for the rules). Omitted, it serves this space alone.",
+    "Optional: where the client serves beyond its integration's home space (see PUT .../oauth-clients/{clientId}/access for the rules). Omitted, it serves the integration's home alone, or every space (both axes) for a platform integration, which has no home.",
 } as const;
 
 // Shared by GET .../clients and PUT .../default-client (space and organization
@@ -533,7 +528,6 @@ export const integrationClientsListSchema = {
         type: "object",
         required: [
           "client_ref",
-          "home_space_id",
           "access",
           "allowed_actions",
           "default_in_use",
@@ -605,7 +599,6 @@ const oauthClientSchema = {
   type: "object",
   required: [
     "id",
-    "home_space_id",
     "access",
     "allowed_actions",
     "default_in_use",
@@ -719,7 +712,7 @@ const oauthClientAdoptBodySchema = {
       type: "string",
       pattern: "^[\\w.-]+$",
       description:
-        "One of the `system_client_ref` listed in the auth's `system_clients` (`GET /api/integrations/{packageId}`). Any other value is a 400; one this space already adopted is a 409 `system_client_already_adopted`.",
+        "One of the `system_client_ref` listed in the auth's `system_clients` (`GET /api/integrations/{packageId}`). Any other value is a 400; one this organization already adopted for this auth is a 409 `system_client_already_adopted`.",
     },
     access: clientCreateAccessProp,
   },
@@ -2191,15 +2184,21 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Register a custom OAuth client for an integration auth",
       description:
-        "Registers a NEW client for this auth, homed in this space — with its own " +
-        "credentials (BYO-app), or by adopting a client the platform provides " +
-        "(`system_client_ref`, from the auth's `system_clients`), in which case it " +
-        "holds none. It serves this space alone unless `access` widens it. Repeatable — " +
-        "N clients per auth (model-provider pattern). Reaching every space with no organization " +
-        "default, it becomes the organization default. No space choice is written: a space it " +
-        "reaches resolves its default when read (see the client list's `default`). Rejected for " +
-        "auto-provisioned " +
-        "(client metadata document or DCR) auths. Requires `integrations:configure`, which is never granted to an API key, and the permissions `access` needs.",
+        "Registers a NEW client for this auth — with its own credentials (BYO-app), or by " +
+        "adopting a client the platform provides (`system_client_ref`, from the auth's " +
+        "`system_clients`), in which case it holds none; the organization adopts a platform client " +
+        "once per auth. A client has no home of its own: it always reaches its integration's home " +
+        "space, and without `access` serves it alone; a platform integration has no home, so its " +
+        "client reaches every space by default. Repeatable — N clients per auth (model-provider " +
+        "pattern). Reaching every space with no organization default, it becomes the organization " +
+        "default. No space choice is written: a space it reaches resolves its default when read " +
+        "(see the client list's `default`). Rejected for auto-provisioned (client metadata " +
+        "document or DCR) auths. Governed by the integration's governance, whatever space the " +
+        "request names: `integrations:configure` in the integration's home space, or " +
+        "`org-integrations:configure` for a platform integration and for any axis of the " +
+        "organization in `access` (neither is ever granted to an API key). Audited as " +
+        "`integration.oauth_client.created` in the integration's home (the organization for a " +
+        "platform integration).",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2225,7 +2224,7 @@ export const integrationsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "This space already adopted that platform client (`system_client_already_adopted`).",
+            "This organization already adopted that platform client for this auth (`system_client_already_adopted`).",
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/problem+json": {
@@ -2243,11 +2242,13 @@ export const integrationsPaths = {
       summary:
         "Update a custom OAuth client (rotate its secret, change its redirect URI or method)",
       description:
-        "Updates a custom client in place, by its id, wherever it is homed in the " +
-        "organization. Its `client_id` cannot change. Auto-provisioned " +
-        "(DCR) clients are machine-managed and rejected. Requires, as the client's `allowed_actions` " +
-        "says (`edit`), `org-integrations:configure` for a client with an axis of the organization, otherwise " +
-        "`integrations:configure` in its home; neither is ever granted to an API key. A client reaching no space the caller sees answers 404, as one that does not exist.",
+        "Updates a custom client in place, by its id, whatever space the request names. Its " +
+        "`client_id` cannot change. Auto-provisioned (DCR) clients are machine-managed and " +
+        "rejected. Requires, as the client's `allowed_actions` says (`edit`), " +
+        "`org-integrations:configure` for a client with an axis of the organization or of a " +
+        "platform integration, otherwise `integrations:configure` in its integration's home space; " +
+        "neither is ever granted to an API key. Audited in the integration's home (the " +
+        "organization for a platform integration). A client reaching no space the caller sees answers 404, as one that does not exist.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2278,12 +2279,14 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Delete a custom OAuth client",
       description:
-        "Deletes a client by id, wherever it is homed in the organization, with the connections it " +
+        "Deletes a client by id, whatever space the request names, with the connections it " +
         "minted. The space choices naming it are cleared: those spaces resolve their default when " +
         "read (see the client list's `default`). The organization default is refused with 409 `default_client_in_use` " +
         "while another client reaches every space (make that one the default first). Requires, as the " +
         "client's `allowed_actions` says (`delete`), `org-integrations:configure` for a client with an axis of the " +
-        "organization or an auto-provisioned one, otherwise `integrations:configure` in its home. " +
+        "organization, an auto-provisioned one or one of a platform integration, otherwise " +
+        "`integrations:configure` in its integration's home space; audited there (the organization " +
+        "for a platform integration). " +
         "Refused with 409 `connection_pinned` while an admin pin or an org default " +
         "(enforced or soft) names one of the connections it minted; a member pin does not block it. " +
         "Each deleted connection is dropped from its owner's member pins (a pin left empty is removed) " +
@@ -2325,10 +2328,10 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Replace an OAuth client's access",
       description:
-        "Replaces the whole access of a client, by id wherever it is homed, in one transaction (RFC 9110 " +
+        "Replaces the whole access of a client, by id, in one transaction (RFC 9110 " +
         "PUT: every field is required, the body is the complete state): which personal spaces it reaches " +
         "(`all_personal_spaces`), whether it reaches every team space (`all_team_spaces`) and the team " +
-        "spaces chosen one by one (`space_ids`, sorted and unique, neither the home, always reached, " +
+        "spaces chosen one by one (`space_ids`, sorted and unique, neither the integration's home, always reached, " +
         "nor a personal space: 400, field `spaceId`). The team axis and the chosen spaces never stand " +
         "together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` " +
         "on `space_ids`), and turning the flag on clears every chosen space, those the caller cannot " +
@@ -2336,8 +2339,9 @@ export const integrationsPaths = {
         "body can say: they stay. " +
         "Permissions: an axis of the organization on either side (`all_personal_spaces` or " +
         "`all_team_spaces`, set or removed) requires `org-integrations:configure`; otherwise " +
-        "`integrations:configure` in the client's home, and in each space added: a governor of a " +
-        "chosen space alone changes nothing. Narrowing withdraws: in each space " +
+        "the integration's governance alone, chosen spaces included (no permission is asked in a " +
+        "space added): `integrations:configure` in the integration's home space, " +
+        "`org-integrations:configure` for a platform integration. Narrowing withdraws: in each space " +
         "the client stops reaching, the connections it minted stop serving, their shares there are " +
         "withdrawn, every enabled schedule there naming one of them is disabled, its owner's " +
         "included (`disabled_reason: connection_unshared`, overrides kept), and they leave their " +
@@ -2350,7 +2354,7 @@ export const integrationsPaths = {
         "resolved when read (see the client list's `default`). Its connections serve only where it " +
         "reaches. Auto-provisioned (DCR) clients reach every space and are " +
         "rejected with 400. Idempotent: an identical body writes and audits nothing. Audited as " +
-        "`integration.oauth_client.access_changed` in the client's home (`after.leftSpaceIds`, " +
+        "`integration.oauth_client.access_changed` in the integration's home, the organization for a platform integration (`after.leftSpaceIds`, " +
         "`after.enteredSpaceIds`, `after.disabledScheduleIds` when schedules were disabled), and as " +
         "`integration.oauth_client.space_entered` / `space_left` in each space it enters or leaves. " +
         "Answers the access as stored; `space_ids` names only the spaces the caller can see. A client " +
@@ -2411,7 +2415,7 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "List the OAuth clients registered for an integration auth",
       description:
-        "Returns every client reaching this space, oldest first, with its home, its access and the " +
+        "Returns every client reaching this space, oldest first, with its access and the " +
         "caller's `allowed_actions` on it. `default` names the space's default, resolved when " +
         "read: its own choice or, with none, the organization default reaching it, else its one " +
         "reaching client, and whether it is inherited (`null` when several reach it and none is " +

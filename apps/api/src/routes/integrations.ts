@@ -25,7 +25,7 @@
  *   - `GET    /:packageId/auths/:authKey/scope-sets` — the organization's scope sets of one auth
  *   - `GET    /:packageId/auths/:authKey/clients`    — the OAuth clients reaching the space
  *   - `PUT    /:packageId/auths/:authKey/default-client` — admin: choose the space's default client
- *   - `POST   /:packageId/auths/:authKey/oauth-clients`  — admin: register a custom OAuth client, homed in the space
+ *   - `POST   /:packageId/auths/:authKey/oauth-clients`  — its integration's governor: register a custom OAuth client
  *   - `PATCH  /:packageId/oauth-clients/:clientId`   — its governor: update a custom OAuth client
  *   - `PUT    /:packageId/oauth-clients/:clientId/access` — its governor: set where it serves
  *   - `DELETE /:packageId/oauth-clients/:clientId`   — its governor: delete an OAuth client
@@ -138,7 +138,11 @@ import {
   reachOutsideRun,
   reachOutsideRunIfPermitted,
 } from "../services/credential-proxy/access.ts";
-import { assertPackageMutationAccess, packageAccessSpaces } from "../lib/package-access.ts";
+import {
+  assertPackageMutationAccess,
+  holdsHomeAuthority,
+  packageAccessSpaces,
+} from "../lib/package-access.ts";
 import { packageAvailabilityIn } from "../services/package-library.ts";
 import { getActor } from "../lib/actor.ts";
 import {
@@ -160,7 +164,6 @@ import {
 } from "../services/integration-connections.ts";
 import {
   type ClientGovernor,
-  auditedAccess,
   auditedClient,
   createIntegrationOAuthClient,
   adoptSystemIntegrationClient,
@@ -549,16 +552,16 @@ function clientIdOf(c: Context<AppEnv>): string {
 
 /**
  * The caller of an OAuth client door, from one listing of the spaces it sees: what it holds
- * (`org-integrations:configure`, and `integrations:configure` in a space, read for the request
- * space from its permissions and for any other from its permissions there), and those spaces, among
- * which a client read names its chosen spaces and an organization list the spaces that chose it.
+ * (`org-integrations:configure`, and `integrations:configure` in an integration's home, read for
+ * the request space from its permissions and for any other from its permissions there), and those
+ * spaces, among which a client read names its chosen spaces and an organization list the spaces
+ * that chose it. Every client door, the organization's list included, judges its client with it.
  */
 async function clientCaller(
   c: Context<AppEnv>,
 ): Promise<{ governor: ClientGovernor; seen: Set<string> }> {
   const here = c.get("spaceId");
   const listed = await callerSpacesSeen(c, c.get("orgId"), c.get("orgRole"));
-  const seenById = new Map(listed.map((space) => [space.id, space]));
   return {
     governor: {
       // A credential confined to spaces (a pin, an allowlist) never holds the organization axis, as
@@ -567,9 +570,9 @@ async function clientCaller(
       configuresSpace: (spaceId) =>
         spaceId === here
           ? canConfigureIntegrations(c)
-          : (seenById.get(spaceId)?.permissions.has("integrations:configure") ?? false),
+          : holdsHomeAuthority({ homeSpaceId: spaceId }, listed, "integrations:configure"),
     },
-    seen: new Set(seenById.keys()),
+    seen: new Set(listed.map((space) => space.id)),
   };
 }
 
@@ -664,9 +667,9 @@ export function oauthClientListHandlers(
 }
 
 /**
- * The writes on one client, by id wherever it is homed: registered in the request space (its home),
- * edited, given its access, deleted. Each is judged on the client against the caller
- * ({@link clientCaller}).
+ * The writes on one client, by id: registered, edited, given its access, deleted. Each is judged
+ * against the caller ({@link clientCaller}) by its integration's governance, and recorded under its
+ * integration's home (the organization for a system integration), whatever space the request named.
  */
 const oauthClientWriteHandlers = {
   async create(c: Context<AppEnv>) {
@@ -698,7 +701,8 @@ const oauthClientWriteHandlers = {
       action: "integration.oauth_client.created",
       resourceType: "integration",
       resourceId: `${packageId}#${authKey}#${client.id}`,
-      after: { ...auditedClient(client), ...auditedAccess(client) },
+      after: { ...auditedClient(client), ...client.access },
+      spaceIdOverride: client.integrationHomeSpaceId,
     });
     return c.json(await publicClient(c.get("orgId"), client, governor, seen), 201);
   },
@@ -725,8 +729,7 @@ const oauthClientWriteHandlers = {
         ...auditedClient(client),
         clientSecretReplaced: body.client_secret !== undefined,
       },
-      // Recorded where the client lives, whatever space the request named.
-      spaceIdOverride: client.home_space_id,
+      spaceIdOverride: client.integrationHomeSpaceId,
     });
     return c.json(await publicClient(c.get("orgId"), client, governor, seen));
   },
@@ -750,9 +753,9 @@ const oauthClientWriteHandlers = {
         prefix: "integration.oauth_client",
         resourceType: "integration",
         resourceId: `${packageId}#${change.client.auth_key}#${change.client.id}`,
-        homeSpaceId: change.client.home_space_id,
-        before: auditedAccess(change.previous),
-        after: auditedAccess(change.client),
+        homeSpaceId: change.client.integrationHomeSpaceId,
+        before: { ...change.previous.access },
+        after: { ...change.client.access },
         left: change.left,
         entered: change.entered,
         disabledScheduleIds: change.disabledScheduleIds,
@@ -780,9 +783,9 @@ const oauthClientWriteHandlers = {
       action: "integration.oauth_client.deleted",
       resourceType: "integration",
       resourceId: `${packageId}#${client.auth_key}#${clientId}`,
-      before: { ...auditedClient(client), ...auditedAccess(client) },
+      before: { ...auditedClient(client), ...client.access },
       after: { deletedConnections, disabledScheduleIds },
-      spaceIdOverride: client.home_space_id,
+      spaceIdOverride: client.integrationHomeSpaceId,
     });
     return c.body(null, 204);
   },
@@ -1476,8 +1479,8 @@ export function createIntegrationsRouter() {
 
   // The OAuth clients reaching this space and the org default it inherits; new connections use the
   // effective default unless a caller who manages the clients chooses one (`client_ref` of the
-  // connect doors). A client is created here (its home) and edited, given its access or deleted by
-  // id wherever it is homed, judged on the client (`clientCaller`). Deleting a client deletes the
+  // connect doors). A client is created, edited, given its access or deleted by its integration's
+  // governor, whatever space the request names (`clientCaller`). Deleting a client deletes the
   // connections it minted.
   const clients = oauthClientListHandlers(
     getSpaceScope,
@@ -1497,7 +1500,7 @@ export function createIntegrationsRouter() {
   );
   router.post(
     "/:packageId{@[^/]+/[^/]+}/auths/:authKey/oauth-clients",
-    configure,
+    read,
     oauthClientWriteHandlers.create,
   );
   router.patch(

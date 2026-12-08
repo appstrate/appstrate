@@ -11,6 +11,7 @@ import {
   integrationConnectionShares,
   packages,
   runs,
+  spacePackages,
   spaces,
   uploads,
 } from "@appstrate/db/schema";
@@ -22,12 +23,10 @@ import { decrementOrgFileBytes, storageKeyToDeletionJob } from "./files.ts";
 import { runWorkspaceDeletionJobs } from "./run-workspace-storage.ts";
 import { packageStorageDeletionJobs } from "./package-storage-deletion.ts";
 import {
+  dropChosenHome,
   lockClientsLeavingConvertedSpace,
-  lockClientsHomedIn,
-  rehomeOrDeleteClientsOf,
   withdrawClientsFromConvertedSpace,
   type ConvertedSpaceWithdrawal,
-  type HomedClientsOutcome,
 } from "./oauth-clients.ts";
 import { isPlacedElsewhere, normalizeHomeRow } from "./package-placement.ts";
 import { retractOffersFromSpaces } from "./package-org-offers.ts";
@@ -235,13 +234,12 @@ function spaceHasActiveRuns() {
  * org-level). It goes away when its owner leaves and the 30-day window closes —
  * {@link emptyAndDeletePersonalSpace}, the sweeper — or after an admin converted it to a team space.
  *
- * Returns, for the caller's audit, the connection shares the space held, which the cascade drops,
- * and what became of the clients homed there.
+ * Returns, for the caller's audit, the connection shares the space held, which the cascade drops.
  */
 export async function deleteSpace(
   orgId: string,
   spaceId: string,
-): Promise<{ removedShares: ConnectionShare[]; clients: HomedClientsOutcome }> {
+): Promise<{ removedShares: ConnectionShare[] }> {
   return db.transaction(async (tx) => {
     const space = await lockSpaceForDeletion(tx, orgId, spaceId);
     return deleteLockedSpace(tx, orgId, space, "request");
@@ -257,8 +255,8 @@ interface SpaceToDelete {
 }
 
 /**
- * The locks of a space deletion: those of the clients homed there, the organization row's
- * included ({@link lockClientsHomedIn}, the client writers' order), then the space row, which
+ * The locks of a space deletion, in the order of the `oauth-clients.ts` header: the organization
+ * row (a reach writer's), the space's placement rows its cascade deletes, then the space row, which
  * keeps a concurrent foreign-key insert from being cascade-deleted without its outbox job.
  */
 async function lockSpaceForDeletion(
@@ -266,7 +264,13 @@ async function lockSpaceForDeletion(
   orgId: string,
   spaceId: string,
 ): Promise<SpaceToDelete> {
-  await lockClientsHomedIn(tx, orgId, spaceId);
+  await lockOrganizationRow(tx, orgId);
+  await tx
+    .select({ packageId: spacePackages.packageId })
+    .from(spacePackages)
+    .where(eq(spacePackages.spaceId, spaceId))
+    .orderBy(asc(spacePackages.packageId))
+    .for("update");
   const [space] = await tx
     .select({
       id: spaces.id,
@@ -288,7 +292,7 @@ async function deleteLockedSpace(
   orgId: string,
   space: SpaceToDelete,
   actor: "request" | "sweeper",
-): Promise<{ removedShares: ConnectionShare[]; clients: HomedClientsOutcome }> {
+): Promise<{ removedShares: ConnectionShare[] }> {
   const spaceId = space.id;
   if (space.isDefault) {
     throw conflict(
@@ -341,11 +345,6 @@ async function deleteLockedSpace(
     .update(chatSessions)
     .set({ spaceId: null, restricted: false })
     .where(and(eq(chatSessions.orgId, orgId), eq(chatSessions.spaceId, spaceId)));
-
-  // An OAuth client's home is this space (`home_space_id`, `ON DELETE RESTRICT`): one reaching
-  // another space moves its home there (or merges into the adoption that space holds), one
-  // reaching nothing else goes, with its connections.
-  const clients = await rehomeOrDeleteClientsOf(tx, orgId, spaceId);
 
   const docRows = await tx
     .select({ storageKey: files.storageKey, size: files.size })
@@ -405,7 +404,7 @@ async function deleteLockedSpace(
     .where(scopedWhere(spaces, { orgId, extra: [eq(spaces.id, spaceId)] }))
     .returning({ id: spaces.id });
   if (deleted.length === 0) throw notFound("Space not found");
-  return { removedShares, clients };
+  return { removedShares };
 }
 
 // ─── Personal spaces: the two administrative acts and the sweeper ───────
@@ -655,7 +654,6 @@ export async function emptyAndDeletePersonalSpace(
 ): Promise<{
   counts: { rehomedPackages: number; deletedPackages: number };
   removedShares: ConnectionShare[];
-  clients: HomedClientsOutcome;
 }> {
   return db.transaction(async (tx) => {
     // `packages` before the organization row, as the activation doors take them: the packages
@@ -728,6 +726,7 @@ export async function emptyAndDeletePersonalSpace(
           .set({ homeSpaceId: defaultSpace.id })
           .where(eq(packages.id, pkg.id));
         await normalizeHomeRow(tx, pkg.id, defaultSpace.id);
+        await dropChosenHome(tx, pkg.id, defaultSpace.id);
         rehomedPackages++;
         continue;
       }
@@ -747,7 +746,7 @@ export async function emptyAndDeletePersonalSpace(
 
     // Inside the same transaction, so the space and the packages it homed
     // commit or roll back together.
-    const { removedShares, clients } = await deleteLockedSpace(tx, orgId, current, "sweeper");
-    return { counts: { rehomedPackages, deletedPackages }, removedShares, clients };
+    const { removedShares } = await deleteLockedSpace(tx, orgId, current, "sweeper");
+    return { counts: { rehomedPackages, deletedPackages }, removedShares };
   });
 }

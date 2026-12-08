@@ -910,6 +910,8 @@ function isSystemPackageRow(pkg: { source: string }): boolean {
  * `accessible` is already the caller's standing in the organization that OWNS
  * the package: their own org everywhere except the cross-org fork reader,
  * which resolves the source org's spaces under their membership role there.
+ * Any listing of spaces with the caller's permissions in each will do: an
+ * OAuth client door judges its integration's governor from its own.
  *
  * `homeSpaceId` is typed nullable because the COLUMN is, and the two rows that
  * carry a NULL there — a system package, an inline run's shadow row
@@ -921,7 +923,7 @@ function isSystemPackageRow(pkg: { source: string }): boolean {
  */
 export function holdsHomeAuthority(
   pkg: { homeSpaceId: string | null },
-  accessible: Awaited<ReturnType<typeof packageAccessSpaces>>,
+  accessible: readonly { id: string; permissions: ReadonlySet<string> }[],
   permission: Permission,
 ): boolean {
   const home = accessible.find((space) => space.id === pkg.homeSpaceId);
