@@ -4,16 +4,16 @@ import { describe, expect, it } from "bun:test";
 import {
   EMPTY_ORG_SETTINGS,
   resolvePackageSettings,
-  type OrgSettingsLayer,
-  type SpaceSettingsLayer,
+  type OrgPackageSettings,
+  type SpacePackageSettings,
 } from "../../src/services/package-settings.ts";
 
-const SPACE: SpaceSettingsLayer = { ...EMPTY_ORG_SETTINGS, locked: [] };
-const ORG: OrgSettingsLayer = EMPTY_ORG_SETTINGS;
+const SPACE: SpacePackageSettings = { ...EMPTY_ORG_SETTINGS, locked: [] };
+const ORG: OrgPackageSettings = EMPTY_ORG_SETTINGS;
 
 describe("resolvePackageSettings", () => {
   it("is the space's row alone when the organization holds none", () => {
-    const space: SpaceSettingsLayer = {
+    const space: SpacePackageSettings = {
       modelId: "m-space",
       generationConfig: { temperature: 0.2 },
       proxyId: "p-space",
@@ -26,7 +26,7 @@ describe("resolvePackageSettings", () => {
   });
 
   it("inherits every scalar the space does not set", () => {
-    const org: OrgSettingsLayer = {
+    const org: OrgPackageSettings = {
       ...ORG,
       modelId: "m-org",
       generationConfig: { temperature: 0.5 },

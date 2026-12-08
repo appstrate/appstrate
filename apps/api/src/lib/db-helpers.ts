@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { and, eq, inArray, ne, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { type PgColumn, type PgTable } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { organizations, orgPackageSettings, spacePackages, spaces } from "@appstrate/db/schema";
@@ -429,30 +429,48 @@ export function createDefaultPointer(opts: CreateDefaultPointerOptions): Default
     if (deletedIds.length === 0) return;
     const ids = [...deletedIds];
     const set: Record<string, unknown> = { [pointerField]: null, updatedAt: new Date() };
-    await executor
-      .update(organizations)
-      .set(set)
-      .where(and(eq(organizations.id, orgId), inArray(pointerColumn, ids)));
-    // Free text (system ids, `none`): no FK clears the agent settings, at either level.
-    const placementField = PLACEMENT_FIELD[pointerField];
-    await executor
-      .update(orgPackageSettings)
-      .set({ [placementField]: null, updatedAt: new Date() })
-      .where(
-        and(eq(orgPackageSettings.orgId, orgId), inArray(orgPackageSettings[placementField], ids)),
+    await executor.transaction(async (tx) => {
+      await tx
+        .update(organizations)
+        .set(set)
+        .where(and(eq(organizations.id, orgId), inArray(pointerColumn, ids)));
+      // Free text (system ids, `none`): no FK clears the agent settings, at either level.
+      const placementField = PLACEMENT_FIELD[pointerField];
+      const named = and(
+        eq(orgPackageSettings.orgId, orgId),
+        inArray(orgPackageSettings[placementField], ids),
       );
-    await executor
-      .update(spacePackages)
-      .set({ [placementField]: null, updatedAt: new Date() })
-      .where(
-        and(
-          inArray(spacePackages[placementField], ids),
-          inArray(
-            spacePackages.spaceId,
-            executor.select({ id: spaces.id }).from(spaces).where(eq(spaces.orgId, orgId)),
+      // One row, one fact: an organization row the clear would leave at every default goes.
+      const other = placementField === "modelId" ? "proxyId" : "modelId";
+      await tx
+        .delete(orgPackageSettings)
+        .where(
+          and(
+            named,
+            isNull(orgPackageSettings[other]),
+            isNull(orgPackageSettings.generationConfig),
+            isNull(orgPackageSettings.runSize),
+            eq(orgPackageSettings.blockUserConnections, false),
+            sql`${orgPackageSettings.inputValues} = '{}'::jsonb`,
           ),
-        ),
-      );
+        );
+      await tx
+        .update(orgPackageSettings)
+        .set({ [placementField]: null, updatedAt: new Date() })
+        .where(named);
+      await tx
+        .update(spacePackages)
+        .set({ [placementField]: null, updatedAt: new Date() })
+        .where(
+          and(
+            inArray(spacePackages[placementField], ids),
+            inArray(
+              spacePackages.spaceId,
+              tx.select({ id: spaces.id }).from(spaces).where(eq(spaces.orgId, orgId)),
+            ),
+          ),
+        );
+    });
   }
 
   return { getDefaultId, promoteIfFirst, setDefault, setDefaultIfUnset, clearDanglingPointers };

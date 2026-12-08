@@ -50,7 +50,8 @@ import {
   resolveModelCascade,
   validateGenerationOverride,
 } from "../services/org-models.ts";
-import { getSpacePackageSettings, type SpacePackageSettings } from "../services/space-packages.ts";
+import { getSpacePackageSettings } from "../services/space-packages.ts";
+import type { SpacePackageSettings } from "../services/package-settings.ts";
 import { resolveAndValidateScheduleInput } from "../services/input-resolution.ts";
 import { getPackage } from "../services/package-catalog.ts";
 import { resolveAgentRunVersion } from "../services/agent-version-resolver.ts";

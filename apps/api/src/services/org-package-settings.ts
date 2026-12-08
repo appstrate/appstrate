@@ -13,14 +13,17 @@ import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { parseBody } from "../lib/errors.ts";
 import { orgInputValuesSchema } from "../lib/jsonb-schemas.ts";
 import type { DbOrTx } from "../lib/db-helpers.ts";
-import { EMPTY_ORG_SETTINGS, orgLayerOf, type OrgSettingsLayer } from "./package-settings.ts";
+import { EMPTY_ORG_SETTINGS, orgLayerOf, type OrgPackageSettings } from "./package-settings.ts";
 import { lockPlaceablePackage } from "./space-packages.ts";
 import { assertRunSizeAllowed } from "./run-limits.ts";
 
 /** A merge-patch of the organization's level: an absent field is left as stored. */
 export interface OrgSettingsPatch {
   modelId?: string | null;
-  generationConfig?: ModelGenerationSettings | null;
+  /** Of the stored settings, applied to the locked row (`generationForModelPatch`). */
+  generationConfig?: (
+    stored: ModelGenerationSettings | null,
+  ) => ModelGenerationSettings | null | undefined;
   proxyId?: string | null;
   runSize?: RunSize | null;
   blockUserConnections?: boolean;
@@ -33,7 +36,7 @@ export async function readOrgPackageSettings(
   packageId: string,
   executor: DbOrTx = db,
   lock?: "update",
-): Promise<OrgSettingsLayer> {
+): Promise<OrgPackageSettings> {
   const query = executor
     .select()
     .from(orgPackageSettings)
@@ -52,21 +55,22 @@ export async function updateOrgPackageSettings(
   orgId: string,
   packageId: string,
   patch: OrgSettingsPatch,
-): Promise<{ before: OrgSettingsLayer; after: OrgSettingsLayer }> {
+): Promise<{ before: OrgPackageSettings; after: OrgPackageSettings }> {
   // The operator ceiling binds every door; null clears the size and is always allowed.
   if (patch.runSize) assertRunSizeAllowed(patch.runSize);
   const values =
     patch.values === undefined
       ? undefined
       : parseBody(orgInputValuesSchema, patch.values, "values");
-  const defined = Object.fromEntries(
-    Object.entries({ ...patch, values }).filter(([, v]) => v !== undefined),
-  ) as Partial<OrgSettingsLayer>;
 
   return db.transaction(async (tx) => {
     await lockPlaceablePackage(tx, orgId, packageId, "share");
     const before = await readOrgPackageSettings(orgId, packageId, tx, "update");
-    const after: OrgSettingsLayer = { ...before, ...defined };
+    const generationConfig = patch.generationConfig?.(before.generationConfig);
+    const defined = Object.fromEntries(
+      Object.entries({ ...patch, values, generationConfig }).filter(([, v]) => v !== undefined),
+    ) as Partial<OrgPackageSettings>;
+    const after: OrgPackageSettings = { ...before, ...defined };
     if (Bun.deepEquals(before, after)) return { before, after };
     const where = and(
       eq(orgPackageSettings.orgId, orgId),

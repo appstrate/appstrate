@@ -65,7 +65,7 @@ import {
   readPackageSettingLayers,
   resolvePackageSettings,
   userConnectionsBlocked,
-  type EffectivePackageSettings,
+  type SpacePackageSettings,
 } from "./package-settings.ts";
 import type { AfpsManifestAuth } from "./integration-manifest-helpers.ts";
 import {
@@ -985,9 +985,6 @@ export async function isPackageActiveHere(scope: SpaceScope, packageId: string):
 // The settings a package runs with in a space: its own row, else its
 // organization's (`services/package-settings.ts` states the rule).
 // ---------------------------------------------------------------------------
-
-/** What a run of the package in the space gets ({@link resolvePackageSettings}). */
-export type SpacePackageSettings = EffectivePackageSettings;
 
 /**
  * The settings a package runs with in the space: the space's row, else the organization's, field

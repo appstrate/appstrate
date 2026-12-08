@@ -1652,34 +1652,48 @@ export function validateGenerationOverride(
 }
 
 /**
- * The generation settings a merge-patch of a stored model setting writes, or `undefined` to leave
- * them as stored. One rule for every door storing a model choice (an agent's in a space, its
+ * How a merge-patch of a stored model setting writes its generation settings: a function of the
+ * stored ones, so a caller holding the row's lock applies it to the row it locked; `undefined`
+ * leaves them. One rule for every door storing a model choice (an agent's in a space, its
  * placement, the organization's level): settings sent are validated against the model they will
  * run on; settings not sent are re-clamped to it only when the patch names the model, since only
  * then may the model have changed; `null` clears them.
+ *
+ * A level naming no model under a level that names one (`inheritedModelId`) takes its generation
+ * settings from that level: settings sent there are refused, and its stored ones are cleared.
  */
 export async function generationForModelPatch(
   orgId: string,
   packageId: string,
   patch: { modelId?: string | null; generation?: ModelGenerationSettings | null },
-  stored: { modelId: string | null; generationConfig: ModelGenerationSettings | null },
+  level: { modelId: string | null; inheritedModelId: string | null },
   param: string,
-): Promise<ModelGenerationSettings | null | undefined> {
+): Promise<
+  | ((stored: ModelGenerationSettings | null) => ModelGenerationSettings | null | undefined)
+  | undefined
+> {
   const { modelId, generation } = patch;
   if (modelId === undefined && generation === undefined) return undefined;
+  const ownModelId = modelId !== undefined ? modelId : level.modelId;
+  const sent = generation && Object.keys(generation).length > 0 ? generation : null;
+  const inherits = ownModelId == null && level.inheritedModelId != null;
+  if (sent && inherits) {
+    throw invalidRequest(
+      "Generation settings come from the level that names the model: this space names none while the organization does. Name a model here, or set them at the organization's level",
+      param,
+    );
+  }
   // Reject unknown/cross-org ids like run and schedule overrides do; null clears.
   const explicitModel =
     modelId !== undefined ? await assertExplicitModelExists(orgId, modelId) : null;
-  const selectedModel =
-    explicitModel ??
-    (await resolveModel(orgId, packageId, modelId !== undefined ? modelId : stored.modelId, null));
-  if (generation && Object.keys(generation).length > 0) {
-    return validateGenerationOverride(generation, selectedModel, param);
-  }
-  if (generation === undefined && modelId !== undefined && stored.generationConfig) {
-    return reconcileModelGenerationSettings(stored.generationConfig, selectedModel?.generation);
-  }
-  return generation;
+  const selectedModel = explicitModel ?? (await resolveModel(orgId, packageId, ownModelId, null));
+  const written = sent ? validateGenerationOverride(sent, selectedModel, param) : generation;
+  return (stored) =>
+    inherits
+      ? null
+      : written === undefined && modelId !== undefined && stored
+        ? reconcileModelGenerationSettings(stored, selectedModel?.generation)
+        : written;
 }
 
 /**

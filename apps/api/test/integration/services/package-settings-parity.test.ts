@@ -35,6 +35,10 @@ const SPACE_ROWS = [
     row: { modelId: "m-space", generationConfig: { temperature: 0.1 }, blockUserConnections: true },
   },
   {
+    label: "a space row naming the empty model",
+    row: { modelId: "", generationConfig: { temperature: 0.3 } },
+  },
+  {
     label: "a space row with generation, proxy and size but no model",
     row: { generationConfig: { temperature: 0.2 }, proxyId: "p-space", runSize: "l" as const },
   },

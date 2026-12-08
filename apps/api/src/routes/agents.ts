@@ -22,10 +22,9 @@ import { dropLockedFieldsFromSchedules } from "../services/scheduler.ts";
 import { db } from "@appstrate/db/client";
 import { updateSpacePackage } from "../services/space-packages.ts";
 import {
-  readPackageSettingLayers,
   readSettingLevels,
-  type OrgSettingsLayer,
-  type SpaceSettingsLayer,
+  type OrgPackageSettings,
+  type SpacePackageSettings,
 } from "../services/package-settings.ts";
 import { resolveAgentRunVersion } from "../services/agent-version-resolver.ts";
 import { asRecord } from "@appstrate/core/safe-json";
@@ -296,7 +295,7 @@ export async function respondAgentIndex(
   );
 }
 
-type SettingLevels = { space: SpaceSettingsLayer; organization: OrgSettingsLayer };
+type SettingLevels = { space: SpacePackageSettings; organization: OrgPackageSettings };
 
 /** The proxy resource: the space's own choice (`null` inherits) beside its organization's. */
 function proxySetting({ space, organization }: SettingLevels) {
@@ -530,14 +529,16 @@ export function createAgentsRouter() {
       const scope = getSpaceScope(c);
       const data = await readJsonBody(c, modelIdSchema);
 
-      const own = (await readPackageSettingLayers(scope, agent.id)).space;
-      const generation = await generationForModelPatch(
-        scope.orgId,
-        agent.id,
-        { modelId: data.modelId, generation: data.generation },
-        { modelId: own?.modelId ?? null, generationConfig: own?.generationConfig ?? null },
-        "generation",
-      );
+      const { space, organization } = await readSettingLevels(scope, agent.id);
+      const generation = (
+        await generationForModelPatch(
+          scope.orgId,
+          agent.id,
+          { modelId: data.modelId, generation: data.generation },
+          { modelId: space.modelId, inheritedModelId: organization.modelId },
+          "generation",
+        )
+      )?.(space.generationConfig);
 
       await updateSpacePackage(scope, agent.id, {
         modelId: data.modelId,

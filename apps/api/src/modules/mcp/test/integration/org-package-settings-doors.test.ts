@@ -111,20 +111,26 @@ describe("the organization's package settings, through every door", () => {
     const without = loopbackHeaders(ctx, ctx.orgId, {
       orgRole: "owner",
       permissions: ["agents:read", "org-integrations:configure"],
-      spaceIds: [ctx.defaultSpaceId],
     });
     const refused = await patch(without, { run_size: "s" });
-    // It configures no agent and reaches no space from an org-level route: not confirmed to exist.
-    expect(refused.status, await refused.clone().text()).toBe(404);
+    expect(refused.status, await refused.clone().text()).toBe(403);
     expect(await storedSize()).toBeNull();
 
     const holding = loopbackHeaders(ctx, ctx.orgId, {
       orgRole: "owner",
       permissions: ["agents:read", "org-agents:configure"],
-      spaceIds: [ctx.defaultSpaceId],
     });
     const res = await patch(holding, { run_size: "m" });
     expect(res.status, await res.clone().text()).toBe(200);
+    expect(await storedSize()).toBe("m");
+
+    // A conversation limited to spaces reaches none from an org-level route: not confirmed to exist.
+    const limited = loopbackHeaders(ctx, ctx.orgId, {
+      orgRole: "owner",
+      permissions: ["agents:read", "org-agents:configure"],
+      spaceIds: [ctx.defaultSpaceId],
+    });
+    expect((await patch(limited, { run_size: "l" })).status).toBe(404);
     expect(await storedSize()).toBe("m");
   });
 });

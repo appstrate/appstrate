@@ -38,8 +38,8 @@ import type { DbOrTx } from "../lib/db-helpers.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { placementRowJoin } from "./package-placement.ts";
 
-/** The settings both levels hold. */
-interface SharedSettings {
+/** The organization's level of a package's settings: defaults only, never locks. */
+export interface OrgPackageSettings {
   modelId: string | null;
   generationConfig: ModelGenerationSettings | null;
   proxyId: string | null;
@@ -50,19 +50,13 @@ interface SharedSettings {
   values: Record<string, unknown>;
 }
 
-/** A space's row: its own settings, plus the input fields it locked. */
-export interface SpaceSettingsLayer extends SharedSettings {
+/** A space's settings, plus the input fields it locked: its own row, or what a run there gets. */
+export interface SpacePackageSettings extends OrgPackageSettings {
   locked: string[];
 }
 
-/** The organization's row: defaults only, never locks. */
-export type OrgSettingsLayer = SharedSettings;
-
-/** What a run in the space gets. */
-export type EffectivePackageSettings = SpaceSettingsLayer;
-
 /** The organization's level of a package with no row. */
-export const EMPTY_ORG_SETTINGS: OrgSettingsLayer = {
+export const EMPTY_ORG_SETTINGS: OrgPackageSettings = {
   modelId: null,
   generationConfig: null,
   proxyId: null,
@@ -73,16 +67,18 @@ export const EMPTY_ORG_SETTINGS: OrgSettingsLayer = {
 
 /** The rule, in memory. A `null` layer is a level holding no row. */
 export function resolvePackageSettings(
-  space: SpaceSettingsLayer | null,
-  org: OrgSettingsLayer | null,
-): EffectivePackageSettings {
-  const modelLayer = space?.modelId
-    ? space
-    : org?.modelId
-      ? org
-      : space?.generationConfig
-        ? space
-        : org;
+  space: SpacePackageSettings | null,
+  org: OrgPackageSettings | null,
+): SpacePackageSettings {
+  // `!= null`, as the SQL's IS NOT NULL: an empty string still names a level.
+  const modelLayer =
+    space?.modelId != null
+      ? space
+      : org?.modelId != null
+        ? org
+        : space?.generationConfig != null
+          ? space
+          : org;
   return {
     modelId: space?.modelId ?? org?.modelId ?? null,
     generationConfig: modelLayer?.generationConfig ?? null,
@@ -162,7 +158,7 @@ export async function readPackageSettingLayers(
   scope: SpaceScope,
   packageId: string,
   executor: DbOrTx = db,
-): Promise<{ space: SpaceSettingsLayer | null; organization: OrgSettingsLayer | null }> {
+): Promise<{ space: SpacePackageSettings | null; organization: OrgPackageSettings | null }> {
   const [row] = await executor
     .select({
       space: {
@@ -212,7 +208,7 @@ export function orgLayerOf(row: {
   runSize: RunSize | null;
   blockUserConnections: boolean | null;
   inputValues: unknown;
-}): OrgSettingsLayer {
+}): OrgPackageSettings {
   return {
     modelId: row.modelId,
     generationConfig: row.generationConfig,
@@ -227,7 +223,7 @@ export function orgLayerOf(row: {
 export async function readSettingLevels(
   scope: SpaceScope,
   packageId: string,
-): Promise<{ space: SpaceSettingsLayer; organization: OrgSettingsLayer }> {
+): Promise<{ space: SpacePackageSettings; organization: OrgPackageSettings }> {
   const { space, organization } = await readPackageSettingLayers(scope, packageId);
   return {
     space: space ?? { ...EMPTY_ORG_SETTINGS, locked: [] },

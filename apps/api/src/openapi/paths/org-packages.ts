@@ -58,7 +58,7 @@ const ORG_PACKAGE_SETTINGS = {
 } as const;
 
 const notConfigurable =
-  "404 for a skill (which has no settings), and for a package the caller neither configures (`org-agents:configure` for an agent, `org-integrations:configure` for an integration) nor reads in some space of the organization.";
+  "404 for a skill (which has no settings), for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable, and for a package homed in another member's personal space, wherever it is placed: configuring the type adds no sight.";
 
 export const orgPackagesPaths = {
   "/api/org-packages/{scope}/{name}/settings": {
@@ -100,9 +100,9 @@ export const orgPackagesPaths = {
             schema: {
               type: "object",
               properties: {
-                modelId: { type: ["string", "null"] },
+                modelId: { type: ["string", "null"], minLength: 1 },
                 generation_config: NULLABLE_GENERATION,
-                proxyId: { type: ["string", "null"] },
+                proxyId: { type: ["string", "null"], minLength: 1 },
                 run_size: NULLABLE_RUN_SIZE,
                 values: { type: "object", additionalProperties: true },
                 block_user_connections: { type: "boolean" },

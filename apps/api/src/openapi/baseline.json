@@ -2319,7 +2319,7 @@
         "operationId": "setAgentModel",
         "tags": ["Agents"],
         "summary": "Set agent model override",
-        "description": "Set a model override and optional generation defaults for this agent. Pass a model ID or null to revert to org default; null generation settings inherit runtime defaults. The model ID must name a system model preset or an org model owned by the organization — unknown or cross-org IDs are rejected with 404. Merge semantics (RFC 7396): an absent `generation` keeps the stored settings, reconciled against the selected model.",
+        "description": "Set a model override and optional generation defaults for this agent. Pass a model ID or null to revert to org default; null generation settings inherit runtime defaults. The model ID must name a system model preset or an org model owned by the organization — unknown or cross-org IDs are rejected with 404. Merge semantics (RFC 7396): an absent `generation` keeps the stored settings, reconciled against the selected model. While the organization's level names a model and this space names none, generation settings come from the organization's level: sent here they are a 400 on `generation`, and the stored ones are cleared.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -15315,7 +15315,7 @@
         },
         "tags": ["Packages"],
         "summary": "Get the organization's settings of an agent or integration",
-        "description": "The settings stored for this package at the organization's level; a field none is stored for reads null (`values` {}, `block_user_connections` false). Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: blocked when either level blocks. 404 for a skill (which has no settings), and for a package the caller neither configures (`org-agents:configure` for an agent, `org-integrations:configure` for an integration) nor reads in some space of the organization.",
+        "description": "The settings stored for this package at the organization's level; a field none is stored for reads null (`values` {}, `block_user_connections` false). Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: blocked when either level blocks. 404 for a skill (which has no settings), for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable, and for a package homed in another member's personal space, wherever it is placed: configuring the type adds no sight.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -15411,7 +15411,7 @@
         },
         "tags": ["Packages"],
         "summary": "Update the organization's settings of an agent or integration",
-        "description": "Merge semantics (RFC 7396): an absent field is unchanged, null clears it. An agent takes `modelId`, `generation_config`, `proxyId`, `run_size` and `values`; an integration takes `block_user_connections`; a field of the other type is a 400 naming it. `modelId` must name a model of the organization or a system preset (404 otherwise); an absent `generation_config` keeps the stored one, reconciled against the model. `values` replaces the stored values, held to the agent's input schema. A body that changes nothing writes and audits nothing; one that leaves no setting stored deletes the row. No space's own settings change. Requires `org-agents:configure` for an agent, `org-integrations:configure` for an integration, neither ever granted to an API key. Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: blocked when either level blocks. 404 for a skill (which has no settings), and for a package the caller neither configures (`org-agents:configure` for an agent, `org-integrations:configure` for an integration) nor reads in some space of the organization.",
+        "description": "Merge semantics (RFC 7396): an absent field is unchanged, null clears it. An agent takes `modelId`, `generation_config`, `proxyId`, `run_size` and `values`; an integration takes `block_user_connections`; a field of the other type is a 400 naming it. `modelId` must name a model of the organization or a system preset (404 otherwise); an absent `generation_config` keeps the stored one, reconciled against the model. `values` replaces the stored values, held to the agent's input schema. A body that changes nothing writes and audits nothing; one that leaves no setting stored deletes the row. No space's own settings change. Requires `org-agents:configure` for an agent, `org-integrations:configure` for an integration, neither ever granted to an API key. Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: blocked when either level blocks. 404 for a skill (which has no settings), for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable, and for a package homed in another member's personal space, wherever it is placed: configuring the type adds no sight.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -15431,7 +15431,8 @@
                 "type": "object",
                 "properties": {
                   "modelId": {
-                    "type": ["string", "null"]
+                    "type": ["string", "null"],
+                    "minLength": 1
                   },
                   "generation_config": {
                     "oneOf": [
@@ -15444,7 +15445,8 @@
                     ]
                   },
                   "proxyId": {
-                    "type": ["string", "null"]
+                    "type": ["string", "null"],
+                    "minLength": 1
                   },
                   "run_size": {
                     "type": ["string", "null"],
@@ -32309,7 +32311,7 @@
         "operationId": "updateSpacePackage",
         "tags": ["Space Packages"],
         "summary": "Configure how this space runs a placed package",
-        "description": "Update the model/proxy overrides and generation settings of a package PLACED in this space. Merge semantics (RFC 7396): an absent field is left unchanged, `null` clears a nullable one. Requires the package type's `configure` grant, personal space included: selecting a model spends the organization's budget. There is no `enabled` field: activating and deactivating are their own acts, on `POST /api/spaces/{id}/packages` and `DELETE /api/spaces/{id}/packages/{scope}/{name}`, where the placement rule and the placement that may have to be created with it are stated once. Sending it is a `400`. There is no version field either: a placement carries no version — outside its home space a package runs its latest published version, and its draft runs for whoever can write it. The agent's stored input values are NOT settable here — use `PUT /api/agents/{scope}/{name}/input-settings`, which validates them against the manifest input schema.",
+        "description": "Update the model/proxy overrides and generation settings of a package PLACED in this space. Merge semantics (RFC 7396): an absent field is left unchanged, `null` clears a nullable one. Requires the package type's `configure` grant, personal space included: selecting a model spends the organization's budget. While the organization's level names a model and this space names none, generation settings come from the organization's level: sent here they are a 400 on `generation_config`, and the stored ones are cleared. There is no `enabled` field: activating and deactivating are their own acts, on `POST /api/spaces/{id}/packages` and `DELETE /api/spaces/{id}/packages/{scope}/{name}`, where the placement rule and the placement that may have to be created with it are stated once. Sending it is a `400`. There is no version field either: a placement carries no version — outside its home space a package runs its latest published version, and its draft runs for whoever can write it. The agent's stored input values are NOT settable here — use `PUT /api/agents/{scope}/{name}/input-settings`, which validates them against the manifest input schema.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"

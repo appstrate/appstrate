@@ -99,6 +99,7 @@ import { removeScheduleJobs } from "../services/scheduler.ts";
 import { assertCanGrantSpaceRole, canGrantSpaceRole } from "../lib/space-role-policy.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import { generationForModelPatch } from "../services/org-models.ts";
+import { readSettingLevels } from "../services/package-settings.ts";
 
 /**
  * The wire shape every space response carries: the row plus the CALLER's
@@ -931,17 +932,16 @@ export function createSpacesRouter() {
     const data = await readJsonBody(c, updatePackageSchema);
     await assertPlacedForSettings(scope, packageId);
 
-    const placement = await getSpacePackage(scope, packageId);
-    const generationConfig = await generationForModelPatch(
-      orgId,
-      packageId,
-      { modelId: data.modelId, generation: data.generation_config },
-      {
-        modelId: placement?.modelId ?? null,
-        generationConfig: placement?.generation_config ?? null,
-      },
-      "generation_config",
-    );
+    const { space, organization } = await readSettingLevels(scope, packageId);
+    const generationConfig = (
+      await generationForModelPatch(
+        orgId,
+        packageId,
+        { modelId: data.modelId, generation: data.generation_config },
+        { modelId: space.modelId, inheritedModelId: organization.modelId },
+        "generation_config",
+      )
+    )?.(space.generationConfig);
 
     const updates = {
       ...(data.modelId !== undefined ? { modelId: data.modelId } : {}),
@@ -955,10 +955,10 @@ export function createSpacesRouter() {
     const updated = await getSpacePackage(scope, packageId);
     // One event for every setting the write moved.
     const diff = auditDiff({
-      modelId: [placement?.modelId, updated?.modelId ?? null],
-      proxyId: [placement?.proxyId, updated?.proxyId ?? null],
-      runSize: [placement?.run_size, updated?.run_size ?? null],
-      generationConfig: [placement?.generation_config, updated?.generation_config ?? null],
+      modelId: [space.modelId, updated?.modelId ?? null],
+      proxyId: [space.proxyId, updated?.proxyId ?? null],
+      runSize: [space.runSize, updated?.run_size ?? null],
+      generationConfig: [space.generationConfig, updated?.generation_config ?? null],
     });
     if (diff) {
       await recordAuditFromContext(c, {
