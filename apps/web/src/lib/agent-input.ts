@@ -2,9 +2,10 @@
 
 /**
  * Client view of input resolution. The server resolves
- * `schema.default` → stored value (per-space `values`) → schedule value → caller input, and refuses
- * a locked field (400 `locked_input_field`). Launch surfaces derive their display states from
- * `values` + `locked_fields` via `partitionInputFields` (`@appstrate/core/input-resolution`).
+ * `schema.default` → stored value (per field, the space's else the organization's) → schedule
+ * value → caller input, and refuses a locked field (400 `locked_input_field`). Launch surfaces read
+ * the agent's input through {@link launchInput}, then derive their display states from `values` +
+ * `locked_fields` via `partitionInputFields` (`@appstrate/core/input-resolution`).
  */
 
 import { jsonText } from "@appstrate/afps-shared/json-text";
@@ -59,6 +60,22 @@ function pickKeys<T>(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+type SpaceAgentInput = AgentInputSettings & { organization: { values: Record<string, unknown> } };
+
+const launchInputs = new WeakMap<SpaceAgentInput, SpaceAgentInput>();
+
+/**
+ * An agent's input as a launch in the space reads it: the organization's stored values under the
+ * space's own. The same object for the same detail, so a form's memoized partition holds.
+ */
+export function launchInput<T extends SpaceAgentInput>(input: T): T {
+  const cached = launchInputs.get(input);
+  if (cached) return cached as T;
+  const merged = { ...input, values: { ...input.organization.values, ...input.values } };
+  launchInputs.set(input, merged);
+  return merged;
+}
+
 export function hasInputFields(wrapper: SchemaWrapper | undefined): boolean {
   return !!wrapper?.schema?.properties && Object.keys(wrapper.schema.properties).length > 0;
 }
@@ -103,6 +120,39 @@ function sameInputValue(a: unknown, b: unknown): boolean {
   const leftKeys = Object.keys(left);
   if (leftKeys.length !== Object.keys(right).length) return false;
   return leftKeys.every((key) => key in right && sameInputValue(left[key], right[key]));
+}
+
+/**
+ * A space's input settings draft with `key` locked (`on`) or unlocked. Locking a field the space
+ * leaves to the organization pins the organization's value (`inherited`) here: a lock holds the
+ * space's own value, which the organization's level can no longer pull away. Unlocking gives the
+ * field back to the organization while the space saved no value of its own (`saved`) and the
+ * pinned one is still the organization's.
+ */
+export function toggleInputLock(
+  draft: AgentInputSettings,
+  key: string,
+  on: boolean,
+  { saved, inherited }: { saved: Record<string, unknown>; inherited: Record<string, unknown> },
+): AgentInputSettings {
+  const values = { ...draft.values };
+  if (on && values[key] === undefined && inherited[key] !== undefined) {
+    values[key] = inherited[key];
+  }
+  if (
+    !on &&
+    saved[key] === undefined &&
+    inherited[key] !== undefined &&
+    sameInputValue(values[key], inherited[key])
+  ) {
+    delete values[key];
+  }
+  return {
+    values,
+    locked_fields: on
+      ? [...draft.locked_fields, key]
+      : draft.locked_fields.filter((field) => field !== key),
+  };
 }
 
 /**

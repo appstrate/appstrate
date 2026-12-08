@@ -41,11 +41,11 @@ interface AgentIntegrationRef {
 
 interface RunOverridesPanelProps {
   packageId: string;
-  /** Persisted model id (or null = inherit org default). */
+  /** The agent's model in the space, its own else the organization's (`effectiveModelSetting`); null = the org default. */
   persistedModelId: string | null;
-  /** Persisted generation defaults shown as the inherit baseline. */
+  /** The generation defaults going with it, shown as the inherit baseline. */
   persistedGenerationConfig: ModelGenerationSettings | null;
-  /** Persisted proxy id (or null = inherit org default). */
+  /** The agent's proxy in the space, its own else the organization's (`effectiveProxyId`); null = the org default. */
   persistedProxyId: string | null;
   /** The agent's `dependencies.integrations`; drives the connection pickers (empty hides the section). */
   agentIntegrations?: AgentIntegrationRef[];

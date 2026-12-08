@@ -99,7 +99,7 @@ function OrgBlockToggle({
   blocked: boolean;
   canWrite: boolean;
 }) {
-  const update = useUpdateOrgPackageSettings(packageId);
+  const update = useUpdateOrgPackageSettings(packageId, "integration");
   const shown = update.isPending
     ? (update.variables?.body.block_user_connections ?? blocked)
     : blocked;
@@ -149,9 +149,15 @@ function BlockUserConnectionsField({
               disabled={imposed || mutation.isPending}
               onValueChange={(next) => onChange(next === "admins")}
               aria-labelledby="account-creation-label"
+              aria-describedby={imposed ? "account-creation-imposed" : undefined}
               data-testid="block-user-connections-toggle"
               options={options}
             />
+            {imposed && (
+              <p id="account-creation-imposed" className="text-muted-foreground mt-1.5 text-xs">
+                {t("integration.admin.creation.organizationHint")}
+              </p>
+            )}
             <div className="mt-1.5">
               <SaveFeedback
                 pending={mutation.isPending}
@@ -161,7 +167,11 @@ function BlockUserConnectionsField({
             </div>
           </>
         ) : (
-          <p className="text-sm" data-testid="block-user-connections-toggle">
+          <p
+            className="text-sm"
+            aria-labelledby="account-creation-label"
+            data-testid="block-user-connections-toggle"
+          >
             {options.find((option) => option.value === value)?.label}
           </p>
         )}

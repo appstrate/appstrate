@@ -44,21 +44,25 @@ export function useOrgPackageSettings(packageId: string | undefined, enabled = t
 }
 
 /**
- * Merges into the organization's settings of `packageId` (absent unchanged, null clears). Every
- * space read carrying the organization's value (`organization`) is refreshed with it.
+ * Merges into the organization's settings of `packageId`, an agent or an integration (absent
+ * unchanged, null clears). Every space read of that type carrying the organization's value
+ * (`organization`) is refreshed with it.
  */
-export function useUpdateOrgPackageSettings(packageId: string) {
+export function useUpdateOrgPackageSettings(packageId: string, type: "agent" | "integration") {
   const qc = useQueryClient();
   const mutation = $api.useMutation("patch", SETTINGS, {
     onSuccess: () => {
+      void invalidatePaths(qc, [SETTINGS]);
+      if (type === "integration") {
+        void invalidateIntegrationQueries(qc);
+        return;
+      }
       void invalidatePaths(qc, [
-        SETTINGS,
         "/api/agents/{scope}/{name}/model",
         "/api/agents/{scope}/{name}/proxy",
         "/api/agents/{scope}/{name}/run-size",
       ]);
       void qc.invalidateQueries({ queryKey: packageKeys.family("agents") });
-      void invalidateIntegrationQueries(qc);
     },
   });
   const path = splitPackageRef(packageId);

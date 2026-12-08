@@ -10,9 +10,10 @@ import { SettingsHeading } from "../settings/settings-heading";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import type { ConfigurationSection } from "../../lib/settings-section-href";
 
+/** Each section's heading; `organizationDescriptionKey`, its description in « Tous les espaces » when it differs. */
 const CONFIGURATION_SECTION_TEXT: Record<
   ConfigurationSection,
-  { labelKey: string; descriptionKey: string }
+  { labelKey: string; descriptionKey: string; organizationDescriptionKey?: string }
 > = {
   model: {
     labelKey: "detail.configuration.model",
@@ -29,10 +30,12 @@ const CONFIGURATION_SECTION_TEXT: Record<
   inputs: {
     labelKey: "detail.configuration.inputsShort",
     descriptionKey: "detail.configuration.inputsDescription",
+    organizationDescriptionKey: "detail.configuration.inputsDescriptionOrganization",
   },
   connections: {
     labelKey: "detail.configuration.connections",
     descriptionKey: "detail.configuration.connectionsDescription",
+    organizationDescriptionKey: "detail.configuration.connectionsPerSpace",
   },
   schedules: {
     labelKey: "detail.configuration.schedulesShort",
@@ -77,9 +80,7 @@ export function AgentConfigurationView({
   })();
 
   const text = CONFIGURATION_SECTION_TEXT[section];
-  const description = t(
-    perSpace ? "detail.configuration.connectionsPerSpace" : text.descriptionKey,
-  );
+  const description = t((overview && text.organizationDescriptionKey) || text.descriptionKey);
 
   return (
     <section className="min-w-0 p-6">

@@ -82,6 +82,7 @@ import { usePackageDetail, usePackageDownload, type Versioned } from "../hooks/u
 import { useIntegrationDetail, useIntegrationDetailsIn } from "../hooks/use-integrations";
 import { useCanReach } from "../hooks/use-can-reach";
 import { useSpacesFor } from "../hooks/use-space-action";
+import { useConfiguresIntegration } from "../hooks/use-configures-integration";
 import { useOverviewMode } from "../hooks/use-overview-mode";
 import { usePackageOwnerOf } from "../hooks/use-spaces";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
@@ -121,15 +122,15 @@ const DEFINITION_RAIL: readonly DefinitionRailEntry[] = [
 export function IntegrationSettings({
   packageId,
   detail,
-  configures,
+  canConfigure,
   definition,
   isOwned,
   published,
   versionGrants,
 }: {
   packageId: string;
-  /** Some space the integration is active in grants `integrations:configure` (the working one, with a space selected). */
-  configures: boolean;
+  /** `useConfiguresIntegration`. */
+  canConfigure: boolean;
   detail: NonNullable<ReturnType<typeof useIntegrationDetail>["data"]>;
   /**
    * The package draft, present when the reader may change the definition: its
@@ -146,9 +147,8 @@ export function IntegrationSettings({
   const { t } = useTranslation(["settings", "agents"]);
   const { can } = usePermissions();
   const { on: overview } = useOverviewMode();
-  // In « Tous les espaces » the Configuration group is the organization's level: it opens to
-  // whoever sets it too, and draws whether or not the integration is on in the hidden space.
-  const canConfigure = configures || (overview && can("org-integrations:configure"));
+  // In « Tous les espaces » the Configuration group is the organization's level: it draws whether
+  // or not the integration is on in the hidden space.
   const configurationShown = overview || detail.active;
   const { value: clientTarget, close: closeClient } = useUrlModal(EDIT_OAUTH_CLIENT_PARAM);
   const hasClientTable =
@@ -421,7 +421,7 @@ export function IntegrationDetailPage() {
   const spaceIds = pkg?.space_ids ?? [];
   // The working space's verdict, for what acts in it.
   const canConfigure = can("integrations:configure");
-  const configures = useSpacesFor({ permission: "integrations:configure" }, spaceIds).offered;
+  const configures = useConfiguresIntegration(spaceIds);
   // In « Tous les espaces », the integration as each space it is active in reads it.
   const across = useIntegrationDetailsIn(packageId || undefined, overview ? spaceIds : []);
   const workingSpaceId = useCurrentSpaceId();
@@ -610,7 +610,7 @@ export function IntegrationDetailPage() {
           <IntegrationSettings
             packageId={packageId}
             detail={detail}
-            configures={configures}
+            canConfigure={configures}
             // Write authority is the package's HOME space, never the space being browsed.
             definition={homeWritable && pkg ? pkg : undefined}
             isOwned={isOwned}

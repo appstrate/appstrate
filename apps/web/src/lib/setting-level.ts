@@ -77,3 +77,39 @@ export function orgModelBody(draft: {
     generation_config: Object.keys(draft.generation).length > 0 ? draft.generation : null,
   };
 }
+
+/** A space's model read: its own choice beside the organization's (`GET …/model`). */
+interface SpaceModelRead {
+  modelId: string | null;
+  generation: ModelGenerationSettings | null;
+  organization: { modelId: string | null; generation: ModelGenerationSettings | null };
+}
+
+/**
+ * The model and generation settings a run in the space starts from, before the org-wide default
+ * (`null` model): the space's model, else the organization's; the generation settings of the level
+ * naming the model, else the space's own, else the organization's. The server's rule,
+ * `resolvePackageSettings`.
+ */
+export function effectiveModelSetting(read: SpaceModelRead | undefined): {
+  modelId: string | null;
+  generation: ModelGenerationSettings | null;
+} {
+  if (!read) return { modelId: null, generation: null };
+  const { organization } = read;
+  return {
+    modelId: read.modelId ?? organization.modelId,
+    generation: inheritsGeneration("space", read.modelId, organization.modelId)
+      ? organization.generation
+      : read.modelId === null
+        ? (read.generation ?? organization.generation)
+        : read.generation,
+  };
+}
+
+/** The proxy a run in the space starts from, before the org-wide default: its own, else the organization's. */
+export function effectiveProxyId(
+  read: { proxyId: string | null; organization: { proxyId: string | null } } | undefined,
+): string | null {
+  return read ? (read.proxyId ?? read.organization.proxyId) : null;
+}

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** An agent's settings sections: the rail's order, which are a space's, which one opens. */
+/** An agent's settings sections: the rail's order, which set a level of its settings, which one opens. */
 
 import { AGENT_DEFINITION_SECTIONS, type AgentSettingsSection } from "./settings-section-href";
 
@@ -103,7 +103,7 @@ export const SECTION_PERMISSION: Partial<Record<AgentSettingsSection, string>> =
   versions: "agents:read",
 };
 
-const SPACE_SETTINGS: ReadonlySet<string> = new Set<AgentSettingsSection>([
+const LEVEL_SETTINGS: ReadonlySet<string> = new Set<AgentSettingsSection>([
   "model",
   "proxy",
   "size",
@@ -111,8 +111,12 @@ const SPACE_SETTINGS: ReadonlySet<string> = new Set<AgentSettingsSection>([
   "connections",
 ]);
 
-/** The sections set in one space (`space_packages`). */
-export const isSpaceSetting = (section: string) => SPACE_SETTINGS.has(section);
+/**
+ * The sections setting how the agent runs, at the level the space switcher picks: the working
+ * space's own, or in « Tous les espaces » the organization's (the connections, a space's only,
+ * then said to be set in each space). The others read the package in the working space.
+ */
+export const isLevelSetting = (section: string) => LEVEL_SETTINGS.has(section);
 
 /** Whether the agent page's Connexions section shows for the working space's grants. */
 export function agentConnectionsTabVisible(can: (permission: string) => boolean): boolean {

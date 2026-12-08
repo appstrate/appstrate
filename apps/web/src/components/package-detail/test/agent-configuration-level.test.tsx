@@ -4,12 +4,14 @@
  * An agent's settings sections at the level the switcher picks: in a space they edit the space's
  * value and their inherit option names the organization's choice; in « Tous les espaces » they
  * edit the organization's own value, read-only without `org-agents:configure`, and an input has
- * no lock there.
+ * no lock there. A space inheriting the organization's model shows its generation settings, not
+ * its own; a required input nothing fills cannot be locked.
  */
 
 import { describe, expect, it } from "bun:test";
 import { installThemeEnv } from "../../../test/theme-env.ts";
 import { reporter } from "../../../test/agent-detail.ts";
+import { orgModelFixture } from "../../../test/org-model-fixture.ts";
 
 installThemeEnv();
 
@@ -27,7 +29,21 @@ const ORG = { "X-Org-Id": "org_1" };
 const SPACE = { ...ORG, "X-Space-Id": "spc_a" };
 const CONFIGURES = ["agents:read", "agents:configure"];
 
-type Section = "proxy" | "size" | "inputs";
+type Section = "model" | "proxy" | "size" | "inputs";
+
+type Generation = { temperature?: number } | null;
+
+/** A model offering the temperature setting, so the generation fields draw. */
+const model = (id: string, label: string, is_default = false) =>
+  orgModelFixture({
+    id,
+    label,
+    is_default,
+    generation: {
+      temperature: "supported",
+      reasoning: { supported: "unsupported", adaptive: null, levels: {} },
+    },
+  });
 
 function renderSection(
   section: Section,
@@ -36,13 +52,32 @@ function renderSection(
     permissions = CONFIGURES,
     organization = {},
     space = {},
+    input = {},
   }: {
     overview: boolean;
     permissions?: string[];
     /** The organization's settings of the agent. */
-    organization?: { proxyId?: string | null; run_size?: "s" | "m" | "l" | null; values?: object };
+    organization?: {
+      modelId?: string | null;
+      generation?: Generation;
+      proxyId?: string | null;
+      run_size?: "s" | "m" | "l" | null;
+      values?: object;
+    };
     /** The space's reads: what it stores, and the organization's value they carry. */
-    space?: { proxyId?: string | null; orgProxyId?: string | null };
+    space?: {
+      modelId?: string | null;
+      generation?: Generation;
+      proxyId?: string | null;
+      orgProxyId?: string | null;
+    };
+    /** The agent's input in the space: its `city` field. */
+    input?: {
+      required?: boolean;
+      values?: Record<string, unknown>;
+      orgValues?: Record<string, unknown>;
+      locked?: string[];
+    };
   },
 ): string {
   const qc = memberSpaceClient([testSpace("spc_a", permissions), testSpace("spc_b", permissions)]);
@@ -52,14 +87,30 @@ function renderSection(
       { id: "prx_us", label: "Proxy US", is_default: false, enabled: true },
     ],
   });
+  qc.setQueryData($api.queryOptions("get", "/api/models", { params: { header: ORG } }).queryKey, {
+    data: [model("m_default", "Modèle par défaut", true), model("m_x", "Mistral Large")],
+  });
+  qc.setQueryData(
+    $api.queryOptions("get", "/api/agents/{scope}/{name}/model", {
+      params: { path: PATH, header: SPACE },
+    }).queryKey,
+    {
+      modelId: space.modelId ?? null,
+      generation: space.generation ?? null,
+      organization: {
+        modelId: organization.modelId ?? null,
+        generation: organization.generation ?? null,
+      },
+    },
+  );
   qc.setQueryData(
     $api.queryOptions("get", "/api/org-packages/{scope}/{name}/settings", {
       params: { path: PATH, header: ORG },
     }).queryKey,
     {
       packageId: PACKAGE_ID,
-      modelId: null,
-      generation_config: null,
+      modelId: organization.modelId ?? null,
+      generation_config: organization.generation ?? null,
       proxyId: organization.proxyId ?? null,
       run_size: organization.run_size ?? null,
       values: organization.values ?? {},
@@ -93,10 +144,14 @@ function renderSection(
     reporter({
       active: true,
       input: {
-        schema: { type: "object", properties: { city: { type: "string" } } },
-        values: {},
-        locked_fields: [],
-        organization: { values: {} },
+        schema: {
+          type: "object",
+          properties: { city: { type: "string" } },
+          ...(input.required ? { required: ["city"] } : {}),
+        },
+        values: input.values ?? {},
+        locked_fields: input.locked ?? [],
+        organization: { values: input.orgValues ?? {} },
       },
     }),
   );
@@ -157,12 +212,97 @@ describe("in « Tous les espaces »", () => {
       organization: { proxyId: "prx_us" },
     });
     expect(html).not.toMatch(SELECT);
-    expect(html).toContain('<p class="text-sm">Proxy US</p>');
+    // Still named by its label.
+    expect(html).toMatch(/<p aria-labelledby="[^"]+" class="text-sm">Proxy US<\/p>/);
   });
 
   it("an input has no lock: locks are each space's", () => {
     const html = renderSection("inputs", { overview: true, permissions: ORG_CONFIGURES });
     expect(html).toContain('data-testid="input-setting-city"');
     expect(html).not.toContain('id="lock-city"');
+  });
+});
+
+/** The model picker (a popover of models), not the generation fields' selects. */
+const MODEL_SELECT = /<button[^>]*role="combobox"[^>]*aria-haspopup="dialog"[^>]*>/;
+
+/** The temperature field: its trigger, then the value it shows. */
+const TEMPERATURE = /<button[^>]*id="[^"]*-temperature"[^>]*>.*?<\/button>/;
+
+describe("the model at either level", () => {
+  it("in a space, the inherit option names the organization's model", () => {
+    const html = renderSection("model", { overview: false, organization: { modelId: "m_x" } });
+    expect(html).toContain("Hériter de l’organisation (Mistral Large)");
+  });
+
+  it("in a space inheriting it, shows the organization's generation settings, disabled", () => {
+    const html = renderSection("model", {
+      overview: false,
+      organization: { modelId: "m_x", generation: { temperature: 0.3 } },
+      space: { generation: { temperature: 0.9 } },
+    });
+    const temperature = html.match(TEMPERATURE)?.[0];
+    expect(temperature).toContain(' disabled=""');
+    expect(temperature).toContain(">0.3<");
+    expect(temperature).not.toContain(">0.9<");
+  });
+
+  it("in a space naming its own model, edits its own generation settings", () => {
+    const html = renderSection("model", {
+      overview: false,
+      organization: { modelId: "m_x", generation: { temperature: 0.3 } },
+      space: { modelId: "m_default", generation: { temperature: 0.9 } },
+    });
+    const temperature = html.match(TEMPERATURE)?.[0];
+    expect(temperature).not.toContain(' disabled=""');
+    expect(temperature).toContain(">0.9<");
+  });
+
+  it("in « Tous les espaces », edits the organization's model against the default", () => {
+    const html = renderSection("model", {
+      overview: true,
+      permissions: ["agents:read", "org-agents:configure"],
+    });
+    expect(html).toMatch(MODEL_SELECT);
+    expect(html).toContain("Hériter (Modèle par défaut)");
+    expect(html).not.toContain("Hériter de l’organisation");
+  });
+
+  it("reads as text, named by its label, without `org-agents:configure`", () => {
+    const html = renderSection("model", { overview: true, organization: { modelId: "m_x" } });
+    expect(html).not.toMatch(MODEL_SELECT);
+    expect(html).toMatch(/<p aria-labelledby="[^"]+" class="text-sm">Mistral Large<\/p>/);
+    expect(html).not.toContain("Enregistrer");
+  });
+});
+
+describe("locking a space's input", () => {
+  /** The lock checkbox of `city`. */
+  const LOCK = /<button[^>]*id="lock-city"[^>]*>/;
+
+  it("is refused while nothing fills the required field", () => {
+    const html = renderSection("inputs", { overview: false, input: { required: true } });
+    expect(html.match(LOCK)?.[0]).toContain(' disabled=""');
+    expect(html).toContain(
+      "Un paramètre obligatoire se verrouille avec une valeur : renseignez-la d’abord.",
+    );
+  });
+
+  it("is offered once the organization or the space fills it", () => {
+    for (const input of [
+      { required: true, orgValues: { city: "Lyon" } },
+      { required: true, values: { city: "Paris" } },
+    ]) {
+      const html = renderSection("inputs", { overview: false, input });
+      expect(html.match(LOCK)?.[0]).not.toContain(' disabled=""');
+    }
+  });
+
+  it("stays offered on a field already locked, to unlock it", () => {
+    const html = renderSection("inputs", {
+      overview: false,
+      input: { required: true, locked: ["city"] },
+    });
+    expect(html.match(LOCK)?.[0]).not.toContain(' disabled=""');
   });
 });

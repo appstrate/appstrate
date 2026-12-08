@@ -2,12 +2,15 @@
 
 /**
  * The two levels of a package's settings: what an unset value inherits at each, how the inherit
- * option names it, and the model writes the editor sends at each level.
+ * option names it, the model writes the editor sends at each level, and what a run in a space
+ * starts from.
  */
 
 import { describe, expect, it } from "bun:test";
 import i18n, { i18nReady } from "../../i18n";
 import {
+  effectiveModelSetting,
+  effectiveProxyId,
   inheritedValue,
   inheritOptionLabel,
   inheritsGeneration,
@@ -95,5 +98,61 @@ describe("spaceModelBody", () => {
       modelId: null,
       generation: { temperature: 0.2 },
     });
+  });
+});
+
+describe("effectiveModelSetting", () => {
+  const read = (
+    modelId: string | null,
+    generation: object | null,
+    organization: { modelId: string | null; generation: object | null },
+  ) => ({ modelId, generation, organization });
+
+  it("takes the space's model with its own generation settings", () => {
+    expect(
+      effectiveModelSetting(
+        read(
+          "m_space",
+          { temperature: 0.1 },
+          { modelId: "m_org", generation: { temperature: 0.9 } },
+        ),
+      ),
+    ).toEqual({ modelId: "m_space", generation: { temperature: 0.1 } });
+  });
+
+  it("takes the organization's model and generation settings where the space names no model", () => {
+    expect(
+      effectiveModelSetting(
+        read(null, { temperature: 0.1 }, { modelId: "m_org", generation: { temperature: 0.9 } }),
+      ),
+    ).toEqual({ modelId: "m_org", generation: { temperature: 0.9 } });
+  });
+
+  it("names no model when neither level does, the space's generation settings first", () => {
+    expect(
+      effectiveModelSetting(
+        read(null, { temperature: 0.1 }, { modelId: null, generation: { temperature: 0.9 } }),
+      ),
+    ).toEqual({ modelId: null, generation: { temperature: 0.1 } });
+    expect(
+      effectiveModelSetting(read(null, null, { modelId: null, generation: { temperature: 0.9 } })),
+    ).toEqual({ modelId: null, generation: { temperature: 0.9 } });
+  });
+
+  it("is nothing before the read lands", () => {
+    expect(effectiveModelSetting(undefined)).toEqual({ modelId: null, generation: null });
+  });
+});
+
+describe("effectiveProxyId", () => {
+  it("takes the space's proxy, else the organization's", () => {
+    expect(effectiveProxyId({ proxyId: "none", organization: { proxyId: "prx_org" } })).toBe(
+      "none",
+    );
+    expect(effectiveProxyId({ proxyId: null, organization: { proxyId: "prx_org" } })).toBe(
+      "prx_org",
+    );
+    expect(effectiveProxyId({ proxyId: null, organization: { proxyId: null } })).toBeNull();
+    expect(effectiveProxyId(undefined)).toBeNull();
   });
 });

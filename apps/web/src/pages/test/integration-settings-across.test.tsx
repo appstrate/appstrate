@@ -31,7 +31,7 @@ afterAll(() => {
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const { IntegrationSettings } = await import("../integration-detail.tsx");
-const { useSpacesFor } = await import("../../hooks/use-space-action.tsx");
+const { useConfiguresIntegration } = await import("../../hooks/use-configures-integration.ts");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -62,7 +62,7 @@ function Settings({
   active: boolean;
   remote?: boolean;
 }) {
-  const configures = useSpacesFor({ permission: "integrations:configure" }, spaceIds).offered;
+  const canConfigure = useConfiguresIntegration(spaceIds);
   return (
     <IntegrationSettings
       packageId="@acme/crm"
@@ -79,7 +79,7 @@ function Settings({
             }
           : {}) as typeof DETAIL.manifest,
       }}
-      configures={configures}
+      canConfigure={canConfigure}
       published
       isOwned={false}
       versionGrants={{ canRestore: false, canDelete: false }}

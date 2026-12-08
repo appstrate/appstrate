@@ -16,7 +16,9 @@ import { usePackageDetail } from "./use-packages";
 import { useAgentModel } from "./use-models";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { useAgentProxy } from "./use-proxies";
+import { effectiveModelSetting, effectiveProxyId } from "../lib/setting-level";
 import { scheduleKeys } from "../lib/query-keys";
+import { launchInput } from "../lib/agent-input";
 import type { ScheduleCreateBody, ScheduleUpdateBody } from "../lib/schedule-payload";
 import type { AgentDetail, EnrichedSchedule } from "@appstrate/shared-types";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
@@ -180,7 +182,7 @@ export function useDeleteSchedule() {
 }
 
 interface ScheduleFormDeps {
-  /** Full input wrapper (schema + ui_hints + …) for `<SchemaForm>`; also carries the per-space layers (`values` + `locked_fields`). */
+  /** Full input wrapper (schema + ui_hints + …) for `<SchemaForm>`; also carries the stored layers as a launch reads them (`launchInput`: `values` + `locked_fields`). */
   inputWrapper: AgentDetail["input"];
   persistedModelId: string | null;
   persistedGenerationConfig: ModelGenerationSettings | null;
@@ -216,6 +218,7 @@ export function useScheduleFormDeps(
   // initialiser (no remount when it arrives), and one mounted early could seed a since-locked
   // field, refused on save (400 `locked_input_field`).
   if (!packageId || !agentDetail) return { deps: null, error, denied };
+  const model = effectiveModelSetting(agentModel);
 
   const integrationDeps = agentDetail.dependencies.integrations.map((d) => ({
     id: d.id,
@@ -231,11 +234,13 @@ export function useScheduleFormDeps(
   }));
   return {
     deps: {
-      // The detail's own object: a fresh literal would defeat the launch form's memoized partition.
-      inputWrapper: agentDetail.input,
-      persistedModelId: agentModel?.modelId ?? null,
-      persistedGenerationConfig: agentModel?.generation ?? null,
-      persistedProxyId: agentProxy?.proxyId ?? null,
+      // One object per detail (`launchInput`): a fresh literal would defeat the launch form's
+      // memoized partition.
+      inputWrapper: launchInput(agentDetail.input),
+      // What the space runs with: its own setting, else the organization's.
+      persistedModelId: model.modelId,
+      persistedGenerationConfig: model.generation,
+      persistedProxyId: effectiveProxyId(agentProxy),
       homeWritable: agentDetail.home_writable,
       hasFileInputs: schemaHasFileFields(agentDetail.input.schema),
       agentIntegrations: integrationDeps,

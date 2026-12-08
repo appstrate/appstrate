@@ -34,7 +34,7 @@ import {
   AGENT_SETTINGS_GROUPS,
   agentSectionVisible,
   agentSettingsApplies,
-  isSpaceSetting,
+  isLevelSetting,
   resolveAgentSettingsSection,
   SECTION_PERMISSION,
 } from "../../lib/agent-settings-sections";
@@ -93,9 +93,9 @@ export function AgentSettingsView({
 }) {
   const { t } = useTranslation("agents");
   const { can } = usePermissions();
-  // In « Tous les espaces » a section opens where some space of the agent's grants it: a space
-  // setting among its active spaces (the header's tiles), and for whoever sets the organization's
-  // level; the others among its readable placements; the schedules, which span spaces, where some
+  // In « Tous les espaces » a section opens where some space of the agent's grants it: a setting
+  // (`isLevelSetting`) among its active spaces (the header's tiles), and for whoever sets the
+  // organization's level; the others among its readable placements; the schedules, which span spaces, where some
   // space admits their list. With a space selected, each is that space's verdict.
   const { on: overview } = useOverviewMode();
   const scheduleSpaces = useAdmittingSpaces("schedules");
@@ -156,7 +156,7 @@ export function AgentSettingsView({
         // hidden: its role decides, as with a space selected.
         const refused =
           !visible(active) ||
-          (overview && !!permission && !isSpaceSetting(active) && !can(permission));
+          (overview && !!permission && !isLevelSetting(active) && !can(permission));
         return refused ? (
           <div className="p-6">
             <RoleLimitNotice>

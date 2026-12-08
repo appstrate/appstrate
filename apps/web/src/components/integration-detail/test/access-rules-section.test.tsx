@@ -115,6 +115,11 @@ describe("an organization's block", () => {
     const toggle = html.match(TOGGLE)?.[0];
     expect(toggle).toContain(' disabled=""');
     expect(html).toContain(t("integration.admin.creation.organization"));
+    // The reason, tied to the control.
+    expect(toggle).toContain('aria-describedby="account-creation-imposed"');
+    expect(html).toContain(
+      `id="account-creation-imposed" class="text-muted-foreground mt-1.5 text-xs">${t("integration.admin.creation.organizationHint")}`,
+    );
   });
 
   it("is what « Tous les espaces » edits, for whoever sets the organization's level", () => {
@@ -134,7 +139,7 @@ describe("an organization's block", () => {
     const html = renderSection(false, undefined, { overview: true });
     expect(html).not.toMatch(TOGGLE);
     expect(html).toContain(
-      `<p class="text-sm" data-testid="block-user-connections-toggle">${t("integration.admin.creation.members")}</p>`,
+      `<p class="text-sm" aria-labelledby="account-creation-label" data-testid="block-user-connections-toggle">${t("integration.admin.creation.members")}</p>`,
     );
   });
 });

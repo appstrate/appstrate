@@ -13,11 +13,17 @@
 
 import { describe, it, expect } from "bun:test";
 import type { SchemaWrapper } from "@appstrate/core/form";
-import { resolvedInputDefaults, type AgentInputSettings } from "@appstrate/core/input-resolution";
+import {
+  partitionInputFields,
+  resolvedInputDefaults,
+  type AgentInputSettings,
+} from "@appstrate/core/input-resolution";
 import {
   formatInputValue,
   hasInputFields,
   initialInputValues,
+  launchInput,
+  toggleInputLock,
   changedInputValues,
   storedInputValues,
   subsetWrapper,
@@ -277,6 +283,65 @@ describe("changedInputValues", () => {
     it("never confuses an array with an object", () => {
       const s = settings({ values: { tags: [] } });
       expect(changedInputValues(JSON_WRAPPER, s, { tags: {} })).toEqual({ tags: {} });
+    });
+  });
+});
+
+describe("launchInput", () => {
+  const detailInput = {
+    ...WRAPPER,
+    values: { tone: "Formal" } as Record<string, unknown>,
+    locked_fields: [],
+    organization: { values: { query: "from the organization", tone: "Casual" } },
+  };
+
+  it("prefills a field the organization fills, the space's own value winning", () => {
+    const input = launchInput(detailInput);
+    expect(input.values).toEqual({ query: "from the organization", tone: "Formal" });
+    // A required field the organization fills is not asked at launch.
+    expect(partitionInputFields(input, input).prompted).toEqual(["limit"]);
+    expect(partitionInputFields(detailInput, detailInput).prompted).toContain("query");
+    expect(initialInputValues(input, input)).toMatchObject({ query: "from the organization" });
+  });
+
+  it("is one object per detail, so a memoized partition holds", () => {
+    expect(launchInput(detailInput)).toBe(launchInput(detailInput));
+  });
+});
+
+describe("toggleInputLock", () => {
+  const inherited = { city: "Lyon", tags: ["a", "b"] };
+  const empty = { values: {}, locked_fields: [] };
+
+  it("pins the organization's value on the field it locks", () => {
+    expect(toggleInputLock(empty, "city", true, { saved: {}, inherited })).toEqual({
+      values: { city: "Lyon" },
+      locked_fields: ["city"],
+    });
+  });
+
+  it("gives the field back to the organization on unlock, structurally equal values included", () => {
+    for (const key of ["city", "tags"]) {
+      const locked = toggleInputLock(empty, key, true, { saved: {}, inherited });
+      expect(toggleInputLock(locked, key, false, { saved: {}, inherited })).toEqual(empty);
+    }
+  });
+
+  it("keeps a value the space edited, or one it saved, on unlock", () => {
+    const edited = { values: { city: "Paris" }, locked_fields: ["city"] };
+    expect(toggleInputLock(edited, "city", false, { saved: {}, inherited }).values).toEqual({
+      city: "Paris",
+    });
+    const pinned = { values: { city: "Lyon" }, locked_fields: ["city"] };
+    expect(
+      toggleInputLock(pinned, "city", false, { saved: { city: "Lyon" }, inherited }).values,
+    ).toEqual({ city: "Lyon" });
+  });
+
+  it("keeps the space's own value when it locks one", () => {
+    const own = { values: { city: "Paris" }, locked_fields: [] };
+    expect(toggleInputLock(own, "city", true, { saved: {}, inherited }).values).toEqual({
+      city: "Paris",
     });
   });
 });
