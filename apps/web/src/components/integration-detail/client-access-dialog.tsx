@@ -119,15 +119,9 @@ export function ClientAccessForm({
         orgDefault && !reachesEverySpace(body)
           ? t("integration.clients.accessDialog.defaultDrops")
           : null,
-      pending: setAccess.isPending,
+      draft,
     },
   );
-
-  // A new draft answers the refusal of the save before it.
-  const changeDraft = (next: ReachAccess) => {
-    gate.reset();
-    onDraftChange(next);
-  };
 
   return (
     <FormBody
@@ -152,7 +146,7 @@ export function ClientAccessForm({
           title: t("reach.personal.title"),
           value: draft.all_personal_spaces,
           onChange: configuresOrg
-            ? (all) => changeDraft({ ...draft, all_personal_spaces: all })
+            ? (all) => onDraftChange({ ...draft, all_personal_spaces: all })
             : undefined,
           label: t("reach.personal.label"),
           help: t("integration.clients.accessDialog.personal.allHelp"),
@@ -169,7 +163,7 @@ export function ClientAccessForm({
           title: t("reach.team.title"),
           all: draft.all_team_spaces,
           onAllChange: configuresOrg
-            ? (all) => changeDraft(accessAfterAxis(draft, stored, all, teamSpaceIds))
+            ? (all) => onDraftChange(accessAfterAxis(draft, stored, all, teamSpaceIds))
             : undefined,
           allHelp: t("integration.clients.accessDialog.allTeamsSummary"),
           loading: isLoading,
@@ -196,7 +190,7 @@ export function ClientAccessForm({
               orgUnlocked,
             ),
           })),
-          onToggle: (spaceId, checked) => changeDraft(accessAfterToggle(draft, spaceId, checked)),
+          onToggle: (spaceId, checked) => onDraftChange(accessAfterToggle(draft, spaceId, checked)),
         }}
       />
       {gate.confirm}

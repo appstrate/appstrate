@@ -20,7 +20,6 @@ export function ReachNarrowingConfirm({
   spaceName,
   onConfirm,
   onCancel,
-  pending,
 }: {
   open: boolean;
   narrowing: ReachNarrowing;
@@ -32,7 +31,6 @@ export function ReachNarrowingConfirm({
   spaceName: (spaceId: string) => string;
   onConfirm: () => void;
   onCancel: () => void;
-  pending?: boolean;
 }) {
   const { t } = useTranslation("settings");
   const count = narrowing.teamSpaceIds.length;
@@ -41,20 +39,23 @@ export function ReachNarrowingConfirm({
       ? t(narrowing.personal ? "reach.narrowing.teamsAndPersonal" : "reach.narrowing.teams", {
           count,
         })
-      : t("reach.narrowing.personal");
+      : narrowing.personal
+        ? t("reach.narrowing.personal")
+        : t("reach.narrowing.defaultOnly");
   return (
     <ConfirmModal
       open={open}
       onClose={onCancel}
       onConfirm={onConfirm}
-      isPending={pending}
       title={t("reach.narrowing.title")}
       description={description}
       confirmLabel={t("reach.narrowing.confirm")}
     >
-      <p className="text-muted-foreground text-sm" data-testid="reach-narrowing-consequence">
-        {consequence}
-      </p>
+      {(count > 0 || narrowing.personal) && (
+        <p className="text-muted-foreground text-sm" data-testid="reach-narrowing-consequence">
+          {consequence}
+        </p>
+      )}
       {count > 0 && count <= NAMED_UP_TO && (
         <ul
           className="text-muted-foreground list-disc pl-5 text-sm"

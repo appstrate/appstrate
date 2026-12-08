@@ -22,11 +22,21 @@ export async function refusalOf<A>(
   }
 }
 
+/** The refusal to show: only the one that answered the draft now on screen. */
+export function shownRefusal(
+  refused: { draft: unknown; message: string } | null,
+  draft: unknown,
+): string | null {
+  return refused && refused.draft === draft ? refused.message : null;
+}
+
 /**
  * « Confirm, then save » for every reach editor: `request(next)` saves at once unless `next` takes
  * reach away from `current`, in which case `confirm` asks first. `teamSpaces`: the team spaces the
- * reader sees, the subject's home excluded. It owns the save's lifecycle: a `save` that rejects
- * leaves its sentence in `error` until `reset()` (the editor calls it when the draft changes).
+ * reader sees, the subject's home excluded. It asks too when `noteOf(next)` names a side effect
+ * (an organization default that stops being one). It owns the save's lifecycle: a `save` that
+ * rejects leaves its sentence in `error`, shown only while `draft` is the one that was refused, so
+ * the next edit clears it without the editor's help.
  */
 export function useNarrowingGate<A extends SubjectAccess>(
   current: SubjectAccess,
@@ -35,18 +45,19 @@ export function useNarrowingGate<A extends SubjectAccess>(
   {
     consequence,
     noteOf,
-    pending,
-  }: { consequence: string; noteOf?: (next: A) => string | null; pending?: boolean },
+    draft,
+  }: { consequence: string; noteOf?: (next: A) => string | null; draft: unknown },
 ) {
   const { t } = useTranslation("settings");
   // Kept once closed, so the fading dialog keeps its wording.
   const [asked, setAsked] = useState<{ next: A; narrowing: ReachNarrowing; open: boolean } | null>(
     null,
   );
-  const [error, setError] = useState<string | null>(null);
+  const [refused, setRefused] = useState<{ draft: unknown; message: string } | null>(null);
   const run = async (next: A) => {
-    setError(null);
-    setError(await refusalOf(save, next));
+    setRefused(null);
+    const message = await refusalOf(save, next);
+    if (message) setRefused({ draft, message });
   };
   const request = (next: A) => {
     const narrowing = reachNarrowing(
@@ -54,7 +65,7 @@ export function useNarrowingGate<A extends SubjectAccess>(
       next,
       teamSpaces.map((space) => space.id),
     );
-    if (narrows(narrowing)) setAsked({ next, narrowing, open: true });
+    if (narrows(narrowing) || noteOf?.(next)) setAsked({ next, narrowing, open: true });
     else void run(next);
   };
   const close = () => setAsked((prev) => prev && { ...prev, open: false });
@@ -73,8 +84,7 @@ export function useNarrowingGate<A extends SubjectAccess>(
         void run(asked.next);
       }}
       onCancel={close}
-      pending={pending}
     />
   );
-  return { request, confirm, error, reset: () => setError(null) };
+  return { request, run, confirm, error: shownRefusal(refused, draft) };
 }

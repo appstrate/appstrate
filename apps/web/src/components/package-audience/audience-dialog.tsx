@@ -4,7 +4,7 @@
 // A save writes its steps in order (`audiencePlan`): the access in one `PUT …/access`, then one
 // space at a time; a refusal stays here. A save that narrows the reach asks first.
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -52,12 +52,6 @@ interface PackageAudienceDialogProps {
   beforeActivate?: (spaceId: string) => Promise<boolean>;
   onClose: () => void;
 }
-
-/** The first refusal to show, as its sentence. */
-const errorOf = (...errors: unknown[]) => {
-  const error = errors.find(Boolean);
-  return error ? errorMessage(error) : null;
-};
 
 export function PackageAudienceDialog({
   item,
@@ -118,26 +112,26 @@ export function PackageAudienceDialog({
       },
     });
 
-  const submit = () => {
+  const draft = useMemo(() => ({ choice, ticks, removals }), [choice, ticks, removals]);
+  const submit = async () => {
     if (!plan) return;
     setNeedsVersion(false);
-    save.mutate(plan.steps, {
-      onSuccess: (written) => {
-        if (plan.activates) activation?.onActivated?.();
-        // A retry after a refused step writes no access: the first attempt's offer still stands.
-        const left = written ?? offered;
-        if (left) setClosure(left);
-        else onClose();
-      },
+    try {
+      const written = await save.mutateAsync(plan.steps);
+      if (plan.activates) activation?.onActivated?.();
+      // A retry after a refused step writes no access: the first attempt's offer still stands.
+      const left = written ?? offered;
+      if (left) setClosure(left);
+      else onClose();
+    } catch (err) {
       // Outside its home a package runs its latest published version: none yet is a step to offer.
-      onError: (err) => {
-        if (err instanceof ApiError && err.code === "package_has_no_version") setNeedsVersion(true);
-      },
-    });
+      if (err instanceof ApiError && err.code === "package_has_no_version") setNeedsVersion(true);
+      throw err;
+    }
   };
   const gate = useNarrowingGate(plan?.stored ?? NO_ACCESS, plan?.teamSpaces ?? [], submit, {
     consequence: t("reach.narrowing.schedules"),
-    pending,
+    draft,
   });
 
   // Swaps in place: the draft above lives in this component, so « Annuler » returns to it intact.
@@ -169,14 +163,13 @@ export function PackageAudienceDialog({
       {
         onSuccess: (created) => {
           toast.success(t("audience.published", { version: created.version }));
-          submit();
+          if (plan) void gate.run(plan.reachAfter);
         },
       },
     );
 
-  /** A change to the choice clears the refusal of the save before it. */
+  /** A change to the choice clears the refusal of the publish before it. */
   const edit = () => {
-    save.reset();
     publish.reset();
     setNeedsVersion(false);
   };
@@ -217,7 +210,9 @@ export function PackageAudienceDialog({
           event.preventDefault();
           if (plan) gate.request(plan.reachAfter);
         }}
-        error={errorOf(needsVersion ? null : save.error, publish.error)}
+        error={
+          (needsVersion ? null : gate.error) ?? (publish.error ? errorMessage(publish.error) : null)
+        }
         isPending={pending || publish.isPending}
         submitLabel={activation ? t("audience.activate") : t("btn.save", { ns: "common" })}
         submitDisabled={!plan || plan.steps.length === 0}

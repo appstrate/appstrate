@@ -87,7 +87,7 @@ export function ConnectionShareEditor({
       await onAccessChange(next);
       setOpen(false);
     },
-    { consequence: t("integration.connection.share.narrowing"), pending },
+    { consequence: t("integration.connection.share.narrowing"), draft: draft ?? access },
   );
 
   if (canShare && scope === "space") {
@@ -135,7 +135,6 @@ export function ConnectionShareEditor({
             setOpen(next);
             if (next) {
               setDraft(null);
-              gate.reset();
             }
           }}
         >
@@ -161,10 +160,7 @@ export function ConnectionShareEditor({
               connectionId={connectionId}
               stored={access}
               draft={draft ?? access}
-              onDraftChange={(next) => {
-                gate.reset();
-                setDraft(next);
-              }}
+              onDraftChange={setDraft}
               targets={targets}
               canShareAllTeamSpaces={canShareAllTeamSpaces}
               pending={pending}

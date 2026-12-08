@@ -105,7 +105,7 @@ describe("useAudienceSave", () => {
     expect(invalidated).toContain("schedules");
   });
 
-  it("leaves an activation `beforeActivate` takes over unwritten, never asking about a space the access joins", async () => {
+  it("asks `beforeActivate` about each activation step, and leaves unwritten the one it takes over", async () => {
     const asked: string[] = [];
     await harness({
       beforeActivate: async (spaceId) => asked.push(spaceId) > 0 && spaceId === "spc_3",

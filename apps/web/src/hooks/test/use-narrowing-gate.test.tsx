@@ -4,7 +4,7 @@ import { describe, expect, it } from "bun:test";
 import type { ReactElement } from "react";
 import { i18nReady } from "../../i18n.ts";
 import { render } from "../../test/render.tsx";
-import { useNarrowingGate } from "../use-narrowing-gate.tsx";
+import { shownRefusal, useNarrowingGate } from "../use-narrowing-gate.tsx";
 import type { ReachAccess } from "../../lib/reach-axes.ts";
 import type { ReachNarrowingConfirm } from "../../components/reach-narrowing-confirm.tsx";
 
@@ -19,13 +19,15 @@ const TEAMS = [
 type Confirm = ReactElement<Parameters<typeof ReachNarrowingConfirm>[0]>;
 
 /** Requests `next` once, during the render; what it saved straight away and the confirmation shown. */
-function requested(next: ReachAccess) {
+function requested(next: ReachAccess, noteOf?: (next: ReachAccess) => string | null) {
   const saved: ReachAccess[] = [];
   let confirm: Confirm | null = null;
   let fired = false;
   function Probe() {
     const gate = useNarrowingGate(STORED, TEAMS, (value: ReachAccess) => void saved.push(value), {
       consequence: "…",
+      noteOf,
+      draft: STORED,
     });
     // A render-phase update: the component renders again with the gate's state set.
     if (!fired) {
@@ -48,6 +50,23 @@ describe("useNarrowingGate", () => {
   it("saves a change that takes nothing away at once", () => {
     const wider = { ...STORED, space_ids: ["a", "b"] };
     expect(requested(wider)).toEqual({ saved: [wider], names: null, personal: null });
+  });
+
+  it("asks first when only a side effect is named, though no space loses the subject", () => {
+    const same = { ...STORED, space_ids: ["a", "b"] };
+    expect(requested(same, () => "default drops")).toEqual({
+      saved: [],
+      names: [],
+      personal: false,
+    });
+  });
+
+  it("shows a refusal only while the draft it answered is still the one on screen", () => {
+    const draft = {};
+    const refused = { draft, message: "épinglée" };
+    expect(shownRefusal(refused, draft)).toBe("épinglée");
+    expect(shownRefusal(refused, {})).toBeNull();
+    expect(shownRefusal(null, draft)).toBeNull();
   });
 
   it("asks first, naming the team spaces that lose the subject", () => {

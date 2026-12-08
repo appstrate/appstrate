@@ -1763,6 +1763,7 @@
   "reach.personal.label": "Every personal space",
   "reach.narrowing.title": "Narrow access?",
   "reach.narrowing.confirm": "Narrow access",
+  "reach.narrowing.defaultOnly": "This client will no longer be the organization default.",
   "reach.narrowing.personal": "Access will be removed from the personal spaces.",
   "reach.narrowing.schedules": "Schedules that depend on it in those spaces will be disabled.",
   "reach.narrowing.teams_one": "Access will be removed from {{count}} team space.",

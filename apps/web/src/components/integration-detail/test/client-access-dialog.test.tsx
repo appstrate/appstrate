@@ -251,6 +251,18 @@ describe("ClientAccessForm", () => {
     expect(confirm?.props.consequence).toMatch(/planifications.*épinglées.*par défaut/);
   });
 
+  it("asks before an org default leaves « Tous les espaces d'équipe », though every team space stays ticked", async () => {
+    const everywhere = client({ all_personal_spaces: true, all_team_spaces: true });
+    const confirm = submittedConfirm(everywhere, {
+      orgDefault: true,
+      draft: access(["spc_b", "spc_c", "spc_hidden"], { all_personal_spaces: true }),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(puts).toEqual([]);
+    expect(confirm?.props.note).toBe(settingsFr["integration.clients.accessDialog.defaultDrops"]);
+    expect(confirm?.props.narrowing.teamSpaceIds).toEqual([]);
+  });
+
   it("holds the save, and says why, while the locked org default would stop reaching every space", () => {
     const everywhere = client({ all_personal_spaces: true, all_team_spaces: true });
     const locked = { ...everywhere, default_in_use: true };

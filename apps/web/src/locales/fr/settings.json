@@ -1763,6 +1763,7 @@
   "reach.personal.label": "Tous les espaces personnels",
   "reach.narrowing.title": "Réduire l'accès ?",
   "reach.narrowing.confirm": "Réduire l'accès",
+  "reach.narrowing.defaultOnly": "Ce client ne sera plus le client par défaut de l'organisation.",
   "reach.narrowing.personal": "L'accès sera retiré des espaces personnels.",
   "reach.narrowing.schedules": "Les planifications qui en dépendent dans ces espaces seront désactivées.",
   "reach.narrowing.teams_one": "L'accès sera retiré de {{count}} espace d'équipe.",
