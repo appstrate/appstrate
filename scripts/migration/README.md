@@ -1810,8 +1810,8 @@ In one transaction it:
   `system` actor as the release's `integration.connection.access_changed` in the organization
   (`before` and `after` naming the scope and the label, `after.reason:
 upgrade_former_space_client`). A row delegated in the user's name cannot be told apart and is
-  widened too: after `0070` its client reaches that space (and, for a personal space, every
-  personal space), so the row serves where it did, and follows the client like any member
+  widened too: after `0070` its client reaches that space and its integration's home (and, for a
+  personal space, every personal space), so the row serves where it did, and follows the client like any member
   connection once an administrator widens it. End users' rows keep their space, and so do the rows
   the merge above re-pointed to the kept adoption, which reaches every space;
 - clears `is_default` (and bumps `updated_at`) on every auto-provisioned client still flagged, the
@@ -1894,11 +1894,23 @@ transaction, it clears both axes, sets `space_id` NULL, and keeps X reached: not
 its integration's home (`packages.home_space_id`, reached implicitly); X a chosen space when it is
 another team space; every personal space (`all_personal_spaces`) when it is another personal space,
 since a chosen space is never a personal one: the client widens to its organization's personal
-spaces rather than leave the one it served. Audited by the `system` actor in the integration's home
-(the organization's for a system integration) as `integration.oauth_client.access_changed`,
-`before.spaceId` X, `after.reason: upgrade_former_space_tier`, and as
-`integration.oauth_client.space_entered` in each personal space it enters. The release after this
-one drops `integration_oauth_clients.space_id`, with the `0070` entry.
+spaces rather than leave the one it served. Settled, the client reaches X, its integration's home
+(none for a system integration) and, with `all_personal_spaces`, every personal space: X a team space
+outside the home adds that home, which the former tier did not serve. Audited by the `system` actor
+in the integration's home (the organization's for a system integration) as
+`integration.oauth_client.access_changed`, `before.spaceId` X, `after.reason:
+upgrade_former_space_tier`, `after.enteredSpaceIds` every space it serves besides X (the home, and
+each personal space the axis adds), and as `integration.oauth_client.space_entered` in each of them.
+The release after this one drops `integration_oauth_clients.space_id`, with the `0070` entry.
+
+Governance follows: a former space-tier client is governed afterwards by its integration's
+governor, `integrations:configure` in the integration's home (`org-integrations:configure` for a
+system integration), not by whoever governed its former space. A client settled with
+`all_personal_spaces` (it served one personal space that is not its integration's home) serves
+every member's personal space, and only an organization administrator (`org-integrations:configure`)
+governs it, since an axis of the organization is on. The dry run lists those clients (id,
+integration, auth, former space) under `clients settled with all_personal_spaces`; an operator who
+wants otherwise narrows or deletes each one after `0070` (`PUT …/access`, or `DELETE`).
 
 `set -a && . ./.env && set +a && bun scripts/migration/0070-settle-space-reach.ts [--apply]`;
 under PGlite, the database named and the app stopped (`lib/database-target.ts`). It prints what each

@@ -176,7 +176,8 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "the release after the one that ships `0070`: delete this entry, `SPACE_REACH_ROWS`, " +
       "`UPGRADE_ACTIVE_BY_DEFAULT` and their test case, and scripts `0069` and `0070` with them " +
       "(they import them), and add the drizzle migration that drops " +
-      "`integration_oauth_clients.space_id`.",
+      "`integration_oauth_clients.space_id`: before the `DROP`, a `DO` block RAISEs while any " +
+      "row has `space_id IS NOT NULL`, naming `0070` at this release.",
   },
 ];
 

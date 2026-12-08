@@ -472,7 +472,8 @@ describe("0069 — prepare the space reach", () => {
       await query(
         dataDir,
         `SELECT space_id, resource_id, before, after FROM audit_events
-         WHERE action LIKE 'integration.oauth_client.%' AND action <> 'integration.oauth_client.merged'`,
+         WHERE action LIKE 'integration.oauth_client.%' AND action <> 'integration.oauth_client.merged'
+         ORDER BY action`,
       ),
     ).toEqual([
       {
@@ -484,13 +485,21 @@ describe("0069 — prepare the space reach", () => {
           allTeamSpaces: false,
           spaceIds: [TEAM],
           leftSpaceIds: [],
-          enteredSpaceIds: [],
+          // Its integration's home, which the former tier did not serve.
+          enteredSpaceIds: [HOME],
           reason: "upgrade_former_space_tier",
         },
       },
+      {
+        space_id: HOME,
+        resource_id: `${GMAIL}#primary#${TEAM_CLIENT}`,
+        before: null,
+        after: { spaceId: HOME },
+      },
     ]);
 
-    // TEAM's client reaches TEAM alone: the widened row serves there, and follows the client.
+    // TEAM's client reaches TEAM and its integration's home: the widened row serves there, and
+    // follows the client.
     const usable = (spaceId: string) =>
       inspectDataDir(
         dataDir,
@@ -508,6 +517,7 @@ describe("0069 — prepare the space reach", () => {
           ).length === 1,
       );
     expect(await usable(TEAM)).toBe(true);
+    expect(await usable(HOME)).toBe(true);
     expect(await usable(TEAM_ON)).toBe(false);
     await query(
       dataDir,

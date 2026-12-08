@@ -31,10 +31,12 @@
  * 6. Every OAuth client still in its former space tier (`space_id` X set, `0128` gave it both axes)
  *    reaches X instead, then `space_id` is set NULL: nothing to add when X is its integration's home
  *    (`packages.home_space_id`, reached implicitly), X chosen when it is another team space, every
- *    personal space (`all_personal_spaces`) when it is another personal space. Audited by the
- *    `system` actor in the integration's home as `integration.oauth_client.access_changed`
- *    (`before.spaceId` X, `after.reason: upgrade_former_space_tier`), plus
- *    `integration.oauth_client.space_entered` in each personal space it enters.
+ *    personal space (`all_personal_spaces`) when it is another personal space. Settled, it also
+ *    reaches its integration's home, which the former tier did not serve. Audited by the `system`
+ *    actor in the integration's home as `integration.oauth_client.access_changed` (`before.spaceId`
+ *    X, `after.reason: upgrade_former_space_tier`, `after.enteredSpaceIds` every space it serves
+ *    besides X), plus `integration.oauth_client.space_entered` in each of them. The dry run lists
+ *    the clients settled with `all_personal_spaces`: an organization administrator alone governs them.
  * Dry run by default (rolled back); `--apply` commits and exits 1 unless nothing is left; a second
  * `--apply` writes nothing. Targets `DATABASE_URL` or `PGLITE_DATA_DIR`, exits 2 with neither
  * (`lib/database-target.ts`).
@@ -63,7 +65,14 @@ export interface SettleSpaceReach {
   offered: { orgId: string; packageId: string }[];
   deleted: Row[];
   flagged: Row[];
-  clients: { orgId: string; clientId: string; spaceId: string; reach: FormerTierReach }[];
+  clients: {
+    orgId: string;
+    clientId: string;
+    integrationId: string;
+    authKey: string;
+    spaceId: string;
+    reach: FormerTierReach;
+  }[];
 }
 
 const byPackageThenSpace = (a: Row, b: Row) =>
@@ -220,11 +229,13 @@ export async function runSettleSpaceReach(options: {
       result.clients = toRows<{
         org_id: string;
         client_id: string;
+        integration_package_id: string;
+        auth_key: string;
         space_id: string;
         reach: FormerTierReach;
       }>(
         await tx.execute(sql`WITH former AS (
-            SELECT c.id, c.org_id, c.space_id, p.home_space_id,
+            SELECT c.id, c.org_id, c.space_id, p.home_space_id, c.integration_package_id, c.auth_key,
               c.integration_package_id || '#' || c.auth_key || '#' || c.id AS resource_id,
               CASE WHEN p.home_space_id IS NOT DISTINCT FROM c.space_id THEN 'home'
                 WHEN s.owner_user_id IS NULL THEN 'chosen' ELSE 'personal' END AS reach
@@ -242,8 +253,9 @@ export async function runSettleSpaceReach(options: {
             FROM former f WHERE c.id = f.id
           ), entered AS (
             SELECT f.id, s.id AS space_id
-            FROM former f JOIN spaces s ON s.org_id = f.org_id AND s.owner_user_id IS NOT NULL
-            WHERE f.reach = 'personal' AND s.id <> f.space_id
+            FROM former f JOIN spaces s ON s.org_id = f.org_id
+            WHERE s.id <> f.space_id AND (s.id = f.home_space_id
+              OR (f.reach = 'personal' AND s.owner_user_id IS NOT NULL))
           ), audited AS (
             INSERT INTO audit_events (org_id, space_id, actor_type, action, resource_type, resource_id, before, after)
             SELECT f.org_id, f.home_space_id, 'system', 'integration.oauth_client.access_changed',
@@ -261,10 +273,13 @@ export async function runSettleSpaceReach(options: {
               'integration', f.resource_id, NULL, jsonb_build_object('spaceId', e.space_id)
             FROM entered e JOIN former f ON f.id = e.id
           )
-          SELECT org_id, id AS client_id, space_id, reach FROM former ORDER BY org_id, id`),
+          SELECT org_id, id AS client_id, integration_package_id, auth_key, space_id, reach
+          FROM former ORDER BY org_id, id`),
       ).map((row) => ({
         orgId: row.org_id,
         clientId: row.client_id,
+        integrationId: row.integration_package_id,
+        authKey: row.auth_key,
         spaceId: row.space_id,
         reach: row.reach,
       }));
@@ -272,6 +287,17 @@ export async function runSettleSpaceReach(options: {
         out(
           `  client ${client.clientId} in ${client.orgId}: former space ${client.spaceId} reached ${client.reach === "home" ? "as its integration's home" : client.reach === "chosen" ? "as a chosen team space" : "with every personal space"}`,
         );
+      }
+      const everyPersonal = result.clients.filter((client) => client.reach === "personal");
+      if (everyPersonal.length > 0) {
+        out(
+          "clients settled with all_personal_spaces (every member's personal space; only an organization administrator governs them):",
+        );
+        for (const client of everyPersonal) {
+          out(
+            `  client ${client.clientId} in ${client.orgId}: integration ${client.integrationId}, auth ${client.authKey}, former space ${client.spaceId}`,
+          );
+        }
       }
 
       const count = (subjects: Subject[]) => subjects.reduce((n, s) => n + s.spaceIds.length, 0);
