@@ -14,6 +14,11 @@ import { INTEGRATED_TABLE_SURFACE } from "../lib/table-surface";
 import { WorkingSpaceName } from "./space-name";
 
 interface ModalProps {
+  /**
+   * Shown; `false` plays the closing animation while the caller keeps the dialog mounted. A
+   * dialog mounted only while open leaves it out and closes at once.
+   */
+  open?: boolean;
   onClose: () => void;
   preventClose?: boolean;
   title: string;
@@ -35,6 +40,7 @@ interface ModalProps {
 }
 
 export function Modal({
+  open = true,
   onClose,
   preventClose = false,
   title,
@@ -45,7 +51,7 @@ export function Modal({
   actions,
   className,
 }: ModalProps) {
-  const focus = useDialogFocus(true);
+  const focus = useDialogFocus(open);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const shownStep = useRef(stepKey);
   useEffect(() => {
@@ -54,7 +60,7 @@ export function Modal({
     titleRef.current?.focus();
   }, [stepKey]);
   return (
-    <Dialog open onOpenChange={(v) => !v && !preventClose && onClose()}>
+    <Dialog open={open} onOpenChange={(v) => !v && !preventClose && onClose()}>
       <DialogContent {...focus} {...INTEGRATED_TABLE_SURFACE} className={className}>
         <DialogHeader>
           <DialogTitle

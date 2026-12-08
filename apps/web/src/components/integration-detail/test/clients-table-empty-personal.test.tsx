@@ -31,6 +31,7 @@ function renderEmpty({
   overview = false,
   autoProvisioned = false,
   home = "spc_a",
+  library = true,
 }: {
   personal: boolean;
   permissions?: string[];
@@ -38,6 +39,8 @@ function renderEmpty({
   autoProvisioned?: boolean;
   /** The integration's home. */
   home?: string;
+  /** The library is read (else still loading). */
+  library?: boolean;
 }) {
   // « Tous les espaces » is only offered from two spaces the caller may list.
   const queryClient = memberSpaceClient([
@@ -53,14 +56,15 @@ function renderEmpty({
     }).queryKey,
     { object: "list", hasMore: false, default: null, org_default_ref: null, data: [] },
   );
-  queryClient.setQueryData(
-    $api.queryOptions("get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } })
-      .queryKey,
-    {
-      spaces: [],
-      packages: { agent: [], skill: [], integration: [{ id: PACKAGE, home_space_id: home }] },
-    },
-  );
+  if (library)
+    queryClient.setQueryData(
+      $api.queryOptions("get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } })
+        .queryKey,
+      {
+        spaces: [],
+        packages: { agent: [], skill: [], integration: [{ id: PACKAGE, home_space_id: home }] },
+      },
+    );
   // An organization integrations administrator reads the organization's list too.
   queryClient.setQueryData(
     $api.queryOptions("get", "/api/org-integrations/{scope}/{name}/auths/{authKey}/clients", {
@@ -144,5 +148,29 @@ describe("the clients table's empty state", () => {
     expect(html).not.toContain(tr(TITLE));
     expect(html).not.toContain(tr(REGISTER));
     expect(html).not.toContain(tr(ASK));
+  });
+});
+
+describe("the clients table's register control", () => {
+  const ORG_ADMIN = ["integrations:read", "integrations:configure", "org-integrations:configure"];
+  const BUTTON = 'data-testid="oauth-client-register-primary"';
+  /** The header's control: absent, one button, or a menu of the two targets. */
+  const control = (html: string) =>
+    !html.includes(BUTTON) ? "none" : html.includes('aria-haspopup="menu"') ? "menu" : "button";
+
+  it("registers for the integration's home from inside it", () => {
+    expect(control(renderEmpty({ personal: false }))).toBe("button");
+    expect(control(renderEmpty({ personal: false, permissions: ORG_ADMIN }))).toBe("menu");
+  });
+
+  it("offers no home registration from another space: the organization's alone remains", () => {
+    expect(control(renderEmpty({ personal: false, home: "spc_b" }))).toBe("none");
+    const html = renderEmpty({ personal: false, home: "spc_b", permissions: ORG_ADMIN });
+    expect(control(html)).toBe("button");
+  });
+
+  it("holds the control until the library names the integration's home", () => {
+    const html = renderEmpty({ personal: false, permissions: ORG_ADMIN, library: false });
+    expect(control(html)).toBe("none");
   });
 });

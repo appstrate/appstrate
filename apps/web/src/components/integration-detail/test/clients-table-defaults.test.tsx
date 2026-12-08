@@ -128,7 +128,7 @@ describe("the default-client fields", () => {
     expect(html).not.toContain("oauth-client-access-sp_9");
     expect(html).not.toContain("oauth-client-owner-");
     expect(html).toContain('title="Tous les espaces"');
-    expect(html).toContain("title=\"L'espace de l'intégration seulement\"");
+    expect(html).toContain('title="Le propriétaire de l\'intégration seulement"');
   });
 
   it("lists, in « Tous les espaces », the org list's clients", () => {

@@ -45,12 +45,20 @@ export function DefaultInCell({
   );
 }
 
-/** Where the client serves: the one summary of `reach-summary`, or its source when the platform provides it. */
-export function AccessCell({ row }: { row: ClientRow }) {
+/**
+ * Where the client serves: the one summary of `reach-summary`, or its source when the platform
+ * provides it. With an empty access it serves its integration's home alone, or nowhere when the
+ * integration has none (a platform integration).
+ */
+export function AccessCell({ row, homed }: { row: ClientRow; homed: boolean }) {
   const { t } = useTranslation("settings");
   const text = row.client.auto_provisioned
     ? t("source.autoProvisioned")
-    : reachSummaryText(t, row.client.access, t("integration.clients.reach.homeOnly"));
+    : reachSummaryText(
+        t,
+        row.client.access,
+        t(homed ? "integration.clients.reach.homeOnly" : "reach.team.none"),
+      );
   return (
     <span className="min-w-0" data-testid={`oauth-client-access-${row.client.client_ref}`}>
       <CellText title={text}>{text}</CellText>

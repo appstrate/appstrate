@@ -250,9 +250,9 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    decides every space at once: under « Tous les espaces d'équipe » it keeps the list, each space
    switched on or off there, with no add nor remove. A reader without the home's share acts per
    space: their « Retirer » withdraws that one placement (`DELETE …/shares/{spaceId}`), never
-   through the access. That dialog opens on the package's owner (its home space, who may
-   edit it, « Changer… » for a reader who may move it, the one door to `MoveHomeSpaceDialog`),
-   then who uses it. A space is named with `SpaceName`/`SpaceNameOf`, several with
+   through the access. That dialog opens on the package's owner, read-only (its home space and
+   who may edit it), then who uses it; « Changer de propriétaire… » in the « Actions » menu, for a
+   reader who may move it, opens `MoveHomeSpaceDialog`. A space is named with `SpaceName`/`SpaceNameOf`, several with
    `SpaceTileStack`; the integrations an agent connects to, on its card, its row or a run's line in the chat, with
    `IntegrationLogoStack` (`@appstrate/ui/components/integration-logo-stack`). Both are `TileStack`
    (`@appstrate/ui/components/tile-stack`), the one overlapping

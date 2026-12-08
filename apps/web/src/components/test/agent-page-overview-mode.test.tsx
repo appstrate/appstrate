@@ -199,9 +199,10 @@ describe("the Actions menu in the mode", () => {
     expect(entry(renderIn(true, <MenuProbe />, noDeeds), "move-home")).toBeNull();
   });
 
-  it("offers no move for a system package or a historical version", () => {
+  it("offers no move for a system package, and the move whatever version is viewed", () => {
     expect(entry(renderIn(true, <MenuProbe writable source="system" />), "move-home")).toBeNull();
-    expect(entry(renderIn(true, <MenuProbe writable historical />), "move-home")).toBeNull();
+    // The home is the package's, not the version's: a writer reading an old one still moves it.
+    expect(renderIn(true, <MenuProbe writable historical />)).toContain(`<li>${MOVE_HOME}</li>`);
   });
 
   it("CONTROL: acts in the working space out of the mode", () => {

@@ -45,13 +45,30 @@ export function PreviousHomeSchedules({
   return <p className="text-muted-foreground mt-2 text-xs tabular-nums">{text}</p>;
 }
 
-/** `PUT /api/packages/{scope}/{name}/home`; the only way out of the 409 a space deletion answers while it homes packages. */
+/** What the move does to an integration's OAuth clients, which follow its owner. */
+export function ClientsFollowOwner({ type }: { type: PackageType }) {
+  const { t } = useTranslation("settings");
+  if (type !== "integration") return null;
+  return (
+    <p className="text-muted-foreground mt-2 text-xs" data-testid="move-home-clients-follow">
+      {t("packages.moveHomeClientsFollow")}
+    </p>
+  );
+}
+
+/**
+ * `PUT /api/packages/{scope}/{name}/home`; the only way out of the 409 a space deletion answers
+ * while it homes packages. Kept mounted on `open` for its closing fade: a new `key` at each
+ * opening starts it afresh.
+ */
 export function MoveHomeSpaceDialog({
+  open,
   onClose,
   packageId,
   type,
   homeSpaceId,
 }: {
+  open: boolean;
   onClose: () => void;
   packageId: string;
   type: PackageType;
@@ -72,7 +89,7 @@ export function MoveHomeSpaceDialog({
   const grants = useRowSpaceGrants();
   const readable = grants(homeSpaceId ?? undefined, "schedules:read");
   const countable = type === "agent" && !!previousHome;
-  const schedules = useSchedules(countable && readable ? packageId : undefined, {
+  const schedules = useSchedules(open && countable && readable ? packageId : undefined, {
     spanning: true,
   });
   const schedulesState =
@@ -100,6 +117,7 @@ export function MoveHomeSpaceDialog({
 
   return (
     <FormModal
+      open={open}
       onClose={onClose}
       onSubmit={submit}
       title={t("packages.moveHomeTitle")}
@@ -150,6 +168,7 @@ export function MoveHomeSpaceDialog({
             keep={keepInPreviousHome}
             space={spaceLabel(previousHome, t)}
           />
+          <ClientsFollowOwner type={type} />
         </>
       ) : null}
     </FormModal>

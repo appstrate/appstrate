@@ -9,6 +9,9 @@ import { OwnerSpaceName } from "../owner-space-name";
 import { homeOwnerKind } from "../../lib/package-owner";
 import { isListedSpace } from "../../lib/team-space";
 import { isOwnPersonalSpace } from "../../lib/own-personal-space";
+import { Skeleton } from "@appstrate/ui/components/skeleton";
+import { Waiting } from "../loading-skeletons";
+import { SkeletonLine } from "../skeleton-line";
 
 /** The home as the reader's listing draws it, or by name alone when the listing lacks it. */
 export type OwnerSpace =
@@ -65,6 +68,20 @@ export function AudienceOwner({
           </Link>
         )}
       </div>
+    </section>
+  );
+}
+
+/** {@link AudienceOwner} while the space it names is on its way: its title, then its tile and name. */
+export function AudienceOwnerSkeleton() {
+  const { t } = useTranslation("settings");
+  return (
+    <section className="flex flex-col gap-2" data-testid="audience-owner-loading">
+      <h3 className="text-sm font-medium">{t("audience.owner.title")}</h3>
+      <Waiting className="flex min-w-0 items-center gap-2.5 rounded-lg border px-3 py-2.5">
+        <Skeleton className="size-6 shrink-0 rounded-md" />
+        <SkeletonLine className="w-40 text-sm" />
+      </Waiting>
     </section>
   );
 }

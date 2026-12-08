@@ -19,7 +19,7 @@ import { useCurrentOrgId } from "./use-org";
 import { useCurrentSpaceId } from "./use-current-space";
 import { usePermissions } from "./use-permissions";
 import { invalidateLibraries } from "./use-library";
-import { invalidateIntegrationQueries } from "./use-integrations";
+import { invalidateClientConnections, invalidateIntegrationQueries } from "./use-integrations";
 import { packagePermission, packageSightPermissions } from "@appstrate/core/permissions";
 import { ApiError } from "../api/errors";
 import {
@@ -297,7 +297,8 @@ function useMovePackageHome(type: PackageType) {
       void invalidateLibraries(qc);
       // `keepInPreviousHome: false` withdraws the old space's placement, so its own listing is stale too.
       void invalidatePaths(qc, ["/api/spaces/{id}/packages"]);
-      if (type === "integration") void invalidateIntegrationQueries(qc);
+      // An integration's OAuth clients follow its home: their reach, connections and schedules move.
+      if (type === "integration") invalidateClientConnections(qc);
     },
   });
 }

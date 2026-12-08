@@ -138,6 +138,8 @@ export function usePackageActions({
   const [removing, setRemoving] = useState<string | null>(null);
   const [deactivating, setDeactivating] = useState<string | null>(null);
   const [movingHome, setMovingHome] = useState(false);
+  // Each opening of the move dialog mounts a fresh one; it stays mounted while it fades out.
+  const [moveOpenings, setMoveOpenings] = useState(0);
   const spaceId = useCurrentSpaceId();
   const spaceLabelOf = useSpaceLabelOf();
   const navigate = useNavigate();
@@ -371,9 +373,12 @@ export function usePackageActions({
       group: "administration",
       icon: ArrowRightLeft,
       label: t("packages.changeOwner", { ns: "settings" }),
-      // The move (`PUT …/home`) is the package's, gated like any edit of it.
-      hidden: !isMutable,
-      onSelect: () => setMovingHome(true),
+      // The move (`PUT …/home`) is the package's, whichever version is viewed.
+      hidden: !(canWrite && isOwned),
+      onSelect: () => {
+        setMoveOpenings((count) => count + 1);
+        setMovingHome(true);
+      },
     },
     {
       id: "delete",
@@ -399,8 +404,10 @@ export function usePackageActions({
       {access.target && (
         <PackageAudienceDialog item={{ id: packageId, name: displayName }} onClose={access.close} />
       )}
-      {movingHome && detail && (
+      {moveOpenings > 0 && detail && (
         <MoveHomeSpaceDialog
+          key={moveOpenings}
+          open={movingHome}
           packageId={packageId}
           type={type}
           homeSpaceId={detail.home_space_id}

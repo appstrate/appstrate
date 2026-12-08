@@ -56,11 +56,14 @@ import {
  * client has nothing to edit, an auto-provisioned one is only deleted, by an org administrator.
  */
 export function useIntegrationClientColumns({
+  homed,
   pendingClientRef,
   onEdit,
   onManageAccess,
   onDelete,
 }: {
+  /** The integration has a home (any but a platform integration): an empty access serves it. */
+  homed: boolean;
   /** The row with a write in flight — only that row shows pending. */
   pendingClientRef: string | null;
   onEdit: (row: ClientRow) => void;
@@ -125,7 +128,7 @@ export function useIntegrationClientColumns({
       id: "access",
       header: t("integration.clients.col.access"),
       width: 190,
-      cell: (row) => <AccessCell row={row} />,
+      cell: (row) => <AccessCell row={row} homed={homed} />,
     },
     {
       id: "defaultIn",

@@ -16,7 +16,7 @@ import { integrationClient, type ClientOverrides } from "../../../test/integrati
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
-const { ClientAccessForm } = await import("../client-access-dialog.tsx");
+const { ClientAccessDialog, ClientAccessForm } = await import("../client-access-dialog.tsx");
 const { AccessCell } = await import("../client-cells.tsx");
 const { ReachNarrowingConfirm } = await import("../../reach-narrowing-confirm.tsx");
 const { render } = await import("../../../test/render.tsx");
@@ -289,6 +289,20 @@ describe("ClientAccessForm", () => {
     expect(free.has("oauth-client-access-default-locked-icl_1")).toBe(false);
   });
 
+  it("holds the save, and says why, for a platform integration's client that would reach no space", () => {
+    const system = cache({ system: true });
+    const row = client({ space_ids: ["spc_b"] });
+    const empty = rows(row, system, { draft: access([]) });
+    expect(empty.get("oauth-client-access-save-icl_1")?.disabled).toBe(true);
+    expect(empty.has("oauth-client-access-no-space-icl_1")).toBe(true);
+    const chosen = rows(row, system, { draft: access(["spc_c"]) });
+    expect(chosen.get("oauth-client-access-save-icl_1")?.disabled).toBe(false);
+    expect(chosen.has("oauth-client-access-no-space-icl_1")).toBe(false);
+    // A homed integration's empty access serves its home: nothing to hold.
+    const homed = rows(row, cache(), { draft: access([]) });
+    expect(homed.has("oauth-client-access-no-space-icl_1")).toBe(false);
+  });
+
   it("leaving a stored team axis ticks every team space it reached, keyed on what is stored", () => {
     const axis = client({ all_team_spaces: true });
     const found = rows(axis);
@@ -298,13 +312,39 @@ describe("ClientAccessForm", () => {
     expect(drafts).toEqual([access(["spc_b", "spc_c", "spc_hidden"])]);
   });
 
-  it("opens on the integration's owner, the organization for a platform integration", () => {
+  it("opens on the integration's owner", () => {
     const owner = i18nModule.default.t("settings:packages.ownerName.org", { space: "Atelier" });
-    for (const system of [false, true]) {
-      const html = page(client(), cache({ system }));
-      expect(html).toContain('data-testid="audience-owner"');
-      expect(html).toContain(owner);
-    }
+    const html = page(client());
+    expect(html).toContain('data-testid="audience-owner"');
+    expect(html).toContain(owner);
+  });
+
+  it("names no owner for a platform integration, which has none, nor says its clients serve one", () => {
+    expect(page(client(), cache({ system: true }))).not.toContain('data-testid="audience-owner"');
+    const description = (system: boolean) => {
+      let said: unknown;
+      function Probe() {
+        said = ClientAccessDialog({
+          packageId: "@acme/gmail",
+          client: client(),
+          orgDefault: false,
+          onClose: () => {},
+        }).props.description;
+        return null;
+      }
+      renderInSpace(<Probe />, { queryClient: cache({ system }), overview: false, spaceId: HOME });
+      return said;
+    };
+    expect(description(true)).toBe(
+      settingsFr["integration.clients.accessDialog.descriptionNoHome"],
+    );
+    expect(description(false)).toBe(settingsFr["integration.clients.accessDialog.description"]);
+  });
+
+  it("holds the owner's place while the library loads", () => {
+    const html = page(client(), cache({ library: [] }));
+    expect(html).toContain('data-testid="audience-owner-loading"');
+    expect(html).not.toContain('data-testid="audience-owner"');
   });
 
   it("names no owner the reader cannot see", () => {
@@ -315,17 +355,24 @@ describe("ClientAccessForm", () => {
 });
 
 describe("AccessCell", () => {
+  const row = {
+    client: client({ space_ids: [] }),
+    reachesHere: true,
+    spaceChoice: false,
+    orgDefault: false,
+    defaultSpaceIds: [],
+  };
+
   // The server never names the home among the chosen spaces: it is always reached.
-  it("reads a client serving only its home as such", () => {
-    const row = {
-      client: client({ space_ids: [] }),
-      reachesHere: true,
-      spaceChoice: false,
-      orgDefault: false,
-      defaultSpaceIds: [],
-    };
-    expect(render(<AccessCell row={row} />)).toContain(
+  it("reads a client serving only its integration's home as such", () => {
+    expect(render(<AccessCell row={row} homed />)).toContain(
       settingsFr["integration.clients.reach.homeOnly"],
     );
+  });
+
+  it("reads an empty access of a platform integration's client, which has no home, as no space", () => {
+    const html = render(<AccessCell row={row} homed={false} />);
+    expect(html).toContain(settingsFr["reach.team.none"]);
+    expect(html).not.toContain(settingsFr["integration.clients.reach.homeOnly"]);
   });
 });

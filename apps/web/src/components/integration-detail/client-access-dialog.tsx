@@ -6,7 +6,7 @@ import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { FormBody } from "../form-modal";
 import { Modal } from "../modal";
 import { ReachEditor } from "../reach-editor";
-import { AudienceOwner } from "../package-audience/audience-owner";
+import { AudienceOwner, AudienceOwnerSkeleton } from "../package-audience/audience-owner";
 import { useSpaces } from "../../hooks/use-spaces";
 import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
@@ -29,8 +29,8 @@ import {
 } from "../../lib/reach-axes";
 
 /**
- * « Gérer l'accès… » of one OAuth client: its integration's owner, then the personal spaces (none
- * or all) and the team spaces (every one, or those chosen) it serves beside that owner, saved as
+ * « Gérer l'accès… » of one OAuth client: its integration's owner (none for a platform
+ * integration), then the personal spaces (none or all) and the team spaces (every one, or those chosen) it serves beside that owner, saved as
  * one `PUT .../access` and confirmed first when it narrows. Both axes of the organization are
  * `org-integrations:configure`'s; the chosen team spaces are the integration's governor's alone.
  * The dialog holds the draft; the form renders it.
@@ -44,12 +44,17 @@ export function ClientAccessDialog({
   const { t } = useTranslation("settings");
   const setAccess = useSetIntegrationOAuthClientAccess();
   const [draft, setDraft] = useState(() => client.access);
+  const integration = libraryRow(useCatalogueLibrary().data, packageId);
   return (
     <Modal
       onClose={onClose}
       preventClose={setAccess.isPending}
       title={t("audience.title", { name: clientDisplayName(client) })}
-      description={t("integration.clients.accessDialog.description")}
+      description={t(
+        integration?.source === "system"
+          ? "integration.clients.accessDialog.descriptionNoHome"
+          : "integration.clients.accessDialog.description",
+      )}
     >
       <ClientAccessForm
         packageId={packageId}
@@ -91,19 +96,24 @@ export function ClientAccessForm({
   const { targets, isLoading } = useReachSpaceTargets({ teamOnly: true });
   const configuresOrg = can("org-integrations:configure");
   const integration = libraryRow(library, packageId);
+  // A platform integration has no home, hence no owner: its clients serve their access alone.
   const home = integration?.home_space_id ?? null;
-  // A platform integration has no home: its owner is the organization, its default space standing for it.
-  const ownerId =
-    integration?.source === "system" ? library?.spaces.find((space) => space.isDefault)?.id : home;
   const owner =
-    listing?.find((space) => space.id === ownerId) ??
-    library?.spaces.find((space) => space.id === ownerId);
+    listing?.find((space) => space.id === home) ??
+    library?.spaces.find((space) => space.id === home);
   const teamSpaces = targets.filter((space) => space.id !== home);
   const teamSpaceIds = teamSpaces.map((space) => space.id);
   const stored = client.access;
   const current = normalizeClientAccess(stored, home);
   const next = normalizeClientAccess(draft, home);
   const defaultLocked = client.default_in_use && !reachesEverySpace(next);
+  // No home to fall back on: an access with both axes off and no space chosen serves nothing.
+  const reachesNoSpace =
+    !!library &&
+    home === null &&
+    !next.all_personal_spaces &&
+    !next.all_team_spaces &&
+    next.space_ids.length === 0;
 
   const gate = useNarrowingGate(
     current,
@@ -135,14 +145,14 @@ export function ClientAccessForm({
       isPending={setAccess.isPending}
       error={gate.error}
       submitLabel={t("btn.save", { ns: "common" })}
-      submitDisabled={sameAccess(current, next) || defaultLocked || isLoading}
+      submitDisabled={sameAccess(current, next) || defaultLocked || reachesNoSpace || isLoading}
       submitTestId={`oauth-client-access-save-${client.client_ref}`}
       formProps={{
         className: "flex flex-col gap-5",
         "data-testid": `oauth-client-access-form-${client.client_ref}`,
       }}
     >
-      {owner && <AudienceOwner space={owner} />}
+      {!library ? <AudienceOwnerSkeleton /> : owner && <AudienceOwner space={owner} />}
       <ReachEditor
         personal={{
           title: t("reach.personal.title"),
@@ -170,14 +180,22 @@ export function ClientAccessForm({
           allHelp: t("integration.clients.accessDialog.allTeamsSummary"),
           loading: isLoading,
           disabled: setAccess.isPending,
-          note: defaultLocked && (
+          note: (defaultLocked || reachesNoSpace) && (
             <Alert
               size="sm"
               variant="destructive"
-              data-testid={`oauth-client-access-default-locked-${client.client_ref}`}
+              data-testid={
+                defaultLocked
+                  ? `oauth-client-access-default-locked-${client.client_ref}`
+                  : `oauth-client-access-no-space-${client.client_ref}`
+              }
             >
               <AlertDescription>
-                {t("integration.clients.accessDialog.defaultLocked")}
+                {t(
+                  defaultLocked
+                    ? "integration.clients.accessDialog.defaultLocked"
+                    : "integration.clients.accessDialog.reachesNoSpace",
+                )}
               </AlertDescription>
             </Alert>
           ),

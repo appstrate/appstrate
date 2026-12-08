@@ -24,11 +24,10 @@ import { DataTable } from "../data-table";
 import { EmptyState } from "../page-states";
 import { SettingsSkeleton } from "../loading-skeletons";
 import { SkeletonLine } from "../skeleton-line";
-import { usePermissions } from "../../hooks/use-permissions";
+import { usePermissions, useRowSpaceGrants } from "../../hooks/use-permissions";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useCurrentSpaceId, useInOwnPersonalSpace } from "../../hooks/use-current-space";
-import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { SettingsGroup } from "../settings/setting-row";
 import { DefaultClientField, type DefaultClientOption } from "./default-client-field";
@@ -389,8 +388,8 @@ function useDefaultClientOptions(
  * above the table choose the defaults: the working space's (its own pick, or the one the server
  * resolves without) and, with
  * `org-integrations:configure`, the organization's, among the clients reaching every space. A
- * registration serves its integration's home until its access is widened, or every space of the
- * organization. Auto-provisioned
+ * registration serves its integration's home (made from inside it) until its access is widened,
+ * or every space of the organization. Auto-provisioned
  * (remote MCP DCR/CIMD) auths keep ONE machine client, shown read-only with a delete action that
  * re-triggers registration; an opt-in manual path covers the rare server needing a pre-registered
  * public client. Secrets are never returned by the endpoint.
@@ -415,8 +414,12 @@ export function ClientsTable({
   const workingSpaceId = useCurrentSpaceId();
   const inPersonal = useInOwnPersonalSpace();
   const grants = useRowSpaceGrants();
+  const library = useCatalogueLibrary();
+  const integration = libraryRow(library.data, packageId);
   // None for a platform integration, nor for a home the caller does not reach.
-  const integrationHome = libraryRow(useCatalogueLibrary().data, packageId)?.home_space_id ?? null;
+  const integrationHome = integration?.home_space_id ?? null;
+  // Every integration but the platform's has a home, reached or not.
+  const homed = integration?.source !== "system";
   const canConfigure = can("integrations:configure");
   const configuresOrg = can("org-integrations:configure");
   // An auto-provisioned auth has no client an admin chooses for the organization.
@@ -479,8 +482,11 @@ export function ClientsTable({
   // auths only via the opt-in escape hatch (and only when none is registered yet).
   const canRegister = !autoProvisioned || (showManual && !hasAutoClient);
   const registerTargets: RegisterTarget[] = [
-    // Whoever governs the integration registers for its home.
-    ...(integrationHome && grants(integrationHome, "integrations:configure")
+    // Whoever governs the integration registers for its home, from inside it.
+    ...(!overview &&
+    integrationHome !== null &&
+    integrationHome === workingSpaceId &&
+    grants(integrationHome, "integrations:configure")
       ? (["home"] as const)
       : []),
     ...(configuresOrg && !autoProvisioned ? (["org"] as const) : []),
@@ -505,6 +511,7 @@ export function ClientsTable({
     ? (deleteClient.variables?.params.path.clientId ?? null)
     : null;
   const columns = useIntegrationClientColumns({
+    homed,
     pendingClientRef,
     onEdit: (row) => editClient.open(integrationClientModalValue(authKey, row.client.client_ref)),
     onManageAccess: (row) => setAccessRow(row),
@@ -514,7 +521,8 @@ export function ClientsTable({
   // The header's button and the empty list's are the same action; only the header's carries the
   // test ids and the compact size.
   const registerClient = (inEmpty: boolean) => {
-    if (!canRegister || registerTargets.length === 0) return null;
+    // Held until the library names the integration's home, so no option pops in.
+    if (library.isPending || !canRegister || registerTargets.length === 0) return null;
     const single = registerTargets.length === 1 ? registerTargets[0] : null;
     const trigger = (
       <Button
@@ -643,9 +651,7 @@ export function ClientsTable({
                 t(
                   registerTargets.includes("org")
                     ? "integration.clients.emptyPersonalHintAdmin"
-                    : canRegister &&
-                        integrationHome === workingSpaceId &&
-                        registerTargets.includes("home")
+                    : canRegister && registerTargets.includes("home")
                       ? "integration.clients.emptyPersonalHintRegister"
                       : "integration.clients.emptyPersonalHintAsk",
                 )

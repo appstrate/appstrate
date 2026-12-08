@@ -80,6 +80,7 @@ function clientColumns(handlers: ColumnHandlers = {}): DataColumn<ClientRow>[] {
   let columns: DataColumn<ClientRow>[] = [];
   function Probe(): ReactElement | null {
     columns = useIntegrationClientColumns({
+      homed: true,
       pendingClientRef: null,
       onEdit: () => {},
       onManageAccess: () => {},
@@ -232,7 +233,7 @@ describe("the access column", () => {
     expect(access({ all_personal_spaces: true, all_team_spaces: true })).toContain(
       "Tous les espaces",
     );
-    expect(access({})).toContain("L'espace de l'intégration seulement");
+    expect(access({})).toContain("Le propriétaire de l'intégration seulement");
     expect(access({ all_personal_spaces: true, space_ids: ["spc_1", "spc_2"] })).toContain(
       "Tous les espaces personnels · 2 espaces d'équipe",
     );

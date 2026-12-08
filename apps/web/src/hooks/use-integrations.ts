@@ -545,14 +545,19 @@ function useClientMutationSuccess() {
   };
 }
 
-/** A client write that moves its connections: every integration read, the org list, the schedules. */
+/**
+ * A write that moves OAuth clients' connections (a client's own, or its integration's move of
+ * home): every integration read, the org list, the schedules.
+ */
+export function invalidateClientConnections(qc: QueryClient): void {
+  void invalidateIntegrationQueries(qc);
+  void invalidatePaths(qc, [ORG_CLIENTS]);
+  invalidateSchedules(qc);
+}
+
 function useClientConnectionsChanged() {
   const qc = useQueryClient();
-  return () => {
-    void invalidateIntegrationQueries(qc);
-    void invalidatePaths(qc, [ORG_CLIENTS]);
-    invalidateSchedules(qc);
-  };
+  return () => invalidateClientConnections(qc);
 }
 
 type ClientListEnvelope =

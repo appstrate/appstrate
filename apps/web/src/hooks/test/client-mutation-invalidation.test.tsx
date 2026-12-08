@@ -11,6 +11,7 @@ installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 const { client } = await import("../../api/client.ts");
 const { render } = await import("../../test/render.tsx");
 const hooks = await import("../use-integrations.ts");
+const { useMovePackageHome } = await import("../use-packages.ts");
 
 const stubs = (["POST", "PUT", "DELETE"] as const).map((method) =>
   spyOn(client, method).mockResolvedValue({ data: {}, response: new Response() }),
@@ -21,6 +22,7 @@ const KEYS = {
   connections: ["get", "/api/me/connections", {}],
   orgClients: ["get", "/api/org-integrations/{scope}/{name}/auths/{authKey}/clients", {}],
   readiness: ["get", "/api/agents/{scope}/{name}/connection-readiness", {}],
+  schedules: ["schedules", "org_1", "spc_a"],
 } as const;
 
 /** Runs one mutation hook's `mutateAsync(vars)`, then names the seeded reads it left stale. */
@@ -52,6 +54,7 @@ describe("OAuth client writes", () => {
       "connections",
       "orgClients",
       "readiness",
+      "schedules",
     ]);
   });
 
@@ -61,11 +64,24 @@ describe("OAuth client writes", () => {
       "connections",
       "orgClients",
       "readiness",
+      "schedules",
     ]);
   });
 
   it("a registration refreshes the readiness it may unblock", async () => {
     const vars = { params: AUTH, body: { client_id: "id" } as never };
     expect(await staleAfter(hooks.useCreateIntegrationOAuthClient, vars)).toContain("readiness");
+  });
+});
+
+describe("an integration's move of home", () => {
+  it("refreshes its clients' organization list and the schedules naming their connections", async () => {
+    const vars = { id: "@acme/gmail", homeSpaceId: "spc_b", keepInPreviousHome: false };
+    expect(await staleAfter(() => useMovePackageHome("integration"), vars)).toEqual([
+      "connections",
+      "orgClients",
+      "readiness",
+      "schedules",
+    ]);
   });
 });
