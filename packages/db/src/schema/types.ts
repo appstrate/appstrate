@@ -2,7 +2,7 @@
 
 import type { InferSelectModel } from "drizzle-orm";
 import type { profiles } from "./profiles.ts";
-import type { packages, spacePackages } from "./packages.ts";
+import type { packages, spacePackages, orgPackageSettings } from "./packages.ts";
 import type { runs, runLogs, schedules, packagePersistence } from "./runs.ts";
 import type { spaces, endUsers } from "./spaces.ts";
 import type { integrationConnections } from "./integrations.ts";
@@ -26,6 +26,8 @@ export type Space = InferSelectModel<typeof spaces>;
 export type EndUser = InferSelectModel<typeof endUsers>;
 
 export type SpacePackage = InferSelectModel<typeof spacePackages>;
+
+export type OrgPackageSettings = InferSelectModel<typeof orgPackageSettings>;
 
 export type Organization = InferSelectModel<typeof organizations>;
 

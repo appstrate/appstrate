@@ -92,13 +92,15 @@ const CORE_TABLES = [
   "package_persistence",
   "package_version_dependencies",
   "package_dist_tags",
-  // A package's placement. Both cascade from `packages` and `spaces`, so the
-  // order below would clean them anyway — they are named because a table this
-  // list does not name is a table whose isolation nobody checked.
+  // A package's placement and its organization-level settings. They cascade
+  // from `packages` and `spaces` / `organizations`, so the order below would
+  // clean them anyway — they are named because a table this list does not name
+  // is a table whose isolation nobody checked.
   // `package_shares` is read only by script 0048 and its boot guard.
   "package_shares",
   "space_packages",
   "org_package_offers",
+  "org_package_settings",
   // Tool snapshots, approvals and blocks cascade from packages / spaces (the snapshots also from
   // connections), so they go before all three.
   "integration_tool_snapshots",
