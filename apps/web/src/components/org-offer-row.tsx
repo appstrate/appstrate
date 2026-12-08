@@ -5,7 +5,7 @@ import { Button } from "@appstrate/ui/components/button";
 import type { LibraryPackageItem } from "../hooks/use-library";
 import { useUrlModal } from "../hooks/use-url-modal";
 import { SkeletonLine } from "./skeleton-line";
-import { mayOpenAudience } from "../lib/catalogue-gates";
+import { audienceLineShown, mayOpenAudience } from "../lib/catalogue-gates";
 import { hasOrgAxis } from "../lib/reach-axes";
 import { reachSummaryText } from "../lib/reach-summary";
 import { ACCESS_PARAM } from "./package-audience/audience-dialog";
@@ -20,9 +20,8 @@ export function OrgOfferRow({ item }: { item: LibraryPackageItem }) {
   const { t } = useTranslation("settings");
   const access = useUrlModal(ACCESS_PARAM);
   const editable = mayOpenAudience(item);
-  const offered = hasOrgAxis(item.access);
-  const defaultActive = item.active_by_default && !offered;
-  if (!defaultActive && !offered && !editable) return null;
+  const defaultActive = item.active_by_default && !hasOrgAxis(item.access);
+  if (!audienceLineShown(item)) return null;
   const summary = reachSummaryText(t, item.access, t("reach.summary.homeOnly"));
   return (
     <div

@@ -91,6 +91,21 @@ describe("the team spaces' rows", () => {
     expect(afters(shareOnly)[2]).toBe("absent");
   });
 
+  it("offers no share to a team space the reader is not a member of, nor to the home", () => {
+    const guest: AudienceSpace = { id: "spc_guest", name: "spc_guest", member: false };
+    const home: AudienceSpace = { id: "spc_home", name: "spc_home", member: true };
+    const { rows } = audiencePlan(pkg({ activation: [] }), [...SPACES, guest, home], {
+      choice: PERSONAL,
+      ticks: {},
+      removals: new Set(),
+      workingSpaceId: null,
+    });
+    const verbOf = (id: string) => rows.find((entry) => entry.id === id)?.verb;
+    expect(verbOf(NEW)).toBe("share");
+    expect(verbOf(guest.id)).toBeNull();
+    expect(verbOf(home.id)).toBeNull();
+  });
+
   it("locks a space the reader may not change, says why, and ignores its tick", () => {
     const locked = pkg({
       home_shareable: false,

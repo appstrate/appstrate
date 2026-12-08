@@ -187,9 +187,7 @@ export function audiencePlan(
   // for a system package: leaving the axis withdraws what it held only through the offer.
   const leaving = choosable && current.all_team_spaces && !chosen.all_team_spaces;
   const holders = leaving
-    ? rows
-        .filter((entry) => entry.id !== row.home_space_id && holdsPackage(placementOf(entry.id)))
-        .map((entry) => entry.id)
+    ? rows.filter((entry) => holdsPackage(placementOf(entry.id))).map((entry) => entry.id)
     : [];
   const nextIds = new Set(chosenWhenTeamAxisOff(current.space_ids, holders));
   // A reader without the home's share withdraws one space at a time, outside the access.

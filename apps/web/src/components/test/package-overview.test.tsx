@@ -153,5 +153,15 @@ describe("package overview", () => {
       const html = render({}, { entry: libraryEntry({ org_offerable: true }) });
       expect(html).toContain(t("audience.label"));
     });
+    it("offers « Modifier » wherever the page menu offers « Gérer l'accès… »", () => {
+      // A home builder without the org offer, on chosen team spaces: `mayOpenAudience` holds.
+      const entry = libraryEntry({
+        home_shareable: true,
+        access: { all_personal_spaces: false, all_team_spaces: false, space_ids: ["spc_b"] },
+      });
+      const html = render({}, { entry });
+      expect(html).toContain(t("audience.label"));
+      expect(html).toContain(t("audience.editAction"));
+    });
   });
 });

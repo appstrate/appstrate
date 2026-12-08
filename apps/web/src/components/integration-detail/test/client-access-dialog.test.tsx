@@ -272,6 +272,10 @@ describe("ClientAccessForm", () => {
     expect(found.get("oauth-client-access-save-icl_1")?.disabled).toBe(true);
     expect(found.has("oauth-client-access-default-locked-icl_1")).toBe(true);
     expect(rows(locked, cache()).has("oauth-client-access-default-locked-icl_1")).toBe(false);
+    // The same narrowing of a client no space defaults to saves, with no such note.
+    const free = rows({ ...everywhere, default_in_use: false }, cache(), narrowed);
+    expect(free.get("oauth-client-access-save-icl_1")?.disabled).toBe(false);
+    expect(free.has("oauth-client-access-default-locked-icl_1")).toBe(false);
   });
 
   it("leaving a stored team axis ticks every team space it reached, keyed on what is stored", () => {

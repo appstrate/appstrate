@@ -8,10 +8,10 @@ import type { PackageType } from "@appstrate/core/validation";
 import type { PackageAvailability } from "@appstrate/shared-types";
 import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { availabilityLabel } from "../../lib/package-availability";
-import { hasOrgAxis } from "../../lib/reach-axes";
 import { DetailSectionCard } from "../detail-section-card";
 import { OperationalStat } from "../operational-stat";
 import { OrgOfferRow, OrgOfferRowSkeleton } from "../org-offer-row";
+import { audienceLineShown } from "../../lib/catalogue-gates";
 import { SkeletonLine } from "../skeleton-line";
 import { useCatalogueEntry } from "./catalogue-link";
 
@@ -35,12 +35,12 @@ export function AvailabilityCard({
   const { t } = useTranslation("settings");
   const catalogue = useCatalogueEntry(type, packageId, catalogueVersion);
   const { key, params } = availabilityLabel(availability, type);
-  // The org-wide library row is read only where the audience line can stand.
-  const { access, org_offerable, active_by_default } = availability;
-  const audienceShown = hasOrgAxis(access) || org_offerable || active_by_default;
-  const library = useCatalogueLibrary({ enabled: audienceShown });
-  const row = audienceShown ? libraryRow(library.data, packageId) : undefined;
-  const audienceLoading = audienceShown && library.isLoading;
+  // Decided from the org-wide library row (`mayOpenAudience`, the page menu's criterion): the
+  // availability lacks the facts that open « Accès ».
+  const library = useCatalogueLibrary();
+  const entry = libraryRow(library.data, packageId);
+  const row = entry && audienceLineShown(entry) ? entry : undefined;
+  const audienceLoading = library.isLoading;
   return (
     <DetailSectionCard title={t("packages.availability.title")} icon={Share2} bodyClassName="p-0">
       <dl className="divide-y">
@@ -91,7 +91,7 @@ export function AvailabilityBadge({
 
 /**
  * {@link AvailabilityCard} while its page loads: the title and the « Dans cet espace » row, the
- * part every card draws. The audience line stands only where the availability says so, which the
+ * part every card draws. The audience line stands only where the library row says so, which the
  * skeleton cannot know.
  */
 export function AvailabilityCardSkeleton() {

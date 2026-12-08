@@ -130,6 +130,16 @@ export function mayOpenAudience(pkg: AudienceFacts): boolean {
   });
 }
 
+/**
+ * The audience line (`OrgOfferRow`) stands: an offer or a deployment default, or the reader may
+ * change it.
+ */
+export function audienceLineShown(
+  pkg: AudienceFacts & Pick<LibraryPackageItem, "active_by_default">,
+) {
+  return hasOrgAxis(pkg.access) || pkg.active_by_default || mayOpenAudience(pkg);
+}
+
 export interface CatalogueDeeds {
   /** « Gérer l'accès… »: {@link mayOpenAudience}. */
   audience: boolean;
