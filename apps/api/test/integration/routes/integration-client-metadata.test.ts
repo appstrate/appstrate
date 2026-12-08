@@ -818,25 +818,12 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
     expect(await db.select().from(integrationConnections)).toEqual([]);
   });
 
-  it("registers by DCR for a system integration whose fixed server does not advertise iss", async () => {
-    await install({ cimd: true, registration: true, iss: false }, { system: true });
+  it("registers by DCR, not a document, at a server that accepts CIMD without advertising iss", async () => {
+    await install({ cimd: true, registration: true, iss: false });
     const { resolved, picked } = await connectClient();
     expect(resolved.metadataDocumentClient).toBeUndefined();
     expect(picked!.clientId).toBe("dcr-1");
     expect(meta.registrations).toBe(1);
-  });
-
-  // The trust policy (RFC 9700 §4.4.2.2): per-server redirect URIs are circumvented by a client
-  // registered at an honest server on the redirect URI assigned to the attacker's one.
-  it("refuses a server without iss for an integration that is not a system one, registering nothing", async () => {
-    await install({ cimd: false, registration: true, iss: false }, { clientId: "dcr-1" });
-    const res = await postConnect();
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { code: string }).code).toBe(
-      "authorization_server_iss_unsupported",
-    );
-    expect(meta.registrations).toBe(0);
-    expect(await db.select().from(integrationOauthClients)).toEqual([]);
   });
 
   /** An org DCR client bound to the installed server, as an earlier connect left it. */
@@ -860,62 +847,6 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       .returning({ id: integrationOauthClients.id });
     return row!.id;
   }
-
-  it("refuses a server without iss before reusing a client bound to it earlier", async () => {
-    await install({ cimd: false, registration: true, iss: false }, { clientId: "dcr-1" });
-    await seedBoundClient();
-    const res = await postConnect();
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { code: string }).code).toBe(
-      "authorization_server_iss_unsupported",
-    );
-    expect(meta.provider!.authorizeRequests).toHaveLength(0);
-  });
-
-  it("refuses a server without iss on a reconnect and through the hosted connect link", async () => {
-    await install({ cimd: false, registration: true, iss: false }, { clientId: "dcr-1" });
-    const [connection] = await db
-      .insert(integrationConnections)
-      .values({
-        integrationId: INTEGRATION,
-        authKey: AUTH_KEY,
-        accountId: "alice",
-        label: "alice",
-        orgId: ctx.orgId,
-        spaceId: null,
-        originSpaceId: ctx.defaultSpaceId,
-        userId: ctx.user.id,
-        credentialsEncrypted: "enc",
-        clientRef: await seedBoundClient(),
-      })
-      .returning({ id: integrationConnections.id });
-    const reconnect = await app.request(
-      `/api/integrations/${INTEGRATION}/auths/${AUTH_KEY}/connect/oauth2`,
-      {
-        method: "POST",
-        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-        body: JSON.stringify({ connection_id: connection!.id }),
-      },
-    );
-    expect(reconnect.status).toBe(403);
-    expect(((await reconnect.json()) as { code: string }).code).toBe(
-      "authorization_server_iss_unsupported",
-    );
-
-    const minted = await app.request(
-      `/api/integrations/${INTEGRATION}/auths/${AUTH_KEY}/connect/session`,
-      {
-        method: "POST",
-        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      },
-    );
-    const link = new URL(((await minted.json()) as { connect_url: string }).connect_url);
-    const started = await app.request(link.pathname + link.search, { redirect: "manual" });
-    expect(started.status).toBe(403);
-    expect(meta.provider!.authorizeRequests).toHaveLength(0);
-    expect(meta.registrations).toBe(0);
-  });
 
   it("answers 503 when one probe is absent (404) and another unavailable (503), then recovers", async () => {
     const advertise: Advertise = {
@@ -945,32 +876,25 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
     expect(meta.provider!.authorizeRequests).toHaveLength(0);
   });
 
-  it("refuses a fork of a system integration: the platform vouches for the system id alone", async () => {
-    await install(
-      { cimd: false, registration: true, iss: false },
-      { clientId: "dcr-1", system: "@appstrate/remote-mcp" },
-    );
-    const res = await postConnect();
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { code: string }).code).toBe(
-      "authorization_server_iss_unsupported",
-    );
-    expect(meta.registrations).toBe(0);
-  });
-
-  it("connects a system integration whose fixed server sends no iss (Canva-like)", async () => {
-    await install(
-      { cimd: false, registration: true, iss: false },
-      { clientId: "dcr-1", system: true },
-    );
+  it("connects an integration whose server sends no iss (Canva-like)", async () => {
+    await install({ cimd: false, registration: true, iss: false }, { clientId: "dcr-1" });
     const back = await consent(await begin());
     expect(back.searchParams.get("iss")).toBeNull();
     expect(await callbackText(back)).not.toContain("error");
     expect(await db.select().from(integrationConnections)).toHaveLength(1);
   });
 
+  it("refuses an iss naming another server on a flow whose server advertises none", async () => {
+    await install({ cimd: false, registration: true, iss: false }, { clientId: "dcr-1" });
+    const back = await consent(await begin());
+    back.searchParams.set("iss", "https://other.example");
+    expect(await callbackText(back)).toContain("did not come from the authorization server");
+    expect(meta.provider!.tokenRequests).toHaveLength(0);
+    expect(await db.select().from(integrationConnections)).toEqual([]);
+  });
+
   it("replays RFC 9700 §4.4.2.2: honest B answers on hostile A's tag without iss — refused", async () => {
-    // A (not vouched) advertises iss, so its flow requires it; B's answer, on A's redirect URI via
+    // A advertises iss, so its flow requires it; B's answer, on A's redirect URI via
     // a client the attacker registered there, carries none. Nothing reaches A's token endpoint.
     await install({ cimd: false, registration: true }, { clientId: "dcr-1" });
     const authUrl = await begin();
