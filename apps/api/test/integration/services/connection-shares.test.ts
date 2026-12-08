@@ -870,17 +870,17 @@ describe("connection shares", () => {
       .where(eq(integrationConnections.id, axis));
     // Explicitly shared here too: the axis still covers it, so a withdrawal is a 409.
     await seedShare(axis, here);
-    const actionsOf = await listedConnectionActions(
-      { orgId: ctx.orgId, spaceId: here },
-      INTEGRATION,
-      governor(),
-      "owner",
-    );
     const listed = async (id: string) => {
       const [row] = await db
         .select({ ...getTableColumns(integrationConnections), credentialRevision })
         .from(integrationConnections)
         .where(eq(integrationConnections.id, id));
+      const actionsOf = await listedConnectionActions(
+        { orgId: ctx.orgId, spaceId: here },
+        governor(),
+        "owner",
+        [row!],
+      );
       return actionsOf(row!, await reachOf(id));
     };
     expect(await reachOf(axis)).toContain(here);

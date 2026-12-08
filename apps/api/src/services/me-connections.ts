@@ -30,7 +30,7 @@ import {
   spaces,
 } from "@appstrate/db/schema";
 import { actorFilter, type Actor } from "../lib/actor.ts";
-import { displayAccountId, type IntegrationManifest } from "@appstrate/core/integration";
+import { displayAccountId } from "@appstrate/core/integration";
 import { boundSpacesOf, type ConnectionPrincipal } from "../lib/connection-principal.ts";
 import type { MeConnectionEntry, MeConnectionSourceGroup } from "@appstrate/shared-types";
 import { asRecord } from "@appstrate/core/safe-json";
@@ -41,14 +41,7 @@ import {
   orgOrSystemFilter,
 } from "../lib/package-helpers.ts";
 import { activeHereSql } from "./package-activation.ts";
-import { listPackagePlacements } from "./space-packages.ts";
-import { usesAutoProvisionedClient } from "./integration-manifest-helpers.ts";
-import { resolveSpaceDefaults } from "./oauth-clients.ts";
-import { spacesClientsReach } from "./oauth-client-reach.ts";
-import {
-  governingIntegrationManifest,
-  readPublishedIntegrationManifests,
-} from "./integration-service.ts";
+import { reconnectableIn, type ReconnectRow } from "./reconnect-methods.ts";
 import { placementRowJoin } from "./package-placement.ts";
 import {
   connectionLocks,
@@ -56,8 +49,6 @@ import {
   connectionViewOf,
   loadConnectionShares,
   planConnectionForget,
-  spacesConnectionsAreUsedIn,
-  spacesWhereConnections,
 } from "./integration-connections.ts";
 import { pinLayer, schedulesLeftUnnamedWithout } from "./schedules-named-by-layer.ts";
 import {
@@ -132,99 +123,25 @@ async function spacesServedToOwner(
 }
 
 /**
- * Choose a space where the hosted session can open: the caller may connect there, the integration
- * is placed there, the row serves its owner there, the connect manifest still declares the row's
- * auth, and an OAuth auth needing a registered client resolves one there (`resolveSpaceDefaults`:
- * several clients and no default is the connect's 409) that the deployment can serve (else 409
- * `system_client_unavailable`) and that reaches every space the row is used in (else the
- * reconnect's 409 `client_reach_too_narrow`). The row's own or origin space first.
- * A bounded number of statements per organization, whatever the number of rows and spaces.
+ * Per row the caller may renew, a space where the hosted session can open: one where the caller
+ * may connect and {@link reconnectableIn} admits the row. One call per organization.
  */
 async function reconnectSpaces(
   caller: ConnectionCaller,
-  rows: readonly {
-    connectionId: string;
-    orgId: string;
-    packageId: string;
-    authKey: string;
-    userId: string | null;
-    endUserId: string | null;
-    spaceId: string | null;
-    originSpaceId: string | null;
-    accountId: string;
-  }[],
+  rows: readonly (ReconnectRow & { orgId: string; accountId: string })[],
   orgRoles: ReadonlyMap<string, OrgRole>,
-  drafts: ReadonlyMap<string, unknown>,
 ): Promise<Map<string, string>> {
   const renewable = rows.filter((r) => connectionActions(r, caller, false).includes("reconnect"));
-  const byOrg = Map.groupBy(renewable, (row) => row.orgId);
-  const out = new Map<string, string>();
-  const actor = caller.principal.actor;
-  await Promise.all(
-    [...byOrg].map(async ([orgId, connections]) => {
+  const found = await Promise.all(
+    [...Map.groupBy(renewable, (row) => row.orgId)].map(async ([orgId, connections]) => {
       const seen = await caller.spacesSeen(orgId, orgRoles.get(orgId));
       const spaceIds = seen
         .filter((s) => s.permissions.has("integrations:connect"))
         .map((s) => s.id);
-      if (!spaceIds.length) return;
-      const packageIds = [...new Set(connections.map((r) => r.packageId))];
-      const [placements, published, defaultOf, usedIn] = await Promise.all([
-        listPackagePlacements(orgId, packageIds, spaceIds, "integration"),
-        readPublishedIntegrationManifests(packageIds, orgId),
-        resolveSpaceDefaults(orgId, packageIds, spaceIds),
-        spacesConnectionsAreUsedIn(
-          db,
-          connections.map((r) => ({ ...r, id: r.connectionId })),
-        ),
-      ]);
-      const manifests = new Map<string, IntegrationManifest>();
-      for (const id of packageIds) {
-        const manifest = governingIntegrationManifest(id, published, drafts.get(id));
-        if (manifest) manifests.set(id, manifest);
-      }
-      const servedIn = await spacesWhereConnections(
-        db,
-        connections.map((r) => r.connectionId),
-        [...new Set(placements.map((p) => p.spaceId))],
-        (spaceId) => ownUsableInSpace(spaceId, actor),
-      );
-      const byPackage = Map.groupBy(placements, (p) => p.packageId);
-      const defaultIds = [
-        ...new Set(
-          connections.flatMap((row) =>
-            (byPackage.get(row.packageId) ?? []).flatMap((p) => {
-              const client = defaultOf(p.spaceId, row.packageId, row.authKey);
-              return client?.available ? [client.id] : [];
-            }),
-          ),
-        ),
-      ];
-      const usedSpaces = [...new Set([...usedIn.values()].flat())];
-      const reach =
-        defaultIds.length > 0 && usedSpaces.length > 0
-          ? await spacesClientsReach(db, defaultIds, usedSpaces)
-          : new Map<string, string[]>();
-      for (const row of connections) {
-        const manifest = manifests.get(row.packageId);
-        const auth = manifest?.auths?.[row.authKey];
-        if (!manifest || !auth) continue;
-        const needsClient = auth.type === "oauth2" && !usesAutoProvisionedClient(manifest, auth);
-        const used = usedIn.get(row.connectionId) ?? [];
-        const preferred = row.spaceId ?? row.originSpaceId;
-        const spaceId = (byPackage.get(row.packageId) ?? [])
-          .map((p) => p.spaceId)
-          .filter((spaceId) => {
-            if (!servedIn.get(row.connectionId)?.includes(spaceId)) return false;
-            if (!needsClient) return true;
-            const client = defaultOf(spaceId, row.packageId, row.authKey);
-            return !!client?.available && used.every((id) => reach.get(client.id)?.includes(id));
-          })
-          .sort((a, b) => Number(b === preferred) - Number(a === preferred))[0];
-        if (spaceId) out.set(row.connectionId, spaceId);
-      }
+      return reconnectableIn(orgId, caller.principal.actor, connections, spaceIds);
     }),
   );
-  return out;
+  return new Map(found.flatMap((byConnection) => [...byConnection]));
 }
 
 /**
@@ -333,12 +250,7 @@ export async function listMeConnections(
     .from(packages)
     .where(inArray(packages.id, uniquePackageIds));
 
-  const renewIn = await reconnectSpaces(
-    caller,
-    rows,
-    orgRoles,
-    new Map(pkgRows.map((pkg) => [pkg.id, pkg.draftManifest])),
-  );
+  const renewIn = await reconnectSpaces(caller, rows, orgRoles);
   const packageInfo = new Map<string, { displayName: string; logo: string }>();
   for (const pkg of pkgRows) {
     const manifest = asRecord(pkg.draftManifest);

@@ -93,7 +93,7 @@ import { shareableSpaces } from "./connection-shares.ts";
 import {
   authClientFlags,
   readOAuthClientRegistrations,
-  reconnectMethods,
+  reconnectableIn,
 } from "./reconnect-methods.ts";
 import {
   boundSpacesOf,
@@ -303,13 +303,13 @@ function assertDelegatedReconnect(
   }
 }
 
-/** The client a reconnect would stamp does not reach a space where the connection is used. */
+/** The client minting or carrying the connection does not reach a space it would be minted, shared or used in. */
 function clientReachTooNarrow(clientRef: string, spaceIds: readonly string[]): ApiError {
   return new ApiError({
     status: 409,
     code: "client_reach_too_narrow",
     title: "OAuth Client Reach Too Narrow",
-    detail: `OAuth client '${clientRef}' does not serve every space this connection is used in: widen the client's access, or withdraw the connection from those spaces first.`,
+    detail: `OAuth client '${clientRef}' does not reach every space named (space_ids): widen the client's access first, or use another client.`,
     extensions: { space_ids: [...spaceIds] },
   });
 }
@@ -2005,25 +2005,25 @@ export async function saveIntegrationConnection(
 }
 
 /**
- * The actions `caller` holds on a listed row from `scope`'s space: {@link connectionActions}, with
- * `reconnect` only where `methodAvailable` (by default, the methods of `scope`'s space) renews it,
- * and no `unshare_here` in a team space the row's `all_team_spaces` covers (its withdrawal is a 409).
+ * The actions `caller` holds on each of `rows`, listed from `scope`'s space: {@link connectionActions},
+ * with `reconnect` only where a reconnect from this space can open ({@link reconnectableIn}), and
+ * no `unshare_here` in a team space the row's `all_team_spaces` covers (its withdrawal is a 409).
  */
 export async function listedConnectionActions(
   scope: SpaceScope,
-  packageId: string,
   caller: ConnectionCaller,
   orgRole: OrgRole | null,
-  methodAvailable?: ReturnType<typeof reconnectMethods>,
+  rows: readonly SelectableRow[],
 ) {
-  let renews = methodAvailable;
-  if (!renews) {
-    const [read, registrations] = await Promise.all([
-      readIntegrationManifestForConnect(scope, packageId),
-      readOAuthClientRegistrations(scope.orgId, [packageId], [scope.spaceId]),
-    ]);
-    renews = reconnectMethods(new Map(read.ok ? [[packageId, read.manifest]] : []), registrations);
-  }
+  const actor = caller.principal.actor;
+  const renewable = await reconnectableIn(
+    scope.orgId,
+    actor,
+    rows
+      .filter((row) => actorOwns(actor, row))
+      .map((row) => ({ ...row, connectionId: row.id, packageId: row.integrationId })),
+    [scope.spaceId],
+  );
   const [here] = await db
     .select({ ownerUserId: spaces.ownerUserId })
     .from(spaces)
@@ -2035,7 +2035,7 @@ export async function listedConnectionActions(
       caller,
       rowShares.includes(scope.spaceId) && !(row.allTeamSpaces && teamSpace),
       orgRole,
-    ).filter((action) => action !== "reconnect" || renews(packageId, row.authKey, scope.spaceId));
+    ).filter((action) => action !== "reconnect" || renewable.has(row.id));
 }
 
 /**
@@ -2048,7 +2048,6 @@ export async function listIntegrationConnections(
   packageId: string,
   caller: ConnectionCaller,
   orgRole: OrgRole | null,
-  methodAvailable?: ReturnType<typeof reconnectMethods>,
 ): Promise<IntegrationConnectionSummary[]> {
   await assertSpaceInScope(scope);
   const actor = caller.principal.actor;
@@ -2056,13 +2055,7 @@ export async function listIntegrationConnections(
     packageId,
   ]);
   if (rows.length === 0) return [];
-  const actionsOf = await listedConnectionActions(
-    scope,
-    packageId,
-    caller,
-    orgRole,
-    methodAvailable,
-  );
+  const actionsOf = await listedConnectionActions(scope, caller, orgRole, rows);
   const ownerName = await resolveConnectionOwnerNames(rows);
   const ownRows = rows.filter((row) => actorOwns(actor, row));
   const own = ownRows.map((row) => row.id);
@@ -3182,13 +3175,7 @@ export async function getIntegrationAuthStatuses(
     [packageId],
     [scope.spaceId],
   );
-  const allConnections = await listIntegrationConnections(
-    scope,
-    packageId,
-    caller,
-    orgRole,
-    reconnectMethods(new Map([[packageId, manifest]]), oauthClients),
-  );
+  const allConnections = await listIntegrationConnections(scope, packageId, caller, orgRole);
   const [settings] = await db
     .select({ blocked: spacePackages.blockUserConnections })
     .from(spacePackages)

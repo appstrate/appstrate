@@ -774,7 +774,7 @@ export async function listAccessibleConnections(
     db,
     rows.map((row) => row.id),
   );
-  const actionsOf = await listedConnectionActions(scope, integrationId, caller, orgRole);
+  const actionsOf = await listedConnectionActions(scope, caller, orgRole, rows);
   return rows.map((row): AccessibleIntegrationConnection => {
     return {
       id: row.id,

@@ -4,10 +4,7 @@
  * The edits of a connection: renaming it, sharing it into a space and withdrawing it (one
  * `integration_connection_shares` row per (connection, space)). Each edit authorizes on the locked
  * row by the actions {@link connectionActions} projects, so what a list offers is what an edit
- * accepts. Changing the access (the all-team-spaces flag and the shares, as one) first locks the org,
- * as every reach writer does.
- * Other lock order, as every connection write: the owner's membership and the target
- * space (`assertConnectionShareable`) or the label keys, the connection row, then schedules.
+ * accepts. Lock order: the `oauth-clients.ts` header.
  */
 
 import type { Context } from "hono";
@@ -94,18 +91,52 @@ function connectionNotFound(connectionId: string): ApiError {
 }
 
 /**
- * The governance of the owner's member pins naming the connection, before its row: the order a
- * connection delete takes ({@link lockGovernanceOfPinsNaming}).
+ * Before its row, the governance of the owner's member pins naming the connection, the order a
+ * connection delete takes ({@link lockGovernanceOfPinsNaming}), and of its integration in each of
+ * `leaving`, so no admin pin or org default naming it there commits past its withdrawal.
  */
-async function lockOwnerPinsGovernance(tx: Tx, connectionId: string): Promise<void> {
-  const [owned] = await tx.select({ userId: c.userId }).from(c).where(eq(c.id, connectionId));
-  if (owned?.userId) await lockGovernanceOfPinsNaming(tx, [connectionId], [owned.userId]);
+async function lockGovernanceBeforeRow(
+  tx: Tx,
+  connectionId: string,
+  leaving: readonly string[],
+): Promise<void> {
+  const [owned] = await tx
+    .select({ userId: c.userId, integrationId: c.integrationId })
+    .from(c)
+    .where(eq(c.id, connectionId));
+  if (!owned) return;
+  await lockGovernanceOfPinsNaming(
+    tx,
+    [connectionId],
+    owned.userId ? [owned.userId] : [],
+    leaving.map((spaceId) => ({ spaceId, integrationId: owned.integrationId })),
+  );
 }
 
 /** The locked row the caller reaches: 404 when it reaches none. */
 async function lockVisible(tx: Tx, input: EditInput): Promise<ConnectionRow> {
   const [row] = await tx.select().from(c).where(visibleTo(input)).for("update");
   if (!row) throw connectionNotFound(input.connectionId);
+  return row;
+}
+
+/**
+ * {@link lockVisible} for a door that judged and locked `clientRef`, the row's minting client read
+ * before its transaction: 409 when a reconnect has since re-stamped the row through another client,
+ * whose reach the door did not judge.
+ */
+async function lockVisibleMintedBy(
+  tx: Tx,
+  input: EditInput,
+  clientRef: string | null,
+): Promise<ConnectionRow> {
+  const row = await lockVisible(tx, input);
+  if (row.clientRef !== clientRef) {
+    throw conflict(
+      "connection_modified_concurrently",
+      "The connection was reconnected through another OAuth client in the meantime: reload it and retry",
+    );
+  }
   return row;
 }
 
@@ -235,7 +266,7 @@ export async function shareConnection(
     await lockMintingClientThenSpaces(tx, read.orgId, read.clientRef, [spaceId], () =>
       assertConnectionShareable(tx, connectionId, spaceId),
     );
-    const row = await lockVisible(tx, input);
+    const row = await lockVisibleMintedBy(tx, input, read.clientRef);
     if (!connectionActions(row, caller, false).includes("share")) {
       throw forbidden("Only the connection owner can share it");
     }
@@ -269,7 +300,7 @@ export async function unshareConnection(input: ShareInput): Promise<{
 }> {
   const { connectionId, spaceId, caller } = input;
   return db.transaction(async (tx) => {
-    await lockOwnerPinsGovernance(tx, connectionId);
+    await lockGovernanceBeforeRow(tx, connectionId, [spaceId]);
     const row = await lockVisible(tx, input);
     // Computed: an explicit share, or `all_team_spaces` covering the space.
     const [existing] = await tx
@@ -365,7 +396,17 @@ export async function setConnectionAccess(
   return db.transaction(async (tx) => {
     await lockOrganizationRow(tx, read.orgId);
     await lockMintingClientThenSpaces(tx, read.orgId, read.clientRef);
-    await lockOwnerPinsGovernance(tx, connectionId);
+    // Every space the change may leave, a superset read before the row: its shares and the team
+    // spaces its client reaches, which hold every share added meanwhile while the client is locked.
+    const mayLeave = [
+      ...(await tx
+        .select({ spaceId: shares.spaceId })
+        .from(shares)
+        .where(eq(shares.connectionId, connectionId))
+        .then((rows) => rows.map((share) => share.spaceId))),
+      ...(await allTeamSpaceIds(tx, { id: connectionId, orgId: read.orgId })),
+    ];
+    await lockGovernanceBeforeRow(tx, connectionId, mayLeave);
     // Role writers take the org lock first, so this read is stable without a member lock.
     const actor = caller.principal.actor;
     const [member] =
@@ -409,7 +450,7 @@ export async function setConnectionAccess(
         }
       },
     );
-    const row = await lockVisible(tx, input);
+    const row = await lockVisibleMintedBy(tx, input, read.clientRef);
     const actions = connectionActions(row, caller, false, member?.role);
     if (!actions.includes("share")) {
       throw forbidden("Only the connection owner can set its access");

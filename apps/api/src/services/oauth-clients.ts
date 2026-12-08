@@ -8,7 +8,8 @@
  * Lock order: ONE for every writer touching these rows, client writers, connection writers, offer
  * writers (`setPackageAccess`), space deletion and conversion alike. A writer skips the steps it
  * does not need and takes none out of order, but for the two exceptions named below:
- *   1. `packages` rows (an integration's FOR SHARE in a client writer);
+ *   1. `packages` rows: FOR SHARE in a placement door and a client writer (an integration's),
+ *      FOR UPDATE in an offer writer; the personal-space sweeper locks those homed in the space;
  *   2. the organization row: "no key update" for a write that changes a reach (access change,
  *      space creation, conversion or deletion), "share" for one that only reads it (create, adopt,
  *      delete, a default); never "update": an armed schedule write key-shares it while holding 4;
@@ -16,7 +17,8 @@
  *      org default flag), then the rows, without which no writer touches their chosen spaces;
  *   4. the governance of each (space, integration) the write may rewrite
  *      (`lockIntegrationGovernances`): an armed schedule write takes it before its rows;
- *   5. space rows;
+ *   5. the connection owner's `organization_members` row (`assertConnectionShareable`; a role
+ *      or membership writer takes it after 2), then space rows;
  *   6. connections;
  *   7. the `space_packages` choices.
  * A write naming a space and a client locks the client first (`lockMintingClientThenSpaces`). A

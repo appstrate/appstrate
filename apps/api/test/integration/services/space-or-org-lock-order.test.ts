@@ -10,7 +10,8 @@
  * Narrowing a client's access waits on the organization row holding none of the connection or
  * client rows the deletion's cascade locks next; no write in a race with a deletion or a
  * conversion ends in a deadlock, an armed schedule write's included. An admin pin write and a
- * client leaving its space meet on the space's governance: the later one sees the other's write.
+ * client or a connection leaving its space meet on the space's governance: the later one sees the
+ * other's write. A share judged against the row's client refuses once a reconnect replaced it.
  */
 
 import { beforeEach, expect, it } from "bun:test";
@@ -49,7 +50,11 @@ import {
   upsertIntegrationPin,
 } from "../../../src/services/integration-pins-service.ts";
 import { convertPersonalSpaceToTeam, deleteSpace } from "../../../src/services/spaces.ts";
-import { shareConnection } from "../../../src/services/connection-shares.ts";
+import {
+  setConnectionAccess,
+  shareConnection,
+  unshareConnection,
+} from "../../../src/services/connection-shares.ts";
 import { seedShares, testCaller } from "../../helpers/connection-shares.ts";
 import type { Permission } from "../../../src/lib/permissions.ts";
 
@@ -770,7 +775,7 @@ describeRequiresPostgres(
       return { pid: await locked.promise, release: () => release.resolve(), holder };
     }
 
-    it("an admin pin written while its client leaves the space checks its target behind the governance (404)", async () => {
+    it("an admin pin write waits on the governance a client leaving the space holds, then finds its target gone (404)", async () => {
       const { client, connection, agent } = await seedPinnable();
       // The client leaving `space`, its governance held: its chosen space and shares there go.
       const leaving = await holdGovernance(async (tx) => {
@@ -800,7 +805,7 @@ describeRequiresPostgres(
       ).toEqual([]);
     });
 
-    it("an org default written while its client leaves the space checks its target behind the governance (404)", async () => {
+    it("an org default write waits on the governance a client leaving the space holds, then finds its target gone (404)", async () => {
       const { client, connection } = await seedPinnable();
       const leaving = await holdGovernance(async (tx) => {
         await tx
@@ -859,5 +864,126 @@ describeRequiresPostgres(
           .where(eq(integrationOauthClientSpaces.clientId, client)),
       ).toEqual([{ spaceId: space }]);
     });
+
+    /** The connection's owner, from no space. */
+    const owner = (permissions: ReadonlySet<Permission> = new Set()) =>
+      testCaller(
+        { kind: "person", binding: null, actor: { type: "user", id: ctx.user.id } },
+        { permissionsIn: async () => permissions },
+      );
+
+    const sharesIn = async (connection: string) =>
+      (
+        await db
+          .select({ spaceId: integrationConnectionShares.spaceId })
+          .from(integrationConnectionShares)
+          .where(eq(integrationConnectionShares.connectionId, connection))
+      ).map((share) => share.spaceId);
+
+    for (const [door, withdraw] of [
+      [
+        "an unshare",
+        (connection: string) =>
+          unshareConnection({
+            connectionId: connection,
+            spaceId: space,
+            integrationId: INTEGRATION,
+            caller: owner(),
+          }),
+      ],
+      [
+        "an access change",
+        (connection: string) =>
+          setConnectionAccess({
+            connectionId: connection,
+            integrationId: INTEGRATION,
+            caller: owner(),
+            access: { allTeamSpaces: false, spaceIds: [] },
+          }),
+      ],
+    ] as const) {
+      it(`${door} withdrawing a connection waits on the governance of an admin pin written in the space it leaves, then refuses (409)`, async () => {
+        const { connection, agent } = await seedPinnable();
+        const pinning = await holdGovernance((tx) =>
+          tx.insert(integrationPins).values({
+            spaceId: space,
+            packageId: agent,
+            integrationId: INTEGRATION,
+            userId: null,
+            connectionIds: [connection],
+          }),
+        );
+        let settled = false;
+        const withdrawal = withdraw(connection).finally(() => (settled = true));
+        withdrawal.catch(() => {});
+        try {
+          await untilBlockedBy(pinning.pid, () => settled);
+        } finally {
+          pinning.release();
+          await pinning.holder;
+        }
+        await expect(withdrawal).rejects.toMatchObject({ status: 409, code: "connection_pinned" });
+        expect(await sharesIn(connection)).toEqual([space]);
+      });
+    }
+
+    for (const [door, write] of [
+      [
+        "a share",
+        (connection: string) =>
+          shareConnection({
+            connectionId: connection,
+            spaceId: space,
+            integrationId: INTEGRATION,
+            caller: owner(connectAndConfigure),
+          }),
+      ],
+      [
+        "an access change",
+        (connection: string) =>
+          setConnectionAccess({
+            connectionId: connection,
+            integrationId: INTEGRATION,
+            caller: owner(connectAndConfigure),
+            access: { allTeamSpaces: false, spaceIds: [space] },
+          }),
+      ],
+    ] as const) {
+      it(`${door} judged against the client a concurrent reconnect replaced refuses (409), sharing nothing`, async () => {
+        const { connection } = await seedSpaceRow();
+        const narrow = await seedOAuthClient({
+          orgId: ctx.orgId,
+          integrationId: INTEGRATION,
+          authKey: AUTH,
+          clientId: "narrow-app",
+        });
+        // A reconnect re-stamping the row through a client that does not reach `space`, held open.
+        const locked = Promise.withResolvers<number>();
+        const release = Promise.withResolvers<void>();
+        const reconnect = db.transaction(async (tx) => {
+          await tx
+            .update(integrationConnections)
+            .set({ clientRef: narrow })
+            .where(eq(integrationConnections.id, connection));
+          locked.resolve(await backendPid(tx));
+          await release.promise;
+        });
+        const pid = await locked.promise;
+        let settled = false;
+        const done = write(connection).finally(() => (settled = true));
+        done.catch(() => {});
+        try {
+          await untilBlockedBy(pid, () => settled);
+        } finally {
+          release.resolve();
+          await reconnect;
+        }
+        await expect(done).rejects.toMatchObject({
+          status: 409,
+          code: "connection_modified_concurrently",
+        });
+        expect(await sharesIn(connection)).toEqual([]);
+      });
+    }
   },
 );

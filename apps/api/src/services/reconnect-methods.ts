@@ -2,8 +2,17 @@
 
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import { db } from "@appstrate/db/client";
-import { integrationOauthClients as clients, spaces } from "@appstrate/db/schema";
+import { integrationOauthClients as clients, packages, spaces } from "@appstrate/db/schema";
 import { and, eq, inArray } from "drizzle-orm";
+import type { Actor } from "../lib/actor.ts";
+import { ownUsableInSpace } from "./connection-reach.ts";
+import { spacesConnectionsAreUsedIn, spacesWhereConnections } from "./integration-connections.ts";
+import {
+  governingIntegrationManifest,
+  readPublishedIntegrationManifests,
+} from "./integration-service.ts";
+import { resolveSpaceDefaults } from "./oauth-clients.ts";
+import { listPackagePlacements } from "./space-packages.ts";
 import {
   listSystemIntegrationClientsFor,
   resolveSystemClientForAuth,
@@ -12,7 +21,7 @@ import {
   usesAutoProvisionedClient,
   type AfpsManifestAuth,
 } from "./integration-manifest-helpers.ts";
-import { clientReachesSpaceSql } from "./oauth-client-reach.ts";
+import { clientReachesSpaceSql, spacesClientsReach } from "./oauth-client-reach.ts";
 
 /**
  * The clients usable in these spaces, one entry per distinct registration of a space of `spaceIds`
@@ -49,32 +58,94 @@ export async function readOAuthClientRegistrations(
   );
 }
 
+/** A connection row as {@link reconnectableIn} reads it. */
+export interface ReconnectRow {
+  connectionId: string;
+  packageId: string;
+  authKey: string;
+  userId: string | null;
+  endUserId: string | null;
+  spaceId: string | null;
+  originSpaceId: string | null;
+}
+
 /**
- * The spaces where each method can renew an existing connection: a manual client reaching the
- * space, or (`null`) a method needing none. Discovery and provisioning belong to connect itself.
+ * Of `rows` (one organization's, owned by `actor`), the space of `spaceIds` (where the caller may
+ * connect) each can be reconnected from: the integration is placed there, the row serves its owner
+ * there, the connect manifest still declares the row's auth, and an OAuth auth needing a registered
+ * client resolves one there (`resolveSpaceDefaults`: several clients and no default is the
+ * connect's 409) that the deployment can serve (else 409 `system_client_unavailable`) and that
+ * reaches every space the row is used in (else the reconnect's 409 `client_reach_too_narrow`). The
+ * row's own or origin space first. A bounded number of statements, whatever the number of rows.
  */
-export function reconnectMethods(
-  manifests: ReadonlyMap<string, IntegrationManifest>,
-  registrations: Awaited<ReturnType<typeof readOAuthClientRegistrations>>,
-) {
-  const methods = new Map<string, Map<string, Set<string | null>>>();
-  for (const [packageId, manifest] of manifests) {
-    const auths = new Map<string, Set<string | null>>();
-    for (const [key, auth] of Object.entries(manifest.auths ?? {})) {
-      const scopes = new Set<string | null>();
-      if (auth.type !== "oauth2" || usesAutoProvisionedClient(manifest, auth)) scopes.add(null);
-      auths.set(key, scopes);
-    }
-    methods.set(packageId, auths);
+export async function reconnectableIn(
+  orgId: string,
+  actor: Actor,
+  rows: readonly ReconnectRow[],
+  spaceIds: readonly string[],
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (rows.length === 0 || spaceIds.length === 0) return out;
+  const packageIds = [...new Set(rows.map((r) => r.packageId))];
+  const [placements, published, drafts, defaultOf, usedIn] = await Promise.all([
+    listPackagePlacements(orgId, packageIds, [...spaceIds], "integration"),
+    readPublishedIntegrationManifests(packageIds, orgId),
+    db
+      .select({ id: packages.id, draftManifest: packages.draftManifest })
+      .from(packages)
+      .where(inArray(packages.id, packageIds)),
+    resolveSpaceDefaults(orgId, packageIds, spaceIds),
+    spacesConnectionsAreUsedIn(
+      db,
+      rows.map((r) => ({ ...r, id: r.connectionId })),
+    ),
+  ]);
+  const draftOf = new Map(drafts.map((pkg) => [pkg.id, pkg.draftManifest]));
+  const servedIn = await spacesWhereConnections(
+    db,
+    rows.map((r) => r.connectionId),
+    [...new Set(placements.map((p) => p.spaceId))],
+    (spaceId) => ownUsableInSpace(spaceId, actor),
+  );
+  const byPackage = Map.groupBy(placements, (p) => p.packageId);
+  const defaultIds = [
+    ...new Set(
+      rows.flatMap((row) =>
+        (byPackage.get(row.packageId) ?? []).flatMap((p) => {
+          const client = defaultOf(p.spaceId, row.packageId, row.authKey);
+          return client?.available ? [client.id] : [];
+        }),
+      ),
+    ),
+  ];
+  const usedSpaces = [...new Set([...usedIn.values()].flat())];
+  const reach =
+    defaultIds.length > 0 && usedSpaces.length > 0
+      ? await spacesClientsReach(db, defaultIds, usedSpaces)
+      : new Map<string, string[]>();
+  for (const row of rows) {
+    const manifest = governingIntegrationManifest(
+      row.packageId,
+      published,
+      draftOf.get(row.packageId),
+    );
+    const auth = manifest?.auths?.[row.authKey];
+    if (!manifest || !auth) continue;
+    const needsClient = auth.type === "oauth2" && !usesAutoProvisionedClient(manifest, auth);
+    const used = usedIn.get(row.connectionId) ?? [];
+    const preferred = row.spaceId ?? row.originSpaceId;
+    const spaceId = (byPackage.get(row.packageId) ?? [])
+      .map((p) => p.spaceId)
+      .filter((spaceId) => {
+        if (!servedIn.get(row.connectionId)?.includes(spaceId)) return false;
+        if (!needsClient) return true;
+        const client = defaultOf(spaceId, row.packageId, row.authKey);
+        return !!client?.available && used.every((id) => reach.get(client.id)?.includes(id));
+      })
+      .sort((a, b) => Number(b === preferred) - Number(a === preferred))[0];
+    if (spaceId) out.set(row.connectionId, spaceId);
   }
-  for (const row of registrations) {
-    if (!row.autoProvisioned) methods.get(row.packageId)?.get(row.authKey)?.add(row.spaceId);
-  }
-  /** `spaceId`: the space the reconnect would run from. */
-  return (packageId: string, authKey: string, spaceId: string): boolean => {
-    const scopes = methods.get(packageId)?.get(authKey);
-    return scopes !== undefined && (scopes.has(null) || scopes.has(spaceId));
-  };
+  return out;
 }
 
 /** What a connect of one auth can use, and the platform clients an administrator may adopt for it. */

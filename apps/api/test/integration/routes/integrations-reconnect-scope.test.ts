@@ -558,6 +558,33 @@ describe("an org-scoped row reconnects through an org client", () => {
     await expectListedRenewals(orgRow.id, spaceRow.id);
   });
 
+  it("lists no OAuth renewal, on any surface, where two manual clients reach the space and none is its default", async () => {
+    const orgRow = await seedRow("google", null);
+    const clients = [];
+    for (const clientId of ["first-client", "second-client"]) {
+      clients.push(
+        await seedOAuthClient({
+          orgId: ctx.orgId,
+          homeSpaceId: ctx.defaultSpaceId,
+          integrationId: INTEGRATION,
+          authKey: "google",
+          clientId,
+        }),
+      );
+    }
+    await expectListedRenewals();
+    const chose = await app.request(
+      `/api/integrations/${INTEGRATION}/auths/google/default-client`,
+      {
+        method: "PUT",
+        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+        body: JSON.stringify({ client_ref: clients[0] }),
+      },
+    );
+    expect(chose.status).toBe(200);
+    await expectListedRenewals(orgRow.id);
+  });
+
   it("offers a remote public OAuth renewal before any client is provisioned", async () => {
     __resetSystemIntegrationsForTest();
     const manifest = remoteIntegrationManifest({
