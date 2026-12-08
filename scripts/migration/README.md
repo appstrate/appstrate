@@ -1803,7 +1803,8 @@ In one transaction it:
   (all name the same platform registration, so their refresh tokens stay valid), every space
   choice naming it names the kept one, and it is deleted, audited `integration.oauth_client.merged`
   (`before.spaceId`, `after.keptClientId`). Both events are the `system` actor's, in the
-  integration's home (the organization's for an integration with none);
+  integration's home (the organization's for an integration with none); a personal former space is
+  named there by its owner (`before: { spaceId: null, spaceOwnerUserId }`), never by its id;
 - then widens to the organization each user's connection scoped to the space whose own client
   minted it, as beta.74's `0041` did: `space_id` NULL, `origin_space_id` that space, shares kept,
   and a label the owner already holds at organization scope renamed `<label> (n)`, audited by the
@@ -1898,10 +1899,28 @@ spaces rather than leave the one it served. Settled, the client reaches X, its i
 (none for a system integration) and, with `all_personal_spaces`, every personal space: X a team space
 outside the home adds that home, which the former tier did not serve. Audited by the `system` actor
 in the integration's home (the organization's for a system integration) as
-`integration.oauth_client.access_changed`, `before.spaceId` X, `after.reason:
-upgrade_former_space_tier`, `after.enteredSpaceIds` every space it serves besides X (the home, and
+`integration.oauth_client.access_changed`, `before.spaceId` X (a personal X is named by its owner,
+`before: { spaceId: null, spaceOwnerUserId }`), `after.reason: upgrade_former_space_tier`, `after.enteredSpaceIds` every space it serves besides X (the home, and
 each personal space the axis adds), and as `integration.oauth_client.space_entered` in each of them.
 The release after this one drops `integration_oauth_clients.space_id`, with the `0070` entry.
+
+Every space keeps the default client it connects through. A settled client reaches spaces its
+former tier did not serve (its integration's home, every personal space), where the release
+resolves the space's default when read: the space's own choice, else the organization default
+reaching it, else the one client reaching it, else `409 oauth_client_default_missing`. Before
+settling, the script resolves each space's default for each auth a former space-tier client serves
+under the former tiers (a space-tier client reaching its space alone); after, under the settled
+reach. Where the answer changes (another client, or none where there was one), it writes the
+former default as the space's own choice (`space_packages.oauth_client_defaults`), as
+`PUT …/default-client` does: on the space's row, else on a row the release would create for that
+choice (the package placed there without a row; in a personal space only its home, an offer
+reaching it or a deployment default), audited by the `system` actor as
+`integration.default_client.set` in that space, `after.reason: upgrade_former_space_tier`. A space
+that resolved no default before is left alone. Where no row exists and none may be created, the
+choice is not written and the output lists `default lost` with the space, integration, auth and
+former client: that space then resolves among the clients now reaching it, or answers `409
+oauth_client_default_missing` at its next connect until someone with `integrations:configure` there
+chooses a client (`PUT …/default-client`). The dry run prints both lists.
 
 Governance follows: a former space-tier client is governed afterwards by its integration's
 governor, `integrations:configure` in the integration's home (`org-integrations:configure` for a

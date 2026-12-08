@@ -23,7 +23,8 @@
  *    adoption's connections are re-pointed (`client_ref`), every space choice naming it
  *    (`space_packages.oauth_client_defaults`) names the kept one, and it is deleted, audited
  *    `integration.oauth_client.merged`, `before: { spaceId }`, `after: { keptClientId,
- *    systemClientRef }`. Both by the `system` actor in the integration's home.
+ *    systemClientRef }`. Both by the `system` actor in the integration's home; a personal former
+ *    space is named by its owner (`before: { spaceId: null, spaceOwnerUserId }`).
  * 3. After step 2, so a merged adoption's rows stay in their space: each user's connection
  *    scoped to the space whose own client minted it is widened to the organization (`space_id`
  *    NULL, `origin_space_id` that space, shares kept, a label the owner holds at organization scope
@@ -138,13 +139,18 @@ async function runPrepareSpaceReach(options: {
         audit_space_id: string | null;
         resource_id: string;
         system_client_ref: string;
+        before: Record<string, string | null>;
       }>(
         await tx.execute(sql`WITH grouped AS (
             SELECT c.id, c.org_id, c.space_id, c.system_client_ref, p.home_space_id,
               c.integration_package_id || '#' || c.auth_key || '#' || c.id AS resource_id,
-              first_value(c.id) OVER adoption AS kept_id, count(*) OVER adoption AS n
+              first_value(c.id) OVER adoption AS kept_id, count(*) OVER adoption AS n,
+              CASE WHEN s.owner_user_id IS NULL THEN jsonb_build_object('spaceId', c.space_id)
+                ELSE jsonb_build_object('spaceId', NULL, 'spaceOwnerUserId', s.owner_user_id)
+              END AS before
             FROM integration_oauth_clients c
             JOIN packages p ON p.id = c.integration_package_id
+            LEFT JOIN spaces s ON s.id = c.space_id
             WHERE c.system_client_ref IS NOT NULL
             WINDOW adoption AS (
               PARTITION BY c.org_id, c.integration_package_id, c.auth_key, c.system_client_ref
@@ -152,7 +158,7 @@ async function runPrepareSpaceReach(options: {
               ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
           )
           SELECT id, kept_id, org_id, space_id, home_space_id AS audit_space_id, resource_id,
-            system_client_ref
+            system_client_ref, before
           FROM grouped WHERE n > 1
           ORDER BY org_id, kept_id, id`),
       );
@@ -169,7 +175,7 @@ async function runPrepareSpaceReach(options: {
               (org_id, space_id, actor_type, action, resource_type, resource_id, before, after)
             VALUES (${row.org_id}, ${row.audit_space_id}, 'system',
               'integration.oauth_client.access_changed', 'integration', ${row.resource_id},
-              jsonb_build_object('spaceId', ${row.space_id}::text),
+              ${JSON.stringify(row.before)}::jsonb,
               jsonb_build_object('spaceId', NULL, 'leftSpaceIds', '[]'::jsonb,
                 'enteredSpaceIds', '[]'::jsonb, 'reason', 'upgrade_merged_adoptions'))`);
           out(`  ${row.id} (space ${row.space_id}) kept and widened to the organization`);
@@ -198,7 +204,7 @@ async function runPrepareSpaceReach(options: {
         await tx.execute(sql`INSERT INTO audit_events
             (org_id, space_id, actor_type, action, resource_type, resource_id, before, after)
           VALUES (${row.org_id}, ${row.audit_space_id}, 'system', 'integration.oauth_client.merged',
-            'integration', ${row.resource_id}, jsonb_build_object('spaceId', ${row.space_id}::text),
+            'integration', ${row.resource_id}, ${JSON.stringify(row.before)}::jsonb,
             jsonb_build_object('keptClientId', ${row.kept_id}::text,
               'systemClientRef', ${row.system_client_ref}::text))`);
         out(

@@ -70,6 +70,9 @@ const ORG_ADOPTION = "e0000000-0000-4000-8000-0000000000a1";
 const SPACE_ADOPTION = "e0000000-0000-4000-8000-0000000000a2";
 const TEAM_ADOPTION = "e0000000-0000-4000-8000-0000000000a3";
 const TEAM_CLIENT = "e0000000-0000-4000-8000-0000000000a4";
+// Adoptions in personal spaces, for the merge with no organization adoption.
+const MINE_ADOPTION = "e0000000-0000-4000-8000-0000000000a0";
+const MEMBER_ADOPTION = "e0000000-0000-4000-8000-0000000000a5";
 const CONNECTION = "e0000000-0000-4000-8000-0000000000c1";
 const SHARED_ALL = "e0000000-0000-4000-8000-0000000000c2"; // share_all_spaces: one copied share per team space
 const PICKED = "e0000000-0000-4000-8000-0000000000c3"; // shared with TEAM one by one
@@ -379,7 +382,7 @@ describe("0069 — prepare the space reach", () => {
 
     const lines = run(dataDir, true, SETTLE);
     expect(lines).toContain(
-      "team placements made offer rows: 1, connection shares deleted: 3, offers written: 1, rows deleted: 0, rows flagged: 2, former space-tier clients settled: 1",
+      "team placements made offer rows: 1, connection shares deleted: 3, offers written: 1, rows deleted: 0, rows flagged: 2, former space-tier clients settled: 1, space defaults kept as a choice: 0, space defaults lost: 0",
     );
     expect(await query(dataDir, CLIENTS)).toEqual([
       { id: ORG_ADOPTION, space_id: null, all_personal_spaces: true, all_team_spaces: true },
@@ -665,15 +668,21 @@ describe("0069 — prepare the space reach", () => {
   it("merges space adoptions with no organization adoption into the lowest id, widened to the organization", async () => {
     const dataDir = await floorDatabase(
       FLOOR,
-      `INSERT INTO "user" (id, name, email) VALUES ('${USER}', 'Owner', 'o-0069@test.com');
+      `INSERT INTO "user" (id, name, email) VALUES ('${USER}', 'Owner', 'o-0069@test.com'),
+        ('${MEMBER}', 'Member', 'm-0069@test.com');
       INSERT INTO organizations (id, name, slug) VALUES ('${ORG}', 'Mig 0069', 'mig0069');
       INSERT INTO spaces (id, org_id, name, is_default) VALUES
         ('${HOME}', '${ORG}', 'Home', true), ('${TEAM}', '${ORG}', 'Team', false);
+      INSERT INTO spaces (id, org_id, name, owner_user_id, visibility) VALUES
+        ('${MINE}', '${ORG}', 'Mine', '${USER}', 'private'),
+        ('${MINE_OFF}', '${ORG}', 'Member', '${MEMBER}', 'private');
       INSERT INTO packages (id, type) VALUES ('${GMAIL}', 'integration');
       INSERT INTO integration_oauth_clients
         (id, org_id, space_id, integration_package_id, auth_key, system_client_ref, client_id, client_secret_encrypted)
       VALUES ('${TEAM_ADOPTION}', '${ORG}', '${TEAM}', '${GMAIL}', 'primary', 'google', '', ''),
-        ('${SPACE_ADOPTION}', '${ORG}', '${HOME}', '${GMAIL}', 'primary', 'google', '', '');
+        ('${SPACE_ADOPTION}', '${ORG}', '${HOME}', '${GMAIL}', 'primary', 'google', '', ''),
+        ('${MINE_ADOPTION}', '${ORG}', '${MINE}', '${GMAIL}', 'primary', 'google', '', ''),
+        ('${MEMBER_ADOPTION}', '${ORG}', '${MINE_OFF}', '${GMAIL}', 'primary', 'google', '', '');
       INSERT INTO integration_connections
         (id, integration_package_id, auth_key, account_id, org_id, space_id, user_id,
          credentials_encrypted, label, client_ref)
@@ -681,26 +690,34 @@ describe("0069 — prepare the space reach", () => {
         'x', 'Gmail', '${TEAM_ADOPTION}');`,
     );
     expect(run(dataDir, true)).toContain(
-      "offers turned on_by_default: 0, switched-off rows written: 0, adoptions merged: 1, adoptions widened to the organization: 1, connections re-pointed: 1, space choices rewritten: 0, connections widened: 0, auto-provisioned clients unflagged: 0",
+      "offers turned on_by_default: 0, switched-off rows written: 0, adoptions merged: 3, adoptions widened to the organization: 1, connections re-pointed: 1, space choices rewritten: 0, connections widened: 0, auto-provisioned clients unflagged: 0",
     );
     expect(
       await query(dataDir, "SELECT id, space_id FROM integration_oauth_clients ORDER BY id"),
-    ).toEqual([{ id: SPACE_ADOPTION, space_id: null }]);
+    ).toEqual([{ id: MINE_ADOPTION, space_id: null }]);
     expect(await query(dataDir, "SELECT client_ref FROM integration_connections")).toEqual([
-      { client_ref: SPACE_ADOPTION },
+      { client_ref: MINE_ADOPTION },
     ]);
+    // An integration with no home: every event is the organization's, so a personal former
+    // space is named by its owner.
+    const merged = (id: string, before: Record<string, string | null>) => ({
+      space_id: null,
+      action: "integration.oauth_client.merged",
+      resource_id: `${GMAIL}#primary#${id}`,
+      before,
+      after: { keptClientId: MINE_ADOPTION, systemClientRef: "google" },
+    });
     expect(
       await query(
         dataDir,
-        "SELECT space_id, action, resource_id, before, after FROM audit_events ORDER BY action",
+        "SELECT space_id, action, resource_id, before, after FROM audit_events ORDER BY action, resource_id",
       ),
     ).toEqual([
       {
-        // An integration with no home: the event is the organization's.
         space_id: null,
         action: "integration.oauth_client.access_changed",
-        resource_id: `${GMAIL}#primary#${SPACE_ADOPTION}`,
-        before: { spaceId: HOME },
+        resource_id: `${GMAIL}#primary#${MINE_ADOPTION}`,
+        before: { spaceId: null, spaceOwnerUserId: USER },
         after: {
           spaceId: null,
           leftSpaceIds: [],
@@ -708,13 +725,9 @@ describe("0069 — prepare the space reach", () => {
           reason: "upgrade_merged_adoptions",
         },
       },
-      {
-        space_id: null,
-        action: "integration.oauth_client.merged",
-        resource_id: `${GMAIL}#primary#${TEAM_ADOPTION}`,
-        before: { spaceId: TEAM },
-        after: { keptClientId: SPACE_ADOPTION, systemClientRef: "google" },
-      },
+      merged(SPACE_ADOPTION, { spaceId: HOME }),
+      merged(TEAM_ADOPTION, { spaceId: TEAM }),
+      merged(MEMBER_ADOPTION, { spaceId: null, spaceOwnerUserId: MEMBER }),
     ]);
     await migrateEmbedded(dataDir, RELEASE);
   }, 60_000);
