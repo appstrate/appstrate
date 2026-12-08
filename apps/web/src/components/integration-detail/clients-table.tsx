@@ -418,8 +418,8 @@ export function ClientsTable({
   const integration = libraryRow(library.data, packageId);
   // None for a platform integration, nor for a home the caller does not reach.
   const integrationHome = integration?.home_space_id ?? null;
-  // Every integration but the platform's has a home, reached or not.
-  const homed = integration?.source !== "system";
+  // Every integration but the platform's has a home, reached or not; unknown while the library loads.
+  const homed = library.isPending ? undefined : integration?.source !== "system";
   const canConfigure = can("integrations:configure");
   const configuresOrg = can("org-integrations:configure");
   // An auto-provisioned auth has no client an admin chooses for the organization.
@@ -647,7 +647,7 @@ export function ClientsTable({
                 <span data-testid={`oauth-client-auto-hint-${authKey}`}>
                   {t("integration.oauthClient.autoProvisionedHint")}
                 </span>
-              ) : personalEmpty ? (
+              ) : personalEmpty && !library.isPending ? (
                 t(
                   registerTargets.includes("org")
                     ? "integration.clients.emptyPersonalHintAdmin"

@@ -28,6 +28,7 @@ import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useSpaceAction, useSpacesFor } from "../../hooks/use-space-action";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
+import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { homeOpensAudience } from "../../lib/catalogue-gates";
 import { catalogueHref } from "../../lib/catalogue-link";
 import { agentCreationWithIntegrationPath } from "../../lib/creation-handoff";
@@ -157,6 +158,13 @@ export function usePackageActions({
   // The server's own verdict, not a re-derivation of it.
   const canWrite = detail?.home_writable === true;
   const isMutable = canWrite && !isHistoricalVersion && isOwned;
+  // An integration's move also asks `integrations:configure` in its home, unknown when it is not seen.
+  const grants = useRowSpaceGrants();
+  const homeSpaceId = detail?.home_space_id;
+  const movable =
+    canWrite &&
+    isOwned &&
+    (type !== "integration" || (!!homeSpaceId && grants(homeSpaceId, "integrations:configure")));
   // `delete` is an independent permission, and a custom role may grant `write` without it.
   const showDelete = isOwned && detail?.home_deletable === true;
   const spaceIds = detail?.space_ids;
@@ -374,7 +382,7 @@ export function usePackageActions({
       icon: ArrowRightLeft,
       label: t("packages.changeOwner", { ns: "settings" }),
       // The move (`PUT …/home`) is the package's, whichever version is viewed.
-      hidden: !(canWrite && isOwned),
+      hidden: !movable,
       onSelect: () => {
         setMoveOpenings((count) => count + 1);
         setMovingHome(true);

@@ -92,11 +92,14 @@ export function ClientAccessForm({
   const { t } = useTranslation("settings");
   const { can } = usePermissions();
   const { data: listing } = useSpaces();
-  const { data: library } = useCatalogueLibrary();
+  const libraryQuery = useCatalogueLibrary();
+  const library = libraryQuery.data;
   const { targets, isLoading } = useReachSpaceTargets({ teamOnly: true });
   const configuresOrg = can("org-integrations:configure");
   const integration = libraryRow(library, packageId);
   // A platform integration has no home, hence no owner: its clients serve their access alone.
+  const noHome = integration?.source === "system";
+  // The home when the caller sees it (null too for a platform integration): kept off the team rows.
   const home = integration?.home_space_id ?? null;
   const owner =
     listing?.find((space) => space.id === home) ??
@@ -109,11 +112,7 @@ export function ClientAccessForm({
   const defaultLocked = client.default_in_use && !reachesEverySpace(next);
   // No home to fall back on: an access with both axes off and no space chosen serves nothing.
   const reachesNoSpace =
-    !!library &&
-    home === null &&
-    !next.all_personal_spaces &&
-    !next.all_team_spaces &&
-    next.space_ids.length === 0;
+    noHome && !next.all_personal_spaces && !next.all_team_spaces && next.space_ids.length === 0;
 
   const gate = useNarrowingGate(
     current,
@@ -152,7 +151,11 @@ export function ClientAccessForm({
         "data-testid": `oauth-client-access-form-${client.client_ref}`,
       }}
     >
-      {!library ? <AudienceOwnerSkeleton /> : owner && <AudienceOwner space={owner} />}
+      {libraryQuery.isPending ? (
+        <AudienceOwnerSkeleton />
+      ) : (
+        owner && <AudienceOwner space={owner} />
+      )}
       <ReachEditor
         personal={{
           title: t("reach.personal.title"),

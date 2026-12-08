@@ -2,7 +2,7 @@
 
 /**
  * The move dialog's schedule line: said only once known, and following the "keep" checkbox; and
- * the line on an integration's OAuth clients, which follow its owner.
+ * the line on an integration's OAuth clients, following that checkbox and the kind of space left.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -44,13 +44,27 @@ describe("PreviousHomeSchedules", () => {
 });
 
 describe("ClientsFollowOwner", () => {
-  it("says an integration's OAuth clients follow its owner, the previous one losing them", () => {
-    const html = render(<ClientsFollowOwner type="integration" />);
-    expect(html).toContain("Ses clients OAuth suivent le propriétaire");
-    expect(html).toContain("planifications qui les utilisent désactivées");
+  const props = { type: "integration", space: "Marketing" } as const;
+
+  it("says the clients stay in place in a team space kept, and also serve the new owner", () => {
+    const html = render(<ClientsFollowOwner {...props} keep team />);
+    expect(html).toContain("restent en place dans « Marketing »");
+    expect(html).toContain("servent aussi chez le nouveau propriétaire");
+  });
+
+  it("says the clients follow the new owner when the previous home is released", () => {
+    const html = render(<ClientsFollowOwner {...props} keep={false} team />);
+    expect(html).toContain("suivent le nouveau propriétaire et ne servent plus dans « Marketing »");
+  });
+
+  it("says the clients follow the new owner from a personal space, kept or not", () => {
+    // A personal space outside its home takes the offer only: no client stays there by choice.
+    const kept = render(<ClientsFollowOwner {...props} keep team={false} />);
+    expect(kept).toBe(render(<ClientsFollowOwner {...props} keep={false} team={false} />));
+    expect(kept).toContain("suivent le nouveau propriétaire");
   });
 
   it("says nothing for a package with no OAuth client", () => {
-    expect(render(<ClientsFollowOwner type="agent" />)).toBe("");
+    expect(render(<ClientsFollowOwner type="agent" keep team space="Marketing" />)).toBe("");
   });
 });

@@ -13,7 +13,7 @@ import {
 } from "../integration-client-choice";
 import { integrationClient, type ClientOverrides } from "../../test/integration-client.ts";
 
-/** A client homed in `spc_home`; `over` widens its reach. */
+/** A client reaching only its integration's home; `over` widens its reach. */
 function client(ref: string, over: ClientOverrides = {}): IntegrationClient {
   return integrationClient(ref, over);
 }

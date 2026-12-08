@@ -38,11 +38,13 @@ const client = (over: ClientOverrides = {}) =>
 
 /**
  * The org's spaces; `listed` are the ones the caller's own listing carries, with their grants. The
- * integration is homed in HOME, or the platform's (`system`), homed nowhere.
+ * integration is homed in HOME, or the platform's (`system`), homed nowhere; `unseenHome` keeps an
+ * organization integration's home off the library row, as for a caller who cannot see it.
  */
 function cache({
   orgOwner = true,
   system = false,
+  unseenHome = false,
   library = ["spc_a", "spc_b", "spc_c", "spc_hidden"],
   listed = [
     // With a space selected `can` reads that space's set: the org permission rides on it.
@@ -53,6 +55,7 @@ function cache({
 }: {
   orgOwner?: boolean;
   system?: boolean;
+  unseenHome?: boolean;
   library?: string[];
   listed?: ReturnType<typeof testSpace>[];
 } = {}) {
@@ -90,7 +93,7 @@ function cache({
               id: "@acme/gmail",
               type: "integration",
               source: system ? "system" : "local",
-              home_space_id: system ? null : HOME,
+              home_space_id: system || unseenHome ? null : HOME,
             },
           ],
         },
@@ -303,6 +306,17 @@ describe("ClientAccessForm", () => {
     expect(homed.has("oauth-client-access-no-space-icl_1")).toBe(false);
   });
 
+  it("holds nothing for an organization integration whose home the caller cannot see: it has one all the same", () => {
+    const unseen = rows(client({ space_ids: ["spc_b"] }), cache({ unseenHome: true }), {
+      draft: access([]),
+    });
+    expect(unseen.get("oauth-client-access-save-icl_1")?.disabled).toBe(false);
+    expect(unseen.has("oauth-client-access-no-space-icl_1")).toBe(false);
+    expect(page(client(), cache({ unseenHome: true }))).not.toContain(
+      'data-testid="audience-owner"',
+    );
+  });
+
   it("leaving a stored team axis ticks every team space it reached, keyed on what is stored", () => {
     const axis = client({ all_team_spaces: true });
     const found = rows(axis);
@@ -321,7 +335,7 @@ describe("ClientAccessForm", () => {
 
   it("names no owner for a platform integration, which has none, nor says its clients serve one", () => {
     expect(page(client(), cache({ system: true }))).not.toContain('data-testid="audience-owner"');
-    const description = (system: boolean) => {
+    const description = (over: Parameters<typeof cache>[0]) => {
       let said: unknown;
       function Probe() {
         said = ClientAccessDialog({
@@ -332,18 +346,36 @@ describe("ClientAccessForm", () => {
         }).props.description;
         return null;
       }
-      renderInSpace(<Probe />, { queryClient: cache({ system }), overview: false, spaceId: HOME });
+      renderInSpace(<Probe />, { queryClient: cache(over), overview: false, spaceId: HOME });
       return said;
     };
-    expect(description(true)).toBe(
+    expect(description({ system: true })).toBe(
       settingsFr["integration.clients.accessDialog.descriptionNoHome"],
     );
-    expect(description(false)).toBe(settingsFr["integration.clients.accessDialog.description"]);
+    expect(description({})).toBe(settingsFr["integration.clients.accessDialog.description"]);
+    // An unseen home is still a home: the clients serve it.
+    expect(description({ unseenHome: true })).toBe(
+      settingsFr["integration.clients.accessDialog.description"],
+    );
   });
 
   it("holds the owner's place while the library loads", () => {
     const html = page(client(), cache({ library: [] }));
     expect(html).toContain('data-testid="audience-owner-loading"');
+    expect(html).not.toContain('data-testid="audience-owner"');
+  });
+
+  it("holds no owner's place once the library failed", () => {
+    const qc = cache({ library: [] });
+    // Failed and not retrying: a mount would otherwise read the retry as loading again.
+    qc.setDefaultOptions({ queries: { retryOnMount: false } });
+    qc.getQueryCache()
+      .build(qc, {
+        queryKey: $api.queryOptions("get", "/api/library", { params: { header: HEADER } }).queryKey,
+      })
+      .setState({ status: "error", error: new Error("down"), fetchStatus: "idle" });
+    const html = page(client(), qc);
+    expect(html).not.toContain('data-testid="audience-owner-loading"');
     expect(html).not.toContain('data-testid="audience-owner"');
   });
 
@@ -372,7 +404,14 @@ describe("AccessCell", () => {
 
   it("reads an empty access of a platform integration's client, which has no home, as no space", () => {
     const html = render(<AccessCell row={row} homed={false} />);
-    expect(html).toContain(settingsFr["reach.team.none"]);
+    expect(html).toContain(settingsFr["integration.clients.reach.none"]);
     expect(html).not.toContain(settingsFr["integration.clients.reach.homeOnly"]);
+  });
+
+  it("holds an empty access's place while whether the integration has a home is unknown", () => {
+    const html = render(<AccessCell row={row} homed={undefined} />);
+    expect(html).toContain("animate-pulse");
+    expect(html).not.toContain(settingsFr["integration.clients.reach.homeOnly"]);
+    expect(html).not.toContain(settingsFr["integration.clients.reach.none"]);
   });
 });

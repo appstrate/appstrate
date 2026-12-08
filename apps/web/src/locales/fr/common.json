@@ -253,6 +253,7 @@
   "apiError.system_client_already_adopted": "Ce client de la plateforme est déjà adopté.",
   "apiError.personal_space_not_orphaned": "Cet espace personnel a toujours un propriétaire dans l'organisation.",
   "apiError.space_covered_by_axis": "Cet espace est déjà couvert par « Tous les espaces d'équipe » : passez à « Seulement ceux choisis » pour choisir les espaces un par un.",
+  "apiError.reaches_no_space": "Ce client doit servir dans au moins un espace : ouvrez-le à tous les espaces personnels ou d'équipe, ou choisissez un espace d'équipe.",
   "apiError.space_not_personal": "Cette opération ne concerne que les espaces personnels.",
   "apiError.space_homes_packages": "Cet espace ne peut pas être supprimé, des packages lui appartiennent : {{message}}",
   "apiError.space_has_active_runs": "Cet espace ne peut pas être supprimé pendant que des runs sont en cours. Annulez-les ou attendez leur fin.",

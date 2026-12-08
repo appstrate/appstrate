@@ -62,8 +62,11 @@ export function useIntegrationClientColumns({
   onManageAccess,
   onDelete,
 }: {
-  /** The integration has a home (any but a platform integration): an empty access serves it. */
-  homed: boolean;
+  /**
+   * The integration has a home (any but a platform integration): an empty access serves it.
+   * `undefined` while the library loads.
+   */
+  homed: boolean | undefined;
   /** The row with a write in flight — only that row shows pending. */
   pendingClientRef: string | null;
   onEdit: (row: ClientRow) => void;

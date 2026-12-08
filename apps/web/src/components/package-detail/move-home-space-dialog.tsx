@@ -45,13 +45,30 @@ export function PreviousHomeSchedules({
   return <p className="text-muted-foreground mt-2 text-xs tabular-nums">{text}</p>;
 }
 
-/** What the move does to an integration's OAuth clients, which follow its owner. */
-export function ClientsFollowOwner({ type }: { type: PackageType }) {
+/**
+ * What the move does to an integration's OAuth clients, which serve its owner; follows the "keep"
+ * checkbox live. Kept in place, a team space stays one they serve; otherwise they leave it unless
+ * one of their access options covers it.
+ */
+export function ClientsFollowOwner({
+  type,
+  keep,
+  team,
+  space,
+}: {
+  type: PackageType;
+  keep: boolean;
+  /** The space being left is a team space (not a personal one). */
+  team: boolean;
+  space: string;
+}) {
   const { t } = useTranslation("settings");
   if (type !== "integration") return null;
   return (
     <p className="text-muted-foreground mt-2 text-xs" data-testid="move-home-clients-follow">
-      {t("packages.moveHomeClientsFollow")}
+      {keep && team
+        ? t("packages.moveHomeClientsKept", { space })
+        : t("packages.moveHomeClientsFollow", { space })}
     </p>
   );
 }
@@ -168,7 +185,12 @@ export function MoveHomeSpaceDialog({
             keep={keepInPreviousHome}
             space={spaceLabel(previousHome, t)}
           />
-          <ClientsFollowOwner type={type} />
+          <ClientsFollowOwner
+            type={type}
+            keep={keepInPreviousHome}
+            team={!previousHome.personal}
+            space={spaceLabel(previousHome, t)}
+          />
         </>
       ) : null}
     </FormModal>

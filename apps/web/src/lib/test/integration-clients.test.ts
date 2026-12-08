@@ -35,7 +35,7 @@ const CREATED: Record<string, string> = {
   here_2: "2026-01-01T00:00:04.000Z",
 };
 
-/** A client homed in `spc_home` reaching nothing else, unless `over` widens it. */
+/** A client reaching only its integration's home, unless `over` widens it. */
 function client(ref: string, over: ClientOverrides = {}, spaceIds?: string[]): IntegrationClient {
   return integrationClient(ref, {
     ...(spaceIds ? { default_in_space_ids: spaceIds } : {}),

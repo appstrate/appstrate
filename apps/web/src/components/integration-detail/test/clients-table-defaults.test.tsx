@@ -59,6 +59,21 @@ function renderTable({
       }).queryKey,
       { availability: { via: "system", state: personalState, shared_by: null } },
     );
+  // An organization integration homed in another team space: an empty access serves it.
+  queryClient.setQueryData(
+    $api.queryOptions("get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } })
+      .queryKey,
+    {
+      spaces: [],
+      packages: {
+        agent: [],
+        skill: [],
+        integration: [
+          { id: PACKAGE, type: "integration", source: "local", home_space_id: "spc_b" },
+        ],
+      },
+    },
+  );
   const envelope = (clients: IntegrationClient[], level: "space" | "org") => ({
     object: "list",
     hasMore: false,

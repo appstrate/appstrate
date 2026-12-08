@@ -3,6 +3,7 @@
 import { useTranslation } from "react-i18next";
 import { Badge } from "@appstrate/ui/components/badge";
 import { CellEmpty, CellText } from "../table-cells";
+import { SkeletonLine } from "../skeleton-line";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import type { ClientRow, DefaultBadge } from "../../lib/integration-clients";
 import { reachSummaryText } from "../../lib/reach-summary";
@@ -48,20 +49,20 @@ export function DefaultInCell({
 /**
  * Where the client serves: the one summary of `reach-summary`, or its source when the platform
  * provides it. With an empty access it serves its integration's home alone, or nowhere when the
- * integration has none (a platform integration).
+ * integration has none (a platform integration); a skeleton while that is not known yet.
  */
-export function AccessCell({ row, homed }: { row: ClientRow; homed: boolean }) {
+export function AccessCell({ row, homed }: { row: ClientRow; homed: boolean | undefined }) {
   const { t } = useTranslation("settings");
+  const whenEmpty =
+    homed === undefined
+      ? ""
+      : t(homed ? "integration.clients.reach.homeOnly" : "integration.clients.reach.none");
   const text = row.client.auto_provisioned
     ? t("source.autoProvisioned")
-    : reachSummaryText(
-        t,
-        row.client.access,
-        t(homed ? "integration.clients.reach.homeOnly" : "reach.team.none"),
-      );
+    : reachSummaryText(t, row.client.access, whenEmpty);
   return (
     <span className="min-w-0" data-testid={`oauth-client-access-${row.client.client_ref}`}>
-      <CellText title={text}>{text}</CellText>
+      {text ? <CellText title={text}>{text}</CellText> : <SkeletonLine className="w-24 text-sm" />}
     </span>
   );
 }

@@ -114,26 +114,39 @@ function MenuProbe({
   deletable = false,
   writable = false,
   historical = false,
+  integration = false,
+  home = "spc_b",
 }: {
   isActiveHere?: boolean;
   source?: AgentDetail["source"];
   deletable?: boolean;
   writable?: boolean;
   historical?: boolean;
+  /** Read as an integration, whose move also asks `integrations:configure` in its home. */
+  integration?: boolean;
+  /** The home as the reader sees it; `null` when they cannot see it. */
+  home?: string | null;
 }) {
   const { sections } = usePackageActions({
     packageId: PACKAGE_ID,
-    type: "agent",
-    detail: reporter({ source, home_deletable: deletable, home_writable: writable }),
+    type: integration ? "integration" : "agent",
+    detail: reporter({
+      source,
+      home_deletable: deletable,
+      home_writable: writable,
+      home_space_id: home,
+    }),
     isHistoricalVersion: historical,
     isActiveHere,
-    agent: {
-      runWithOptions: NONE,
-      addSchedule: NONE,
-      bundle: NONE,
-      clearRuns: NONE,
-      clearMemories: NONE,
-    },
+    agent: integration
+      ? undefined
+      : {
+          runWithOptions: NONE,
+          addSchedule: NONE,
+          bundle: NONE,
+          clearRuns: NONE,
+          clearMemories: NONE,
+        },
   });
   return (
     <ul>
@@ -203,6 +216,31 @@ describe("the Actions menu in the mode", () => {
     expect(entry(renderIn(true, <MenuProbe writable source="system" />), "move-home")).toBeNull();
     // The home is the package's, not the version's: a writer reading an old one still moves it.
     expect(renderIn(true, <MenuProbe writable historical />)).toContain(`<li>${MOVE_HOME}</li>`);
+  });
+
+  it("offers an integration's move only where its home also grants `integrations:configure`", () => {
+    const configuring = (qc: QueryClient) =>
+      qc.setQueryData(
+        $api.queryOptions("get", "/api/spaces", { params: { header: { "X-Org-Id": "org_1" } } })
+          .queryKey,
+        {
+          object: "list",
+          hasMore: false,
+          data: [SPACES[0], testSpace("spc_b", ["integrations:configure"]), SPACES[2]],
+        },
+      );
+    // Studio, its home, grants the type's write (the server's verdict) but not the clients' governance.
+    expect(entry(renderIn(true, <MenuProbe writable integration />), "move-home")).toBeNull();
+    expect(renderIn(true, <MenuProbe writable integration />, configuring)).toContain(
+      `<li>${MOVE_HOME}</li>`,
+    );
+    // A home the reader cannot see grants nothing they can tell.
+    expect(
+      entry(
+        renderIn(true, <MenuProbe writable integration home={null} />, configuring),
+        "move-home",
+      ),
+    ).toBeNull();
   });
 
   it("CONTROL: acts in the working space out of the mode", () => {

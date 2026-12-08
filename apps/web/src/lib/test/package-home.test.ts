@@ -63,6 +63,28 @@ describe("writableDestinations", () => {
     ]);
   });
 
+  it("asks `integrations:configure` beside an integration's write, its OAuth clients moving with it", () => {
+    const integrationSpaces = [
+      space("spc_writer", ["integrations:write"]),
+      space("spc_governor", ["integrations:write", "integrations:configure"]),
+      space("spc_configurer", ["integrations:configure"]),
+    ];
+    expect(
+      writableDestinations(integrationSpaces, "integration", "spc_home").map((s) => s.id),
+    ).toEqual(["spc_governor"]);
+    // CONTROL: another type asks its write alone.
+    expect(
+      writableDestinations(
+        [
+          space("spc_writer", ["skills:write"]),
+          space("spc_governor", ["skills:write", "integrations:configure"]),
+        ],
+        "skill",
+        "spc_home",
+      ).map((s) => s.id),
+    ).toEqual(["spc_writer", "spc_governor"]);
+  });
+
   it("offers nothing while the space list is loading", () => {
     expect(writableDestinations(undefined, "skill", "spc_home")).toEqual([]);
   });
