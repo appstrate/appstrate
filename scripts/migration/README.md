@@ -1904,23 +1904,9 @@ in the integration's home (the organization's for a system integration) as
 each personal space the axis adds), and as `integration.oauth_client.space_entered` in each of them.
 The release after this one drops `integration_oauth_clients.space_id`, with the `0070` entry.
 
-Every space keeps the default client it connects through. A settled client reaches spaces its
-former tier did not serve (its integration's home, every personal space), where the release
-resolves the space's default when read: the space's own choice, else the organization default
-reaching it, else the one client reaching it, else `409 oauth_client_default_missing`. Before
-settling, the script resolves each space's default for each auth a former space-tier client serves
-under the former tiers (a space-tier client reaching its space alone); after, under the settled
-reach. Where the answer changes (another client, or none where there was one), it writes the
-former default as the space's own choice (`space_packages.oauth_client_defaults`), as
-`PUT …/default-client` does: on the space's row, else on a row the release would create for that
-choice (the package placed there without a row; in a personal space only its home, an offer
-reaching it or a deployment default), audited by the `system` actor as
-`integration.default_client.set` in that space, `after.reason: upgrade_former_space_tier`. A space
-that resolved no default before is left alone. Where no row exists and none may be created, the
-choice is not written and the output lists `default lost` with the space, integration, auth and
-former client: that space then resolves among the clients now reaching it, or answers `409
-oauth_client_default_missing` at its next connect until someone with `integrations:configure` there
-chooses a client (`PUT …/default-client`). The dry run prints both lists.
+Every space keeps the default client it connects through (its own choice, else the organization
+default, both untouched and still reaching it); a space that had none may now resolve through the
+single client reaching it.
 
 Governance follows: a former space-tier client is governed afterwards by its integration's
 governor, `integrations:configure` in the integration's home (`org-integrations:configure` for a

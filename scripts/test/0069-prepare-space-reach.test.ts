@@ -382,7 +382,7 @@ describe("0069 — prepare the space reach", () => {
 
     const lines = run(dataDir, true, SETTLE);
     expect(lines).toContain(
-      "team placements made offer rows: 1, connection shares deleted: 3, offers written: 1, rows deleted: 0, rows flagged: 2, former space-tier clients settled: 1, space defaults kept as a choice: 0, space defaults lost: 0",
+      "team placements made offer rows: 1, connection shares deleted: 3, offers written: 1, rows deleted: 0, rows flagged: 2, former space-tier clients settled: 1",
     );
     expect(await query(dataDir, CLIENTS)).toEqual([
       { id: ORG_ADOPTION, space_id: null, all_personal_spaces: true, all_team_spaces: true },

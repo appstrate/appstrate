@@ -38,11 +38,6 @@
  *    upgrade_former_space_tier`, `after.enteredSpaceIds` every space it serves besides X), plus
  *    `integration.oauth_client.space_entered` in each of them. The dry run lists the clients
  *    settled with `all_personal_spaces`: an organization administrator alone governs them.
- *    Each space whose default client for an auth (`resolveSpaceDefault`, read with the former
- *    tiers before and the settled reach after) would change keeps its former default as its own
- *    choice (`space_packages.oauth_client_defaults`, where `updateSpacePackage` would write it),
- *    audited `integration.default_client.set` in that space; where it cannot, the dry run lists
- *    the default as lost.
  * Dry run by default (rolled back); `--apply` commits and exits 1 unless nothing is left; a second
  * `--apply` writes nothing. Targets `DATABASE_URL` or `PGLITE_DATA_DIR`, exits 2 with neither
  * (`lib/database-target.ts`).
@@ -58,23 +53,9 @@ class DryRunRollback extends Error {}
 const PERSONAL_OFFER = sql`EXISTS (SELECT 1 FROM org_package_offers o
   WHERE o.org_id = s.org_id AND o.package_id = p.id AND o.all_personal_spaces)`;
 
-/** Over `packages p`, `spaces s`: an offer of the organization reaches the space. */
-const OFFER_REACHES = sql`EXISTS (SELECT 1 FROM org_package_offers o
-  WHERE o.org_id = s.org_id AND o.package_id = p.id
-    AND CASE WHEN s.owner_user_id IS NULL THEN o.all_team_spaces ELSE o.all_personal_spaces END)`;
-
 const AXIS_REASON = "upgrade_axis_covers_team_spaces";
 
 type Row = { space_id: string; package_id: string };
-/** A space's default client for one auth of an integration. */
-type SpaceDefault = {
-  orgId: string;
-  spaceId: string;
-  integrationId: string;
-  authKey: string;
-  clientId: string;
-};
-const FORMER_TIER_REASON = "upgrade_former_space_tier";
 type Subject = { orgId: string; subjectId: string; spaceIds: string[] };
 /** How a former space-tier client reaches its former space: implicitly, chosen, or every personal space. */
 type FormerTierReach = "home" | "chosen" | "personal";
@@ -93,7 +74,6 @@ export interface SettleSpaceReach {
     spaceId: string;
     reach: FormerTierReach;
   }[];
-  defaults: { preserved: SpaceDefault[]; lost: SpaceDefault[] };
 }
 
 const byPackageThenSpace = (a: Row, b: Row) =>
@@ -107,7 +87,7 @@ export async function runSettleSpaceReach(options: {
   // Imported here: `@appstrate/db/client` opens its database on import, after the entry guard.
   const { db, toRows } = await import("@appstrate/db/client");
   // The boot guard's own predicates: what it counts is exactly what this script clears.
-  const { PENDING_DATA_SCRIPTS, SPACE_REACH_ROWS, UPGRADE_ACTIVE_BY_DEFAULT } =
+  const { PENDING_DATA_SCRIPTS, SPACE_REACH_ROWS } =
     await import("../../apps/api/src/lib/boot-guards/pending-data-scripts.ts");
   const { axisTeamPlacement, axisConnectionShare, unflagged, formerTierClient } = SPACE_REACH_ROWS;
   out(await describeDatabaseTarget());
@@ -125,7 +105,6 @@ export async function runSettleSpaceReach(options: {
     deleted: [],
     flagged: [],
     clients: [],
-    defaults: { preserved: [], lost: [] },
   };
   try {
     await db.transaction(async (tx) => {
@@ -248,98 +227,6 @@ export async function runSettleSpaceReach(options: {
         out(`  ${row.package_id} in ${row.space_id}: placed_by_offer false → true`);
       }
 
-      // Every auth a former space-tier client serves, and the spaces of its organization.
-      const auths = toRows<{ org_id: string; integration_id: string; auth_key: string }>(
-        await tx.execute(sql`SELECT DISTINCT c.org_id, c.integration_package_id AS integration_id, c.auth_key
-          FROM integration_oauth_clients c WHERE ${formerTierClient}
-          ORDER BY c.org_id, integration_id, c.auth_key`),
-      );
-      const authKey = (orgId: string, integrationId: string, key: string) =>
-        `${orgId} ${integrationId} ${key}`;
-      const authKeys = JSON.stringify(
-        auths.map((a) => authKey(a.org_id, a.integration_id, a.auth_key)),
-      );
-      const orgIds = JSON.stringify([...new Set(auths.map((a) => a.org_id))]);
-      const integrationIds = JSON.stringify([...new Set(auths.map((a) => a.integration_id))]);
-      const spacesOf = Map.groupBy(
-        toRows<{ id: string; org_id: string; personal: boolean }>(
-          await tx.execute(sql`SELECT id, org_id, owner_user_id IS NOT NULL AS personal FROM spaces
-            WHERE org_id::text IN (SELECT jsonb_array_elements_text(${orgIds}::jsonb)) ORDER BY id`),
-        ),
-        (space) => space.org_id,
-      );
-      // Step 6 writes no choice: read once, for both answers.
-      const choices = new Map(
-        toRows<{ space_id: string; package_id: string; defaults: Record<string, string> }>(
-          await tx.execute(sql`SELECT sp.space_id, sp.package_id, sp.oauth_client_defaults AS defaults
-            FROM space_packages sp JOIN spaces s ON s.id = sp.space_id
-            WHERE s.org_id::text IN (SELECT jsonb_array_elements_text(${orgIds}::jsonb))
-              AND sp.package_id IN (SELECT jsonb_array_elements_text(${integrationIds}::jsonb))`),
-        ).map((row) => [`${row.space_id} ${row.package_id}`, row.defaults]),
-      );
-      /** Each space's default for each of `auths`, keyed by space and auth (`resolveSpaceDefault`). */
-      const spaceDefaults = async () => {
-        const clients = toRows<{
-          id: string;
-          org_id: string;
-          integration_id: string;
-          auth_key: string;
-          space_id: string | null;
-          all_personal_spaces: boolean;
-          all_team_spaces: boolean;
-          is_default: boolean;
-          home_space_id: string | null;
-          chosen: string[];
-        }>(
-          await tx.execute(sql`SELECT c.id, c.org_id, c.integration_package_id AS integration_id,
-              c.auth_key, c.space_id, c.all_personal_spaces, c.all_team_spaces, c.is_default,
-              p.home_space_id,
-              coalesce(jsonb_agg(cs.space_id) FILTER (WHERE cs.space_id IS NOT NULL), '[]'::jsonb) AS chosen
-            FROM integration_oauth_clients c
-            JOIN packages p ON p.id = c.integration_package_id
-            LEFT JOIN integration_oauth_client_spaces cs ON cs.client_id = c.id
-            WHERE NOT c.auto_provisioned
-              AND c.org_id::text || ' ' || c.integration_package_id || ' ' || c.auth_key
-                IN (SELECT jsonb_array_elements_text(${authKeys}::jsonb))
-            GROUP BY c.id, p.home_space_id`),
-        );
-        const byAuth = Map.groupBy(clients, (c) => authKey(c.org_id, c.integration_id, c.auth_key));
-        const resolved = new Map<string, SpaceDefault | null>();
-        for (const auth of auths) {
-          const group = byAuth.get(authKey(auth.org_id, auth.integration_id, auth.auth_key)) ?? [];
-          for (const space of spacesOf.get(auth.org_id) ?? []) {
-            // The release's reach; a client still in its former tier reaches that space alone.
-            const reaching = group.filter((c) =>
-              c.space_id !== null
-                ? c.space_id === space.id
-                : c.home_space_id === space.id ||
-                  (space.personal
-                    ? c.all_personal_spaces
-                    : c.all_team_spaces || c.chosen.includes(space.id)),
-            );
-            const choice = choices.get(`${space.id} ${auth.integration_id}`)?.[auth.auth_key];
-            const client =
-              reaching.find((c) => c.id === choice) ??
-              reaching.find((c) => c.is_default) ??
-              (reaching.length === 1 ? reaching[0] : undefined);
-            resolved.set(
-              `${space.id} ${authKey(auth.org_id, auth.integration_id, auth.auth_key)}`,
-              client
-                ? {
-                    orgId: auth.org_id,
-                    spaceId: space.id,
-                    integrationId: auth.integration_id,
-                    authKey: auth.auth_key,
-                    clientId: client.id,
-                  }
-                : null,
-            );
-          }
-        }
-        return resolved;
-      };
-      const formerDefaults = await spaceDefaults();
-
       result.clients = toRows<{
         org_id: string;
         client_id: string;
@@ -383,7 +270,7 @@ export async function runSettleSpaceReach(options: {
                 'leftSpaceIds', '[]'::jsonb,
                 'enteredSpaceIds', coalesce((SELECT jsonb_agg(e.space_id ORDER BY e.space_id)
                   FROM entered e WHERE e.id = f.id), '[]'::jsonb),
-                'reason', ${FORMER_TIER_REASON}::text)
+                'reason', 'upgrade_former_space_tier')
             FROM former f
             UNION ALL
             SELECT f.org_id, e.space_id, 'system', 'integration.oauth_client.space_entered',
@@ -417,62 +304,9 @@ export async function runSettleSpaceReach(options: {
         }
       }
 
-      // A space whose default would change keeps the former one as its own choice, where
-      // `updateSpacePackage` would write it: on its row, else on a row it may take.
-      const settledDefaults = await spaceDefaults();
-      for (const [key, former] of formerDefaults) {
-        if (former === null || settledDefaults.get(key)?.clientId === former.clientId) continue;
-        const choice = sql`jsonb_build_object(${former.authKey}::text, ${former.clientId}::text)`;
-        const kept =
-          toRows(
-            await tx.execute(sql`UPDATE space_packages
-              SET oauth_client_defaults = oauth_client_defaults || ${choice}, updated_at = now()
-              WHERE space_id = ${former.spaceId} AND package_id = ${former.integrationId}
-              RETURNING space_id`),
-          ).length > 0 ||
-          toRows(
-            await tx.execute(sql`INSERT INTO space_packages
-                (space_id, package_id, enabled, placed_by_offer, oauth_client_defaults)
-              SELECT s.id, p.id, t.offered OR t.by_default,
-                p.home_space_id IS DISTINCT FROM s.id AND t.offered
-                  AND (p.source <> 'system' OR (s.owner_user_id IS NOT NULL AND NOT t.by_default)),
-                ${choice}
-              FROM packages p
-              JOIN spaces s ON s.id = ${former.spaceId}
-              CROSS JOIN LATERAL (SELECT ${OFFER_REACHES} AS offered,
-                ${UPGRADE_ACTIVE_BY_DEFAULT} AS by_default) t
-              WHERE p.id = ${former.integrationId}
-                AND (p.source = 'system' OR p.home_space_id IS NOT DISTINCT FROM s.id OR t.offered)
-                AND (s.owner_user_id IS NULL OR p.home_space_id IS NOT DISTINCT FROM s.id
-                  OR t.offered OR t.by_default)
-              RETURNING space_id`),
-          ).length > 0;
-        if (!kept) {
-          result.defaults.lost.push(former);
-          continue;
-        }
-        await tx.execute(sql`INSERT INTO audit_events
-            (org_id, space_id, actor_type, action, resource_type, resource_id, after)
-          VALUES (${former.orgId}, ${former.spaceId}, 'system', 'integration.default_client.set',
-            'integration', ${`${former.integrationId}#${former.authKey}`},
-            jsonb_build_object('clientRef', ${former.clientId}::text, 'level', 'space',
-              'reason', ${FORMER_TIER_REASON}::text))`);
-        result.defaults.preserved.push(former);
-      }
-      for (const d of result.defaults.preserved) {
-        out(
-          `  space ${d.spaceId} keeps client ${d.clientId} as its default for ${d.integrationId} auth ${d.authKey}, written as its own choice`,
-        );
-      }
-      for (const d of result.defaults.lost) {
-        out(
-          `  default lost: space ${d.spaceId}, integration ${d.integrationId}, auth ${d.authKey} (client ${d.clientId} before): the space holds no row of it and may not take one`,
-        );
-      }
-
       const count = (subjects: Subject[]) => subjects.reduce((n, s) => n + s.spaceIds.length, 0);
       out(
-        `team placements made offer rows: ${count(result.placements)}, connection shares deleted: ${count(result.shares)}, offers written: ${result.offered.length}, rows deleted: ${result.deleted.length}, rows flagged: ${result.flagged.length}, former space-tier clients settled: ${result.clients.length}, space defaults kept as a choice: ${result.defaults.preserved.length}, space defaults lost: ${result.defaults.lost.length}`,
+        `team placements made offer rows: ${count(result.placements)}, connection shares deleted: ${count(result.shares)}, offers written: ${result.offered.length}, rows deleted: ${result.deleted.length}, rows flagged: ${result.flagged.length}, former space-tier clients settled: ${result.clients.length}`,
       );
       if (!apply) throw new DryRunRollback();
     });

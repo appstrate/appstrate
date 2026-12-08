@@ -5,8 +5,7 @@
  * offer's team axis covers becomes an offer row, a team share of a connection whose axis covers it
  * is deleted, a system integration switched on in a personal space with no offer is offered to
  * every personal space and kept, a switched-off one nothing reaches is deleted, the other unflagged
- * rows are flagged, a client's former space tier becomes its reach, every space keeps the default
- * client it resolved, and the boot guard clears. The chain from beta.74's schema is
+ * rows are flagged, a client's former space tier becomes its reach, and the boot guard clears. The chain from beta.74's schema is
  * `0069-prepare-space-reach.test.ts`.
  */
 
@@ -19,7 +18,6 @@ import {
   PENDING_DATA_SCRIPTS,
 } from "../../apps/api/src/lib/boot-guards/pending-data-scripts.ts";
 import { isPackageActiveHere } from "../../apps/api/src/services/space-packages.ts";
-import { resolveSpaceDefaults } from "../../apps/api/src/services/oauth-clients.ts";
 import { truncateAll } from "../../apps/api/test/helpers/db.ts";
 
 const ENTRY = PENDING_DATA_SCRIPTS.find((e) => e.after === "0128")!;
@@ -41,7 +39,7 @@ const RUNTIME = "@mig0070/runtime"; // bound to the runtime: active by default, 
 // Organization packages homed in DEFAULT, each placed explicitly in TEAM:
 const TEAM_AXIS = "@mig0070/team-axis"; // offered to every team space only
 const PERSONAL_AXIS = "@mig0070/personal-axis"; // offered to every personal space only
-const GMAIL = "@mig0070/gmail"; // offered to every personal space
+const GMAIL = "@mig0070/gmail";
 const OWN_INT = "@mig0070/own-int"; // an organization integration homed in TEAM_BARE
 const THEIR_INT = "@mig0070/their-int"; // an organization integration homed in THEIRS
 // Clients of a former space tier (`0128` gave them both axes), and one of the organization's tier.
@@ -60,13 +58,6 @@ const PICKED = "e0000000-0000-4000-8000-0000000000c2"; // shared with TEAM one b
 const SHARES =
   "SELECT connection_id, space_id FROM integration_connection_shares ORDER BY connection_id, space_id";
 
-const kept = (spaceId: string, integrationId: string, clientId: string) => ({
-  orgId: ORG,
-  spaceId,
-  integrationId,
-  authKey: "primary",
-  clientId,
-});
 const lines: string[] = [];
 const run = (apply: boolean) => runSettleSpaceReach({ apply, out: (l) => lines.push(l) });
 const pending = async () => {
@@ -138,7 +129,7 @@ describe("0070 — settle the space reach", () => {
         ('${MINE}', '${RUNTIME}', true, false);
       INSERT INTO org_package_offers (org_id, package_id, all_personal_spaces, all_team_spaces)
         VALUES ('${ORG}', '${OFFERED}', true, true), ('${ORG}', '${TEAM_AXIS}', false, true),
-          ('${ORG}', '${PERSONAL_AXIS}', true, false), ('${ORG}', '${GMAIL}', true, false)`;
+          ('${ORG}', '${PERSONAL_AXIS}', true, false)`;
     for (const statement of fixture.split(";")) await db.execute(sql.raw(statement));
   });
 
@@ -189,37 +180,21 @@ describe("0070 — settle the space reach", () => {
     ]);
     expect(await query(SPACE_PACKAGES)).toEqual(before);
     expect(await query(SHARES)).toHaveLength(3);
-    expect(await query("SELECT 1 FROM org_package_offers")).toHaveLength(4);
-    // Where a settled client would change a space's default, the dry run says it keeps it.
-    expect(dry.defaults).toEqual({
-      preserved: [
-        kept(NONE, GMAIL, C_ORG),
-        kept(THEIRS, GMAIL, C_ORG),
-        kept(TEAM_BARE, OWN_INT, C_HOME),
-      ],
-      lost: [],
-    });
-    expect(lines).toContain(
-      `  space ${TEAM_BARE} keeps client ${C_HOME} as its default for ${OWN_INT} auth primary, written as its own choice`,
-    );
+    expect(await query("SELECT 1 FROM org_package_offers")).toHaveLength(3);
     expect(await pending()).toBe(12);
   });
 
   it("--apply settles the team axis, keeps and serves the never-offered row, deletes the switched-off one nothing reaches, flags the rest", async () => {
     await run(true);
     expect(lines).toContain(
-      "team placements made offer rows: 1, connection shares deleted: 1, offers written: 1, rows deleted: 1, rows flagged: 3, former space-tier clients settled: 6, space defaults kept as a choice: 3, space defaults lost: 0",
+      "team placements made offer rows: 1, connection shares deleted: 1, offers written: 1, rows deleted: 1, rows flagged: 3, former space-tier clients settled: 6",
     );
     expect(lines.at(-1)).toBe("0070: APPLIED — committed.");
     expect(await query(SPACE_PACKAGES)).toEqual([
-      // A space keeping its default takes the row the app would write for its choice.
-      sp(GMAIL, NONE, true, true),
-      sp(GMAIL, THEIRS, true, true),
       sp(KEPT, MINE, true, true),
       sp(KEPT, TEAM, true, false),
       sp(KEPT, THEIRS, false, true),
       sp(OFFERED, MINE, true, true),
-      sp(OWN_INT, TEAM_BARE, false, false),
       // The personal axis covers no team space: still chosen one by one.
       sp(PERSONAL_AXIS, TEAM, true, false),
       sp(RUNTIME, MINE, true, false),
@@ -247,7 +222,6 @@ describe("0070 — settle the space reach", () => {
         "SELECT package_id, all_personal_spaces, all_team_spaces, offered_by FROM org_package_offers ORDER BY 1",
       ),
     ).toEqual([
-      { package_id: GMAIL, all_personal_spaces: true, all_team_spaces: false, offered_by: null },
       { package_id: KEPT, all_personal_spaces: true, all_team_spaces: false, offered_by: null },
       { package_id: OFFERED, all_personal_spaces: true, all_team_spaces: true, offered_by: null },
       {
@@ -272,7 +246,7 @@ describe("0070 — settle the space reach", () => {
     expect(await active(TEAM_BARE)).toBe(false);
     expect(
       await query(
-        "SELECT org_id, space_id, actor_type, action, resource_id, before, after FROM audit_events WHERE action NOT LIKE 'integration.oauth_client.%' AND action <> 'integration.default_client.set' ORDER BY resource_id, action, space_id NULLS FIRST",
+        "SELECT org_id, space_id, actor_type, action, resource_id, before, after FROM audit_events WHERE action NOT LIKE 'integration.oauth_client.%' ORDER BY resource_id, action, space_id NULLS FIRST",
       ),
     ).toEqual([
       {
@@ -436,43 +410,7 @@ describe("0070 — settle the space reach", () => {
         })),
       ),
     ]);
-    // Each space whose default a settled client would change keeps the one it resolved before
-    // (C_HOME alone reached TEAM_BARE, C_ORG alone NONE and THEIRS), as its own choice.
-    expect(
-      await query(
-        "SELECT space_id, actor_type, resource_id, before, after FROM audit_events WHERE action = 'integration.default_client.set' ORDER BY space_id",
-      ),
-    ).toEqual(
-      [
-        [NONE, GMAIL, C_ORG],
-        [TEAM_BARE, OWN_INT, C_HOME],
-        [THEIRS, GMAIL, C_ORG],
-      ].map(([spaceId, integration, clientRef]) => ({
-        space_id: spaceId,
-        actor_type: "system",
-        resource_id: `${integration}#primary`,
-        before: null,
-        after: { clientRef, level: "space", reason: "upgrade_former_space_tier" },
-      })),
-    );
-    const resolved = await resolveSpaceDefaults(ORG, [GMAIL, OWN_INT], [NONE, TEAM_BARE, THEIRS]);
-    expect(resolved(TEAM_BARE, OWN_INT, "primary")?.id).toBe(C_HOME);
-    expect(resolved(NONE, GMAIL, "primary")?.id).toBe(C_ORG);
-    expect(resolved(THEIRS, GMAIL, "primary")?.id).toBe(C_ORG);
     expect(await pending()).toBe(0);
-  });
-
-  it("a default the space may not hold a choice of is listed lost", async () => {
-    // No offer brings GMAIL to a personal space: NONE and THEIRS may take no row of it.
-    await db.execute(sql.raw(`DELETE FROM org_package_offers WHERE package_id = '${GMAIL}'`));
-    const dry = await run(false);
-    expect(dry.defaults).toEqual({
-      preserved: [kept(TEAM_BARE, OWN_INT, C_HOME)],
-      lost: [kept(NONE, GMAIL, C_ORG), kept(THEIRS, GMAIL, C_ORG)],
-    });
-    expect(lines).toContain(
-      `  default lost: space ${NONE}, integration ${GMAIL}, auth primary (client ${C_ORG} before): the space holds no row of it and may not take one`,
-    );
   });
 
   it("a second --apply writes nothing", async () => {
@@ -485,7 +423,6 @@ describe("0070 — settle the space reach", () => {
       deleted: [],
       flagged: [],
       clients: [],
-      defaults: { preserved: [], lost: [] },
     });
     expect(await pending()).toBe(0);
   });
