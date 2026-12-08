@@ -14,8 +14,8 @@ import {
   createTestUser,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedPackage, seedSpacePackage, seedSpace } from "../../helpers/seed.ts";
-import { integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
+import { seedOAuthClient, seedPackage, seedSpacePackage, seedSpace } from "../../helpers/seed.ts";
+import { integrationConnections } from "@appstrate/db/schema";
 import { seedShares, testCaller } from "../../helpers/connection-shares.ts";
 import { listMeConnections } from "../../../src/services/me-connections.ts";
 import type { ConnectionPrincipal } from "../../../src/lib/connection-principal.ts";
@@ -99,16 +99,12 @@ describe("listMeConnections — reused_by_agents", () => {
   });
 
   async function seedOwnDefaultClient(spaceId: string): Promise<void> {
-    await db.insert(integrationOauthClients).values({
+    await seedOAuthClient({
       orgId: ctx.orgId,
-      homeSpaceId: spaceId,
-      allPersonalSpaces: false,
-      allTeamSpaces: false,
+      access: { spaceIds: [spaceId] },
       integrationId: INTEGRATION,
       authKey: AUTH,
       clientId: `manual-${spaceId}`,
-      clientSecretEncrypted: "x",
-      autoProvisioned: false,
     });
   }
 

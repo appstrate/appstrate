@@ -117,7 +117,6 @@ describe("public OAuth client is declared, not inferred", () => {
   function seedUnreadableRow(clientId = "corrupt-cid"): Promise<string> {
     return seedOAuthClient({
       orgId: ctx.orgId,
-      homeSpaceId: ctx.defaultSpaceId,
       integrationId: INTEGRATION,
       authKey: AUTH_KEY,
       clientId,

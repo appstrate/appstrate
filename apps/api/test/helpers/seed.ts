@@ -220,15 +220,14 @@ export interface SeedClientAccess {
 export const WHOLE_ORG_ACCESS = { allPersonalSpaces: true, allTeamSpaces: true } as const;
 
 /**
- * Insert an integration OAuth client row directly; returns its id. It lives in `homeSpaceId` (the
- * org's default space when omitted) and reaches `access` beyond it (its home alone by default;
- * {@link WHOLE_ORG_ACCESS} for every space). `isDefault` makes it a default as the platform stores
- * one: the org's `is_default` flag for a client reaching every space, else its home's choice
- * (`seedSpaceClientChoice`). `systemClientRef` adopts a platform client: no credential of its own.
+ * Insert an integration OAuth client row directly; returns its id. It reaches its integration's
+ * home plus `access` (the home alone by default; {@link WHOLE_ORG_ACCESS} for every space).
+ * `isDefault` makes it a default as the platform stores one: the org's `is_default` flag for a
+ * client reaching every space, else the choice of the integration's home (the org's default space
+ * for a homeless integration). `systemClientRef` adopts a platform client: no credential of its own.
  */
 export async function seedOAuthClient(opts: {
   orgId: string;
-  homeSpaceId?: string;
   access?: SeedClientAccess;
   integrationId: string;
   authKey: string;
@@ -248,8 +247,6 @@ export async function seedOAuthClient(opts: {
   const adopts = opts.systemClientRef !== undefined;
   const clientId = adopts ? null : (opts.clientId ?? `client-${crypto.randomUUID()}`);
   const secret = opts.clientSecret === undefined ? `${clientId}-secret` : opts.clientSecret;
-  const homeSpaceId = opts.homeSpaceId ?? (await defaultSpaceIdOf(opts.orgId));
-  if (!homeSpaceId) throw new Error(`org ${opts.orgId} has no default space`);
   const allPersonalSpaces = opts.access?.allPersonalSpaces ?? false;
   const allTeamSpaces = opts.access?.allTeamSpaces ?? false;
   const everywhere = allPersonalSpaces && allTeamSpaces;
@@ -257,7 +254,6 @@ export async function seedOAuthClient(opts: {
     .insert(integrationOauthClients)
     .values({
       orgId: opts.orgId,
-      homeSpaceId,
       allPersonalSpaces,
       allTeamSpaces,
       integrationId: opts.integrationId,
@@ -283,7 +279,13 @@ export async function seedOAuthClient(opts: {
       .values(spaceIds.map((spaceId) => ({ clientId: row!.id, spaceId, orgId: opts.orgId })));
   }
   if (!everywhere && opts.isDefault) {
-    await seedSpaceClientChoice(homeSpaceId, opts.integrationId, opts.authKey, row!.id);
+    const [pkg] = await db
+      .select({ homeSpaceId: packages.homeSpaceId })
+      .from(packages)
+      .where(eq(packages.id, opts.integrationId));
+    const choiceSpaceId = pkg?.homeSpaceId ?? (await defaultSpaceIdOf(opts.orgId));
+    if (!choiceSpaceId) throw new Error(`org ${opts.orgId} has no default space`);
+    await seedSpaceClientChoice(choiceSpaceId, opts.integrationId, opts.authKey, row!.id);
   }
   return row!.id;
 }

@@ -3,8 +3,8 @@
 /**
  * HTTP surface of the organization's view of the integration OAuth clients: `/api/org-integrations/*`
  * (every client, the org default) next to the space routes that create and govern them. A client
- * is registered in a space (its home) and reaches the organization through its access, so there is
- * no organization-level create/edit/delete/promote route (404). The resolution cascade itself is
+ * is registered through its integration's space routes and reaches the organization through its
+ * access, so there is no organization-level create/edit/delete/promote route (404). The resolution cascade itself is
  * covered by `test/integration/services/integration-org-clients.test.ts`.
  */
 
@@ -108,7 +108,6 @@ async function seedIntegration(orgId: string, manifest: IntegrationManifest) {
 interface Descriptor {
   client_ref: string;
   client_id: string;
-  home_space_id: string;
   all_personal_spaces: boolean;
   all_team_spaces: boolean;
   default_in_space_ids?: string[];
@@ -142,7 +141,7 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
 
   afterEach(() => __resetSystemIntegrationsForTest());
 
-  /** Register a client reaching every space, homed in `spaceHeaders`' space (the default space). */
+  /** Register a client reaching every space, through the space routes of `headers`' space. */
   async function createOrgClient(
     clientId: string,
     headers: Record<string, string> = spaceJson,
@@ -167,7 +166,7 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
     return body.id;
   }
 
-  /** Register a home-only client in the default space. */
+  /** Register a client reaching its integration's home (the default space) alone. */
   async function createSpaceClient(clientId: string): Promise<string> {
     const res = await app.request(`${SPACE_BASE}/auths/google/oauth-clients`, {
       method: "POST",
@@ -217,7 +216,6 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
         {
           client_ref: a,
           client_id: "org-a",
-          home_space_id: ctx.defaultSpaceId,
           access: WHOLE_ORG,
         },
         { client_ref: b, client_id: "org-b", access: WHOLE_ORG },
@@ -237,7 +235,7 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
       spaceId: null,
     });
 
-    // An org-axis client is governed by org-integrations:configure, wherever it is homed.
+    // An org-axis client is edited and deleted from its integration's space routes.
     const rotated = await app.request(`${SPACE_BASE}/oauth-clients/${a}`, {
       method: "PATCH",
       headers: spaceJson,
@@ -494,19 +492,19 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
     for (const id of [a, b]) expect((await del(id)).status).toBe(204);
   });
 
-  it("a space with no client of its own lists and connects with the org client homed elsewhere", async () => {
+  it("a space with no client of its own lists and connects with the org client registered from another space", async () => {
     const team = await seedSpace({ orgId: ctx.orgId, name: "Team" });
     const teamJson = authHeaders(
       { ...ctx, defaultSpaceId: team.id },
       { "Content-Type": "application/json" },
     );
-    // Homed in the team space, where the integration is placed.
+    // Registered through the team space, where the integration is placed.
     await seedSpacePackage(team.id, "@myorg/gmail");
     const orgClient = await createOrgClient("org-app", teamJson);
 
     const listed = await spaceEnvelope();
     expect(listed).toMatchObject({
-      data: [{ client_ref: orgClient, home_space_id: team.id }],
+      data: [{ client_ref: orgClient, access: WHOLE_ORG }],
       default: { client_ref: orgClient, inherited: true },
       org_default_ref: orgClient,
     });

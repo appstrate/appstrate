@@ -445,11 +445,10 @@ describe("an org-scoped row reconnects through an org client", () => {
     }
   }
 
-  /** A home-only client of the default space, which the space chooses: reaches that space alone. */
+  /** A client reaching its integration's home (the default space) alone, which that space chooses. */
   function seedSpaceDefaultClient(): Promise<string> {
     return seedOAuthClient({
       orgId: ctx.orgId,
-      homeSpaceId: ctx.defaultSpaceId,
       integrationId: INTEGRATION,
       authKey: "google",
       clientId: "space-client",
@@ -538,7 +537,6 @@ describe("an org-scoped row reconnects through an org client", () => {
     await seedShares(orgRow.id, [other.id]);
     const widened = await seedOAuthClient({
       orgId: ctx.orgId,
-      homeSpaceId: ctx.defaultSpaceId,
       access: { spaceIds: [other.id] },
       integrationId: INTEGRATION,
       authKey: "google",
@@ -593,7 +591,6 @@ describe("an org-scoped row reconnects through an org client", () => {
       clients.push(
         await seedOAuthClient({
           orgId: ctx.orgId,
-          homeSpaceId: ctx.defaultSpaceId,
           integrationId: INTEGRATION,
           authKey: "google",
           clientId,

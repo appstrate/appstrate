@@ -379,7 +379,7 @@ const SEED = `
 /**
  * The composite foreign keys into `spaces` (drizzle `0089`: a share's space and a connection's
  * origin, each pinned to its org; `0107`: a conversation's origin and the spaces it touched; `0128`:
- * an OAuth client's home and its chosen spaces) postdate this script, which ran against a catalog
+ * an OAuth client's chosen spaces) postdate this script, which ran against a catalog
  * holding none and refuses one by design. Dropped for this file, as the level CHECKs are, and
  * re-added from their own definitions when it ends.
  */
@@ -494,11 +494,11 @@ describe("scripts/migration/0003 — `app_` ids and the `application` vocabulary
       SELECT 'audit_events.space_id',
              (SELECT count(*)::int FROM audit_events WHERE space_id LIKE 'app\\_%')
     `);
-    // 19 single-column FKs plus audit_events.space_id. Composite space FKs
+    // 20 single-column FKs plus audit_events.space_id. Composite space FKs
     // (including run_reads and oauth_grant_states since 0113, and the OAuth
-    // client's home since 0128) are restored after this rehearsal of the
-    // earlier 0003 schema.
-    expect(survivors.length).toBe(20);
+    // client's chosen spaces since 0128) are restored after this rehearsal of
+    // the earlier 0003 schema.
+    expect(survivors.length).toBe(21);
     expect(survivors.filter((r) => r.n !== 0)).toEqual([]);
   });
 
@@ -509,7 +509,7 @@ describe("scripts/migration/0003 — `app_` ids and the `application` vocabulary
        WHERE contype = 'f' AND confrelid = 'public.spaces'::regclass
        ORDER BY 1, 2
     `);
-    expect(before.length).toBe(19);
+    expect(before.length).toBe(20);
 
     await replayScript();
 

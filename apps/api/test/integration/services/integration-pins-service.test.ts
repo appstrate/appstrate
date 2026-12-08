@@ -25,6 +25,7 @@ import {
 } from "../../helpers/auth.ts";
 import {
   seedEndUser,
+  seedOAuthClient,
   seedPackage,
   seedSpacePackage,
   seedSchedule,
@@ -394,7 +395,6 @@ describe("integration-pins-service — DB access/ownership", () => {
         .insert(integrationOauthClients)
         .values({
           orgId: scope.orgId,
-          homeSpaceId: scope.spaceId,
           allPersonalSpaces: false,
           allTeamSpaces: false,
           integrationId: INTEGRATION,
@@ -1683,7 +1683,6 @@ describe("integration-pins-service — DB access/ownership", () => {
       });
       await db.insert(integrationOauthClients).values({
         orgId: ctx.orgId,
-        homeSpaceId: scope.spaceId,
         allPersonalSpaces: false,
         allTeamSpaces: false,
         integrationId: INTEGRATION,
@@ -1697,15 +1696,12 @@ describe("integration-pins-service — DB access/ownership", () => {
     });
 
     it("accepts a target defaulting to its own OAuth client", async () => {
-      await db.insert(integrationOauthClients).values({
+      await seedOAuthClient({
         orgId: ctx.orgId,
-        homeSpaceId: other,
-        allPersonalSpaces: false,
-        allTeamSpaces: false,
+        access: { spaceIds: [other] },
         integrationId: INTEGRATION,
         authKey: "google",
         clientId: "byo-app",
-        clientSecretEncrypted: "x",
       });
       const madeHere = await seedConnection({
         spaceId: scope.spaceId,

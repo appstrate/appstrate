@@ -19,7 +19,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, mock } from "bun:test";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { seedPackage, seedSpace } from "../../helpers/seed.ts";
+import { seedOAuthClient, seedPackage, seedSpace } from "../../helpers/seed.ts";
 import { eventData } from "../../helpers/sse.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import {
@@ -28,7 +28,7 @@ import {
   initRealtime,
   type RealtimeEvent,
 } from "../../../src/services/realtime.ts";
-import { integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
+import { integrationConnections } from "@appstrate/db/schema";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { createNotifyTriggers } from "@appstrate/db/notify";
 import {
@@ -284,15 +284,12 @@ describe("realtime — connection_update channel (actor + tenant filter)", () =>
 
   it("forwards an org-scoped row to a space defaulting to its own OAuth client", async () => {
     const { id: spaceB } = await seedSpace({ orgId: ctx.orgId, name: "Own client" });
-    await db.insert(integrationOauthClients).values({
+    await seedOAuthClient({
       orgId: ctx.orgId,
-      homeSpaceId: spaceB,
-      allPersonalSpaces: false,
-      allTeamSpaces: false,
+      access: { spaceIds: [spaceB] },
       integrationId: INTEG,
       authKey: "primary",
       clientId: "byo-app",
-      clientSecretEncrypted: "x",
     });
     const send = mock((_e: RealtimeEvent) => {});
     trackSubscriber("sub-own-client");

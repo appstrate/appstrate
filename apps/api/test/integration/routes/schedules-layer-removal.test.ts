@@ -758,7 +758,6 @@ describe("removing the layer that names a schedule's connection set", () => {
         .insert(integrationOauthClients)
         .values({
           orgId: ctx.orgId,
-          homeSpaceId: ctx.defaultSpaceId,
           allPersonalSpaces: false,
           allTeamSpaces: false,
           integrationId: INTEGRATION,

@@ -4,7 +4,7 @@
  * Constraints of `integration_oauth_clients` that make an adoption of a platform client
  * representable only as a credential-less row: `ioc_system_xor_own` (an adopting row carries no
  * client id, secret, method, redirect nor auto-provisioning; any other row carries a client id) and
- * `idx_ioc_one_adoption` (one adoption of a ref per tier).
+ * `idx_ioc_one_adoption` (one adoption of a ref per organization).
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
@@ -12,7 +12,7 @@ import { findCause } from "@appstrate/core/error-cause";
 import { integrationOauthClients } from "@appstrate/db/schema";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { seedPackage, seedSpace } from "../../helpers/seed.ts";
+import { seedPackage } from "../../helpers/seed.ts";
 
 /** Resolves to the violated constraint's SQLSTATE and name (both drivers wrap the error). */
 async function violation(run: Promise<unknown>): Promise<{ code: string; name: string }> {
@@ -36,8 +36,7 @@ describe("integration OAuth client adoption constraints", () => {
   let ctx: TestContext;
   let base: {
     orgId: string;
-    homeSpaceId: string;
-    allPersonalSpaces: false | "all";
+    allPersonalSpaces: boolean;
     allTeamSpaces: boolean;
     integrationId: string;
     authKey: string;
@@ -61,7 +60,6 @@ describe("integration OAuth client adoption constraints", () => {
     await seedPackage({ id: INTEGRATION, orgId: ctx.orgId, type: "integration", source: "local" });
     base = {
       orgId: ctx.orgId,
-      homeSpaceId: ctx.defaultSpaceId,
       allPersonalSpaces: false,
       allTeamSpaces: false,
       integrationId: INTEGRATION,
@@ -131,23 +129,22 @@ describe("integration OAuth client adoption constraints", () => {
     expect(row?.id).toBeString();
   });
 
-  it("holds one adoption of a ref per home space", async () => {
+  it("holds one adoption of a ref per organization", async () => {
     await insert({});
     expect(await violation(insert({}))).toEqual({ code: "23505", name: "idx_ioc_one_adoption" });
-    // Reach does not matter: the same ref adopted whole-org from the same home is still a duplicate.
+    // Reach does not matter: the same ref adopted whole-org is still a duplicate.
     expect(await violation(insert({ allPersonalSpaces: true, allTeamSpaces: true }))).toEqual({
       code: "23505",
       name: "idx_ioc_one_adoption",
     });
   });
 
-  it("lets two home spaces adopt the same ref, and one home adopt two refs", async () => {
-    const other = await seedSpace({ orgId: ctx.orgId, name: "Other" });
+  it("lets an organization adopt two refs, and two organizations the same ref", async () => {
+    const other = await createTestContext({ orgSlug: "otherorg" });
     await insert({});
-    await insert({ homeSpaceId: other.id });
-    await insert({ allPersonalSpaces: true, allTeamSpaces: true, systemClientRef: "gmail-sys-3" });
     await insert({ systemClientRef: "gmail-sys-2" });
+    await insert({ orgId: other.orgId });
     const rows = await db.select().from(integrationOauthClients);
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(3);
   });
 });

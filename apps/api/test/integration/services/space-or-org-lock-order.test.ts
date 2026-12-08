@@ -3,15 +3,16 @@
 /**
  * Lock order against a space or organization change, the one of the `oauth-clients.ts` header:
  * `packages`, the organization row, client rows, governance, space rows, connections. A space
- * deletion takes the first four for the clients homed there, a conversion for the clients it
- * withdraws, then the space row; a connection insert or share locks its minting client before the
- * space. The adoptions a homed client may merge into are among the clients a deletion locks, and
- * its space's placement rows come before the governance, as an armed schedule write takes them.
- * Narrowing a client's access waits on the organization row holding none of the connection or
- * client rows the deletion's cascade locks next; no write in a race with a deletion or a
- * conversion ends in a deadlock, an armed schedule write's included. An admin pin write and a
- * client or a connection leaving its space meet on the space's governance: the later one sees the
- * other's write. A share judged against the row's client refuses once a reconnect replaced it.
+ * deletion locks no client: it takes the organization row, its placement rows, then the space row;
+ * a conversion takes the first four for the clients it withdraws, then the space row; a connection
+ * insert or share locks its minting client before the space. An integration's home move takes its
+ * `packages` row, the organization row, then its clients, as a client's access change does after
+ * the package row. Narrowing a client's access waits on the organization row holding none of the
+ * connection or client rows the deletion's cascade locks next; no write in a race with a deletion,
+ * a conversion or a home move ends in a deadlock, an armed schedule write's included. An admin pin
+ * write and a client or a connection leaving its space meet on the space's governance: the later
+ * one sees the other's write. A share judged against the row's client refuses once a reconnect
+ * replaced it.
  */
 
 import { beforeEach, expect, it } from "bun:test";
@@ -78,8 +79,8 @@ describeRequiresPostgres(
     type Ids = { connection: string; client: string };
 
     /**
-     * A client homed in the default space reaching `space` (a chosen team space) and an org-scoped
-     * connection it minted there, made from the default space.
+     * A client of the integration (homed in the default space) reaching `space` (a chosen team
+     * space) and an org-scoped connection it minted there, made from the default space.
      */
     async function seedSpaceRow(): Promise<Ids> {
       const client = await seedOAuthClient({
@@ -262,27 +263,33 @@ describeRequiresPostgres(
       return Promise.allSettled([firstDone, secondDone]);
     }
 
-    /** A client homed in `space`, reaching the default space too, where a deletion moves it. */
-    const seedClientHomedInSpace = () =>
+    /** A client of the integration reaching `space` as a chosen space, which a deletion drops. */
+    const seedClientChosenInSpace = () =>
       seedOAuthClient({
         orgId: ctx.orgId,
-        homeSpaceId: space,
         integrationId: INTEGRATION,
         authKey: AUTH,
-        clientId: "homed",
-        access: { spaceIds: [ctx.defaultSpaceId] },
+        clientId: "chosen",
+        access: { spaceIds: [space] },
       });
 
-    const homeOf = async (client: string) =>
-      (
+    /** The chosen spaces of `client`, `undefined` when the client is gone. */
+    const chosenOf = async (client: string) => {
+      const [row] = await db
+        .select({ id: integrationOauthClients.id })
+        .from(integrationOauthClients)
+        .where(eq(integrationOauthClients.id, client));
+      if (!row) return undefined;
+      return (
         await db
-          .select({ homeSpaceId: integrationOauthClients.homeSpaceId })
-          .from(integrationOauthClients)
-          .where(eq(integrationOauthClients.id, client))
-      )[0]?.homeSpaceId;
+          .select({ spaceId: integrationOauthClientSpaces.spaceId })
+          .from(integrationOauthClientSpaces)
+          .where(eq(integrationOauthClientSpaces.clientId, client))
+      ).map((chosen) => chosen.spaceId);
+    };
 
-    it("inserting a connection through a client homed in a space being deleted deadlocks neither", async () => {
-      const client = await seedClientHomedInSpace();
+    it("inserting a connection through a client chosen in a space being deleted deadlocks neither", async () => {
+      const client = await seedClientChosenInSpace();
       const settled = await raceBehind(
         holdSpace,
         () =>
@@ -303,11 +310,11 @@ describeRequiresPostgres(
         () => deleteSpace(ctx.orgId, space),
       );
       expect(settled.map((outcome) => outcome.status)).toEqual(["fulfilled", "fulfilled"]);
-      expect(await homeOf(client)).toBe(ctx.defaultSpaceId);
+      expect(await chosenOf(client)).toEqual([]);
     });
 
-    it("sharing a connection into a space being deleted, minted through a client homed there, deadlocks neither", async () => {
-      const client = await seedClientHomedInSpace();
+    it("sharing a connection into a space being deleted, minted through a client chosen there, deadlocks neither", async () => {
+      const client = await seedClientChosenInSpace();
       const [row] = await db
         .insert(integrationConnections)
         .values({
@@ -338,7 +345,7 @@ describeRequiresPostgres(
         () => deleteSpace(ctx.orgId, space),
       );
       expect(settled.map((outcome) => outcome.status)).toEqual(["fulfilled", "fulfilled"]);
-      expect(await homeOf(client)).toBe(ctx.defaultSpaceId);
+      expect(await chosenOf(client)).toEqual([]);
     });
 
     it("sharing a connection into a personal space being converted, minted through a client it withdraws, deadlocks neither", async () => {
@@ -448,18 +455,17 @@ describeRequiresPostgres(
       throw new Error(`fewer than ${n} sessions waiting on a lock`);
     }
 
-    it("deleting the home of a client, its access narrowed and an armed schedule written meanwhile, deadlocks none of them", async () => {
+    it("narrowing a client out of a space where a schedule is armed, while its other chosen space is deleted, deadlocks none of them", async () => {
       const agent = "@lockorg/agent";
       await seedPackage({ id: agent, orgId: ctx.orgId, type: "agent" });
-      const home = (await seedSpace({ orgId: ctx.orgId, name: "Home" })).id;
-      // Homed in the space deleted, reaching `space`, where a member pin names what it minted.
+      const doomed = (await seedSpace({ orgId: ctx.orgId, name: "Doomed" })).id;
+      // Chosen in the space deleted and in `space`, where a member pin names what it minted.
       const client = await seedOAuthClient({
         orgId: ctx.orgId,
-        homeSpaceId: home,
         integrationId: INTEGRATION,
         authKey: AUTH,
         clientId: "byo-app",
-        access: { spaceIds: [space] },
+        access: { spaceIds: [doomed, space] },
       });
       const [minted] = await db
         .insert(integrationConnections)
@@ -501,91 +507,40 @@ describeRequiresPostgres(
         });
       });
       await governed.promise;
-      const deletion = deleteSpace(ctx.orgId, home);
-      await untilWaiting(1);
+      // The narrowing holds the organization row, then waits on the governance of `space`.
       const narrowing = setIntegrationOAuthClientAccess(
         ctx.orgId,
         INTEGRATION,
         client,
         { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [] },
         { configuresOrg: true, configuresSpace: () => true },
-        new Set([home, space]),
+        new Set([doomed, space]),
       );
+      await untilWaiting(1);
+      // The deletion waits on the organization row.
+      const deletion = deleteSpace(ctx.orgId, doomed);
       await untilWaiting(2);
       insert.resolve();
 
-      const settled = await Promise.allSettled([scheduleWrite, deletion, narrowing]);
+      const settled = await Promise.allSettled([scheduleWrite, narrowing, deletion]);
       expect(settled.map((outcome) => outcome.status)).toEqual([
         "fulfilled",
         "fulfilled",
         "fulfilled",
       ]);
-      // The client moved to the space it reached, the pin kept.
-      const [moved] = await db
-        .select({ homeSpaceId: integrationOauthClients.homeSpaceId })
-        .from(integrationOauthClients)
-        .where(eq(integrationOauthClients.id, client));
-      expect(moved).toEqual({ homeSpaceId: space });
+      expect(await chosenOf(client)).toEqual([]);
+      expect(await db.select().from(spaces).where(eq(spaces.id, doomed))).toEqual([]);
       expect(
         await db.select({ id: schedules.id }).from(schedules).where(eq(schedules.spaceId, space)),
       ).toEqual([{ id: "sched_lockorder" }]);
-    });
-
-    it("connecting in a space being deleted through the adoption a client homed there merges into deadlocks neither", async () => {
-      const target = (await seedSpace({ orgId: ctx.orgId, name: "T" })).id;
-      // G, homed in the space, reaches T, which holds K, an adoption of the same platform client
-      // reaching the space: the deletion merges G into K.
-      const merging = await seedOAuthClient({
-        orgId: ctx.orgId,
-        homeSpaceId: space,
-        integrationId: INTEGRATION,
-        authKey: AUTH,
-        systemClientRef: "sys",
-        access: { spaceIds: [target] },
-      });
-      const kept = await seedOAuthClient({
-        orgId: ctx.orgId,
-        homeSpaceId: target,
-        integrationId: INTEGRATION,
-        authKey: AUTH,
-        systemClientRef: "sys",
-        access: { spaceIds: [space] },
-      });
-      // A connect in the space through K: the client "share", then the space "key share".
-      const clientHeld = Promise.withResolvers<void>();
-      const insert = Promise.withResolvers<void>();
-      const connect = db.transaction(async (tx) => {
-        await tx
-          .select({ id: integrationOauthClients.id })
-          .from(integrationOauthClients)
-          .where(eq(integrationOauthClients.id, kept))
-          .for("share");
-        clientHeld.resolve();
-        await insert.promise;
-        await tx
-          .select({ id: spaces.id })
-          .from(spaces)
-          .where(eq(spaces.id, space))
-          .for("key share");
-      });
-      await clientHeld.promise;
-      const deletion = deleteSpace(ctx.orgId, space);
-      await untilWaiting(1);
-      insert.resolve();
-
-      const settled = await Promise.allSettled([connect, deletion]);
-      expect(settled.map((outcome) => outcome.status)).toEqual(["fulfilled", "fulfilled"]);
-      expect(await homeOf(merging)).toBeUndefined();
-      expect(await homeOf(kept)).toBe(target);
     });
 
     it("deleting a space while an armed schedule is written there, its agent's placement row locked first, deadlocks neither", async () => {
       const agent = "@lockorg/agent";
       await seedPackage({ id: agent, orgId: ctx.orgId, type: "agent" });
       await seedSpacePackage(space, agent);
-      // Homed in the space, a member pin there naming what it minted: the deletion takes the
-      // governance of (space, integration).
-      const client = await seedClientHomedInSpace();
+      // Chosen in the space, a member pin there naming what it minted, gone with the space.
+      const client = await seedClientChosenInSpace();
       const [minted] = await db
         .insert(integrationConnections)
         .values({
@@ -747,6 +702,34 @@ describeRequiresPostgres(
         .where(eq(packages.id, skill));
       expect(row).toEqual({ homeSpaceId: ctx.defaultSpaceId });
     });
+
+    for (const order of ["move first", "access change first"] as const) {
+      it(`an integration's home move and an access change of its client deadlock neither (${order})`, async () => {
+        const { client } = await seedSpaceRow();
+        const move = async () =>
+          getTestApp().request(`/api/packages/${INTEGRATION}/home`, {
+            method: "PUT",
+            headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+            body: JSON.stringify({ home_space_id: space, keep_in_previous_home: true }),
+          });
+        // Both queue behind the organization row: the move holding its `packages` row FOR UPDATE,
+        // the access change its FOR SHARE, so the one queued second waits on the package row.
+        const [first, second] =
+          order === "move first"
+            ? await raceBehind(holdOrganization, move, () => withdrawFromSpace(client))
+            : await raceBehind(holdOrganization, () => withdrawFromSpace(client), move);
+        expect([first!.status, second!.status]).toEqual(["fulfilled", "fulfilled"]);
+        const moved = (order === "move first" ? first : second) as PromiseFulfilledResult<Response>;
+        expect(moved.value.status).toBe(200);
+        const [row] = await db
+          .select({ homeSpaceId: packages.homeSpaceId })
+          .from(packages)
+          .where(eq(packages.id, INTEGRATION));
+        expect(row).toEqual({ homeSpaceId: space });
+        // Whichever ran first, the previous home is kept as a chosen space and the new one is not.
+        expect(await chosenOf(client)).toEqual([ctx.defaultSpaceId]);
+      });
+    }
 
     /** An agent active in `space` and the connection `seedSpaceRow` mints, shared into it. */
     async function seedPinnable(): Promise<Ids & { agent: string }> {

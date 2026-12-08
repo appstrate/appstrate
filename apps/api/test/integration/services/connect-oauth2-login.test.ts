@@ -206,7 +206,6 @@ describe("OAuth2Strategy — connect.login acquisition", () => {
       .insert(integrationOauthClients)
       .values({
         orgId: ctx.orgId,
-        homeSpaceId: ctx.defaultSpaceId,
         allPersonalSpaces: true,
         allTeamSpaces: true,
         integrationId: id,

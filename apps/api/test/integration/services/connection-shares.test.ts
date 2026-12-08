@@ -339,7 +339,6 @@ describe("connection shares", () => {
       orgId: ctx.orgId,
       integrationId: INTEGRATION,
       authKey: "google",
-      homeSpaceId: here,
     });
     // Lifting the block would bind the row in `other` again: the client must reach it.
     await expect(

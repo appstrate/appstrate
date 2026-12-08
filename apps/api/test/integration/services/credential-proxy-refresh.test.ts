@@ -100,7 +100,6 @@ async function setup(
     .insert(integrationOauthClients)
     .values({
       orgId: ctx.orgId,
-      homeSpaceId: ctx.defaultSpaceId,
       allPersonalSpaces: false,
       allTeamSpaces: false,
       integrationId: packageId,
@@ -159,7 +158,6 @@ async function setupSystemPinned(
     .insert(integrationOauthClients)
     .values({
       orgId: ctx.orgId,
-      homeSpaceId: ctx.defaultSpaceId,
       allPersonalSpaces: false,
       allTeamSpaces: false,
       integrationId: packageId,

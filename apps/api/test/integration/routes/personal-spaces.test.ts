@@ -27,6 +27,7 @@ import {
   auditEvents,
   integrationConnections,
   organizationMembers,
+  integrationOauthClientSpaces,
   packages,
   runs,
   spaceMembers,
@@ -47,6 +48,7 @@ import {
 } from "../../helpers/auth.ts";
 import {
   seedApiKey,
+  seedOAuthClient,
   seedSpacePackage,
   seedInvitation,
   seedPackage,
@@ -1272,6 +1274,39 @@ describe("personal spaces — offboarding", () => {
         .where(and(eq(spacePackages.packageId, SHARED), eq(spacePackages.spaceId, team.id))!),
     ).toEqual([{ enabled: true }]);
     expect(await agentExecutionBlock({ orgId: owner.orgId, spaceId: team.id }, SHARED)).toBeNull();
+  });
+
+  it("re-homes an integration the org still runs: its clients follow it, the new home leaving their chosen spaces", async () => {
+    const INTEGRATION = "@leaving/integration";
+    const team = await seedSpace({ orgId: owner.orgId, name: "Team" });
+    await seedPackage({
+      id: INTEGRATION,
+      orgId: owner.orgId,
+      type: "integration",
+      homeSpaceId: personalId,
+    });
+    await seedSpacePackage(team.id, INTEGRATION, { enabled: true });
+    // Reaching the personal home, and the default space and the team as chosen spaces.
+    const client = await seedOAuthClient({
+      orgId: owner.orgId,
+      integrationId: INTEGRATION,
+      authKey: "google",
+      access: { spaceIds: [owner.defaultSpaceId, team.id] },
+    });
+
+    await removeMember(owner.orgId, member.user.id, ownerActor(owner));
+    await ageOrphan(personalId);
+    expect(await sweepOrphanedPersonalSpaces()).toEqual({ sweptSpaces: 1, failedSpaces: 0 });
+
+    expect((await getDbRow(packages, eq(packages.id, INTEGRATION))).homeSpaceId).toBe(
+      owner.defaultSpaceId,
+    );
+    // The client stays, reaching its integration's new home through it: never a chosen space.
+    const chosen = await db
+      .select({ spaceId: integrationOauthClientSpaces.spaceId })
+      .from(integrationOauthClientSpaces)
+      .where(eq(integrationOauthClientSpaces.clientId, client));
+    expect(chosen).toEqual([{ spaceId: team.id }]);
   });
 
   it("re-homes a package placed elsewhere switched OFF, and leaves that row standing", async () => {

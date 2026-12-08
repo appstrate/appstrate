@@ -769,7 +769,6 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       .insert(integrationOauthClients)
       .values({
         orgId: ctx.orgId,
-        homeSpaceId: ctx.defaultSpaceId,
         allPersonalSpaces: true,
         allTeamSpaces: true,
         integrationId: INTEGRATION,
@@ -832,7 +831,6 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       .insert(integrationOauthClients)
       .values({
         orgId: ctx.orgId,
-        homeSpaceId: ctx.defaultSpaceId,
         allPersonalSpaces: true,
         allTeamSpaces: true,
         integrationId: INTEGRATION,
@@ -1111,7 +1109,6 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       .insert(integrationOauthClients)
       .values({
         orgId: ctx.orgId,
-        homeSpaceId: ctx.defaultSpaceId,
         allPersonalSpaces: true,
         allTeamSpaces: true,
         integrationId: INTEGRATION,
@@ -1209,7 +1206,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
     const tagX = authorizationServerTag("https://honest-x.example.com");
     const row = {
       id: "00000000-0000-4000-8000-000000000001",
-      home_space_id: ctx.defaultSpaceId,
+      integrationHomeSpaceId: ctx.defaultSpaceId,
       access: { allPersonalSpaces: true, allTeamSpaces: true, spaceIds: [] },
       integration_package_id: INTEGRATION,
       auth_key: AUTH_KEY,

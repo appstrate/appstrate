@@ -486,8 +486,7 @@ describe("authorization server chosen per connection (AFPS §7.3)", () => {
     const [client] = await db.select().from(integrationOauthClients);
     expect(client!.issuer).toBe(base);
     expect(client!.autoProvisioned).toBe(true);
-    // A machine client reaches every space, homed in the default space.
-    expect(client!.homeSpaceId).toBe(ctx.defaultSpaceId);
+    // A machine client reaches every space.
     expect([client!.allPersonalSpaces, client!.allTeamSpaces]).toEqual([true, true]);
 
     const callback = await authorize(redirect_url);
@@ -551,9 +550,8 @@ describe("authorization server chosen per connection (AFPS §7.3)", () => {
     expect(forge.registrations).toHaveLength(1);
     const clients = await db.select().from(integrationOauthClients);
     expect(clients).toHaveLength(1);
-    // The machine client reaches every space, homed in the default one.
+    // The machine client reaches every space.
     expect(clients[0]).toMatchObject({
-      homeSpaceId: ctx.defaultSpaceId,
       allPersonalSpaces: true,
       allTeamSpaces: true,
       issuer: base,

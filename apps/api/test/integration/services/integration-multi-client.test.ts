@@ -9,8 +9,8 @@
  * refresh resolves that row's credentials (an adopting row: the registry's, at use).
  * A platform client id is NOT a `client_ref` and the platform client is not a tier
  * of the connect cascade. Covers:
- *   - persist stamps `client_ref` (round-trip insert/update), and the row takes
- *     its client's tier as its scope
+ *   - persist stamps `client_ref` (round-trip insert/update), and the row is
+ *     org-scoped whatever client minted it
  *   - `resolveIntegrationClientById` (adopted / custom-by-id / cross-scope / public)
  *   - refresh-context resolution by `client_ref`
  *   - the client listing + default resolution (space choice, else org default)
@@ -110,13 +110,12 @@ describe("integration multi-client", () => {
   }
 
   /**
-   * A custom client of the default space; return its id. `chosen` (default true) makes it the
+   * A custom client reaching its integration's home (the default space) alone; return its id. `chosen` (default true) makes it the
    * space's default, mirroring `createIntegrationOAuthClient` for a first client.
    */
   function seedCustomClient(clientId: string, secret: string, chosen = true): Promise<string> {
     return seedOAuthClient({
       orgId: ctx.orgId,
-      homeSpaceId: ctx.defaultSpaceId,
       integrationId: INTEGRATION,
       authKey: AUTH_KEY,
       clientId,
@@ -155,8 +154,9 @@ describe("integration multi-client", () => {
   }
 
   /**
-   * A row adopting the platform client `SYSTEM_ID`, at the org tier (`space: false`) or the
-   * default space's; return its id. `isDefault` (default true) makes it its tier's default.
+   * A row adopting the platform client `SYSTEM_ID`, reaching the whole organization (`space: false`)
+   * or its integration's home alone; return its id. `isDefault` (default true) makes it the default
+   * there.
    */
   function seedAdoption(opts: { space: boolean; isDefault?: boolean }): Promise<string> {
     return seedOAuthClient({
@@ -586,13 +586,13 @@ describe("integration multi-client", () => {
       expect(clients).toHaveLength(1);
       expect(clients[0]).toMatchObject({
         client_ref: adoptionId,
-        home_space_id: ctx.defaultSpaceId,
         access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
         system_client_ref: SYSTEM_ID,
         available: true,
         has_client_secret: true,
       });
       expect(clients[0]).not.toHaveProperty("is_default");
+      expect(clients[0]).not.toHaveProperty("home_space_id");
       // The real system client_id (a deployment secret) must NEVER leak — an
       // adoption has no `client_id` of its own and carries an opaque `sys_` fingerprint.
       expect(clients[0]!.client_id).toBeNull();
@@ -612,7 +612,6 @@ describe("integration multi-client", () => {
       expect(listed.clients).toHaveLength(1);
       expect(listed.clients[0]).toMatchObject({
         client_ref: adoptionId,
-        home_space_id: ctx.defaultSpaceId,
         access: { all_personal_spaces: true, all_team_spaces: true, space_ids: [] },
         system_client_ref: SYSTEM_ID,
       });
@@ -769,7 +768,7 @@ describe("integration multi-client", () => {
     function client(id: string, clientId: string, homeSpaceId: string, wholeOrg: boolean) {
       return {
         id,
-        home_space_id: homeSpaceId,
+        integrationHomeSpaceId: homeSpaceId,
         access: { allPersonalSpaces: wholeOrg, allTeamSpaces: wholeOrg, spaceIds: [] as string[] },
         integration_package_id: INTEGRATION,
         auth_key: AUTH_KEY,
@@ -994,7 +993,6 @@ describe("integration multi-client", () => {
       const teamScope = { orgId: ctx.orgId, spaceId: team.id };
       const narrowed = await seedOAuthClient({
         orgId: ctx.orgId,
-        homeSpaceId: ctx.defaultSpaceId,
         access: { spaceIds: [team.id] },
         integrationId: INTEGRATION,
         authKey: AUTH_KEY,

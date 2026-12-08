@@ -1284,7 +1284,6 @@ describe("OAuth client CRUD", () => {
       .insert(integrationOauthClients)
       .values({
         orgId: otherCtx.orgId,
-        homeSpaceId: otherCtx.defaultSpaceId,
         allPersonalSpaces: false,
         allTeamSpaces: false,
         integrationId: "@myorg/gmail",
@@ -1500,9 +1499,8 @@ describe("OAuth client CRUD", () => {
       tokenEndpointAuthMethod: null,
       hasClientSecret: true,
     };
-    // Create and delete also record the client's reach: its home alone unless it says otherwise.
+    // Create and delete also record the client's reach: its integration's home alone by default.
     const access = {
-      homeSpaceId: ctx.defaultSpaceId,
       allPersonalSpaces: false,
       allTeamSpaces: false,
       spaceIds: [],

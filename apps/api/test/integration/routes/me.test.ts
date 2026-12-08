@@ -1152,7 +1152,6 @@ describe("Me API (/api/me)", () => {
         await seedActive("@ctx/registered", { auths: { o: { type: "oauth2" } } });
         await db.insert(integrationOauthClients).values({
           orgId: ctx.orgId,
-          homeSpaceId: ctx.defaultSpaceId,
           allPersonalSpaces: true,
           allTeamSpaces: true,
           integrationId: "@ctx/registered",

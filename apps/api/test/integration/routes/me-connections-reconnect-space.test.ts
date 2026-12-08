@@ -248,11 +248,10 @@ describe("GET /api/me/connections: where a renewal starts", () => {
     const { gestion, team, client } = await seedOAuthSpaces();
     const minting = await seedOAuthClient({
       ...client,
-      homeSpaceId: gestion.id,
-      access: { spaceIds: [team.id] },
+      access: { spaceIds: [gestion.id, team.id] },
     });
     // A second client in the origin and no default there: a connect there would be a 409.
-    await seedOAuthClient({ ...client, homeSpaceId: gestion.id });
+    await seedOAuthClient({ ...client, access: { spaceIds: [gestion.id] } });
     const id = await seedOAuthConnection(gestion.id, minting);
     expect((await listed(authHeaders(owner), id)).reconnect_space_id).toBe(team.id);
   });
@@ -261,12 +260,11 @@ describe("GET /api/me/connections: where a renewal starts", () => {
     const { gestion, team, client } = await seedOAuthSpaces();
     const minting = await seedOAuthClient({
       ...client,
-      homeSpaceId: gestion.id,
-      access: { spaceIds: [team.id] },
+      access: { spaceIds: [gestion.id, team.id] },
     });
     // The origin's default reaches the origin alone; the row is also shared into the team.
-    const homeOnly = await seedOAuthClient({ ...client, homeSpaceId: gestion.id });
-    await seedSpaceClientChoice(gestion.id, OAUTH_ID, "google", homeOnly);
+    const originOnly = await seedOAuthClient({ ...client, access: { spaceIds: [gestion.id] } });
+    await seedSpaceClientChoice(gestion.id, OAUTH_ID, "google", originOnly);
     const id = await seedOAuthConnection(gestion.id, minting);
     await seedShares(id, [team.id]);
     expect((await listed(authHeaders(owner), id)).reconnect_space_id).toBe(team.id);
@@ -276,13 +274,12 @@ describe("GET /api/me/connections: where a renewal starts", () => {
     const { gestion, team, client } = await seedOAuthSpaces();
     const minting = await seedOAuthClient({
       ...client,
-      homeSpaceId: gestion.id,
-      access: { spaceIds: [team.id] },
+      access: { spaceIds: [gestion.id, team.id] },
     });
     // The origin chose an adoption: a connect there answers 409 system_client_unavailable.
     const adoption = await seedOAuthClient({
       ...client,
-      homeSpaceId: gestion.id,
+      access: { spaceIds: [gestion.id] },
       systemClientRef: "retired-platform-client",
     });
     await seedSpaceClientChoice(gestion.id, OAUTH_ID, "google", adoption);

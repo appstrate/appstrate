@@ -3,8 +3,7 @@
 /**
  * Auto-provisioned (DCR) OAuth clients serve the whole organization (#1870, #2578): the first
  * connect from any space registers one client per (org, integration, auth, authorization server),
- * homed in the default space and reaching every space (a machine client's reach is checked in the
- * schema), every other space reuses it, and the connections it mints serve the whole org. A client
+ * reaching every space (a machine client's reach is checked in the schema), every other space reuses it, and the connections it mints serve the whole org. A client
  * of narrower reach, a manual one, never shadows it.
  *
  * A loopback server plays the remote MCP server and its authorization server
@@ -16,7 +15,13 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from "bun:test"
 import { eq } from "drizzle-orm";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { WHOLE_ORG_ACCESS, seedOAuthClient, seedPackage, seedSpace } from "../../helpers/seed.ts";
+import {
+  WHOLE_ORG_ACCESS,
+  seedOAuthClient,
+  seedPackage,
+  seedSpace,
+  seedSpaceClientChoice,
+} from "../../helpers/seed.ts";
 import { integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
 import { persistCredentialBundle } from "../../../src/services/integration-connections.ts";
 import {
@@ -221,7 +226,6 @@ describe("auto-provisioned OAuth clients serving the whole org", () => {
     expect(clients).toHaveLength(1);
     // A machine client is found by its issuer, never the default (no flow or picker reads it).
     expect(clients[0]).toMatchObject({
-      homeSpaceId: spaceA.spaceId,
       allPersonalSpaces: true,
       allTeamSpaces: true,
       autoProvisioned: true,
@@ -261,23 +265,23 @@ describe("auto-provisioned OAuth clients serving the whole org", () => {
     const refs = await Promise.all([connectClientRef(spaceA), connectClientRef(spaceB)]);
     const clients = await db.select().from(integrationOauthClients);
     expect(clients).toHaveLength(1);
-    expect(clients[0]).toMatchObject({ homeSpaceId: spaceA.spaceId, allTeamSpaces: true });
+    expect(clients[0]).toMatchObject({ allPersonalSpaces: true, allTeamSpaces: true });
     expect(refs).toEqual([clients[0]!.id, clients[0]!.id]);
   });
 
   it("a manual client of narrower reach excludes no org row from its space", async () => {
     const conn = await connect(spaceA, "alice@a");
-    // A manual client homed in B the space chose as its default.
-    await seedOAuthClient({
+    // A manual client reaching B, chosen there, which B chose as its default.
+    const manual = await seedOAuthClient({
       orgId: ctx.orgId,
-      homeSpaceId: spaceB.spaceId,
+      access: { spaceIds: [spaceB.spaceId] },
       integrationId: REMOTE,
       authKey: AUTH_KEY,
       clientId: "manual",
       clientSecret: null,
       tokenEndpointAuthMethod: "none",
-      isDefault: true,
     });
+    await seedSpaceClientChoice(spaceB.spaceId, REMOTE, AUTH_KEY, manual);
     expect(await usableIds(spaceB.spaceId)).toEqual([conn]);
     expect(await usableIds(spaceA.spaceId)).toEqual([conn]);
   });

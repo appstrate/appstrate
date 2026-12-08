@@ -166,7 +166,6 @@ describe("credential refresh sweep — integration connections", () => {
         .insert(integrationOauthClients)
         .values({
           orgId: ctx.orgId,
-          homeSpaceId: ctx.defaultSpaceId,
           allPersonalSpaces: true,
           allTeamSpaces: true,
           integrationId: GMAIL_PACKAGE_ID,

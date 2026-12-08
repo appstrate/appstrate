@@ -55,7 +55,15 @@ describe("connection scope follows the owner; the client bounds where it serves"
     const b = await seedSpace({ orgId: ctx.orgId, name: "B" });
     spaceB = { orgId: ctx.orgId, spaceId: b.id };
     member = { type: "user", id: ctx.user.id };
-    await seedPackage({ id: INTEGRATION, orgId: ctx.orgId, type: "integration", source: "local" });
+    // Homed in a third space, so a client can reach A or B alone.
+    const home = await seedSpace({ orgId: ctx.orgId, name: "Home" });
+    await seedPackage({
+      id: INTEGRATION,
+      orgId: ctx.orgId,
+      homeSpaceId: home.id,
+      type: "integration",
+      source: "local",
+    });
   });
 
   const client = (
@@ -82,8 +90,8 @@ describe("connection scope follows the owner; the client bounds where it serves"
 
   it("a member's connection is org-scoped whatever client minted it", async () => {
     const wholeOrg = await client({ access: WHOLE_ORG_ACCESS, isDefault: true });
-    const homeOnlyA = await client({ homeSpaceId: spaceA.spaceId });
-    const homeOnlyB = await client({ homeSpaceId: spaceB.spaceId });
+    const onlyA = await client({ access: { spaceIds: [spaceA.spaceId] } });
+    const onlyB = await client({ access: { spaceIds: [spaceB.spaceId] } });
     const endUser = await seedEndUser({ orgId: ctx.orgId, spaceId: spaceA.spaceId });
 
     for (const [scope, ref] of [
@@ -91,8 +99,8 @@ describe("connection scope follows the owner; the client bounds where it serves"
       [spaceA, wholeOrg],
       [spaceA, undefined],
       [spaceB, SYSTEM_ID],
-      [spaceA, homeOnlyA],
-      [spaceB, homeOnlyB],
+      [spaceA, onlyA],
+      [spaceB, onlyB],
     ] as const) {
       const row = await connect(scope, member, ref);
       expect(row.scope, `${scope.spaceId} ${ref}`).toBe("org");
@@ -104,14 +112,14 @@ describe("connection scope follows the owner; the client bounds where it serves"
     const [row] = await db
       .select()
       .from(ic)
-      .where(and(isNotNull(ic.clientRef), eq(ic.clientRef, homeOnlyB)));
+      .where(and(isNotNull(ic.clientRef), eq(ic.clientRef, onlyB)));
     expect(row).toMatchObject({ originSpaceId: spaceB.spaceId, spaceId: null });
   });
 
   it("a reconnect through another client keeps the scope and restamps the client", async () => {
-    const homeOnlyA = await client({ homeSpaceId: spaceA.spaceId });
+    const onlyA = await client({ access: { spaceIds: [spaceA.spaceId] } });
     const wholeOrg = await client({ access: WHOLE_ORG_ACCESS, isDefault: true });
-    const first = await connect(spaceA, member, homeOnlyA);
+    const first = await connect(spaceA, member, onlyA);
     expect(first.scope).toBe("org");
 
     const reconnected = await connect(spaceA, member, wholeOrg, first.id);
@@ -126,8 +134,8 @@ describe("connection scope follows the owner; the client bounds where it serves"
   });
 
   it("a client that does not reach the space cannot mint a connection there (409 client_reach_too_narrow)", async () => {
-    const homeOnlyB = await client({ homeSpaceId: spaceB.spaceId });
-    await expect(connect(spaceA, member, homeOnlyB)).rejects.toMatchObject({
+    const onlyB = await client({ access: { spaceIds: [spaceB.spaceId] } });
+    await expect(connect(spaceA, member, onlyB)).rejects.toMatchObject({
       status: 409,
       code: "client_reach_too_narrow",
       extensions: { space_ids: [spaceA.spaceId] },
@@ -135,19 +143,19 @@ describe("connection scope follows the owner; the client bounds where it serves"
     expect(await db.select().from(ic)).toHaveLength(0);
 
     // The same client mints in the space it reaches.
-    expect((await connect(spaceB, member, homeOnlyB)).scope).toBe("org");
+    expect((await connect(spaceB, member, onlyB)).scope).toBe("org");
   });
 
   it("refuses restamping an org-scoped connection through a client that misses a space it is used in", async () => {
-    const homeOnlyA = await client({ homeSpaceId: spaceA.spaceId });
-    const homeOnlyB = await client({ homeSpaceId: spaceB.spaceId });
-    const row = await connect(spaceA, member, homeOnlyA);
+    const onlyA = await client({ access: { spaceIds: [spaceA.spaceId] } });
+    const onlyB = await client({ access: { spaceIds: [spaceB.spaceId] } });
+    const row = await connect(spaceA, member, onlyA);
 
-    await expect(connect(spaceA, member, homeOnlyB, row.id)).rejects.toMatchObject({
+    await expect(connect(spaceA, member, onlyB, row.id)).rejects.toMatchObject({
       status: 409,
       code: "client_reach_too_narrow",
     });
     const [after] = await db.select().from(ic).where(eq(ic.id, row.id));
-    expect(after).toMatchObject({ spaceId: null, clientRef: homeOnlyA });
+    expect(after).toMatchObject({ spaceId: null, clientRef: onlyA });
   });
 });

@@ -54,9 +54,8 @@ const delivery = httpHeaderDelivery({
 
 let ctx: TestContext;
 
-/** A client homed in `homeSpaceId` (the default space when omitted), home-only unless `wholeOrg`. */
+/** A client reaching the integration's home (the default space) alone unless `wholeOrg` or `access`. */
 function seedClient(opts: {
-  homeSpaceId?: string;
   wholeOrg?: boolean;
   access?: SeedClientAccess;
   clientId: string | null;
@@ -163,10 +162,7 @@ describe("an administrator chooses the client of a connect", () => {
 
   it("connects through a space client that is not the space's choice: the connection stays in the space", async () => {
     await seedClient({ wholeOrg: true, clientId: "org-default", isDefault: true });
-    const spaceClient = await seedClient({
-      homeSpaceId: ctx.defaultSpaceId,
-      clientId: "space-own",
-    });
+    const spaceClient = await seedClient({ clientId: "space-own" });
     const res = await post("oauth2", authHeaders(ctx), { client_ref: spaceClient });
     expect(res.status).toBe(200);
     const record = await stateRecord(res);
@@ -180,10 +176,7 @@ describe("an administrator chooses the client of a connect", () => {
       clientId: "org-default",
       isDefault: true,
     });
-    const spaceClient = await seedClient({
-      homeSpaceId: ctx.defaultSpaceId,
-      clientId: "space-own",
-    });
+    const spaceClient = await seedClient({ clientId: "space-own" });
     const row = await seedRow(ctx.defaultSpaceId, ctx.user.id, orgDefault);
     const res = await post("oauth2", authHeaders(ctx), {
       connection_id: row.id,
@@ -199,10 +192,7 @@ describe("an administrator chooses the client of a connect", () => {
   it("reconnects a member's org-scoped row through a client reaching every space it is used in, and refuses a narrower one (409)", async () => {
     await seedClient({ wholeOrg: true, clientId: "org-default", isDefault: true });
     const orgOther = await seedClient({ wholeOrg: true, clientId: "org-other" });
-    const spaceClient = await seedClient({
-      homeSpaceId: ctx.defaultSpaceId,
-      clientId: "space-own",
-    });
+    const spaceClient = await seedClient({ clientId: "space-own" });
     const other = await seedSpace({ orgId: ctx.orgId, name: "Other" });
     const row = await seedRow(null, ctx.user.id);
     await seedShares(row.id, [other.id]);
@@ -236,10 +226,7 @@ describe("an administrator chooses the client of a connect", () => {
 
   it("lets a space client reconnect a member's org-scoped row used in its space alone", async () => {
     await seedClient({ wholeOrg: true, clientId: "org-default", isDefault: true });
-    const spaceClient = await seedClient({
-      homeSpaceId: ctx.defaultSpaceId,
-      clientId: "space-own",
-    });
+    const spaceClient = await seedClient({ clientId: "space-own" });
     const row = await seedRow(null, ctx.user.id);
     const res = await post("oauth2", authHeaders(ctx), {
       connection_id: row.id,
@@ -388,24 +375,26 @@ describe("which client may be chosen", () => {
     expect(JSON.stringify(await res.json())).toContain("client_ref");
   });
 
-  it("refuses another space's client on both doors (400 on client_ref)", async () => {
+  it("refuses a client that does not reach the space on both doors (400 on client_ref)", async () => {
     await seedClient({ wholeOrg: true, clientId: "org-default", isDefault: true });
     const other = await seedSpace({ orgId: ctx.orgId, name: "Other" });
-    const foreign = await seedClient({ homeSpaceId: other.id, clientId: "other-space" });
+    await seedSpacePackage(other.id, INTEGRATION);
+    const homeOnly = await seedClient({ clientId: "home-only" });
+    const inOther = authHeaders({ ...ctx, defaultSpaceId: other.id });
     for (const door of ["oauth2", "session"] as const) {
-      const res = await post(door, authHeaders(ctx), { client_ref: foreign });
+      const res = await post(door, inOther, { client_ref: homeOnly });
       expect([door, res.status]).toEqual([door, 400]);
       expect(JSON.stringify(await res.json())).toContain("client_ref");
     }
   });
 
   it("without a choice, connects through the one client reaching the space and refuses with two (409)", async () => {
-    await seedClient({ homeSpaceId: ctx.defaultSpaceId, clientId: "space-own" });
+    await seedClient({ clientId: "space-own" });
     const own = (await db.select().from(integrationOauthClients))[0]!.id;
     const single = await post("oauth2", authHeaders(ctx), {});
     expect(single.status).toBe(200);
     expect((await stateRecord(single))?.integration?.clientRef).toBe(own);
-    await seedClient({ homeSpaceId: ctx.defaultSpaceId, clientId: "space-other" });
+    await seedClient({ clientId: "space-other" });
     const res = await post("oauth2", authHeaders(ctx), {});
     expect(res.status).toBe(409);
     expect(((await res.json()) as { code: string }).code).toBe("oauth_client_default_missing");
