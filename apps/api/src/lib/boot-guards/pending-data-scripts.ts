@@ -29,6 +29,15 @@ async function count(database: PendingDatabase, query: SQL): Promise<number> {
 }
 
 /**
+ * Over `packages p`: the deployment activates the package in a space with no row and no offer
+ * (`isActiveByDefault`, `services/package-activation.ts`), read from the stored manifest, as
+ * beta.74 and the release both decide it. Imported by `scripts/migration/0069`; deleted with the
+ * `0070` entry.
+ */
+export const UPGRADE_ACTIVE_BY_DEFAULT = sql`(p.source = 'system' AND (p.type <> 'integration'
+  OR jsonb_typeof(p.draft_manifest -> '_meta' -> ${PLATFORM_META_KEY}::text) IS NOT DISTINCT FROM 'object'))`;
+
+/**
  * The rows `scripts/migration/0070-settle-space-reach.ts` settles, which it imports: the `0070`
  * entry counts exactly what the script clears. Deleted with that entry.
  */
@@ -43,10 +52,10 @@ export const SPACE_REACH_ROWS = {
    * share of a connection whose team axis covers it. */
   axisConnectionShare: sql`(c.all_team_spaces AND s.owner_user_id IS NULL)`,
   /** Over `space_packages sp`, `packages p`, `spaces s`: a personal-space row of a system
-   * integration not bound to the runtime that does not stand on an offer. */
-  unflagged: sql`(NOT sp.placed_by_offer AND p.source = 'system' AND p.type = 'integration'
-    AND s.owner_user_id IS NOT NULL AND p.home_space_id IS DISTINCT FROM s.id
-    AND jsonb_typeof(p.draft_manifest -> '_meta' -> ${PLATFORM_META_KEY}::text) IS DISTINCT FROM 'object')`,
+   * package not active by default (an integration not bound to the runtime) that does not stand
+   * on an offer. */
+  unflagged: sql`(NOT sp.placed_by_offer AND p.source = 'system' AND NOT ${UPGRADE_ACTIVE_BY_DEFAULT}
+    AND s.owner_user_id IS NOT NULL AND p.home_space_id IS DISTINCT FROM s.id)`,
 };
 
 /**
@@ -159,8 +168,9 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "integrations on no offer, so the other personal spaces do not get the integration its " +
       "members switched on, and withdrawing an offer would leave those rows in place.",
     removeWhen:
-      "the release after the one that ships `0070`: delete this entry, `SPACE_REACH_ROWS` and " +
-      "their test case, and the script with them (it imports `SPACE_REACH_ROWS`).",
+      "the release after the one that ships `0070`: delete this entry, `SPACE_REACH_ROWS`, " +
+      "`UPGRADE_ACTIVE_BY_DEFAULT` and their test case, and scripts `0069` and `0070` with them " +
+      "(they import them).",
   },
 ];
 

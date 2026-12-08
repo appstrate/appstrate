@@ -35,13 +35,13 @@ DECLARE
     SELECT count(*) FROM "integration_oauth_clients" WHERE "auto_provisioned" AND "is_default"
   );
 BEGIN
-  IF available_offers > 0 OR duplicate_adoptions > 0 OR space_client_connections > 0 OR auto_default_clients > 0 THEN
-    RAISE EXCEPTION '% offer(s) in the retired mode available, % platform client(s) adopted by both an organization and its default space, % member connection(s) scoped to the space whose client minted them, % auto-provisioned client(s) flagged default: run scripts/migration/0069-prepare-space-reach.ts --apply with this release (app stopped), then migrate again',
-      available_offers, duplicate_adoptions, space_client_connections, auto_default_clients;
-  END IF;
   IF space_auto_clients > 0 OR space_default_clients > 0 THEN
     RAISE EXCEPTION '% auto-provisioned and % default OAuth client(s) in a space tier: this database is below the upgrade floor v1.0.0-beta.74 with its data scripts run (0043 and 0065, at tag v1.0.0-beta.74)',
       space_auto_clients, space_default_clients;
+  END IF;
+  IF available_offers > 0 OR duplicate_adoptions > 0 OR space_client_connections > 0 OR auto_default_clients > 0 THEN
+    RAISE EXCEPTION '% offer(s) in the retired mode available, % platform client(s) adopted by both an organization and its default space, % member connection(s) scoped to the space whose client minted them, % auto-provisioned client(s) flagged default: run scripts/migration/0069-prepare-space-reach.ts --apply with this release (app stopped), then migrate again',
+      available_offers, duplicate_adoptions, space_client_connections, auto_default_clients;
   END IF;
 END $$;--> statement-breakpoint
 ALTER TABLE "org_package_offers" ADD COLUMN "all_personal_spaces" boolean DEFAULT true NOT NULL;--> statement-breakpoint

@@ -7,19 +7,23 @@
  * organization a user's connection a space's own client made there, and unflags an
  * auto-provisioned client flagged default, so drizzle `0126`, `0127` and `0128` then apply. What
  * the team axis leaves chosen one by one and the unflagged system rows are left as they are, for
- * script `0070` after `0128`: the chain ends with it and the boot guard cleared.
+ * script `0070` after `0128`: the chain ends with it and the boot guard cleared. The migrations are
+ * applied by the platform's own migrators: drizzle's for PostgreSQL, the boot's for PGlite.
  */
 
 import { describe, expect, it } from "bun:test";
+import { SQL } from "bun";
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { integrationConnections } from "@appstrate/db/schema";
 import { PENDING_DATA_SCRIPTS } from "../../apps/api/src/lib/boot-guards/pending-data-scripts.ts";
 import { usableInSpace } from "../../apps/api/src/services/connection-reach.ts";
+import { describeRequiresPostgres } from "../../apps/api/test/helpers/tier.ts";
 import {
-  applyJournalFiles,
   floorDataDir,
   inspectDataDir,
+  migrateEmbedded,
+  migratePostgres,
   rows,
   runMigrationScript,
   useTempDirs,
@@ -28,12 +32,16 @@ import {
 const SCRIPT = new URL("../migration/0069-prepare-space-reach.ts", import.meta.url).pathname;
 const SETTLE = new URL("../migration/0070-settle-space-reach.ts", import.meta.url).pathname;
 const SETTLE_ENTRY = PENDING_DATA_SCRIPTS.find((e) => e.after === "0128")!;
-const RELEASE_MIGRATIONS = [
-  "0126_integration_clients_and_model_connections",
-  "0127_space_package_run_size",
-  "0128_space_reach",
-];
 const FLOOR = "0125_space_package_oauth_client_defaults";
+const RELEASE = "0128_space_reach";
+const BELOW_FLOOR = "this database is below the upgrade floor v1.0.0-beta.74";
+/** A migrator's refusal: drizzle's names the failed query and keeps the database's error as `cause`. */
+const refusal = (error: unknown) => {
+  const { message, cause } = error as Error & { cause?: Error };
+  return `${message}\n${cause?.message ?? ""}`;
+};
+const NEW_0126_COLUMN = `SELECT 1 FROM information_schema.columns
+  WHERE table_name = 'integration_oauth_clients' AND column_name = 'last_refresh_error'`;
 
 const ORG = "e0000000-0000-4000-8000-000000000069";
 const OTHER_ORG = "e0000000-0000-4000-8000-000000000169";
@@ -137,8 +145,12 @@ const FIXTURE = `
 const tempDir = useTempDirs();
 const floorDatabase = (through: string, fixture: string) =>
   floorDataDir({ through, fixture, dir: tempDir("pglite-0069-") });
-const run = (dataDir: string, apply: boolean, script = SCRIPT) =>
-  runMigrationScript(script, dataDir, { apply, cwd: tempDir("cwd-0069-") });
+const run = (dataDir: string, apply: boolean, script = SCRIPT, exitCode = 0) =>
+  runMigrationScript(
+    script,
+    { PGLITE_DATA_DIR: dataDir },
+    { apply, cwd: tempDir("cwd-0069-"), exitCode },
+  );
 const query = (dataDir: string, sql: string) =>
   inspectDataDir(dataDir, (pg) => rows<Record<string, unknown>>(pg, sql));
 
@@ -342,7 +354,7 @@ describe("0069 — prepare the space reach", () => {
   it("then drizzle 0126–0128 apply, the boot guard refuses until 0070 has settled the team axis and the personal system rows", async () => {
     const dataDir = await floorDatabase(FLOOR, FIXTURE);
     run(dataDir, true);
-    await applyJournalFiles(dataDir, RELEASE_MIGRATIONS);
+    await migrateEmbedded(dataDir, RELEASE);
     // `0128` homes the organization's adoption in the default space without a duplicate.
     expect(
       await query(dataDir, "SELECT id, home_space_id FROM integration_oauth_clients ORDER BY id"),
@@ -465,51 +477,52 @@ describe("0069 — prepare the space reach", () => {
     expect(await usable(TEAM_ON)).toBe(true);
   }, 60_000);
 
-  it("without it, drizzle 0128 refuses and the database stays at 0125: 0126–0128 apply in one transaction", async () => {
+  it("on an embedded database the boot's migrator commits one file at a time: a refused 0128 leaves 0126 and 0127 applied; 0069 then lets 0128 apply", async () => {
     const dataDir = await floorDatabase(FLOOR, FIXTURE);
-    const refused = await applyJournalFiles(dataDir, RELEASE_MIGRATIONS).catch((e: Error) => e);
-    expect((refused as Error).message).toContain(
+    const refused = await migrateEmbedded(dataDir, RELEASE).catch((e: unknown) => e);
+    expect(refusal(refused)).toContain(
       "5 offer(s) in the retired mode available, 1 platform client(s) adopted by both an organization and its default space, 2 member connection(s) scoped to the space whose client minted them, 0 auto-provisioned client(s) flagged default: run scripts/migration/0069-prepare-space-reach.ts",
     );
-    // `0126` adds this column: rolled back with the refusal.
-    expect(
-      await query(
-        dataDir,
-        `SELECT 1 FROM information_schema.columns
-         WHERE table_name = 'integration_oauth_clients' AND column_name = 'last_refresh_error'`,
-      ),
-    ).toEqual([]);
-    expect(await query(dataDir, OFFERS)).toEqual(
-      offers((id) => (id === ON ? "on_by_default" : "available")),
-    );
-  }, 60_000);
-
-  it("on an embedded database (one transaction per file) a refused 0128 leaves 0126 and 0127 applied; 0069 then lets 0128 apply", async () => {
-    const dataDir = await floorDatabase(FLOOR, FIXTURE);
-    await applyJournalFiles(dataDir, [RELEASE_MIGRATIONS[0]!]);
-    await applyJournalFiles(dataDir, [RELEASE_MIGRATIONS[1]!]);
-    const refused = await applyJournalFiles(dataDir, [RELEASE_MIGRATIONS[2]!]).catch(
-      (e: Error) => e,
-    );
-    expect((refused as Error).message).toContain(
-      "run scripts/migration/0069-prepare-space-reach.ts",
-    );
-    expect(
-      await query(
-        dataDir,
-        `SELECT 1 FROM information_schema.columns
-         WHERE table_name = 'integration_oauth_clients' AND column_name = 'last_refresh_error'`,
-      ),
-    ).toHaveLength(1);
+    const lastApplied = `SELECT hash FROM "__drizzle_migrations" ORDER BY id DESC LIMIT 1`;
+    expect(await query(dataDir, lastApplied)).toEqual([{ hash: "0127_space_package_run_size" }]);
+    expect(await query(dataDir, NEW_0126_COLUMN)).toHaveLength(1);
 
     run(dataDir, true);
-    await applyJournalFiles(dataDir, [RELEASE_MIGRATIONS[2]!]);
+    await migrateEmbedded(dataDir, RELEASE);
+    expect(await query(dataDir, lastApplied)).toEqual([{ hash: RELEASE }]);
     expect(
       await query(dataDir, "SELECT id, home_space_id FROM integration_oauth_clients ORDER BY id"),
     ).toEqual([
       { id: ORG_ADOPTION, home_space_id: HOME },
       { id: TEAM_ADOPTION, home_space_id: TEAM },
     ]);
+  }, 60_000);
+
+  it("below the beta.74 floor, 0069 refuses first and writes nothing, and drizzle 0128 names the floor first", async () => {
+    const dataDir = await floorDatabase(
+      FLOOR,
+      `INSERT INTO organizations (id, name, slug) VALUES ('${ORG}', 'Mig 0069', 'mig0069');
+      INSERT INTO spaces (id, org_id, name, is_default) VALUES
+        ('${HOME}', '${ORG}', 'Home', true), ('${TEAM}', '${ORG}', 'Team', false);
+      INSERT INTO packages (id, org_id, type, home_space_id) VALUES ('${SKILL}', '${ORG}', 'skill', '${HOME}');
+      INSERT INTO packages (id, type) VALUES ('${GMAIL}', 'integration');
+      INSERT INTO org_package_offers (org_id, package_id, mode) VALUES ('${ORG}', '${SKILL}', 'available');
+      INSERT INTO integration_oauth_clients
+        (id, org_id, space_id, integration_package_id, auth_key, client_id, client_secret_encrypted, is_default)
+      VALUES ('${TEAM_ADOPTION}', '${ORG}', '${TEAM}', '${GMAIL}', 'primary', 'team-app', 'x', true);`,
+    );
+    const floor = `0 auto-provisioned and 1 default OAuth client(s) in a space tier: ${BELOW_FLOOR}`;
+    for (const apply of [false, true]) {
+      expect(run(dataDir, apply, SCRIPT, 1).at(-1)).toBe(
+        `0069: FAILED, nothing committed — ${floor} with its data scripts run (0043 and 0065, at tag v1.0.0-beta.74)`,
+      );
+    }
+    expect(await query(dataDir, OFFERS)).toEqual([{ package_id: SKILL, mode: "available" }]);
+    expect(await query(dataDir, "SELECT 1 FROM audit_events")).toHaveLength(0);
+
+    const message = refusal(await migrateEmbedded(dataDir, RELEASE).catch((e: unknown) => e));
+    expect(message).toContain(floor);
+    expect(message).not.toContain("run scripts/migration/0069");
   }, 60_000);
 
   it("drizzle 0128 refuses a connection scoped to its client's space alone, until 0069 widens it", async () => {
@@ -529,12 +542,12 @@ describe("0069 — prepare the space reach", () => {
       VALUES ('${MADE_IN_TEAM}', '${GMAIL}', 'primary', 'acct', '${ORG}', '${TEAM}', '${USER}',
         'x', 'Gmail', '${TEAM_ADOPTION}');`,
     );
-    const refused = await applyJournalFiles(dataDir, RELEASE_MIGRATIONS).catch((e: Error) => e);
-    expect((refused as Error).message).toContain(
+    const refused = await migrateEmbedded(dataDir, RELEASE).catch((e: unknown) => e);
+    expect(refusal(refused)).toContain(
       "0 offer(s) in the retired mode available, 0 platform client(s) adopted by both an organization and its default space, 1 member connection(s) scoped to the space whose client minted them",
     );
     expect(run(dataDir, true).at(-1)).toBe("0069: APPLIED — committed.");
-    await applyJournalFiles(dataDir, RELEASE_MIGRATIONS);
+    await migrateEmbedded(dataDir, RELEASE);
     expect(
       await query(dataDir, `SELECT space_id, origin_space_id, label FROM integration_connections`),
     ).toEqual([{ space_id: null, origin_space_id: TEAM, label: "Gmail" }]);
@@ -585,8 +598,8 @@ describe("0069 — prepare the space reach", () => {
          token_endpoint_auth_method, auto_provisioned, issuer, is_default)
       VALUES ('${ORG}', NULL, '${GMAIL}', 'primary', 'auto', '', 'none', true, 'https://as.example.com', true);`,
     );
-    const refused = await applyJournalFiles(dataDir, RELEASE_MIGRATIONS).catch((e: Error) => e);
-    expect((refused as Error).message).toContain(
+    const refused = await migrateEmbedded(dataDir, RELEASE).catch((e: unknown) => e);
+    expect(refusal(refused)).toContain(
       "1 auto-provisioned client(s) flagged default: run scripts/migration/0069-prepare-space-reach.ts",
     );
     const lines = run(dataDir, true);
@@ -594,17 +607,64 @@ describe("0069 — prepare the space reach", () => {
       "offers turned on_by_default: 0, switched-off rows written: 0, adoptions merged: 0, connections re-pointed: 0, space choices rewritten: 0, connections widened: 0, auto-provisioned clients unflagged: 1",
     );
     expect(lines.at(-1)).toBe("0069: APPLIED — committed.");
-    await applyJournalFiles(dataDir, RELEASE_MIGRATIONS);
+    await migrateEmbedded(dataDir, RELEASE);
     expect(await query(dataDir, "SELECT is_default FROM integration_oauth_clients")).toEqual([
       { is_default: false },
     ]);
   }, 60_000);
 
   it("on a database past drizzle 0128 says so and writes nothing", async () => {
-    const lines = run(await floorDatabase("0128_space_reach", ""), true);
+    const dataDir = await floorDatabase(FLOOR, "");
+    await migrateEmbedded(dataDir, RELEASE);
+    const lines = run(dataDir, true);
     expect(lines.at(-1)).toBe(
       "0069: nothing to do — drizzle 0128 is applied (`org_package_offers.mode` is gone).",
     );
     expect(lines.join("\n")).not.toContain("APPLIED");
   }, 60_000);
+});
+
+describeRequiresPostgres("0069 — on PostgreSQL", () => {
+  it("without it, drizzle's migrator refuses 0128 and leaves the database at 0125, applying 0126–0128 in one transaction; after it, they apply", async () => {
+    const name = `mig_0069_${crypto.randomUUID().replaceAll("-", "")}`;
+    const admin = new SQL(process.env.DATABASE_URL!);
+    await admin.unsafe(`CREATE DATABASE "${name}"`);
+    const target = new URL(process.env.DATABASE_URL!);
+    target.pathname = `/${name}`;
+    const url = target.toString();
+    const pg = new SQL(url);
+    try {
+      await migratePostgres(url, FLOOR);
+      await pg.unsafe(FIXTURE);
+      const applied = () =>
+        pg.unsafe(`SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`);
+      const [atFloor] = await applied();
+
+      const refused = await migratePostgres(url, RELEASE).catch((e: unknown) => e);
+      expect(refusal(refused)).toContain(
+        "5 offer(s) in the retired mode available, 1 platform client(s) adopted by both an organization and its default space, 2 member connection(s) scoped to the space whose client minted them, 0 auto-provisioned client(s) flagged default: run scripts/migration/0069-prepare-space-reach.ts",
+      );
+      expect(await applied()).toEqual([atFloor]);
+      expect(await pg.unsafe(NEW_0126_COLUMN)).toHaveLength(0);
+
+      const lines = runMigrationScript(
+        SCRIPT,
+        { DATABASE_URL: url },
+        { apply: true, cwd: tempDir("cwd-0069-") },
+      );
+      expect(lines).toContain(SUMMARY);
+      await migratePostgres(url, RELEASE);
+      expect(await applied()).toEqual([{ n: atFloor.n + 3 }]);
+      expect(
+        await pg.unsafe("SELECT id, home_space_id FROM integration_oauth_clients ORDER BY id"),
+      ).toEqual([
+        { id: ORG_ADOPTION, home_space_id: HOME },
+        { id: TEAM_ADOPTION, home_space_id: TEAM },
+      ]);
+    } finally {
+      await pg.close();
+      await admin.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+      await admin.close();
+    }
+  }, 120_000);
 });

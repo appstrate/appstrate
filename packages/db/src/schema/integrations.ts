@@ -18,9 +18,9 @@
  *     `identityClaims` JSONB and `accountId` discriminator.
  *
  *   - A connection belongs to an organization: a member's session row is
- *     org-scoped; a delegated, space-confined or end-user row, and a row of a
- *     default-space adoption that the upgrade script `0069` merged, is scoped to
- *     its space (docs/architecture/SPACES.md, "Connections"). Every row serves
+ *     org-scoped; a delegated, space-confined or end-user row is scoped to its
+ *     space, and a space-scoped row serves that space alone, whoever owns it
+ *     (docs/architecture/SPACES.md, "Connections"). Every row serves
  *     only where its minting client reaches
  *     (`apps/api/src/services/connection-reach.ts`). The owner is either a
  *     dashboard user (`userId`) or a headless end-user (`endUserId`), enforced
@@ -69,9 +69,8 @@ export const integrationConnections = pgTable(
       .notNull()
       .references(() => organizations.id, { onDelete: "cascade" }),
     /**
-     * NULL = org scope (a member's session row); else the only space this row serves (a
-     * delegated, space-confined, end-user or merged-adoption row). Either way bounded by its
-     * minting client's reach.
+     * NULL = org scope (a member's session row); else the only space this row serves, whoever
+     * owns it. Either way bounded by its minting client's reach.
      */
     spaceId: text("space_id").references(() => spaces.id, { onDelete: "cascade" }),
     /** Org scope only: the space it was connected from, in the row's own org (composite FK below). */
@@ -154,7 +153,10 @@ export const integrationConnections = pgTable(
     // gymnastics. Never empty and unique per owner (`idx_integration_conn_owner_label`);
     // the resolver disambiguates a bound set holding two owners' equal labels.
     label: text("label").notNull(),
-    /** Shared with every current and future team space, while the owner administers the org. */
+    /**
+     * Shared with every current and future team space its minting client reaches, while the owner
+     * administers the org.
+     */
     allTeamSpaces: boolean("all_team_spaces").notNull().default(false),
     // Read only by scripts/migration/0044 and the `0044` entry of
     // `PENDING_DATA_SCRIPTS` (apps/api/src/lib/boot-guards/pending-data-scripts.ts); no code writes

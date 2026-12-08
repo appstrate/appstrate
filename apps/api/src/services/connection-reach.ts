@@ -2,9 +2,9 @@
 
 /**
  * Where an `integration_connections` row may be used. An org-scoped row (`space_id` NULL: a
- * member's session row) serves every space of its org; a space-scoped row (delegated,
- * space-confined, end-user, or merged by the upgrade script `0069`: docs/architecture/SPACES.md,
- * "Connections") serves its space only. Each is bounded by the reach of the client that minted it (`client_ref`,
+ * member's session row) serves every space of its org; a space-scoped row, whoever owns it
+ * (delegated, space-confined, end-user: docs/architecture/SPACES.md, "Connections"), serves its
+ * space only. Each is bounded by the reach of the client that minted it (`client_ref`,
  * `services/oauth-client-reach.ts`): a row never serves a space its client does not reach. Within
  * that reach, an actor uses their own rows and the rows shared into the space;
  * `block_user_connections` restricts their own rows to the shared ones and those made in the space

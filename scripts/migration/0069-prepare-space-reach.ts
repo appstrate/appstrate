@@ -3,9 +3,10 @@
 
 /**
  * 0069 — prepare the data drizzle `0128` reshapes (#2569, #2578). Run with this release's image (or
- * checkout), app stopped, `pg_dump` taken, against a database still at drizzle `0125` (beta.74's
- * last), BEFORE the migrations: `0128` refuses to apply while a step below has work left. Upgrade
- * order, rollback and staging: scripts/migration/README.md, "0069".
+ * checkout), app stopped, `pg_dump` taken, against a database still before `0128` (at `0125`,
+ * beta.74's last, or at `0127` on an embedded database), BEFORE `0128`: it refuses to apply while a
+ * step below has work left. Below the beta.74 floor, this script refuses first, writing nothing.
+ * Upgrade order, rollback and staging: scripts/migration/README.md, "0069".
  *
  *   set -a && . ./.env && set +a && bun scripts/migration/0069-prepare-space-reach.ts [--apply]
  *
@@ -32,20 +33,11 @@
 import { parseArgs } from "node:util";
 import { sql } from "drizzle-orm";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { PLATFORM_META_KEY } from "@appstrate/core/integration";
 import { dedupeLabel } from "@appstrate/core/dedupe-label";
 import { CONNECTION_LABEL_MAX } from "../../apps/api/src/lib/connection-label.ts";
 import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-target.ts";
 
 class DryRunRollback extends Error {}
-
-/** `isActiveByDefault` (`services/package-activation.ts`), identical in beta.74 and the release. */
-const ACTIVE_BY_DEFAULT = sql`(p.source = 'system' AND (p.type <> 'integration'
-  OR jsonb_typeof(p.draft_manifest -> '_meta' -> ${PLATFORM_META_KEY}::text) IS NOT DISTINCT FROM 'object'))`;
-
-/** The release's `offerOnlyRow` for `p` in `s`, under an offer that reaches every space. */
-const PLACED_BY_OFFER = sql`(p.home_space_id IS DISTINCT FROM s.id AND (p.source IS DISTINCT FROM 'system'
-  OR (s.owner_user_id IS NOT NULL AND NOT ${ACTIVE_BY_DEFAULT})))`;
 
 async function runPrepareSpaceReach(options: {
   apply: boolean;
@@ -55,6 +47,11 @@ async function runPrepareSpaceReach(options: {
   let noop = false;
   // Imported here: `@appstrate/db/client` opens its database on import, after the entry guard.
   const { db, toRows } = await import("@appstrate/db/client");
+  const { UPGRADE_ACTIVE_BY_DEFAULT } =
+    await import("../../apps/api/src/lib/boot-guards/pending-data-scripts.ts");
+  /** The release's `offerOnlyRow` for `p` in `s`, under an offer that reaches every space. */
+  const PLACED_BY_OFFER = sql`(p.home_space_id IS DISTINCT FROM s.id AND (p.source IS DISTINCT FROM 'system'
+    OR (s.owner_user_id IS NOT NULL AND NOT ${UPGRADE_ACTIVE_BY_DEFAULT})))`;
   out(await describeDatabaseTarget());
 
   try {
@@ -73,6 +70,19 @@ async function runPrepareSpaceReach(options: {
         return;
       }
 
+      // `0128`'s floor counts, refused before anything else as `0128` refuses them.
+      const [floor] = toRows<{ auto: number; defaults: number }>(
+        await tx.execute(sql`SELECT
+            count(*) FILTER (WHERE space_id IS NOT NULL AND auto_provisioned)::int AS auto,
+            count(*) FILTER (WHERE space_id IS NOT NULL AND is_default)::int AS defaults
+          FROM integration_oauth_clients`),
+      );
+      if (floor!.auto > 0 || floor!.defaults > 0) {
+        throw new Error(
+          `${floor!.auto} auto-provisioned and ${floor!.defaults} default OAuth client(s) in a space tier: this database is below the upgrade floor v1.0.0-beta.74 with its data scripts run (0043 and 0065, at tag v1.0.0-beta.74)`,
+        );
+      }
+
       const turned = toRows<{ org_id: string; package_id: string; space_ids: string[] }>(
         await tx.execute(sql`WITH written AS (
             INSERT INTO space_packages (space_id, package_id, enabled, placed_by_offer)
@@ -81,7 +91,7 @@ async function runPrepareSpaceReach(options: {
             JOIN packages p ON p.id = o.package_id
             JOIN spaces s ON s.org_id = o.org_id
             WHERE o.mode = 'available'
-              AND NOT ${ACTIVE_BY_DEFAULT}
+              AND NOT ${UPGRADE_ACTIVE_BY_DEFAULT}
               AND NOT EXISTS (SELECT 1 FROM space_packages sp
                 WHERE sp.space_id = s.id AND sp.package_id = p.id)
             RETURNING space_id, package_id
