@@ -224,9 +224,9 @@ function governsIntegration(governor: ClientGovernor, homeSpaceId: string | null
 }
 
 /**
- * Why `governor` may not move the home of `packageId`, an integration with OAuth clients, from
- * `move.from` to `move.to`, `null` when it may: its clients' governor moves with the home and their
- * reach may narrow, so the move needs a governor of both homes.
+ * Why `governor` may not move the home of `packageId`, an integration, from `move.from` to
+ * `move.to`, `null` when it may: the home governs the integration's OAuth clients, present or
+ * future, and their reach may narrow, so the move needs a governor of both homes.
  */
 export function homeMoveRefusal(
   governor: ClientGovernor,
@@ -235,7 +235,7 @@ export function homeMoveRefusal(
 ): string | null {
   return governsIntegration(governor, move.from) && governsIntegration(governor, move.to)
     ? null
-    : `Moving '${packageId}' moves its OAuth clients: it requires 'integrations:configure' in both its current and its new home space.`;
+    : `Moving the home of integration '${packageId}' moves the governance of its OAuth clients: it requires 'integrations:configure' in both its current and its new home space.`;
 }
 
 /**

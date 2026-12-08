@@ -1946,10 +1946,10 @@ export function createPackagesRouter() {
                 keep: body.keep_in_previous_home,
               })
             : null;
-        // Its clients' governor moves with the home and their reach may narrow: an integration
-        // with clients moves only for a governor of both homes.
+        // An integration's home governs its OAuth clients, present or future: it moves only for a
+        // governor of both homes.
         const refusal =
-          following && following.clients.length > 0 && clientGovernor
+          following && following.from !== following.to && clientGovernor
             ? homeMoveRefusal(clientGovernor, packageId, following)
             : null;
         if (refusal !== null) {

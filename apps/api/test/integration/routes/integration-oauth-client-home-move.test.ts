@@ -324,16 +324,15 @@ describe("PUT /api/packages/{scope}/{name}/home of an integration", () => {
     ).toEqual([spaceB, spaceB]);
   });
 
-  it("with OAuth clients, requires integrations:configure in both homes (403), on top of the write permission", async () => {
-    const writer = await memberContext(ctx, "member");
-    for (const spaceId of [spaceA, spaceB]) {
-      await seedSpaceGrant({
-        orgId: ctx.orgId,
-        spaceId,
-        userId: writer.user.id,
-        permissions: ["integrations:read", "integrations:write"],
-      });
-    }
+  it("requires integrations:configure in both homes (403), on top of the write permission, whatever its clients", async () => {
+    const grantBoth = async (permissions: string[]) => {
+      const member = await memberContext(ctx, "member");
+      for (const spaceId of [spaceA, spaceB]) {
+        await seedSpaceGrant({ orgId: ctx.orgId, spaceId, userId: member.user.id, permissions });
+      }
+      return member;
+    };
+    const writer = await grantBoth(["integrations:read", "integrations:write"]);
     const client = await seedClient("home-only");
 
     const refused = await moveHome(spaceB, false, writer);
@@ -342,8 +341,21 @@ describe("PUT /api/packages/{scope}/{name}/home of an integration", () => {
     expect(await chosenOf(client)).toEqual([]);
     expect(await clientAudits("package.home_space_changed")).toEqual([]);
 
+    // The home governs the clients it may get: a client-less integration asks the same.
     await db.delete(integrationOauthClients).where(eq(integrationOauthClients.id, client));
-    const moved = await moveHome(spaceB, false, writer);
+    const stillRefused = await moveHome(spaceB, false, writer);
+    expect(stillRefused.status, await stillRefused.clone().text()).toBe(403);
+    expect(((await stillRefused.json()) as { detail: string }).detail).toContain(
+      "'integrations:configure' in both its current and its new home space",
+    );
+    expect(await homeOfIntegration()).toBe(spaceA);
+
+    const governor = await grantBoth([
+      "integrations:read",
+      "integrations:write",
+      "integrations:configure",
+    ]);
+    const moved = await moveHome(spaceB, false, governor);
     expect(moved.status, await moved.clone().text()).toBe(200);
     expect(await homeOfIntegration()).toBe(spaceB);
   });
