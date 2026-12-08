@@ -193,6 +193,14 @@ describe("ReachEditor owner row", () => {
     expect(none.has("pick-empty")).toBe(true);
   });
 
+  it("stays alone under « every team space », with no search and no empty sentence", () => {
+    const keys = [...controls(withTeam({ all: true, rows: many })).keys()];
+    expect(keys.filter((key) => /^pick-s\d|^pick-spc/.test(key))).toEqual(["pick-spc_home"]);
+    expect(keys).not.toContain("pick-search");
+    expect(keys).not.toContain("pick-empty");
+    expect(html(withTeam({ all: true, rows: [OWNER, ...ROWS] }))).toContain("Qui modifie");
+  });
+
   it("is no empty list on its own", () => {
     expect(html(withTeam({ rows: [OWNER] }))).not.toContain(t("reach.team.none"));
   });

@@ -232,6 +232,19 @@ describe("AudienceReach owner row", () => {
     expect(out.indexOf(settingsFr["packages.homeTeam"])).toBeLessThan(out.indexOf(">hint<"));
   });
 
+  it("keeps the home row, with who edits and the members link, under every team space when nothing else switches", () => {
+    const locked = space("spc_home", { after: "viaOffer", verb: null, home: true });
+    const rows = [locked, space("spc_other", { after: "viaOffer", verb: null })];
+    const out = render(
+      <AudienceReach {...withHome({ plan: { ...plan, rows, chosen: EVERYONE } })} />,
+    );
+    expect(out).toContain('data-testid="audience-space-spc_home"');
+    expect(out).toContain(OWNER);
+    expect(out).toContain(settingsFr["packages.homeTeam"]);
+    expect(count(out, MEMBERS)).toBe(1);
+    expect(out).not.toContain("audience-space-spc_other");
+  });
+
   it("draws a personal home under the personal axis, ticked where it runs, locked, its sentence for the reader's own only", () => {
     const me = listed({ id: "spc_me", personal: true });
     const personal = (o: Partial<Props>) =>

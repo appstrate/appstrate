@@ -6,9 +6,6 @@ import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { FormBody } from "../form-modal";
 import { Modal } from "../modal";
 import { ReachEditor } from "../reach-editor";
-import { useSpaces } from "../../hooks/use-spaces";
-import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
-import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useNarrowingGate } from "../../hooks/use-narrowing-gate";
 import {
@@ -26,6 +23,7 @@ import {
   sameAccess,
   type ReachAccess,
 } from "../../lib/reach-axes";
+import { useIntegrationHome, type IntegrationHome } from "./use-integration-home";
 
 /**
  * « Gérer l'accès… » of one OAuth client: the personal spaces (none or all) and the team spaces
@@ -33,25 +31,25 @@ import {
  * ticked and locked (none for a platform integration), saved as one `PUT .../access` and
  * confirmed first when it narrows. Both axes of the organization are
  * `org-integrations:configure`'s; the chosen team spaces are the integration's governor's alone.
- * The dialog holds the draft; the form renders it.
+ * The dialog holds the draft and reads the integration's home; the form renders them.
  */
 export function ClientAccessDialog({
   packageId,
   client,
   orgDefault,
   onClose,
-}: Omit<ClientAccessProps, "draft" | "onDraftChange">) {
+}: Omit<ClientAccessProps, "draft" | "onDraftChange" | "integrationHome">) {
   const { t } = useTranslation("settings");
   const setAccess = useSetIntegrationOAuthClientAccess();
   const [draft, setDraft] = useState(() => client.access);
-  const { unseen } = useIntegrationHome(packageId);
+  const integrationHome = useIntegrationHome(packageId);
   return (
     <Modal
       onClose={onClose}
       preventClose={setAccess.isPending}
       title={t("audience.title", { name: clientDisplayName(client) })}
       description={t(
-        unseen
+        integrationHome.unseen
           ? "integration.clients.accessDialog.descriptionUnseenHome"
           : "integration.clients.accessDialog.description",
       )}
@@ -60,6 +58,7 @@ export function ClientAccessDialog({
         packageId={packageId}
         client={client}
         orgDefault={orgDefault}
+        integrationHome={integrationHome}
         draft={draft}
         onDraftChange={setDraft}
         setAccess={setAccess}
@@ -69,36 +68,12 @@ export function ClientAccessDialog({
   );
 }
 
-/**
- * The integration's home as the dialog draws it: a team row, a personal row, or neither. `unseen`:
- * an organization integration whose home the reader cannot see, which the description names.
- */
-function useIntegrationHome(packageId: string) {
-  const { data: listing } = useSpaces();
-  const integration = libraryRow(useCatalogueLibrary().data, packageId);
-  const { targets, isLoading } = useReachSpaceTargets({ teamOnly: true });
-  // A platform integration has no home, hence no owner: its clients serve their access alone.
-  const noHome = integration?.source === "system";
-  const home = integration?.home_space_id ?? null;
-  const team = targets.find((space) => space.id === home);
-  const listed = listing?.find((space) => space.id === home);
-  const personal = listed?.personal ? listed : undefined;
-  return {
-    home,
-    noHome,
-    team,
-    personal,
-    unseen: !!integration && !noHome && !team && !personal,
-    targets,
-    isLoading,
-  };
-}
-
 interface ClientAccessProps {
   packageId: string;
   client: IntegrationClient;
   /** The client is the organization default: a save that stops reaching every space drops it. */
   orgDefault: boolean;
+  integrationHome: IntegrationHome;
   draft: ReachAccess;
   onDraftChange: (next: ReachAccess) => void;
   onClose: () => void;
@@ -109,6 +84,7 @@ export function ClientAccessForm({
   packageId,
   client,
   orgDefault,
+  integrationHome,
   draft,
   onDraftChange,
   setAccess,
@@ -116,7 +92,7 @@ export function ClientAccessForm({
 }: ClientAccessProps & { setAccess: ReturnType<typeof useSetIntegrationOAuthClientAccess> }) {
   const { t } = useTranslation("settings");
   const { can } = usePermissions();
-  const { home, noHome, team, personal, targets, isLoading } = useIntegrationHome(packageId);
+  const { home, noHome, team, personal, targets, isLoading } = integrationHome;
   const configuresOrg = can("org-integrations:configure");
   // The home is always served: never in the access, it is the locked row its section opens on.
   const ownerRow = (space: NonNullable<typeof team | typeof personal>) => ({
@@ -224,9 +200,7 @@ export function ClientAccessForm({
             ...(team ? [ownerRow(team)] : []),
             ...teamSpaces.map((space) => ({ space, checked: draft.space_ids.includes(space.id) })),
           ],
-          onToggle: (spaceId, checked) => {
-            if (spaceId !== home) onDraftChange(accessAfterToggle(draft, spaceId, checked));
-          },
+          onToggle: (spaceId, checked) => onDraftChange(accessAfterToggle(draft, spaceId, checked)),
         }}
       />
       {gate.confirm}

@@ -18,6 +18,7 @@ import { integrationClient, type ClientOverrides } from "../../../test/integrati
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { ClientAccessDialog, ClientAccessForm } = await import("../client-access-dialog.tsx");
+const { useIntegrationHome } = await import("../use-integration-home.ts");
 const { AccessCell } = await import("../client-cells.tsx");
 const { ReachNarrowingConfirm } = await import("../../reach-narrowing-confirm.tsx");
 const { render } = await import("../../../test/render.tsx");
@@ -112,11 +113,13 @@ const drafts: Draft[] = [];
 /** The form on `draft` (the stored access when absent); a draft change is recorded, not shown. */
 function Harness({ client: row, draft, ...over }: { client: IntegrationClient } & Extra) {
   const setAccess = useSetIntegrationOAuthClientAccess();
+  const integrationHome = useIntegrationHome("@acme/gmail");
   return (
     <ClientAccessForm
       packageId="@acme/gmail"
       client={row}
       orgDefault={false}
+      integrationHome={integrationHome}
       draft={draft ?? row.access}
       onDraftChange={(next) => drafts.push(next)}
       setAccess={setAccess}
@@ -245,15 +248,17 @@ describe("ClientAccessForm", () => {
     expect(rows(client(), cache({ system: true })).get(ROW(HOME))?.disabled).toBeFalsy();
   });
 
-  it("never lets the home into the access: its tick is ignored, another's leaves it out", () => {
+  it("keeps the home out of the access when another team space is ticked", () => {
     const found = rows(client({ space_ids: ["spc_b"] }));
-    const toggle = (id: string, on: boolean) =>
-      (found.get(ROW(id))?.onCheckedChange as (v: boolean) => void)(on);
-    toggle(HOME, false);
-    toggle(HOME, true);
-    expect(drafts).toEqual([]);
-    toggle("spc_c", true);
+    (found.get(ROW("spc_c"))?.onCheckedChange as (v: boolean) => void)(true);
     expect(drafts).toEqual([access(["spc_b", "spc_c"])]);
+  });
+
+  it("keeps the home's locked row under « Tous les espaces d'équipe », alone", () => {
+    const html = page(client({ all_team_spaces: true }));
+    expect(html).toContain(ROW(HOME));
+    expect(html).toContain(OWNER);
+    expect(html).not.toContain(ROW("spc_b"));
   });
 
   it("leaves every team space to the integration's governor, with no grant asked there", () => {

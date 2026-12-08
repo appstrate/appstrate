@@ -26,7 +26,10 @@ interface ReachRow {
   checked: boolean;
   /** This row alone cannot be changed (a space the reader may not act in). */
   disabled?: boolean;
-  /** The subject's owner space: « Espace propriétaire » under the name, and kept by the search. */
+  /**
+   * The subject's owner space: « Espace propriétaire » under the name, kept by the search and under
+   * « every team space ».
+   */
   owner?: boolean;
   /** Follows the name (« Ici »). */
   marker?: ReactNode;
@@ -102,7 +105,6 @@ function PersonalAxis({
   blocked,
   owner,
 }: ReachPersonal) {
-  const { t } = useTranslation("settings");
   const id = useId();
   const helpId = useId();
   const reasonId = useId();
@@ -145,7 +147,7 @@ function PersonalAxis({
           </div>
         </div>
         {owner && (
-          <ul aria-label={t("reach.owner")} className="rounded-lg border">
+          <ul className="rounded-lg border">
             <ReachRowItem row={owner} testId={`${testId}-${owner.space.id}`} />
           </ul>
         )}
@@ -221,13 +223,31 @@ function TeamAxis({
   const titleId = useId();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLocaleLowerCase();
-  // The owner row stays whatever the query: the subject always reaches it.
+  const collapsed = all && !rowsUnderAll;
+  // The owner row stays whatever the query or the axis: the subject always reaches it.
+  const pool = collapsed ? rows.filter((row) => row.owner) : rows;
   const shown = needle
-    ? rows.filter(
+    ? pool.filter(
         (row) => row.owner || spaceLabel(row.space, t).toLocaleLowerCase().includes(needle),
       )
-    : rows;
+    : pool;
   const empty = needle ? shown.every((row) => row.owner) : shown.length === 0;
+  const list = shown.length > 0 && (
+    <ul
+      aria-label={t("reach.team.chosen")}
+      className="divide-border max-h-[min(15rem,30svh)] divide-y overflow-y-auto rounded-lg border"
+    >
+      {shown.map((row) => (
+        <ReachRowItem
+          key={row.space.id}
+          row={row}
+          testId={`${testId}-${row.space.id}`}
+          disabled={disabled}
+          onToggle={(checked) => onToggle(row.space.id, checked)}
+        />
+      ))}
+    </ul>
+  );
   // The axis shows where it stands even for a reader who cannot move it, but not an empty choice.
   const axisShown = !!onAllChange || all;
   const axisLocked = disabled || !onAllChange;
@@ -274,7 +294,9 @@ function TeamAxis({
               ))}
             </RadioGroup>
           )}
-          {(!all || rowsUnderAll) && (
+          {collapsed ? (
+            list
+          ) : (
             <div className="flex flex-col gap-2">
               {rows.length >= SEARCH_FROM && (
                 <Input
@@ -291,22 +313,7 @@ function TeamAxis({
                 <TextSkeleton lines={3} />
               ) : (
                 <>
-                  {shown.length > 0 && (
-                    <ul
-                      aria-label={t("reach.team.chosen")}
-                      className="divide-border max-h-[min(15rem,30svh)] divide-y overflow-y-auto rounded-lg border"
-                    >
-                      {shown.map((row) => (
-                        <ReachRowItem
-                          key={row.space.id}
-                          row={row}
-                          testId={`${testId}-${row.space.id}`}
-                          disabled={disabled}
-                          onToggle={(checked) => onToggle(row.space.id, checked)}
-                        />
-                      ))}
-                    </ul>
-                  )}
+                  {list}
                   {empty && (
                     <p className="text-muted-foreground text-sm" data-testid={`${testId}-empty`}>
                       {needle ? t("toolbar.noResults", { ns: "common" }) : t("reach.team.none")}
