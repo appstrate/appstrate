@@ -1,22 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Lock order against a space or organization change. A space deletion locks what its homed clients'
- * writers lock, in their order: their integrations' `packages` rows, the organization row (which
- * orders it with space creation and with the access of the OAuth clients), their rows and the
- * governance of the member pins naming the connections they minted; then the space, then it
- * cascades to its connections, shares and homed clients. Inserting an org-scoped connection (its
- * `origin_space_id` foreign key share-locks the space) and sharing a row into a space wait on the
- * space; narrowing a client's access (`setIntegrationOAuthClientAccess`, the `PUT …/access` door,
- * which deletes the shares and disables the schedules of the spaces it leaves) waits on the
- * organization row. In every case the write must hold none of the connection or client rows while
- * it waits, or it would deadlock against the cascade that locks them next. Neither a deletion nor a
- * conversion of a personal space holds a lock an armed schedule write's insert waits on while it
- * waits on that write's governance.
+ * Lock order against a space or organization change, the one of the `oauth-clients.ts` header:
+ * `packages`, the organization row, client rows, governance, space rows, connections. A space
+ * deletion takes the first four for the clients homed there, a conversion for the clients it
+ * withdraws, then the space row; a connection insert or share locks its minting client before the
+ * space. Narrowing a client's access waits on the organization row holding none of the connection
+ * or client rows the deletion's cascade locks next; no write in a race with a deletion or a
+ * conversion ends in a deadlock, an armed schedule write's included.
  */
 
 import { beforeEach, expect, it } from "bun:test";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db, toRows } from "@appstrate/db/client";
 import {
   integrationConnectionShares,
@@ -24,6 +19,7 @@ import {
   integrationOauthClientSpaces,
   integrationOauthClients,
   integrationPins,
+  organizationMembers,
   organizations,
   packages,
   schedules,
@@ -166,53 +162,6 @@ describeRequiresPostgres(
           ).toEqual([]);
         },
       },
-      "an insert": {
-        hold: holdSpace,
-        write: () =>
-          persistCredentialBundle(
-            {
-              kind: "insert",
-              scope: { orgId: ctx.orgId, spaceId: space },
-              actor: { type: "user", id: ctx.user.id },
-            },
-            {
-              credentials: { access_token: "fresh" },
-              packageId: INTEGRATION,
-              authKey: AUTH,
-              accountId: "acct-inserted",
-            },
-          ),
-        expectDone: async () => {
-          const [row] = await db
-            .select({
-              spaceId: integrationConnections.spaceId,
-              originSpaceId: integrationConnections.originSpaceId,
-            })
-            .from(integrationConnections)
-            .where(eq(integrationConnections.accountId, "acct-inserted"));
-          expect(row).toEqual({ spaceId: null, originSpaceId: space });
-        },
-      },
-      "a share": {
-        hold: holdSpace,
-        write: ({ connection }) =>
-          shareConnection({
-            connectionId: connection,
-            spaceId: space,
-            integrationId: INTEGRATION,
-            caller: testCaller(
-              { kind: "person", binding: null, actor: { type: "user", id: ctx.user.id } },
-              { spaceId: space, governs: true, permissionsIn: async () => connectAndConfigure },
-            ),
-          }),
-        expectDone: async ({ connection }) => {
-          const rows = await db
-            .select({ spaceId: integrationConnectionShares.spaceId })
-            .from(integrationConnectionShares)
-            .where(eq(integrationConnectionShares.connectionId, connection));
-          expect(rows).toEqual([{ spaceId: space }]);
-        },
-      },
     };
 
     for (const [path, { hold, write, expectDone }] of Object.entries(writers)) {
@@ -271,6 +220,178 @@ describeRequiresPostgres(
         await expectDone(ids);
       });
     }
+
+    /**
+     * With `hold` taken first, `first` waits, then `second` waits; then the hold goes. Both settle:
+     * a deadlock between them would reject one with 40P01.
+     */
+    async function raceBehind(
+      hold: Hold,
+      first: () => Promise<unknown>,
+      second: () => Promise<unknown>,
+    ): Promise<PromiseSettledResult<unknown>[]> {
+      const locked = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const holder = db.transaction(async (tx) => {
+        await hold(tx);
+        locked.resolve();
+        await release.promise;
+      });
+      await locked.promise;
+      const firstDone = first();
+      firstDone.catch(() => {});
+      await untilWaiting(1);
+      const secondDone = second();
+      secondDone.catch(() => {});
+      await untilWaiting(2);
+      release.resolve();
+      await holder;
+      return Promise.allSettled([firstDone, secondDone]);
+    }
+
+    /** A client homed in `space`, reaching the default space too, where a deletion moves it. */
+    const seedClientHomedInSpace = () =>
+      seedOAuthClient({
+        orgId: ctx.orgId,
+        homeSpaceId: space,
+        integrationId: INTEGRATION,
+        authKey: AUTH,
+        clientId: "homed",
+        access: { spaceIds: [ctx.defaultSpaceId] },
+      });
+
+    const homeOf = async (client: string) =>
+      (
+        await db
+          .select({ homeSpaceId: integrationOauthClients.homeSpaceId })
+          .from(integrationOauthClients)
+          .where(eq(integrationOauthClients.id, client))
+      )[0]?.homeSpaceId;
+
+    it("inserting a connection through a client homed in a space being deleted deadlocks neither", async () => {
+      const client = await seedClientHomedInSpace();
+      const settled = await raceBehind(
+        holdSpace,
+        () =>
+          persistCredentialBundle(
+            {
+              kind: "insert",
+              scope: { orgId: ctx.orgId, spaceId: space },
+              actor: { type: "user", id: ctx.user.id },
+            },
+            {
+              credentials: { access_token: "fresh" },
+              packageId: INTEGRATION,
+              authKey: AUTH,
+              accountId: "acct-raced",
+              clientRef: client,
+            },
+          ),
+        () => deleteSpace(ctx.orgId, space),
+      );
+      expect(settled.map((outcome) => outcome.status)).toEqual(["fulfilled", "fulfilled"]);
+      expect(await homeOf(client)).toBe(ctx.defaultSpaceId);
+    });
+
+    it("sharing a connection into a space being deleted, minted through a client homed there, deadlocks neither", async () => {
+      const client = await seedClientHomedInSpace();
+      const [row] = await db
+        .insert(integrationConnections)
+        .values({
+          integrationId: INTEGRATION,
+          authKey: AUTH,
+          accountId: "stored-account",
+          orgId: ctx.orgId,
+          spaceId: null,
+          originSpaceId: ctx.defaultSpaceId,
+          userId: ctx.user.id,
+          credentialsEncrypted: encryptCredentialEnvelope({ outputs: { access_token: "t" } }),
+          clientRef: client,
+          label: "Connexion 1",
+        })
+        .returning({ id: integrationConnections.id });
+      const settled = await raceBehind(
+        holdSpace,
+        () =>
+          shareConnection({
+            connectionId: row!.id,
+            spaceId: space,
+            integrationId: INTEGRATION,
+            caller: testCaller(
+              { kind: "person", binding: null, actor: { type: "user", id: ctx.user.id } },
+              { spaceId: space, governs: true, permissionsIn: async () => connectAndConfigure },
+            ),
+          }),
+        () => deleteSpace(ctx.orgId, space),
+      );
+      expect(settled.map((outcome) => outcome.status)).toEqual(["fulfilled", "fulfilled"]);
+      expect(await homeOf(client)).toBe(ctx.defaultSpaceId);
+    });
+
+    it("sharing a connection into a personal space being converted, minted through a client it withdraws, deadlocks neither", async () => {
+      const owner = await createTestUser();
+      const personal = (
+        await seedSpace({
+          orgId: ctx.orgId,
+          name: "Orphaned",
+          ownerUserId: owner.id,
+          orphanedAt: new Date(),
+          visibility: "private",
+        })
+      ).id;
+      const client = await seedOAuthClient({
+        orgId: ctx.orgId,
+        integrationId: INTEGRATION,
+        authKey: AUTH,
+        clientId: "personal-axis",
+        access: { allPersonalSpaces: true },
+      });
+      const [row] = await db
+        .insert(integrationConnections)
+        .values({
+          integrationId: INTEGRATION,
+          authKey: AUTH,
+          accountId: "stored-account",
+          orgId: ctx.orgId,
+          spaceId: null,
+          originSpaceId: ctx.defaultSpaceId,
+          userId: ctx.user.id,
+          credentialsEncrypted: encryptCredentialEnvelope({ outputs: { access_token: "t" } }),
+          clientRef: client,
+          label: "Connexion 1",
+        })
+        .returning({ id: integrationConnections.id });
+      // The share locks the client, then waits on its owner's member row, before the space.
+      const holdOwner: Hold = (tx) =>
+        tx
+          .select({ userId: organizationMembers.userId })
+          .from(organizationMembers)
+          .where(
+            and(
+              eq(organizationMembers.orgId, ctx.orgId),
+              eq(organizationMembers.userId, ctx.user.id),
+            ),
+          )
+          .for("update");
+      const [share, conversion] = await raceBehind(
+        holdOwner,
+        () =>
+          shareConnection({
+            connectionId: row!.id,
+            spaceId: personal,
+            integrationId: INTEGRATION,
+            caller: testCaller(
+              { kind: "person", binding: null, actor: { type: "user", id: ctx.user.id } },
+              { spaceId: personal, governs: true, permissionsIn: async () => connectAndConfigure },
+            ),
+          }),
+        () => convertPersonalSpaceToTeam(ctx.orgId, personal),
+      );
+      // The share ran first, into a space still personal: refused, never a deadlock.
+      expect(share!.status).toBe("rejected");
+      expect(((share as PromiseRejectedResult).reason as { status?: number }).status).toBe(400);
+      expect(conversion!.status).toBe("fulfilled");
+    });
 
     /** Wait until `n` other sessions wait on a lock. */
     async function untilWaiting(n: number): Promise<void> {

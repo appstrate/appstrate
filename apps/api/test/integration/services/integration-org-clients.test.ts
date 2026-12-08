@@ -196,10 +196,11 @@ describe("integration OAuth clients by reach", () => {
 
   /**
    * Runs `fn`, counting the SQL statements every database session prepares meanwhile and the bind
-   * parameters of the largest one.
+   * parameters of the largest one, of those `unbounded` does not match.
    */
   async function countStatements<T>(
     fn: () => Promise<T>,
+    unbounded?: RegExp,
   ): Promise<{ count: number; maxParams: number; result: T }> {
     const session = Object.getPrototypeOf((db as unknown as { session: object }).session) as {
       prepareQuery: (...args: unknown[]) => unknown;
@@ -209,7 +210,8 @@ describe("integration OAuth clients by reach", () => {
     let maxParams = 0;
     session.prepareQuery = function (this: unknown, ...args: unknown[]) {
       count += 1;
-      maxParams = Math.max(maxParams, (args[0] as { params: unknown[] }).params.length);
+      const query = args[0] as { sql: string; params: unknown[] };
+      if (!unbounded?.test(query.sql)) maxParams = Math.max(maxParams, query.params.length);
       return prepare.apply(this, args);
     };
     try {
@@ -1791,7 +1793,7 @@ describe("integration OAuth clients by reach", () => {
       expect(await defaultIn(spaceB)).toEqual({ client_ref: bystanderClient, inherited: true });
     });
 
-    it("narrowing the personal axis spends as many statements for twelve members as for two, member pins included", async () => {
+    it("narrowing the personal axis spends as many statements, none binding more, for twelve members as for two, member pins included", async () => {
       const AGENT = "@myorg/agent-p";
       await seedPackage({
         id: AGENT,
@@ -1846,14 +1848,18 @@ describe("integration OAuth clients by reach", () => {
           });
           named.push(schedule.id, pinned.id);
         }
-        const { count, result } = await countStatements(() => set(client, access(false, true)));
+        // The one list bound per item is that of the schedules disabled (`disableSchedules`).
+        const { count, maxParams, result } = await countStatements(
+          () => set(client, access(false, true)),
+          /^update "package_schedules" set "enabled"/,
+        );
         expect(result.disabledScheduleIds.toSorted()).toEqual(named.toSorted());
         expect(
           await db.select().from(integrationPins).where(eq(integrationPins.packageId, AGENT)),
         ).toEqual([]);
-        return count;
+        return { count, maxParams };
       };
-      expect(await narrowWith(12)).toBe(await narrowWith(2));
+      expect(await narrowWith(12)).toEqual(await narrowWith(2));
     });
 
     it("narrowing out of N spaces with M connections spends as many statements for 8 × 12 as for 3 × 3, none binding the cross product", async () => {

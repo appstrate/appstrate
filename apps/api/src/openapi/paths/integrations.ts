@@ -2416,7 +2416,8 @@ export const integrationsPaths = {
         "read: its own choice or, with none, the organization default reaching it, else its one " +
         "reaching client, and whether it is inherited (`null` when several reach it and none is " +
         "chosen). With `connection_id`, `data` keeps only the clients a reconnect of that " +
-        "connection from this space may go through; `default` and `automatic` are unchanged. " +
+        "connection from this space may go through, and `default` and `automatic` are `null` when " +
+        "the client they name is not among them. " +
         "Secrets are never returned.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },

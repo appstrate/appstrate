@@ -37,6 +37,7 @@ import {
   spaces,
 } from "@appstrate/db/schema";
 import type { DbOrTx } from "../lib/db-helpers.ts";
+import { inIds } from "../lib/sql-lists.ts";
 import { actorFilter, actorOwns, type Actor } from "../lib/actor.ts";
 import {
   boundSpacesOf,
@@ -109,14 +110,16 @@ export async function materializeTeamAxis(
   tx: DbOrTx,
   rows: readonly { id: string; orgId: string }[],
 ): Promise<void> {
-  for (const row of rows) {
-    const kept = await allTeamSpaceIds(tx, row);
-    if (kept.length === 0) continue;
-    await tx
-      .insert(shares)
-      .values(kept.map((spaceId) => ({ connectionId: row.id, orgId: row.orgId, spaceId })))
-      .onConflictDoNothing();
-  }
+  if (rows.length === 0) return;
+  await tx.execute(sql`INSERT INTO ${shares} (connection_id, org_id, space_id)
+    SELECT ${c.id}, ${c.orgId}, ${spaces.id} FROM ${c}
+    JOIN ${spaces} ON ${spaces.orgId} = ${c.orgId} AND ${spaces.ownerUserId} IS NULL
+      AND ${mintingClientReaches(spaces.id)}
+    WHERE ${inIds(
+      c.id,
+      rows.map((row) => row.id),
+    )}
+    ON CONFLICT DO NOTHING`);
 }
 
 /**
@@ -154,12 +157,12 @@ function ownRowBindableIn(spaceId: string | SQLWrapper): SQL {
 }
 
 /** An own row the actor may bind in `spaceId`: unblocked there, or made there. */
-function ownUsableIn(spaceId: string, actor: Actor): SQL {
+function ownUsableIn(spaceId: string | SQLWrapper, actor: Actor): SQL {
   return and(actorFilter(actor, c), ownRowBindableIn(spaceId))!;
 }
 
 /** The actor's own rows reaching `spaceId`, blocked or not: what the owner manages. */
-export function ownRowInSpace(spaceId: string, actor: Actor): SQL {
+export function ownRowInSpace(spaceId: string | SQLWrapper, actor: Actor): SQL {
   return and(connectionInSpace(spaceId), actorFilter(actor, c))!;
 }
 
@@ -172,7 +175,7 @@ export function sharedInSpace(spaceId: string): SQL {
   return and(connectionInSpace(spaceId), sharedInto(spaceId))!;
 }
 
-export function usableInSpace(spaceId: string, actor: Actor): SQL {
+export function usableInSpace(spaceId: string | SQLWrapper, actor: Actor): SQL {
   return and(connectionInSpace(spaceId), or(sharedInto(spaceId), ownUsableIn(spaceId, actor)))!;
 }
 
@@ -193,7 +196,7 @@ export function usableByAnyUserInSpace(spaceId: string, userIds: readonly string
  * The rows of {@link usableInSpace} the actor owns: what a run of theirs could bind there, minus
  * the colleagues' shared rows. An own row a block keeps out is back in once shared into the space.
  */
-export function ownUsableInSpace(spaceId: string, actor: Actor): SQL {
+export function ownUsableInSpace(spaceId: string | SQLWrapper, actor: Actor): SQL {
   return and(usableInSpace(spaceId, actor), actorFilter(actor, c))!;
 }
 

@@ -23,6 +23,7 @@ import {
   or,
   sql,
   type SQL,
+  type SQLWrapper,
 } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
@@ -54,6 +55,7 @@ import {
   placementRowJoin,
 } from "./package-placement.ts";
 import { isUuid, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
+import { inIds } from "../lib/sql-lists.ts";
 import { clientInOrg, spacesClientsReach } from "./oauth-client-reach.ts";
 import { nextScheduleVersion } from "../lib/schedule-version.ts";
 import { logger } from "../lib/logger.ts";
@@ -139,6 +141,7 @@ import {
 import {
   disableSchedulesLeftUnnamed,
   disableSchedulesLeftUnnamedByLayers,
+  disableSchedulesSelectingWithin,
   pinLayer,
   schedulesLayerMayName,
   schedulesLayersMayName,
@@ -1146,15 +1149,17 @@ function writesOrgScope(target: { actor: Actor; delegated?: boolean }): boolean 
   return target.actor.type === "user" && !target.delegated;
 }
 
-/** A write naming a space locks it before its client, label keys and rows: a space deletion's order. */
-async function lockSpacesForKeyShare(tx: Tx, spaceIds: string[]): Promise<void> {
-  if (spaceIds.length === 0) return;
-  await tx
+/** Key-share `spaceIds`, in id order: 404 for one deleted since the write's scope was read. */
+async function lockSpacesForKeyShare(tx: Tx, spaceIds: readonly string[]): Promise<void> {
+  const unique = [...new Set(spaceIds)];
+  if (unique.length === 0) return;
+  const found = await tx
     .select({ id: spaces.id })
     .from(spaces)
-    .where(inArray(spaces.id, spaceIds))
+    .where(inIds(spaces.id, unique))
     .orderBy(asc(spaces.id))
     .for("key share");
+  if (found.length < unique.length) throw notFound("Space not found");
 }
 
 /** A ref naming one of the org's own client rows: a metadata document or a system id names none. */
@@ -1163,23 +1168,28 @@ function ownClientRef(clientRef: string | null | undefined): clientRef is string
 }
 
 /**
- * Lock `clientRef`'s row FOR SHARE (its access cannot change before the connection it stamps
- * commits), then {@link assertClientReaches} `spaceIds`. A ref naming none of the org's own
- * clients is bounded by nothing.
+ * The global order's client-then-spaces step (`oauth-clients.ts` header) for a write stamping or
+ * sharing a connection into `spaceIds`: `clientRef`'s row FOR SHARE, so its access cannot change
+ * before the write commits; then the spaces, key-shared unless `lockSpaces` locks them its own
+ * way; then {@link assertClientReaches} them. A ref naming none of the org's own clients is bounded
+ * by nothing.
  */
-export async function lockMintingClient(
+export async function lockMintingClientThenSpaces(
   tx: Tx,
   orgId: string,
   clientRef: string | null | undefined,
   spaceIds: readonly string[] = [],
+  lockSpaces: () => Promise<void> = () => lockSpacesForKeyShare(tx, spaceIds),
 ): Promise<void> {
-  if (!ownClientRef(clientRef)) return;
-  const [client] = await tx
-    .select({ id: integrationOauthClients.id })
-    .from(integrationOauthClients)
-    .where(clientInOrg(orgId, clientRef))
-    .for("share");
-  if (!client) throw notFound(`OAuth client '${clientRef}' not found`);
+  if (ownClientRef(clientRef)) {
+    const [client] = await tx
+      .select({ id: integrationOauthClients.id })
+      .from(integrationOauthClients)
+      .where(clientInOrg(orgId, clientRef))
+      .for("share");
+    if (!client) throw notFound(`OAuth client '${clientRef}' not found`);
+  }
+  await lockSpaces();
   await assertClientReaches(tx, clientRef, spaceIds);
 }
 
@@ -1238,7 +1248,7 @@ export async function assertReconnectClientReach(
 ): Promise<void> {
   await db.transaction(async (tx) => {
     const spaceIds = await reconnectReachSpaces(tx, scope, connectionId);
-    if (spaceIds) await lockMintingClient(tx, scope.orgId, clientRef, spaceIds);
+    if (spaceIds) await lockMintingClientThenSpaces(tx, scope.orgId, clientRef, spaceIds);
   });
 }
 
@@ -1331,25 +1341,29 @@ export async function spacesConnectionsAreUsedIn(
   return used;
 }
 
-/** Per connection of `ids`, those of `spaceIds` where `predicate` holds for it: one statement. */
+/**
+ * Per connection of `ids`, those of `spaceIds` where `predicate` holds for it, in id order: one
+ * statement, each list one bind parameter.
+ */
 export async function spacesWhereConnections(
   executor: DbOrTx,
   ids: readonly string[],
   spaceIds: readonly string[],
-  predicate: (spaceId: string) => SQL,
+  predicate: (spaceId: SQLWrapper) => SQL,
 ): Promise<Map<string, string[]>> {
   if (ids.length === 0 || spaceIds.length === 0) return new Map();
-  const cases = sql.join(
-    spaceIds.map((spaceId) => sql`CASE WHEN ${predicate(spaceId)} THEN ${spaceId}::text END`),
-    sql`, `,
-  );
   const rows = await executor
     .select({
       id: integrationConnections.id,
-      spaceIds: sql<string[]>`array_remove(ARRAY[${cases}], NULL)`,
+      spaceIds: sql<string[]>`array_agg(sw.id ORDER BY sw.id)`,
     })
     .from(integrationConnections)
-    .where(inArray(integrationConnections.id, [...ids]));
+    .innerJoin(
+      sql`jsonb_array_elements_text(${JSON.stringify([...new Set(spaceIds)])}::jsonb) AS sw(id)`,
+      predicate(sql`sw.id`),
+    )
+    .where(inIds(integrationConnections.id, ids))
+    .groupBy(integrationConnections.id);
   return new Map(rows.map((row) => [row.id, row.spaceIds]));
 }
 
@@ -1409,10 +1423,11 @@ export async function persistCredentialBundle(
       .map((raw) => (raw ? toMintedLabel(raw) : ""))
       .find((label) => label.length > 0);
     const row = await db.transaction(async (tx) => {
-      await lockSpacesForKeyShare(tx, [target.scope.spaceId]);
       // The client was chosen for this space: re-asked under its lock, so a concurrent narrowing
       // cannot leave a connection minted outside its reach.
-      await lockMintingClient(tx, target.scope.orgId, input.clientRef, [target.scope.spaceId]);
+      await lockMintingClientThenSpaces(tx, target.scope.orgId, input.clientRef, [
+        target.scope.spaceId,
+      ]);
       const spaceId = writesOrgScope(target) ? null : target.scope.spaceId;
       const key: ConnectionLabelKey = {
         orgId: target.scope.orgId,
@@ -1512,7 +1527,7 @@ export async function persistCredentialBundle(
     const row = await db.transaction(async (tx) => {
       // A re-stamped client is locked before the row, the order a connect and a delete take.
       const restamped = input.clientRef !== undefined;
-      if (restamped) await lockMintingClient(tx, target.scope.orgId, input.clientRef);
+      if (restamped) await lockMintingClientThenSpaces(tx, target.scope.orgId, input.clientRef);
       const [existing] = await tx
         .select({
           id: integrationConnections.id,
@@ -2518,7 +2533,7 @@ export async function assertUnpinnedWhereLeaving(
 
 /**
  * {@link lockIntegrationGovernances} for the member pins of `ownerIds` naming one of `connectionIds`, in
- * any space: a writer about to lock those connections takes it first, the order a connection delete
+ * any space, and for `also`, in one batch: a writer about to lock those connections takes it first, the order a connection delete
  * takes ({@link schedulesByPinNaming}). A pin created after this read is locked late by
  * {@link forgetConnectionsInSpaces}: a deadlock with a schedule write is then detected by Postgres.
  */
@@ -2526,18 +2541,21 @@ export async function lockGovernanceOfPinsNaming(
   tx: Tx,
   connectionIds: readonly string[],
   ownerIds: readonly string[],
+  also: readonly { spaceId: string; integrationId: string }[] = [],
 ) {
-  if (connectionIds.length === 0 || ownerIds.length === 0) return [];
-  const pins = await tx
-    .select({ ...pinForgetColumns, userId: integrationPins.userId })
-    .from(integrationPins)
-    .where(
-      and(
-        inArray(integrationPins.userId, [...ownerIds]),
-        arrayOverlaps(integrationPins.connectionIds, [...connectionIds]),
-      ),
-    );
-  await lockIntegrationGovernances(tx, pins);
+  const pins =
+    connectionIds.length === 0 || ownerIds.length === 0
+      ? []
+      : await tx
+          .select({ ...pinForgetColumns, userId: integrationPins.userId })
+          .from(integrationPins)
+          .where(
+            and(
+              inIds(integrationPins.userId, ownerIds),
+              arrayOverlaps(integrationPins.connectionIds, [...connectionIds]),
+            ),
+          );
+  await lockIntegrationGovernances(tx, [...pins, ...also]);
   return pins;
 }
 
@@ -2581,7 +2599,7 @@ export async function connectionsLeavingWhereNamed(
     .innerJoin(
       spaces,
       and(
-        inArray(spaces.id, [...spaceIds]),
+        inIds(spaces.id, spaceIds),
         or(
           eq(c.spaceId, spaces.id),
           and(isNull(c.spaceId), or(isNull(spaces.ownerUserId), eq(spaces.ownerUserId, c.userId))),
@@ -2698,23 +2716,7 @@ export async function forgetConnectionsInSpaces(
   const nextOf = new Map(
     pins.map((pin) => [pin.id, pin.connectionIds.filter((id) => !dropped(pin, id))]),
   );
-  const shrunk = pins.filter((pin) => nextOf.get(pin.id)!.length > 0);
-  if (shrunk.length > 0) {
-    const next = shrunk.map((pin) => ({ id: pin.id, next: nextOf.get(pin.id) }));
-    await tx.execute(sql`UPDATE ${integrationPins}
-      SET connection_ids = ARRAY(SELECT jsonb_array_elements_text(u.next))::uuid[], updated_at = now()
-      FROM jsonb_to_recordset(${JSON.stringify(next)}::jsonb) AS u(id uuid, next jsonb)
-      WHERE ${integrationPins.id} = u.id`);
-  }
-  const emptied = pins.filter((pin) => nextOf.get(pin.id)!.length === 0);
-  if (emptied.length > 0) {
-    await tx.delete(integrationPins).where(
-      inArray(
-        integrationPins.id,
-        emptied.map((pin) => pin.id),
-      ),
-    );
-  }
+  const emptied = await rewriteConnectionSets(tx, integrationPins, pins, nextOf);
   const layers = emptied.map((pin) => pinLayer(pin, pin.userId));
   const mayName = await schedulesLayersMayName(layers, tx);
   disabled.push(
@@ -2724,6 +2726,104 @@ export async function forgetConnectionsInSpaces(
       reason,
     )),
   );
+  return [...new Set(disabled)];
+}
+
+/**
+ * Write each row of `rows` (pins or org defaults) its set in `nextOf`, deleting those it empties:
+ * two statements, one bind parameter each. Returns the rows deleted.
+ */
+async function rewriteConnectionSets<R extends { id: string }>(
+  tx: Tx,
+  table: typeof integrationPins | typeof integrationOrgDefaults,
+  rows: readonly R[],
+  nextOf: ReadonlyMap<string, readonly string[]>,
+): Promise<R[]> {
+  const shrunk = rows.filter((row) => nextOf.get(row.id)!.length > 0);
+  if (shrunk.length > 0) {
+    const next = shrunk.map((row) => ({ id: row.id, next: nextOf.get(row.id) }));
+    await tx.execute(sql`UPDATE ${table}
+      SET connection_ids = ARRAY(SELECT jsonb_array_elements_text(u.next))::uuid[], updated_at = now()
+      FROM jsonb_to_recordset(${JSON.stringify(next)}::jsonb) AS u(id uuid, next jsonb)
+      WHERE ${table.id} = u.id`);
+  }
+  const emptied = rows.filter((row) => nextOf.get(row.id)!.length === 0);
+  if (emptied.length > 0) {
+    await tx.delete(table).where(
+      inIds(
+        table.id,
+        emptied.map((row) => row.id),
+      ),
+    );
+  }
+  return emptied;
+}
+
+/**
+ * The admin pins and org defaults of the spaces of `leaving` lose the connection leaving each, the
+ * caller holding their governance: an emptied one goes, disabling with `reason` the schedules it
+ * leaves unnamed, and, a floor (an admin pin, an enforced default), those selecting within it. For
+ * a leaving nobody may refuse: a conversion. Returns the schedules disabled.
+ */
+export async function dropFromAdminLayers(
+  tx: Tx,
+  leaving: readonly ConnectionLeavingSpace[],
+  reason: ScheduleDisabledReason,
+): Promise<string[]> {
+  if (leaving.length === 0) return [];
+  const keys = new Set(leaving.map((item) => leavingKey(item.inSpaceId, item.id)));
+  const rest = (row: { id: string; spaceId: string; connectionIds: string[] }) =>
+    [row.id, row.connectionIds.filter((id) => !keys.has(leavingKey(row.spaceId, id)))] as const;
+  const pins = await tx
+    .select(pinForgetColumns)
+    .from(integrationPins)
+    .where(and(isNull(integrationPins.userId), namesLeavingConnection(leaving, integrationPins)))
+    .orderBy(asc(integrationPins.id))
+    .for("update");
+  const orgDefaults = await tx
+    .select({
+      id: integrationOrgDefaults.id,
+      spaceId: integrationOrgDefaults.spaceId,
+      integrationId: integrationOrgDefaults.integrationId,
+      connectionIds: integrationOrgDefaults.connectionIds,
+      enforce: integrationOrgDefaults.enforce,
+    })
+    .from(integrationOrgDefaults)
+    .where(namesLeavingConnection(leaving, integrationOrgDefaults))
+    .orderBy(asc(integrationOrgDefaults.id))
+    .for("update");
+  const removed = [
+    ...(await rewriteConnectionSets(tx, integrationPins, pins, new Map(pins.map(rest)))).map(
+      (pin) => ({ layer: pinLayer(pin, null), floor: pin.connectionIds }),
+    ),
+    ...(
+      await rewriteConnectionSets(
+        tx,
+        integrationOrgDefaults,
+        orgDefaults,
+        new Map(orgDefaults.map(rest)),
+      )
+    ).map((row) => ({
+      layer: {
+        kind: "org_default",
+        spaceId: row.spaceId,
+        integrationId: row.integrationId,
+      } as const,
+      floor: row.enforce ? row.connectionIds : [],
+    })),
+  ];
+  const mayName = await schedulesLayersMayName(
+    removed.map((item) => item.layer),
+    tx,
+  );
+  const disabled = await disableSchedulesLeftUnnamedByLayers(
+    tx,
+    removed.map((item, index) => ({ layer: item.layer, scheduleIds: mayName[index]! })),
+    reason,
+  );
+  for (const { layer, floor } of removed) {
+    disabled.push(...(await disableSchedulesSelectingWithin(tx, layer, floor)));
+  }
   return [...new Set(disabled)];
 }
 

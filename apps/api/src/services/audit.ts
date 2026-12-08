@@ -48,27 +48,17 @@ type ContextAuditInput = Omit<
   "orgId" | "spaceId" | "actorType" | "actorId" | "ip" | "userAgent" | "requestId"
 >;
 
-/** Record one event, or several in one insert. */
+/** Rows per insert: 12 binds each stays far below Postgres's 65,535 parameters. */
+const AUDIT_INSERT_CHUNK = 1000;
+
+/** Record one event, or several in as few inserts as the parameter limit allows. */
 export async function recordAudit(events: RecordAuditInput | RecordAuditInput[]): Promise<void> {
   const inputs = Array.isArray(events) ? events : [events];
   if (inputs.length === 0) return;
   try {
-    await db.insert(auditEvents).values(
-      inputs.map((input) => ({
-        orgId: input.orgId,
-        spaceId: input.spaceId ?? null,
-        actorType: input.actorType,
-        actorId: input.actorId ?? null,
-        action: input.action,
-        resourceType: input.resourceType,
-        resourceId: input.resourceId ?? null,
-        before: input.before ?? null,
-        after: input.after ?? null,
-        ip: input.ip ?? null,
-        userAgent: input.userAgent ?? null,
-        requestId: input.requestId ?? null,
-      })),
-    );
+    for (let start = 0; start < inputs.length; start += AUDIT_INSERT_CHUNK) {
+      await insertAuditRows(inputs.slice(start, start + AUDIT_INSERT_CHUNK));
+    }
   } catch (err) {
     logger.error("recordAudit failed (state change is unaffected)", {
       action: inputs[0]!.action,
@@ -78,6 +68,25 @@ export async function recordAudit(events: RecordAuditInput | RecordAuditInput[])
       error: getErrorMessage(err),
     });
   }
+}
+
+async function insertAuditRows(inputs: RecordAuditInput[]): Promise<void> {
+  await db.insert(auditEvents).values(
+    inputs.map((input) => ({
+      orgId: input.orgId,
+      spaceId: input.spaceId ?? null,
+      actorType: input.actorType,
+      actorId: input.actorId ?? null,
+      action: input.action,
+      resourceType: input.resourceType,
+      resourceId: input.resourceId ?? null,
+      before: input.before ?? null,
+      after: input.after ?? null,
+      ip: input.ip ?? null,
+      userAgent: input.userAgent ?? null,
+      requestId: input.requestId ?? null,
+    })),
+  );
 }
 
 /**

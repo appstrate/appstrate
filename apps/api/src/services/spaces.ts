@@ -8,7 +8,6 @@ import {
   chatSessions,
   files,
   integrationConnections,
-  integrationOauthClients,
   integrationConnectionShares,
   packages,
   runs,
@@ -23,7 +22,7 @@ import { decrementOrgFileBytes, storageKeyToDeletionJob } from "./files.ts";
 import { runWorkspaceDeletionJobs } from "./run-workspace-storage.ts";
 import { packageStorageDeletionJobs } from "./package-storage-deletion.ts";
 import {
-  lockPackagesOfClients,
+  lockClientsLeavingConvertedSpace,
   lockClientsHomedIn,
   rehomeOrDeleteClientsOf,
   withdrawClientsFromConvertedSpace,
@@ -530,7 +529,10 @@ export async function ensurePersonalSpaceFor(orgId: string, userId: string): Pro
  * A team space is outside the reach of an offer that takes no team space
  * (`all_team_spaces = false`, RBAC spec §6.10), so the space loses what stood on
  * such an offer, in the same transaction (`retractOffersFromSpaces`);
- * a real share and a system package's own row stay.
+ * a real share and a system package's own row stay. A client reaching it
+ * through `all_personal_spaces` alone stops reaching it, and the admin pins and
+ * org defaults there drop the connections it minted, as its deletion would drop
+ * them: nothing is refused on their account.
  *
  * The 404-vs-409 decision belongs to {@link assertSpaceAdminAct}, which the
  * route applies first; the refusals here are the in-transaction backstop, taken
@@ -544,20 +546,10 @@ export async function convertPersonalSpaceToTeam(
   spaceId: string,
 ): Promise<{ space: SpaceRow; retractedPackageIds: string[]; disabledScheduleIds: string[] }> {
   const result = await db.transaction(async (tx) => {
-    // `packages` before the organization row, the order every client writer takes: the clients that
-    // reached this space through `all_personal_spaces` are withdrawn from it below.
-    await lockPackagesOfClients(
-      tx,
-      orgId,
-      and(
-        eq(integrationOauthClients.allPersonalSpaces, true),
-        eq(integrationOauthClients.allTeamSpaces, false),
-      )!,
-    );
-    await lockOrganizationRow(tx, orgId);
-    // "No key update" excludes every reader and writer of the owner and the orphan stamp (they take
-    // share or stronger) and the deletion, yet lets an armed schedule write, which holds the
-    // governance the withdrawal below waits on, key-share the row for its insert.
+    // The header order of `oauth-clients.ts`: the clients it withdraws and their governance, then
+    // the space row, "no key update": it excludes every reader and writer of the owner and the
+    // orphan stamp (they take "share" or stronger), not a foreign key's insert.
+    const withdrawing = await lockClientsLeavingConvertedSpace(tx, orgId, spaceId);
     const [current] = await tx
       .select({
         id: spaces.id,
@@ -584,10 +576,9 @@ export async function convertPersonalSpaceToTeam(
       .set({ ownerUserId: null, orphanedAt: null, updatedAt: new Date() })
       .where(eq(spaces.id, spaceId))
       .returning();
+    // The connections, then the `space_packages` rows: the header's last two steps.
+    const withdrawn = await withdrawClientsFromConvertedSpace(tx, orgId, spaceId, withdrawing);
     const retracted = await retractOffersFromSpaces(tx, orgId, eq(spaces.id, spaceId));
-    // A client that reached it only through `all_personal_spaces` stops reaching it: withdrawn
-    // as an access change withdraws it, in this same transaction.
-    const withdrawn = await withdrawClientsFromConvertedSpace(tx, orgId, spaceId);
     return {
       space: space!,
       retractedPackageIds: retracted.packageIds,

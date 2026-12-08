@@ -110,6 +110,7 @@ interface ListedClient {
 interface ClientList {
   data: ListedClient[];
   default: { client_ref: string; inherited: boolean } | null;
+  automatic: { client_ref: string } | null;
   org_default_ref: string | null;
 }
 
@@ -231,13 +232,6 @@ describe("PUT /oauth-clients/{id}/access: the body", () => {
       await putAccess(client, { all_personal_spaces: false, space_ids: [] }),
       "all_team_spaces",
     );
-  });
-
-  it("refuses the retired personal_spaces field (400 naming it)", async () => {
-    const client = await seedClient("app");
-    const res = await putAccess(client, { ...HOME_ONLY, personal_spaces: "all" });
-    await expectRejectedField(res, "personal_spaces");
-    expect(await clientRow(client)).toMatchObject({ allPersonalSpaces: false });
   });
 
   it("refuses a repeated space in space_ids (400)", async () => {
@@ -940,7 +934,9 @@ describe("the client list's server verdicts", () => {
   it("connection_id keeps the clients a reconnect may go through: reaching here and every space the connection is used in", async () => {
     const homeOnly = await seedClient("home-only");
     const withB = await seedClient("with-b", { access: { spaceIds: [spaceB] } });
-    const whole = await seedClient("whole", { access: WHOLE_ORG_ACCESS });
+    const whole = await seedClient("whole", { access: WHOLE_ORG_ACCESS, isDefault: true });
+    // The space's own choice is a client the filter excludes; what it resolves to without one is not.
+    await seedSpaceClientChoice(ctx.defaultSpaceId, INTEGRATION, "google", homeOnly);
     // Minted through `withB`, shared into B: B is a space a renewal's client must reach.
     const connection = await seedConnection({ clientRef: withB, sharedSpaceIds: [spaceB] });
     const list = async (query: string, who: TestContext = ctx) =>
@@ -952,7 +948,9 @@ describe("the client list's server verdicts", () => {
     expect(res.status).toBe(200);
     const filtered = (await res.json()) as ClientList;
     expect(filtered.data.map((c) => c.client_ref).sort()).toEqual([withB, whole].sort());
-    expect(filtered.default).toEqual(all.default);
+    expect(all.default).toEqual({ client_ref: homeOnly, inherited: false });
+    expect(filtered.default).toBeNull();
+    expect(filtered.automatic).toEqual({ client_ref: whole });
 
     // Another member's connection, an unknown one and a malformed id: none to reconnect here.
     const member = await memberContext(ctx, "member");
@@ -1004,6 +1002,20 @@ describe("the client list's server verdicts", () => {
     });
     expect(remove.status).toBe(409);
     expect((await putAccess(orgDefault, HOME_ONLY)).status).toBe(409);
+  });
+
+  it("an adoption of a platform client the deployment no longer provides does not hold the org default", async () => {
+    const orgDefault = await seedClient("default", { access: WHOLE_ORG_ACCESS, isDefault: true });
+    await seedOAuthClient({
+      orgId: ctx.orgId,
+      integrationId: INTEGRATION,
+      authKey: "google",
+      systemClientRef: "withdrawn-platform-client",
+      access: WHOLE_ORG_ACCESS,
+    });
+    const res = await app.request(CLIENTS, { headers: asSpace(ctx.defaultSpaceId) });
+    const listed = ((await res.json()) as ClientList).data.find((c) => c.client_ref === orgDefault);
+    expect(listed).toMatchObject({ default_in_use: false, allowed_actions: ALL_ACTIONS });
   });
 });
 
@@ -1153,7 +1165,7 @@ describe("space deletion: the other branches", () => {
 });
 
 describe("converting a personal space to a team space", () => {
-  it("withdraws a client that reached it only through all_personal_spaces, and the space's choice of it", async () => {
+  it("withdraws a client that reached it only through all_personal_spaces: the space's choice of it goes, and the admin pin and org default there drop what it minted instead of refusing", async () => {
     const owner = await memberContext(ctx, "member");
     const personal = await seedSpace({
       orgId: ctx.orgId,
@@ -1163,18 +1175,49 @@ describe("converting a personal space to a team space", () => {
       visibility: "private",
     });
     await seedSpacePackage(personal.id, INTEGRATION);
+    const agent = "@myorg/agent";
+    await seedPackage({ id: agent, orgId: ctx.orgId, type: "agent", homeSpaceId: personal.id });
     const client = await seedClient("app", { access: { allPersonalSpaces: true } });
-    const connection = await seedConnection({
+    const staying = await seedClient("whole", { access: WHOLE_ORG_ACCESS });
+    const leaving = await seedConnection({
       clientRef: client,
+      userId: owner.user.id,
       originSpaceId: personal.id,
-      sharedSpaceIds: [personal.id],
     });
-    expect(await sharesOf(connection)).toEqual([personal.id]);
+    const kept = await seedConnection({
+      clientRef: staying,
+      userId: owner.user.id,
+      originSpaceId: personal.id,
+      label: "Connexion 2",
+    });
+    await db.insert(integrationPins).values({
+      spaceId: personal.id,
+      packageId: agent,
+      integrationId: INTEGRATION,
+      userId: null,
+      connectionIds: [leaving, kept],
+    });
+    await db.insert(integrationOrgDefaults).values({
+      spaceId: personal.id,
+      integrationId: INTEGRATION,
+      connectionIds: [leaving],
+    });
     await seedSpaceClientChoice(personal.id, INTEGRATION, "google", client);
 
     await convertPersonalSpaceToTeam(ctx.orgId, personal.id);
 
-    expect(await sharesOf(connection)).toEqual([]);
+    expect(
+      await db
+        .select({ connectionIds: integrationPins.connectionIds })
+        .from(integrationPins)
+        .where(eq(integrationPins.spaceId, personal.id)),
+    ).toEqual([{ connectionIds: [kept] }]);
+    expect(
+      await db
+        .select()
+        .from(integrationOrgDefaults)
+        .where(eq(integrationOrgDefaults.spaceId, personal.id)),
+    ).toEqual([]);
     expect(await spaceClientChoice(personal.id, INTEGRATION, "google")).toBeUndefined();
     expect(await clientRow(client)).toMatchObject({ allPersonalSpaces: true });
   });

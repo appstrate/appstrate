@@ -45,7 +45,7 @@ import {
   forgetConnectionsInSpaces,
   lockGovernanceOfPinsNaming,
   lockLabelKeys,
-  lockMintingClient,
+  lockMintingClientThenSpaces,
 } from "./integration-connections.ts";
 import { isUserConnectionCreationBlocked } from "./integration-connection-resolver.ts";
 import {
@@ -230,10 +230,11 @@ export async function shareConnection(
   const refusal = await shareRefusal(caller, read.orgId, read.integrationId, spaceId);
 
   return db.transaction(async (tx) => {
-    await assertConnectionShareable(tx, connectionId, spaceId);
     // The minting client bounds where the row serves, so it is never shared where the client does
-    // not reach; locked before the row, the order a client delete takes.
-    await lockMintingClient(tx, read.orgId, read.clientRef, [spaceId]);
+    // not reach.
+    await lockMintingClientThenSpaces(tx, read.orgId, read.clientRef, [spaceId], () =>
+      assertConnectionShareable(tx, connectionId, spaceId),
+    );
     const row = await lockVisible(tx, input);
     if (!connectionActions(row, caller, false).includes("share")) {
       throw forbidden("Only the connection owner can share it");
@@ -368,6 +369,7 @@ export async function setConnectionAccess(
 
   return db.transaction(async (tx) => {
     await lockOrganizationRow(tx, read.orgId);
+    await lockMintingClientThenSpaces(tx, read.orgId, read.clientRef);
     await lockOwnerPinsGovernance(tx, connectionId);
     // Role writers take the org lock first, so this read is stable without a member lock.
     const actor = caller.principal.actor;
@@ -405,8 +407,9 @@ export async function setConnectionAccess(
     const gate = async (spaceId: string) => {
       if (gated.has(spaceId)) return;
       gated.add(spaceId);
-      await assertConnectionShareable(tx, connectionId, spaceId);
-      await lockMintingClient(tx, read.orgId, read.clientRef, [spaceId]);
+      await lockMintingClientThenSpaces(tx, read.orgId, read.clientRef, [spaceId], () =>
+        assertConnectionShareable(tx, connectionId, spaceId),
+      );
     };
     for (const spaceId of refusals.keys()) await gate(spaceId);
     const row = await lockVisible(tx, input);
