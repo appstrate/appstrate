@@ -12,6 +12,7 @@ import { DetailSectionCard } from "../detail-section-card";
 import { OperationalStat } from "../operational-stat";
 import { OrgOfferRow, OrgOfferRowSkeleton } from "../org-offer-row";
 import { audienceLineShown } from "../../lib/catalogue-gates";
+import { hasOrgAxis } from "../../lib/reach-axes";
 import { SkeletonLine } from "../skeleton-line";
 import { useCatalogueEntry } from "./catalogue-link";
 
@@ -40,7 +41,13 @@ export function AvailabilityCard({
   const library = useCatalogueLibrary();
   const entry = libraryRow(library.data, packageId);
   const row = entry && audienceLineShown(entry) ? entry : undefined;
-  const audienceLoading = library.isLoading;
+  // The skeleton stands only where the availability already proves the line will: one shape,
+  // loaded or not.
+  const audienceLoading =
+    library.isLoading &&
+    (hasOrgAxis(availability.access) ||
+      availability.org_offerable ||
+      availability.active_by_default);
   return (
     <DetailSectionCard title={t("packages.availability.title")} icon={Share2} bodyClassName="p-0">
       <dl className="divide-y">

@@ -10,6 +10,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   activationGate,
+  audienceLineShown,
   audienceActivation,
   catalogueAdd,
   catalogueDeeds,
@@ -335,6 +336,31 @@ describe("mayOpenAudience", () => {
         }),
       ),
     ).toBe(false);
+  });
+});
+
+describe("audienceLineShown", () => {
+  const none = packageRow("agent", []);
+  it("is false for a package not offered, not default and with no deed", () => {
+    expect(audienceLineShown(none)).toBe(false);
+  });
+  it("is false when every activation is refused", () => {
+    const refused = packageRow("agent", [], {
+      activation: [{ spaceId: "spc_a", activate: "forbidden", deactivate: "forbidden" }],
+    });
+    expect(audienceLineShown(refused)).toBe(false);
+  });
+  it("is true for an organization offer", () => {
+    const offered = packageRow("agent", [], {
+      access: { all_personal_spaces: true, all_team_spaces: false, space_ids: [] },
+    });
+    expect(audienceLineShown(offered)).toBe(true);
+  });
+  it("is true for a deployment default", () => {
+    expect(audienceLineShown(packageRow("agent", [], { active_by_default: true }))).toBe(true);
+  });
+  it("is true where the reader may open « Accès »", () => {
+    expect(audienceLineShown(packageRow("agent", [], { org_offerable: true }))).toBe(true);
   });
 });
 

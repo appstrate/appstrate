@@ -174,9 +174,9 @@ export function usePackageActions({
   // The placement deeds act in the working space; in « Tous les espaces » they are the dialog's.
   const placement = usePackagePlacement(packageId, { enabled: !overview });
   // « Gérer l'accès… »: `mayOpenAudience` on the organization library row, as the availability
-  // card's « Modifier ». The detail carries the facts that open it alone (`homeOpensAudience`): the
-  // library is read only when they do not. Access is the package's, not the version's or the
-  // source's: neither `isHistoricalVersion` nor `isOwned` gates it.
+  // card's « Modifier ». The detail carries the facts that open it alone (`homeOpensAudience`):
+  // outside the overview card, the library is read only when they do not. Access is the package's,
+  // not the version's or the source's: neither `isHistoricalVersion` nor `isOwned` gates it.
   const homeOpens =
     !!detail &&
     homeOpensAudience({

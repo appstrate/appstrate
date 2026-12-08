@@ -194,8 +194,8 @@ function NewIntegrationWizard() {
 
 /**
  * Once the package exists: the step it is at, read from it. Owns the « Accès » dialog of the
- * inactive step's « Activer »: the step leaves once the integration runs, and the dialog's
- * `onActivated` and a partial-save refusal need it.
+ * inactive step's « Activer »: the step leaves once the integration runs, and a partial-save
+ * refusal needs the dialog to outlive it.
  */
 function ExistingPackageWizard({ packageId }: { packageId: string }) {
   const { t } = useTranslation("agents");

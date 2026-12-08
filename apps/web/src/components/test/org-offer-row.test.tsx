@@ -83,16 +83,6 @@ describe("the audience line", () => {
     );
   });
 
-  it("is hidden when the package is not offerable, not offered and switchable nowhere", () => {
-    const none = { org_offerable: false, home_shareable: false, home_writable: false };
-    expect(render(<OrgOfferRow item={pkg(none)} />)).toBe("");
-    const refused = pkg({
-      ...none,
-      activation: [{ spaceId: "spc_a", activate: "forbidden", deactivate: "forbidden" }],
-    });
-    expect(render(<OrgOfferRow item={refused} />)).toBe("");
-  });
-
   it("offers « Modifier » to a reader who is no organization admin, for a space switch alone", () => {
     const html = render(
       <OrgOfferRow

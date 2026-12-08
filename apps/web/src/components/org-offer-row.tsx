@@ -5,7 +5,7 @@ import { Button } from "@appstrate/ui/components/button";
 import type { LibraryPackageItem } from "../hooks/use-library";
 import { useUrlModal } from "../hooks/use-url-modal";
 import { SkeletonLine } from "./skeleton-line";
-import { audienceLineShown, mayOpenAudience } from "../lib/catalogue-gates";
+import { mayOpenAudience } from "../lib/catalogue-gates";
 import { hasOrgAxis } from "../lib/reach-axes";
 import { reachSummaryText } from "../lib/reach-summary";
 import { ACCESS_PARAM } from "./package-audience/audience-dialog";
@@ -13,15 +13,14 @@ import { ACCESS_PARAM } from "./package-audience/audience-dialog";
 /**
  * « Qui peut l'utiliser · <espaces personnels> · <espaces d'équipe> »: the package's audience, with
  * « Modifier » opening « Accès » (`?access=`, the dialog the page's Actions menu mounts) for a
- * reader who may change it (`mayOpenAudience`); read-only for anyone else while an offer stands,
- * absent otherwise.
+ * reader who may change it (`mayOpenAudience`); read-only for anyone else. The caller decides
+ * whether the line stands (`audienceLineShown`).
  */
 export function OrgOfferRow({ item }: { item: LibraryPackageItem }) {
   const { t } = useTranslation("settings");
   const access = useUrlModal(ACCESS_PARAM);
   const editable = mayOpenAudience(item);
   const defaultActive = item.active_by_default && !hasOrgAxis(item.access);
-  if (!audienceLineShown(item)) return null;
   const summary = reachSummaryText(t, item.access, t("reach.summary.homeOnly"));
   return (
     <div

@@ -47,19 +47,22 @@ function render(
   {
     overview = false,
     entry = libraryEntry(),
-  }: { overview?: boolean; entry?: LibraryPackageItem } = {},
+    seedLibrary = true,
+  }: { overview?: boolean; entry?: LibraryPackageItem; seedLibrary?: boolean } = {},
 ) {
   const queryClient = memberSpaceClient([
     testSpace("spc_a", ["skills:read", "spaces:read"], "Studio"),
     testSpace("spc_b", ["skills:read", "spaces:read"], "Coffre"),
   ]);
-  queryClient.setQueryData(
-    ["get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } }],
-    {
-      spaces: [],
-      packages: { agent: [], skill: [entry], integration: [] },
-    },
-  );
+  if (seedLibrary) {
+    queryClient.setQueryData(
+      ["get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } }],
+      {
+        spaces: [],
+        packages: { agent: [], skill: [entry], integration: [] },
+      },
+    );
+  }
   return renderInSpace(
     <PackageOverview
       packageId="@acme/rapprochement"
@@ -142,6 +145,11 @@ describe("package overview", () => {
       expect(html).toContain(t("catalogue.orgOffer.defaultActive"));
       expect(html).not.toContain(t("audience.label"));
     });
+    it("draws no audience skeleton while the library loads for a package with no offer", () => {
+      const loading = render({}, { seedLibrary: false });
+      expect(loading).not.toContain("animate-pulse");
+      expect(loading).toContain(t("packages.availability.title"));
+    });
     it("opens the catalogue on the version the page reads, as the actions menu does", () => {
       const html = render({ historical: true, catalogueVersion: "1.2.0" });
       expect(html).toContain(t("catalogue.openInCatalogueVersion", { version: "1.2.0" }));
@@ -150,6 +158,7 @@ describe("package overview", () => {
     });
     it("draws the offer row only when the offer stands or the reader may change it", () => {
       expect(render()).not.toContain(t("audience.label"));
+      expect(render()).not.toContain('data-testid="package-audience-row"');
       const html = render({}, { entry: libraryEntry({ org_offerable: true }) });
       expect(html).toContain(t("audience.label"));
     });
