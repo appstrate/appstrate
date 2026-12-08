@@ -6,7 +6,6 @@ import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { FormBody } from "../form-modal";
 import { Modal } from "../modal";
 import { ReachEditor } from "../reach-editor";
-import { AudienceOwner, AudienceOwnerSkeleton } from "../package-audience/audience-owner";
 import { useSpaces } from "../../hooks/use-spaces";
 import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
@@ -29,9 +28,10 @@ import {
 } from "../../lib/reach-axes";
 
 /**
- * « Gérer l'accès… » of one OAuth client: its integration's owner (none for a platform
- * integration), then the personal spaces (none or all) and the team spaces (every one, or those chosen) it serves beside that owner, saved as
- * one `PUT .../access` and confirmed first when it narrows. Both axes of the organization are
+ * « Gérer l'accès… » of one OAuth client: the personal spaces (none or all) and the team spaces
+ * (every one, or those chosen) it serves, its integration's owner space first in its section,
+ * ticked and locked (none for a platform integration), saved as one `PUT .../access` and
+ * confirmed first when it narrows. Both axes of the organization are
  * `org-integrations:configure`'s; the chosen team spaces are the integration's governor's alone.
  * The dialog holds the draft; the form renders it.
  */
@@ -44,15 +44,15 @@ export function ClientAccessDialog({
   const { t } = useTranslation("settings");
   const setAccess = useSetIntegrationOAuthClientAccess();
   const [draft, setDraft] = useState(() => client.access);
-  const integration = libraryRow(useCatalogueLibrary().data, packageId);
+  const { unseen } = useIntegrationHome(packageId);
   return (
     <Modal
       onClose={onClose}
       preventClose={setAccess.isPending}
       title={t("audience.title", { name: clientDisplayName(client) })}
       description={t(
-        integration?.source === "system"
-          ? "integration.clients.accessDialog.descriptionNoHome"
+        unseen
+          ? "integration.clients.accessDialog.descriptionUnseenHome"
           : "integration.clients.accessDialog.description",
       )}
     >
@@ -69,6 +69,31 @@ export function ClientAccessDialog({
   );
 }
 
+/**
+ * The integration's home as the dialog draws it: a team row, a personal row, or neither. `unseen`:
+ * an organization integration whose home the reader cannot see, which the description names.
+ */
+function useIntegrationHome(packageId: string) {
+  const { data: listing } = useSpaces();
+  const integration = libraryRow(useCatalogueLibrary().data, packageId);
+  const { targets, isLoading } = useReachSpaceTargets({ teamOnly: true });
+  // A platform integration has no home, hence no owner: its clients serve their access alone.
+  const noHome = integration?.source === "system";
+  const home = integration?.home_space_id ?? null;
+  const team = targets.find((space) => space.id === home);
+  const listed = listing?.find((space) => space.id === home);
+  const personal = listed?.personal ? listed : undefined;
+  return {
+    home,
+    noHome,
+    team,
+    personal,
+    unseen: !!integration && !noHome && !team && !personal,
+    targets,
+    isLoading,
+  };
+}
+
 interface ClientAccessProps {
   packageId: string;
   client: IntegrationClient;
@@ -79,7 +104,7 @@ interface ClientAccessProps {
   onClose: () => void;
 }
 
-/** The dialog's body, apart from its frame: the integration's owner, the editor on the draft and the save. */
+/** The dialog's body, apart from its frame: the editor on the draft and the save. */
 export function ClientAccessForm({
   packageId,
   client,
@@ -91,19 +116,15 @@ export function ClientAccessForm({
 }: ClientAccessProps & { setAccess: ReturnType<typeof useSetIntegrationOAuthClientAccess> }) {
   const { t } = useTranslation("settings");
   const { can } = usePermissions();
-  const { data: listing } = useSpaces();
-  const libraryQuery = useCatalogueLibrary();
-  const library = libraryQuery.data;
-  const { targets, isLoading } = useReachSpaceTargets({ teamOnly: true });
+  const { home, noHome, team, personal, targets, isLoading } = useIntegrationHome(packageId);
   const configuresOrg = can("org-integrations:configure");
-  const integration = libraryRow(library, packageId);
-  // A platform integration has no home, hence no owner: its clients serve their access alone.
-  const noHome = integration?.source === "system";
-  // The home when the caller sees it (null too for a platform integration): kept off the team rows.
-  const home = integration?.home_space_id ?? null;
-  const owner =
-    listing?.find((space) => space.id === home) ??
-    library?.spaces.find((space) => space.id === home);
+  // The home is always served: never in the access, it is the locked row its section opens on.
+  const ownerRow = (space: NonNullable<typeof team | typeof personal>) => ({
+    space,
+    checked: true,
+    disabled: true,
+    owner: true,
+  });
   const teamSpaces = targets.filter((space) => space.id !== home);
   const teamSpaceIds = teamSpaces.map((space) => space.id);
   const stored = client.access;
@@ -151,11 +172,6 @@ export function ClientAccessForm({
         "data-testid": `oauth-client-access-form-${client.client_ref}`,
       }}
     >
-      {libraryQuery.isPending ? (
-        <AudienceOwnerSkeleton />
-      ) : (
-        owner && <AudienceOwner space={owner} />
-      )}
       <ReachEditor
         personal={{
           title: t("reach.personal.title"),
@@ -173,6 +189,7 @@ export function ClientAccessForm({
             </Alert>
           ),
           testId: "oauth-client-access-personal",
+          owner: personal && ownerRow(personal),
         }}
         team={{
           title: t("reach.team.title"),
@@ -203,8 +220,13 @@ export function ClientAccessForm({
             </Alert>
           ),
           testId: `oauth-client-access-team-${client.client_ref}`,
-          rows: teamSpaces.map((space) => ({ space, checked: draft.space_ids.includes(space.id) })),
-          onToggle: (spaceId, checked) => onDraftChange(accessAfterToggle(draft, spaceId, checked)),
+          rows: [
+            ...(team ? [ownerRow(team)] : []),
+            ...teamSpaces.map((space) => ({ space, checked: draft.space_ids.includes(space.id) })),
+          ],
+          onToggle: (spaceId, checked) => {
+            if (spaceId !== home) onDraftChange(accessAfterToggle(draft, spaceId, checked));
+          },
         }}
       />
       {gate.confirm}

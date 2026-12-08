@@ -3,8 +3,9 @@
 /**
  * The one editor of « where does this reach »: the personal-spaces axis (for a subject that has
  * one), one checkbox, the team-spaces axis as « every team space » or « only the chosen ones », and the chosen
- * list. A package's audience, an OAuth client's access and a connection's sharing each hand it
- * their own data, permissions and sentences; it reports and owns no state of theirs.
+ * list. The subject's owner space, when it has one, is a row of its section, first. A package's
+ * audience, an OAuth client's access and a connection's sharing each hand it their own data,
+ * permissions and sentences; it reports and owns no state of theirs.
  */
 
 import { useId, useState, type ReactNode } from "react";
@@ -19,15 +20,17 @@ import { SpaceName } from "./space-name";
 import { spaceLabel } from "../lib/space-label";
 import { isListedSpace, type TeamSpace } from "../lib/team-space";
 
-/** One team space of the chosen list. */
+/** One space of a list. */
 interface ReachRow {
   space: TeamSpace;
   checked: boolean;
   /** This row alone cannot be changed (a space the reader may not act in). */
   disabled?: boolean;
+  /** The subject's owner space: « Espace propriétaire » under the name, and kept by the search. */
+  owner?: boolean;
   /** Follows the name (« Ici »). */
   marker?: ReactNode;
-  /** A line under the name. */
+  /** Under the name, each child one line. */
   description?: ReactNode;
   /** A control at the end of the row. */
   action?: ReactNode;
@@ -49,6 +52,8 @@ interface ReachPersonal {
   testId: string;
   /** The axis cannot be changed, and why: disabled, with the reason under the label. */
   blocked?: { reason: string };
+  /** The subject's personal owner space, under the axis whatever it stands at; read-only. */
+  owner?: ReachRow;
 }
 
 interface ReachTeam {
@@ -67,7 +72,10 @@ interface ReachTeam {
   disabled?: boolean;
   /** Under the axis (a warning). */
   note?: ReactNode;
-  /** Prefixes the rows' test ids (`<testId>-<spaceId>`) and the axis' (`<testId>-all`, `-chosen`). */
+  /**
+   * Prefixes the rows' test ids (`<testId>-<spaceId>`), the axis' (`<testId>-all`, `-chosen`), the
+   * search field's (`-search`) and the empty sentence's (`-empty`).
+   */
   testId: string;
 }
 
@@ -92,7 +100,9 @@ function PersonalAxis({
   note,
   testId,
   blocked,
+  owner,
 }: ReachPersonal) {
+  const { t } = useTranslation("settings");
   const id = useId();
   const helpId = useId();
   const reasonId = useId();
@@ -134,9 +144,62 @@ function PersonalAxis({
             )}
           </div>
         </div>
+        {owner && (
+          <ul aria-label={t("reach.owner")} className="rounded-lg border">
+            <ReachRowItem row={owner} testId={`${testId}-${owner.space.id}`} />
+          </ul>
+        )}
       </section>
       {note}
     </>
+  );
+}
+
+/** One row of a list; without `onToggle` its checkbox only shows where it stands. */
+function ReachRowItem({
+  row,
+  testId,
+  disabled = false,
+  onToggle,
+}: {
+  row: ReachRow;
+  testId: string;
+  disabled?: boolean;
+  onToggle?: (checked: boolean) => void;
+}) {
+  const { t } = useTranslation("settings");
+  const id = useId();
+  const lines = (row.owner || row.description) && (
+    <span className="grid gap-1">
+      {row.owner && <span>{t("reach.owner")}</span>}
+      {row.description}
+    </span>
+  );
+  return (
+    <li className="flex items-start justify-between gap-2 px-3 py-2.5">
+      <CheckboxField
+        id={id}
+        className="min-w-0"
+        checked={row.checked}
+        disabled={disabled || row.disabled || !onToggle}
+        onCheckedChange={(checked) => onToggle?.(checked === true)}
+        data-testid={testId}
+        label={
+          isListedSpace(row.space) ? (
+            <SpaceName space={row.space} size="md">
+              {row.marker}
+            </SpaceName>
+          ) : (
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="truncate">{row.space.name}</span>
+              {row.marker}
+            </span>
+          )
+        }
+        description={lines || undefined}
+      />
+      {row.action}
+    </li>
   );
 }
 
@@ -158,9 +221,13 @@ function TeamAxis({
   const titleId = useId();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLocaleLowerCase();
+  // The owner row stays whatever the query: the subject always reaches it.
   const shown = needle
-    ? rows.filter((row) => spaceLabel(row.space, t).toLocaleLowerCase().includes(needle))
+    ? rows.filter(
+        (row) => row.owner || spaceLabel(row.space, t).toLocaleLowerCase().includes(needle),
+      )
     : rows;
+  const empty = needle ? shown.every((row) => row.owner) : shown.length === 0;
   // The axis shows where it stands even for a reader who cannot move it, but not an empty choice.
   const axisShown = !!onAllChange || all;
   const axisLocked = disabled || !onAllChange;
@@ -217,49 +284,35 @@ function TeamAxis({
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder={t("reach.team.search")}
                   aria-label={t("reach.team.search")}
+                  data-testid={`${testId}-search`}
                 />
               )}
               {loading ? (
                 <TextSkeleton lines={3} />
-              ) : shown.length === 0 ? (
-                <p className="text-muted-foreground text-sm">
-                  {needle ? t("toolbar.noResults", { ns: "common" }) : t("reach.team.none")}
-                </p>
               ) : (
-                <ul
-                  aria-label={t("reach.team.chosen")}
-                  className="divide-border max-h-[min(15rem,30svh)] divide-y overflow-y-auto rounded-lg border"
-                >
-                  {shown.map((row) => (
-                    <li
-                      key={row.space.id}
-                      className="flex items-start justify-between gap-2 px-3 py-2.5"
+                <>
+                  {shown.length > 0 && (
+                    <ul
+                      aria-label={t("reach.team.chosen")}
+                      className="divide-border max-h-[min(15rem,30svh)] divide-y overflow-y-auto rounded-lg border"
                     >
-                      <CheckboxField
-                        id={`${idPrefix}-${row.space.id}`}
-                        className="min-w-0"
-                        checked={row.checked}
-                        disabled={disabled || row.disabled}
-                        onCheckedChange={(checked) => onToggle(row.space.id, checked === true)}
-                        data-testid={`${testId}-${row.space.id}`}
-                        label={
-                          isListedSpace(row.space) ? (
-                            <SpaceName space={row.space} size="md">
-                              {row.marker}
-                            </SpaceName>
-                          ) : (
-                            <span className="flex min-w-0 items-center gap-2">
-                              <span className="truncate">{row.space.name}</span>
-                              {row.marker}
-                            </span>
-                          )
-                        }
-                        description={row.description}
-                      />
-                      {row.action}
-                    </li>
-                  ))}
-                </ul>
+                      {shown.map((row) => (
+                        <ReachRowItem
+                          key={row.space.id}
+                          row={row}
+                          testId={`${testId}-${row.space.id}`}
+                          disabled={disabled}
+                          onToggle={(checked) => onToggle(row.space.id, checked)}
+                        />
+                      ))}
+                    </ul>
+                  )}
+                  {empty && (
+                    <p className="text-muted-foreground text-sm" data-testid={`${testId}-empty`}>
+                      {needle ? t("toolbar.noResults", { ns: "common" }) : t("reach.team.none")}
+                    </p>
+                  )}
+                </>
               )}
             </div>
           )}

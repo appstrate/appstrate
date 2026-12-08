@@ -68,6 +68,16 @@ describe("the team spaces' rows", () => {
     const { rows } = planOf(pkg(), { workingSpaceId: NEW });
     expect(rows.map((entry) => entry.id)).toEqual([NEW, ON, OFF]);
   });
+  it("puts the home before the working space, marked, never removable, its switch kept", () => {
+    const homed = pkg({ home_space_id: OFF, placements: [at(OFF, "home", "active")] });
+    const { rows } = planOf(homed, { workingSpaceId: NEW });
+    expect(rows.map((entry) => [entry.id, entry.home])).toEqual([
+      [OFF, true],
+      [NEW, false],
+      [ON, false],
+    ]);
+    expect(rows[0]).toMatchObject({ removable: false, verb: "deactivate", checked: true });
+  });
   it("marks the working space and ticks the rows that run or wait, counting those switched off", () => {
     const plan = planOf(offeredToTeams(), { choice: EVERYONE, workingSpaceId: ON });
     expect(plan.rows.map((entry) => [entry.id, entry.here, entry.checked])).toEqual([
@@ -292,6 +302,9 @@ describe("the activation that opened the dialog", () => {
     const plan = opened(home);
     expect(plan.offerOnly).toBe(false);
     expect(plan.steps).toEqual([{ kind: "space", spaceId: "spc_me", verb: "activate" }]);
+    // Its owner row reads the save: running once saved.
+    expect(plan.homeRuns).toBe(true);
+    expect(planOf(home).homeRuns).toBe(false);
   });
 
   it("from a team space, reports whether the save leaves it running", () => {

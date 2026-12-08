@@ -53,6 +53,8 @@ export type AudienceSpaceRow = AudienceSpace & {
   removable: boolean;
   /** The working space, marked « ici ». */
   here: boolean;
+  /** The package's home: its owner space. */
+  home: boolean;
   /** The checkbox is ticked: the package runs there once saved, or waits for members. */
   checked: boolean;
 };
@@ -141,11 +143,9 @@ export function audiencePlan(
   // A package the deployment activates everywhere takes no offer: only its spaces are edited.
   const offerShown = !(row.active_by_default && !hasOrgAxis(current));
   const { ticks, removals } = input;
-  // One row per team space, the working space first.
-  const ordered = [
-    ...spaces.filter((space) => space.id === input.workingSpaceId),
-    ...spaces.filter((space) => space.id !== input.workingSpaceId),
-  ];
+  // One row per team space: the home, then the working space, then the others.
+  const rank = (id: string) => (id === row.home_space_id ? 0 : id === input.workingSpaceId ? 1 : 2);
+  const ordered = [...spaces].sort((a, b) => rank(a.id) - rank(b.id));
   // A system package is the deployment's in every space: switched on there, never chosen.
   const choosable = row.source !== "system";
   const placementOf = (spaceId: string) =>
@@ -178,6 +178,7 @@ export function audiencePlan(
       joins,
       removable,
       here: space.id === input.workingSpaceId,
+      home: space.id === row.home_space_id,
       checked: runs(after) || after === "awaitingMembers",
     };
   });
@@ -250,6 +251,8 @@ export function audiencePlan(
       })),
       ...home,
     ] satisfies SaveStep[],
+    /** The package runs in its home once saved: a personal home has no row to say it. */
+    homeRuns: runsIn(row, row.home_space_id) || home.length > 0,
     /** The save leaves the activation's space running it. */
     activates: !!personal || (!!working && runs(working.after)),
   };

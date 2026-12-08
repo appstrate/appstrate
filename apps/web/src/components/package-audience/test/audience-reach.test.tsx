@@ -5,7 +5,7 @@ import i18n, { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
 import { elementsByTestId, type TestIdProps } from "../../../test/testid-walker.tsx";
 import type { AudienceSpaceRow } from "../../../lib/audience-spaces.ts";
-import { AudienceReach } from "../audience-reach.tsx";
+import { AudienceReach, type HomeListed } from "../audience-reach.tsx";
 import settingsFr from "../../../locales/fr/settings.json";
 import commonFr from "../../../locales/fr/common.json";
 
@@ -17,7 +17,7 @@ const space = (id: string, o: Partial<AudienceSpaceRow> = {}): AudienceSpaceRow 
   const after = o.after ?? "absent";
   return {
     ...{ id, name: id, member: true, after, verb: "activate", refusal: null },
-    ...{ write: null, joins: false, removable: false, here: id === "spc_live" },
+    ...{ write: null, joins: false, removable: false, here: id === "spc_live", home: false },
     checked: after === "active" || after === "viaOffer" || after === "awaitingMembers",
     ...o,
   };
@@ -47,6 +47,7 @@ function props(o: Partial<Props> = {}): Props {
       switchedOff: 0,
       offerShown: true,
       offerOnly: false,
+      homeRuns: false,
     },
     type: "agent",
     offerEditable: true,
@@ -174,5 +175,80 @@ describe("AudienceReach", () => {
     const plan = { ...props().plan, offerOnly: true };
     expect(controls({ plan }).get("audience-personal")?.disabled).toBe(true);
     expect(html({ plan })).toContain(settingsFr["audience.personal.activationNeedsOffer"]);
+  });
+});
+
+describe("AudienceReach owner row", () => {
+  const OWNER = settingsFr["reach.owner"];
+  const MEMBERS = 'href="/workspace-settings/members"';
+  const listed = (o: Partial<HomeListed> = {}): HomeListed => ({
+    ...{ id: "spc_home", name: "Maison", personal: false, icon: null, color: null },
+    ...{ isDefault: false, access: "member" as const, ...o },
+  });
+  const homeRow = space("spc_home", { after: "active", verb: "deactivate", home: true });
+  const plan = { ...props().plan, rows: [homeRow, ...ROWS] };
+  const withHome = (o: Partial<Props> = {}) =>
+    props({ plan, home: listed(), onManageMembers: () => {}, ...o });
+
+  it("marks the home row as the owner, with who edits the package and the members link, once", () => {
+    const out = render(<AudienceReach {...withHome()} />);
+    expect(count(out, OWNER)).toBe(1);
+    expect(out).toContain(settingsFr["packages.homeTeam"]);
+    expect(out).toContain(settingsFr["packages.homeManageMembers"]);
+    expect(count(out, MEMBERS)).toBe(1);
+    expect(out.indexOf(OWNER)).toBeLessThan(out.indexOf(settingsFr["packages.homeTeam"]));
+    expect(out).not.toContain("audience-owner");
+    const org = render(<AudienceReach {...withHome({ home: listed({ isDefault: true }) })} />);
+    expect(org).toContain(settingsFr["packages.homeOrg"]);
+    const integration = render(<AudienceReach {...withHome({ type: "integration" })} />);
+    expect(integration).toContain(settingsFr["packages.homeTeam_integration"]);
+  });
+
+  it("links the members only for a reader who may enter the home, and says nothing of a home the listing lacks", () => {
+    expect(render(<AudienceReach {...withHome({ onManageMembers: undefined })} />)).not.toContain(
+      MEMBERS,
+    );
+    const unlisted = render(<AudienceReach {...withHome({ home: undefined })} />);
+    expect(unlisted).toContain(OWNER);
+    expect(unlisted).not.toContain(settingsFr["packages.homeTeam"]);
+    expect(unlisted).not.toContain(MEMBERS);
+  });
+
+  it("keeps the home's activation switch, and its note after who edits", () => {
+    const toggles: [string, boolean][] = [];
+    let items = new Map<string, TestIdProps>();
+    function Probe() {
+      items = elementsByTestId(
+        AudienceReach(withHome({ onToggle: (id, active) => toggles.push([id, active]) })),
+      );
+      return null;
+    }
+    render(<Probe />);
+    expect(items.get("audience-space-spc_home")).toMatchObject({ checked: true });
+    expect(items.get("audience-space-spc_home")?.disabled).toBeFalsy();
+    (items.get("audience-space-spc_home")?.onCheckedChange as (on: boolean) => void)(false);
+    expect(toggles).toEqual([["spc_home", false]]);
+    const out = render(<AudienceReach {...withHome()} />);
+    expect(out.indexOf(settingsFr["packages.homeTeam"])).toBeLessThan(out.indexOf(">hint<"));
+  });
+
+  it("draws a personal home under the personal axis, ticked where it runs, locked, its sentence for the reader's own only", () => {
+    const me = listed({ id: "spc_me", personal: true });
+    const personal = (o: Partial<Props>) =>
+      props({ plan: { ...props().plan, homeRuns: true }, home: me, ...o });
+    let items = new Map<string, TestIdProps>();
+    function Probe() {
+      items = elementsByTestId(AudienceReach(personal({})));
+      return null;
+    }
+    render(<Probe />);
+    expect(items.get("audience-personal-spc_me")).toMatchObject({ checked: true, disabled: true });
+    const own = render(<AudienceReach {...personal({ onManageMembers: () => {} })} />);
+    expect(own).toContain(OWNER);
+    expect(own).toContain(settingsFr["packages.homePersonal"]);
+    expect(own).not.toContain(MEMBERS);
+    const foreign = render(<AudienceReach {...personal({ home: { ...me, access: "none" } })} />);
+    expect(foreign).toContain(OWNER);
+    expect(foreign).not.toContain(settingsFr["packages.homePersonal"]);
   });
 });

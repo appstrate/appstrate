@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// « Accès à « {{name}} »»: the owner, the personal spaces the offer reaches and the team spaces.
+// « Accès à « {{name}} »»: the personal spaces the offer reaches and the team spaces, the owner
+// space first in its section.
 // A save writes its steps in order (`audiencePlan`): the access in one `PUT …/access`, then one
 // space at a time; a refusal stays here. A save that narrows the reach asks first.
 
@@ -30,7 +31,6 @@ import { grantsRoute } from "../../lib/route-access";
 import { isSpaceEnterable } from "../../lib/space-lists";
 import { audiencePlan } from "../../lib/audience-spaces";
 import { NO_ACCESS, type ReachAxes } from "../../lib/reach-axes";
-import { AudienceOwner } from "./audience-owner";
 import { AudienceReach } from "./audience-reach";
 import { useAudienceSave, type OfferedClosure } from "./use-audience-save";
 
@@ -76,7 +76,6 @@ export function PackageAudienceDialog({
   const loaded = libraryRow(library.data, item.id);
   const publish = useCreateVersion(loaded?.type ?? "agent", item.id);
   const homeListed = listing.data?.find((space) => space.id === loaded?.home_space_id);
-  const homeNamed = library.data?.spaces.find((space) => space.id === loaded?.home_space_id);
   // An agent names, under each space it will run in, the integrations still off there.
   const from = loaded
     ? detailSpace(cataloguePlacement(loaded, hereSpaceId), library.data?.spaces ?? [], hereSpaceId)
@@ -173,7 +172,6 @@ export function PackageAudienceDialog({
     )
       ? () => switchSpace(homeSpaceId)
       : undefined;
-  const ownerSpace = homeListed ?? homeNamed;
   const declared = agent?.dependencies.integrations ?? [];
   const missingIn = (spaceId: string) => {
     const names = missingIntegrations(
@@ -216,16 +214,11 @@ export function PackageAudienceDialog({
           )
         ) : (
           <>
-            {ownerSpace && (
-              <AudienceOwner
-                space={ownerSpace}
-                type={loaded.type}
-                onManageMembers={manageMembers}
-              />
-            )}
             <AudienceReach
               plan={plan}
               type={loaded.type}
+              home={homeListed}
+              onManageMembers={manageMembers}
               disabled={pending}
               offerEditable={loaded.org_offerable}
               hint={declared.length > 0 ? missingIn : undefined}

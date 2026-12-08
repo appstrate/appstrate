@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The editor only reports; the caller owns the state. Personal axis as one checkbox, team axis as a radio, the
-// chosen list (tile when listed, name otherwise) and its loading state.
+// chosen list (tile when listed, name otherwise), its loading state and the owner row of each section.
 
 import { describe, expect, it } from "bun:test";
 import i18n, { i18nReady } from "../../i18n.ts";
@@ -131,6 +131,73 @@ describe("ReachEditor team axis", () => {
   });
 });
 
+const OWNER = {
+  space: { id: "spc_home", name: "Maison", personal: false, icon: null, color: null },
+  checked: true,
+  disabled: true,
+  owner: true,
+  description: "Qui modifie",
+};
+
+/** The controls once `query` is typed in the search field (a render-phase update). */
+function searched(props: Props, query: string): Map<string, TestIdProps> {
+  let items = new Map<string, TestIdProps>();
+  let typed = false;
+  function Probe() {
+    items = elementsByTestId(ReachEditor(props));
+    if (!typed) {
+      typed = true;
+      const search = items.get("pick-search")?.onChange as (e: {
+        target: { value: string };
+      }) => void;
+      search({ target: { value: query } });
+    }
+    return null;
+  }
+  render(<Probe />);
+  return items;
+}
+
+describe("ReachEditor owner row", () => {
+  const many = [
+    OWNER,
+    ...Array.from({ length: 8 }, (_, i) => ({
+      space: { id: `s${i}`, name: `E${i}` },
+      checked: false,
+    })),
+  ];
+
+  it("says « Espace propriétaire » under the name, before the caller's line, and keeps the row's own state", () => {
+    const out = html(withTeam({ rows: [OWNER, ...ROWS] }));
+    expect(out).toContain(t("reach.owner"));
+    expect(out.indexOf(t("reach.owner"))).toBeLessThan(out.indexOf("Qui modifie"));
+    // The caller's order: the owner first.
+    expect(out.indexOf(id("spc_home"))).toBeLessThan(out.indexOf(id("spc_studio")));
+    expect(controls(withTeam({ rows: [OWNER] })).get("pick-spc_home")).toMatchObject({
+      checked: true,
+      disabled: true,
+    });
+    expect(html(base)).not.toContain(t("reach.owner"));
+  });
+
+  it("stays whatever the search, which then says when nothing else matches", () => {
+    const one = searched(withTeam({ rows: many }), "e3");
+    expect([...one.keys()].filter((key) => /^pick-s\d|^pick-spc/.test(key))).toEqual([
+      "pick-spc_home",
+      "pick-s3",
+    ]);
+    expect(one.has("pick-empty")).toBe(false);
+    const none = searched(withTeam({ rows: many }), "zzz");
+    expect(none.has("pick-spc_home")).toBe(true);
+    expect(none.has("pick-s0")).toBe(false);
+    expect(none.has("pick-empty")).toBe(true);
+  });
+
+  it("is no empty list on its own", () => {
+    expect(html(withTeam({ rows: [OWNER] }))).not.toContain(t("reach.team.none"));
+  });
+});
+
 describe("ReachEditor personal axis", () => {
   const personal: NonNullable<Props["personal"]> = {
     title: "Espaces perso",
@@ -165,6 +232,20 @@ describe("ReachEditor personal axis", () => {
 
   it("is absent for a subject without one", () => {
     expect(html(base)).not.toContain('data-testid="perso"');
+  });
+
+  it("draws the personal owner row under the checkbox, read-only, whatever the axis", () => {
+    const owner = {
+      space: { id: "spc_me", name: "Moi", personal: true, icon: null, color: null },
+      checked: true,
+      owner: true,
+    };
+    for (const value of [false, true]) {
+      const props = { ...base, personal: { ...personal, value, owner } };
+      expect(html(props)).toContain(t("reach.owner"));
+      expect(controls(props).get("perso-spc_me")).toMatchObject({ checked: true, disabled: true });
+    }
+    expect(html({ ...base, personal })).not.toContain(t("reach.owner"));
   });
 
   it("is frozen without a handler, or when blocked, and says why", () => {
