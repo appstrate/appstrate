@@ -9,7 +9,8 @@
  * writers (`setPackageAccess`), space deletion and conversion alike. A writer skips the steps it
  * does not need and takes none out of order, but for the two exceptions named below:
  *   1. `packages` rows: FOR SHARE in a placement door and a client writer (an integration's),
- *      FOR UPDATE in an offer writer; the personal-space sweeper locks those homed in the space;
+ *      FOR UPDATE in an offer writer, FOR NO KEY UPDATE in a first publish's default offer
+ *      (`applyFirstPublishDefaultAccess`); the personal-space sweeper locks those homed in the space;
  *   2. the organization row: "no key update" for a write that changes a reach (access change,
  *      space creation, conversion or deletion), "share" for one that only reads it (create, adopt,
  *      delete, a default); never "update": an armed schedule write key-shares it while holding 4;

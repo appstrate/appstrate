@@ -1177,20 +1177,31 @@ export async function lockMintingClientThenSpaces(
   spaceIds: readonly string[] = [],
   lockSpaces: () => Promise<void> = () => lockSpacesForKeyShare(tx, spaceIds),
 ): Promise<void> {
-  if (ownClientRef(clientRef)) {
-    const [client] = await tx
-      .select({ id: integrationOauthClients.id })
-      .from(integrationOauthClients)
-      .where(clientInOrg(orgId, clientRef))
-      .for("share");
-    if (!client) throw notFound(`OAuth client '${clientRef}' not found`);
-  }
+  await lockMintingClient(tx, orgId, clientRef);
   await lockSpaces();
   await assertClientReaches(tx, clientRef, spaceIds);
 }
 
+/**
+ * Step 3 of the `oauth-clients.ts` header for a connection's minting client: `clientRef`'s row FOR
+ * SHARE (404 when the org has none); a ref naming none of the org's own clients locks nothing.
+ */
+export async function lockMintingClient(
+  tx: Tx,
+  orgId: string,
+  clientRef: string | null | undefined,
+): Promise<void> {
+  if (!ownClientRef(clientRef)) return;
+  const [client] = await tx
+    .select({ id: integrationOauthClients.id })
+    .from(integrationOauthClients)
+    .where(clientInOrg(orgId, clientRef))
+    .for("share");
+  if (!client) throw notFound(`OAuth client '${clientRef}' not found`);
+}
+
 /** Refuse (409 `client_reach_too_narrow`) a client of the org that does not reach every space of `spaceIds`. */
-async function assertClientReaches(
+export async function assertClientReaches(
   tx: Tx,
   clientRef: string | null | undefined,
   spaceIds: readonly string[],
@@ -1523,7 +1534,7 @@ export async function persistCredentialBundle(
     const row = await db.transaction(async (tx) => {
       // A re-stamped client is locked before the row, the order a connect and a delete take.
       const restamped = input.clientRef !== undefined;
-      if (restamped) await lockMintingClientThenSpaces(tx, target.scope.orgId, input.clientRef);
+      if (restamped) await lockMintingClient(tx, target.scope.orgId, input.clientRef);
       const [existing] = await tx
         .select({
           id: integrationConnections.id,

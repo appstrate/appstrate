@@ -40,8 +40,10 @@ import {
 import {
   assertUnpinnedWhereLeaving,
   forgetConnectionsInSpaces,
+  assertClientReaches,
   lockGovernanceOfPinsNaming,
   lockLabelKeys,
+  lockMintingClient,
   lockMintingClientThenSpaces,
 } from "./integration-connections.ts";
 import { isUserConnectionCreationBlocked } from "./integration-connection-resolver.ts";
@@ -97,19 +99,14 @@ function connectionNotFound(connectionId: string): ApiError {
  */
 async function lockGovernanceBeforeRow(
   tx: Tx,
-  connectionId: string,
+  connection: { id: string; userId: string | null; integrationId: string },
   leaving: readonly string[],
 ): Promise<void> {
-  const [owned] = await tx
-    .select({ userId: c.userId, integrationId: c.integrationId })
-    .from(c)
-    .where(eq(c.id, connectionId));
-  if (!owned) return;
   await lockGovernanceOfPinsNaming(
     tx,
-    [connectionId],
-    owned.userId ? [owned.userId] : [],
-    leaving.map((spaceId) => ({ spaceId, integrationId: owned.integrationId })),
+    [connection.id],
+    connection.userId ? [connection.userId] : [],
+    leaving.map((spaceId) => ({ spaceId, integrationId: connection.integrationId })),
   );
 }
 
@@ -299,8 +296,14 @@ export async function unshareConnection(input: ShareInput): Promise<{
   disabledScheduleIds: string[];
 }> {
   const { connectionId, spaceId, caller } = input;
+  const [read] = await db
+    .select({ userId: c.userId, integrationId: c.integrationId })
+    .from(c)
+    .where(visibleTo(input))
+    .limit(1);
+  if (!read) throw connectionNotFound(connectionId);
   return db.transaction(async (tx) => {
-    await lockGovernanceBeforeRow(tx, connectionId, [spaceId]);
+    await lockGovernanceBeforeRow(tx, { id: connectionId, ...read }, [spaceId]);
     const row = await lockVisible(tx, input);
     // Computed: an explicit share, or `all_team_spaces` covering the space.
     const [existing] = await tx
@@ -370,7 +373,7 @@ function difference(a: readonly string[], b: readonly string[]): string[] {
  * owner to administer the organization (`share_all_team_spaces`) and withdraws every share, since
  * it covers them; turning it off is a narrowing the owner always may. Each space added needs the
  * item door's gates; a space the change stops serving is refused (409 `connection_pinned`) while
- * an admin pin names the row there, and the row is forgotten there
+ * an admin pin or an org default names the row there, and the row is forgotten there
  * ({@link forgetConnectionsInSpaces}). With the flag off, a share the credential cannot name stays.
  */
 export async function setConnectionAccess(
@@ -379,7 +382,12 @@ export async function setConnectionAccess(
   const { caller, connectionId } = input;
   const requested = normalizeAccess(input.access);
   const [read] = await db
-    .select({ orgId: c.orgId, integrationId: c.integrationId, clientRef: c.clientRef })
+    .select({
+      orgId: c.orgId,
+      userId: c.userId,
+      integrationId: c.integrationId,
+      clientRef: c.clientRef,
+    })
     .from(c)
     .where(visibleTo(input))
     .limit(1);
@@ -394,8 +402,9 @@ export async function setConnectionAccess(
   }
 
   return db.transaction(async (tx) => {
+    // `oauth-clients.ts` header: org (2), client (3), governance (4), share gates (5), row (6).
     await lockOrganizationRow(tx, read.orgId);
-    await lockMintingClientThenSpaces(tx, read.orgId, read.clientRef);
+    await lockMintingClient(tx, read.orgId, read.clientRef);
     // Every space the change may leave, a superset read before the row: its shares and the team
     // spaces its client reaches, which hold every share added meanwhile while the client is locked.
     const mayLeave = [
@@ -406,21 +415,7 @@ export async function setConnectionAccess(
         .then((rows) => rows.map((share) => share.spaceId))),
       ...(await allTeamSpaceIds(tx, { id: connectionId, orgId: read.orgId })),
     ];
-    await lockGovernanceBeforeRow(tx, connectionId, mayLeave);
-    // Role writers take the org lock first, so this read is stable without a member lock.
-    const actor = caller.principal.actor;
-    const [member] =
-      actor.type === "user"
-        ? await tx
-            .select({ role: organizationMembers.role })
-            .from(organizationMembers)
-            .where(
-              and(
-                eq(organizationMembers.orgId, read.orgId),
-                eq(organizationMembers.userId, actor.id),
-              ),
-            )
-        : [];
+    await lockGovernanceBeforeRow(tx, { id: connectionId, ...read }, mayLeave);
     // Every space named is a team space of the connection's organization.
     if (requested.spaceIds.length > 0) {
       const found = await tx
@@ -438,18 +433,24 @@ export async function setConnectionAccess(
         throw invalidShareTarget(`'${missing}' is not a team space of this organization`);
       }
     }
-    // The gates of a share into each space named, in the item door's lock order, before the row.
-    await lockMintingClientThenSpaces(
-      tx,
-      read.orgId,
-      read.clientRef,
-      requested.spaceIds,
-      async () => {
-        for (const spaceId of requested.spaceIds) {
-          await assertConnectionShareable(tx, connectionId, spaceId);
-        }
-      },
-    );
+    for (const spaceId of requested.spaceIds) {
+      await assertConnectionShareable(tx, connectionId, spaceId);
+    }
+    await assertClientReaches(tx, read.clientRef, requested.spaceIds);
+    // Role writers take the org lock first, so this read is stable without a member lock.
+    const actor = caller.principal.actor;
+    const [member] =
+      actor.type === "user"
+        ? await tx
+            .select({ role: organizationMembers.role })
+            .from(organizationMembers)
+            .where(
+              and(
+                eq(organizationMembers.orgId, read.orgId),
+                eq(organizationMembers.userId, actor.id),
+              ),
+            )
+        : [];
     const row = await lockVisibleMintedBy(tx, input, read.clientRef);
     const actions = connectionActions(row, caller, false, member?.role);
     if (!actions.includes("share")) {

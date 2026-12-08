@@ -109,7 +109,14 @@ export async function listExplicitPlacements(
     })
     .from(spacePackages)
     .innerJoin(spaces, eq(spaces.id, spacePackages.spaceId))
-    .where(and(eq(spacePackages.packageId, pkg.id), eq(spaces.orgId, orgId)));
+    // Offer rows (one per personal space under the personal axis) are never explicit: not loaded.
+    .where(
+      and(
+        eq(spacePackages.packageId, pkg.id),
+        eq(spacePackages.placedByOffer, false),
+        eq(spaces.orgId, orgId),
+      ),
+    );
   return rows
     .filter((row) => isExplicitPlacement(pkg, { ...row, kind: spaceKind(row) }))
     .map((row) => row.spaceId)
