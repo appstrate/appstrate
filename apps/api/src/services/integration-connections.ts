@@ -2025,6 +2025,7 @@ export async function listedConnectionActions(
       .filter((row) => actorOwns(actor, row))
       .map((row) => ({ ...row, connectionId: row.id, packageId: row.integrationId })),
     [scope.spaceId],
+    () => caller.governs,
   );
   const [here] = await db
     .select({ ownerUserId: spaces.ownerUserId })

@@ -18,14 +18,15 @@ import {
   resolveSystemClientForAuth,
 } from "./integration-client-registry.ts";
 import {
+  isClientChoosable,
   usesAutoProvisionedClient,
   type AfpsManifestAuth,
 } from "./integration-manifest-helpers.ts";
 import { clientReachesSpaceSql, spacesClientsReach } from "./oauth-client-reach.ts";
 
 /**
- * The clients usable in these spaces, one entry per distinct registration of a space of `spaceIds`
- * a client reaches (`clientReachesSpaceSql`), without reading any client secrets: an adoption of a platform client
+ * The clients usable in these spaces, one entry per client and space of `spaceIds` it reaches
+ * (`clientReachesSpaceSql`), without reading any client secrets: an adoption of a platform client
  * the deployment does not provide serves no connect, so it is left out.
  */
 export async function readOAuthClientRegistrations(
@@ -39,6 +40,7 @@ export async function readOAuthClientRegistrations(
       packageId: clients.integrationId,
       authKey: clients.authKey,
       spaceId: spaces.id,
+      clientId: clients.id,
       autoProvisioned: clients.autoProvisioned,
       systemClientRef: clients.systemClientRef,
     })
@@ -75,19 +77,22 @@ export interface ReconnectRow {
  * there, the connect manifest still declares the row's auth, and an OAuth auth needing a registered
  * client resolves one there (`resolveSpaceDefaults`: several clients and no default is the
  * connect's 409) that the deployment can serve (else 409 `system_client_unavailable`) and that
- * reaches every space the row is used in (else the reconnect's 409 `client_reach_too_narrow`). The
- * row's own or origin space first. A bounded number of statements, whatever the number of rows.
+ * reaches every space the row is used in (else the reconnect's 409 `client_reach_too_narrow`); where
+ * `choosesIn` holds (the caller may name the client, `client_ref`), any registered client meeting
+ * the same two conditions does. The row's own or origin space first. A bounded number of
+ * statements, whatever the number of rows.
  */
 export async function reconnectableIn(
   orgId: string,
   actor: Actor,
   rows: readonly ReconnectRow[],
   spaceIds: readonly string[],
+  choosesIn: (spaceId: string) => boolean,
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   if (rows.length === 0 || spaceIds.length === 0) return out;
   const packageIds = [...new Set(rows.map((r) => r.packageId))];
-  const [placements, published, drafts, defaultOf, usedIn] = await Promise.all([
+  const [placements, published, drafts, defaultOf, usedIn, registrations] = await Promise.all([
     listPackagePlacements(orgId, packageIds, [...spaceIds], "integration"),
     readPublishedIntegrationManifests(packageIds, orgId),
     db
@@ -99,7 +104,15 @@ export async function reconnectableIn(
       db,
       rows.map((r) => ({ ...r, id: r.connectionId })),
     ),
+    readOAuthClientRegistrations(orgId, packageIds, spaceIds.filter(choosesIn)),
   ]);
+  // A classic auth's choice is among the manual clients (`resolveClientChoice`).
+  const registeredIn = Map.groupBy(
+    registrations.filter((r) => !r.autoProvisioned),
+    (r) => `${r.spaceId}\u0000${r.packageId}\u0000${r.authKey}`,
+  );
+  const choosableIn = (spaceId: string, row: ReconnectRow) =>
+    registeredIn.get(`${spaceId}\u0000${row.packageId}\u0000${row.authKey}`) ?? [];
   const draftOf = new Map(drafts.map((pkg) => [pkg.id, pkg.draftManifest]));
   const servedIn = await spacesWhereConnections(
     db,
@@ -108,20 +121,21 @@ export async function reconnectableIn(
     (spaceId) => ownUsableInSpace(spaceId, actor),
   );
   const byPackage = Map.groupBy(placements, (p) => p.packageId);
-  const defaultIds = [
-    ...new Set(
-      rows.flatMap((row) =>
+  const clientIds = [
+    ...new Set([
+      ...rows.flatMap((row) =>
         (byPackage.get(row.packageId) ?? []).flatMap((p) => {
           const client = defaultOf(p.spaceId, row.packageId, row.authKey);
           return client?.available ? [client.id] : [];
         }),
       ),
-    ),
+      ...registrations.map((r) => r.clientId),
+    ]),
   ];
   const usedSpaces = [...new Set([...usedIn.values()].flat())];
   const reach =
-    defaultIds.length > 0 && usedSpaces.length > 0
-      ? await spacesClientsReach(db, defaultIds, usedSpaces)
+    clientIds.length > 0 && usedSpaces.length > 0
+      ? await spacesClientsReach(db, clientIds, usedSpaces)
       : new Map<string, string[]>();
   for (const row of rows) {
     const manifest = governingIntegrationManifest(
@@ -132,6 +146,7 @@ export async function reconnectableIn(
     const auth = manifest?.auths?.[row.authKey];
     if (!manifest || !auth) continue;
     const needsClient = auth.type === "oauth2" && !usesAutoProvisionedClient(manifest, auth);
+    const choosable = isClientChoosable(manifest, auth) ? choosableIn : () => [];
     const used = usedIn.get(row.connectionId) ?? [];
     const preferred = row.spaceId ?? row.originSpaceId;
     const spaceId = (byPackage.get(row.packageId) ?? [])
@@ -139,8 +154,11 @@ export async function reconnectableIn(
       .filter((spaceId) => {
         if (!servedIn.get(row.connectionId)?.includes(spaceId)) return false;
         if (!needsClient) return true;
+        const reachesUsed = (clientId: string) =>
+          used.every((id) => reach.get(clientId)?.includes(id));
         const client = defaultOf(spaceId, row.packageId, row.authKey);
-        return !!client?.available && used.every((id) => reach.get(client.id)?.includes(id));
+        if (client?.available && reachesUsed(client.id)) return true;
+        return choosable(spaceId, row).some((r) => reachesUsed(r.clientId));
       })
       .sort((a, b) => Number(b === preferred) - Number(a === preferred))[0];
     if (spaceId) out.set(row.connectionId, spaceId);

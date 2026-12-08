@@ -138,7 +138,8 @@ async function reconnectSpaces(
       const spaceIds = seen
         .filter((s) => s.permissions.has("integrations:connect"))
         .map((s) => s.id);
-      return reconnectableIn(orgId, caller.principal.actor, connections, spaceIds);
+      // The account's reconnect names no client: the space's default must serve it.
+      return reconnectableIn(orgId, caller.principal.actor, connections, spaceIds, () => false);
     }),
   );
   return new Map(found.flatMap((byConnection) => [...byConnection]));

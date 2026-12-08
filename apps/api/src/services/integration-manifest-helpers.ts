@@ -3,6 +3,7 @@
 // Typed accessors over the AFPS integration manifest (§7), whose loose schema types fields `unknown`.
 
 import {
+  acquiresByConnectLogin,
   getApiCallConfigs,
   getIntegrationSourceKind,
   getRemoteSource,
@@ -292,5 +293,18 @@ export function usesAutoProvisionedClient(
     auth.type === "oauth2" &&
     auth.token_endpoint_auth_method === "none" &&
     (getRemoteSource(manifest) !== null || hasPerConnectionAuthServer(manifest, auth))
+  );
+}
+
+/**
+ * Whether a connect may name its OAuth client (`client_ref`): an authorization-flow oauth2 auth
+ * whose client an administrator registers.
+ */
+export function isClientChoosable(manifest: IntegrationManifest, auth: AfpsManifestAuth): boolean {
+  return (
+    auth.type === "oauth2" &&
+    !acquiresByConnectLogin(auth) &&
+    !usesAutoProvisionedClient(manifest, auth) &&
+    !hasPerConnectionAuthServer(manifest, auth)
   );
 }

@@ -72,7 +72,6 @@ import { encryptCredentials, decryptCredentials } from "@appstrate/connect";
 import type { AuthorizationServerBinding, ResolvedOAuthClient } from "@appstrate/connect";
 import type { IntegrationOAuthClient, OAuthClientAction } from "@appstrate/shared-types";
 import type { IntegrationManifest } from "@appstrate/core/integration";
-import { acquiresByConnectLogin } from "@appstrate/core/integration";
 import {
   isUniqueViolation,
   isUuid,
@@ -96,6 +95,7 @@ import {
 } from "./integration-client-registry.ts";
 import {
   hasPerConnectionAuthServer,
+  isClientChoosable,
   toSupportedTokenEndpointAuthMethod,
   usesAutoProvisionedClient,
   type AfpsManifestAuth,
@@ -2076,15 +2076,9 @@ export async function resolveClientChoice(
   auth: AfpsManifestAuth,
   clientRef: string,
 ): Promise<IntegrationOAuthClientWithSecret> {
-  if (auth.type !== "oauth2" || acquiresByConnectLogin(auth)) {
+  if (!isClientChoosable(manifest, auth)) {
     throw invalidRequest(
-      `Auth '${authKey}' of '${integrationId}' is not an authorization-flow oauth2 auth: there is no OAuth client to choose`,
-      "client_ref",
-    );
-  }
-  if (usesAutoProvisionedClient(manifest, auth) || hasPerConnectionAuthServer(manifest, auth)) {
-    throw invalidRequest(
-      `Auth '${authKey}' of '${integrationId}' uses an automatically registered OAuth client: there is no client to choose`,
+      `Auth '${authKey}' of '${integrationId}' has no administrator-registered OAuth client to choose`,
       "client_ref",
     );
   }

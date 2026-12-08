@@ -22,7 +22,12 @@ import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { seedShares } from "../../helpers/connection-shares.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
-import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
+import {
+  authHeaders,
+  createTestContext,
+  memberHolding,
+  type TestContext,
+} from "../../helpers/auth.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
 import {
   seedApiKey,
@@ -144,7 +149,12 @@ beforeEach(async () => {
 
 afterEach(() => __resetSystemIntegrationsForTest());
 
-async function seedRow(authKey: string, spaceId: string | null, clientRef?: string) {
+async function seedRow(
+  authKey: string,
+  spaceId: string | null,
+  clientRef?: string,
+  userId = ctx.user.id,
+) {
   const [row] = await db
     .insert(integrationConnections)
     .values({
@@ -154,7 +164,7 @@ async function seedRow(authKey: string, spaceId: string | null, clientRef?: stri
       orgId: ctx.orgId,
       spaceId,
       originSpaceId: spaceId === null ? ctx.defaultSpaceId : null,
-      userId: ctx.user.id,
+      userId,
       credentialsEncrypted: encryptCredentialEnvelope({ outputs: { api_key: "old" } }),
       clientRef: clientRef ?? null,
       label: `Connexion ${crypto.randomUUID().slice(0, 8)}`,
@@ -558,7 +568,25 @@ describe("an org-scoped row reconnects through an org client", () => {
     await expectListedRenewals(orgRow.id, spaceRow.id);
   });
 
-  it("lists no OAuth renewal, on any surface, where two manual clients reach the space and none is its default", async () => {
+  /** The rows `member` may renew, on the space's list and on its account. */
+  async function renewalsOf(member: TestContext) {
+    const headers = authHeaders(member);
+    const [list, me] = await Promise.all([
+      app.request(`/api/integrations/${INTEGRATION}/connections`, { headers }),
+      app.request("/api/me/connections", { headers }),
+    ]);
+    const rows = ((await list.json()) as { data: IntegrationConnection[] }).data;
+    const groups = ((await me.json()) as { data: MeConnectionSourceGroup[] }).data;
+    return {
+      space: rows.filter((r) => r.allowed_actions?.includes("reconnect")).map((r) => r.id),
+      account: groups
+        .flatMap((g) => g.connections)
+        .filter((r) => r.allowed_actions.includes("reconnect"))
+        .map((r) => r.connection_id),
+    };
+  }
+
+  it("lists an OAuth renewal where two manual clients reach the space and none is its default only to a caller who names the client", async () => {
     const orgRow = await seedRow("google", null);
     const clients = [];
     for (const clientId of ["first-client", "second-client"]) {
@@ -572,7 +600,14 @@ describe("an org-scoped row reconnects through an org client", () => {
         }),
       );
     }
-    await expectListedRenewals();
+    const connector = await memberHolding(ctx, ["integrations:read", "integrations:connect"]);
+    const theirs = await seedRow("google", ctx.defaultSpaceId, undefined, connector.user.id);
+    // The space's list lets an administrator name the client; the account names none.
+    expect(await renewalsOf(ctx)).toEqual({ space: [orgRow.id], account: [] });
+    expect(await renewalsOf(connector)).toEqual({ space: [], account: [] });
+    expect((await kickoffReconnect(orgRow.id)).status).toBe(409);
+    expect((await kickoffReconnect(orgRow.id, clients[1])).status).toBe(200);
+
     const chose = await app.request(
       `/api/integrations/${INTEGRATION}/auths/google/default-client`,
       {
@@ -582,7 +617,8 @@ describe("an org-scoped row reconnects through an org client", () => {
       },
     );
     expect(chose.status).toBe(200);
-    await expectListedRenewals(orgRow.id);
+    expect(await renewalsOf(ctx)).toEqual({ space: [orgRow.id], account: [orgRow.id] });
+    expect(await renewalsOf(connector)).toEqual({ space: [theirs.id], account: [theirs.id] });
   });
 
   it("offers a remote public OAuth renewal before any client is provisioned", async () => {
