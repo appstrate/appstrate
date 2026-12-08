@@ -24,6 +24,7 @@ import {
   floorDataDir,
   inspectDataDir,
   migrateEmbedded,
+  migrateEmbeddedToHead,
   migratePostgres,
   rows,
   runMigrationScript,
@@ -502,7 +503,8 @@ describe("0069 — prepare the space reach", () => {
     ]);
 
     // TEAM's client reaches TEAM and its integration's home: the widened row serves there, and
-    // follows the client.
+    // follows the client. Today's rule reads the whole chain.
+    await migrateEmbeddedToHead(dataDir);
     const usable = (spaceId: string) =>
       inspectDataDir(
         dataDir,
