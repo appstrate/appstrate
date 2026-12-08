@@ -484,6 +484,34 @@ describe("0069 — prepare the space reach", () => {
     );
   }, 60_000);
 
+  it("on an embedded database (one transaction per file) a refused 0128 leaves 0126 and 0127 applied; 0069 then lets 0128 apply", async () => {
+    const dataDir = await floorDatabase(FLOOR, FIXTURE);
+    await applyJournalFiles(dataDir, [RELEASE_MIGRATIONS[0]!]);
+    await applyJournalFiles(dataDir, [RELEASE_MIGRATIONS[1]!]);
+    const refused = await applyJournalFiles(dataDir, [RELEASE_MIGRATIONS[2]!]).catch(
+      (e: Error) => e,
+    );
+    expect((refused as Error).message).toContain(
+      "run scripts/migration/0069-prepare-space-reach.ts",
+    );
+    expect(
+      await query(
+        dataDir,
+        `SELECT 1 FROM information_schema.columns
+         WHERE table_name = 'integration_oauth_clients' AND column_name = 'last_refresh_error'`,
+      ),
+    ).toHaveLength(1);
+
+    run(dataDir, true);
+    await applyJournalFiles(dataDir, [RELEASE_MIGRATIONS[2]!]);
+    expect(
+      await query(dataDir, "SELECT id, home_space_id FROM integration_oauth_clients ORDER BY id"),
+    ).toEqual([
+      { id: ORG_ADOPTION, home_space_id: HOME },
+      { id: TEAM_ADOPTION, home_space_id: TEAM },
+    ]);
+  }, 60_000);
+
   it("drizzle 0128 refuses a connection scoped to its client's space alone, until 0069 widens it", async () => {
     const dataDir = await floorDatabase(
       FLOOR,

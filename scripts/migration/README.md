@@ -1773,8 +1773,11 @@ client adopted by both the organization and that space would be adopted twice; a
 its space a user's connection made through a space's own client, which the release scopes to the
 organization and which `0128`, once that client is homed, leaves indistinguishable from a delegated
 row; and an auto-provisioned client still flagged default (script `0051`'s leftover) would hold the
-organization's default slot `0128` rebuilds. `0128` raises on each. Beta.74's journal ends at `0125`, and drizzle applies the pending migrations in one
-transaction: a refused boot leaves the database at `0125`. **Run this script with the release's
+organization's default slot `0128` rebuilds. `0128` raises on each. Beta.74's journal ends at `0125`. A refused `0128` leaves
+a PostgreSQL database at `0125` (drizzle applies the pending migrations in one transaction), but an
+embedded (PGlite) database at `0127`: it applies one transaction per file, so `0126` and `0127` are
+committed. On either, run `0069` with the release's image, then boot again; never restart beta.74 on an
+embedded database, which `0126` and `0127` already reshaped. **Run this script with the release's
 image or checkout, against the database still at `0125`, BEFORE the migrations** (beta.74's image
 does not carry it):
 

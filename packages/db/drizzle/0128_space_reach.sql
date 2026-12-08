@@ -1,25 +1,10 @@
--- Offers and OAuth clients name their reach on the same two axes (#2569): `all_personal_spaces` and
--- `all_team_spaces`, a client also reaching the team spaces it chose one by one.
--- An offer: `on_by_default` maps to both axes true, so no row is rewritten; the
--- `available` mode has no image under the new rule. A connection's `share_all_spaces` becomes
--- `all_team_spaces`. An org-tier client (space_id NULL) is homed in its org's default space and
--- reaches every space, which is what it served.
--- The first statement refuses to apply, applying nothing, while a row breaks a clause below.
--- Script `0069` clears four kinds (run it, then migrate again; scripts/migration/README.md, "0069"):
--- an `available` offer (the `mode` drop), a platform client adopted both by an organization and by
--- its default space (`idx_ioc_one_adoption` once homed), a user's connection scoped to the space
--- whose own client minted it (once homed, no write tells it from a delegated row), and an
--- auto-provisioned client flagged default (it holds `idx_ioc_one_org_default`, which no connect
--- reads). Only a database below the upgrade floor holds the other two: a space-tier
--- auto-provisioned client (`ioc_auto_reaches_all`) or default client (`ioc_default_reaches_all`).
--- The team spaces still chosen one by one beside the team axis are script `0070`'s, after this.
--- The homing UPDATE also writes the axes: the CHECKs below need them on the org default and the
--- auto-provisioned clients, and once homed an org-tier client can no longer be told apart from a
--- client of the default space, so no later write could find the rows.
--- LOCK AND COST. One transaction, ACCESS EXCLUSIVE on `org_package_offers` (small),
--- `integration_connections` (through the two RENAMEs, no row rewritten) and
--- `integration_oauth_clients` (a few rows per organization: the homing UPDATE rewrites each once,
--- its indexes are rebuilt) until commit; `integration_oauth_client_spaces` is created empty.
+-- Offers and OAuth clients name their reach on two axes, `all_personal_spaces` and `all_team_spaces`
+-- (#2569, #2578): `org_package_offers.mode` becomes the two booleans, `share_all_spaces` becomes
+-- `all_team_spaces`, and every OAuth client gets a home space (`home_space_id`) and a reach.
+-- The first statement refuses to apply, applying nothing, while a row breaks a clause below: run
+-- script `0069` first, then migrate again (scripts/migration/README.md, "0069").
+-- One transaction; ACCESS EXCLUSIVE on the three tables it alters until commit (small, no row
+-- rewritten but the homing UPDATE of the client rows).
 DO $$
 DECLARE
   available_offers bigint := (SELECT count(*) FROM "org_package_offers" WHERE "mode" = 'available');
