@@ -37,8 +37,9 @@
  *    and is widened too: its client reaches that space alone, so it serves where it did until an
  *    administrator widens the client. Audited as the release's
  *    `integration.connection.access_changed`, `after.reason: upgrade_former_space_client`. Booted
- *    again, beta.74 resolves a widened row's client at the organization's tier, where a space
- *    client is not: it cannot refresh the row, which needs reconnecting once its token expires.
+ *    again, beta.74 serves a widened row to its owner in every space (its scope is the row's
+ *    tier) but resolves its client at the organization's tier, where a space client is not: it
+ *    cannot refresh the row, which needs reconnecting once its token expires.
  * What the team axis of `0128` leaves chosen one by one is `0070`'s, after the migrations.
  */
 

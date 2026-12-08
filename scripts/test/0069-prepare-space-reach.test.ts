@@ -512,6 +512,58 @@ describe("0069 — prepare the space reach", () => {
     ).toEqual([{ space_id: null, origin_space_id: TEAM, label: "Gmail" }]);
   }, 60_000);
 
+  it("widens two rows of one owner, integration and label from two spaces as the label and its `(2)`", async () => {
+    const TEAM_CLIENT = "e0000000-0000-4000-8000-0000000000b1";
+    const TEAM_ON_CLIENT = "e0000000-0000-4000-8000-0000000000b2";
+    const FIRST = "e0000000-0000-4000-8000-0000000000d1";
+    const SECOND = "e0000000-0000-4000-8000-0000000000d2";
+    const dataDir = await floorDatabase(
+      FLOOR,
+      `INSERT INTO "user" (id, name, email) VALUES ('${USER}', 'Owner', 'o-0069@test.com');
+      INSERT INTO organizations (id, name, slug) VALUES ('${ORG}', 'Mig 0069', 'mig0069');
+      INSERT INTO spaces (id, org_id, name, is_default) VALUES ('${HOME}', '${ORG}', 'Home', true),
+        ('${TEAM}', '${ORG}', 'Team', false), ('${TEAM_ON}', '${ORG}', 'Team on', false);
+      INSERT INTO packages (id, type) VALUES ('${GMAIL}', 'integration');
+      INSERT INTO integration_oauth_clients
+        (id, org_id, space_id, integration_package_id, auth_key, client_id, client_secret_encrypted)
+      VALUES ('${TEAM_CLIENT}', '${ORG}', '${TEAM}', '${GMAIL}', 'primary', 'team-app', 'x'),
+        ('${TEAM_ON_CLIENT}', '${ORG}', '${TEAM_ON}', '${GMAIL}', 'primary', 'team-on-app', 'x');
+      INSERT INTO integration_connections
+        (id, integration_package_id, auth_key, account_id, org_id, space_id, user_id,
+         credentials_encrypted, label, client_ref)
+      VALUES ('${FIRST}', '${GMAIL}', 'primary', 'a1', '${ORG}', '${TEAM}', '${USER}', 'x', 'Gmail', '${TEAM_CLIENT}'),
+        ('${SECOND}', '${GMAIL}', 'primary', 'a2', '${ORG}', '${TEAM_ON}', '${USER}', 'x', 'Gmail', '${TEAM_ON_CLIENT}');`,
+    );
+    expect(run(dataDir, true).at(-1)).toBe("0069: APPLIED — committed.");
+    expect(
+      await query(
+        dataDir,
+        "SELECT id, space_id, origin_space_id, label FROM integration_connections ORDER BY id",
+      ),
+    ).toEqual([
+      { id: FIRST, space_id: null, origin_space_id: TEAM, label: "Gmail" },
+      { id: SECOND, space_id: null, origin_space_id: TEAM_ON, label: "Gmail (2)" },
+    ]);
+  }, 60_000);
+
+  it("drizzle 0128 refuses an auto-provisioned client still flagged default, which 0069 leaves to 0051", async () => {
+    const dataDir = await floorDatabase(
+      FLOOR,
+      `INSERT INTO organizations (id, name, slug) VALUES ('${ORG}', 'Mig 0069', 'mig0069');
+      INSERT INTO spaces (id, org_id, name, is_default) VALUES ('${HOME}', '${ORG}', 'Home', true);
+      INSERT INTO packages (id, type) VALUES ('${GMAIL}', 'integration');
+      INSERT INTO integration_oauth_clients
+        (org_id, space_id, integration_package_id, auth_key, client_id, client_secret_encrypted,
+         token_endpoint_auth_method, auto_provisioned, issuer, is_default)
+      VALUES ('${ORG}', NULL, '${GMAIL}', 'primary', 'auto', '', 'none', true, 'https://as.example.com', true);`,
+    );
+    expect(run(dataDir, true).at(-1)).toBe("0069: APPLIED — committed.");
+    const refused = await applyJournalFiles(dataDir, RELEASE_MIGRATIONS).catch((e: Error) => e);
+    expect((refused as Error).message).toContain(
+      "1 auto-provisioned client(s) flagged default: this database is below the upgrade floor v1.0.0-beta.74 with its data scripts run (0043, 0065 and 0051, at tag v1.0.0-beta.74)",
+    );
+  }, 60_000);
+
   it("on a database past drizzle 0128 says so and writes nothing", async () => {
     const lines = run(await floorDatabase("0128_space_reach", ""), true);
     expect(lines.at(-1)).toBe(
