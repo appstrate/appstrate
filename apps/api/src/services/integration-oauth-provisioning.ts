@@ -35,8 +35,7 @@ import {
   clientMetadataDocumentUrl,
   presentsClientMetadataDocument,
   platformClientName,
-  provisionabilityProblems,
-  type ProvisionabilityProblem,
+  advertisesPkceS256,
 } from "../lib/integration-client-metadata.ts";
 import { isUniqueViolation } from "../lib/db-helpers.ts";
 import { logger } from "../lib/logger.ts";
@@ -49,7 +48,6 @@ import {
   integrationCallbackUrlFor,
 } from "../lib/integration-callback-url.ts";
 import { normalizeOAuthErrorCode, oauthDiagnosticSuffix } from "../lib/oauth-error-diagnostic.ts";
-import { isSystemPackage } from "./system-packages.ts";
 import { isUserUrlReachable, type ConnectionVariables } from "./connect/connection-variables.ts";
 import {
   hasPerConnectionAuthServer,
@@ -126,53 +124,26 @@ async function readRemoteResourceMetadata(
   return metadata;
 }
 
-/** The 403 refusing a server that lacks `problem` ({@link provisionabilityProblems}). */
-function unprovisionableServer(
-  problem: ProvisionabilityProblem,
-  packageId: string,
-  authKey: string,
-  issuer: string,
-): ApiError {
-  const server = `The authorization server ${issuer} of '${packageId}' auth '${authKey}'`;
-  return problem === "authorization_server_pkce_unsupported"
-    ? new ApiError({
-        status: 403,
-        code: problem,
-        title: "Authorization Server Without PKCE",
-        detail: `${server} does not advertise PKCE S256 in its metadata (code_challenge_methods_supported), which an MCP connection requires.`,
-      })
-    : new ApiError({
-        status: 403,
-        code: problem,
-        title: "Authorization Server Without Issuer Identification",
-        detail: `${server} does not advertise RFC 9207 issuer identification (authorization_response_iss_parameter_supported), which a client this platform provisions for an integration other than a system one requires.`,
-      });
-}
-
-/**
- * Refuse, before any client is provisioned, a server that misses an advertisement
- * {@link provisionabilityProblems} requires; `vouched` is a system integration's own fixed server.
- */
+/** Refuse, before any client is provisioned, an MCP server whose metadata lacks PKCE S256. */
 function assertProvisionableServer(
   packageId: string,
   authKey: string,
   auth: AfpsManifestAuth,
-  metadata: {
-    issuer: string;
-    codeChallengeMethodsSupported?: string[];
-    authorizationResponseIssParameterSupported?: boolean;
-  },
-  policy: { mcp: boolean; vouched: boolean },
+  metadata: { issuer: string; codeChallengeMethodsSupported?: string[] },
+  mcp: boolean,
 ): void {
-  if (acquiresByConnectLogin(auth)) return;
-  const [problem] = provisionabilityProblems(metadata, policy);
-  if (problem) throw unprovisionableServer(problem, packageId, authKey, metadata.issuer);
+  if (!mcp || acquiresByConnectLogin(auth) || advertisesPkceS256(metadata)) return;
+  throw new ApiError({
+    status: 403,
+    code: "authorization_server_pkce_unsupported",
+    title: "Authorization Server Without PKCE",
+    detail: `The authorization server ${metadata.issuer} of '${packageId}' auth '${authKey}' does not advertise PKCE S256 in its metadata (code_challenge_methods_supported), which an MCP connection requires.`,
+  });
 }
 
 /**
  * The metadata of the declared issuer of a remote source's pre-registered client: AFPS §7.3 client
- * binding (no contradicted endpoint) and MCP PKCE S256 — no `iss`, which binds provisioned clients
- * only. None for a `connect.login` auth, which runs no authorization request.
+ * binding (no contradicted endpoint) and MCP PKCE S256. None for a `connect.login` auth, which runs no authorization request.
  */
 async function preRegisteredServerMetadata(
   packageId: string,
@@ -191,7 +162,7 @@ async function preRegisteredServerMetadata(
       authKey,
       auth,
       { ...metadata, issuer: metadata.issuer },
-      { mcp: true, vouched: true },
+      true,
     );
   }
   return metadata;
@@ -304,7 +275,7 @@ export async function ensureIntegrationOAuthClient(
       authKey,
       auth,
       { ...discovered, issuer: discovered.issuer },
-      { mcp: remote !== null, vouched: isSystemPackage(packageId) },
+      remote !== null,
     );
   }
   const authorizationEndpoint = discovered.authorizationEndpoint ?? auth.authorization_endpoint;
@@ -440,13 +411,7 @@ async function ensurePerConnectionOAuthClient(
     );
   }
   const issuer = endpoints.issuer;
-  assertProvisionableServer(
-    packageId,
-    authKey,
-    auth,
-    { ...endpoints, issuer },
-    { mcp: remote !== null, vouched: false },
-  );
+  assertProvisionableServer(packageId, authKey, auth, { ...endpoints, issuer }, remote !== null);
   for (const url of [
     endpoints.authorizationEndpoint,
     endpoints.tokenEndpoint,
