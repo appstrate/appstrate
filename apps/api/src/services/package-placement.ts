@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * PLACEMENT: where a package is, distinct from authority and activation
- * (RBAC spec §6.9, §6.10). Placed = homed here, holding a `space_packages` row
- * here, shipped with the deployment, or reached by an offer to the space's
- * organization (`offerReachesSpaceSql`).
- */
+/** PLACEMENT (RBAC spec §6.9, §6.10): homed here, a row here, the deployment's, or an offer's. */
 
 import { and, asc, eq, exists, inArray, isNotNull, isNull, ne, not, or, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
@@ -25,10 +20,7 @@ export function offerReachesBeyond(a: OrgOffer | null, b: OrgOffer | null): bool
   );
 }
 
-/**
- * Does an offer of `packageId` (by default the outer `packages` row) reach `spaceId`? A correlated
- * EXISTS; either argument may be a column of the outer query.
- */
+/** Does an offer of `packageId` (default: the outer row) reach `spaceId`? A correlated EXISTS. */
 export function offerReachesSpaceSql(
   spaceId: string | AnyPgColumn,
   packageId: string | AnyPgColumn = packages.id,
@@ -72,7 +64,6 @@ export async function listOrgOffers(
   return new Map<string, OrgOffer>(rows.map(({ packageId, ...offer }) => [packageId, offer]));
 }
 
-/** The subset of `packageIds` an offer reaches `spaceId` with. */
 export async function listOffersReachingSpace(
   spaceId: string,
   packageIds: readonly string[],
@@ -113,8 +104,8 @@ export async function placedSpaceIds(
 }
 
 /**
- * Drizzle filter: is the package placed in `spaceId`? Needs a LEFT JOIN of
- * `spacePackages` on {@link placementRowJoin}; org and shadow filters are the caller's.
+ * Is the package placed in `spaceId`? Needs a LEFT JOIN of `spacePackages` on
+ * {@link placementRowJoin}; org and shadow filters are the caller's.
  */
 export function placementReadFilter(spaceId: string | AnyPgColumn) {
   return or(
@@ -126,19 +117,14 @@ export function placementReadFilter(spaceId: string | AnyPgColumn) {
 }
 
 /**
- * The ON clause every placement-aware query joins `spacePackages` with:
- * `(this package, THIS space)`. Dropping the space narrowing silently widens
- * "placed here" to "placed anywhere" (pinned by `package-placement-parity.test.ts`).
- * `spaceId` may be a column when each left row names its own space.
+ * The ON clause of every placement-aware join: `(this package, THIS space)`; without the space it
+ * means "placed anywhere" (`package-placement-parity.test.ts`). `spaceId` may be a column.
  */
 export function placementRowJoin(packageId: string | AnyPgColumn, spaceId: string | AnyPgColumn) {
   return and(eq(spacePackages.packageId, packageId), eq(spacePackages.spaceId, spaceId));
 }
 
-/**
- * Is the package placed in any space of `orgId` other than `exceptSpaceId`? The personal-space
- * sweeper (`services/spaces.ts`) re-homes rather than deletes; an offer counts whatever its reach.
- */
+/** Placed in a space other than `exceptSpaceId`, or offered? Then the sweeper re-homes it. */
 export async function isPlacedElsewhere(
   tx: DbOrTx,
   params: { orgId: string; packageId: string; exceptSpaceId: string },
@@ -154,14 +140,9 @@ export async function isPlacedElsewhere(
 }
 
 /**
- * What a home move (`PUT …/home`) does to the placement it leaves; only the
- * home being left is a choice. Runs inside the caller's transaction.
- *
- * @returns `kept`: `true` when the previous home keeps a placement row of its own (only with `keep`,
- *   in a team space the offer does not reach, holding a row); `"offer"` when an offer reaches it, so
- *   it keeps the package through the offer (its row, if any, an offer row); otherwise `false`, a
- *   withdrawal. And the schedules {@link withdrawPlacement} disabled, whose jobs the caller removes
- *   once committed.
+ * What a home move (`PUT …/home`) does to the home it leaves, in the caller's transaction.
+ * @returns `kept`: `true` when that space keeps a row of its own (`keep`, a team space the offer
+ *   does not reach), `"offer"` when an offer reaches it, else `false`; and the disabled schedules.
  */
 export async function reconcilePlacementsAfterRehome(
   tx: Tx,
@@ -201,7 +182,7 @@ export async function reconcilePlacementsAfterRehome(
   return { kept: offerSpaceIds.length > 0 ? "offer" : false, disabledScheduleIds };
 }
 
-/** A row in the home is never an offer row: it is the home's own, whatever it was before the move. */
+/** A row in the home is the home's own, never an offer row, whatever it was before the move. */
 export async function normalizeHomeRow(tx: Tx, packageId: string, homeSpaceId: string) {
   await tx
     .update(spacePackages)
@@ -210,56 +191,42 @@ export async function normalizeHomeRow(tx: Tx, packageId: string, homeSpaceId: s
 }
 
 /**
- * Withdraw `packageId` from `spaceIds` of `orgId`. The reach is read under the organization row
- * lock (shared), so a concurrent reach change has committed or waits. Where an offer still
- * reaches a space, its row becomes an offer row (`enabled` and settings kept) and its schedules
- * stay armed; elsewhere {@link withdrawPlacements}.
- *
- * @returns the spaces that lost a placement of their own, those of `spaceIds` an offer still
- *   reaches, and the disabled schedules, whose jobs the caller removes once committed.
+ * Withdraw `packageId` from `spaceIds`, the reach read under the organization row lock (shared):
+ * where an offer still reaches a space its row becomes an offer row (state kept, schedules armed),
+ * elsewhere {@link withdrawPlacementPairs}. Returns the spaces still reached, disabled schedules.
  */
 export async function withdrawPlacement(
   tx: Tx,
   orgId: string,
   packageId: string,
   spaceIds: readonly string[],
-): Promise<{ removedSpaceIds: string[]; offerSpaceIds: string[]; disabledScheduleIds: string[] }> {
-  if (spaceIds.length === 0) {
-    return { removedSpaceIds: [], offerSpaceIds: [], disabledScheduleIds: [] };
-  }
+): Promise<{ offerSpaceIds: string[]; disabledScheduleIds: string[] }> {
+  if (spaceIds.length === 0) return { offerSpaceIds: [], disabledScheduleIds: [] };
   await lockOrganizationRow(tx, orgId, "share");
   const reached = await tx
     .select({ id: spaces.id })
     .from(spaces)
     .where(and(inArray(spaces.id, [...spaceIds]), offerReachesSpaceSql(spaces.id, packageId)));
-  const reachedIds = reached.map((row) => row.id);
-  const kept =
-    reachedIds.length === 0
-      ? []
-      : await tx
-          .update(spacePackages)
-          .set({ placedByOffer: true, sharedBy: null })
-          .where(
-            and(
-              eq(spacePackages.packageId, packageId),
-              inArray(spacePackages.spaceId, reachedIds),
-              eq(spacePackages.placedByOffer, false),
-            ),
-          )
-          .returning({ spaceId: spacePackages.spaceId });
-  const withdrawn = await withdrawPlacements(
+  const offerSpaceIds = reached.map((row) => row.id);
+  if (offerSpaceIds.length > 0) {
+    await tx
+      .update(spacePackages)
+      .set({ placedByOffer: true, sharedBy: null })
+      .where(
+        and(
+          eq(spacePackages.packageId, packageId),
+          inArray(spacePackages.spaceId, offerSpaceIds),
+          eq(spacePackages.placedByOffer, false),
+        ),
+      );
+  }
+  const { disabledScheduleIds } = await withdrawPlacementPairs(
     tx,
-    packageId,
-    spaceIds.filter((id) => !reachedIds.includes(id)),
+    spaceIds.filter((id) => !offerSpaceIds.includes(id)).map((spaceId) => ({ packageId, spaceId })),
   );
-  return {
-    removedSpaceIds: [...kept.map((row) => row.spaceId), ...withdrawn.removedSpaceIds],
-    offerSpaceIds: reachedIds,
-    disabledScheduleIds: withdrawn.disabledScheduleIds,
-  };
+  return { offerSpaceIds, disabledScheduleIds };
 }
 
-/** A `(package, space)` pair of {@link withdrawPlacementPairs}. */
 interface PlacementPair {
   packageId: string;
   spaceId: string;
@@ -272,24 +239,10 @@ function pairIn(packageId: AnyPgColumn, spaceId: AnyPgColumn, pairs: readonly Pl
 }
 
 /**
- * The one delete of `space_packages` rows: the rows of `packageId` in `spaceIds` go, then its armed
- * schedules there (row lock before schedule lock, as `assertScheduleAgentActive` and the
- * input-settings writers take them); re-placing does not re-arm them. The caller removes their
- * jobs once committed.
+ * The one delete of `space_packages` rows: the pairs' rows go, then their armed schedules (row lock
+ * before schedule lock, as `assertScheduleAgentActive` and the input-settings writers take them);
+ * re-placing does not re-arm them. The caller removes their jobs once committed.
  */
-export async function withdrawPlacements(
-  tx: Tx,
-  packageId: string,
-  spaceIds: readonly string[],
-): Promise<{ removedSpaceIds: string[]; disabledScheduleIds: string[] }> {
-  const { removed, disabledScheduleIds } = await withdrawPlacementPairs(
-    tx,
-    spaceIds.map((spaceId) => ({ packageId, spaceId })),
-  );
-  return { removedSpaceIds: removed.map((pair) => pair.spaceId), disabledScheduleIds };
-}
-
-/** {@link withdrawPlacements} over pairs of several packages, in two statements. */
 export async function withdrawPlacementPairs(
   tx: Tx,
   pairs: readonly PlacementPair[],

@@ -64,6 +64,7 @@ import { isUserPrincipal } from "../lib/principal.ts";
 import {
   activatePackage,
   activationWarnings,
+  assertPlacedForSettings,
   deactivatePackage,
   listSpacePackages,
   getSpacePackage,
@@ -930,8 +931,8 @@ export function createSpacesRouter() {
     // placement row. The id is in the PATH here, so the whole gate can run
     // ahead of the payload: a caller with no authority gets the 403 without
     // learning whether the package is placed here, and without a validation
-    // error standing in for it. `requirePlacement` below turns a missing row
-    // into the 404, and only a caller who passed the gate can see it.
+    // error standing in for it. The 404 of a package not placed here comes next,
+    // before the settings are validated, and only a caller who passed the gate sees it.
     //
     // ONE gate, always `configure`: this route chooses how an already-placed
     // package runs, and nothing else. Activation left it when it got its own
@@ -939,6 +940,7 @@ export function createSpacesRouter() {
     // never be a free existence probe.
     await gateSpacePackageWrite(c, orgId, packageId, "configure");
     const data = await readJsonBody(c, updatePackageSchema);
+    await assertPlacedForSettings(scope, packageId);
 
     const placement = await getSpacePackage(scope, packageId);
     let generationConfig = data.generation_config;

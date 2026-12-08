@@ -928,11 +928,9 @@ export function holdsHomeAuthority(
   return home?.permissions.has(permission) ?? false;
 }
 
-/** Does a placement the caller adds to `space` land ON: a team space where they hold `<type>:activate`. */
+/** Does a placement the caller adds to `space` (a team space: a personal one takes none) land ON? */
 export function placementLandsOn(space: PackageAccessSpace, type: PackageType): boolean {
-  return (
-    space.ownerUserId === null && space.permissions.has(spacePackagePermission(type, "activate"))
-  );
+  return space.permissions.has(spacePackagePermission(type, "activate"));
 }
 
 /**

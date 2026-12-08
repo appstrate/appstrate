@@ -133,8 +133,10 @@ async function readPackageLibrary(
   const accessible = await packageAccessSpaces(c);
   // `access.space_ids` names what `PUT …/access` can name: a credential bound to a set of spaces
   // reads in the space it entered but places across its whole set.
-  const nameableKind = new Map(
-    (await placementAccessSpaces(c)).map((space) => [space.id, spaceKind(space)]),
+  const nameableSpaces = await placementAccessSpaces(c);
+  const nameable = new Set(nameableSpaces.map((space) => space.id));
+  const kindOf = new Map(
+    [...accessible, ...nameableSpaces].map((space) => [space.id, spaceKind(space)]),
   );
   // The caller's own personal space takes no activation grant: ownership authorizes
   // (`coarseSpacePackageGate`, `routes/spaces.ts`).
@@ -169,7 +171,7 @@ async function readPackageLibrary(
     : accessible.filter((space) => space.permissions.has("spaces:read"));
   const visibleIds = new Set(visibleSpaces.map((space) => space.id));
   const accessibleIds = accessible.map((space) => space.id);
-  const joinedIds = [...new Set([...accessibleIds, ...nameableKind.keys()])];
+  const joinedIds = [...new Set([...accessibleIds, ...nameable])];
   const orgSpaces = visibleSpaces
     .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
     .map(({ id, name, isDefault }) => ({ id, name, isDefault }));
@@ -178,7 +180,6 @@ async function readPackageLibrary(
   // space RUNS is not narrowed here: a system package is placed in every space,
   // personal ones included, and its `state` is the activation rule's answer.
   // What it may switch on is the `activate` verdict (`not_offered`).
-  const kindOf = new Map(accessible.map((space) => [space.id, spaceKind(space)]));
   // Per type, the spaces whose placements this caller may see at all: read
   // permission for that type, and — in the space form — the requested space
   // alone. A personal target additionally hides every other space, since its
@@ -351,10 +352,11 @@ async function readPackageLibrary(
         allPersonalSpaces: orgOffer?.allPersonalSpaces ?? false,
         allTeamSpaces: orgOffer?.allTeamSpaces ?? false,
         spaceIds: [...(rowsBySpace ?? [])]
-          .filter(([spaceId, placement]) => {
-            const kind = nameableKind.get(spaceId);
-            return kind !== undefined && isExplicitPlacement(row, { ...placement, spaceId, kind });
-          })
+          .filter(
+            ([spaceId, placement]) =>
+              nameable.has(spaceId) &&
+              isExplicitPlacement(row, { ...placement, spaceId, kind: kindOf.get(spaceId)! }),
+          )
           .map(([spaceId]) => spaceId)
           .sort(),
       }),

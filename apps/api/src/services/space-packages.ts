@@ -10,7 +10,7 @@
  * Lock order: `packages`, the organization row, `space_packages`.
  */
 
-import { eq, and, getTableColumns, inArray, sql, type SQL } from "drizzle-orm";
+import { eq, and, inArray, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn, PgSelect } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import {
@@ -246,7 +246,7 @@ export async function placePackage(
       set: { placedByOffer: false, sharedBy: params.sharedBy },
       setWhere: eq(spacePackages.placedByOffer, true),
     })
-    .returning({ ...getTableColumns(spacePackages), inserted: sql<boolean>`xmax = 0` });
+    .returning();
   return row ?? null;
 }
 
@@ -349,7 +349,7 @@ export async function activatePackageWithin(
       .set({ enabled: true, updatedAt: new Date() })
       .where(and(eq(spacePackages.spaceId, scope.spaceId), eq(spacePackages.packageId, packageId)))
       .returning();
-    if (!row) throw notFound(`Package '${packageId}' is not placed in this space`);
+    if (!row) throw notPlacedHere(packageId);
     return { placement: spacePackageWire(row, pkg), created, shared, wasActive };
   };
 
@@ -383,7 +383,7 @@ export async function activatePackageWithin(
           : { enabled: true, updatedAt: new Date() },
       })
       .returning();
-    if (!row) throw notFound(`Package '${packageId}' is not placed in this space`);
+    if (!row) throw notPlacedHere(packageId);
     return { placement: spacePackageWire(row, pkg), created: true, shared: false, wasActive };
   }
 
@@ -1100,6 +1100,20 @@ export async function getResolvedRunConfig(
   };
 }
 
+function notPlacedHere(packageId: string) {
+  return notFound(`Package '${packageId}' is not placed in this space`);
+}
+
+/** {@link updateSpacePackage}'s `requirePlacement` 404, asked before the caller validates what it will write. */
+export async function assertPlacedForSettings(scope: SpaceScope, packageId: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    const pkg = await loadPlaceablePackage(tx, scope, packageId);
+    if (!pkg.offerReachesHere && !(await currentPlacement(tx, packageId, scope.spaceId))) {
+      throw notPlacedHere(packageId);
+    }
+  });
+}
+
 /**
  * Update the per-space settings row: model, proxy, generation settings, input
  * values and an integration's default OAuth client per auth (`clientId: null`
@@ -1178,7 +1192,7 @@ export async function updateSpacePackage(
     }
     // The public settings door accepts a local row or a current organization offer.
     if (opts?.requirePlacement ? !pkg.offerReachesHere : !placedWithoutRow(pkg, scope.spaceId)) {
-      throw notFound(`Package '${packageId}' is not placed in this space`);
+      throw notPlacedHere(packageId);
     }
     // Clearing a choice that no row holds changes nothing: do not pin the default activation.
     if (

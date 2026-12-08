@@ -16,7 +16,7 @@ import {
   placePackage,
   type PlacementAuthority,
 } from "./space-packages.ts";
-import { withdrawPlacements } from "./package-placement.ts";
+import { withdrawPlacementPairs } from "./package-placement.ts";
 import type { PlacementRemovalAuthority } from "../lib/package-access.ts";
 
 /** Alias: the sharer and the personal-space owner are two `user` rows in one query. */
@@ -71,13 +71,13 @@ export async function sharePackage(params: {
     const row = await placePackage(tx, pkg, spaceId, { ...placeAs, enabled });
     return {
       placed: row !== null,
-      activated: row !== null && row.inserted && row.enabled,
+      activated: row?.enabled ?? false,
     };
   });
 }
 
 /**
- * Withdraw a placement outside the home ({@link withdrawPlacements}), refused as
+ * Withdraw a placement outside the home ({@link withdrawPlacementPairs}), refused as
  * {@link placePackage} refuses the add for a space the team axis covers.
  *
  * @returns the authority that withdrew it and the disabled schedules, whose
@@ -107,11 +107,11 @@ export async function revokePackageShare(params: {
     }
     if (pkg.homeSpaceId === spaceId || pkg.inPersonalSpace) throw notPlaced();
     assertNotCoveredByAxis(pkg, spaceId);
-    const { removedSpaceIds, disabledScheduleIds } = await withdrawPlacements(tx, packageId, [
-      spaceId,
+    const { removed, disabledScheduleIds } = await withdrawPlacementPairs(tx, [
+      { packageId, spaceId },
     ]);
     // Thrown so the schedules' disable rolls back too.
-    if (removedSpaceIds.length === 0) throw notPlaced();
+    if (removed.length === 0) throw notPlaced();
     return { authority, disabledScheduleIds };
   });
 }

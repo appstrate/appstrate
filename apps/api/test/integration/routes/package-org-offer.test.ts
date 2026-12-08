@@ -7,7 +7,7 @@
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull } from "drizzle-orm";
 import {
   auditEvents,
   integrationConnections,
@@ -361,11 +361,40 @@ describe("PUT /api/packages/{scope}/{name}/access: who may offer", () => {
     expect(await offerRows("@offers/bundled")).toHaveLength(0);
     expect((await withdraw(authHeaders(ctx), "@offers/bundled")).status).toBe(200);
   });
+
+  it("narrows an existing offer on a package the deployment already activates everywhere, and refuses widening it", async () => {
+    await seedPackage({
+      id: "@offers/bundled",
+      orgId: null,
+      type: "skill",
+      source: "system",
+      draftManifest: { name: "@offers/bundled", version: "1.0.0", type: "skill" },
+    });
+    await seedOrgOffer(ctx.orgId, "@offers/bundled", {
+      allPersonalSpaces: true,
+      allTeamSpaces: true,
+    });
+    const narrowed = await offer(authHeaders(ctx), "@offers/bundled", PERSONAL);
+    expect(narrowed.status, await narrowed.clone().text()).toBe(200);
+    expect(await offerRows("@offers/bundled")).toMatchObject([
+      { allPersonalSpaces: true, allTeamSpaces: false },
+    ]);
+    await expectProblem(await offer(authHeaders(ctx), "@offers/bundled", EVERYWHERE), 400, {
+      code: "invalid_request",
+    });
+    expect(await offerRows("@offers/bundled")).toMatchObject([
+      { allPersonalSpaces: true, allTeamSpaces: false },
+    ]);
+  });
 });
 
 describe("the offer reach", () => {
   const auditsOf = (action: string) =>
-    db.select().from(auditEvents).where(eq(auditEvents.action, action));
+    db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.action, action))
+      .orderBy(asc(auditEvents.id));
   const gone = { placed: false, active: false, armed: false };
   const stands = { placed: true, active: true, armed: true };
 
@@ -689,7 +718,11 @@ describe("the spaces chosen one by one", () => {
   const spaceIdsOf = async (res: Response) =>
     ((await res.json()) as { space_ids: string[] }).space_ids;
   const auditsOf = () =>
-    db.select().from(auditEvents).where(eq(auditEvents.action, "package.access_changed"));
+    db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "package.access_changed"))
+      .orderBy(asc(auditEvents.id));
   const itemDelete = (spaceId: string, headers: Headers = admin.headers(teamId)) =>
     app.request(`/api/packages/${AGENT}/shares/${spaceId}`, { method: "DELETE", headers });
 
@@ -896,6 +929,13 @@ describe("the spaces chosen one by one", () => {
     expect(res.status, await res.clone().text()).toBe(200);
     expect(await rowIn(on, AGENT)).toMatchObject({ enabled: true, sharedBy: builder.userId });
     expect(await rowIn(off, AGENT)).toMatchObject({ enabled: false, sharedBy: builder.userId });
+    const activated = await db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "package.activated"));
+    expect(activated).toMatchObject([
+      { spaceId: on, resourceId: AGENT, actorId: builder.userId, after: { spaceId: on } },
+    ]);
   });
 
   it("answers 404 for a space the caller cannot see, 409 for a personal space or the home, and writes nothing", async () => {
@@ -1152,7 +1192,8 @@ describe("withdrawing the offer", () => {
     const audits = await db
       .select()
       .from(auditEvents)
-      .where(eq(auditEvents.action, "package.access_changed"));
+      .where(eq(auditEvents.action, "package.access_changed"))
+      .orderBy(asc(auditEvents.id));
     expect(audits).toHaveLength(3);
     expect(JSON.stringify(audits[1]!.after)).toContain(viaOffer.id);
   });
@@ -1346,6 +1387,20 @@ describe("a row created under the offer is a decision about the offer, not a pla
     expect((await withdraw(admin.headers(teamId), AGENT)).status).toBe(200);
     expect((await patch(null)).status).toBe(404);
     expect(await rowIn(member.personalSpaceId, AGENT)).toBeUndefined();
+  });
+
+  it("answers that a package is not placed here before it validates the settings", async () => {
+    const patch = () =>
+      app.request(`/api/spaces/${teamId}/packages/${CATALOG_SSH}`, {
+        method: "PATCH",
+        headers: { ...admin.headers(teamId), "Content-Type": "application/json" },
+        body: JSON.stringify({ modelId: "unknown-model" }),
+      });
+    const unplaced = await expectProblem(await patch(), 404);
+    expect(unplaced.detail).toContain("is not placed in this space");
+    expect((await offer(admin.headers(teamId), CATALOG_SSH, TEAMS)).status).toBe(200);
+    const placed = await expectProblem(await patch(), 404);
+    expect(placed.detail).toContain("Model 'unknown-model'");
   });
 
   it("keeps an opt-out when the chosen space is dropped, or the old home's row is dropped by a home move, while the package is offered", async () => {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `withdrawPlacements` takes the `space_packages` row before the schedules, the order every
+ * `withdrawPlacementPairs` takes the `space_packages` row before the schedules, the order every
  * writer of a placement and its schedules takes (`assertScheduleAgentActive`, the input-settings
  * writers): a writer holding the row then asking for a schedule never deadlocks a withdrawal.
  */
@@ -15,7 +15,7 @@ import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { backendPid, waitsOn } from "../../helpers/pg-locks.ts";
 import { seedPackage, seedPackageShare, seedSchedule, seedSpace } from "../../helpers/seed.ts";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
-import { withdrawPlacements } from "../../../src/services/package-placement.ts";
+import { withdrawPlacementPairs } from "../../../src/services/package-placement.ts";
 
 const AGENT = "@withdraw-race/agent";
 
@@ -60,7 +60,9 @@ describeRequiresPostgres("a withdrawal locks the placement row before the schedu
         .for("update");
     });
     const writerPid = await locked.promise;
-    const withdrawal = db.transaction((tx) => withdrawPlacements(tx, AGENT, [teamId]));
+    const withdrawal = db.transaction((tx) =>
+      withdrawPlacementPairs(tx, [{ packageId: AGENT, spaceId: teamId }]),
+    );
     withdrawal.catch(() => {});
     try {
       await waitsOn(writerPid);
@@ -70,7 +72,7 @@ describeRequiresPostgres("a withdrawal locks the placement row before the schedu
     await writer;
 
     expect(await withdrawal).toEqual({
-      removedSpaceIds: [teamId],
+      removed: [{ packageId: AGENT, spaceId: teamId }],
       disabledScheduleIds: [schedule.id],
     });
     const [after] = await db.select().from(schedules).where(eq(schedules.id, schedule.id));

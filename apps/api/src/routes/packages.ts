@@ -83,7 +83,11 @@ import { packageAvailabilityIn } from "../services/package-library.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { VERSION_SELECTOR_DRAFT } from "../services/agent-version-resolver.ts";
-import { recordAuditFromContext, recordReachChange } from "../services/audit.ts";
+import {
+  recordAuditFromContext,
+  recordAuditsFromContext,
+  recordReachChange,
+} from "../services/audit.ts";
 import { reachAccessFromBody, reachAccessWire } from "../services/space-reach.ts";
 import {
   assertCatalogPackageAccess,
@@ -2233,6 +2237,16 @@ export function createPackagesRouter() {
       });
     }
     // As `POST …/shares` for each added space that landed ON where the caller may activate.
+    await recordAuditsFromContext(
+      c,
+      change.activatedSpaceIds.map((spaceId) => ({
+        action: "package.activated",
+        resourceType: "package",
+        resourceId: packageId,
+        after: { spaceId },
+        spaceIdOverride: spaceId,
+      })),
+    );
     const activation = await Promise.all(
       change.activatedSpaceIds.map((spaceId) =>
         activationWarnings({ orgId, spaceId }, packageId, pkg.type),

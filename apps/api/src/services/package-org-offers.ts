@@ -49,12 +49,8 @@ const standingRow = alias(spacePackages, "standing_row");
 
 /**
  * Retract the packages matching `offered` from the spaces matching `lost` their offer no longer
- * reaches: the rows standing on the offer go, and the armed schedules of the package there are
- * disabled, in a space holding no row too. The home and a row of the space's own are untouched.
- * Under the organization row lock.
- *
- * @returns the packages retracted, and the schedules disabled, whose jobs the caller removes once
- *   committed.
+ * reaches, under the organization row lock: offer rows go and armed schedules are disabled there,
+ * a row-less space included; the home and the space's own rows stay. The caller removes the jobs.
  */
 async function retractOffers(
   tx: Tx,
@@ -134,27 +130,17 @@ export function isExplicitPlacement(
 
 /**
  * The one write of a package's access: the offer's axes AND the explicit placements outside the
- * home become `next`, in one transaction. Idempotent: an identical `next` writes nothing. With the
- * team axis on, no team space is chosen: turning it on makes every explicit placement outside the
- * home an offer row (`enabled`, settings and schedules kept), those the caller cannot see included.
+ * home become `next`, in one transaction; an identical `next` writes nothing. Turning the team axis
+ * on makes every explicit placement outside the home an offer row (state kept), unseen ones too.
+ * Changing an axis needs `mayOffer`; any call on a homed package needs `placeAs`, under the lock.
  *
- * Authority: changing an axis needs `mayOffer` (an organization owner or admin); any change of a
- * homed package needs `placeAs` (the share permission in the home), judged under the lock. A part
- * that does not change needs nothing more.
- *
- * @param destinations the spaces the caller can see, with whether the caller may activate there (a
- *   new placement lands ON there, and where the team axis being turned off ran it without a row); a
- *   chosen space absent from it is a 404, whatever is stored there.
- *   With the team axis off, a placement of a space the caller cannot see is outside what the body
- *   can say: it is kept, and never listed.
- * @returns what stood before and what stands now, every space included (the audit's), what stands
- *   now as the caller sees it (the answer), the spaces the package left and entered, the added
- *   spaces where it landed ON and the caller may activate, and the schedules disabled, whose jobs
- *   the caller removes once committed.
- * @throws 403 without the authority; 400 when an axis is set on a package already active by the
- *   deployment's default, or a system package is given `space_ids`; 404 for a space outside
- *   `destinations`; 409 `package_has_no_version` when the offer reaches a new kind of space; the
- *   refusals of {@link placePackage}.
+ * @param destinations the spaces the caller can see, with whether it may activate there; a chosen
+ *   space outside it is a 404, and a stored one outside it is kept while the team axis stays off.
+ * @returns `before`/`after` with every space (the audit's), `visible` (the answer), the spaces left
+ *   and entered, the added spaces landed ON where the caller may activate, and the schedules
+ *   disabled, whose jobs the caller removes once committed.
+ * @throws 403; 400 for a wider offer on a package active by default or `space_ids` on a system
+ *   package; 404; 409 `package_has_no_version`; {@link placePackage}'s refusals.
  */
 export async function setPackageAccess(params: {
   orgId: string;
@@ -202,13 +188,11 @@ export async function setPackageAccess(params: {
     };
     const after = keepUnnameable(explicit, requested, canName);
     const visible: ReachAccess = { ...after, spaceIds: after.spaceIds.filter(canName) };
+    const base = { before, after, visible, homeSpaceId: pkg.homeSpaceId };
     if (sameAccess(before, after)) {
       return {
-        before,
-        after,
-        visible,
+        ...base,
         changed: false,
-        homeSpaceId: pkg.homeSpaceId,
         left: [],
         entered: [],
         activatedSpaceIds: [],
@@ -226,9 +210,9 @@ export async function setPackageAccess(params: {
         `Changing which spaces the organization offers '${packageId}' to requires an owner or admin user credential, unconfined to spaces.`,
       );
     }
-    if (axesChanged && nextOffer !== null && isActiveEverywhereByDefault(pkg)) {
+    if (offerReachesBeyond(nextOffer, previous) && isActiveEverywhereByDefault(pkg)) {
       throw invalidRequest(
-        `'${packageId}' is already active in every space by the deployment's default: an offer would change nothing.`,
+        `'${packageId}' is already active in every space by the deployment's default: widening its offer would change nothing.`,
       );
     }
     // A homed package runs its latest version wherever it is placed: the reach widens only onto one.
@@ -280,11 +264,8 @@ export async function setPackageAccess(params: {
       (await loadReachSpaces(orgId, tx)).filter((space) => space.id !== pkg.homeSpaceId),
     );
     return {
-      before,
-      after,
-      visible,
+      ...base,
       changed: true,
-      homeSpaceId: pkg.homeSpaceId,
       left,
       entered,
       activatedSpaceIds,
