@@ -13,12 +13,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { orgPackageOffers, packages, schedules, spacePackages, spaces } from "@appstrate/db/schema";
 import { forbidden, invalidRequest, notFound } from "../lib/errors.ts";
-import {
-  assertHasPublishedVersion,
-  loadPlaceablePackage,
-  lockPlaceablePackage,
-  placePackage,
-} from "./space-packages.ts";
+import { assertHasPublishedVersion, lockPlaceablePackage, placePackage } from "./space-packages.ts";
 import type { ActivationWarning, PlacementAuthority } from "./space-packages.ts";
 import { isActiveByDefault, isActiveEverywhereByDefault } from "./package-activation.ts";
 import {
@@ -234,6 +229,10 @@ export async function setPackageAccess(params: {
           .values({ orgId, packageId, offeredBy: actor, ...nextOffer });
       } else await tx.update(orgPackageOffers).set(nextOffer).where(thisOffer);
     }
+    // Kinds and reach judged once, not per space: this package row (FOR UPDATE) and the organization
+    // row (NO KEY UPDATE) exclude the offer writers and the conversions that would change them.
+    const reachSpaces = await loadReachSpaces(orgId, tx);
+    const kindOf = new Map(reachSpaces.map((space) => [space.id, space.kind]));
     // An added space is a team space (a personal one is refused), placed after the offer is
     // rewritten: one the team axis reached ran the package without a row, and keeps running it
     // without being activated anew.
@@ -241,7 +240,13 @@ export async function setPackageAccess(params: {
     const activatedSpaceIds: string[] = [];
     for (const spaceId of after.spaceIds.filter((id) => !explicit.includes(id))) {
       const mayActivate = destinations.get(spaceId)!.enabled;
-      const target = await loadPlaceablePackage(tx, { orgId, spaceId }, packageId);
+      const kind = kindOf.get(spaceId);
+      if (!kind) throw notFound(`Space '${spaceId}' not found in this organization`);
+      const target = {
+        ...pkg,
+        inPersonalSpace: kind === "personal",
+        offerReachesHere: nextOffer !== null && reachesKind(nextOffer, kind),
+      };
       const row = await placePackage(tx, target, spaceId, {
         ...placeAs,
         enabled: mayActivate || wasReached,
@@ -263,7 +268,7 @@ export async function setPackageAccess(params: {
     const { left, entered } = reachDiff(
       before,
       after,
-      (await loadReachSpaces(orgId, tx)).filter((space) => space.id !== pkg.homeSpaceId),
+      reachSpaces.filter((space) => space.id !== pkg.homeSpaceId),
     );
     return {
       ...base,

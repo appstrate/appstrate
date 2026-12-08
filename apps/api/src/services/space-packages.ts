@@ -5,8 +5,9 @@
  * packages within a space context.
  *
  * `space_packages` is the placement: one row per (package, space) carrying
- * `enabled`, model, proxy and input settings (RBAC spec §6.10). Outside the home a row is
- * created by {@link placePackage} (a share, and each space `PUT …/access` adds); deactivating keeps it, and the one delete is `withdrawPlacementPairs`.
+ * `enabled`, model, proxy and input settings (RBAC spec §6.10). Outside the home a placement
+ * (`placed_by_offer = false`) is created by {@link placePackage}; offer rows and opt-outs by the
+ * doors through `offerOnlyRow`. Deactivating keeps a row; the one delete is `withdrawPlacementPairs`.
  * Locks follow the one order of the `oauth-clients.ts` header.
  */
 
@@ -63,10 +64,11 @@ import { loadEffectiveToolCatalog } from "./integration-tool-catalog.ts";
 import { userConnectionsBlocked } from "./connection-reach.ts";
 import type { AfpsManifestAuth } from "./integration-manifest-helpers.ts";
 import {
-  inactiveDeclaredIntegrations,
+  inactiveAmong,
   inactiveRequiredIntegrationIds,
   integrationNotActiveMessage,
   translateResolutionError,
+  usedIntegrations,
 } from "./integration-connection-resolver.ts";
 import {
   latestTagJoin,
@@ -170,11 +172,11 @@ export function mayLandInPersonalSpace(
   return pkg.homeSpaceId === spaceId || pkg.offerReachesHere || isActiveByDefault(pkg);
 }
 
-/** 409 `personal_space_takes_offers_only`: no offer of the organization reaches this personal space. */
+/** 409 `personal_space_takes_offers_only`: a personal target, refused at every door that would land the package there. */
 function personalSpaceTakesOffersOnly(packageId: string) {
   return conflict(
     "personal_space_takes_offers_only",
-    `'${packageId}' is not offered to this personal space: it only runs what it creates, what the organization offers to it, and the deployment's defaults. An organization owner or admin can offer it to every personal space (PUT /api/packages/{scope}/{name}/access with all_personal_spaces: true).`,
+    `'${packageId}' cannot land in this personal space this way: a personal space takes a package only through the organization's offer to personal spaces (all_personal_spaces on PUT /api/packages/{scope}/{name}/access), besides what it creates and the deployment's defaults.`,
   );
 }
 
@@ -408,22 +410,38 @@ export async function activationWarnings(
   packageId: string,
   type: PackageType,
 ): Promise<ActivationWarning[]> {
-  if (type !== "agent") return [];
+  return activationWarningsIn(scope.orgId, [scope.spaceId], packageId, type);
+}
+
+/** {@link activationWarnings} for each of `spaceIds` in order, the agent's manifest read once. */
+export async function activationWarningsIn(
+  orgId: string,
+  spaceIds: readonly string[],
+  packageId: string,
+  type: PackageType,
+): Promise<ActivationWarning[]> {
+  if (type !== "agent" || spaceIds.length === 0) return [];
   const manifest = await selectorlessAgentManifest(packageId);
   if (!manifest) return [];
-  const [inactive] = await inactiveDeclaredIntegrations([manifest], scope);
-  return inactive!.map(({ integrationId, required }) => ({
-    ...translateResolutionError({
-      integrationId,
-      code: "integration_not_active",
-      message: `${integrationNotActiveMessage(integrationId, scope.spaceId)}; ${
-        required
-          ? "a launch of this agent here is refused until then."
-          : "the run proceeds without it."
-      }`,
+  const used = await usedIntegrations([manifest], orgId);
+  const perSpace = await Promise.all(
+    spaceIds.map(async (spaceId) => {
+      const [inactive] = await inactiveAmong(used, spaceId);
+      return inactive!.map(({ integrationId, required }) => ({
+        ...translateResolutionError({
+          integrationId,
+          code: "integration_not_active",
+          message: `${integrationNotActiveMessage(integrationId, spaceId)}; ${
+            required
+              ? "a launch of this agent here is refused until then."
+              : "the run proceeds without it."
+          }`,
+        }),
+        required,
+      }));
     }),
-    required,
-  }));
+  );
+  return perSpace.flat();
 }
 
 /** 404 unless the deployment default switches the package on with no row. */

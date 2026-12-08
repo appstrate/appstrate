@@ -1703,6 +1703,30 @@ describe("offering an agent names the integrations it leaves behind", () => {
     expect(notActive(((await again.json()) as Warnings).warnings)).toEqual([]);
   });
 
+  it("names each added space's own gaps when one call adds several", async () => {
+    const a = await teamSpace("A");
+    const b = await teamSpace("B");
+    await seedSpacePackage(a, NOT_OFFERED);
+    const res = await access(admin.headers(teamId), DEPS_AGENT, NOWHERE, [a, b]);
+    expect(res.status, await res.clone().text()).toBe(200);
+    const { warnings } = (await res.json()) as {
+      warnings: { field: string; code: string; message: string }[];
+    };
+    const notActiveIn = (spaceId: string) =>
+      warnings
+        .filter(
+          (w) =>
+            w.code === "integration_not_active" &&
+            w.message.includes(`/api/spaces/${spaceId}/packages`),
+        )
+        .map((w) => w.field)
+        .sort();
+    expect(notActiveIn(a)).toEqual([`integrations.${LISTED}`]);
+    expect(notActiveIn(b)).toEqual(
+      [`integrations.${LISTED}`, `integrations.${NOT_OFFERED}`].sort(),
+    );
+  });
+
   it("names nothing of a space the agent lands ON in only because the team axis ran it there, for a caller who may not activate there", async () => {
     const c = await teamSpace("C");
     expect((await offer(admin.headers(teamId), DEPS_AGENT, TEAMS)).status).toBe(200);

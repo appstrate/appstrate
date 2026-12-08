@@ -27,6 +27,7 @@ import {
   activatePackage,
   activatePackageWithin,
   activationWarnings,
+  activationWarningsIn,
 } from "../services/space-packages.ts";
 import { listPackageShares, revokePackageShare, sharePackage } from "../services/package-shares.ts";
 import { offerClosureWarnings, setPackageAccess } from "../services/package-org-offers.ts";
@@ -2127,6 +2128,7 @@ export function createPackagesRouter() {
         resourceType: "package",
         resourceId: packageId,
         after: { spaceId },
+        spaceIdOverride: spaceId,
       });
     }
     if (activated) {
@@ -2135,6 +2137,7 @@ export function createPackagesRouter() {
         resourceType: "package",
         resourceId: packageId,
         after: { spaceId },
+        spaceIdOverride: spaceId,
       });
     }
 
@@ -2180,12 +2183,13 @@ export function createPackagesRouter() {
       action: "package.unshared",
       resourceType: "package",
       resourceId: packageId,
-      // Subject as `package.shared` records it; `authority` says which side withdrew.
+      // Subject and space as `package.shared` records them; `authority` says which side withdrew.
       after: {
         spaceId,
         authority,
         ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
       },
+      spaceIdOverride: spaceId,
     });
     return c.body(null, 204);
   });
@@ -2258,14 +2262,12 @@ export function createPackagesRouter() {
         spaceIdOverride: spaceId,
       })),
     );
-    const activation = await Promise.all(
-      change.activatedSpaceIds.map((spaceId) =>
-        activationWarnings({ orgId, spaceId }, packageId, pkg.type),
-      ),
-    );
     return c.json({
       ...reachAccessWire(change.visible),
-      warnings: [...(await offerClosureWarnings(orgId, packageId, pkg.type)), ...activation.flat()],
+      warnings: [
+        ...(await offerClosureWarnings(orgId, packageId, pkg.type)),
+        ...(await activationWarningsIn(orgId, change.activatedSpaceIds, packageId, pkg.type)),
+      ],
     });
   });
 

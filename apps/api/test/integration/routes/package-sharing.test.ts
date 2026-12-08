@@ -567,13 +567,18 @@ describe("authority — `<type>:share` in the home space", () => {
   });
 
   it("records the SPACE in the audit trail of a share and of its withdrawal", async () => {
+    // Called from the home: the events still belong to the target, as `PUT …/access` records them.
     expect((await shareWithSpace(owner(), AGENT, teamId)).status).toBe(201);
     const shared = await getDbRow(auditEvents, eq(auditEvents.action, "package.shared"));
     expect(shared.after).toEqual({ spaceId: teamId });
+    expect(shared.spaceId).toBe(teamId);
+    const activated = await getDbRow(auditEvents, eq(auditEvents.action, "package.activated"));
+    expect(activated.spaceId).toBe(teamId);
 
     expect((await revokeShare(owner(), AGENT, teamId)).status).toBe(204);
     const unshared = await getDbRow(auditEvents, eq(auditEvents.action, "package.unshared"));
     expect(unshared.after).toEqual({ spaceId: teamId, authority: "home" });
+    expect(unshared.spaceId).toBe(teamId);
   });
 });
 

@@ -7,7 +7,7 @@
  * exists: an administrator's offer is never overwritten.
  */
 
-import { eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { orgPackageOffers, organizations, packages, spaces } from "@appstrate/db/schema";
 import { packagePermission } from "@appstrate/core/permissions";
 import { lockOrganizationRow, type Tx } from "../lib/db-helpers.ts";
@@ -21,7 +21,7 @@ import {
 } from "../lib/space-role.ts";
 import { listExplicitPlacements } from "./package-org-offers.ts";
 import { recordSystemReachChange } from "./audit.ts";
-import { loadReachSpaces, reachDiff, type ReachAxes } from "./space-reach.ts";
+import type { ReachAxes } from "./space-reach.ts";
 
 const DEFAULT_OFFER: ReachAxes = { allPersonalSpaces: true, allTeamSpaces: false };
 
@@ -89,12 +89,12 @@ export async function applyFirstPublishDefaultAccess(
     source: home.source,
     homeSpaceId,
   });
-  const { entered } = reachDiff(
-    { allPersonalSpaces: false, allTeamSpaces: false, spaceIds },
-    { ...DEFAULT_OFFER, spaceIds },
-    await loadReachSpaces(orgId, tx),
-  );
-  return { orgId, homeSpaceId, spaceIds, entered };
+  // No offer stood before, so the default enters exactly the personal spaces.
+  const personal = await tx
+    .select({ id: spaces.id })
+    .from(spaces)
+    .where(and(eq(spaces.orgId, orgId), isNotNull(spaces.ownerUserId)));
+  return { orgId, homeSpaceId, spaceIds, entered: personal.map((space) => space.id).sort() };
 }
 
 /** Audits a written default as `PUT …/access` records an access change, the platform acting; after commit. */
