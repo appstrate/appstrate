@@ -17,10 +17,10 @@ const owners = (over: Partial<Space>) => {
 };
 
 describe("packageOwner, packageOwnerName", () => {
-  it("says the organization for its default space, whatever it is called", () => {
+  it("says the organization for its default space, naming the space beside it", () => {
     expect(owners({ isDefault: true, name: "Général" })).toEqual([
       "Appartient à l'organisation",
-      "L'organisation",
+      "L'organisation (Général)",
     ]);
   });
 

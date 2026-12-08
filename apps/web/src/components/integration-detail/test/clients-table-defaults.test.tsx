@@ -136,7 +136,9 @@ describe("the default-client fields", () => {
     expect(html).not.toContain("oauth-client-access-sp_9");
     // Each owner as « Accès » names it: the default space is the organization's.
     expect(html).toContain('data-testid="oauth-client-owner-org_a"><span');
-    expect(html).toContain(i18nModule.default.t("settings:packages.ownerName.org"));
+    expect(html).toContain(
+      i18nModule.default.t("settings:packages.ownerName.org", { space: "Atelier" }),
+    );
     expect(html).toContain(
       i18nModule.default.t("settings:packages.ownerName.team", { space: "Studio" }),
     );

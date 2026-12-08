@@ -1371,7 +1371,7 @@
   "packages.owner.team": "Appartient à l'équipe {{space}}",
   "packages.owner.you": "Vous appartient",
   "packages.owner.member": "Appartient à {{space}}",
-  "packages.ownerName.org": "L'organisation",
+  "packages.ownerName.org": "L'organisation ({{space}})",
   "packages.ownerName.team": "L'équipe {{space}}",
   "packages.ownerName.you": "Vous",
   "packages.moveHomeTitle": "Changer de propriétaire",
