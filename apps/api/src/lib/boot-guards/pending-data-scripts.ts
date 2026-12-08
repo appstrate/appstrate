@@ -147,10 +147,7 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
         database,
         sql`SELECT ((SELECT count(*) FROM space_packages sp
             JOIN packages p ON p.id = sp.package_id JOIN spaces s ON s.id = sp.space_id
-            WHERE ${SPACE_REACH_ROWS.axisTeamPlacement})
-          + (SELECT count(*) FROM space_packages sp
-            JOIN packages p ON p.id = sp.package_id JOIN spaces s ON s.id = sp.space_id
-            WHERE ${SPACE_REACH_ROWS.unflagged})
+            WHERE ${SPACE_REACH_ROWS.axisTeamPlacement} OR ${SPACE_REACH_ROWS.unflagged})
           + (SELECT count(*) FROM integration_connection_shares sh
             JOIN integration_connections c ON c.id = sh.connection_id JOIN spaces s ON s.id = sh.space_id
             WHERE ${SPACE_REACH_ROWS.axisConnectionShare}))::int AS pending`,

@@ -3,11 +3,11 @@
 /**
  * Script `0069` on a database at drizzle `0125` (beta.74's last entry, where it runs in production):
  * writes the switched-off rows of the `available` offers and turns them `on_by_default`, merges
- * the default space's adoption of a platform client into its organization's, and widens to the
- * organization a user's connection a space's own client made there, so drizzle `0126`, `0127` and
- * `0128` then apply. What the team axis leaves chosen one by one and
- * the unflagged system rows are left as they are, for script `0070` after `0128`: the chain ends
- * with it and the boot guard cleared.
+ * the default space's adoption of a platform client into its organization's, widens to the
+ * organization a user's connection a space's own client made there, and unflags an
+ * auto-provisioned client flagged default, so drizzle `0126`, `0127` and `0128` then apply. What
+ * the team axis leaves chosen one by one and the unflagged system rows are left as they are, for
+ * script `0070` after `0128`: the chain ends with it and the boot guard cleared.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -158,7 +158,7 @@ const OFFER_IDS = [BARE, ON, RUNTIME_INT, SKILL, SYS_INT, SYS_SKILL];
 const offers = (mode: (id: string) => string) =>
   OFFER_IDS.map((id) => ({ package_id: id, mode: mode(id) }));
 const SUMMARY =
-  "offers turned on_by_default: 5, switched-off rows written: 11, adoptions merged: 1, connections re-pointed: 1, space choices rewritten: 2, connections widened: 1";
+  "offers turned on_by_default: 5, switched-off rows written: 11, adoptions merged: 1, connections re-pointed: 1, space choices rewritten: 2, connections widened: 1, auto-provisioned clients unflagged: 0";
 const SHARES =
   "SELECT connection_id, space_id FROM integration_connection_shares ORDER BY connection_id, space_id";
 const CONNECTIONS = `SELECT id, space_id, origin_space_id, label FROM integration_connections
@@ -335,7 +335,7 @@ describe("0069 — prepare the space reach", () => {
     );
 
     expect(run(dataDir, true)).toContain(
-      "offers turned on_by_default: 0, switched-off rows written: 0, adoptions merged: 0, connections re-pointed: 0, space choices rewritten: 0, connections widened: 0",
+      "offers turned on_by_default: 0, switched-off rows written: 0, adoptions merged: 0, connections re-pointed: 0, space choices rewritten: 0, connections widened: 0, auto-provisioned clients unflagged: 0",
     );
   }, 60_000);
 
@@ -469,7 +469,7 @@ describe("0069 — prepare the space reach", () => {
     const dataDir = await floorDatabase(FLOOR, FIXTURE);
     const refused = await applyJournalFiles(dataDir, RELEASE_MIGRATIONS).catch((e: Error) => e);
     expect((refused as Error).message).toContain(
-      "5 offer(s) in the retired mode available, 1 platform client(s) adopted by both an organization and its default space, 2 member connection(s) scoped to the space whose client minted them: run scripts/migration/0069-prepare-space-reach.ts",
+      "5 offer(s) in the retired mode available, 1 platform client(s) adopted by both an organization and its default space, 2 member connection(s) scoped to the space whose client minted them, 0 auto-provisioned client(s) flagged default: run scripts/migration/0069-prepare-space-reach.ts",
     );
     // `0126` adds this column: rolled back with the refusal.
     expect(
@@ -546,7 +546,7 @@ describe("0069 — prepare the space reach", () => {
     ]);
   }, 60_000);
 
-  it("drizzle 0128 refuses an auto-provisioned client still flagged default, which 0069 leaves to 0051", async () => {
+  it("drizzle 0128 refuses an auto-provisioned client flagged default, until 0069 unflags it", async () => {
     const dataDir = await floorDatabase(
       FLOOR,
       `INSERT INTO organizations (id, name, slug) VALUES ('${ORG}', 'Mig 0069', 'mig0069');
@@ -557,11 +557,19 @@ describe("0069 — prepare the space reach", () => {
          token_endpoint_auth_method, auto_provisioned, issuer, is_default)
       VALUES ('${ORG}', NULL, '${GMAIL}', 'primary', 'auto', '', 'none', true, 'https://as.example.com', true);`,
     );
-    expect(run(dataDir, true).at(-1)).toBe("0069: APPLIED — committed.");
     const refused = await applyJournalFiles(dataDir, RELEASE_MIGRATIONS).catch((e: Error) => e);
     expect((refused as Error).message).toContain(
-      "1 auto-provisioned client(s) flagged default: this database is below the upgrade floor v1.0.0-beta.74 with its data scripts run (0043, 0065 and 0051, at tag v1.0.0-beta.74)",
+      "1 auto-provisioned client(s) flagged default: run scripts/migration/0069-prepare-space-reach.ts",
     );
+    const lines = run(dataDir, true);
+    expect(lines).toContain(
+      "offers turned on_by_default: 0, switched-off rows written: 0, adoptions merged: 0, connections re-pointed: 0, space choices rewritten: 0, connections widened: 0, auto-provisioned clients unflagged: 1",
+    );
+    expect(lines.at(-1)).toBe("0069: APPLIED — committed.");
+    await applyJournalFiles(dataDir, RELEASE_MIGRATIONS);
+    expect(await query(dataDir, "SELECT is_default FROM integration_oauth_clients")).toEqual([
+      { is_default: false },
+    ]);
   }, 60_000);
 
   it("on a database past drizzle 0128 says so and writes nothing", async () => {

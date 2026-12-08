@@ -3,9 +3,9 @@
 /**
  * `0128_space_reach.sql` on the chain through `0127` (script `0069` ran before, at `0125`). It
  * refuses (and applies nothing) while, in `0069`'s scope, an `available` offer, a platform client
- * adopted by both an org and its default space, or a user's connection scoped to the space whose
- * own client minted it remains; and, below the upgrade floor, while a space-tier auto-provisioned
- * or default client, or an auto-provisioned client flagged default, remains. An explicit team
+ * adopted by both an org and its default space, a user's connection scoped to the space whose own
+ * client minted it, or an auto-provisioned client flagged default remains; and, below the upgrade
+ * floor, while a space-tier auto-provisioned or default client remains. An explicit team
  * placement of an offered package, a team share of a connection shared with all spaces and an
  * unflagged system row in a personal space are `0070`'s, after it. Otherwise `on_by_default`
  * becomes `all` personal + all team spaces, `share_all_spaces` becomes `all_team_spaces`, an
@@ -262,15 +262,13 @@ it("refuses to apply while an auto-provisioned client is in a space tier, beside
   );
 });
 
-it("refuses to apply, naming the floor and 0051, while an auto-provisioned client is flagged default", () =>
+it("refuses to apply, naming 0069, while an auto-provisioned client is flagged default", () =>
   expectClientRefusal(
     `INSERT INTO integration_oauth_clients
       (org_id, space_id, integration_package_id, auth_key, client_id, client_secret_encrypted,
        token_endpoint_auth_method, auto_provisioned, issuer, is_default)
       VALUES ('${oauthOrg}', NULL, '@ioc/gmail', 'primary', 'auto', '', 'none', true, 'https://as.example.com', true);`,
-    "0 auto-provisioned and 0 default OAuth client(s) in a space tier, 1 auto-provisioned client(s) flagged default",
-    "below the upgrade floor v1.0.0-beta.74",
-    "0051",
+    "0 member connection(s) scoped to the space whose client minted them, 1 auto-provisioned client(s) flagged default: run scripts/migration/0069-prepare-space-reach.ts",
   ));
 
 it("refuses to apply, naming the floor, while a space-tier client is still flagged default", () =>

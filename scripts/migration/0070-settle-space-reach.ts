@@ -5,38 +5,29 @@
  * 0070 — settle the rows drizzle `0128` leaves out of the space reach (#2569). Run after `0128` has
  * applied and BEFORE the app starts (`pg_dump` first): the release refuses to boot while any step
  * below has work left (the `0070` entry of `PENDING_DATA_SCRIPTS`,
- * `apps/api/src/lib/boot-guards/pending-data-scripts.ts`). `0128` is one-way: going back to
- * beta.74 means restoring the dump, whether this script ran or not.
+ * `apps/api/src/lib/boot-guards/pending-data-scripts.ts`). Why each step, and rollback:
+ * scripts/migration/README.md, "0070".
  *
  *   set -a && . ./.env && set +a && bun scripts/migration/0070-settle-space-reach.ts [--apply]
  *
- * `0128` maps every offer and every `share_all_spaces` connection to `all_team_spaces = true`, and
- * the team axis leaves no team space chosen one by one. In one transaction:
+ * One transaction:
  * 1. Each explicit placement of an offered organization package in a team space other than its
- *    home becomes an offer row (`placed_by_offer = true`, `shared_by` NULL; `enabled`, settings and
- *    schedules kept). A system package keeps its explicit rows (the release's `offerOnlyRow`).
- * 2. Beta.74 copied `share_all_spaces` into one share row per team space, and a share made before
- *    the flag cannot be told apart from a copied one (same table, `ON CONFLICT DO NOTHING`): every
- *    team-space share of such a connection is deleted. The axis still serves those spaces.
- * Steps 1 and 2 change no answer; each subject is audited by the `system` actor as the release's
- * `package.access_changed` / `integration.connection.access_changed`, `after.reason:
- * upgrade_axis_covers_team_spaces`, `before.spaceIds` the spaces it no longer chooses.
- * Beta.74 wrote every system-package row with `placed_by_offer = false` and kept a personal-space
- * row when an offer was withdrawn (or when it predates the offer-only rule), so such a row cannot be
- * told apart from a leftover. The release reads a personal-space row of a system integration that
- * is not active by default as an offer row:
+ *    home, where the offer's team axis is on, becomes an offer row (`placed_by_offer = true`,
+ *    `shared_by` NULL; `enabled`, settings and schedules kept). A system package keeps its explicit
+ *    rows (the release's `offerOnlyRow`).
+ * 2. Every team-space share of a connection with `all_team_spaces` is deleted.
+ *    Steps 1 and 2 are audited per subject by the `system` actor as `package.access_changed` /
+ *    `integration.connection.access_changed`, `after.reason: upgrade_axis_covers_team_spaces`,
+ *    `before.spaceIds` the spaces no longer chosen.
+ * Steps 3 to 5 take the unflagged (`placed_by_offer = false`) personal-space rows of a system
+ * integration not active by default:
  * 3. For each (organization, integration) with such a row switched on and no offer, write the offer
  *    `{ all_personal_spaces: true, all_team_spaces: false }` (`offered_by` NULL, the default
- *    `applyFirstPublishDefaultAccess` writes), so nobody loses the integration and every other
- *    personal space of the organization gets it. Audited as the release audits that default:
- *    `package.access_changed` (`after.reason: upgrade_kept_personal_rows`, `spaceIds: []`, a system
- *    package names no space) and `package.space_entered` in each personal space. An existing offer
- *    is left as it is: until the release has served, every offer came from `0128` and reaches every
- *    personal space.
- * 4. Delete the unflagged rows no offer reaches: each is switched off, and so is the integration
- *    with no row, so no answer changes; the row's per-space settings (client choice,
- *    `block_user_connections`) are lost with it.
- * 5. Flag `placed_by_offer` on the other unflagged rows.
+ *    `applyFirstPublishDefaultAccess` writes), audited `package.access_changed`
+ *    (`after.reason: upgrade_kept_personal_rows`, `spaceIds: []`) and `package.space_entered` in
+ *    each personal space. An existing offer is left as it is.
+ * 4. Delete the unflagged rows no offer reaches, with their per-space settings.
+ * 5. Flag `placed_by_offer` on the others.
  * Dry run by default (rolled back); `--apply` commits and exits 1 unless nothing is left; a second
  * `--apply` writes nothing. Targets `DATABASE_URL` or `PGLITE_DATA_DIR`, exits 2 with neither
  * (`lib/database-target.ts`).

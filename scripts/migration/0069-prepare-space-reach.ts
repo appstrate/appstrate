@@ -4,43 +4,29 @@
 /**
  * 0069 — prepare the data drizzle `0128` reshapes (#2569, #2578). Run with this release's image (or
  * checkout), app stopped, `pg_dump` taken, against a database still at drizzle `0125` (beta.74's
- * last), BEFORE the migrations: `0128` refuses to apply while a step below has work left, and a
- * refused boot leaves the database at `0125`. A staging that already refused at `0128`: run this,
- * then restart.
+ * last), BEFORE the migrations: `0128` refuses to apply while a step below has work left. Upgrade
+ * order, rollback and staging: scripts/migration/README.md, "0069".
  *
  *   set -a && . ./.env && set +a && bun scripts/migration/0069-prepare-space-reach.ts [--apply]
  *
  * Dry run by default; a second `--apply`, or a run past `0128`, writes nothing. One transaction:
  * 1. For each `available` offer, write a switched-off row (`enabled = false`) in every space of
  *    the organization where beta.74 ran the package off with no row, then turn the offer
- *    `on_by_default` so `0128` changes no existing space's answer. Audited by the `system` actor as
- *    `package.offer_mode_changed` (beta.74's name for a change of the `mode` that `0128` maps),
+ *    `on_by_default`. Audited by the `system` actor as `package.offer_mode_changed`,
  *    `after.reason: offer_reach`, `after.switchedOffSpaceIds`. A written row's `placed_by_offer`
  *    is the release's `offerOnlyRow` (`services/space-packages.ts`).
  * 2. For every platform client (`system_client_ref`) adopted both by an organization (org tier)
- *    and by its default space, which `0128` would home in the same space, merge the space's
- *    adoption into the organization's, which keeps reaching every space: its connections are
- *    re-pointed (`client_ref`) and otherwise left as they are (both name the same platform
- *    registration, so their refresh tokens stay valid); every space choice naming it
- *    (`space_packages.oauth_client_defaults`) names the organization's; it is deleted, audited by
- *    the `system` actor in the default space as `integration.oauth_client.merged` with the
- *    release's payload (`recordHomedClients`, `services/oauth-clients.ts`):
- *    `after: { keptClientId, systemClientRef }`.
- * Steps 1 and 2 leave a database beta.74 still serves as before.
- * 3. Beta.74 gave a connection its minting client's tier, so a user's connection made through a
- *    space's own client stays in that space; the release scopes a member's connection to the
- *    organization, bounded by its client's reach, and `0128` homes each space client in its space
- *    reaching nothing else. Each such row is widened as beta.74's `0041` did (`space_id` NULL,
- *    `origin_space_id` the space, shares kept, a label the owner holds at organization scope
- *    renamed `<label> (n)`), after step 2, so a merged adoption's rows (now the organization's
- *    client) stay in the default space. A row delegated in the user's name cannot be told apart
- *    and is widened too: its client reaches that space alone, so it serves where it did until an
- *    administrator widens the client. Audited as the release's
- *    `integration.connection.access_changed`, `after.reason: upgrade_former_space_client`. Booted
- *    again, beta.74 serves a widened row to its owner in every space (its scope is the row's
- *    tier) but resolves its client at the organization's tier, where a space client is not: it
- *    cannot refresh the row, which needs reconnecting once its token expires.
- * What the team axis of `0128` leaves chosen one by one is `0070`'s, after the migrations.
+ *    and by its default space, merge the space's adoption into the organization's: its connections
+ *    are re-pointed (`client_ref`), every space choice naming it
+ *    (`space_packages.oauth_client_defaults`) names the organization's, and it is deleted, audited
+ *    by the `system` actor in the default space as `integration.oauth_client.merged`,
+ *    `after: { keptClientId, systemClientRef }` (the release's `recordHomedClients` payload).
+ * 3. After step 2, so a merged adoption's rows stay in the default space: each user's connection
+ *    scoped to the space whose own client minted it is widened to the organization (`space_id`
+ *    NULL, `origin_space_id` that space, shares kept, a label the owner holds at organization scope
+ *    renamed `<label> (n)`), a row delegated in the user's name included. Audited as
+ *    `integration.connection.access_changed`, `after.reason: upgrade_former_space_client`.
+ * 4. Every auto-provisioned client flagged default is unflagged (beta.74's `0051`).
  */
 
 import { parseArgs } from "node:util";
@@ -235,8 +221,14 @@ async function runPrepareSpaceReach(options: {
         );
       }
 
+      const unflagged = toRows<{ id: string }>(
+        await tx.execute(sql`UPDATE integration_oauth_clients SET is_default = false, updated_at = now()
+          WHERE auto_provisioned AND is_default
+          RETURNING id`),
+      );
+
       out(
-        `offers turned on_by_default: ${turned.length}, switched-off rows written: ${written}, adoptions merged: ${pairs.length}, connections re-pointed: ${repointedTotal}, space choices rewritten: ${choicesTotal}, connections widened: ${toWiden.length}`,
+        `offers turned on_by_default: ${turned.length}, switched-off rows written: ${written}, adoptions merged: ${pairs.length}, connections re-pointed: ${repointedTotal}, space choices rewritten: ${choicesTotal}, connections widened: ${toWiden.length}, auto-provisioned clients unflagged: ${unflagged.length}`,
       );
       if (!apply) throw new DryRunRollback();
     });

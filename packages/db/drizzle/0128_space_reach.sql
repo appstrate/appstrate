@@ -4,20 +4,15 @@
 -- `available` mode has no image under the new rule. A connection's `share_all_spaces` becomes
 -- `all_team_spaces`. An org-tier client (space_id NULL) is homed in its org's default space and
 -- reaches every space, which is what it served.
--- The first statement refuses to apply while a row breaks a clause below: an `available` offer
--- (the `mode` drop) or a platform client adopted both by an organization and by its default space
--- (`idx_ioc_one_adoption` once homed); or while a user's connection minted by a space's own client
--- is scoped to that space: the release scopes a member's connection to the organization, and once
--- the client is homed no write can tell such a row from a delegated one. Run with this release on
--- the database still at the previous schema, `scripts/migration/0069-prepare-space-reach.ts
--- --apply` fixes all three. It also refuses a space-tier auto-provisioned client
--- (`ioc_auto_reaches_all`), a space-tier default client (`ioc_default_reaches_all`), or an
--- auto-provisioned client flagged default (it would hold the organization's default slot,
--- `idx_ioc_one_org_default`, which no connect reads): only a database below the upgrade floor holds
--- one, where scripts `0043`, `0065` and `0051` (at tag `v1.0.0-beta.74`) were not run; beta.74
--- refused to boot only on the second. The team spaces still chosen one by one beside the
--- team axis every offer and `share_all_spaces` take are no constraint's: script `0070` settles
--- them after this migration, behind the release's boot guard.
+-- The first statement refuses to apply, applying nothing, while a row breaks a clause below.
+-- Script `0069` clears four kinds (run it, then migrate again; scripts/migration/README.md, "0069"):
+-- an `available` offer (the `mode` drop), a platform client adopted both by an organization and by
+-- its default space (`idx_ioc_one_adoption` once homed), a user's connection scoped to the space
+-- whose own client minted it (once homed, no write tells it from a delegated row), and an
+-- auto-provisioned client flagged default (it holds `idx_ioc_one_org_default`, which no connect
+-- reads). Only a database below the upgrade floor holds the other two: a space-tier
+-- auto-provisioned client (`ioc_auto_reaches_all`) or default client (`ioc_default_reaches_all`).
+-- The team spaces still chosen one by one beside the team axis are script `0070`'s, after this.
 -- The homing UPDATE also writes the axes: the CHECKs below need them on the org default and the
 -- auto-provisioned clients, and once homed an org-tier client can no longer be told apart from a
 -- client of the default space, so no later write could find the rows.
@@ -55,13 +50,13 @@ DECLARE
     SELECT count(*) FROM "integration_oauth_clients" WHERE "auto_provisioned" AND "is_default"
   );
 BEGIN
-  IF available_offers > 0 OR duplicate_adoptions > 0 OR space_client_connections > 0 THEN
-    RAISE EXCEPTION '% offer(s) in the retired mode available, % platform client(s) adopted by both an organization and its default space, % member connection(s) scoped to the space whose client minted them: run scripts/migration/0069-prepare-space-reach.ts --apply with this release (app stopped), then migrate again',
-      available_offers, duplicate_adoptions, space_client_connections;
+  IF available_offers > 0 OR duplicate_adoptions > 0 OR space_client_connections > 0 OR auto_default_clients > 0 THEN
+    RAISE EXCEPTION '% offer(s) in the retired mode available, % platform client(s) adopted by both an organization and its default space, % member connection(s) scoped to the space whose client minted them, % auto-provisioned client(s) flagged default: run scripts/migration/0069-prepare-space-reach.ts --apply with this release (app stopped), then migrate again',
+      available_offers, duplicate_adoptions, space_client_connections, auto_default_clients;
   END IF;
-  IF space_auto_clients > 0 OR space_default_clients > 0 OR auto_default_clients > 0 THEN
-    RAISE EXCEPTION '% auto-provisioned and % default OAuth client(s) in a space tier, % auto-provisioned client(s) flagged default: this database is below the upgrade floor v1.0.0-beta.74 with its data scripts run (0043, 0065 and 0051, at tag v1.0.0-beta.74)',
-      space_auto_clients, space_default_clients, auto_default_clients;
+  IF space_auto_clients > 0 OR space_default_clients > 0 THEN
+    RAISE EXCEPTION '% auto-provisioned and % default OAuth client(s) in a space tier: this database is below the upgrade floor v1.0.0-beta.74 with its data scripts run (0043 and 0065, at tag v1.0.0-beta.74)',
+      space_auto_clients, space_default_clients;
   END IF;
 END $$;--> statement-breakpoint
 ALTER TABLE "org_package_offers" ADD COLUMN "all_personal_spaces" boolean DEFAULT true NOT NULL;--> statement-breakpoint
