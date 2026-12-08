@@ -548,38 +548,29 @@ function clientIdOf(c: Context<AppEnv>): string {
 }
 
 /**
- * What the caller holds over OAuth clients: `org-integrations:configure`, and
- * `integrations:configure` in a space, read for the request space from its permissions and for any
- * other from the caller's role there.
+ * The caller of an OAuth client door, from one listing of the spaces it sees: what it holds
+ * (`org-integrations:configure`, and `integrations:configure` in a space, read for the request
+ * space from its permissions and for any other from its permissions there), and those spaces, among
+ * which a client read names its chosen spaces and an organization list the spaces that chose it.
  */
-function clientGovernor(c: Context<AppEnv>): ClientGovernor {
-  const orgId = c.get("orgId");
+async function clientCaller(
+  c: Context<AppEnv>,
+): Promise<{ governor: ClientGovernor; seen: Set<string> }> {
   const here = c.get("spaceId");
-  const seen = new Map<string, Promise<boolean>>();
+  const listed = await callerSpacesSeen(c, c.get("orgId"), c.get("orgRole"));
+  const seenById = new Map(listed.map((space) => [space.id, space]));
   return {
-    // A credential confined to spaces (a pin, an allowlist) never holds the organization axis, as
-    // `callerAdministersOrg` and `canShareAllTeamSpaces` read it: the role alone is not enough.
-    configuresOrg: canConfigureIntegrations(c, true) && !credentialConfinedToSpaces(c),
-    configuresSpace(spaceId) {
-      if (spaceId === here) return canConfigureIntegrations(c);
-      let held = seen.get(spaceId);
-      if (!held) {
-        held = callerPermissionsInSpace(c, spaceId, orgId).then((p) =>
-          p.has("integrations:configure"),
-        );
-        seen.set(spaceId, held);
-      }
-      return held;
+    governor: {
+      // A credential confined to spaces (a pin, an allowlist) never holds the organization axis, as
+      // `callerAdministersOrg` and `canShareAllTeamSpaces` read it: the role alone is not enough.
+      configuresOrg: canConfigureIntegrations(c, true) && !credentialConfinedToSpaces(c),
+      configuresSpace: (spaceId) =>
+        spaceId === here
+          ? canConfigureIntegrations(c)
+          : (seenById.get(spaceId)?.permissions.has("integrations:configure") ?? false),
     },
+    seen: new Set(seenById.keys()),
   };
-}
-
-/**
- * The spaces of `orgId` the caller can see: a client read names its chosen spaces among them only,
- * and an organization list the spaces among them that chose it.
- */
-async function clientSpacesSeen(c: Context<AppEnv>, orgId: string): Promise<Set<string>> {
-  return new Set((await callerSpacesSeen(c, orgId, c.get("orgRole"))).map((s) => s.id));
 }
 
 /**
@@ -593,12 +584,13 @@ async function clientList(
   authKey: string,
   reaching?: readonly string[],
 ) {
+  const { governor, seen } = await clientCaller(c);
   const { clients, ...defaults } = await listIntegrationClients(
     scope,
     packageId,
     authKey,
-    clientGovernor(c),
-    await clientSpacesSeen(c, scope.orgId),
+    governor,
+    seen,
     reaching,
   );
   return { ...listResponse(clients), ...defaults };
@@ -674,15 +666,16 @@ export function oauthClientListHandlers(
 /**
  * The writes on one client, by id wherever it is homed: registered in the request space (its home),
  * edited, given its access, deleted. Each is judged on the client against the caller
- * ({@link clientGovernor}).
+ * ({@link clientCaller}).
  */
 const oauthClientWriteHandlers = {
   async create(c: Context<AppEnv>) {
     const packageId = c.req.param("packageId")!;
     const authKey = c.req.param("authKey")!;
     const body = await readJsonBody(c, oauthClientCreateSchema);
+    const { governor, seen } = await clientCaller(c);
     const opts = {
-      governor: clientGovernor(c),
+      governor,
       ...(body.access ? { access: reachAccessFromBody(body.access) } : {}),
     };
     const client =
@@ -707,23 +700,14 @@ const oauthClientWriteHandlers = {
       resourceId: `${packageId}#${authKey}#${client.id}`,
       after: { ...auditedClient(client), ...auditedAccess(client) },
     });
-    return c.json(
-      await publicClient(
-        c.get("orgId"),
-        client,
-        opts.governor,
-        await clientSpacesSeen(c, c.get("orgId")),
-      ),
-      201,
-    );
+    return c.json(await publicClient(c.get("orgId"), client, governor, seen), 201);
   },
 
   async update(c: Context<AppEnv>) {
     const packageId = c.req.param("packageId")!;
     const clientId = clientIdOf(c);
     const body = await readJsonBody(c, oauthClientUpdateSchema);
-    const governor = clientGovernor(c);
-    const seen = await clientSpacesSeen(c, c.get("orgId"));
+    const { governor, seen } = await clientCaller(c);
     const { previous, client } = await updateIntegrationOAuthClient(
       c.get("orgId"),
       packageId,
@@ -750,13 +734,14 @@ const oauthClientWriteHandlers = {
   async setAccess(c: Context<AppEnv>) {
     const packageId = c.req.param("packageId")!;
     const clientId = clientIdOf(c);
-    const seen = await clientSpacesSeen(c, c.get("orgId"));
+    const requested = reachAccessFromBody(await readJsonBody(c, reachAccessSchema));
+    const { governor, seen } = await clientCaller(c);
     const change = await setIntegrationOAuthClientAccess(
       c.get("orgId"),
       packageId,
       clientId,
-      reachAccessFromBody(await readJsonBody(c, reachAccessSchema)),
-      clientGovernor(c),
+      requested,
+      governor,
       seen,
     );
     await removeScheduleJobs(change.disabledScheduleIds);
@@ -782,12 +767,13 @@ const oauthClientWriteHandlers = {
   async remove(c: Context<AppEnv>) {
     const packageId = c.req.param("packageId")!;
     const clientId = clientIdOf(c);
+    const { governor, seen } = await clientCaller(c);
     const { client, deletedConnections, disabledScheduleIds } = await deleteIntegrationOAuthClient(
       c.get("orgId"),
       packageId,
       clientId,
-      clientGovernor(c),
-      await clientSpacesSeen(c, c.get("orgId")),
+      governor,
+      seen,
     );
     await removeScheduleJobs(disabledScheduleIds);
     await recordAuditFromContext(c, {
@@ -1491,7 +1477,7 @@ export function createIntegrationsRouter() {
   // The OAuth clients reaching this space and the org default it inherits; new connections use the
   // effective default unless a caller who manages the clients chooses one (`client_ref` of the
   // connect doors). A client is created here (its home) and edited, given its access or deleted by
-  // id wherever it is homed, judged on the client (`clientGovernor`). Deleting a client deletes the
+  // id wherever it is homed, judged on the client (`clientCaller`). Deleting a client deletes the
   // connections it minted.
   const clients = oauthClientListHandlers(
     getSpaceScope,

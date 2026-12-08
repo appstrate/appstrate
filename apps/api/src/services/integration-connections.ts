@@ -134,6 +134,7 @@ import { resolveConnectionOwnerNames } from "./integration-connection-owner-name
 import {
   disableSchedules,
   isForeignNaming,
+  overridesName,
   scheduleActorIs,
   scheduleOverridesName,
   schedulesNamingAny,
@@ -1174,7 +1175,7 @@ export async function lockMintingClientThenSpaces(
   tx: Tx,
   orgId: string,
   clientRef: string | null | undefined,
-  spaceIds: readonly string[] = [],
+  spaceIds: readonly string[],
   lockSpaces: () => Promise<void> = () => lockSpacesForKeyShare(tx, spaceIds),
 ): Promise<void> {
   await lockMintingClient(tx, orgId, clientRef);
@@ -1202,12 +1203,12 @@ export async function lockMintingClient(
 
 /** Refuse (409 `client_reach_too_narrow`) a client of the org that does not reach every space of `spaceIds`. */
 export async function assertClientReaches(
-  tx: Tx,
+  executor: DbOrTx,
   clientRef: string | null | undefined,
   spaceIds: readonly string[],
 ): Promise<void> {
   if (!ownClientRef(clientRef) || spaceIds.length === 0) return;
-  const reached = (await spacesClientsReach(tx, [clientRef], spaceIds)).get(clientRef) ?? [];
+  const reached = (await spacesClientsReach(executor, [clientRef], spaceIds)).get(clientRef) ?? [];
   const outside = [...new Set(spaceIds)].filter((id) => !reached.includes(id));
   if (outside.length > 0) throw clientReachTooNarrow(clientRef, outside);
 }
@@ -1237,10 +1238,7 @@ export async function reconnectReachSpaces(
     )
     .limit(1);
   if (!row) return null;
-  return [
-    scope.spaceId,
-    ...((await spacesConnectionsAreUsedIn(executor, [row])).get(row.id) ?? []),
-  ];
+  return [scope.spaceId, ...(await spacesConnectionIsUsedIn(executor, row))];
 }
 
 /**
@@ -1253,10 +1251,8 @@ export async function assertReconnectClientReach(
   connectionId: string,
   clientRef: string,
 ): Promise<void> {
-  await db.transaction(async (tx) => {
-    const spaceIds = await reconnectReachSpaces(tx, scope, connectionId);
-    if (spaceIds) await lockMintingClientThenSpaces(tx, scope.orgId, clientRef, spaceIds);
-  });
+  const spaceIds = await reconnectReachSpaces(db, scope, connectionId);
+  if (spaceIds) await assertClientReaches(db, clientRef, spaceIds);
 }
 
 /** A connection row as {@link spacesConnectionsAreUsedIn} reads it. */
@@ -1374,14 +1370,9 @@ export async function spacesWhereConnections(
   return new Map(rows.map((row) => [row.id, row.spaceIds]));
 }
 
-/** `connection_overrides` names `connectionId`. */
-function overridesName(overrides: ConnectionOverrides | null, connectionId: string): boolean {
-  return Object.values(overrides ?? {}).some((ids) => ids.includes(connectionId));
-}
-
 /** {@link spacesConnectionsAreUsedIn} for one row. */
-async function spacesConnectionIsUsedIn(tx: Tx, row: UsedConnection): Promise<string[]> {
-  return (await spacesConnectionsAreUsedIn(tx, [row])).get(row.id) ?? [];
+async function spacesConnectionIsUsedIn(executor: DbOrTx, row: UsedConnection): Promise<string[]> {
+  return (await spacesConnectionsAreUsedIn(executor, [row])).get(row.id) ?? [];
 }
 
 /** The owner's view of a written row; a delegated write is scoped to its space. */
@@ -2614,8 +2605,7 @@ export async function connectionsLeavingWhereNamed(
           named(integrationPins),
           named(integrationOrgDefaults),
           sql`EXISTS (SELECT 1 FROM ${schedules} WHERE ${schedules.spaceId} = ${spaces.id}
-            AND jsonb_path_exists(${schedules.connectionOverrides}, '$.*[*] ? (@ == $id)',
-              jsonb_build_object('id', ${c.id}::text)))`,
+            AND ${scheduleOverridesName(c.id)})`,
         ),
       ),
     );
@@ -2689,8 +2679,7 @@ export async function forgetConnectionsInSpaces(
     .where(
       or(
         sql`EXISTS (SELECT 1 FROM ${leavingRows(leaving)} WHERE lv.space_id = ${schedules.spaceId}
-          AND jsonb_path_exists(${schedules.connectionOverrides}, '$.*[*] ? (@ == $id)',
-            jsonb_build_object('id', lv.id::text)))`,
+          AND ${scheduleOverridesName(sql`lv.id`)})`,
         pinScopes.length > 0 ? inPinScopes(pinScopes) : undefined,
       ),
     )

@@ -479,7 +479,7 @@ async function provisionClient(
   if (presentsClientMetadataDocument(metadata)) {
     return { ...resolved, metadataDocumentClient: metadataDocumentClient(issuer) };
   }
-  const existing = await getAutoProvisionedClient(scope, packageId, authKey, issuer, db);
+  const existing = await getAutoProvisionedClient(scope, packageId, authKey, issuer);
   if (existing) {
     if (chosenPerConnection) {
       await db
@@ -587,7 +587,7 @@ async function registerAutoProvisionedClient(
   }
 
   // Narrow the window of a parallel Connect registering for the same (org, package, auth, issuer).
-  const racedClient = await getAutoProvisionedClient(org, packageId, authKey, issuer, db);
+  const racedClient = await getAutoProvisionedClient(org, packageId, authKey, issuer);
   if (racedClient) return { ...resolved, provisionedClient: racedClient };
 
   try {
@@ -664,7 +664,7 @@ async function registerAutoProvisionedClient(
       // A parallel Connect won the race past `racedClient`: `idx_ioc_one_auto` refuses the second
       // row (23505), and the connection proceeds on the winner's client.
       if (isUniqueViolation(insertErr)) {
-        const winner = await getAutoProvisionedClient(org, packageId, authKey, issuer, db);
+        const winner = await getAutoProvisionedClient(org, packageId, authKey, issuer);
         if (winner) {
           logger.info("auto-DCR: lost registration race, reusing concurrently-registered client", {
             packageId,
