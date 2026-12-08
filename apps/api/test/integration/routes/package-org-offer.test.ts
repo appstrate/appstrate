@@ -347,6 +347,16 @@ describe("PUT /api/packages/{scope}/{name}/access: who may offer", () => {
     expect(await offerRows(AGENT)).toHaveLength(0);
   });
 
+  it("refuses an axis to an owner's credential confined to spaces, even one bound to the home", async () => {
+    const res = await access(
+      { ...ownerBearer({ spaceIds: [teamId] }), "X-Space-Id": teamId },
+      AGENT,
+      PERSONAL,
+    );
+    await expectProblem(res, 403);
+    expect(await offerRows(AGENT)).toHaveLength(0);
+  });
+
   it("refuses an axis on a package the deployment already activates everywhere, but takes the empty access", async () => {
     await seedPackage({
       id: "@offers/bundled",
@@ -861,52 +871,61 @@ describe("the spaces chosen one by one", () => {
     expect(await auditsOf()).toHaveLength(0);
   });
 
-  it("turning the team axis off keeps running a pre-ticked space it reached without a row, for a caller who may not activate there, and names nothing of that space", async () => {
-    // The agent declares an integration `a` does not run: a caller allowed to activate would be told.
-    const needed = "@offers/needed";
-    await seedPackage({
-      id: needed,
-      orgId: ctx.orgId,
-      type: "integration",
-      homeSpaceId: teamId,
-      draftManifest: localIntegrationManifest({
-        name: needed,
-        auths: {
-          primary: {
-            type: "api_key",
-            authorizedUris: ["https://api.example.com/**"],
-            credentialFields: ["api_key"],
-            delivery: httpHeaderDelivery({ name: "Authorization", field: "api_key" }),
+  it.each([
+    ["may not", "agents:configure"],
+    ["may", undefined],
+  ])(
+    "turning the team axis off keeps running a pre-ticked space it reached without a row, for a caller who %s activate there, and neither activates nor warns there",
+    async (_, drop) => {
+      // The agent declares an integration `a` does not run: an activation there would warn.
+      const needed = "@offers/needed";
+      await seedPackage({
+        id: needed,
+        orgId: ctx.orgId,
+        type: "integration",
+        homeSpaceId: teamId,
+        draftManifest: localIntegrationManifest({
+          name: needed,
+          auths: {
+            primary: {
+              type: "api_key",
+              authorizedUris: ["https://api.example.com/**"],
+              credentialFields: ["api_key"],
+              delivery: httpHeaderDelivery({ name: "Authorization", field: "api_key" }),
+            },
           },
+          tools_policy: { search: {} },
+        }),
+      });
+      await seedPublishedVersion(needed, "1.0.0");
+      await seedPublishedVersion(AGENT, "0.2.0", {
+        manifest: {
+          name: AGENT,
+          version: "0.2.0",
+          type: "agent",
+          schema_version: "0.2",
+          dependencies: { integrations: { [needed]: "^1.0.0" } },
+          integrations_configuration: { [needed]: { tools: ["search"], required: true } },
         },
-        tools_policy: { search: {} },
-      }),
-    });
-    await seedPublishedVersion(needed, "1.0.0");
-    await seedPublishedVersion(AGENT, "0.2.0", {
-      manifest: {
-        name: AGENT,
-        version: "0.2.0",
-        type: "agent",
-        schema_version: "0.2",
-        dependencies: { integrations: { [needed]: "^1.0.0" } },
-        integrations_configuration: { [needed]: { tools: ["search"], required: true } },
-      },
-      content: "Do the thing.",
-    });
-    const a = await teamSpace("A");
-    expect((await offer(admin.headers(teamId), AGENT, TEAMS)).status).toBe(200);
-    expect(await rowIn(a, AGENT)).toBeUndefined();
-    expect(await activeIn(a)).toBe(true);
+        content: "Do the thing.",
+      });
+      const a = await teamSpace("A");
+      expect((await offer(admin.headers(teamId), AGENT, TEAMS)).status).toBe(200);
+      expect(await rowIn(a, AGENT)).toBeUndefined();
+      expect(await activeIn(a)).toBe(true);
 
-    const headers = { ...ownerBearer({ drop: "agents:configure" }), "X-Space-Id": teamId };
-    const res = await access(headers, AGENT, NOWHERE, [a]);
-    expect(res.status, await res.clone().text()).toBe(200);
-    expect(await rowIn(a, AGENT)).toMatchObject({ enabled: true, placedByOffer: false });
-    expect(await activeIn(a)).toBe(true);
-    const { warnings } = (await res.json()) as { warnings: { code: string }[] };
-    expect(warnings.filter((w) => w.code === "integration_not_active")).toEqual([]);
-  });
+      const headers = { ...ownerBearer({ drop }), "X-Space-Id": teamId };
+      const res = await access(headers, AGENT, NOWHERE, [a]);
+      expect(res.status, await res.clone().text()).toBe(200);
+      expect(await rowIn(a, AGENT)).toMatchObject({ enabled: true, placedByOffer: false });
+      expect(await activeIn(a)).toBe(true);
+      const { warnings } = (await res.json()) as { warnings: { code: string }[] };
+      expect(warnings.filter((w) => w.code === "integration_not_active")).toEqual([]);
+      expect(
+        await db.select().from(auditEvents).where(eq(auditEvents.action, "package.activated")),
+      ).toEqual([]);
+    },
+  );
 
   it("answers the axis refusal of the item door before its version refusal", async () => {
     const a = await teamSpace("A");

@@ -2,13 +2,12 @@
 
 /** Shared fixtures of the parity tests: every reach an offer can have, and one space of each kind. */
 
-import type { OrgOffer } from "../../src/services/package-placement.ts";
-import type { SpaceKind } from "../../src/services/space-reach.ts";
+import type { ReachAxes, SpaceKind } from "../../src/services/space-reach.ts";
 import { memberContext, type TestContext } from "./auth.ts";
 import { seedSpace } from "./seed.ts";
 
 /** No offer, then every reach the two axes allow (both off is no offer at all). */
-export const OFFERS: { label: string; offer: OrgOffer | null }[] = [
+export const OFFERS: { label: string; offer: ReachAxes | null }[] = [
   { label: "not offered", offer: null },
   ...[false, true].flatMap((allPersonalSpaces) =>
     [false, true]

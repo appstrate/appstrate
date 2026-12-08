@@ -7,10 +7,10 @@
  * `space_packages` is the placement: one row per (package, space) carrying
  * `enabled`, model, proxy and input settings (RBAC spec §6.10). Outside the home a row is
  * created by {@link placePackage} (a share, and each space `PUT …/access` adds); deactivating keeps it, and the one delete is `withdrawPlacementPairs`.
- * Lock order: `packages`, the organization row, `space_packages`.
+ * Locks follow the one order of the `oauth-clients.ts` header.
  */
 
-import { eq, and, inArray, sql, type SQL } from "drizzle-orm";
+import { eq, and, exists, inArray, or, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn, PgSelect } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import {
@@ -1104,14 +1104,27 @@ function notPlacedHere(packageId: string) {
   return notFound(`Package '${packageId}' is not placed in this space`);
 }
 
-/** {@link updateSpacePackage}'s `requirePlacement` 404, asked before the caller validates what it will write. */
+/**
+ * {@link updateSpacePackage}'s `requirePlacement` 404, asked before the caller validates what it
+ * will write; a read only, the write re-decides under its locks.
+ */
 export async function assertPlacedForSettings(scope: SpaceScope, packageId: string): Promise<void> {
-  await db.transaction(async (tx) => {
-    const pkg = await loadPlaceablePackage(tx, scope, packageId);
-    if (!pkg.offerReachesHere && !(await currentPlacement(tx, packageId, scope.spaceId))) {
-      throw notPlacedHere(packageId);
-    }
-  });
+  const [space] = await db
+    .select({
+      placed: sql<boolean>`${or(
+        exists(
+          db
+            .select({ one: sql`1` })
+            .from(spacePackages)
+            .where(placementRowJoin(packageId, spaces.id)),
+        ),
+        offerReachesSpaceSql(spaces.id, packageId),
+      )}`,
+    })
+    .from(spaces)
+    .where(and(eq(spaces.id, scope.spaceId), eq(spaces.orgId, scope.orgId)))
+    .limit(1);
+  if (!space?.placed) throw notPlacedHere(packageId);
 }
 
 /**

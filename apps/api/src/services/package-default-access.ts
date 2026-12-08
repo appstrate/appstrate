@@ -19,12 +19,11 @@ import {
   psr,
   spacePermissions,
 } from "../lib/space-role.ts";
-import type { OrgOffer } from "./package-placement.ts";
 import { listExplicitPlacements } from "./package-org-offers.ts";
 import { recordSystemReachChange } from "./audit.ts";
-import { loadReachSpaces, reachDiff } from "./space-reach.ts";
+import { loadReachSpaces, reachDiff, type ReachAxes } from "./space-reach.ts";
 
-const DEFAULT_OFFER: OrgOffer = { allPersonalSpaces: true, allTeamSpaces: false };
+const DEFAULT_OFFER: ReachAxes = { allPersonalSpaces: true, allTeamSpaces: false };
 
 export interface DefaultAccess {
   orgId: string;

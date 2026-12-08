@@ -4,8 +4,8 @@
  * A package OFFERED to its organization (RBAC spec §6.10): placed and active in every space the
  * offer reaches that holds no `space_packages` row of its own; a row always wins.
  *
- * Lock order: `packages` (FOR UPDATE here, FOR SHARE in the doors), the organization row (under
- * which a personal space's reach changes), `space_packages`.
+ * Locks follow the one order of the `oauth-clients.ts` header; `packages` is FOR UPDATE here, FOR
+ * SHARE in the doors.
  */
 
 import { and, eq, exists, inArray, isNull, ne, not, or, sql, type SQL } from "drizzle-orm";
@@ -40,7 +40,6 @@ import {
   reachDiff,
   reachesKind,
   sameAccess,
-  spaceKind,
   type ReachAccess,
   type SpaceKind,
 } from "./space-reach.ts";
@@ -100,22 +99,24 @@ export async function listExplicitPlacements(
   orgId: string,
   pkg: { id: string; source: string | null; homeSpaceId: string | null },
 ): Promise<string[]> {
+  if (pkg.source === "system") return [];
   const rows = await tx
-    .select({
-      spaceId: spacePackages.spaceId,
-      placedByOffer: spacePackages.placedByOffer,
-      ownerUserId: spaces.ownerUserId,
-    })
+    .select({ spaceId: spacePackages.spaceId })
     .from(spacePackages)
     .innerJoin(spaces, eq(spaces.id, spacePackages.spaceId))
-    .where(and(eq(spacePackages.packageId, pkg.id), eq(spaces.orgId, orgId)));
-  return rows
-    .filter((row) => isExplicitPlacement(pkg, { ...row, kind: spaceKind(row) }))
-    .map((row) => row.spaceId)
-    .sort();
+    .where(
+      and(
+        eq(spacePackages.packageId, pkg.id),
+        eq(spaces.orgId, orgId),
+        eq(spacePackages.placedByOffer, false),
+        isNull(spaces.ownerUserId),
+        pkg.homeSpaceId === null ? undefined : ne(spacePackages.spaceId, pkg.homeSpaceId),
+      ),
+    );
+  return rows.map((row) => row.spaceId).sort();
 }
 
-/** Is this row an explicit placement? A system package's rows are never an audience. */
+/** {@link listExplicitPlacements}' filter, for rows already loaded. A system package's rows are never an audience. */
 export function isExplicitPlacement(
   pkg: { source: string | null; homeSpaceId: string | null },
   row: { spaceId: string; placedByOffer: boolean; kind: SpaceKind },
@@ -234,7 +235,8 @@ export async function setPackageAccess(params: {
       } else await tx.update(orgPackageOffers).set(nextOffer).where(thisOffer);
     }
     // An added space is a team space (a personal one is refused), placed after the offer is
-    // rewritten: one the team axis reached ran the package without a row, and keeps running it.
+    // rewritten: one the team axis reached ran the package without a row, and keeps running it
+    // without being activated anew.
     const wasReached = previous !== null && reachesKind(previous, "team");
     const activatedSpaceIds: string[] = [];
     for (const spaceId of after.spaceIds.filter((id) => !explicit.includes(id))) {
@@ -244,7 +246,7 @@ export async function setPackageAccess(params: {
         ...placeAs,
         enabled: mayActivate || wasReached,
       });
-      if (mayActivate && row?.enabled) activatedSpaceIds.push(spaceId);
+      if (mayActivate && !wasReached && row?.enabled) activatedSpaceIds.push(spaceId);
     }
     // A removed space the new offer reaches keeps its row as an offer row (enabled state, settings
     // and schedules kept): with the team axis on, that is every explicit placement.

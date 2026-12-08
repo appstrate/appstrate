@@ -2,7 +2,7 @@
 
 /** PLACEMENT (RBAC spec §6.9, §6.10): homed here, a row here, the deployment's, or an offer's. */
 
-import { and, asc, eq, exists, inArray, isNotNull, isNull, ne, not, or, sql } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { orgPackageOffers, packages, schedules, spacePackages, spaces } from "@appstrate/db/schema";
@@ -10,11 +10,8 @@ import { lockOrganizationRow, type DbOrTx, type Tx } from "../lib/db-helpers.ts"
 import { disableSchedules } from "./schedules-naming-connection.ts";
 import { reachesKind, reachesSpaceSql, SPACE_KINDS, type ReachAxes } from "./space-reach.ts";
 
-/** An offer to the organization (`org_package_offers`). Never both axes false. */
-export type OrgOffer = ReachAxes;
-
 /** Does `a` reach a kind of space `b` does not? Offers are compared kind by kind. */
-export function offerReachesBeyond(a: OrgOffer | null, b: OrgOffer | null): boolean {
+export function offerReachesBeyond(a: ReachAxes | null, b: ReachAxes | null): boolean {
   return SPACE_KINDS.some(
     (kind) => a !== null && reachesKind(a, kind) && !(b !== null && reachesKind(b, kind)),
   );
@@ -46,7 +43,7 @@ export async function listOrgOffers(
   orgId: string,
   packageIds?: readonly string[],
   executor: DbOrTx = db,
-): Promise<Map<string, OrgOffer>> {
+): Promise<Map<string, ReachAxes>> {
   if (packageIds?.length === 0) return new Map();
   const rows = await executor
     .select({
@@ -61,7 +58,7 @@ export async function listOrgOffers(
         packageIds ? inArray(orgPackageOffers.packageId, [...packageIds]) : undefined,
       ),
     );
-  return new Map<string, OrgOffer>(rows.map(({ packageId, ...offer }) => [packageId, offer]));
+  return new Map<string, ReachAxes>(rows.map(({ packageId, ...offer }) => [packageId, offer]));
 }
 
 export async function listOffersReachingSpace(
@@ -140,7 +137,9 @@ export async function isPlacedElsewhere(
 }
 
 /**
- * What a home move (`PUT …/home`) does to the home it leaves, in the caller's transaction.
+ * What a home move (`PUT …/home`) does to the home it leaves, in the caller's transaction. The
+ * caller holds the `packages` row FOR UPDATE and the organization row shared, in that order (the
+ * `oauth-clients.ts` header), before the home UPDATE key-shares the new home's space row.
  * @returns `kept`: `true` when that space keeps a row of its own (`keep`, a team space the offer
  *   does not reach), `"offer"` when an offer reaches it, else `false`; and the disabled schedules.
  */
@@ -154,32 +153,17 @@ export async function reconcilePlacementsAfterRehome(
   },
 ): Promise<{ kept: boolean | "offer"; disabledScheduleIds: string[] }> {
   const { orgId, packageId, newHomeSpaceId, previousHome } = params;
-  // Before any row lock: a reach writer holds the organization row while it edits rows.
-  await lockOrganizationRow(tx, orgId, "share");
   await normalizeHomeRow(tx, packageId, newHomeSpaceId);
   if (previousHome.spaceId === newHomeSpaceId) return { kept: false, disabledScheduleIds: [] };
-  if (previousHome.keep) {
-    // Outside its home a personal space takes the offer only, and no space is chosen beside the
-    // offer's reach: there {@link withdrawPlacement} makes the row an offer row.
-    const [row] = await tx
-      .select({ packageId: spacePackages.packageId })
-      .from(spacePackages)
-      .innerJoin(spaces, eq(spaces.id, spacePackages.spaceId))
-      .where(
-        and(
-          eq(spacePackages.packageId, packageId),
-          eq(spacePackages.spaceId, previousHome.spaceId),
-          isNull(spaces.ownerUserId),
-          not(offerReachesSpaceSql(spaces.id, packageId)),
-        ),
-      )
-      .limit(1);
-    if (row) return { kept: true, disabledScheduleIds: [] };
-  }
-  const { offerSpaceIds, disabledScheduleIds } = await withdrawPlacement(tx, orgId, packageId, [
-    previousHome.spaceId,
-  ]);
-  return { kept: offerSpaceIds.length > 0 ? "offer" : false, disabledScheduleIds };
+  const { offerSpaceIds, keptSpaceIds, disabledScheduleIds } = await withdrawPlacement(
+    tx,
+    orgId,
+    packageId,
+    [previousHome.spaceId],
+    { keepUnreached: previousHome.keep },
+  );
+  const kept = keptSpaceIds.length > 0 ? true : offerSpaceIds.length > 0 ? "offer" : false;
+  return { kept, disabledScheduleIds };
 }
 
 /** A row in the home is the home's own, never an offer row, whatever it was before the move. */
@@ -192,22 +176,40 @@ export async function normalizeHomeRow(tx: Tx, packageId: string, homeSpaceId: s
 
 /**
  * Withdraw `packageId` from `spaceIds`, the reach read under the organization row lock (shared):
- * where an offer still reaches a space its row becomes an offer row (state kept, schedules armed),
- * elsewhere {@link withdrawPlacementPairs}. Returns the spaces still reached, disabled schedules.
+ * where an offer still reaches a space its row becomes an offer row (state kept, schedules armed);
+ * with `keepUnreached`, a team space's own row the offer does not reach stays (a personal space
+ * takes the offer only); elsewhere {@link withdrawPlacementPairs}.
  */
 export async function withdrawPlacement(
   tx: Tx,
   orgId: string,
   packageId: string,
   spaceIds: readonly string[],
-): Promise<{ offerSpaceIds: string[]; disabledScheduleIds: string[] }> {
-  if (spaceIds.length === 0) return { offerSpaceIds: [], disabledScheduleIds: [] };
+  options: { keepUnreached?: boolean } = {},
+): Promise<{ offerSpaceIds: string[]; keptSpaceIds: string[]; disabledScheduleIds: string[] }> {
+  if (spaceIds.length === 0)
+    return { offerSpaceIds: [], keptSpaceIds: [], disabledScheduleIds: [] };
   await lockOrganizationRow(tx, orgId, "share");
-  const reached = await tx
-    .select({ id: spaces.id })
+  const keepable = options.keepUnreached
+    ? sql<boolean>`${spaces.ownerUserId} is null and ${exists(
+        tx
+          .select({ one: sql`1` })
+          .from(spacePackages)
+          .where(placementRowJoin(packageId, spaces.id)),
+      )}`
+    : sql<boolean>`false`;
+  const targets = await tx
+    .select({
+      id: spaces.id,
+      reached: sql<boolean>`${offerReachesSpaceSql(spaces.id, packageId)}`,
+      keepable,
+    })
     .from(spaces)
-    .where(and(inArray(spaces.id, [...spaceIds]), offerReachesSpaceSql(spaces.id, packageId)));
-  const offerSpaceIds = reached.map((row) => row.id);
+    .where(inArray(spaces.id, [...spaceIds]));
+  const offerSpaceIds = targets.filter((space) => space.reached).map((space) => space.id);
+  const keptSpaceIds = targets
+    .filter((space) => !space.reached && space.keepable)
+    .map((space) => space.id);
   if (offerSpaceIds.length > 0) {
     await tx
       .update(spacePackages)
@@ -222,9 +224,11 @@ export async function withdrawPlacement(
   }
   const { disabledScheduleIds } = await withdrawPlacementPairs(
     tx,
-    spaceIds.filter((id) => !offerSpaceIds.includes(id)).map((spaceId) => ({ packageId, spaceId })),
+    spaceIds
+      .filter((id) => !offerSpaceIds.includes(id) && !keptSpaceIds.includes(id))
+      .map((spaceId) => ({ packageId, spaceId })),
   );
-  return { offerSpaceIds, disabledScheduleIds };
+  return { offerSpaceIds, keptSpaceIds, disabledScheduleIds };
 }
 
 interface PlacementPair {
