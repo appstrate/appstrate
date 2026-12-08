@@ -11,6 +11,7 @@ import { FormItem } from "@/components/app-ui/form-item";
 import { Label } from "@appstrate/ui/components/label";
 import { OptionSelect } from "@/components/app-ui/option-select";
 import { FormModal } from "./form-modal";
+import { SpaceName } from "./space-name";
 import { OrgRoleOptions } from "./org-role-options";
 import { RoleCatalogState } from "./role-catalog-state";
 import { fetchOrgsAs, useCurrentOrgId } from "../hooks/use-org";
@@ -171,7 +172,11 @@ export function ViewAsDialog({ onClose, spaceId, preset }: ViewAsDialogProps) {
               }}
               className={CHOSEN_VALUE}
               leading={[{ value: VIEW_AS_NO_SPACE, label: t("viewAs.noSpace") }]}
-              options={(spaces ?? []).map((s) => ({ value: s.id, label: spaceLabel(s, t) }))}
+              options={(spaces ?? []).map((s) => ({
+                value: s.id,
+                label: <SpaceName space={s} size="md" />,
+                textValue: spaceLabel(s, t),
+              }))}
             />
           </FormItem>
 

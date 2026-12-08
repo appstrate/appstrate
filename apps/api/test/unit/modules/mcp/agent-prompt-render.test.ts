@@ -106,7 +106,7 @@ describe("renderAgentPrompt", () => {
     expect(text.slice(repair)).toContain(
       "Repair it as the Appstrate server's instructions describe",
     );
-    expect(text).not.toContain("offerPackageToOrg");
+    expect(text).not.toContain("setPackageAccess");
   });
 
   it("sends no `space_id` on a connection pinned to one space, whose tools refuse it", () => {

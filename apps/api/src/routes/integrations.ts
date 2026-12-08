@@ -23,12 +23,12 @@
  *   - `POST   /:packageId/tool-policy/blocks`        — admin, dashboard session: block tools in the space
  *   - `DELETE /:packageId/tool-policy/blocks/:toolName`    — admin, dashboard session: lift a block
  *   - `GET    /:packageId/auths/:authKey/scope-sets` — the organization's scope sets of one auth
- *   - `GET    /:packageId/auths/:authKey/clients`    — admin: list available OAuth clients
- *   - `PUT    /:packageId/auths/:authKey/default-client` — admin: choose the default client
- *   - `POST   /:packageId/auths/:authKey/oauth-clients`  — admin: register a custom OAuth client
- *   - `PATCH  /:packageId/oauth-clients/:clientId`   — admin: update a custom OAuth client
- *   - `DELETE /:packageId/oauth-clients/:clientId`   — admin: delete a custom OAuth client
- *   - `POST   /:packageId/oauth-clients/:clientId/promote` — admin: move it to the org tier
+ *   - `GET    /:packageId/auths/:authKey/clients`    — the OAuth clients reaching the space
+ *   - `PUT    /:packageId/auths/:authKey/default-client` — admin: choose the space's default client
+ *   - `POST   /:packageId/auths/:authKey/oauth-clients`  — its integration's governor: register a custom OAuth client
+ *   - `PATCH  /:packageId/oauth-clients/:clientId`   — its governor: update a custom OAuth client
+ *   - `PUT    /:packageId/oauth-clients/:clientId/access` — its governor: set where it serves
+ *   - `DELETE /:packageId/oauth-clients/:clientId`   — its governor: delete an OAuth client
  *   - `POST   /:packageId/auths/:authKey/connect/session` — Porte A: mint a hosted
  *       Connect portal session (interactive, auth-type-agnostic). Primary surface.
  *   - `POST   /:packageId/auths/:authKey/connect/oauth2`  — Porte B (programmatic):
@@ -64,7 +64,6 @@ import {
   type OAuthClientResolver,
 } from "@appstrate/connect";
 import type { AppEnv } from "../types/index.ts";
-import type { IntegrationOAuthClient } from "@appstrate/shared-types";
 import { logger } from "../lib/logger.ts";
 import { ApiError, badGateway, invalidRequest, internalError, notFound } from "../lib/errors.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
@@ -99,7 +98,7 @@ import { callerPermissions, ceilingAllows } from "../lib/permissions.ts";
 import { assertSpaceId } from "../lib/ids.ts";
 import type { OrgRole } from "@appstrate/core/permissions";
 import type { ConnectionCaller, SpaceSeen } from "../services/connection-reach.ts";
-import { listSpacesForPrincipal } from "../services/spaces.ts";
+import { listSpacesForPrincipal } from "../services/space-lookup.ts";
 import { withRunToolDescriptions } from "../services/run-tools-mcp.ts";
 import { getSpaceScope, type OrgScope, type SpaceScope } from "../lib/scope.ts";
 import type { AuditPayload } from "@appstrate/core/module";
@@ -108,6 +107,7 @@ import {
   recordAuditAs,
   recordAuditFromContext,
   recordAuditsFromContext,
+  recordReachChange,
 } from "./../services/audit.ts";
 import {
   listIntegrations,
@@ -144,29 +144,36 @@ import { getActor } from "../lib/actor.ts";
 import {
   assertIsIntegration,
   connectTarget,
-  createIntegrationOAuthClient,
-  adoptSystemIntegrationClient,
-  deleteIntegrationOAuthClient,
+  assertReconnectClientReach,
+  reconnectReachSpaces,
   getIntegrationAuthStatuses,
   getIntegrationConnectionCredentialFields,
   getReconnectedConnection,
-  listIntegrationClients,
   listIntegrationConnections,
   loadConnectionShares,
-  promoteIntegrationOAuthClient,
   readIntegrationAuth,
   resolveIntegrationActivations,
-  resolveClientChoice,
-  resolveIntegrationClientById,
   serializeIntegrationConnection,
   connectionViewOf,
-  setSpaceDefaultIntegrationClient,
-  toPublicClient,
-  updateIntegrationOAuthClient,
   type IntegrationConnectionSummary,
   type ReconnectTarget,
-  type WidenedConnection,
 } from "../services/integration-connections.ts";
+import {
+  type ClientGovernor,
+  auditedClient,
+  createIntegrationOAuthClient,
+  adoptSystemIntegrationClient,
+  deleteIntegrationOAuthClient,
+  listIntegrationClients,
+  resolveClientChoice,
+  resolveIntegrationClientById,
+  setIntegrationOAuthClientAccess,
+  setSpaceDefaultIntegrationClient,
+  publicClient,
+  updateIntegrationOAuthClient,
+} from "../services/oauth-clients.ts";
+import { reachAccessSchema, teamReachAccessSchema } from "../lib/reach-axes.ts";
+import { reachAccessFromBody, reachAccessWire } from "../services/space-reach.ts";
 import { resolveStrategy } from "../services/connect/registry.ts";
 import type {
   ConnectCompleteInput,
@@ -209,7 +216,7 @@ import {
 } from "../services/integration-pins-service.ts";
 import {
   renameConnection,
-  setConnectionShareAllSpaces,
+  setConnectionAccess,
   shareConnection,
   unshareConnection,
 } from "../services/connection-shares.ts";
@@ -348,8 +355,6 @@ export const setOrgDefaultSchema = z
   })
   .strict();
 
-export const connectionShareAllSpacesSchema = z.object({ share_all_spaces: z.boolean() }).strict();
-
 export const discoverIntegrationSchema = z
   .object({
     // Credentials in a URL would reach logs and the stored manifest. Zod 4 runs a refinement
@@ -459,6 +464,7 @@ const noSecretWithPublicClient = (b: {
  *     PUBLIC client back and a token endpoint answering HTTP 400 later.
  */
 const ownOAuthClientCreateSchema = oauthClientSchema
+  .extend({ access: reachAccessSchema.optional() })
   .refine(noSecretWithPublicClient, {
     message: PUBLIC_CLIENT_WITH_SECRET_MESSAGE,
     path: ["client_secret"],
@@ -474,7 +480,10 @@ const ownOAuthClientCreateSchema = oauthClientSchema
  * the deployment's.
  */
 const adoptedOAuthClientCreateSchema = z
-  .object({ system_client_ref: z.string().regex(/^[\w.-]+$/, "must be a platform client id") })
+  .object({
+    system_client_ref: z.string().regex(/^[\w.-]+$/, "must be a platform client id"),
+    access: reachAccessSchema.optional(),
+  })
   .strict();
 
 /** A client is registered with its own credentials, or by adopting a platform client. */
@@ -528,24 +537,42 @@ function toOAuthClientUpdateInput(body: z.infer<typeof oauthClientUpdateSchema>)
   };
 }
 
-/** The audited view of a client: never the secret, only whether one is stored. */
-function auditedClient(client: IntegrationOAuthClient) {
-  return {
-    // An adopted platform client's `client_id` is a deployment secret: its id stands for it.
-    clientId: client.system_client_ref === null ? client.client_id : null,
-    systemClientRef: client.system_client_ref,
-    tokenEndpointAuthMethod: client.token_endpoint_auth_method,
-    redirectUri: client.redirect_uri,
-    hasClientSecret: client.has_client_secret,
-  };
-}
-
-/** A custom client id is a row UUID: anything else cannot exist → 404. */
-function assertOAuthClientRowId(clientId: string): string {
+/** The `:clientId` path param: a row UUID, anything else cannot exist → 404. */
+function clientIdOf(c: Context<AppEnv>): string {
+  const clientId = c.req.param("clientId")!;
   if (!z.uuid().safeParse(clientId).success) {
     throw notFound(`OAuth client '${clientId}' not found`);
   }
   return clientId;
+}
+
+/**
+ * The caller of an OAuth client door, from one listing of the spaces it sees: what it holds
+ * (`org-integrations:configure`, and `integrations:configure` in an integration's home, read for
+ * the request space from its permissions and for any other from its permissions there), and those
+ * spaces, among which a client read names its chosen spaces and an organization list the spaces
+ * that chose it. Every client door, the organization's list and an integration's home move
+ * (`routes/packages.ts`) included, judges its client with it.
+ */
+export async function clientCaller(
+  c: Context<AppEnv>,
+): Promise<{ governor: ClientGovernor; seen: Set<string> }> {
+  const here = c.get("spaceId");
+  const listed = await callerSpacesSeen(c, c.get("orgId"), c.get("orgRole"));
+  return {
+    governor: {
+      // A credential confined to spaces (a pin, an allowlist) never holds the organization axis, as
+      // `callerAdministersOrg` and `canShareAllTeamSpaces` read it: the role alone is not enough.
+      configuresOrg: canConfigureIntegrations(c, true) && !credentialConfinedToSpaces(c),
+      configuresSpace: (spaceId) =>
+        spaceId === here
+          ? canConfigureIntegrations(c)
+          : (listed
+              .find((space) => space.id === spaceId)
+              ?.permissions.has("integrations:configure") ?? false),
+    },
+    seen: new Set(listed.map((space) => space.id)),
+  };
 }
 
 /**
@@ -557,27 +584,51 @@ async function clientList(
   scope: SpaceScope | OrgScope,
   packageId: string,
   authKey: string,
+  reaching?: readonly string[],
 ) {
-  const spacesSeen =
-    "spaceId" in scope
-      ? undefined
-      : new Set((await callerSpacesSeen(c, scope.orgId, c.get("orgRole"))).map((s) => s.id));
+  const { governor, seen } = await clientCaller(c);
   const { clients, ...defaults } = await listIntegrationClients(
     scope,
     packageId,
     authKey,
-    spacesSeen,
+    governor,
+    seen,
+    reaching,
   );
   return { ...listResponse(clients), ...defaults };
 }
 
 /**
- * The OAuth client handlers of one tier, registered on the same paths by this
- * router (space) and `routes/org-integrations.ts` (org); the audit row's
- * `spaceId` tells the tiers apart. Each router registers them itself so the
- * `verify:openapi` route scan sees every path.
+ * `?connection_id=` of a space's client list: the caller's own connection to reconnect from that
+ * space, whose new client must reach every space {@link reconnectReachSpaces} names; 404 for a
+ * connection the caller could not reconnect.
  */
-export function oauthClientHandlers(
+async function reconnectReach(
+  c: Context<AppEnv>,
+  scope: SpaceScope | OrgScope,
+  packageId: string,
+  authKey: string,
+): Promise<string[] | undefined> {
+  const connectionId = c.req.query("connection_id");
+  if (connectionId === undefined) return undefined;
+  if (!("spaceId" in scope)) {
+    throw invalidRequest("connection_id filters a space's client list only", "connection_id");
+  }
+  if (!z.uuid().safeParse(connectionId).success) throw notFound("Connection not found");
+  const target = await connectTarget(
+    { spaceId: scope.spaceId, integrationId: packageId, authKey, connectionId },
+    connectWriter(c),
+  );
+  return (await reconnectReachSpaces(db, scope, target!.id)) ?? [scope.spaceId];
+}
+
+/**
+ * The two client reads of a level, registered on the same paths by this router (a space: the
+ * clients reaching it, its default) and `routes/org-integrations.ts` (the organization: every
+ * client, its default); the audit row's `level` tells them apart. Each router registers them
+ * itself so the `verify:openapi` route scan sees every path.
+ */
+export function oauthClientListHandlers(
   scopeOf: (c: Context<AppEnv>) => SpaceScope | OrgScope,
   packageIdOf: (c: Context<AppEnv>) => string,
   setDefaultClient: (c: Context<AppEnv>, packageId: string, authKey: string) => Promise<void>,
@@ -587,9 +638,10 @@ export function oauthClientHandlers(
       const packageId = packageIdOf(c);
       const authKey = c.req.param("authKey")!;
       const scope = scopeOf(c);
-      // 404 an unknown integration/auth rather than list nothing (the org tier's service does).
+      // 404 an unknown integration/auth rather than list nothing (the org level's service does).
       if ("spaceId" in scope) await readIntegrationAuth(scope, packageId, authKey);
-      return c.json(await clientList(c, scope, packageId, authKey));
+      const reaching = await reconnectReach(c, scope, packageId, authKey);
+      return c.json(await clientList(c, scope, packageId, authKey, reaching));
     },
 
     async setDefault(c: Context<AppEnv>) {
@@ -602,7 +654,7 @@ export function oauthClientHandlers(
         action: "integration.default_client.set",
         resourceType: "integration",
         resourceId: `${packageId}#${authKey}`,
-        // `clientRef: null`: the space inherits the org default.
+        // `clientRef: null`: the space has no choice of its own; its default is resolved when read.
         after: {
           clientRef: list.default && !list.default.inherited ? list.default.client_ref : null,
           level: "spaceId" in scope ? "space" : "org",
@@ -610,74 +662,134 @@ export function oauthClientHandlers(
       });
       return c.json(list);
     },
-
-    async create(c: Context<AppEnv>) {
-      const packageId = packageIdOf(c);
-      const authKey = c.req.param("authKey")!;
-      const body = await readJsonBody(c, oauthClientCreateSchema);
-      const client =
-        "system_client_ref" in body
-          ? await adoptSystemIntegrationClient(
-              scopeOf(c),
-              packageId,
-              authKey,
-              body.system_client_ref,
-            )
-          : await createIntegrationOAuthClient(
-              scopeOf(c),
-              packageId,
-              authKey,
-              toOAuthClientCreateInput(body),
-            );
-      await recordAuditFromContext(c, {
-        action: "integration.oauth_client.created",
-        resourceType: "integration",
-        resourceId: `${packageId}#${authKey}#${client.id}`,
-        after: auditedClient(client),
-      });
-      return c.json(toPublicClient(client), 201);
-    },
-
-    async update(c: Context<AppEnv>) {
-      const packageId = packageIdOf(c);
-      const clientId = assertOAuthClientRowId(c.req.param("clientId")!);
-      const body = await readJsonBody(c, oauthClientUpdateSchema);
-      const { previous, client } = await updateIntegrationOAuthClient(
-        scopeOf(c),
-        packageId,
-        clientId,
-        toOAuthClientUpdateInput(body),
-      );
-      await recordAuditFromContext(c, {
-        action: "integration.oauth_client.updated",
-        resourceType: "integration",
-        resourceId: `${packageId}#${client.auth_key}#${clientId}`,
-        before: auditedClient(previous),
-        after: {
-          ...auditedClient(client),
-          clientSecretReplaced: body.client_secret !== undefined,
-        },
-      });
-      return c.json(toPublicClient(client));
-    },
-
-    async remove(c: Context<AppEnv>) {
-      const packageId = packageIdOf(c);
-      const clientId = assertOAuthClientRowId(c.req.param("clientId")!);
-      const { client, deletedConnections, disabledScheduleIds } =
-        await deleteIntegrationOAuthClient(scopeOf(c), packageId, clientId);
-      await removeScheduleJobs(disabledScheduleIds);
-      await recordAuditFromContext(c, {
-        action: "integration.oauth_client.deleted",
-        resourceType: "integration",
-        resourceId: `${packageId}#${client.auth_key}#${clientId}`,
-        before: auditedClient(client),
-        after: { deletedConnections, disabledScheduleIds },
-      });
-      return c.body(null, 204);
-    },
   };
 }
+
+/**
+ * The writes on one client, by id: registered, edited, given its access, deleted. Each is judged
+ * against the caller ({@link clientCaller}) by its integration's governance, and recorded under its
+ * integration's home (the organization for a system integration), whatever space the request named.
+ */
+const oauthClientWriteHandlers = {
+  async create(c: Context<AppEnv>) {
+    const packageId = c.req.param("packageId")!;
+    const authKey = c.req.param("authKey")!;
+    const body = await readJsonBody(c, oauthClientCreateSchema);
+    const { governor, seen } = await clientCaller(c);
+    const opts = {
+      governor,
+      seen,
+      ...(body.access ? { access: reachAccessFromBody(body.access) } : {}),
+    };
+    const client =
+      "system_client_ref" in body
+        ? await adoptSystemIntegrationClient(
+            getSpaceScope(c),
+            packageId,
+            authKey,
+            body.system_client_ref,
+            opts,
+          )
+        : await createIntegrationOAuthClient(
+            getSpaceScope(c),
+            packageId,
+            authKey,
+            toOAuthClientCreateInput(body),
+            opts,
+          );
+    await recordAuditFromContext(c, {
+      action: "integration.oauth_client.created",
+      resourceType: "integration",
+      resourceId: `${packageId}#${authKey}#${client.id}`,
+      after: { ...auditedClient(client), ...client.access },
+      spaceIdOverride: client.integrationHomeSpaceId,
+    });
+    return c.json(await publicClient(c.get("orgId"), client, governor, seen), 201);
+  },
+
+  async update(c: Context<AppEnv>) {
+    const packageId = c.req.param("packageId")!;
+    const clientId = clientIdOf(c);
+    const body = await readJsonBody(c, oauthClientUpdateSchema);
+    const { governor, seen } = await clientCaller(c);
+    const { previous, client } = await updateIntegrationOAuthClient(
+      c.get("orgId"),
+      packageId,
+      clientId,
+      toOAuthClientUpdateInput(body),
+      governor,
+      seen,
+    );
+    await recordAuditFromContext(c, {
+      action: "integration.oauth_client.updated",
+      resourceType: "integration",
+      resourceId: `${packageId}#${client.auth_key}#${clientId}`,
+      before: auditedClient(previous),
+      after: {
+        ...auditedClient(client),
+        clientSecretReplaced: body.client_secret !== undefined,
+      },
+      spaceIdOverride: client.integrationHomeSpaceId,
+    });
+    return c.json(await publicClient(c.get("orgId"), client, governor, seen));
+  },
+
+  async setAccess(c: Context<AppEnv>) {
+    const packageId = c.req.param("packageId")!;
+    const clientId = clientIdOf(c);
+    const requested = reachAccessFromBody(await readJsonBody(c, reachAccessSchema));
+    const { governor, seen } = await clientCaller(c);
+    const change = await setIntegrationOAuthClientAccess(
+      c.get("orgId"),
+      packageId,
+      clientId,
+      requested,
+      governor,
+      seen,
+    );
+    await removeScheduleJobs(change.disabledScheduleIds);
+    if (change.changed) {
+      await recordReachChange(c, {
+        prefix: "integration.oauth_client",
+        resourceType: "integration",
+        resourceId: `${packageId}#${change.client.auth_key}#${change.client.id}`,
+        homeSpaceId: change.client.integrationHomeSpaceId,
+        before: { ...change.previous.access },
+        after: { ...change.client.access },
+        left: change.left,
+        entered: change.entered,
+        disabledScheduleIds: change.disabledScheduleIds,
+      });
+    }
+    const { access } = change.client;
+    return c.json(
+      reachAccessWire({ ...access, spaceIds: access.spaceIds.filter((id) => seen.has(id)) }),
+    );
+  },
+
+  async remove(c: Context<AppEnv>) {
+    const packageId = c.req.param("packageId")!;
+    const clientId = clientIdOf(c);
+    const { governor, seen } = await clientCaller(c);
+    const { client, deletedConnections, disabledScheduleIds } = await deleteIntegrationOAuthClient(
+      c.get("orgId"),
+      packageId,
+      clientId,
+      governor,
+      seen,
+    );
+    await removeScheduleJobs(disabledScheduleIds);
+    await recordAuditFromContext(c, {
+      action: "integration.oauth_client.deleted",
+      resourceType: "integration",
+      resourceId: `${packageId}#${client.auth_key}#${clientId}`,
+      before: { ...auditedClient(client), ...client.access },
+      after: { deletedConnections, disabledScheduleIds },
+      spaceIdOverride: client.integrationHomeSpaceId,
+    });
+    return c.body(null, 204);
+  },
+};
 
 // ─────────────────────────────────────────────
 // Guards
@@ -692,18 +804,14 @@ function connectWriter(c: Context<AppEnv>) {
   };
 }
 
-/**
- * A caller-chosen OAuth client is honoured only for who may manage the clients of the target: the
- * space the connection lands in, or the organization for an org-level row's reconnect.
- */
-function assertMayChooseClient(c: Context<AppEnv>, target: ReconnectTarget | null): void {
-  const orgLevel = target?.spaceId === null;
-  if (!canConfigureIntegrations(c, orgLevel)) {
+/** A caller-chosen OAuth client is honoured only for who may manage the clients of the space. */
+function assertMayChooseClient(c: Context<AppEnv>): void {
+  if (!canConfigureIntegrations(c)) {
     throw new ApiError({
       status: 403,
       code: "oauth_client_choice_forbidden",
       title: "Forbidden",
-      detail: `Choosing the OAuth client of a connection requires ${orgLevel ? "org-integrations:configure" : "integrations:configure"}`,
+      detail: "Choosing the OAuth client of a connection requires integrations:configure",
     });
   }
 }
@@ -720,8 +828,7 @@ type ConnectAudit = Parameters<typeof recordAuditAs>[2];
 /**
  * Complete a connect door's write and build its audit events. Both record the OAuth client the
  * credential was minted through, when there is one. A creation records the granted scopes. A reconnect renews the credential in place and records them when it changed them, since
- * they reach every agent the connection serves; one whose write moved the row to org scope
- * records that widening.
+ * they reach every agent the connection serves.
  */
 async function completeConnect(
   strategy: IntegrationConnectStrategy,
@@ -729,11 +836,7 @@ async function completeConnect(
   input: ConnectCompleteInput,
 ) {
   const target = ctx.target;
-  const widenings: WidenedConnection[] = [];
-  const conn = await strategy.complete(
-    { ...ctx, onScopeWidened: (widened) => widenings.push(widened) },
-    input,
-  );
+  const conn = await strategy.complete(ctx, input);
   const after = {
     packageId: ctx.integrationId,
     authKey: ctx.authKey,
@@ -761,18 +864,7 @@ async function completeConnect(
           after: { ...after, scopesGranted: [...conn.scopes_granted].sort() },
         },
   ];
-  audits.push(...widenings.map(scopeWidenedAudit));
   return { conn, audits };
-}
-
-function scopeWidenedAudit(widened: WidenedConnection): ConnectAudit {
-  return {
-    action: "integration.connection.scope_widened",
-    resourceType: "integration_connection",
-    resourceId: widened.id,
-    before: { spaceId: widened.previousSpaceId, label: widened.previousLabel },
-    after: { originSpaceId: widened.previousSpaceId, label: widened.label },
-  };
 }
 
 /**
@@ -802,7 +894,7 @@ const resolveCallbackClient: OAuthClientResolver = async (ref) => {
   );
   return resolveIntegrationClientById(
     ref.clientRef,
-    { orgId: ref.orgId, spaceId: ref.spaceId },
+    { orgId: ref.orgId },
     ref.packageId,
     ref.authKey,
     auth.token_endpoint_auth_method,
@@ -1385,10 +1477,12 @@ export function createIntegrationsRouter() {
 
   // ─── OAuth client registration (admin) ─────
 
-  // The space's OAuth clients plus the org default it inherits; new connections use the effective
-  // default unless a caller who manages the clients chooses one (`client_ref` of the connect
-  // doors). Deleting a client deletes the connections it minted.
-  const clients = oauthClientHandlers(
+  // The OAuth clients reaching this space and the org default it inherits; new connections use the
+  // effective default unless a caller who manages the clients chooses one (`client_ref` of the
+  // connect doors). A client is created, edited, given its access or deleted by its integration's
+  // governor, whatever space the request names (`clientCaller`). Deleting a client deletes the
+  // connections it minted.
+  const clients = oauthClientListHandlers(
     getSpaceScope,
     (c) => c.req.param("packageId")!,
     async (c, packageId, authKey) => {
@@ -1397,47 +1491,32 @@ export function createIntegrationsRouter() {
     },
   );
   const configure = requirePermission("integrations", "configure");
-  router.get(
-    "/:packageId{@[^/]+/[^/]+}/auths/:authKey/clients",
-    requirePermission("integrations", "read"),
-    clients.list,
-  );
+  const read = requirePermission("integrations", "read");
+  router.get("/:packageId{@[^/]+/[^/]+}/auths/:authKey/clients", read, clients.list);
   router.put(
     "/:packageId{@[^/]+/[^/]+}/auths/:authKey/default-client",
     configure,
     clients.setDefault,
   );
-  router.post("/:packageId{@[^/]+/[^/]+}/auths/:authKey/oauth-clients", configure, clients.create);
-  router.patch("/:packageId{@[^/]+/[^/]+}/oauth-clients/:clientId", configure, clients.update);
-  router.delete("/:packageId{@[^/]+/[^/]+}/oauth-clients/:clientId", configure, clients.remove);
-
-  // Move one of this space's clients to the org tier; its row id is kept, so
-  // the connections it minted keep refreshing.
   router.post(
-    "/:packageId{@[^/]+/[^/]+}/oauth-clients/:clientId/promote",
-    configure,
-    requirePermission("org-integrations", "configure"),
-    async (c) => {
-      const packageId = c.req.param("packageId")!;
-      const clientId = assertOAuthClientRowId(c.req.param("clientId")!);
-      const { client, widened } = await promoteIntegrationOAuthClient(
-        getSpaceScope(c),
-        packageId,
-        clientId,
-      );
-      await recordAuditFromContext(c, {
-        action: "integration.oauth_client.promoted",
-        resourceType: "integration",
-        resourceId: `${packageId}#${client.auth_key}#${clientId}`,
-      });
-      for (const w of widened) {
-        await recordAuditFromContext(c, {
-          ...scopeWidenedAudit(w),
-          spaceIdOverride: w.previousSpaceId,
-        });
-      }
-      return c.json(toPublicClient(client));
-    },
+    "/:packageId{@[^/]+/[^/]+}/auths/:authKey/oauth-clients",
+    read,
+    oauthClientWriteHandlers.create,
+  );
+  router.patch(
+    "/:packageId{@[^/]+/[^/]+}/oauth-clients/:clientId",
+    read,
+    oauthClientWriteHandlers.update,
+  );
+  router.put(
+    "/:packageId{@[^/]+/[^/]+}/oauth-clients/:clientId/access",
+    read,
+    oauthClientWriteHandlers.setAccess,
+  );
+  router.delete(
+    "/:packageId{@[^/]+/[^/]+}/oauth-clients/:clientId",
+    read,
+    oauthClientWriteHandlers.remove,
   );
 
   // ─── Connect flows ─────────────────────────
@@ -1535,7 +1614,7 @@ export function createIntegrationsRouter() {
         },
         writer,
       );
-      if (body.client_ref) assertMayChooseClient(c, target);
+      if (body.client_ref) assertMayChooseClient(c);
       const { auth, manifest } = await readIntegrationAuth(scope, packageId, authKey);
       if (auth.type !== "oauth2" || acquiresByConnectLogin(auth)) {
         throw invalidRequest(
@@ -1599,20 +1678,14 @@ export function createIntegrationsRouter() {
       );
       // `scopes` and the client choice are checked HERE, at the mint: `/connect/start` replays
       // our own signed claims, so it re-checks no permission.
-      if (body.client_ref) assertMayChooseClient(c, target);
+      if (body.client_ref) assertMayChooseClient(c);
       // Validate the auth exists (404/409 surfaced now, not after the redirect).
       const { auth, manifest } = await readIntegrationAuth(scope, packageId, authKey);
       assertScopesInAuthCatalog(auth, authKey, body.scopes);
       if (body.client_ref) {
-        await resolveClientChoice(
-          scope,
-          packageId,
-          authKey,
-          manifest,
-          auth,
-          body.client_ref,
-          target?.spaceId === null,
-        );
+        await resolveClientChoice(scope, packageId, authKey, manifest, auth, body.client_ref);
+        // A reconnect's client must serve every space the connection is used in.
+        if (target) await assertReconnectClientReach(scope, target.id, body.client_ref);
       }
       const { connectUrl, expiresAt } = buildConnectUrl(
         connectClaimsFor({
@@ -2122,17 +2195,11 @@ export function createIntegrationsRouter() {
   );
 
   router.put(
-    "/:packageId{@[^/]+/[^/]+}/connections/:connectionId/shares",
+    "/:packageId{@[^/]+/[^/]+}/connections/:connectionId/access",
     requirePermission("integrations", "connect"),
     async (c) => {
-      const body = await readJsonBody(c, connectionShareAllSpacesSchema);
-      await applyConnectionShareAllSpaces(
-        c,
-        spaceEdit(c),
-        readConnectionId(c),
-        body.share_all_spaces,
-      );
-      return c.body(null, 204);
+      const body = await readJsonBody(c, teamReachAccessSchema);
+      return c.json(await applyConnectionAccess(c, spaceEdit(c), readConnectionId(c), body));
     },
   );
 
@@ -2224,7 +2291,7 @@ export function connectionCaller(c: Context<AppEnv>, spaceId: string | null): Co
     governs: spaceId !== null && canConfigureIntegrations(c),
     // `integrations:connect` is already `canConnect`, which `connectionActions` requires first.
     // Consent to every space is not given by a credential confined to some of them.
-    canShareAllSpaces: (orgId) =>
+    canShareAllTeamSpaces: (orgId) =>
       !personaFor(c, orgId) &&
       !credentialConfinedToSpaces(c) &&
       ceilingAllows(c, "integrations:configure"),
@@ -2276,31 +2343,42 @@ export async function applyConnectionRename(
   );
 }
 
-/** Both policy doors: explicit consent plus one audit per newly opened current space. */
-export async function applyConnectionShareAllSpaces(
+/**
+ * Both whole-access doors: the owner's one atomic replacement of the flag and the shares, recorded
+ * in the connection's space (the organization for an org-scoped row) and in each space it entered
+ * or left. Drops the jobs of the schedules it disabled. Answers the access representation.
+ */
+export async function applyConnectionAccess(
   c: Context<AppEnv>,
   edit: ConnectionEdit,
   connectionId: string,
-  enabled: boolean,
-): Promise<void> {
-  const result = await setConnectionShareAllSpaces({ ...edit, connectionId, enabled });
-  if (result.policyChanged)
-    await recordAuditFromContext(c, {
-      action: "integration.connection.sharing.updated",
+  body: z.infer<typeof teamReachAccessSchema>,
+) {
+  const change = await setConnectionAccess({
+    ...edit,
+    connectionId,
+    access: reachAccessFromBody(body),
+  });
+  await removeScheduleJobs(change.disabledScheduleIds);
+  if (change.changed) {
+    await recordReachChange(c, {
+      prefix: "integration.connection",
       resourceType: "integration_connection",
       resourceId: connectionId,
-      orgIdOverride: result.orgId,
-      after: { shareAllSpaces: enabled },
+      orgId: change.orgId,
+      homeSpaceId: change.homeSpaceId,
+      before: { ...change.before },
+      after: { ...change.after },
+      left: change.left,
+      entered: change.entered,
+      disabledScheduleIds: change.disabledScheduleIds,
     });
-  for (const spaceId of result.addedSpaceIds)
-    await recordAuditFromContext(c, {
-      action: "integration.connection.share_added",
-      resourceType: "integration_connection",
-      resourceId: connectionId,
-      orgIdOverride: result.orgId,
-      spaceIdOverride: spaceId,
-      after: { spaceId },
-    });
+  }
+  // As GET does: the spaces the credential cannot name stay out of the answer.
+  return reachAccessWire({
+    ...change.after,
+    spaceIds: change.after.spaceIds.filter((id) => edit.caller.admitsSpace(id)),
+  });
 }
 
 /** Both share doors; the share is recorded in the space it opens. */

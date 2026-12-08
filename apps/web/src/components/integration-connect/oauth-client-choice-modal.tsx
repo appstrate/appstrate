@@ -16,7 +16,6 @@ import {
   selectedClientChoice,
   type ClientChoiceOptions,
 } from "../../lib/integration-client-choice";
-import { clientChoiceLabel } from "../../lib/integration-clients";
 
 /**
  * The step before the hosted popup for someone who manages the target's OAuth clients: which client
@@ -63,10 +62,7 @@ export function OAuthClientChoiceField({
   onChange: (clientRef: string) => void;
 }) {
   const { t } = useTranslation("settings");
-  const choices = options.choices.map((choice) => ({
-    ...choice,
-    label: clientChoiceLabel(choice, t),
-  }));
+  const choices = options.choices;
   const chosen = choices.find((choice) => choice.clientRef === selected);
   return (
     <div className="flex flex-col gap-2">
@@ -74,7 +70,7 @@ export function OAuthClientChoiceField({
       <Select
         value={selected}
         onValueChange={(value) => value && onChange(value)}
-        items={Object.fromEntries(choices.map((choice) => [choice.clientRef, choice.label]))}
+        items={Object.fromEntries(choices.map((choice) => [choice.clientRef, choice.name]))}
       >
         <SelectTrigger id="oauth-client-choice" data-testid="oauth-client-choice">
           <SelectValue />
@@ -82,15 +78,15 @@ export function OAuthClientChoiceField({
         <SelectContent>
           {choices.map((choice) => (
             <SelectItem key={choice.clientRef} value={choice.clientRef}>
-              {choice.label}
+              {choice.name}
             </SelectItem>
           ))}
         </SelectContent>
       </Select>
       <p className="text-muted-foreground text-xs">{t("integration.clientChoice.hint")}</p>
-      {chosen?.level === "space" && (
-        <p className="text-muted-foreground text-xs" data-testid="oauth-client-choice-space-note">
-          {t("integration.clientChoice.spaceClientStays")}
+      {chosen && !chosen.everywhere && (
+        <p className="text-muted-foreground text-xs" data-testid="oauth-client-choice-reach-note">
+          {t("integration.clientChoice.boundedByClient")}
         </p>
       )}
     </div>

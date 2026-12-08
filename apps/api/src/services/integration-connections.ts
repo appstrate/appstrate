@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Integration connection layer, the write side of `/api/integrations/*`: OAuth2 client
- * registration (space and org, `integration_oauth_clients`, the secret v1-envelope encrypted), the
- * connection writers (`integration_connections`, v2 envelope; the acquisition flows live in
- * `services/connect/*-strategy.ts`), and the lookups of the UI and the runtime resolvers. Client
- * provisioning at connect time lives in `integration-oauth-provisioning.ts`.
+ * Integration connection layer, the write side of `/api/integrations/*`: the connection writers
+ * (`integration_connections`, v2 envelope; the acquisition flows live in
+ * `services/connect/*-strategy.ts`), and the lookups of the UI and the runtime resolvers. The OAuth
+ * clients a connection is minted through (`integration_oauth_clients`) live in `oauth-clients.ts`,
+ * which imports this module and never the reverse; client provisioning at connect time lives in
+ * `integration-oauth-provisioning.ts`.
  */
 
 import {
@@ -19,10 +20,10 @@ import {
   inArray,
   isNotNull,
   isNull,
-  ne,
   or,
   sql,
   type SQL,
+  type SQLWrapper,
 } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
@@ -33,45 +34,32 @@ import { recordRunScopeRequest } from "./state/runs.ts";
 import {
   spacePackages,
   integrationConnections,
-  integrationConnectionShares,
   integrationOauthClients,
   integrationOrgDefaults,
   integrationPins,
   packages,
   schedules,
   spaces,
+  type ScheduleDisabledReason,
 } from "@appstrate/db/schema";
-import {
-  encryptCredentials,
-  encryptCredentialEnvelope,
-  decryptCredentials,
-  decryptCredentialsToStringMap,
-} from "@appstrate/connect";
+import { encryptCredentialEnvelope, decryptCredentialsToStringMap } from "@appstrate/connect";
 import type { CredentialDeathCause } from "@appstrate/core/sidecar-types";
 import {
   announceCredentialNeedsReconnection,
   announceRequestedScopes,
 } from "./credential-reconnection.ts";
-import { issuerOfClientMetadataDocumentRef } from "../lib/integration-client-metadata.ts";
-import {
-  listSystemIntegrationClientsFor,
-  resolveSystemClientForAuth,
-} from "./integration-client-registry.ts";
 import { isActiveHere, placementVia, type PlacementVia } from "./package-activation.ts";
 import {
-  listOfferedToSpaceOrg,
+  listOffersReachingSpace,
   placementReadFilter,
   placementRowJoin,
 } from "./package-placement.ts";
-import { isUniqueViolation, isUuid, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
+import { isUuid, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
+import { inIds } from "../lib/sql-lists.ts";
+import { clientInOrg, spacesClientsReach } from "./oauth-client-reach.ts";
 import { nextScheduleVersion } from "../lib/schedule-version.ts";
 import { logger } from "../lib/logger.ts";
-import {
-  decryptForDisplay,
-  decryptStoredCredential,
-  encryptionKeyUnavailable,
-  KEY_UNAVAILABLE,
-} from "../lib/stored-credential.ts";
+import { decryptForDisplay, KEY_UNAVAILABLE } from "../lib/stored-credential.ts";
 import {
   ApiError,
   notFound,
@@ -97,6 +85,7 @@ import {
   ownUsableInSpace,
   sharedInto,
   usableByAnyUserInSpace,
+  usableByItsOwnerIn,
   usableInSpace,
   type ConnectionCaller,
 } from "./connection-reach.ts";
@@ -104,7 +93,7 @@ import { shareableSpaces } from "./connection-shares.ts";
 import {
   authClientFlags,
   readOAuthClientRegistrations,
-  reconnectMethods,
+  reconnectableIn,
 } from "./reconnect-methods.ts";
 import {
   boundSpacesOf,
@@ -118,19 +107,14 @@ import {
   notEphemeralFilter,
   orgOrSystemFilter,
 } from "../lib/package-helpers.ts";
-import {
-  integrationCallbackUrl,
-  authorizationServerTag,
-  taggedCallbackOf,
-} from "../lib/integration-callback-url.ts";
+import { integrationCallbackUrl } from "../lib/integration-callback-url.ts";
 import { CONNECTION_LABEL_MAX, toMintedLabel } from "../lib/connection-label.ts";
 import { dedupeLabel } from "@appstrate/core/dedupe-label";
-import type { Actor, AuthorizationServerBinding, ResolvedOAuthClient } from "@appstrate/connect";
+import type { Actor } from "@appstrate/connect";
 import {
   appstrateAuthRequired,
   defaultConnectionScopes,
   PLACEHOLDER_ACCOUNT_ID,
-  acquiresByConnectLogin,
   displayAccountId,
   allowsUndeclaredTools,
   isUnauthenticatedIntegration,
@@ -146,25 +130,24 @@ import { loadEffectiveToolCatalog, type EffectiveToolEntry } from "./integration
 import type { ToolSnapshot } from "./integration-tool-snapshot-reads.ts";
 import type { ConnectionVariables } from "./connect/connection-variables.ts";
 import { connectionVariablesOf, sameConnectionVariables } from "../lib/connection-identity.ts";
-import {
-  hasPerConnectionAuthServer,
-  toSupportedTokenEndpointAuthMethod,
-  usesAutoProvisionedClient,
-} from "./integration-manifest-helpers.ts";
 import { resolveConnectionOwnerNames } from "./integration-connection-owner-names.ts";
 import {
   disableSchedules,
   isForeignNaming,
+  overridesName,
   scheduleActorIs,
   scheduleOverridesName,
   schedulesNamingAny,
 } from "./schedules-naming-connection.ts";
 import {
-  disableSchedulesLeftUnnamed,
+  disableSchedulesLeftUnnamedByLayers,
+  disableSchedulesSelectingWithin,
+  orgDefaultLayer,
   pinLayer,
-  schedulesLayerMayName,
+  type NamingLayer,
+  schedulesLayersMayName,
 } from "./schedules-named-by-layer.ts";
-import { lockIntegrationGovernance } from "./integration-pins-service.ts";
+import { codeUnitOrder, lockIntegrationGovernances } from "./integration-pins-service.ts";
 import {
   actorIdentityOf,
   candidateOf,
@@ -187,8 +170,7 @@ import {
   governingIntegrationManifest,
   readPublishedIntegrationManifests,
 } from "./integration-service.ts";
-import { assertSpaceInScope } from "./spaces.ts";
-import { updateSpacePackage } from "./space-packages.ts";
+import { assertSpaceInScope } from "./space-lookup.ts";
 import { recordAudit, trackAudit } from "./audit.ts";
 
 // ─────────────────────────────────────────────
@@ -197,37 +179,13 @@ import { recordAudit, trackAudit } from "./audit.ts";
 
 export type { IntegrationConnection as IntegrationConnectionSummary } from "@appstrate/shared-types";
 
-import type {
-  IntegrationConnection as IntegrationConnectionSummary,
-  IntegrationOAuthClient,
-} from "@appstrate/shared-types";
-
-/**
- * A client record with its credentials: project with {@link toPublicClient} before responding. On a
- * row that adopted a system client, `client_id` and `clientSecret` are that client's, read from the
- * registry, and `client_id` is a deployment secret: it never leaves through this shape.
- */
-export interface IntegrationOAuthClientWithSecret extends IntegrationOAuthClient {
-  /** Row PK — the connection's `client_ref` when this client mints it. */
-  id: string;
-  clientSecret: string;
-  /** Whether this row is its org's default (`is_default`); a space row is never flagged. */
-  isDefault: boolean;
-  /** `true` for a DCR-minted machine client (remote MCP public client). */
-  autoProvisioned: boolean;
-  /** The server an auto-provisioned client is registered at and bound to (AFPS §7.3). */
-  issuer: string | null;
-  /** The secret is under a key id the keyring lacks: connecting answers a 503. */
-  secretKeyUnavailable: boolean;
-  /** The row adopts a system client the deployment no longer declares for this auth. */
-  systemClientUnavailable: boolean;
-}
+import type { IntegrationConnection as IntegrationConnectionSummary } from "@appstrate/shared-types";
 
 // ─────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────
 
-function lookupAuth(
+export function lookupAuth(
   manifest: IntegrationManifest,
   authKey: string,
 ): NonNullable<IntegrationManifest["auths"]>[string] {
@@ -268,7 +226,7 @@ export async function loadManifestOrThrow(
 /** What every credential and spawn resolver reads of a connection row (`id`: refresh write-back). */
 interface ActorConnectionRow {
   id: string;
-  /** The row's own scope (`spaceId` `null`: org level): it picks the OAuth client tiers refresh may use. */
+  /** The row's organization, whose client refresh resolves (`client_ref`), and its space (`null`: org scope). */
   orgId: string;
   spaceId: string | null;
   credentialsEncrypted: string;
@@ -292,7 +250,7 @@ export interface ResolvedConnectionRow extends ActorConnectionRow {
 /** The connection a reconnect targets, read once at the door ({@link readReconnectTarget}). */
 export interface ReconnectTarget {
   id: string;
-  /** `null`: the row serves its whole org, so its reconnect resolves no space client. */
+  /** `null`: an org-scoped row, which a credential bound to spaces does not reconnect. */
   spaceId: string | null;
   scopesGranted: string[];
 }
@@ -346,11 +304,15 @@ function assertDelegatedReconnect(
   }
 }
 
-function scopeNarrowingRefused(remedy: string): ApiError {
-  return conflict(
-    "connection_scope_narrowing",
-    `This connection serves the whole organization, and the OAuth client that would reconnect it belongs to one space only. ${remedy}`,
-  );
+/** The client minting or carrying the connection does not reach a space it would be minted, shared or used in. */
+function clientReachTooNarrow(clientRef: string, spaceIds: readonly string[]): ApiError {
+  return new ApiError({
+    status: 409,
+    code: "client_reach_too_narrow",
+    title: "OAuth Client Reach Too Narrow",
+    detail: `OAuth client '${clientRef}' does not reach every space named (space_ids): widen the client's access first, or use another client.`,
+    extensions: { space_ids: [...spaceIds] },
+  });
 }
 
 /**
@@ -879,7 +841,7 @@ interface IntegrationActivation {
  * The activation of each integration of `packageIds` in the space, in one SELECT, by the rule
  * {@link isActiveHere} states for every package type: a `space_packages` row's `enabled` wins (a
  * deactivated system integration keeps an `enabled = false` row: the opt-out is sticky); without a
- * row, an integration bound to the runtime or offered `on_by_default` is active and any other is
+ * row, an integration bound to the runtime or reached by an offer is active and any other is
  * not. Beside it, the
  * provenance of the placement ({@link placementVia}), read off the same rows. Every requested id is
  * in the map, a package the catalogue does not hold included.
@@ -905,7 +867,7 @@ export async function resolveIntegrationActivations(
     .leftJoin(spacePackages, placementRowJoin(packages.id, spaceId))
     .where(inArray(packages.id, packageIds as string[]));
   const byId = new Map(rows.map((r) => [r.id, r]));
-  const offered = await listOfferedToSpaceOrg(spaceId, packageIds);
+  const offered = await listOffersReachingSpace(spaceId, packageIds);
   for (const id of packageIds) {
     const found = byId.get(id);
     const pkg = {
@@ -913,7 +875,7 @@ export async function resolveIntegrationActivations(
       type: found?.type ?? "integration",
       source: found?.source ?? null,
       homeSpaceId: found?.homeSpaceId ?? null,
-      orgOffer: offered.get(id) ?? null,
+      offerReachesHere: offered.has(id),
     };
     const row = found?.packageId
       ? { enabled: found.enabled!, placedByOffer: found.placedByOffer! }
@@ -951,1562 +913,6 @@ export async function assertIntegrationActive(packageId: string, spaceId: string
   if (!(await isIntegrationActive(packageId, spaceId))) {
     throw notFound(`Integration '${packageId}' is not active in this space`);
   }
-}
-
-// ─────────────────────────────────────────────
-// OAuth client registration (admin)
-// ─────────────────────────────────────────────
-
-type IntegrationOAuthClientRow = typeof integrationOauthClients.$inferSelect;
-
-/**
- * Project a client row, decrypting `client_secret`. A decrypt failure does not throw — the admin
- * list must still load to fix the row — but yields an empty secret beside `has_client_secret: true`;
- * acting on the client is refused by `assertConnectClientUsable` (503 or 403).
- */
-function projectClientWithSecret(row: IntegrationOAuthClientRow): IntegrationOAuthClientWithSecret {
-  if (row.systemClientRef !== null) return projectAdoptedClient(row, row.systemClientRef);
-  // A public client stores no ciphertext at all, so there is nothing to decrypt.
-  const stored =
-    row.clientSecretEncrypted === ""
-      ? null
-      : decryptForDisplay(
-          () => decryptCredentials<{ client_secret?: string }>(row.clientSecretEncrypted),
-          { packageId: row.integrationId, authKey: row.authKey, clientId: row.id },
-        );
-  const secretKeyUnavailable = stored === KEY_UNAVAILABLE;
-  // Unreadable: "" here, while `has_client_secret` below still reads the column.
-  const secret = stored && stored !== KEY_UNAVAILABLE ? (stored.client_secret ?? "") : "";
-  return {
-    id: row.id,
-    spaceId: row.spaceId,
-    integration_package_id: row.integrationId,
-    auth_key: row.authKey,
-    client_id: row.clientId,
-    client_id_fingerprint: null,
-    last_refresh_error: row.lastRefreshError,
-    last_refresh_error_at: row.lastRefreshErrorAt?.toISOString() ?? null,
-    clientSecret: secret,
-    // From the column, never from the decrypt: an unreadable secret is not an absent one, and
-    // `assertConnectClientUsable` stops the row rather than send it as public.
-    has_client_secret: row.clientSecretEncrypted.length > 0,
-    // `null`: the manifest's method applies; never re-derived from the secret.
-    token_endpoint_auth_method: row.tokenEndpointAuthMethod ?? null,
-    redirect_uri: row.redirectUri,
-    isDefault: row.isDefault,
-    autoProvisioned: row.autoProvisioned,
-    issuer: row.issuer,
-    secretKeyUnavailable,
-    system_client_ref: null,
-    systemClientUnavailable: false,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  };
-}
-
-/**
- * Project a row that adopted a system client: its credentials are the registry's, re-validated
- * against the row's own `(integration, auth)` so an operator reshuffling `SYSTEM_INTEGRATIONS`
- * never lends one integration another's client. An id the registry no longer serves for this auth
- * leaves the row listed and unusable (`assertConnectClientUsable`).
- */
-function projectAdoptedClient(
-  row: IntegrationOAuthClientRow,
-  systemClientRef: string,
-): IntegrationOAuthClientWithSecret {
-  const system = resolveSystemClientForAuth(systemClientRef, row.integrationId, row.authKey);
-  return {
-    id: row.id,
-    spaceId: row.spaceId,
-    integration_package_id: row.integrationId,
-    auth_key: row.authKey,
-    client_id: system?.clientId ?? null,
-    client_id_fingerprint: system ? fingerprintSystemClientId(system.clientId) : null,
-    last_refresh_error: row.lastRefreshError,
-    last_refresh_error_at: row.lastRefreshErrorAt?.toISOString() ?? null,
-    clientSecret: system?.clientSecret ?? "",
-    has_client_secret: system?.clientSecret !== undefined,
-    // The entry's declaration, `null` when it defers to the manifest; never inferred.
-    token_endpoint_auth_method: system?.tokenEndpointAuthMethod ?? null,
-    redirect_uri: null,
-    isDefault: row.isDefault,
-    autoProvisioned: false,
-    issuer: null,
-    secretKeyUnavailable: false,
-    system_client_ref: systemClientRef,
-    systemClientUnavailable: system === null,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  };
-}
-
-/**
- * Project a `…WithSecret` record into the public wire shape: drops the secret, and an adopted
- * system client's `client_id` (its fingerprint stands for it).
- */
-export function toPublicClient(client: IntegrationOAuthClientWithSecret): IntegrationOAuthClient {
-  const {
-    clientSecret: _clientSecret,
-    isDefault: _isDefault,
-    autoProvisioned: _auto,
-    issuer: _issuer,
-    secretKeyUnavailable: _secretKeyUnavailable,
-    systemClientUnavailable: _systemClientUnavailable,
-    ...rest
-  } = client;
-  return { ...rest, client_id: publicClientId(client) };
-}
-
-/** The `client_id` a response may carry: an adopted platform client's is a deployment secret, so `null`. */
-function publicClientId(client: IntegrationOAuthClientWithSecret): string | null {
-  return client.system_client_ref === null ? client.client_id : null;
-}
-
-/** A client row's tier: a space, or its org (stored as `space_id IS NULL`). */
-type ClientOwner = SpaceScope | OrgScope;
-
-function isSpaceOwner(owner: ClientOwner): owner is SpaceScope {
-  return "spaceId" in owner;
-}
-
-function tierFilter(owner: ClientOwner): SQL {
-  return isSpaceOwner(owner)
-    ? eq(integrationOauthClients.spaceId, owner.spaceId)
-    : and(eq(integrationOauthClients.orgId, owner.orgId), isNull(integrationOauthClients.spaceId))!;
-}
-
-export function tierAuthFilter(owner: ClientOwner, packageId: string, authKey: string): SQL {
-  return and(
-    tierFilter(owner),
-    eq(integrationOauthClients.integrationId, packageId),
-    eq(integrationOauthClients.authKey, authKey),
-  )!;
-}
-
-/**
- * The connections serving `owner`'s tier: a space's own and its org's org-level rows, or every
- * row of the org. A connection is never wider than its minting client, so on the tier that owns a
- * client this is exactly what deleting it deletes: the count a client lists and the delete share it.
- */
-function connectionsInOwnerReach(owner: ClientOwner): SQL {
-  if (!isSpaceOwner(owner)) return eq(integrationConnections.orgId, owner.orgId);
-  return and(
-    eq(integrationConnections.orgId, owner.orgId),
-    or(eq(integrationConnections.spaceId, owner.spaceId), isNull(integrationConnections.spaceId)),
-  )!;
-}
-
-function clientByIdFilter(owner: ClientOwner, packageId: string, clientId: string): SQL {
-  return and(
-    tierFilter(owner),
-    eq(integrationOauthClients.integrationId, packageId),
-    eq(integrationOauthClients.id, clientId),
-  )!;
-}
-
-function spaceVisibleFilter(scope: SpaceScope): SQL {
-  return and(
-    eq(integrationOauthClients.orgId, scope.orgId),
-    or(isNull(integrationOauthClients.spaceId), eq(integrationOauthClients.spaceId, scope.spaceId)),
-  )!;
-}
-
-async function assertOwnerInScope(
-  owner: ClientOwner,
-  packageId: string,
-  authKey: string,
-): Promise<void> {
-  if (isSpaceOwner(owner)) return assertSpaceInScope(owner);
-  assertClientAuth(await loadManifestOrThrow(owner, packageId), authKey);
-}
-
-/** oauth2 auths only; a manual client on a DCR auth would shadow auto-registration. */
-function assertClientAuth(
-  manifest: IntegrationManifest,
-  authKey: string,
-  autoProvisioned = false,
-): void {
-  const auth = lookupAuth(manifest, authKey) as AfpsManifestAuth;
-  if (auth.type !== "oauth2") {
-    throw invalidRequest(
-      `Auth '${authKey}' is type '${auth.type}', not oauth2: it has no OAuth clients`,
-    );
-  }
-  if (!autoProvisioned && hasPerConnectionAuthServer(manifest, auth)) {
-    throw invalidRequest(
-      `Integration '${manifest.name}' auth '${authKey}' chooses its authorization server per connection, so its OAuth client is provisioned automatically for each server (client metadata document or DCR); a manual client, bound to one server, must not be registered.`,
-    );
-  }
-  if (!autoProvisioned && usesAutoProvisionedClient(manifest, auth)) {
-    throw invalidRequest(
-      `Integration '${manifest.name}' auth '${authKey}' provisions its OAuth client automatically at connect time (client metadata document or DCR); a manual client must not be registered. Connect without supplying credentials, or delete the existing client to restore auto-registration.`,
-    );
-  }
-}
-
-/**
- * `owner`'s custom clients, decrypted, oldest-first (a space sees its org's): `selectable`, the
- * manual rows only — an auto-provisioned one is found by {@link getAutoProvisionedClient} alone,
- * even once its auth turned classic; `all` adds them.
- */
-async function loadClientTiers(
-  owner: ClientOwner,
-  packageId: string,
-  authKey: string,
-  rows: "selectable" | "all" = "selectable",
-  executor: DbOrTx = db,
-): Promise<{ space: IntegrationOAuthClientWithSecret[]; org: IntegrationOAuthClientWithSecret[] }> {
-  const found = await executor
-    .select()
-    .from(integrationOauthClients)
-    .where(
-      and(
-        isSpaceOwner(owner) ? spaceVisibleFilter(owner) : tierFilter(owner),
-        eq(integrationOauthClients.integrationId, packageId),
-        eq(integrationOauthClients.authKey, authKey),
-        rows === "selectable" ? eq(integrationOauthClients.autoProvisioned, false) : undefined,
-      ),
-    )
-    .orderBy(integrationOauthClients.createdAt);
-  const clients = found.map(projectClientWithSecret);
-  return {
-    space: clients.filter((c) => c.spaceId !== null),
-    org: clients.filter((c) => c.spaceId === null),
-  };
-}
-
-/**
- * The client a space chose as its default for `(packageId, authKey)`, or `null` when it inherits.
- * The choice lives on the placement row: withdrawing the placement (`withdrawPlacement`) deletes it
- * with the row, and the space inherits again.
- */
-async function readSpaceChoice(
-  scope: SpaceScope,
-  packageId: string,
-  authKey: string,
-  executor: DbOrTx = db,
-): Promise<string | null> {
-  const [row] = await executor
-    .select({
-      clientId: sql<string | null>`${spacePackages.oauthClientDefaults} ->> ${authKey}::text`,
-    })
-    .from(spacePackages)
-    .innerJoin(spaces, eq(spaces.id, spacePackages.spaceId))
-    .where(
-      and(
-        eq(spaces.orgId, scope.orgId),
-        eq(spacePackages.spaceId, scope.spaceId),
-        eq(spacePackages.packageId, packageId),
-      ),
-    )
-    .limit(1);
-  return row?.clientId ?? null;
-}
-
-/** The two defaults of a space's auth: its own choice, and the org default it inherits. */
-interface ClientDefaults {
-  spaceChoice: IntegrationOAuthClientWithSecret | null;
-  orgDefault: IntegrationOAuthClientWithSecret | null;
-  /** Whether the space holds manual clients of its own. */
-  spaceHasOwnClients: boolean;
-}
-
-/**
- * The defaults among `space` and `org` (the manual clients {@link loadClientTiers} returned):
- * the org row flagged `is_default`, and the one `choiceId` names. The effective default of a
- * space is `spaceChoice ?? orgDefault`, of an org-level connection `orgDefault` alone.
- */
-function defaultsOf(
-  space: readonly IntegrationOAuthClientWithSecret[],
-  org: readonly IntegrationOAuthClientWithSecret[],
-  choiceId: string | null,
-): Omit<ClientDefaults, "spaceHasOwnClients"> {
-  const spaceChoice =
-    choiceId === null ? null : ([...space, ...org].find((c) => c.id === choiceId) ?? null);
-  // Deleting a client clears the choices naming it in the same transaction: one that names no
-  // client of this space or its org is a corrupted map, not an inheritance.
-  if (choiceId !== null && spaceChoice === null) {
-    throw new Error(`space client default names OAuth client '${choiceId}', which does not exist`);
-  }
-  return { spaceChoice, orgDefault: org.find((c) => c.isDefault) ?? null };
-}
-
-/** A space's defaults for a connect: its choice and the org default, among the manual clients it can use. */
-export async function loadConnectDefaults(
-  scope: SpaceScope,
-  packageId: string,
-  authKey: string,
-): Promise<ClientDefaults> {
-  const { space, org } = await loadClientTiers(scope, packageId, authKey);
-  return {
-    ...defaultsOf(space, org, await readSpaceChoice(scope, packageId, authKey)),
-    spaceHasOwnClients: space.length > 0,
-  };
-}
-
-/** The auto-provisioned client of `(packageId, authKey, issuer)` (at most one, `idx_ioc_one_auto`). */
-export async function getAutoProvisionedClient(
-  org: OrgScope,
-  packageId: string,
-  authKey: string,
-  issuer: string | null,
-  executor: DbOrTx = db,
-): Promise<IntegrationOAuthClientWithSecret | null> {
-  const [row] = await executor
-    .select()
-    .from(integrationOauthClients)
-    .where(
-      and(
-        tierAuthFilter({ orgId: org.orgId }, packageId, authKey),
-        eq(integrationOauthClients.autoProvisioned, true),
-        issuer === null
-          ? isNull(integrationOauthClients.issuer)
-          : eq(integrationOauthClients.issuer, issuer),
-      ),
-    )
-    .limit(1);
-  return row ? projectClientWithSecret(row) : null;
-}
-
-/** Whether the org tier already adopted `systemClientRef` for this auth. */
-async function orgAdopted(
-  executor: DbOrTx,
-  orgId: string,
-  packageId: string,
-  authKey: string,
-  systemClientRef: string,
-): Promise<boolean> {
-  const [row] = await executor
-    .select({ id: integrationOauthClients.id })
-    .from(integrationOauthClients)
-    .where(
-      and(
-        tierAuthFilter({ orgId }, packageId, authKey),
-        eq(integrationOauthClients.systemClientRef, systemClientRef),
-      ),
-    )
-    .limit(1);
-  return row !== undefined;
-}
-
-/**
- * Serialise every client write of `(org, integration, auth)`, at either tier (create, adopt,
- * promote, delete, set default): the "has a default" and "other clients" reads below it then hold
- * until commit, so an org tier never ends with manual clients and no flagged one, nor a space with
- * clients of its own and no default to use.
- */
-async function lockOrgClientTier(
-  tx: Tx,
-  orgId: string,
-  integrationId: string,
-  authKey: string,
-): Promise<void> {
-  await tx.execute(
-    sql`SELECT pg_advisory_xact_lock(hashtext(${`integration-org-clients:${orgId}:${integrationId}:${authKey}`})::bigint)`,
-  );
-}
-
-/** Whether `owner`'s tier has a default for this auth: a flagged org row, or a space's choice. */
-async function hasTierDefault(
-  owner: ClientOwner,
-  packageId: string,
-  authKey: string,
-  executor: DbOrTx = db,
-): Promise<boolean> {
-  if (isSpaceOwner(owner)) {
-    return (await readSpaceChoice(owner, packageId, authKey, executor)) !== null;
-  }
-  const [row] = await executor
-    .select({ id: integrationOauthClients.id })
-    .from(integrationOauthClients)
-    .where(
-      and(tierAuthFilter(owner, packageId, authKey), eq(integrationOauthClients.isDefault, true)),
-    )
-    .limit(1);
-  return row !== undefined;
-}
-
-/**
- * Encode a client row's (method, ciphertext) pair together, so a row never claims public with a
- * secret nor a secret-based method without one: `"none"` → no ciphertext; an undefined secret →
- * `null` (preserve); an empty secret otherwise → refused, as the CHECK cannot see it inside a
- * ciphertext and it would surface only at the provider.
- */
-export function encodeClientAuthForStorage(input: {
-  clientSecret?: string | undefined;
-  tokenEndpointAuthMethod?: string | undefined;
-}): { tokenEndpointAuthMethod: string | null; clientSecretEncrypted: string } | null {
-  if (input.clientSecret === undefined) {
-    // Declaring a client public needs no secret; anything else without one is a preserve.
-    if (input.tokenEndpointAuthMethod === "none") {
-      return { tokenEndpointAuthMethod: "none", clientSecretEncrypted: "" };
-    }
-    return null;
-  }
-  const secret = input.clientSecret;
-  if (input.tokenEndpointAuthMethod === "none") {
-    // A secret beside "none" is refused by the route schemas, and auto-DCR declares "none" only
-    // once the server registered a public client: nothing a caller asked to keep is dropped.
-    return { tokenEndpointAuthMethod: "none", clientSecretEncrypted: "" };
-  }
-  if (secret.length === 0) {
-    // Callers may bypass the route schema (auto-DCR): an empty secret is stored only beside an
-    // explicit "none", never a method this function would have to invent.
-    throw invalidRequest(
-      input.tokenEndpointAuthMethod !== undefined
-        ? `token_endpoint_auth_method='${input.tokenEndpointAuthMethod}' requires a client_secret, but an empty one was supplied. Send the secret, or declare token_endpoint_auth_method='none' to register a public client.`
-        : `an empty client_secret was supplied with no token_endpoint_auth_method. Declare token_endpoint_auth_method='none' to register a public client, or send the secret with the method it belongs to.`,
-    );
-  }
-  return {
-    tokenEndpointAuthMethod: input.tokenEndpointAuthMethod ?? null,
-    clientSecretEncrypted: encryptCredentials({ client_secret: secret }),
-  };
-}
-
-/**
- * Register a new custom OAuth2 client (an INSERT: N coexist), its tier's default when it has none.
- * A public client is stored as `none` with no ciphertext; `opts.autoProvisioned` marks a DCR
- * machine client, one per auth and issuer (`idx_ioc_one_auto`).
- */
-export async function createIntegrationOAuthClient(
-  owner: ClientOwner,
-  packageId: string,
-  authKey: string,
-  input: {
-    clientId: string;
-    clientSecret: string;
-    redirectUri?: string;
-    /** Explicit `token_endpoint_auth_method` for this client; `"none"` = public. */
-    tokenEndpointAuthMethod?: string;
-  },
-  opts: { autoProvisioned?: boolean; issuer?: string | null } = {},
-): Promise<IntegrationOAuthClientWithSecret> {
-  if (isSpaceOwner(owner)) await assertSpaceInScope(owner);
-  const autoProvisioned = opts.autoProvisioned ?? false;
-  assertRedirectUriNotReserved(input.redirectUri, autoProvisioned);
-  const issuer = opts.issuer ?? null;
-  assertClientAuth(await loadManifestOrThrow(owner, packageId), authKey, autoProvisioned);
-
-  // An auto-provisioned client is never a default: the auto-provisioned path finds it by its
-  // issuer (`getAutoProvisionedClient`), and no classic flow or default picker ever sees it. A
-  // classic client becomes its tier's default only when the tier has none.
-  const clientAuth = encodeClientAuthForStorage(input)!;
-  const row = await insertTierClient(owner, packageId, authKey, !autoProvisioned, {
-    clientId: input.clientId,
-    clientSecretEncrypted: clientAuth.clientSecretEncrypted,
-    tokenEndpointAuthMethod: clientAuth.tokenEndpointAuthMethod,
-    redirectUri: input.redirectUri ?? null,
-    autoProvisioned,
-    issuer,
-  });
-  return projectClientWithSecret(row);
-}
-
-/**
- * Insert a client row of `owner`'s tier and, when `wantsDefault` and the tier has none yet (read
- * inside the transaction, under the org tier's lock), make it the tier's default: the space's choice
- * on its placement row (404 where the integration is not placed, rolling the insert back), or the org flag.
- */
-async function insertTierClient(
-  owner: ClientOwner,
-  packageId: string,
-  authKey: string,
-  wantsDefault: boolean,
-  values: Omit<
-    typeof integrationOauthClients.$inferInsert,
-    "orgId" | "spaceId" | "integrationId" | "authKey" | "isDefault" | "createdAt" | "updatedAt"
-  >,
-): Promise<IntegrationOAuthClientRow> {
-  const now = new Date();
-  const base = {
-    ...values,
-    orgId: owner.orgId,
-    spaceId: isSpaceOwner(owner) ? owner.spaceId : null,
-    integrationId: packageId,
-    authKey,
-    createdAt: now,
-    updatedAt: now,
-  };
-  return db.transaction(async (tx) => {
-    await lockOrgClientTier(tx, owner.orgId, packageId, authKey);
-    const makeDefault = wantsDefault && !(await hasTierDefault(owner, packageId, authKey, tx));
-    const [row] = await tx
-      .insert(integrationOauthClients)
-      .values({ ...base, isDefault: makeDefault && !isSpaceOwner(owner) })
-      .returning();
-    if (!row) throw new Error("insertTierClient: insert returned no row");
-    if (makeDefault && isSpaceOwner(owner)) {
-      await updateSpacePackage(
-        owner,
-        packageId,
-        { oauthClientDefault: { authKey, clientId: row.id, keepExisting: true } },
-        { tx },
-      );
-    }
-    return row;
-  });
-}
-
-/**
- * Adopt a client the deployment ships (`SYSTEM_INTEGRATIONS`) for `owner`'s tier: a row naming it
- * and holding no credential, the default when its tier has none. A tier adopts a given client
- * once (`idx_ioc_one_adoption`).
- */
-export async function adoptSystemIntegrationClient(
-  owner: ClientOwner,
-  packageId: string,
-  authKey: string,
-  systemClientRef: string,
-): Promise<IntegrationOAuthClientWithSecret> {
-  if (isSpaceOwner(owner)) await assertSpaceInScope(owner);
-  assertClientAuth(await loadManifestOrThrow(owner, packageId), authKey, false);
-  if (!resolveSystemClientForAuth(systemClientRef, packageId, authKey)) {
-    throw invalidRequest(
-      `The platform provides no OAuth client '${systemClientRef}' for '${packageId}' auth '${authKey}'`,
-      "system_client_ref",
-    );
-  }
-  const row = await insertTierClient(owner, packageId, authKey, true, {
-    systemClientRef,
-    clientId: null,
-    clientSecretEncrypted: "",
-  }).catch((err: unknown) => {
-    if (!isUniqueViolation(err, ADOPTION_INDEX)) throw err;
-    throw conflict(
-      "system_client_already_adopted",
-      `The platform's OAuth client '${systemClientRef}' is already registered here for '${packageId}' auth '${authKey}'`,
-    );
-  });
-  return projectClientWithSecret(row);
-}
-
-/** The unique index that holds one adoption of a system client per tier. */
-const ADOPTION_INDEX = "idx_ioc_one_adoption";
-
-/**
- * Update a custom client of `owner`'s tier in place (any other id: 404); an absent field is
- * unchanged, an omitted secret preserves the stored pair unless a method is declared.
- */
-export async function updateIntegrationOAuthClient(
-  owner: ClientOwner,
-  packageId: string,
-  clientId: string,
-  input: {
-    /** Omit to PRESERVE the stored secret; `""` declares the client public. */
-    clientSecret?: string;
-    /** Omit to keep, `null` to clear. */
-    redirectUri?: string | null;
-    /** Explicit `token_endpoint_auth_method` for this client; `"none"` = public. */
-    tokenEndpointAuthMethod?: string;
-  },
-): Promise<{
-  previous: IntegrationOAuthClientWithSecret;
-  client: IntegrationOAuthClientWithSecret;
-}> {
-  if (isSpaceOwner(owner)) await assertSpaceInScope(owner);
-  // Only a manual client reaches an edit (auto-provisioned ones are refused below).
-  assertRedirectUriNotReserved(input.redirectUri, false);
-  const byId = clientByIdFilter(owner, packageId, clientId);
-  const [existing] = await db.select().from(integrationOauthClients).where(byId).limit(1);
-  if (!existing) {
-    throw notFound(`OAuth client '${clientId}' not found`);
-  }
-  // Nothing of its own to edit: its credentials are the deployment's.
-  if (existing.systemClientRef !== null) {
-    throw invalidRequest(
-      `OAuth client '${clientId}' uses the platform's client '${existing.systemClientRef}' and holds no setting of its own; delete it and register another to change it.`,
-    );
-  }
-  // Machine-managed: a manual edit would point DCR's find-or-create at hand-entered credentials.
-  if (existing.autoProvisioned) {
-    throw invalidRequest(
-      `OAuth client '${clientId}' is auto-provisioned (DCR) and cannot be edited manually; an org administrator deletes it to re-trigger registration.`,
-    );
-  }
-  // An omitted secret keeps the stored pair (a redirect-URI edit must not clear it); a new secret
-  // alone keeps the stored secret-based method.
-  const keptMethod =
-    input.clientSecret && existing.tokenEndpointAuthMethod !== "none"
-      ? (existing.tokenEndpointAuthMethod ?? undefined)
-      : undefined;
-  const clientAuth = encodeClientAuthForStorage({
-    ...input,
-    tokenEndpointAuthMethod: input.tokenEndpointAuthMethod ?? keptMethod,
-  });
-
-  // An absent secret beside a secret-based method is a change: with a stored secret it switches
-  // its transport; with none it is refused rather than half-applied.
-  let methodOnly: string | undefined;
-  if (clientAuth === null && input.tokenEndpointAuthMethod !== undefined) {
-    if (existing.clientSecretEncrypted === "") {
-      throw invalidRequest(
-        `OAuth client '${clientId}' is registered as a public client and stores no client_secret, ` +
-          `so it cannot be changed to token_endpoint_auth_method='${input.tokenEndpointAuthMethod}' ` +
-          `without one. Send the client_secret together with the method.`,
-        "client_secret",
-      );
-    }
-    methodOnly = input.tokenEndpointAuthMethod;
-  }
-
-  const [row] = await db
-    .update(integrationOauthClients)
-    .set({
-      ...(clientAuth
-        ? {
-            clientSecretEncrypted: clientAuth.clientSecretEncrypted,
-            tokenEndpointAuthMethod: clientAuth.tokenEndpointAuthMethod,
-          }
-        : methodOnly !== undefined
-          ? { tokenEndpointAuthMethod: methodOnly }
-          : {}),
-      ...(input.redirectUri !== undefined ? { redirectUri: input.redirectUri } : {}),
-      updatedAt: new Date(),
-    })
-    .where(byId)
-    .returning();
-  if (!row) {
-    throw notFound(`OAuth client '${clientId}' not found`);
-  }
-  return { previous: projectClientWithSecret(existing), client: projectClientWithSecret(row) };
-}
-
-/** A promoted client, and the connections it minted that now serve the whole org. */
-interface PromotedClient {
-  client: IntegrationOAuthClientWithSecret;
-  widened: WidenedConnection[];
-}
-
-/** Move a space client to its org tier; same id, so pinned connections keep refreshing. */
-export async function promoteIntegrationOAuthClient(
-  scope: SpaceScope,
-  packageId: string,
-  clientId: string,
-): Promise<PromotedClient> {
-  await assertSpaceInScope(scope);
-  return db.transaction(async (tx) => {
-    const [existing] = await tx
-      .select()
-      .from(integrationOauthClients)
-      .where(clientByIdFilter(scope, packageId, clientId))
-      .limit(1);
-    if (!existing) {
-      throw notFound(`OAuth client '${clientId}' not found`);
-    }
-    await lockOrgClientTier(tx, scope.orgId, packageId, existing.authKey);
-    if (existing.spaceId) await lockSpacesForKeyShare(tx, [existing.spaceId]);
-    if (
-      existing.autoProvisioned &&
-      (await getAutoProvisionedClient(scope, packageId, existing.authKey, existing.issuer, tx))
-    ) {
-      throw conflict(
-        "auto_client_exists_at_org",
-        `OAuth client '${clientId}' is auto-provisioned (DCR), and the organization already holds the auto-provisioned client of this auth${existing.issuer ? ` for ${existing.issuer}` : ""}. Reconnect this space's connections to move them onto it, then delete this client.`,
-      );
-    }
-    if (
-      existing.systemClientRef !== null &&
-      (await orgAdopted(tx, scope.orgId, packageId, existing.authKey, existing.systemClientRef))
-    ) {
-      throw conflict(
-        "system_client_already_adopted",
-        `The organization already uses the platform's OAuth client '${existing.systemClientRef}' for this auth. Delete this space's client: its connections reconnect through the organization's.`,
-      );
-    }
-    // An auto-provisioned client is found by its issuer, never the default. Space choices naming
-    // this client stay valid: the row keeps its id.
-    const isDefault =
-      !existing.autoProvisioned &&
-      !(await hasTierDefault({ orgId: scope.orgId }, packageId, existing.authKey, tx));
-    const [row] = await tx
-      .update(integrationOauthClients)
-      .set({ spaceId: null, isDefault, updatedAt: new Date() })
-      .where(eq(integrationOauthClients.id, existing.id))
-      .returning();
-    const widened = await widenConnectionsToOrgScope(
-      tx,
-      eq(integrationConnections.clientRef, existing.id),
-    );
-    return { client: projectClientWithSecret(row!), widened };
-  });
-}
-
-/** A connect-time client; its `clientRef` is pinned on the connection. */
-export interface ResolvedConnectClient {
-  clientId: string;
-  /** Pre-registered redirect URI override, or null to use the platform default. */
-  redirectUri: string | null;
-  /** A per-server callback's tag, in the OAuth state so the callback refuses another path (mix-up). */
-  redirectTag?: string;
-  clientRef: string;
-}
-
-/**
- * Refuse, before the user consents, a client whose secret cannot be decrypted: sent on, it would
- * fail at the token exchange, or under a "none" manifest go out as public — a silent downgrade.
- */
-function assertConnectClientUsable(client: IntegrationOAuthClientWithSecret): void {
-  if (client.systemClientUnavailable) {
-    throw conflict(
-      "system_client_unavailable",
-      `OAuth client '${client.id}' for '${client.integration_package_id}' auth '${client.auth_key}' uses the platform's client '${client.system_client_ref}', which this deployment no longer provides. An administrator chooses another default client; the connections it minted reconnect through that one.`,
-    );
-  }
-  if (client.secretKeyUnavailable) {
-    throw encryptionKeyUnavailable(null, {
-      packageId: client.integration_package_id,
-      authKey: client.auth_key,
-      clientId: client.id,
-    });
-  }
-  const where = `'${client.integration_package_id}' auth '${client.auth_key}'`;
-  if (client.has_client_secret && client.clientSecret === "") {
-    throw forbidden(
-      `OAuth client '${client.id}' for ${where} holds a client_secret that cannot be decrypted, ` +
-        `so no token request it makes can succeed and sending it as a public client would ` +
-        `silently downgrade a confidential one. Restore the CONNECTION_ENCRYPTION_KEY this ` +
-        `client was registered with, or re-register the client with its secret.`,
-    );
-  }
-}
-
-/**
- * The per-server callbacks are each trusted for one server by what the flow's state holds. A row an
- * admin registers on one would carry its tag into a state requiring nothing — a hostile server's
- * code delivered on that row's flow (mix-up). Only an auto-provisioned row carries a plain tag.
- *
- * Refuse a row's per-server redirect URI unless it is this flow's server's: a plain tag on an
- * auto-provisioned row, for the issuer the flow resolved; a `cimd/` tag on no row. Anything else
- * would send another server's tag with this flow's token endpoint.
- */
-function assertRedirectBoundToFlow(
-  client: IntegrationOAuthClientWithSecret,
-  callback: NonNullable<ReturnType<typeof taggedCallbackOf>>,
-  flowIssuer: string | undefined,
-): void {
-  const bound =
-    callback.kind === "registered" &&
-    client.autoProvisioned &&
-    flowIssuer !== undefined &&
-    callback.tag === authorizationServerTag(flowIssuer);
-  if (!bound) {
-    throw new ApiError({
-      status: 403,
-      code: "oauth_client_redirect_mismatch",
-      title: "OAuth Client Redirect Mismatch",
-      detail: `OAuth client '${client.id}' for '${client.integration_package_id}' auth '${client.auth_key}' declares a redirect URI reserved for the platform's per-server callbacks (${client.redirect_uri}) that is not the one of this connection's authorization server; change or clear the client's redirect_uri, or delete the client.`,
-    });
-  }
-}
-
-/** A 400 at every writer for a non-provisioned client's `redirect_uri` among the per-server callbacks. */
-function assertRedirectUriNotReserved(
-  redirectUri: string | null | undefined,
-  autoProvisioned: boolean,
-): void {
-  const callback = redirectUri ? taggedCallbackOf(redirectUri) : undefined;
-  if (callback && (callback.kind === "metadata_document" || !autoProvisioned)) {
-    throw new ApiError({
-      status: 400,
-      code: "redirect_uri_reserved",
-      title: "Reserved Redirect URI",
-      detail: `redirect_uri ${redirectUri} is one of the platform's per-server callbacks (/api/integrations/callback/<tag> or /api/integrations/callback/cimd/<tag>), which no registered OAuth client may use; register the shared callback (/api/integrations/callback) or another URI.`,
-      errors: [
-        {
-          field: "redirect_uri",
-          code: "redirect_uri_reserved",
-          title: "Reserved Redirect URI",
-          message:
-            "The /api/integrations/callback/<tag> and /callback/cimd/<tag> paths are reserved for the platform's per-server callbacks.",
-        },
-      ],
-    });
-  }
-}
-
-/** Project a space or org client into the resolved shape. */
-function customConnectClient(
-  client: IntegrationOAuthClientWithSecret,
-  flowIssuer: string | undefined,
-): ResolvedConnectClient {
-  // Before the authorize redirect, never after the user has consented.
-  assertConnectClientUsable(client);
-  const callback = client.redirect_uri ? taggedCallbackOf(client.redirect_uri) : undefined;
-  if (callback) assertRedirectBoundToFlow(client, callback, flowIssuer);
-  return {
-    // Non-null: `assertConnectClientUsable` refused an adopted client the platform no longer provides.
-    clientId: client.client_id!,
-    redirectUri: client.redirect_uri ?? null,
-    ...(callback ? { redirectTag: callback.tag } : {}),
-    clientRef: client.id,
-  };
-}
-
-/**
- * The OAuth connect config of an initiate call (`ensureIntegrationOAuthClient`); for a classic auth
- * the endpoints stay `undefined` and the caller reads the manifest's.
- */
-export interface ResolvedOAuthConnect {
-  /** The client the space chose as its default (its own or its org's); none for an auto-provisioned auth. */
-  spaceChoice: IntegrationOAuthClientWithSecret | null;
-  /** The org's default the space inherits — the org's one machine client for an auto-provisioned auth. */
-  orgDefault: IntegrationOAuthClientWithSecret | null;
-  /** Whether the space holds manual clients of its own; absent for an auto-provisioned auth. */
-  spaceHasOwnClients?: boolean;
-  /** The client the caller chose for this connect ({@link resolveClientChoice}); ahead of any default. */
-  explicitChoice?: IntegrationOAuthClientWithSecret;
-  /** This instance's metadata document, ahead of any DCR machine client, when the server accepts one. */
-  metadataDocumentClient?: ResolvedConnectClient;
-  /** The server the client was chosen for: the OAuth state holds the `iss` requirement it relied on. */
-  authorizationServer?: AuthorizationServerBinding;
-  /** Discovered/declared issuer (overrides the manifest when set). */
-  issuer?: string;
-  authorizationEndpoint?: string;
-  tokenEndpoint?: string;
-  /** RFC 8707 resource indicator (discovered for MCP, else manifest `resource`). */
-  resource?: string;
-  /** A remote source's checked server metadata: the authorize request reads scopes and S256 from it. */
-  serverMetadata?: { issuer?: string; scopesSupported?: string[] };
-}
-
-/**
- * Which OAuth client a connect flow uses: the space's default (its choice, else the org default);
- * an org-level connection takes the org default alone. For an auto-provisioned auth the machine
- * client or metadata document. The `clientRef` is pinned.
- */
-export function resolveConnectClient(
-  integrationId: string,
-  authKey: string,
-  manifest: IntegrationManifest,
-  auth: AfpsManifestAuth,
-  resolved: ResolvedOAuthConnect,
-  reconnectsOrgRow = false,
-): ResolvedConnectClient {
-  const autoProvisioned = usesAutoProvisionedClient(manifest, auth);
-  // An explicit choice was checked against the target by `resolveClientChoice`.
-  const picked =
-    resolved.explicitChoice ??
-    (reconnectsOrgRow ? resolved.orgDefault : (resolved.spaceChoice ?? resolved.orgDefault));
-  if (picked) {
-    // The server a per-server redirect URI may name: this flow's, when its client is provisioned.
-    const flowIssuer = autoProvisioned ? resolved.authorizationServer?.issuer : undefined;
-    return customConnectClient(picked, flowIssuer);
-  }
-  if (resolved.metadataDocumentClient) return resolved.metadataDocumentClient;
-  // Nothing picked, so the org tier holds no manual client (it would flag a default): only the
-  // space's own clients can be in reach.
-  if (resolved.spaceHasOwnClients) {
-    // An org-level connection is never narrowed onto a space's client.
-    if (reconnectsOrgRow) {
-      throw scopeNarrowingRefused(
-        "Ask an administrator to register an organization OAuth client for it, or create a new connection here.",
-      );
-    }
-    throw oauthClientDefaultMissing(integrationId, authKey);
-  }
-
-  // `ensureIntegrationOAuthClient` throws when it provisions no client for an auto-provisioned auth.
-  throw oauthClientNotRegistered(integrationId, authKey);
-}
-
-/** The space holds clients of its own but no default: no choice, and no org default to inherit. */
-function oauthClientDefaultMissing(integrationId: string, authKey: string): ApiError {
-  return conflict(
-    "oauth_client_default_missing",
-    `OAuth clients are registered for '${integrationId}' auth '${authKey}' but none is the default here: an administrator chooses one in the integration's settings.`,
-  );
-}
-
-/**
- * No client to connect with. A platform client is never used until adopted, so when the deployment
- * offers one the refusal names it as the remedy.
- */
-function oauthClientNotRegistered(integrationId: string, authKey: string): ApiError {
-  const offered = listSystemIntegrationClientsFor(integrationId, authKey).map((def) => def.id);
-  const remedy =
-    offered.length > 0
-      ? `, its own or by adopting the platform client ${offered.map((id) => `'${id}'`).join(" or ")}`
-      : "";
-  return new ApiError({
-    status: 409,
-    code: "oauth_client_not_registered",
-    title: "OAuth Client Not Registered",
-    detail: `Administrator must register OAuth client credentials for '${integrationId}' auth '${authKey}' before connection${remedy}`,
-    extensions: { system_client_refs: offered },
-  });
-}
-
-/**
- * Resolve a pinned `client_ref` to the credentials that mint and refresh a connection's tokens:
- * this instance's metadata documents (public, bound to the server their URL names), then
- * `integration_oauth_clients` of the connection's own scope: its space's tier, and its org's (the
- * only one an org-level connection has), by integration and auth. A row that adopted a system
- * client resolves to that client's credentials, read from the registry. The method comes back
- * coherent with the secret; the client's declaration wins over the manifest's.
- * `null`: no such client here, an adopted system client the deployment no longer provides, or an
- * unreadable ciphertext; a missing key id throws the 503.
- */
-export async function resolveIntegrationClientById(
-  clientRef: string,
-  /** The connection's scope, never its caller's: another space's client must not resolve. */
-  clientScope: { orgId: string; spaceId: string | null },
-  integrationId: string,
-  authKey: string,
-  manifestAuthMethod: string | undefined,
-): Promise<ResolvedOAuthClient | null> {
-  const resolved = (clientId: string, clientSecret: string, method: string | undefined) => {
-    const tokenEndpointAuthMethod = toSupportedTokenEndpointAuthMethod(method);
-    return {
-      clientId,
-      clientSecret,
-      ...(tokenEndpointAuthMethod ? { tokenEndpointAuthMethod } : {}),
-    };
-  };
-  // 1) A metadata document of this instance: public by construction, whatever the manifest says.
-  const documentIssuer = issuerOfClientMetadataDocumentRef(clientRef);
-  if (documentIssuer !== null) {
-    return { ...resolved(clientRef, "", "none"), issuer: documentIssuer };
-  }
-
-  // A row's id is a UUID: anything else names no row (and would fail the `uuid` cast).
-  if (!isUuid(clientRef)) return null;
-
-  // 2) A client of this space or its org, by id AND fully scoped.
-  const [row] = await db
-    .select({
-      systemClientRef: integrationOauthClients.systemClientRef,
-      clientId: integrationOauthClients.clientId,
-      clientSecretEncrypted: integrationOauthClients.clientSecretEncrypted,
-      tokenEndpointAuthMethod: integrationOauthClients.tokenEndpointAuthMethod,
-      issuer: integrationOauthClients.issuer,
-    })
-    .from(integrationOauthClients)
-    .where(
-      and(
-        eq(integrationOauthClients.id, clientRef),
-        eq(integrationOauthClients.orgId, clientScope.orgId),
-        or(
-          clientScope.spaceId === null
-            ? undefined
-            : eq(integrationOauthClients.spaceId, clientScope.spaceId),
-          isNull(integrationOauthClients.spaceId),
-        ),
-        eq(integrationOauthClients.integrationId, integrationId),
-        eq(integrationOauthClients.authKey, authKey),
-      ),
-    )
-    .limit(1);
-  if (!row) return null;
-  if (row.systemClientRef !== null) {
-    // Re-validated against this (integrationId, authKey): the registry may have been reshuffled.
-    const sys = resolveSystemClientForAuth(row.systemClientRef, integrationId, authKey);
-    if (!sys) return null;
-    // The entry's declaration wins, the manifest's stands in; `SYSTEM_INTEGRATIONS` refuses to
-    // boot on a client omitting its secret without declaring "none".
-    const method = sys.tokenEndpointAuthMethod ?? manifestAuthMethod;
-    return resolved(sys.clientId, method === "none" ? "" : (sys.clientSecret ?? ""), method);
-  }
-  // An own client always carries its id (`ioc_system_xor_own`).
-  if (row.clientId === null) return null;
-  const bound = (client: ResolvedOAuthClient | null): ResolvedOAuthClient | null =>
-    client && row.issuer !== null ? { ...client, issuer: row.issuer } : client;
-
-  // The row's declaration wins; the manifest stands in when it has none.
-  const method = row.tokenEndpointAuthMethod ?? manifestAuthMethod;
-  // A public client stores no ciphertext (`ioc_public_iff_no_secret` makes emptiness "none").
-  if (method === "none") {
-    return bound(resolved(row.clientId, "", "none"));
-  }
-
-  const stored = decryptStoredCredential(
-    () => decryptCredentials<{ client_secret?: string }>(row.clientSecretEncrypted),
-    { integrationId, authKey, clientRef },
-  );
-  if (!stored) return null;
-  const clientSecret = stored.client_secret ?? "";
-  // An empty secret is not normalised to "none" (which would send `client_secret=`): the refresh
-  // refuses the pair through `assertClientAuthCoherent` before anything reaches the wire.
-  return bound(resolved(row.clientId, clientSecret, method));
-}
-
-/**
- * Remember on the OAuth client row the refresh failure blamed on it (a refused client or request),
- * so an administrator sees it beyond the log; `null` clears it after a successful refresh. Only the
- * RFC 6749 §5.2 `error` code is kept: the provider's free text stays in the log, since space
- * members read the client list. A document or unknown ref names no row: skipped.
- */
-export async function recordClientRefreshError(
-  orgId: string,
-  clientRef: string | null,
-  oauthError: string | null,
-): Promise<void> {
-  if (clientRef === null || !isUuid(clientRef)) return;
-  await db
-    .update(integrationOauthClients)
-    .set({
-      lastRefreshError: oauthError,
-      lastRefreshErrorAt: oauthError === null ? null : new Date(),
-    })
-    .where(
-      and(
-        eq(integrationOauthClients.id, clientRef),
-        eq(integrationOauthClients.orgId, orgId),
-        oauthError === null ? isNotNull(integrationOauthClients.lastRefreshError) : undefined,
-      ),
-    );
-}
-
-/** A client that can connect an integration auth, as the UI lists it; never its secret. */
-interface IntegrationClientDescriptor {
-  /** The client's id: the `client_ref` of PUT .../default-client and of the connections it mints. */
-  client_ref: string;
-  /** The owning tier: `"org"` (org-level) or `"space"`. */
-  source: "org" | "space";
-  /** The id of the platform's client this one adopts, or `null` for a client with its own credentials. */
-  system_client_ref: string | null;
-  /** False when the adopted platform client is no longer provided: the client can be deleted, not used. */
-  available: boolean;
-  /** The registered `client_id`; `null` for an adopted platform client. */
-  client_id: string | null;
-  /** An adopted platform client's opaque display fingerprint (`sys_…`); `null` otherwise or once unavailable. */
-  client_id_fingerprint: string | null;
-  /** The RFC 6749 `error` code of the last refresh failure blamed on this client, cleared by the next success. */
-  last_refresh_error: string | null;
-  last_refresh_error_at: string | null;
-  /** True for a DCR machine client — read-only in the UI (no manual edit). */
-  auto_provisioned: boolean;
-  /** True when the client carries a non-empty secret (confidential client). */
-  has_client_secret: boolean;
-  /**
-   * The declared method (`null`: the manifest's; `"none"`: public), which the UI reads — not
-   * `!has_client_secret`, false too for a confidential client whose secret was not re-entered.
-   */
-  token_endpoint_auth_method: string | null;
-  /** Pre-registered redirect URI override, or null. */
-  redirect_uri: string | null;
-  /** The connections it minted that serve the listed tier ({@link connectionsInOwnerReach}). */
-  connection_count: number;
-  /**
-   * Org lists only: the spaces the caller can see that chose this client as their own default
-   * (not the ones inheriting it).
-   */
-  default_in_space_ids?: string[];
-  /** When the client was registered; kept by a promotion, so lists can order clients by it. */
-  createdAt: string;
-}
-
-/** An opaque, stable display fingerprint of a system client_id, which is a deployment secret. */
-function fingerprintSystemClientId(clientId: string): string {
-  const hex = new Bun.CryptoHasher("sha256").update(clientId).digest("hex");
-  return `sys_${hex.slice(0, 16)}`;
-}
-
-/** What a client list answers: the clients and the one a connect uses by default. */
-interface IntegrationClientList {
-  clients: IntegrationClientDescriptor[];
-  /** The effective default: a space's choice (`inherited: false`) or the org default it inherits. */
-  default: { client_ref: string; inherited: boolean } | null;
-  /** The org default, which a space inherits when it chooses none. */
-  org_default_ref: string | null;
-}
-
-/**
- * The OAuth clients of `owner`'s tier, secrets omitted: a space's own and its org's, oldest-first
- * within each tier, an org's own; `default` is the effective default of the listed tier (a space's
- * choice, else the org default; an org's flagged row). An org list names, per client, the spaces
- * among `spacesSeen` (the caller's) that chose it. Auto-provisioned clients are listed for
- * deletion, never as the default.
- */
-export async function listIntegrationClients(
-  owner: ClientOwner,
-  packageId: string,
-  authKey: string,
-  spacesSeen: ReadonlySet<string> = new Set(),
-): Promise<IntegrationClientList> {
-  await assertOwnerInScope(owner, packageId, authKey);
-  const all = await loadClientTiers(owner, packageId, authKey, "all");
-  const manual = {
-    space: all.space.filter((c) => !c.autoProvisioned),
-    org: all.org.filter((c) => !c.autoProvisioned),
-  };
-  const choiceId = isSpaceOwner(owner) ? await readSpaceChoice(owner, packageId, authKey) : null;
-  const { spaceChoice, orgDefault } = defaultsOf(manual.space, manual.org, choiceId);
-  const effective = spaceChoice ?? orgDefault;
-  const listed = [...all.space, ...all.org];
-  const counts = await countMintedConnections(
-    owner,
-    packageId,
-    authKey,
-    listed.map((c) => c.id),
-  );
-  const chosenBy = isSpaceOwner(owner)
-    ? null
-    : await spacesChoosing(owner, packageId, authKey, spacesSeen);
-  return {
-    clients: listed.map((c) =>
-      describeClient(c, counts.get(c.id) ?? 0, chosenBy ? (chosenBy.get(c.id) ?? []) : undefined),
-    ),
-    default: effective
-      ? { client_ref: effective.id, inherited: spaceChoice === null && isSpaceOwner(owner) }
-      : null,
-    org_default_ref: orgDefault?.id ?? null,
-  };
-}
-
-/** Per client id, the spaces among `spacesSeen` that explicitly chose it as their default for the auth. */
-async function spacesChoosing(
-  owner: OrgScope,
-  packageId: string,
-  authKey: string,
-  spacesSeen: ReadonlySet<string>,
-): Promise<Map<string, string[]>> {
-  if (spacesSeen.size === 0) return new Map();
-  const rows = await db
-    .select({
-      clientId: sql<string>`${spacePackages.oauthClientDefaults} ->> ${authKey}::text`,
-      spaceId: spacePackages.spaceId,
-    })
-    .from(spacePackages)
-    .innerJoin(spaces, eq(spaces.id, spacePackages.spaceId))
-    .where(
-      and(
-        eq(spaces.orgId, owner.orgId),
-        eq(spacePackages.packageId, packageId),
-        inArray(spacePackages.spaceId, [...spacesSeen]),
-        sql`${spacePackages.oauthClientDefaults} ? ${authKey}::text`,
-      ),
-    )
-    .orderBy(asc(spacePackages.spaceId));
-  const byClient = new Map<string, string[]>();
-  for (const row of rows) {
-    byClient.set(row.clientId, [...(byClient.get(row.clientId) ?? []), row.spaceId]);
-  }
-  return byClient;
-}
-
-/** Per client id, the connections of the auth in `owner`'s reach it minted (`client_ref`). */
-async function countMintedConnections(
-  owner: ClientOwner,
-  packageId: string,
-  authKey: string,
-  clientIds: string[],
-): Promise<Map<string, number>> {
-  if (clientIds.length === 0) return new Map();
-  const rows = await db
-    .select({
-      clientRef: integrationConnections.clientRef,
-      count: sql<number>`count(*)::int`,
-    })
-    .from(integrationConnections)
-    .where(
-      and(
-        connectionsInOwnerReach(owner),
-        eq(integrationConnections.integrationId, packageId),
-        eq(integrationConnections.authKey, authKey),
-        inArray(integrationConnections.clientRef, clientIds),
-      ),
-    )
-    .groupBy(integrationConnections.clientRef);
-  return new Map(rows.flatMap((r) => (r.clientRef ? [[r.clientRef, r.count] as const] : [])));
-}
-
-function describeClient(
-  client: IntegrationOAuthClientWithSecret,
-  connectionCount: number,
-  defaultInSpaceIds?: string[],
-): IntegrationClientDescriptor {
-  return {
-    client_ref: client.id,
-    source: client.spaceId === null ? "org" : "space",
-    system_client_ref: client.system_client_ref,
-    available: !client.systemClientUnavailable,
-    client_id: publicClientId(client),
-    client_id_fingerprint: client.client_id_fingerprint,
-    last_refresh_error: client.last_refresh_error,
-    last_refresh_error_at: client.last_refresh_error_at,
-    auto_provisioned: client.autoProvisioned,
-    has_client_secret: client.has_client_secret,
-    token_endpoint_auth_method: client.token_endpoint_auth_method,
-    redirect_uri: client.redirect_uri,
-    connection_count: connectionCount,
-    ...(defaultInSpaceIds ? { default_in_space_ids: defaultInSpaceIds } : {}),
-    createdAt: client.createdAt,
-  };
-}
-
-function unusableClient(clientRef: string, integrationId: string, authKey: string): ApiError {
-  return invalidRequest(
-    `OAuth client '${clientRef}' cannot be used for '${integrationId}' auth '${authKey}' here`,
-    "client_ref",
-  );
-}
-
-/**
- * The manual client `clientRef` names, when it can serve `owner`: a space's own or its org's, an
- * org's own. The one rule behind a default and a connect-time choice; 400 for a client that is
- * unknown or out of reach, 409 for an adopted platform client the deployment no longer provides.
- */
-async function requireUsableClient(
-  owner: ClientOwner,
-  integrationId: string,
-  authKey: string,
-  clientRef: string,
-  executor: DbOrTx = db,
-): Promise<IntegrationOAuthClientWithSecret> {
-  const { space, org } = await loadClientTiers(
-    owner,
-    integrationId,
-    authKey,
-    "selectable",
-    executor,
-  );
-  const chosen = (isSpaceOwner(owner) ? [...space, ...org] : org).find((c) => c.id === clientRef);
-  if (!chosen) throw unusableClient(clientRef, integrationId, authKey);
-  if (chosen.systemClientUnavailable) {
-    throw conflict(
-      "system_client_unavailable",
-      `OAuth client '${clientRef}' uses the platform's client '${chosen.system_client_ref}', which this deployment no longer provides: it cannot be used.`,
-    );
-  }
-  return chosen;
-}
-
-/**
- * The client a caller chose for one connect, validated as a default would be, every connect door
- * alike: an authorization-flow oauth2 auth whose clients an administrator registers (400), a
- * manual client usable in the space (400/409), and an organization client to reconnect an
- * org-level connection (409 `connection_scope_narrowing`).
- */
-export async function resolveClientChoice(
-  scope: SpaceScope,
-  integrationId: string,
-  authKey: string,
-  manifest: IntegrationManifest,
-  auth: AfpsManifestAuth,
-  clientRef: string,
-  reconnectsOrgRow: boolean,
-): Promise<IntegrationOAuthClientWithSecret> {
-  if (auth.type !== "oauth2" || acquiresByConnectLogin(auth)) {
-    throw invalidRequest(
-      `Auth '${authKey}' of '${integrationId}' is not an authorization-flow oauth2 auth: there is no OAuth client to choose`,
-      "client_ref",
-    );
-  }
-  if (usesAutoProvisionedClient(manifest, auth) || hasPerConnectionAuthServer(manifest, auth)) {
-    throw invalidRequest(
-      `Auth '${authKey}' of '${integrationId}' uses an automatically registered OAuth client: there is no client to choose`,
-      "client_ref",
-    );
-  }
-  const chosen = await requireUsableClient(scope, integrationId, authKey, clientRef);
-  if (reconnectsOrgRow && chosen.spaceId !== null) {
-    throw scopeNarrowingRefused(
-      "Choose an organization OAuth client, or create a new connection here.",
-    );
-  }
-  return chosen;
-}
-
-/**
- * Whether the space would be left with usable clients of its own, `removedClientId` aside, and no
- * default: it inherits only a default its org has. Read under {@link lockOrgClientTier}.
- */
-async function leavesSpaceWithoutDefault(
-  tx: Tx,
-  scope: SpaceScope,
-  integrationId: string,
-  authKey: string,
-  removedClientId: string | null,
-): Promise<boolean> {
-  const { space } = await loadClientTiers(scope, integrationId, authKey, "selectable", tx);
-  const ownUsable = space.some((c) => c.id !== removedClientId && !c.systemClientUnavailable);
-  return ownUsable && !(await hasTierDefault({ orgId: scope.orgId }, integrationId, authKey, tx));
-}
-
-/**
- * Set a space's default: any client usable in it, its own or its org's. `clientRef: null` drops
- * the choice, so the space inherits the org default; refused (409 `oauth_client_default_missing`)
- * while the space holds usable clients of its own and the org has no default. Written on the
- * integration's placement row through {@link updateSpacePackage}: 404 where it is not placed here.
- * The client row is locked while the choice is written, so a concurrent delete cannot leave a
- * choice naming it.
- */
-export async function setSpaceDefaultIntegrationClient(
-  scope: SpaceScope,
-  integrationId: string,
-  authKey: string,
-  clientRef: string | null,
-): Promise<void> {
-  await assertOwnerInScope(scope, integrationId, authKey);
-  await db.transaction(async (tx) => {
-    await lockOrgClientTier(tx, scope.orgId, integrationId, authKey);
-    if (clientRef === null) {
-      if (await leavesSpaceWithoutDefault(tx, scope, integrationId, authKey, null)) {
-        throw conflict(
-          "oauth_client_default_missing",
-          `The organization has no default OAuth client for '${integrationId}' auth '${authKey}' to inherit: choose one of the space's clients as its default.`,
-        );
-      }
-    } else {
-      const chosen = await requireUsableClient(scope, integrationId, authKey, clientRef, tx);
-      const [locked] = await tx
-        .select({ id: integrationOauthClients.id })
-        .from(integrationOauthClients)
-        .where(eq(integrationOauthClients.id, chosen.id))
-        .for("share");
-      if (!locked) throw unusableClient(clientRef, integrationId, authKey);
-    }
-    await updateSpacePackage(
-      scope,
-      integrationId,
-      { oauthClientDefault: { authKey, clientId: clientRef } },
-      { tx },
-    );
-  });
-}
-
-/** Flag one of an org's own clients as its default; the flag moves, it is never cleared. */
-export async function setOrgDefaultIntegrationClient(
-  org: OrgScope,
-  integrationId: string,
-  authKey: string,
-  clientRef: string,
-): Promise<void> {
-  await assertOwnerInScope(org, integrationId, authKey);
-  await db.transaction(async (tx) => {
-    await lockOrgClientTier(tx, org.orgId, integrationId, authKey);
-    const chosen = await requireUsableClient(org, integrationId, authKey, clientRef, tx);
-    const now = new Date();
-    // Clear the flag first so the partial unique never sees two.
-    await tx
-      .update(integrationOauthClients)
-      .set({ isDefault: false, updatedAt: now })
-      .where(
-        and(
-          tierAuthFilter(org, integrationId, authKey),
-          eq(integrationOauthClients.isDefault, true),
-        ),
-      );
-    const flagged = await tx
-      .update(integrationOauthClients)
-      .set({ isDefault: true, updatedAt: now })
-      .where(eq(integrationOauthClients.id, chosen.id))
-      .returning({ id: integrationOauthClients.id });
-    if (flagged.length === 0) throw unusableClient(clientRef, integrationId, authKey);
-  });
-}
-
-/**
- * Once its org has no default for the auth, give every space holding usable clients of its own and
- * no choice its oldest one, as a tier's first manual client becomes its default. A space where the
- * integration is not placed takes none: it connects nothing. Under {@link lockOrgClientTier}.
- */
-async function defaultSpacesToOwnClients(
-  tx: Tx,
-  org: OrgScope,
-  integrationId: string,
-  authKey: string,
-): Promise<void> {
-  const rows = await tx
-    .select()
-    .from(integrationOauthClients)
-    .where(
-      and(
-        eq(integrationOauthClients.orgId, org.orgId),
-        isNotNull(integrationOauthClients.spaceId),
-        eq(integrationOauthClients.integrationId, integrationId),
-        eq(integrationOauthClients.authKey, authKey),
-        eq(integrationOauthClients.autoProvisioned, false),
-      ),
-    )
-    .orderBy(asc(integrationOauthClients.createdAt), asc(integrationOauthClients.id));
-  const oldest = new Map<string, string>();
-  for (const c of rows.map(projectClientWithSecret)) {
-    if (!c.systemClientUnavailable && !oldest.has(c.spaceId!)) oldest.set(c.spaceId!, c.id);
-  }
-  for (const [spaceId, clientId] of oldest) {
-    try {
-      // `keepExisting`: a space that still has a choice keeps it.
-      await updateSpacePackage(
-        { orgId: org.orgId, spaceId },
-        integrationId,
-        { oauthClientDefault: { authKey, clientId, keepExisting: true } },
-        { tx },
-      );
-    } catch (err) {
-      // 404: the integration is no longer placed in that space (its clients outlived a withdrawal),
-      // so there is nothing to connect through and no choice to write.
-      if (!(err instanceof ApiError && err.status === 404)) throw err;
-    }
-  }
-}
-
-/**
- * Delete one custom client of `owner`'s tier. The org default is kept while other manual org
- * clients exist (`default_client_in_use`); so is a space's chosen client while the space holds
- * other usable clients and the org has no default to inherit. Otherwise a space choice naming the
- * client goes with it and the space inherits again; when the org is left with no default, each
- * space holding usable clients of its own and no choice gets its oldest one as its default.
- */
-export async function deleteIntegrationOAuthClient(
-  owner: ClientOwner,
-  packageId: string,
-  clientId: string,
-): Promise<{
-  client: IntegrationOAuthClient;
-  deletedConnections: number;
-  disabledScheduleIds: string[];
-}> {
-  if (isSpaceOwner(owner)) await assertSpaceInScope(owner);
-  const connectionSpaces = connectionsInOwnerReach(owner);
-  const mintedBefore = await db
-    .select({ id: integrationConnections.id, userId: integrationConnections.userId })
-    .from(integrationConnections)
-    .where(and(eq(integrationConnections.clientRef, clientId), connectionSpaces));
-  return db.transaction(async (tx) => {
-    // Unlocked read for the auth key alone: the tier lock comes before the row lock below.
-    const [tier] = await tx
-      .select({ authKey: integrationOauthClients.authKey })
-      .from(integrationOauthClients)
-      .where(clientByIdFilter(owner, packageId, clientId))
-      .limit(1);
-    if (tier) await lockOrgClientTier(tx, owner.orgId, packageId, tier.authKey);
-    const schedulesByPin = await schedulesByPinNaming(
-      tx,
-      mintedBefore.map((c) => c.id),
-      mintedBefore.flatMap((c) => (c.userId ? [c.userId] : [])),
-    );
-    // The client, then its rows — the order a connect and a promote take.
-    const [client] = await tx
-      .select({
-        id: integrationOauthClients.id,
-        authKey: integrationOauthClients.authKey,
-        isDefault: integrationOauthClients.isDefault,
-      })
-      .from(integrationOauthClients)
-      .where(clientByIdFilter(owner, packageId, clientId))
-      .for("update");
-    if (!client) throw notFound(`OAuth client '${clientId}' not found`);
-    if (client.isDefault && !isSpaceOwner(owner)) {
-      const [other] = await tx
-        .select({ id: integrationOauthClients.id })
-        .from(integrationOauthClients)
-        .where(
-          and(
-            tierAuthFilter(owner, packageId, client.authKey),
-            eq(integrationOauthClients.autoProvisioned, false),
-            ne(integrationOauthClients.id, client.id),
-          ),
-        )
-        .limit(1);
-      if (other) {
-        throw conflict(
-          "default_client_in_use",
-          `OAuth client '${clientId}' is the organization's default for '${packageId}' auth '${client.authKey}' and other clients exist: choose another default first.`,
-        );
-      }
-    }
-    if (
-      isSpaceOwner(owner) &&
-      (await readSpaceChoice(owner, packageId, client.authKey, tx)) === client.id &&
-      (await leavesSpaceWithoutDefault(tx, owner, packageId, client.authKey, client.id))
-    ) {
-      throw conflict(
-        "default_client_in_use",
-        `OAuth client '${clientId}' is this space's default for '${packageId}' auth '${client.authKey}', the space has other clients and the organization has no default to inherit: choose another default first.`,
-      );
-    }
-    // Locked as read, in id order: the rows checked below are exactly the rows deleted.
-    const minted = await tx
-      .select({ id: integrationConnections.id })
-      .from(integrationConnections)
-      .where(and(eq(integrationConnections.clientRef, clientId), connectionSpaces))
-      .orderBy(asc(integrationConnections.id))
-      .for("update");
-    await assertConnectionsUnpinned(
-      tx,
-      minted.map((c) => c.id),
-      "A connection this OAuth client minted cannot be deleted",
-    );
-    const [deleted] = await tx
-      .delete(integrationOauthClients)
-      .where(eq(integrationOauthClients.id, client.id))
-      .returning();
-    // The spaces that chose it inherit again: a space client can be chosen only by its space.
-    await tx
-      .update(spacePackages)
-      .set({
-        oauthClientDefaults: sql`${spacePackages.oauthClientDefaults} - ${client.authKey}::text`,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(spacePackages.packageId, packageId),
-          inArray(
-            spacePackages.spaceId,
-            db.select({ id: spaces.id }).from(spaces).where(eq(spaces.orgId, owner.orgId)),
-          ),
-          sql`${spacePackages.oauthClientDefaults} ->> ${client.authKey}::text = ${client.id}::text`,
-        ),
-      );
-    if (!isSpaceOwner(owner) && !(await hasTierDefault(owner, packageId, client.authKey, tx))) {
-      await defaultSpacesToOwnClients(tx, owner, packageId, client.authKey);
-    }
-    // Cascade: a connection whose minting client is gone can never refresh, so it is deleted in
-    // the same transaction (as an IdP revokes an app's tokens). `client_ref` holds the client's
-    // UUID, which no system id collides with; the DELETE trigger notifies the UI.
-    const deletedConns =
-      minted.length === 0
-        ? []
-        : await tx
-            .delete(integrationConnections)
-            .where(
-              inArray(
-                integrationConnections.id,
-                minted.map((c) => c.id),
-              ),
-            )
-            .returning(deletedConnectionOwner);
-    // Every forget below locks its pins then schedules: locked here first for all of them, in the
-    // plan's order, so two batches cannot each hold a row the other waits on.
-    const forgotten = deletedConns.map((c) => c.id);
-    const owners = [...new Set(deletedConns.flatMap((c) => (c.userId ? [c.userId] : [])))];
-    if (owners.length > 0) {
-      await tx
-        .select({ id: integrationPins.id })
-        .from(integrationPins)
-        .where(
-          and(
-            inArray(integrationPins.userId, owners),
-            arrayOverlaps(integrationPins.connectionIds, forgotten),
-          ),
-        )
-        .orderBy(
-          asc(integrationPins.packageId),
-          asc(integrationPins.integrationId),
-          asc(integrationPins.id),
-        )
-        .for("update");
-    }
-    if (forgotten.length > 0) {
-      await tx
-        .select({ id: schedules.id })
-        .from(schedules)
-        .where(or(schedulesNamingAny(forgotten), schedulesIn(schedulesByPin)))
-        .orderBy(asc(schedules.id))
-        .for("update");
-    }
-    const disabledScheduleIds: string[] = [];
-    for (const row of deletedConns) {
-      disabledScheduleIds.push(...(await forgetDeletedConnection(tx, row, schedulesByPin)));
-    }
-    return {
-      client: toPublicClient(projectClientWithSecret(deleted!)),
-      deletedConnections: deletedConns.length,
-      disabledScheduleIds,
-    };
-  });
 }
 
 // ─────────────────────────────────────────────
@@ -2632,8 +1038,6 @@ interface StoreConnectionInput {
   oauthResource?: string;
   /** See {@link PersistTarget}. */
   delegated?: boolean;
-  /** See {@link PersistTarget}; a reconnect only. */
-  onScopeWidened?: (widened: WidenedConnection) => void;
 }
 
 /**
@@ -2657,10 +1061,8 @@ export type PersistTarget =
       /** Re-stamped into the WHERE: a mismatched `connectionId` matches no row. */
       packageId: string;
       authKey: string;
-      /** A delegated credential's write: the row must be scoped to `scope.spaceId`, never widened. */
+      /** A delegated credential's write: the row must be scoped to `scope.spaceId`. */
       delegated?: boolean;
-      /** Called once the write committed, when it moved the row to org scope. */
-      onScopeWidened?: (widened: WidenedConnection) => void;
     }
   | {
       kind: "update-by-id";
@@ -2736,110 +1138,241 @@ async function firstFreeLabel(tx: Tx, key: ConnectionLabelKey, label: string): P
   return dedupeLabel(label, await takenLabels(tx, key), { maxLength: CONNECTION_LABEL_MAX });
 }
 
-/** Org scope: a member, not through a delegated credential, minting with no space client. */
-function writesOrgScope(
-  target: { actor: Actor; delegated?: boolean },
-  clientSpace: string | null,
-): boolean {
-  return target.actor.type === "user" && !target.delegated && clientSpace === null;
+/**
+ * Org scope: a member, not through a delegated credential. Where the row then serves is bounded by
+ * its minting client's reach (`services/connection-reach.ts`), never by its own `space_id`.
+ */
+function writesOrgScope(target: { actor: Actor; delegated?: boolean }): boolean {
+  return target.actor.type === "user" && !target.delegated;
 }
 
-/** A write naming a space locks it before its client, label keys and rows: a space deletion's order. */
-async function lockSpacesForKeyShare(tx: Tx, spaceIds: string[]): Promise<void> {
-  if (spaceIds.length === 0) return;
-  await tx
+/** Key-share `spaceIds`, in id order: 404 for one deleted since the write's scope was read. */
+async function lockSpacesForKeyShare(tx: Tx, spaceIds: readonly string[]): Promise<void> {
+  const unique = [...new Set(spaceIds)];
+  if (unique.length === 0) return;
+  const found = await tx
     .select({ id: spaces.id })
     .from(spaces)
-    .where(inArray(spaces.id, spaceIds))
+    .where(inIds(spaces.id, unique))
     .orderBy(asc(spaces.id))
     .for("key share");
+  if (found.length < unique.length) throw notFound("Space not found");
 }
 
-// The space of `clientRef`'s custom client (`null`: org, system or none), read FOR SHARE: its tier
-// cannot change before the connection it mints commits.
-async function mintingClientSpace(
+/** A ref naming one of the org's own client rows: a metadata document or a system id names none. */
+function ownClientRef(clientRef: string | null | undefined): clientRef is string {
+  return !!clientRef && isUuid(clientRef);
+}
+
+/**
+ * The global order's client-then-spaces step (`oauth-clients.ts` header) for a write stamping or
+ * sharing a connection into `spaceIds`: `clientRef`'s row FOR SHARE, so its access cannot change
+ * before the write commits; then the spaces, key-shared unless `lockSpaces` locks them its own
+ * way; then {@link assertClientReaches} them. A ref naming none of the org's own clients is bounded
+ * by nothing.
+ */
+export async function lockMintingClientThenSpaces(
   tx: Tx,
+  orgId: string,
   clientRef: string | null | undefined,
-): Promise<string | null> {
-  // System ids and metadata-document URLs are never UUID-shaped: a non-UUID names no row's tier.
-  if (!clientRef || !isUuid(clientRef)) return null;
+  spaceIds: readonly string[],
+  lockSpaces: () => Promise<void> = () => lockSpacesForKeyShare(tx, spaceIds),
+): Promise<void> {
+  await lockMintingClient(tx, orgId, clientRef);
+  await lockSpaces();
+  await assertClientReaches(tx, clientRef, spaceIds);
+}
+
+/**
+ * Step 3 of the `oauth-clients.ts` header for a connection's minting client: `clientRef`'s row FOR
+ * SHARE (404 when the org has none); a ref naming none of the org's own clients locks nothing.
+ */
+export async function lockMintingClient(
+  tx: Tx,
+  orgId: string,
+  clientRef: string | null | undefined,
+): Promise<void> {
+  if (!ownClientRef(clientRef)) return;
   const [client] = await tx
-    .select({ spaceId: integrationOauthClients.spaceId })
+    .select({ id: integrationOauthClients.id })
     .from(integrationOauthClients)
-    .where(eq(integrationOauthClients.id, clientRef))
+    .where(clientInOrg(orgId, clientRef))
     .for("share");
   if (!client) throw notFound(`OAuth client '${clientRef}' not found`);
-  return client.spaceId;
 }
 
-/** A row {@link widenConnectionsToOrgScope} moved to org scope, for its `scope_widened` audit. */
-export interface WidenedConnection {
-  id: string;
-  label: string;
-  previousLabel: string;
-  /** The space it served, now its `origin_space_id`. */
-  previousSpaceId: string;
+/** Refuse (409 `client_reach_too_narrow`) a client of the org that does not reach every space of `spaceIds`. */
+export async function assertClientReaches(
+  executor: DbOrTx,
+  clientRef: string | null | undefined,
+  spaceIds: readonly string[],
+): Promise<void> {
+  if (!ownClientRef(clientRef) || spaceIds.length === 0) return;
+  const reached = (await spacesClientsReach(executor, [clientRef], spaceIds)).get(clientRef) ?? [];
+  const outside = [...new Set(spaceIds)].filter((id) => !reached.includes(id));
+  if (outside.length > 0) throw clientReachTooNarrow(clientRef, outside);
 }
 
-/** `where` over the unaliased table; shares kept, `origin_space_id` the space left, a taken label ` (n)`. */
-export async function widenConnectionsToOrgScope(tx: Tx, where: SQL): Promise<WidenedConnection[]> {
-  const c = integrationConnections;
-  const widenable = and(where, isNotNull(c.spaceId), isNotNull(c.userId));
-  const keyOf = (
-    row: { orgId: string; integrationId: string; userId: string | null },
-    spaceId: string | null,
-  ): ConnectionLabelKey => ({
-    orgId: row.orgId,
-    spaceId,
-    integrationId: row.integrationId,
-    ownerId: row.userId!,
-  });
-  const sources = await tx
-    .selectDistinct({
-      orgId: c.orgId,
-      spaceId: c.spaceId,
-      integrationId: c.integrationId,
-      userId: c.userId,
-    })
-    .from(c)
-    .where(widenable);
-  await lockSpacesForKeyShare(tx, [...new Set(sources.map((source) => source.spaceId!))]);
-  await lockLabelKeys(
-    tx,
-    sources.flatMap((source) => [keyOf(source, source.spaceId), keyOf(source, null)]),
-  );
-  const rows = await tx
+/**
+ * The spaces a reconnect of `connectionId` from `scope` needs its OAuth client to reach: the space it
+ * runs from and every space the connection is used in; `null` for no connection of the org.
+ */
+export async function reconnectReachSpaces(
+  executor: DbOrTx,
+  scope: SpaceScope,
+  connectionId: string,
+): Promise<string[] | null> {
+  const [row] = await executor
     .select({
-      id: c.id,
-      orgId: c.orgId,
-      spaceId: c.spaceId,
-      integrationId: c.integrationId,
-      userId: c.userId,
-      label: c.label,
+      id: integrationConnections.id,
+      spaceId: integrationConnections.spaceId,
+      userId: integrationConnections.userId,
+      endUserId: integrationConnections.endUserId,
     })
-    .from(c)
-    .where(widenable)
-    .orderBy(asc(c.id))
-    .for("update");
+    .from(integrationConnections)
+    .where(
+      and(
+        eq(integrationConnections.id, connectionId),
+        eq(integrationConnections.orgId, scope.orgId),
+      ),
+    )
+    .limit(1);
+  if (!row) return null;
+  return [scope.spaceId, ...(await spacesConnectionIsUsedIn(executor, row))];
+}
 
-  const taken = new Map<string, string[]>();
-  const widened: WidenedConnection[] = [];
+/**
+ * Refuse (409 `client_reach_too_narrow`) a reconnect of `connectionId` through `clientRef` when the
+ * client does not reach every space of {@link reconnectReachSpaces}. Asked before consent; the write
+ * asks again under its locks.
+ */
+export async function assertReconnectClientReach(
+  scope: SpaceScope,
+  connectionId: string,
+  clientRef: string,
+): Promise<void> {
+  const spaceIds = await reconnectReachSpaces(db, scope, connectionId);
+  if (spaceIds) await assertClientReaches(db, clientRef, spaceIds);
+}
+
+/** A connection row as {@link spacesConnectionsAreUsedIn} reads it. */
+interface UsedConnection {
+  id: string;
+  spaceId: string | null;
+  userId: string | null;
+  endUserId: string | null;
+}
+
+/**
+ * Per connection of `rows`, the spaces it is used in, in id order: its own space when scoped to
+ * one, the team spaces it is shared into (`sharedInto`, its all-team-spaces axis included), and
+ * the spaces where its owner's schedules or member pins name it; of those, only the spaces it
+ * still reaches ({@link ownRowInSpace}): a schedule a narrowing disabled, overrides kept, names a
+ * space the connection left. A space's block on member connections narrows nothing: lifted, the
+ * schedule binds the row again.
+ */
+export async function spacesConnectionsAreUsedIn(
+  executor: DbOrTx,
+  rows: readonly UsedConnection[],
+): Promise<Map<string, string[]>> {
+  if (rows.length === 0) return new Map();
+  const ids = rows.map((row) => row.id);
+  const userIds = [...new Set(rows.flatMap((row) => (row.userId ? [row.userId] : [])))];
+  const [shared, scheduled, pinned] = await Promise.all([
+    executor
+      .select({ connectionId: integrationConnections.id, spaceId: spaces.id })
+      .from(integrationConnections)
+      .innerJoin(spaces, eq(spaces.orgId, integrationConnections.orgId))
+      .where(and(inArray(integrationConnections.id, ids), sharedInto(spaces.id))),
+    executor
+      .selectDistinct({
+        spaceId: schedules.spaceId,
+        userId: schedules.userId,
+        endUserId: schedules.endUserId,
+        enabled: schedules.enabled,
+        connectionOverrides: schedules.connectionOverrides,
+      })
+      .from(schedules)
+      .where(schedulesNamingAny(ids)),
+    userIds.length > 0
+      ? executor
+          .select({
+            spaceId: integrationPins.spaceId,
+            userId: integrationPins.userId,
+            connectionIds: integrationPins.connectionIds,
+          })
+          .from(integrationPins)
+          .where(
+            and(
+              inArray(integrationPins.userId, userIds),
+              arrayOverlaps(integrationPins.connectionIds, ids),
+            ),
+          )
+      : [],
+  ]);
+  const candidates = new Map<string, Set<string>>();
   for (const row of rows) {
-    const key = keyOf(row, null);
-    let labels = taken.get(labelLockKey(key));
-    if (!labels) {
-      labels = await takenLabels(tx, key);
-      taken.set(labelLockKey(key), labels);
+    const owner = actorFromIds(row.userId, row.endUserId)!;
+    const named = new Set<string>(row.spaceId ? [row.spaceId] : []);
+    for (const share of shared) if (share.connectionId === row.id) named.add(share.spaceId);
+    for (const schedule of scheduled) {
+      if (scheduleActorIs(schedule, owner) && overridesName(schedule.connectionOverrides, row.id))
+        named.add(schedule.spaceId);
     }
-    const label = dedupeLabel(row.label, labels, { maxLength: CONNECTION_LABEL_MAX });
-    labels.push(label);
-    await tx
-      .update(c)
-      .set({ spaceId: null, originSpaceId: row.spaceId, label, updatedAt: new Date() })
-      .where(eq(c.id, row.id));
-    widened.push({ id: row.id, label, previousLabel: row.label, previousSpaceId: row.spaceId! });
+    for (const pin of pinned) {
+      if (pin.userId === row.userId && pin.connectionIds.includes(row.id)) named.add(pin.spaceId);
+    }
+    candidates.set(row.id, named);
   }
-  return widened;
+  const used = new Map<string, string[]>();
+  for (const group of Map.groupBy(rows, (row) => row.userId ?? `eu:${row.endUserId}`).values()) {
+    const owner = actorFromIds(group[0]!.userId, group[0]!.endUserId)!;
+    const spaceIds = [...new Set(group.flatMap((row) => [...candidates.get(row.id)!]))];
+    const served = await spacesWhereConnections(
+      executor,
+      group.map((row) => row.id),
+      spaceIds,
+      (spaceId) => ownRowInSpace(spaceId, owner),
+    );
+    for (const row of group) {
+      used.set(
+        row.id,
+        [...candidates.get(row.id)!].filter((id) => served.get(row.id)?.includes(id)).sort(),
+      );
+    }
+  }
+  return used;
+}
+
+/**
+ * Per connection of `ids`, those of `spaceIds` where `predicate` holds for it, in id order: one
+ * statement, each list one bind parameter.
+ */
+export async function spacesWhereConnections(
+  executor: DbOrTx,
+  ids: readonly string[],
+  spaceIds: readonly string[],
+  predicate: (spaceId: SQLWrapper) => SQL,
+): Promise<Map<string, string[]>> {
+  if (ids.length === 0 || spaceIds.length === 0) return new Map();
+  const rows = await executor
+    .select({
+      id: integrationConnections.id,
+      spaceIds: sql<string[]>`array_agg(sw.id ORDER BY sw.id)`,
+    })
+    .from(integrationConnections)
+    .innerJoin(
+      sql`jsonb_array_elements_text(${JSON.stringify([...new Set(spaceIds)])}::jsonb) AS sw(id)`,
+      predicate(sql`sw.id`),
+    )
+    .where(inIds(integrationConnections.id, ids))
+    .groupBy(integrationConnections.id);
+  return new Map(rows.map((row) => [row.id, row.spaceIds]));
+}
+
+/** {@link spacesConnectionsAreUsedIn} for one row. */
+async function spacesConnectionIsUsedIn(executor: DbOrTx, row: UsedConnection): Promise<string[]> {
+  return (await spacesConnectionsAreUsedIn(executor, [row])).get(row.id) ?? [];
 }
 
 /** The owner's view of a written row; a delegated write is scoped to its space. */
@@ -2888,9 +1421,12 @@ export async function persistCredentialBundle(
       .map((raw) => (raw ? toMintedLabel(raw) : ""))
       .find((label) => label.length > 0);
     const row = await db.transaction(async (tx) => {
-      await lockSpacesForKeyShare(tx, [target.scope.spaceId]);
-      const clientSpace = await mintingClientSpace(tx, input.clientRef);
-      const spaceId = writesOrgScope(target, clientSpace) ? null : target.scope.spaceId;
+      // The client was chosen for this space: re-asked under its lock, so a concurrent narrowing
+      // cannot leave a connection minted outside its reach.
+      await lockMintingClientThenSpaces(tx, target.scope.orgId, input.clientRef, [
+        target.scope.spaceId,
+      ]);
+      const spaceId = writesOrgScope(target) ? null : target.scope.spaceId;
       const key: ConnectionLabelKey = {
         orgId: target.scope.orgId,
         spaceId,
@@ -2987,28 +1523,19 @@ export async function persistCredentialBundle(
     // Compare identities under the write lock. A placeholder names no known account.
     const checksVariables = input.variables !== undefined && input.variables !== null;
     const row = await db.transaction(async (tx) => {
-      // A re-stamped client re-decides the scope: see {@link writesOrgScope}.
+      // A re-stamped client is locked before the row, the order a connect and a delete take.
       const restamped = input.clientRef !== undefined;
-      if (restamped) await lockSpacesForKeyShare(tx, [target.scope.spaceId]);
-      const clientSpace = restamped ? await mintingClientSpace(tx, input.clientRef) : null;
-      const widens = restamped && writesOrgScope(target, clientSpace);
-      if (widens) {
-        // The keys a widening leaves and joins, before the row lock.
-        const key = {
-          orgId: target.scope.orgId,
-          integrationId: target.packageId,
-          ownerId: target.actor.id,
-        };
-        await lockLabelKeys(tx, [
-          { ...key, spaceId: target.scope.spaceId },
-          { ...key, spaceId: null },
-        ]);
-      }
+      if (restamped) await lockMintingClient(tx, target.scope.orgId, input.clientRef);
       const [existing] = await tx
         .select({
+          id: integrationConnections.id,
+          orgId: integrationConnections.orgId,
           accountId: integrationConnections.accountId,
           variables: integrationConnections.variables,
           spaceId: integrationConnections.spaceId,
+          allTeamSpaces: integrationConnections.allTeamSpaces,
+          userId: integrationConnections.userId,
+          endUserId: integrationConnections.endUserId,
         })
         .from(integrationConnections)
         .where(ownerScope)
@@ -3016,8 +1543,12 @@ export async function persistCredentialBundle(
         .for("update");
       if (!existing) return undefined;
       assertDelegatedReconnect(target.delegated, existing.spaceId, target.scope.spaceId);
-      if (clientSpace !== null && existing.spaceId !== clientSpace) {
-        throw scopeNarrowingRefused("It was widened while this reconnect ran: reconnect it again.");
+      if (restamped) {
+        // Under the row lock, where it is used holds: the new client must serve all of it.
+        await assertClientReaches(tx, input.clientRef, [
+          target.scope.spaceId,
+          ...(await spacesConnectionIsUsedIn(tx, existing)),
+        ]);
       }
       if (!displayAccountId(input.accountId) || !displayAccountId(existing.accountId)) {
         throw conflict(
@@ -3044,10 +1575,6 @@ export async function persistCredentialBundle(
           `This connection is linked to a different instance (${instance}). Reconnect to the same instance, or create a new connection.`,
         );
       }
-      const [widened] =
-        widens && existing.spaceId !== null
-          ? await widenConnectionsToOrgScope(tx, eq(integrationConnections.id, target.connectionId))
-          : [];
       const [updated] = await tx
         .update(integrationConnections)
         .set(set)
@@ -3059,12 +1586,11 @@ export async function persistCredentialBundle(
       if (input.scopesGranted !== undefined && updated.requestedScopes.length === 0)
         await settleScopeRequestNotices(tx, target.scope.orgId, updated.id);
       const shares = (await loadConnectionShares(tx, [updated.id])).get(updated.id) ?? [];
-      return { updated, shares, widened };
+      return { updated, shares };
     });
     if (!row) {
       throw notFound(`Connection '${target.connectionId}' not found or not owned by caller`);
     }
-    if (row.widened) target.onScopeWidened?.(row.widened);
     if (target.actor.type === "user") {
       await settleRecipients({
         orgId: target.scope.orgId,
@@ -3465,7 +1991,6 @@ export async function saveIntegrationConnection(
           packageId: input.packageId,
           authKey: input.authKey,
           ...(input.delegated ? { delegated: true } : {}),
-          ...(input.onScopeWidened ? { onScopeWidened: input.onScopeWidened } : {}),
         },
         persistInput,
       )
@@ -3482,28 +2007,38 @@ export async function saveIntegrationConnection(
 }
 
 /**
- * The actions `caller` holds on a listed row from `scope`'s space: {@link connectionActions}, with
- * `reconnect` only where `methodAvailable` (by default, the methods of `scope`'s space) renews it.
+ * The actions `caller` holds on each of `rows`, listed from `scope`'s space: {@link connectionActions},
+ * with `reconnect` only where a reconnect from this space can open ({@link reconnectableIn}), and
+ * no `unshare_here` in a team space the row's `all_team_spaces` covers (its withdrawal is a 409).
  */
 export async function listedConnectionActions(
   scope: SpaceScope,
-  packageId: string,
   caller: ConnectionCaller,
   orgRole: OrgRole | null,
-  methodAvailable?: ReturnType<typeof reconnectMethods>,
+  rows: readonly SelectableRow[],
 ) {
-  let renews = methodAvailable;
-  if (!renews) {
-    const [read, registrations] = await Promise.all([
-      readIntegrationManifestForConnect(scope, packageId),
-      readOAuthClientRegistrations(scope.orgId, [packageId], [scope.spaceId]),
-    ]);
-    renews = reconnectMethods(new Map(read.ok ? [[packageId, read.manifest]] : []), registrations);
-  }
+  const actor = caller.principal.actor;
+  const renewable = await reconnectableIn(
+    scope.orgId,
+    actor,
+    rows
+      .filter((row) => actorOwns(actor, row))
+      .map((row) => ({ ...row, connectionId: row.id, packageId: row.integrationId })),
+    [scope.spaceId],
+    () => caller.governs,
+  );
+  const [here] = await db
+    .select({ ownerUserId: spaces.ownerUserId })
+    .from(spaces)
+    .where(eq(spaces.id, scope.spaceId));
+  const teamSpace = here?.ownerUserId === null;
   return (row: SelectableRow, rowShares: readonly string[]) =>
-    connectionActions(row, caller, rowShares.includes(scope.spaceId), orgRole).filter(
-      (action) => action !== "reconnect" || renews(packageId, row.authKey, row.spaceId),
-    );
+    connectionActions(
+      row,
+      caller,
+      rowShares.includes(scope.spaceId) && !(row.allTeamSpaces && teamSpace),
+      orgRole,
+    ).filter((action) => action !== "reconnect" || renewable.has(row.id));
 }
 
 /**
@@ -3516,7 +2051,6 @@ export async function listIntegrationConnections(
   packageId: string,
   caller: ConnectionCaller,
   orgRole: OrgRole | null,
-  methodAvailable?: ReturnType<typeof reconnectMethods>,
 ): Promise<IntegrationConnectionSummary[]> {
   await assertSpaceInScope(scope);
   const actor = caller.principal.actor;
@@ -3524,15 +2058,10 @@ export async function listIntegrationConnections(
     packageId,
   ]);
   if (rows.length === 0) return [];
-  const actionsOf = await listedConnectionActions(
-    scope,
-    packageId,
-    caller,
-    orgRole,
-    methodAvailable,
-  );
+  const actionsOf = await listedConnectionActions(scope, caller, orgRole, rows);
   const ownerName = await resolveConnectionOwnerNames(rows);
-  const own = rows.filter((row) => actorOwns(actor, row)).map((row) => row.id);
+  const ownRows = rows.filter((row) => actorOwns(actor, row));
+  const own = ownRows.map((row) => row.id);
   const others = rows.filter((row) => !actorOwns(actor, row)).map((row) => row.id);
   const locks = new Map([
     ...(await connectionLocks(db, own)),
@@ -3711,13 +2240,14 @@ export async function listUsableIntegrationsForActor(
 type ConnectionLock = NonNullable<IntegrationConnectionSummary["locked_by"]>;
 
 /**
- * Which of `ids` an admin pin or an org default names (the pin wins): each binds whole, so neither
- * may lose a member. A member pin never locks — its owner's next run reports the loss.
+ * Which of `ids` an admin pin or an org default names (the pin wins), in `inSpaceId` when given,
+ * else anywhere: each binds whole, so neither may lose a member. A member pin never locks — its
+ * owner's next run reports the loss.
  */
 export async function connectionLocks(
   executor: DbOrTx,
   ids: readonly string[],
-  spaceId?: string,
+  inSpaceId?: string,
 ): Promise<Map<string, ConnectionLock>> {
   const locks = new Map<string, ConnectionLock>();
   if (ids.length === 0) return locks;
@@ -3727,7 +2257,7 @@ export async function connectionLocks(
     .where(
       and(
         isNull(integrationPins.userId),
-        spaceId === undefined ? undefined : eq(integrationPins.spaceId, spaceId),
+        inSpaceId === undefined ? undefined : eq(integrationPins.spaceId, inSpaceId),
         arrayOverlaps(integrationPins.connectionIds, [...ids]),
       ),
     );
@@ -3736,7 +2266,7 @@ export async function connectionLocks(
     .from(integrationOrgDefaults)
     .where(
       and(
-        spaceId === undefined ? undefined : eq(integrationOrgDefaults.spaceId, spaceId),
+        inSpaceId === undefined ? undefined : eq(integrationOrgDefaults.spaceId, inSpaceId),
         arrayOverlaps(integrationOrgDefaults.connectionIds, [...ids]),
       ),
     );
@@ -3751,26 +2281,25 @@ export async function connectionLocks(
   return locks;
 }
 
-/** 409 `connection_pinned` while {@link connectionLocks} locks one of `ids`. */
+/** 409 `connection_pinned` while {@link connectionLocks} locks one of `ids` in any space. */
 export async function assertConnectionsUnpinned(
   tx: Tx,
   ids: readonly string[],
   refused: string,
-  spaceId?: string,
 ): Promise<void> {
-  const locks = new Set((await connectionLocks(tx, ids, spaceId)).values());
-  if (locks.has("admin_pin")) {
-    throw conflict(
-      "connection_pinned",
-      `${refused} while an admin has pinned it to one or more agents. Remove it from the pin(s) first.`,
-    );
-  }
-  if (locks.has("org_default")) {
-    throw conflict(
-      "connection_pinned",
-      `${refused} while an org default names it. Remove it from the default first.`,
-    );
-  }
+  const locks = new Set((await connectionLocks(tx, ids)).values());
+  if (locks.has("admin_pin")) throw connectionPinned(refused, "admin_pin");
+  if (locks.has("org_default")) throw connectionPinned(refused, "org_default");
+}
+
+/** 409 `connection_pinned`: `refused`, and which layer to remove the connection from first. */
+function connectionPinned(refused: string, lock: ConnectionLock): ApiError {
+  return conflict(
+    "connection_pinned",
+    lock === "admin_pin"
+      ? `${refused} while an admin has pinned it to one or more agents. Remove it from the pin(s) first.`
+      : `${refused} while an org default names it. Remove it from the default first.`,
+  );
 }
 
 /** Delete one own row `principal` reaches ({@link forgetDeletedConnection}); `null` when none. */
@@ -3815,7 +2344,7 @@ export async function deleteOwnConnection(
   });
 }
 
-const deletedConnectionOwner = {
+export const deletedConnectionOwner = {
   id: integrationConnections.id,
   userId: integrationConnections.userId,
   endUserId: integrationConnections.endUserId,
@@ -3830,65 +2359,57 @@ interface PinNaming {
 }
 
 /** The member pins naming the connections, governance-locked, with the schedules to lock together. */
-async function schedulesByPinNaming(
+export async function schedulesByPinNaming(
   tx: Tx,
   connectionIds: string[],
   ownerIds: string[],
 ): Promise<Map<string, PinNaming>> {
-  const schedulesByPin = new Map<string, PinNaming>();
-  if (connectionIds.length === 0 || ownerIds.length === 0) return schedulesByPin;
-  const pins = await tx
-    .select({ ...pinForgetColumns, userId: integrationPins.userId })
-    .from(integrationPins)
-    .where(
-      and(
-        inArray(integrationPins.userId, ownerIds),
-        arrayOverlaps(integrationPins.connectionIds, connectionIds),
-      ),
-    );
+  const pins = await lockGovernanceOfPinsNaming(tx, connectionIds, ownerIds);
+  const schedulesByPin = new Map<string, PinNaming>(
+    pins.map(({ id, spaceId, integrationId }) => [id, { spaceId, integrationId, scheduleIds: [] }]),
+  );
+  if (pins.length === 0) return schedulesByPin;
+  const scopes = pins.map((pin) => ({
+    space_id: pin.spaceId,
+    package_id: pin.agentPackageId,
+    user_id: pin.userId,
+  }));
+  const rows = await tx
+    .select({
+      id: schedules.id,
+      spaceId: schedules.spaceId,
+      packageId: schedules.packageId,
+      userId: schedules.userId,
+    })
+    .from(schedules)
+    .where(inPinScopes(scopes));
   for (const pin of pins) {
-    const { spaceId, integrationId } = pin;
-    schedulesByPin.set(pin.id, { spaceId, integrationId, scheduleIds: [] });
-  }
-  await lockPinsGovernance(tx, schedulesByPin);
-  for (const pin of pins) {
-    const rows = await tx
-      .select({ id: schedules.id })
-      .from(schedules)
-      .where(
-        and(
-          eq(schedules.spaceId, pin.spaceId),
-          eq(schedules.packageId, pin.agentPackageId),
-          eq(schedules.userId, pin.userId!),
-        ),
-      );
-    schedulesByPin.get(pin.id)!.scheduleIds = rows.map((row) => row.id);
+    schedulesByPin.get(pin.id)!.scheduleIds = rows
+      .filter(
+        (row) =>
+          row.spaceId === pin.spaceId &&
+          row.packageId === pin.agentPackageId &&
+          row.userId === pin.userId,
+      )
+      .map((row) => row.id);
   }
   return schedulesByPin;
 }
 
-/** The schedules `schedulesByPin` holds, as a lock filter; `undefined` for none. */
-function schedulesIn(schedulesByPin: ReadonlyMap<string, PinNaming>): SQL | undefined {
-  const ids = [...schedulesByPin.values()].flatMap((pin) => pin.scheduleIds);
-  return ids.length > 0 ? inArray(schedules.id, ids) : undefined;
+/** The schedules of a member pin of `scopes` (its space, agent and member): one bind parameter. */
+function inPinScopes(
+  scopes: readonly { space_id: string; package_id: string; user_id: string | null }[],
+): SQL {
+  return sql`EXISTS (SELECT 1 FROM jsonb_to_recordset(${JSON.stringify(scopes)}::jsonb)
+    AS lp(space_id text, package_id text, user_id text)
+    WHERE lp.space_id = ${schedules.spaceId} AND lp.package_id = ${schedules.packageId}
+    AND lp.user_id = ${schedules.userId})`;
 }
 
-/**
- * `lockIntegrationGovernance` for each (space, integration), sorted, before any row lock: an armed
- * schedule write takes it before its row, so taken after, it would deadlock.
- */
-async function lockPinsGovernance(
-  tx: Tx,
-  schedulesByPin: ReadonlyMap<string, PinNaming>,
-): Promise<void> {
-  const pairs = new Map(
-    [...schedulesByPin.values()].map((pin) => [`${pin.spaceId}:${pin.integrationId}`, pin]),
-  );
-  const sorted = [...pairs.values()].sort(
-    (a, b) =>
-      compareBinary(a.spaceId, b.spaceId) || compareBinary(a.integrationId, b.integrationId),
-  );
-  for (const pin of sorted) await lockIntegrationGovernance(tx, pin.spaceId, pin.integrationId);
+/** The schedules `schedulesByPin` holds, as a lock filter; `undefined` for none. */
+export function schedulesIn(schedulesByPin: ReadonlyMap<string, PinNaming>): SQL | undefined {
+  const ids = [...schedulesByPin.values()].flatMap((pin) => pin.scheduleIds);
+  return ids.length > 0 ? inArray(schedules.id, ids) : undefined;
 }
 
 /**
@@ -3896,7 +2417,7 @@ async function lockPinsGovernance(
  * schedules {@link planConnectionForget} and an emptied pin leave unnamed. Returns those schedules:
  * the caller removes their jobs once committed (importing the scheduler would close a cycle).
  */
-async function forgetDeletedConnection(
+export async function forgetDeletedConnection(
   tx: Tx,
   row: { id: string; userId: string | null; endUserId: string | null },
   schedulesByPin: ReadonlyMap<string, PinNaming>,
@@ -3908,25 +2429,26 @@ async function forgetDeletedConnection(
     { id: row.id, owner },
     { lock: true, alsoLock: schedulesIn(schedulesByPin) },
   );
-  const unnamed: string[] = [];
-  for (const pin of plan.pins) {
-    // An emptied set drops the pin: only an explicit write pins to none.
-    if (pin.nextConnectionIds.length === 0) {
-      const naming = schedulesByPin.get(pin.id);
-      // A pin created since the read holds no lock yet: taken after the row locks, a deadlock with
-      // a schedule write holding it is detected by Postgres and fails the delete, never a race.
-      if (!naming) await lockIntegrationGovernance(tx, pin.spaceId, pin.integrationId);
-      await tx.delete(integrationPins).where(eq(integrationPins.id, pin.id));
-      const layer = pinLayer(pin, owner.id);
-      const judged = await schedulesLayerMayName(layer, tx);
-      unnamed.push(...(await disableSchedulesLeftUnnamed(tx, layer, judged, "connection_deleted")));
-    } else {
-      await tx
-        .update(integrationPins)
-        .set({ connectionIds: pin.nextConnectionIds, updatedAt: new Date() })
-        .where(eq(integrationPins.id, pin.id));
-    }
-  }
+  // A pin emptied by the delete goes (only an explicit write pins to none). One created since the
+  // read holds no lock yet: taken after the row locks, a deadlock with a schedule write holding it
+  // is detected by Postgres and fails the delete, never a race.
+  await lockIntegrationGovernances(
+    tx,
+    plan.pins.filter((pin) => pin.nextConnectionIds.length === 0 && !schedulesByPin.has(pin.id)),
+  );
+  const emptied = await rewriteConnectionSets(
+    tx,
+    integrationPins,
+    plan.pins,
+    new Map(plan.pins.map((pin) => [pin.id, pin.nextConnectionIds])),
+  );
+  const layers = emptied.map((pin) => pinLayer(pin, owner.id));
+  const mayName = await schedulesLayersMayName(layers, tx);
+  const unnamed = await disableSchedulesLeftUnnamedByLayers(
+    tx,
+    layers.map((layer, index) => ({ layer, scheduleIds: mayName[index]! })),
+    "connection_deleted",
+  );
   for (const schedule of plan.schedules) {
     await tx
       .update(schedules)
@@ -3945,6 +2467,367 @@ async function forgetDeletedConnection(
     ...plan.foreignScheduleIds,
     ...unnamed,
   ];
+}
+
+/** A connection that stops serving one space, and its owner. */
+interface ConnectionLeavingSpace {
+  id: string;
+  owner: Actor;
+  inSpaceId: string;
+}
+
+/**
+ * `leaving` as the row source `lv(id, space_id, user_id)`: one bind parameter whatever its size,
+ * where a list of pairs would spend several per pair.
+ */
+function leavingRows(leaving: readonly ConnectionLeavingSpace[]): SQL {
+  const rows = leaving.map((item) => ({
+    id: item.id,
+    space_id: item.inSpaceId,
+    user_id: item.owner.type === "user" ? item.owner.id : null,
+  }));
+  return sql`jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) AS lv(id uuid, space_id text, user_id text)`;
+}
+
+/** A row of `table` (an admin pin or an org default) naming a connection of `leaving` in its space. */
+function namesLeavingConnection(
+  leaving: readonly ConnectionLeavingSpace[],
+  table: typeof integrationPins | typeof integrationOrgDefaults,
+): SQL {
+  return sql`EXISTS (SELECT 1 FROM ${leavingRows(leaving)}
+    WHERE lv.space_id = ${table.spaceId} AND ${table.connectionIds} @> ARRAY[lv.id])`;
+}
+
+/**
+ * 409 `connection_pinned` while an admin pin or an org default of a space of `leaving` names the
+ * connection leaving it: one check over the whole set. `refused` words the refusal for that space.
+ */
+export async function assertUnpinnedWhereLeaving(
+  tx: Tx,
+  leaving: readonly ConnectionLeavingSpace[],
+  refused: (spaceId: string) => string,
+): Promise<void> {
+  if (leaving.length === 0) return;
+  const [pin] = await tx
+    .select({ spaceId: integrationPins.spaceId })
+    .from(integrationPins)
+    .where(and(isNull(integrationPins.userId), namesLeavingConnection(leaving, integrationPins)))
+    .orderBy(asc(integrationPins.spaceId))
+    .limit(1);
+  if (pin) throw connectionPinned(refused(pin.spaceId), "admin_pin");
+  const [orgDefault] = await tx
+    .select({ spaceId: integrationOrgDefaults.spaceId })
+    .from(integrationOrgDefaults)
+    .where(namesLeavingConnection(leaving, integrationOrgDefaults))
+    .orderBy(asc(integrationOrgDefaults.spaceId))
+    .limit(1);
+  if (orgDefault) throw connectionPinned(refused(orgDefault.spaceId), "org_default");
+}
+
+/**
+ * {@link lockIntegrationGovernances} for the member pins of `ownerIds` naming one of `connectionIds`, in
+ * any space, and for `also`, in one batch: a writer about to lock those connections takes it first, the order a connection delete
+ * takes ({@link schedulesByPinNaming}). A pin created after this read is locked late by
+ * {@link forgetConnectionsInSpaces}: a deadlock with a schedule write is then detected by Postgres.
+ */
+export async function lockGovernanceOfPinsNaming(
+  tx: Tx,
+  connectionIds: readonly string[],
+  ownerIds: readonly string[],
+  also: readonly { spaceId: string; integrationId: string }[] = [],
+) {
+  const pins =
+    connectionIds.length === 0 || ownerIds.length === 0
+      ? []
+      : await tx
+          .select({ ...pinForgetColumns, userId: integrationPins.userId })
+          .from(integrationPins)
+          .where(
+            and(
+              inIds(integrationPins.userId, ownerIds),
+              arrayOverlaps(integrationPins.connectionIds, [...connectionIds]),
+            ),
+          );
+  await lockIntegrationGovernances(tx, [...pins, ...also]);
+  return pins;
+}
+
+/** A connection's key in one space. */
+function leavingKey(spaceId: string, connectionId: string): string {
+  return `${spaceId}\u0000${connectionId}`;
+}
+
+/** Of `leaving`, the items whose owner still reaches the connection in the space: one statement. */
+async function ownerStillReaches(
+  tx: Tx,
+  leaving: readonly ConnectionLeavingSpace[],
+): Promise<Set<ConnectionLeavingSpace>> {
+  const rows = await tx
+    .select({ id: integrationConnections.id, spaceId: sql<string>`lv.space_id` })
+    .from(integrationConnections)
+    .innerJoin(sql`${leavingRows(leaving)}`, sql`lv.id = ${integrationConnections.id}`)
+    .where(usableByItsOwnerIn(sql`lv.space_id`));
+  const reached = new Set(rows.map((row) => leavingKey(row.spaceId, row.id)));
+  return new Set(leaving.filter((item) => reached.has(leavingKey(item.inSpaceId, item.id))));
+}
+
+/**
+ * The connections matching `minted` leaving `spaceIds`, where they are named: a connection scoped
+ * to a space leaves it, an org-scoped one the team spaces and its owner's personal space; of those,
+ * the spaces where a pin, an org default or a schedule names it, the only rows a leaving touches.
+ * One statement, whatever the number of connections and spaces.
+ */
+export async function connectionsLeavingWhereNamed(
+  tx: Tx,
+  minted: SQL,
+  spaceIds: readonly string[],
+): Promise<ConnectionLeavingSpace[]> {
+  const c = integrationConnections;
+  const named = (table: typeof integrationPins | typeof integrationOrgDefaults) =>
+    sql`EXISTS (SELECT 1 FROM ${table} WHERE ${table.spaceId} = ${spaces.id}
+      AND ${table.connectionIds} @> ARRAY[${c.id}])`;
+  const rows = await tx
+    .select({ id: c.id, userId: c.userId, endUserId: c.endUserId, inSpaceId: spaces.id })
+    .from(c)
+    .innerJoin(
+      spaces,
+      and(
+        inIds(spaces.id, spaceIds),
+        or(
+          eq(c.spaceId, spaces.id),
+          and(isNull(c.spaceId), or(isNull(spaces.ownerUserId), eq(spaces.ownerUserId, c.userId))),
+        ),
+      ),
+    )
+    .where(
+      and(
+        minted,
+        or(
+          named(integrationPins),
+          named(integrationOrgDefaults),
+          sql`EXISTS (SELECT 1 FROM ${schedules} WHERE ${schedules.spaceId} = ${spaces.id}
+            AND ${scheduleOverridesName(c.id)})`,
+        ),
+      ),
+    );
+  return rows.flatMap((row) => {
+    const owner = actorFromIds(row.userId, row.endUserId);
+    return owner ? [{ id: row.id, owner, inSpaceId: row.inSpaceId }] : [];
+  });
+}
+
+/**
+ * Connections stop serving spaces (withdrawn from them, or their minting client narrowed), the reach
+ * already written. In each space: the other actors' enabled schedules naming it are disabled, their
+ * overrides kept; when its owner no longer reaches it there either, so are the owner's, and it
+ * leaves the owner's member pins there (an emptied pin goes, disabling the schedules it leaves
+ * unnamed, as a delete does). `ownerReach` `"lost"`: the owner cannot reach it there any more
+ * (its minting client left the space), so nothing is re-checked. Set-based: the statements do not
+ * grow with `leaving` or the pins. Returns the schedules disabled.
+ */
+export async function forgetConnectionsInSpaces(
+  tx: Tx,
+  leaving: readonly ConnectionLeavingSpace[],
+  reason: ScheduleDisabledReason,
+  ownerReach: "lost" | "recheck",
+): Promise<string[]> {
+  if (leaving.length === 0) return [];
+  const kept =
+    ownerReach === "lost"
+      ? new Set<ConnectionLeavingSpace>()
+      : await ownerStillReaches(tx, leaving);
+  const lost = leaving.filter((item) => !kept.has(item));
+  const lostOfUsers = lost.filter((item) => item.owner.type === "user");
+  const pinWhere =
+    lostOfUsers.length > 0
+      ? sql`EXISTS (SELECT 1 FROM ${leavingRows(lostOfUsers)}
+          WHERE lv.user_id = ${integrationPins.userId} AND lv.space_id = ${integrationPins.spaceId}
+          AND ${integrationPins.connectionIds} @> ARRAY[lv.id])`
+      : undefined;
+  const pinColumns = { ...pinForgetColumns, userId: integrationPins.userId };
+  const pinKeys = pinWhere ? await tx.select(pinColumns).from(integrationPins).where(pinWhere) : [];
+  // Governance before the pin and schedule locks, as `schedulesByPinNaming` takes it.
+  await lockIntegrationGovernances(tx, pinKeys);
+  const pins = pinWhere
+    ? await tx
+        .select(pinColumns)
+        .from(integrationPins)
+        .where(pinWhere)
+        .orderBy(
+          asc(integrationPins.packageId),
+          asc(integrationPins.integrationId),
+          asc(integrationPins.id),
+        )
+        .for("update")
+    : [];
+  const pinScopes = pins.map((pin) => ({
+    space_id: pin.spaceId,
+    package_id: pin.agentPackageId,
+    user_id: pin.userId,
+  }));
+  // One id-ordered statement: the schedules naming a connection there, and those an emptied pin
+  // may leave unnamed.
+  const rows = await tx
+    .select({
+      id: schedules.id,
+      spaceId: schedules.spaceId,
+      userId: schedules.userId,
+      endUserId: schedules.endUserId,
+      enabled: schedules.enabled,
+      connectionOverrides: schedules.connectionOverrides,
+    })
+    .from(schedules)
+    .where(
+      or(
+        sql`EXISTS (SELECT 1 FROM ${leavingRows(leaving)} WHERE lv.space_id = ${schedules.spaceId}
+          AND ${scheduleOverridesName(sql`lv.id`)})`,
+        pinScopes.length > 0 ? inPinScopes(pinScopes) : undefined,
+      ),
+    )
+    .orderBy(asc(schedules.id))
+    .for("update");
+  const byKey = new Map(leaving.map((item) => [leavingKey(item.inSpaceId, item.id), item]));
+  const disabled = rows
+    .filter((row) =>
+      Object.values(row.connectionOverrides ?? {})
+        .flat()
+        .some((connectionId) => {
+          const item = byKey.get(leavingKey(row.spaceId, connectionId));
+          if (!item) return false;
+          return kept.has(item) ? isForeignNaming(row, item) : row.enabled;
+        }),
+    )
+    .map((row) => row.id);
+  await disableSchedules(tx, disabled, reason);
+  // A pin drops only its owner's own connections lost there.
+  const lostKeys = new Set(lostOfUsers.map((item) => leavingKey(item.inSpaceId, item.id)));
+  const dropped = (pin: (typeof pins)[number], id: string) =>
+    lostKeys.has(leavingKey(pin.spaceId, id)) &&
+    byKey.get(leavingKey(pin.spaceId, id))!.owner.id === pin.userId;
+  const nextOf = new Map(
+    pins.map((pin) => [pin.id, pin.connectionIds.filter((id) => !dropped(pin, id))]),
+  );
+  const emptied = await rewriteConnectionSets(tx, integrationPins, pins, nextOf);
+  const layers = emptied.map((pin) => pinLayer(pin, pin.userId));
+  const mayName = await schedulesLayersMayName(layers, tx);
+  disabled.push(
+    ...(await disableSchedulesLeftUnnamedByLayers(
+      tx,
+      layers.map((layer, index) => ({ layer, scheduleIds: mayName[index]! })),
+      reason,
+    )),
+  );
+  return [...new Set(disabled)];
+}
+
+/**
+ * Write each row of `rows` (pins or org defaults) its set in `nextOf`, deleting those it empties:
+ * two statements, one bind parameter each. Returns the rows deleted.
+ */
+async function rewriteConnectionSets<R extends { id: string }>(
+  tx: Tx,
+  table: typeof integrationPins | typeof integrationOrgDefaults,
+  rows: readonly R[],
+  nextOf: ReadonlyMap<string, readonly string[]>,
+): Promise<R[]> {
+  const shrunk = rows.filter((row) => nextOf.get(row.id)!.length > 0);
+  if (shrunk.length > 0) {
+    const next = shrunk.map((row) => ({ id: row.id, next: nextOf.get(row.id) }));
+    await tx.execute(sql`UPDATE ${table}
+      SET connection_ids = ARRAY(SELECT jsonb_array_elements_text(u.next))::uuid[], updated_at = now()
+      FROM jsonb_to_recordset(${JSON.stringify(next)}::jsonb) AS u(id uuid, next jsonb)
+      WHERE ${table.id} = u.id`);
+  }
+  const emptied = rows.filter((row) => nextOf.get(row.id)!.length === 0);
+  if (emptied.length > 0) {
+    await tx.delete(table).where(
+      inIds(
+        table.id,
+        emptied.map((row) => row.id),
+      ),
+    );
+  }
+  return emptied;
+}
+
+/** An admin pin or org default a leaving rewrote: its set before and after (empty: it is gone). */
+export interface AdminLayerRewrite {
+  layer: NamingLayer;
+  before: string[];
+  after: string[];
+}
+
+/**
+ * The admin pins and org defaults of the spaces of `leaving` lose the connection leaving each, the
+ * caller holding their governance: an emptied one goes, disabling with `reason` the schedules it
+ * leaves unnamed, and, a floor (an admin pin, an enforced default), those selecting within it. For
+ * a leaving nobody may refuse: a conversion. Returns the schedules disabled and the rows rewritten.
+ */
+export async function dropFromAdminLayers(
+  tx: Tx,
+  leaving: readonly ConnectionLeavingSpace[],
+  reason: ScheduleDisabledReason,
+): Promise<{ disabledScheduleIds: string[]; rewritten: AdminLayerRewrite[] }> {
+  if (leaving.length === 0) return { disabledScheduleIds: [], rewritten: [] };
+  const keys = new Set(leaving.map((item) => leavingKey(item.inSpaceId, item.id)));
+  const rest = (row: { id: string; spaceId: string; connectionIds: string[] }) =>
+    [row.id, row.connectionIds.filter((id) => !keys.has(leavingKey(row.spaceId, id)))] as const;
+  const pins = await tx
+    .select(pinForgetColumns)
+    .from(integrationPins)
+    .where(and(isNull(integrationPins.userId), namesLeavingConnection(leaving, integrationPins)))
+    .orderBy(asc(integrationPins.id))
+    .for("update");
+  const orgDefaults = await tx
+    .select({
+      id: integrationOrgDefaults.id,
+      spaceId: integrationOrgDefaults.spaceId,
+      integrationId: integrationOrgDefaults.integrationId,
+      connectionIds: integrationOrgDefaults.connectionIds,
+      enforce: integrationOrgDefaults.enforce,
+    })
+    .from(integrationOrgDefaults)
+    .where(namesLeavingConnection(leaving, integrationOrgDefaults))
+    .orderBy(asc(integrationOrgDefaults.id))
+    .for("update");
+  const pinsNext = new Map(pins.map(rest));
+  const defaultsNext = new Map(orgDefaults.map(rest));
+  const removed = [
+    ...(await rewriteConnectionSets(tx, integrationPins, pins, pinsNext)).map((pin) => ({
+      layer: pinLayer(pin, null),
+      floor: pin.connectionIds,
+    })),
+    ...(await rewriteConnectionSets(tx, integrationOrgDefaults, orgDefaults, defaultsNext)).map(
+      (row) => ({ layer: orgDefaultLayer(row), floor: row.enforce ? row.connectionIds : [] }),
+    ),
+  ];
+  const mayName = await schedulesLayersMayName(
+    removed.map((item) => item.layer),
+    tx,
+  );
+  const disabled = await disableSchedulesLeftUnnamedByLayers(
+    tx,
+    removed.map((item, index) => ({ layer: item.layer, scheduleIds: mayName[index]! })),
+    reason,
+  );
+  for (const { layer, floor } of removed) {
+    disabled.push(...(await disableSchedulesSelectingWithin(tx, layer, floor)));
+  }
+  return {
+    disabledScheduleIds: [...new Set(disabled)],
+    rewritten: [
+      ...pins.map((pin) => ({
+        layer: pinLayer(pin, null),
+        before: pin.connectionIds,
+        after: pinsNext.get(pin.id)!,
+      })),
+      ...orgDefaults.map((row) => ({
+        layer: orgDefaultLayer(row),
+        before: row.connectionIds,
+        after: defaultsNext.get(row.id)!,
+      })),
+    ],
+  };
 }
 
 /** One of the owner's member pins naming the connection. */
@@ -4044,9 +2927,9 @@ export async function planConnectionForget(
     .filter((row) => scheduleActorIs(row, owner))
     .sort(
       (a, b) =>
-        compareBinary(a.agentPackageId, b.agentPackageId) ||
+        codeUnitOrder(a.agentPackageId, b.agentPackageId) ||
         a.createdAt.getTime() - b.createdAt.getTime() ||
-        compareBinary(a.id, b.id),
+        codeUnitOrder(a.id, b.id),
     );
   return {
     pins: pinRows.map((pin) => ({
@@ -4078,12 +2961,10 @@ export async function planConnectionForget(
   };
 }
 
-/** Code-unit order: the same on every host, where `localeCompare` follows a locale. */
-function compareBinary(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-/** Each connection's shares, in `(connection_id, space_id)` order; an id with none is absent. */
+/**
+ * Each connection's shares (explicit, and the team spaces `all_team_spaces` covers: `sharedInto`),
+ * in `(connection_id, space_id)` order; an id with none is absent.
+ */
 export async function loadConnectionShares(
   executor: DbOrTx,
   ids: readonly string[],
@@ -4091,16 +2972,17 @@ export async function loadConnectionShares(
   const shares = new Map<string, string[]>();
   if (ids.length === 0) return shares;
   const rows = await executor
-    .select({
-      connectionId: integrationConnectionShares.connectionId,
-      spaceId: integrationConnectionShares.spaceId,
-    })
-    .from(integrationConnectionShares)
-    .where(inArray(integrationConnectionShares.connectionId, [...ids]))
-    .orderBy(
-      asc(integrationConnectionShares.connectionId),
-      asc(integrationConnectionShares.spaceId),
-    );
+    .select({ connectionId: integrationConnections.id, spaceId: spaces.id })
+    .from(integrationConnections)
+    .innerJoin(spaces, eq(spaces.orgId, integrationConnections.orgId))
+    .where(
+      and(
+        inArray(integrationConnections.id, [...ids]),
+        isNull(spaces.ownerUserId),
+        sharedInto(spaces.id),
+      ),
+    )
+    .orderBy(asc(integrationConnections.id), asc(spaces.id));
   for (const row of rows) {
     const list = shares.get(row.connectionId);
     if (list) list.push(row.spaceId);
@@ -4131,11 +3013,11 @@ export function connectionViewOf(
   };
 }
 
-/** Where a row reaches for one reader: `shared_here`; for its owner, its shares and origin. */
+/** Where a row reaches for one reader: `shared_here`; for its owner, its reach, access and origin. */
 export function connectionReach(
   row: Pick<
     typeof integrationConnections.$inferSelect,
-    "spaceId" | "originSpaceId" | "shareAllSpaces"
+    "spaceId" | "originSpaceId" | "allTeamSpaces"
   >,
   view: ConnectionView,
 ): ConnectionReach {
@@ -4149,7 +3031,11 @@ export function connectionReach(
     ...(view.owner
       ? {
           shared_space_ids: seen(view.shares),
-          ...(bound === null ? { share_all_spaces: row.shareAllSpaces } : {}),
+          // With the axis off, the spaces reached are exactly the shares.
+          access: {
+            all_team_spaces: row.allTeamSpaces,
+            space_ids: row.allTeamSpaces ? [] : seen(view.shares),
+          },
           origin_space_id: seen([row.originSpaceId])[0] ?? null,
         }
       : {}),
@@ -4290,13 +3176,7 @@ export async function getIntegrationAuthStatuses(
     [packageId],
     [scope.spaceId],
   );
-  const allConnections = await listIntegrationConnections(
-    scope,
-    packageId,
-    caller,
-    orgRole,
-    reconnectMethods(new Map([[packageId, manifest]]), oauthClients),
-  );
+  const allConnections = await listIntegrationConnections(scope, packageId, caller, orgRole);
   const [settings] = await db
     .select({ blocked: spacePackages.blockUserConnections })
     .from(spacePackages)

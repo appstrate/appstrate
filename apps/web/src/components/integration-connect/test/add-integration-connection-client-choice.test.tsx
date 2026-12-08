@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The connect-time client choice is an administrator's: only someone who configures the space reads
- * the client lists, and « Ajouter » (or a row's reconnect) waits for them so a click can ask which
- * client. A member's entry reads nothing and connects at once through the default.
+ * The connect-time client choice is an administrator's: « Ajouter » waits for the space's client
+ * lists so a click can ask which client. A member connects through the list's `default`, and is
+ * refused with the reason where none resolves. A row's reconnect reads the list for an
+ * administrator only.
  */
 
 import { describe, expect, it } from "bun:test";
+import { isValidElement, type ReactNode } from "react";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
+import { integrationClient } from "../../../test/integration-client.ts";
+import type { MenuAction } from "../../../lib/menu-action.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
@@ -17,6 +21,7 @@ const { ConnectionActionsCell } =
 const { memberSpaceClient, renderInSpace, testSpace } =
   await import("../../../test/space-context.ts");
 const { $api } = await import("../../../api/client.ts");
+const { TableRowActions } = await import("../../table-row-actions.tsx");
 const i18nModule = await import("../../../i18n.ts");
 type IntegrationDetailWire = import("../../../hooks/use-integrations.ts").IntegrationDetailWire;
 type ConnectionRow = import("../../../lib/connection-rows.ts").ConnectionRow;
@@ -43,7 +48,16 @@ const DETAIL = {
   ],
 } as unknown as IntegrationDetailWire;
 
-function renderAdd(permissions: string[], { listLoaded = false } = {}) {
+const TWO = [integrationClient("icl_a"), integrationClient("icl_b")];
+const RESOLVED = { client_ref: "icl_a", inherited: true };
+
+function renderAdd(
+  permissions: string[],
+  {
+    listLoaded = false,
+    list = { default: null as typeof RESOLVED | null, data: [] as typeof TWO },
+  } = {},
+) {
   const queryClient = memberSpaceClient([testSpace("spc_a", permissions)]);
   if (listLoaded)
     queryClient.setQueryData(
@@ -53,7 +67,7 @@ function renderAdd(permissions: string[], { listLoaded = false } = {}) {
           header: { "X-Org-Id": "org_1", "X-Space-Id": "spc_a" },
         },
       }).queryKey,
-      { object: "list", hasMore: false, default: null, org_default_ref: null, data: [] },
+      { object: "list", hasMore: false, automatic: null, org_default_ref: null, ...list },
     );
   const html = renderInSpace(
     <AddIntegrationConnection
@@ -74,10 +88,24 @@ const addDisabled = (html: string) =>
   /<button[^>]*\sdisabled=""[^>]*>(?:(?!<\/button>).)*Ajouter une connexion/.test(html);
 
 describe("the connect-time client choice", () => {
-  it("reads no client list for a member, whose « Ajouter » connects at once", () => {
+  it("connects a member through the space's default once the list has answered", () => {
     const { html, listRead } = renderAdd(MEMBER);
-    expect(listRead).toBe(false);
-    expect(addDisabled(html)).toBe(false);
+    expect(listRead).toBe(true);
+    expect(addDisabled(html)).toBe(true);
+    const resolved = renderAdd(MEMBER, {
+      listLoaded: true,
+      list: { default: RESOLVED, data: TWO },
+    });
+    expect(addDisabled(resolved.html)).toBe(false);
+  });
+
+  it("refuses a member, saying why, where several clients serve and none is the default", () => {
+    const { html } = renderAdd(MEMBER, { listLoaded: true, list: { default: null, data: TWO } });
+    expect(addDisabled(html)).toBe(true);
+    expect(html).toContain('data-testid="no-default-oauth-client"');
+    // An administrator is asked which client instead.
+    const admin = renderAdd(ADMIN, { listLoaded: true, list: { default: null, data: TWO } });
+    expect(addDisabled(admin.html)).toBe(false);
   });
 
   it("CONTROL: reads the lists for an administrator and waits for them", () => {
@@ -87,7 +115,8 @@ describe("the connect-time client choice", () => {
   });
 
   it("CONTROL: lets the administrator click once the list has answered", () => {
-    expect(addDisabled(renderAdd(ADMIN, { listLoaded: true }).html)).toBe(false);
+    const list = { default: RESOLVED, data: TWO.slice(0, 1) };
+    expect(addDisabled(renderAdd(ADMIN, { listLoaded: true, list }).html)).toBe(false);
   });
 });
 
@@ -127,6 +156,68 @@ function reconnectReadsList(permissions: string[]): boolean {
   return queryClient.getQueryCache().findAll({ queryKey: ["get", CLIENTS, keyed] }).length > 0;
 }
 
+/**
+ * The reconnect deed of an administrator's row, `clients` being what the server lists for that
+ * reconnect.
+ */
+function reconnectAction(clients: ReturnType<typeof integrationClient>[]): MenuAction | undefined {
+  const queryClient = memberSpaceClient([testSpace("spc_a", ADMIN)]);
+  queryClient.setQueryData(
+    $api.queryOptions("get", CLIENTS, {
+      params: {
+        path: { packageId: PACKAGE, authKey: "primary" },
+        header: { "X-Org-Id": "org_1", "X-Space-Id": "spc_a" },
+        query: { connection_id: CONNECTION.id },
+      },
+    }).queryKey,
+    {
+      object: "list",
+      hasMore: false,
+      default: null,
+      automatic: null,
+      org_default_ref: null,
+      data: clients,
+    },
+  );
+  let actions: MenuAction[] = [];
+  // The menu's items sit in a portal: its deeds are read from the element that draws them.
+  const walk = (node: ReactNode): void => {
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (!isValidElement<Record<string, unknown>>(node)) return;
+    if (node.type === TableRowActions) {
+      actions = (node.props.actions as MenuAction[] | undefined) ?? [];
+      return;
+    }
+    if (typeof node.type === "function") {
+      return walk((node.type as (props: unknown) => ReactNode)(node.props));
+    }
+    walk(node.props.children as ReactNode);
+  };
+  function Probe() {
+    walk(
+      <ConnectionActionsCell
+        connection={{
+          ...CONNECTION,
+          shared_space_ids: ["spc_b", "spc_c"],
+        }}
+        packageId={PACKAGE}
+        authKey="primary"
+        methodReady
+        canCreate
+        canRenew
+        clientChoosable
+        isOwn
+        isAdmin
+        renaming={false}
+        onRename={() => {}}
+      />,
+    );
+    return null;
+  }
+  renderInSpace(<Probe />, { overview: false, queryClient });
+  return actions.find((action) => action.id === "reconnect");
+}
+
 describe("the client choice at reconnect", () => {
   it("reads no client list for a member", () => {
     expect(reconnectReadsList(MEMBER)).toBe(false);
@@ -134,5 +225,14 @@ describe("the client choice at reconnect", () => {
 
   it("CONTROL: reads it for an administrator", () => {
     expect(reconnectReadsList(ADMIN)).toBe(true);
+  });
+
+  it("holds the reconnect, saying why, when the server lists no client for it, and offers it once one is listed", () => {
+    expect(reconnectAction([])).toMatchObject({
+      disabled: true,
+      reason: i18nModule.default.t("settings:integration.connection.reconnectNoClient"),
+    });
+    const listed = integrationClient("icl_b");
+    expect(reconnectAction([listed])).toMatchObject({ disabled: false, reason: undefined });
   });
 });

@@ -84,13 +84,36 @@ describe("its owner's connections under a space allowlist", () => {
     // Org owner, so `integrations:connect` in Gestion too, yet the bearer does not reach it.
     expect((await share(gestion.id)).status).toBe(403);
     expect((await share(owner.defaultSpaceId)).status).toBe(204);
-    const all = await app.request(`/api/me/connections/${id}/shares`, {
-      method: "PUT",
-      headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ share_all_spaces: true }),
-    });
-    expect(all.status).toBe(403);
+    const access = (body: unknown) =>
+      app.request(`/api/me/connections/${id}/access`, {
+        method: "PUT",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    expect((await access({ all_team_spaces: true, space_ids: [] })).status).toBe(403);
+    // Naming a space outside the allowlist through the access door is refused too.
+    expect(
+      (await access({ all_team_spaces: false, space_ids: [owner.defaultSpaceId, gestion.id] }))
+        .status,
+    ).toBe(403);
     expect(await sharedSpaces()).toEqual([owner.defaultSpaceId]);
+  });
+
+  it("answers the access with the shares outside its allowlist kept but not named", async () => {
+    const id = await seedConnection(null, "Work");
+    await db.insert(integrationConnectionShares).values([
+      { connectionId: id, spaceId: owner.defaultSpaceId, orgId: owner.orgId },
+      { connectionId: id, spaceId: gestion.id, orgId: owner.orgId },
+    ]);
+    const res = await app.request(`/api/me/connections/${id}/access`, {
+      method: "PUT",
+      headers: { ...ownerBearer(), "Content-Type": "application/json" },
+      body: JSON.stringify({ all_team_spaces: false, space_ids: [] }),
+    });
+
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(await res.json()).toEqual({ all_team_spaces: false, space_ids: [] });
+    expect(await sharedSpaces()).toEqual([gestion.id]);
   });
 
   it("withdraws a connection from no space outside its allowlist, though it owns the connection", async () => {

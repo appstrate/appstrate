@@ -1,18 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { toast } from "sonner";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { integrationIdOfField } from "../lib/connection-choice";
-import { useSpaces, useSpacesOf } from "./use-spaces";
+import { useSpaces } from "./use-spaces";
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { parseScopedName } from "@appstrate/core/naming";
 import { $api, client, type paths } from "../api/client";
+import type { components } from "../api/schema";
 import { useCurrentSpaceId } from "./use-current-space";
 import { agentsKeys, invalidatePaths, packageKeys } from "../lib/query-keys";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { useOrgOnlyScope } from "./use-org-scope";
 import { splitPackageRef } from "../lib/package-paths";
-import { activationGate, mayRemoveFromSpace, type ActivationGate } from "../lib/catalogue-gates";
+import type { ReachAccess } from "../lib/reach-axes";
+import {
+  activationGate,
+  audienceAsked,
+  catalogueDeeds,
+  mayOpenAudience,
+  offerUnset,
+  runsIn,
+  type ActivationGate,
+} from "../lib/catalogue-gates";
 
 /** `GET /api/library`: every package and where it is PLACED. The space form (`/api/spaces/{id}/library`) is the same shape narrowed to one space. */
 export type LibraryResponse =
@@ -50,15 +61,6 @@ function useSpaceLibrary(options: { enabled?: boolean } = {}) {
       refetchOnWindowFocus: true,
     },
   );
-}
-
-/** The placement of `pkg` in `spaceId`, or `undefined` when it sits elsewhere. */
-function placementIn(
-  pkg: Pick<LibraryPackageItem, "placements">,
-  spaceId: string | null | undefined,
-): LibraryPlacement | undefined {
-  if (!spaceId) return undefined;
-  return pkg.placements.find((placement) => placement.space_id === spaceId);
 }
 
 /**
@@ -116,22 +118,63 @@ export function invalidateLibraries(qc: QueryClient) {
 }
 
 /** Activation changes affect the library and every space's package/agent cache. */
+export function invalidatePackageActivation(qc: QueryClient): Promise<unknown> {
+  return Promise.all([
+    invalidateLibraries(qc),
+    qc.invalidateQueries({ queryKey: packageKeys.all }),
+    qc.invalidateQueries({ queryKey: agentsKeys.all }),
+    invalidateIntegrationQueries(qc),
+  ]);
+}
+
 export function useInvalidatePackageActivation() {
   const qc = useQueryClient();
-  return () => {
-    void invalidateLibraries(qc);
-    void qc.invalidateQueries({ queryKey: packageKeys.all });
-    void qc.invalidateQueries({ queryKey: agentsKeys.all });
-    void invalidateIntegrationQueries(qc);
-  };
+  return () => void invalidatePackageActivation(qc);
+}
+
+type ActivationWarning = components["schemas"]["ActivationWarning"];
+
+/** Spelled out so the locale test sees every key: one space, or the spaces an access switched on. */
+const INACTIVE_KEY = {
+  here: { required: "catalogue.inactiveRequired", optional: "catalogue.inactiveOptional" },
+  across: {
+    required: "catalogue.inactiveRequiredAcross",
+    optional: "catalogue.inactiveOptionalAcross",
+  },
+} as const;
+
+/**
+ * One toast per integration an activation left the agent on without, as the activation door says
+ * it. `across`: the warnings of several spaces, which name none; required in one is required.
+ */
+export function toastInactiveIntegrations(
+  t: TFunction<"settings">,
+  packageId: string,
+  warnings: readonly Pick<ActivationWarning, "field" | "required">[],
+  { across = false }: { across?: boolean } = {},
+) {
+  const required = new Map<string, boolean>();
+  for (const warning of warnings) {
+    required.set(warning.field, (required.get(warning.field) ?? false) || warning.required);
+  }
+  const keys = INACTIVE_KEY[across ? "across" : "here"];
+  for (const [field, needed] of required) {
+    toast.warning(
+      t(needed ? keys.required : keys.optional, {
+        agent: packageId,
+        integration: integrationIdOfField(field),
+      }),
+    );
+  }
 }
 
 /**
  * Activate / deactivate a package in one space, for every package family (`POST /api/spaces/{id}/packages`,
  * `DELETE .../{scope}/{name}`). `active: true` upserts (places, sharing from home when allowed) and
  * switches on; `false` switches off and keeps the row and its settings.
+ * `chained` leaves the refresh and the failure to a caller chaining several writes.
  */
-export function useSetPackageActive() {
+export function useSetPackageActive({ chained }: { chained?: true } = {}) {
   const { t } = useTranslation("settings");
   const qc = useQueryClient();
   const invalidate = useInvalidatePackageActivation();
@@ -172,16 +215,7 @@ export function useSetPackageActive() {
       });
       return data?.warnings;
     },
-    onSuccess: (warnings, { packageId }) => {
-      for (const warning of warnings ?? []) {
-        toast.warning(
-          t(warning.required ? "catalogue.inactiveRequired" : "catalogue.inactiveOptional", {
-            agent: packageId,
-            integration: integrationIdOfField(warning.field),
-          }),
-        );
-      }
-    },
+    onSuccess: (warnings, { packageId }) => toastInactiveIntegrations(t, packageId, warnings ?? []),
     onMutate: async ({ spaceId, packageId, active }) => {
       // The space library holds the working space only.
       const keys: ReadonlyArray<readonly unknown[]> = [
@@ -203,12 +237,13 @@ export function useSetPackageActive() {
         if (snapshot) qc.setQueryData(key, snapshot);
       }
     },
-    onSettled: invalidate,
+    onSettled: chained ? undefined : invalidate,
+    meta: chained ? { errorHandledByCaller: true } : undefined,
   });
 }
 
 /** `packageId`'s row in a library snapshot, of any type. */
-function libraryRow(
+export function libraryRow(
   library: Pick<LibraryResponse, "packages"> | undefined,
   packageId: string,
 ): LibraryPackageItem | undefined {
@@ -220,34 +255,49 @@ function libraryRow(
 }
 
 /**
- * One package's placement switches (`usePlacementDeeds` turns them into deeds), over every space
- * of `/api/library` with `spanning`, else the working space's library: `activateIn` (off or not
- * placed, and the reader may switch it on), `deactivateIn` (runs, and may be switched off),
- * `removeFrom` (a share the reader may take out). In the library's space order.
+ * What `/api/library` says to the reader across spaces: `audience`, « Gérer l'accès… » is theirs
+ * (`mayOpenAudience`, the one criterion of the page's menu and its availability card);
+ * `activatable`, somewhere it does not run they may switch it on; `activatableIn` and
+ * `deactivatableIn`, the spaces a switch acts in at once (one where activating asks the audience
+ * first is « Accès »'s, {@link audienceAsked}). `enabled: false` reads nothing: all are empty.
  */
-export function usePackageActivationInSpaces(
-  packageId: string,
-  { spanning }: { spanning: boolean },
-) {
-  const setActive = useSetPackageActive();
-  const workingSpaceId = useCurrentSpaceId();
-  const { data: orgLibrary } = useCatalogueLibrary({ enabled: spanning });
-  const { data: spaceLibrary } = useSpaceLibrary({ enabled: !spanning });
-  const library = spanning ? orgLibrary : spaceLibrary;
-  const row = libraryRow(library, packageId);
-  const spaceIds = !row
-    ? []
-    : spanning
-      ? (library?.spaces ?? []).map((space) => space.id)
-      : workingSpaceId
-        ? [workingSpaceId]
-        : [];
-  const targets = useSpacesOf(spaceIds);
-  const runsIn = (spaceId: string) => placementIn(row!, spaceId)?.state === "active";
+export function usePackageAcrossSpaces(packageId: string, { enabled = true } = {}) {
+  const { data, isLoading } = useCatalogueLibrary({ enabled });
+  const { data: spaces } = useSpaces();
+  const row = enabled ? libraryRow(data, packageId) : undefined;
+  const spacesWhere = (switches: (row: LibraryPackageItem, spaceId: string) => boolean) =>
+    row ? (spaces ?? []).filter((space) => switches(row, space.id)) : [];
   return {
-    activateIn: targets.filter(({ id }) => !runsIn(id) && activationGate(row!, id, true).allowed),
-    deactivateIn: targets.filter(({ id }) => runsIn(id) && activationGate(row!, id, false).allowed),
-    removeFrom: targets.filter(({ id }) => mayRemoveFromSpace(row!, id)),
+    loading: isLoading,
+    audience: !!row && mayOpenAudience(row),
+    activatable:
+      !!row &&
+      row.activation.some(
+        ({ spaceId }) => !runsIn(row, spaceId) && activationGate(row, spaceId, true).allowed,
+      ),
+    activatableIn: spacesWhere((pkg, spaceId) => {
+      const gate = activationGate(pkg, spaceId, true);
+      return !runsIn(pkg, spaceId) && gate.allowed && !audienceAsked(pkg, gate, pkg);
+    }),
+    deactivatableIn: spacesWhere(
+      (pkg, spaceId) => runsIn(pkg, spaceId) && activationGate(pkg, spaceId, false).allowed,
+    ),
+  };
+}
+
+/**
+ * The working space's deeds on one package, from its library: `deactivatable` (runs here and may
+ * be switched off) and `removable` (the catalogue's « Retirer »: a share the reader may take out,
+ * unless an offer would place it again). `setActive` performs a switch.
+ */
+export function usePackagePlacement(packageId: string, { enabled = true } = {}) {
+  const setActive = useSetPackageActive();
+  const here = useCurrentSpaceId();
+  const { data } = useSpaceLibrary({ enabled });
+  const row = enabled ? libraryRow(data, packageId) : undefined;
+  return {
+    deactivatable: !!row && !!here && runsIn(row, here) && activationGate(row, here, false).allowed,
+    removable: !!row && catalogueDeeds(row, here).revokeHere,
     setActive: (spaceId: string, active: boolean, options?: { onSuccess?: () => void }) =>
       setActive.mutate({ spaceId, packageId, active }, options),
     pending: setActive.isPending,
@@ -265,21 +315,31 @@ export function usePackageActivation(
   const spaceRow = libraryRow(library, packageId);
   const { data: spaces } = useSpaces();
   const personal = !!spaces?.find((space) => space.id === spaceId)?.personal;
-  // A team space not holding the package lacks it from its library: the org-wide library's
-  // per-space `activation` verdict answers then. A personal space holds only what it creates
-  // and what the organization offers, so the package's absence there is the refusal.
+  // A team space lacking the package answers from the org-wide verdicts; a personal space's
+  // absence is the refusal. The org-wide row is read only while the audience may be asked.
+  const activeHere = !!spaceRow && runsIn(spaceRow, spaceId);
+  const audienceOpen = !spaceRow || offerUnset(spaceRow);
   const { data: orgLibrary, isLoading: orgLoading } = useCatalogueLibrary({
-    enabled: enabled && !!library && !spaceRow && !personal,
+    enabled: enabled && !!library && !activeHere && audienceOpen,
   });
-  const row = spaceRow ?? (personal ? undefined : libraryRow(orgLibrary, packageId));
+  const orgRow = libraryRow(orgLibrary, packageId);
+  const row = spaceRow ?? (personal ? undefined : orgRow);
   const gate: ActivationGate | null =
     spaceId && row
       ? activationGate(row, spaceId, true)
       : personal && library && !spaceRow
         ? { allowed: false, refusal: "notOffered" }
         : null;
+  const subject = orgRow ?? spaceRow;
+  const audience =
+    subject && gate && audienceAsked(subject, gate, orgRow)
+      ? { id: subject.id, name: subject.name }
+      : null;
   return {
-    mayActivate: !!gate?.allowed,
+    /** Off here, and the reader may switch it on. */
+    mayActivate: !activeHere && !!gate?.allowed,
+    /** The package « Accès » asks about first (`audienceAsked`), else `null`. */
+    audience,
     /** Why the server refuses; `null` when allowed or no verdict names a reason. */
     refusal: gate?.refusal ?? null,
     /** The libraries that decide `mayActivate` are still loading: a refusal is not known yet. */
@@ -291,43 +351,28 @@ export function usePackageActivation(
   };
 }
 
-/** How an offer to the organization reaches the spaces holding no row of their own. */
-export type OrgOfferMode = NonNullable<LibraryPackageItem["org_offer"]>;
-
 /**
- * Offers `packageId` to the organization in `mode` (`PUT …/org-offer`) and answers its `warnings[]`
- * (the integrations an offered agent declares that the organization does not offer), or withdraws
- * the offer when `mode` is `null` (`DELETE`).
+ * Replaces the access of `packageId` (`PUT …/access`) and answers the access now in force with
+ * the offer's `warnings[]`. Both axes off with no space is no access: the offer is withdrawn.
  */
-export async function setOrgOffer(packageId: string, mode: OrgOfferMode | null) {
-  const params = { params: { path: splitPackageRef(packageId) } };
-  if (!mode) {
-    await client.DELETE("/api/packages/{scope}/{name}/org-offer", params);
-    return [];
-  }
-  const { data } = await client.PUT("/api/packages/{scope}/{name}/org-offer", {
-    ...params,
-    body: { org_offer: mode },
+export async function setPackageAccess(packageId: string, access: ReachAccess) {
+  const { data } = await client.PUT("/api/packages/{scope}/{name}/access", {
+    params: { path: splitPackageRef(packageId) },
+    body: {
+      all_personal_spaces: access.all_personal_spaces,
+      all_team_spaces: access.all_team_spaces,
+      space_ids: access.space_ids,
+    },
   });
-  return data?.warnings ?? [];
+  return data;
 }
 
-/** The offer changes where the package runs in every space without a row of its own: both libraries and every package cache refresh. */
-export function useSetOrgOffer() {
-  const invalidate = useInvalidatePackageActivation();
-  return useMutation({
-    mutationFn: ({ packageId, mode }: { packageId: string; mode: OrgOfferMode | null }) =>
-      setOrgOffer(packageId, mode),
-    onSettled: invalidate,
-  });
-}
-
-/** Offers each package of `requests` in turn (one `PUT …/org-offer` each), then refreshes like {@link useSetOrgOffer}. */
+/** Widens each package of `requests` in turn (one `PUT …/access` each), then refreshes every package cache. */
 export function useOfferOrgClosure() {
   const invalidate = useInvalidatePackageActivation();
   return useMutation({
-    mutationFn: async (requests: { packageId: string; mode: OrgOfferMode }[]) => {
-      for (const { packageId, mode } of requests) await setOrgOffer(packageId, mode);
+    mutationFn: async (requests: { packageId: string; access: ReachAccess }[]) => {
+      for (const { packageId, access } of requests) await setPackageAccess(packageId, access);
     },
     onSettled: invalidate,
   });

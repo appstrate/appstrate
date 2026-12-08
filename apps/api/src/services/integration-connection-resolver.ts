@@ -993,18 +993,6 @@ export interface InactiveDeclaredIntegration {
 }
 
 /**
- * Per manifest (input order), the declared integrations not active in `spaceId` — the input of
- * the run gate's `integration_not_active` (an error when `required`), inert ones skipped as the
- * gate skips them. Published dependency pins and activation states are read in batches across the list.
- */
-export async function inactiveDeclaredIntegrations(
-  agentManifests: readonly Record<string, unknown>[],
-  scope: SpaceScope,
-): Promise<InactiveDeclaredIntegration[][]> {
-  return inactiveAmong(await usedIntegrations(agentManifests, scope.orgId), scope.spaceId);
-}
-
-/**
  * Per manifest (input order), the requirements of the integrations a run of it uses: those it
  * declares whose manifest loads at the version it pins, inert ones skipped as the run gate skips
  * them. Published dependency pins are read in one batch across the list.
@@ -1020,7 +1008,10 @@ export async function usedIntegrations(
   return perAgent.map((reqs) => reqs.filter((req) => !isInert(req)));
 }
 
-/** Per agent, the {@link usedIntegrations} not active in `spaceId`, with the agent's `required` flag. */
+/**
+ * Per agent, the {@link usedIntegrations} not active in `spaceId`, with the agent's `required` flag:
+ * the input of the run gate's `integration_not_active` (an error when `required`).
+ */
 export async function inactiveAmong(
   used: readonly (readonly IntegrationRequirement[])[],
   spaceId: string,
@@ -1034,12 +1025,14 @@ export async function inactiveAmong(
   );
 }
 
-/** Per manifest, the ids of {@link inactiveDeclaredIntegrations} the agent declares `required`. */
+/** Per manifest, the ids of its {@link inactiveAmong} integrations it declares `required`. */
 export async function inactiveRequiredIntegrationIds(
   agentManifests: readonly Record<string, unknown>[],
   scope: SpaceScope,
 ): Promise<string[][]> {
-  return (await inactiveDeclaredIntegrations(agentManifests, scope)).map(requiredIds);
+  return (
+    await inactiveAmong(await usedIntegrations(agentManifests, scope.orgId), scope.spaceId)
+  ).map(requiredIds);
 }
 
 /** The ids of the `required` ones among an agent's inactive integrations: they refuse its launch. */

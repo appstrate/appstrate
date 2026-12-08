@@ -12,7 +12,6 @@ import { packages, packageVersions } from "@appstrate/db/schema";
 import { truncateAll } from "../../helpers/db.ts";
 import { seedPackage, seedPackageVersion } from "../../helpers/seed.ts";
 import { createTestContext } from "../../helpers/auth.ts";
-import { PENDING_DATA_SCRIPTS } from "../../../src/lib/boot-guards/pending-data-scripts.ts";
 import {
   parseArguments,
   runRenameDefaultScopes,
@@ -54,9 +53,11 @@ async function storedOf(id: string): Promise<{ draft: Manifest; version: Manifes
 
 const run = (apply: boolean) => runRenameDefaultScopes({ apply, out: () => {} });
 
-/** The boot guard's own count of what the script has left to do. */
-const pending = () =>
-  PENDING_DATA_SCRIPTS.find((entry) => entry.script.includes("/0063-"))!.pending(db);
+/** What the script has left to rewrite, from its own dry run. */
+const pending = async () => {
+  const left = await run(false);
+  return left.package_versions.length + left.packages.length;
+};
 
 describe("0063 — default_scopes becomes required_scopes", () => {
   beforeEach(async () => {
@@ -74,7 +75,7 @@ describe("0063 — default_scopes becomes required_scopes", () => {
       }),
     );
     const before = await storedOf(id);
-    // The guard counts the draft and the published version.
+    // The draft and the published version.
     expect(await pending()).toBe(2);
 
     const result = await run(true);

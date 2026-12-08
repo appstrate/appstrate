@@ -14,6 +14,9 @@ import { render } from "../../../test/render.tsx";
 import type { IntegrationDetailWire } from "../../../hooks/use-integrations.ts";
 import { AddIntegrationConnection } from "../add-integration-connection.tsx";
 
+const { memberSpaceClient, renderInSpace, testSpace } =
+  await import("../../../test/space-context.ts");
+
 await i18nReady;
 await i18n.changeLanguage("fr");
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
@@ -43,6 +46,21 @@ function renderAdd(rights: { canConfigure: boolean; canConnect: boolean }) {
   );
 }
 
+/** Rendered with `spc_a` as the working space, personal (the caller's own) or a team space. */
+function renderIn(personal: boolean) {
+  const space = { ...testSpace("spc_a", ["integrations:read"]), personal };
+  return renderInSpace(
+    <AddIntegrationConnection
+      packageId="@acme/gmail"
+      detail={DETAIL}
+      onConfigure={() => {}}
+      canConfigure={false}
+      canConnect
+    />,
+    { overview: false, queryClient: memberSpaceClient([space]) },
+  );
+}
+
 describe("adding a connection to an oauth2 integration without a client", () => {
   it("tells a member an administrator must register one", () => {
     const html = renderAdd({ canConfigure: false, canConnect: true });
@@ -54,5 +72,17 @@ describe("adding a connection to an oauth2 integration without a client", () => 
     const html = renderAdd({ canConfigure: true, canConnect: true });
     expect(html).not.toContain('data-testid="no-oauth-client"');
     expect(html).toContain(i18n.t("integration.presentation.configureAuth", { ns: "settings" }));
+  });
+
+  it("says no client reaches the caller's personal space and an administrator can open it up", () => {
+    const html = renderIn(true);
+    expect(html).toContain(i18n.t("integration.auth.noClientHintPersonal", { ns: "settings" }));
+    expect(html).not.toContain(i18n.t("integration.auth.noClientHint", { ns: "settings" }));
+  });
+
+  it("CONTROL: keeps the registration sentence in a team space", () => {
+    const html = renderIn(false);
+    expect(html).toContain(i18n.t("integration.auth.noClientHint", { ns: "settings" }));
+    expect(html).not.toContain(i18n.t("integration.auth.noClientHintPersonal", { ns: "settings" }));
   });
 });

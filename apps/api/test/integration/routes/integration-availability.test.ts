@@ -64,7 +64,7 @@ interface Availability {
   via: string;
   state: string;
   shared_by: { user_id: string; name: string } | null;
-  org_offer: "available" | "on_by_default" | null;
+  access: { all_personal_spaces: boolean; all_team_spaces: boolean; space_ids: string[] };
   org_offerable: boolean;
   active_by_default: boolean;
 }
@@ -83,7 +83,7 @@ async function read(as: TestContext, id: string) {
     packages: {
       integration: {
         id: string;
-        org_offer: "available" | "on_by_default" | null;
+        access: { all_personal_spaces: boolean; all_team_spaces: boolean; space_ids: string[] };
         org_offerable: boolean;
         active_by_default: boolean;
         placements: {
@@ -101,7 +101,7 @@ async function read(as: TestContext, id: string) {
     via: placement.via,
     state: placement.state,
     shared_by: placement.shared_by,
-    org_offer: entry.org_offer,
+    access: entry.access,
     org_offerable: entry.org_offerable,
     active_by_default: entry.active_by_default,
   };
@@ -133,7 +133,11 @@ beforeEach(async () => {
 describe("GET /api/integrations/{packageId} — availability", () => {
   it("reads `home` for an integration homed in the space", async () => {
     const a = await read(ctx, HOMED);
-    expect(a).toMatchObject({ via: "home", shared_by: null, org_offer: null });
+    expect(a).toMatchObject({
+      via: "home",
+      shared_by: null,
+      access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
+    });
   });
 
   it("reads `shared`, with who shared it, for an integration homed elsewhere", async () => {
@@ -147,9 +151,13 @@ describe("GET /api/integrations/{packageId} — availability", () => {
   });
 
   it("reads `organization` and `active` for an offer with no row of the space's own", async () => {
-    await seedOrgOffer(ctx.orgId, OFFERED, "on_by_default");
+    await seedOrgOffer(ctx.orgId, OFFERED);
     const a = await read(ctx, OFFERED);
-    expect(a).toMatchObject({ via: "organization", state: "active", org_offer: "on_by_default" });
+    expect(a).toMatchObject({
+      via: "organization",
+      state: "active",
+      access: { all_personal_spaces: true, all_team_spaces: true, space_ids: [] },
+    });
   });
 
   it("reads `inactive` once the space has switched the integration off", async () => {
@@ -162,7 +170,11 @@ describe("GET /api/integrations/{packageId} — availability", () => {
     // `placed_by_offer` row left behind after the offer was withdrawn.
     await seedSpacePackage(ctx.defaultSpaceId, OFFERED, { enabled: true, placedByOffer: true });
     const a = await read(ctx, OFFERED);
-    expect(a).toMatchObject({ via: "shared", state: "active", org_offer: null });
+    expect(a).toMatchObject({
+      via: "shared",
+      state: "active",
+      access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
+    });
   });
 
   it("404s on an integration homed in another space and placed nowhere else", async () => {
@@ -172,7 +184,7 @@ describe("GET /api/integrations/{packageId} — availability", () => {
 
   it("gives an owner the offer verdict", async () => {
     // An offer already stands, so withdrawing it needs no published version.
-    await seedOrgOffer(ctx.orgId, OFFERED, "on_by_default");
+    await seedOrgOffer(ctx.orgId, OFFERED);
     const a = await read(ctx, OFFERED);
     expect(a.org_offerable).toBe(true);
   });
@@ -211,7 +223,7 @@ describe("GET /api/integrations/{packageId} — availability", () => {
       source: "system",
       draftManifest: manifestFor(id),
     });
-    await seedOrgOffer(ctx.orgId, id, "on_by_default");
+    await seedOrgOffer(ctx.orgId, id);
     expect((await read(ctx, id)).via).toBe("organization");
     const res = await app.request(`/api/integrations/${id}/settings`, {
       method: "PATCH",
@@ -225,7 +237,7 @@ describe("GET /api/integrations/{packageId} — availability", () => {
   });
 
   it("answers the same on PATCH …/settings, which returns the same resource", async () => {
-    await seedOrgOffer(ctx.orgId, OFFERED, "on_by_default");
+    await seedOrgOffer(ctx.orgId, OFFERED);
     const get = await app.request(`/api/integrations/${OFFERED}`, { headers: authHeaders(ctx) });
     const patch = await app.request(`/api/integrations/${OFFERED}/settings`, {
       method: "PATCH",
@@ -241,15 +253,15 @@ describe("GET /api/integrations/{packageId} — availability", () => {
 
 describe("GET /api/integrations/{packageId} — the same availability through every credential", () => {
   beforeEach(async () => {
-    await seedOrgOffer(ctx.orgId, OFFERED, "on_by_default");
+    await seedOrgOffer(ctx.orgId, OFFERED);
   });
 
   /** The placement half of `availability`: what a credential's ceiling cannot change. */
-  const placementOf = ({ via, state, shared_by, org_offer }: Availability) => ({
+  const placementOf = ({ via, state, shared_by, access }: Availability) => ({
     via,
     state,
     shared_by,
-    org_offer,
+    access,
   });
 
   it("answers the chat's loopback bearer what it answers the session", async () => {

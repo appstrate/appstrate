@@ -30,8 +30,14 @@ export {
 } from "./member-role-policy.ts";
 
 export type { WebhookInfo, WebhookCreateResponse, WebhookDelivery } from "./webhooks.ts";
-import type { AgentIntegrationEntry, ConnectionAction, ConnectionScope } from "./integrations.ts";
-export { CONNECTION_ACTIONS, CONNECTION_SCOPES } from "./integrations.ts";
+import type {
+  AgentIntegrationEntry,
+  ConnectionAction,
+  ConnectionScope,
+  ReachAccessWire,
+  TeamReachAccessWire,
+} from "./integrations.ts";
+export { CONNECTION_ACTIONS, CONNECTION_SCOPES, OAUTH_CLIENT_ACTIONS } from "./integrations.ts";
 export type {
   AccessibleIntegrationConnection,
   AgentIntegrationEntry,
@@ -47,6 +53,9 @@ export type {
   IntegrationManifestView,
   IntegrationOAuthClient,
   IntegrationOrgDefault,
+  OAuthClientAction,
+  ReachAccessWire,
+  TeamReachAccessWire,
   IntegrationPin,
   IntegrationSummary,
 } from "./integrations.ts";
@@ -572,7 +581,8 @@ export interface MeConnectionEntry {
   scope: ConnectionScope;
   /** Spaces whose members may use it. */
   shared_spaces: { id: string; name: string }[];
-  share_all_spaces?: boolean;
+  /** Its access as `PUT …/access` takes it (the chosen spaces within the credential's binding). */
+  access: TeamReachAccessWire;
   /** Actions the caller may take on this connection. */
   allowed_actions: ConnectionAction[];
   /** Spaces the caller may share this connection into. */
@@ -673,7 +683,8 @@ export interface PackageAvailability {
   via: "home" | "shared" | "system" | "organization";
   state: "active" | "inactive" | "none";
   shared_by: { user_id: string; name: string } | null;
-  org_offer: "available" | "on_by_default" | null;
+  /** Its whole access as `PUT …/access` takes it: the offer's axes and the chosen team spaces. */
+  access: ReachAccessWire;
   org_offerable: boolean;
   /** A system package the deployment activates in every space: it takes no offer. */
   active_by_default: boolean;

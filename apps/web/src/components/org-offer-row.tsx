@@ -1,169 +1,70 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { cn } from "@appstrate/ui/cn";
-import { useSetOrgOffer, type OrgOfferMode } from "../hooks/use-library";
-import { offerChangeStep, type OfferChoice } from "../lib/org-offer-change";
-import { OptionSelect } from "./app-ui/option-select";
-import { ConfirmModal } from "./confirm-modal";
-import { OrgOfferClosureDialog } from "./org-offer-closure-dialog";
-import type { OfferWarning } from "../lib/org-offer-closure";
-
-/** Same box for the two rows. */
-const ROW_CLASS =
-  "border-border flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm";
+import { Button } from "@appstrate/ui/components/button";
+import type { LibraryPackageItem } from "../hooks/use-library";
+import { useUrlModal } from "../hooks/use-url-modal";
+import { SkeletonLine } from "./skeleton-line";
+import { mayOpenAudience } from "../lib/catalogue-gates";
+import { hasOrgAxis } from "../lib/reach-axes";
+import { reachSummaryText } from "../lib/reach-summary";
+import { ACCESS_PARAM } from "./package-audience/audience-dialog";
 
 /**
- * The row's markup: the package's offer to the organization and the choice of its mode.
- * `onChange` is `undefined` when the reader may see the offer, not change it.
+ * « Qui peut l'utiliser · <espaces personnels> · <espaces d'équipe> »: the package's audience, with
+ * « Modifier » opening « Accès » (`?access=`, the dialog the page's Actions menu mounts) for a
+ * reader who may change it (`mayOpenAudience`); read-only for anyone else. The caller decides
+ * whether the line stands (`audienceLineShown`).
  */
-function OrgOfferChoiceRow({
-  name,
-  choice,
-  pending,
-  onChange,
-  className,
-}: {
-  name: string;
-  className?: string;
-  choice: OfferChoice;
-  pending: boolean;
-  onChange: ((next: OfferChoice) => void) | undefined;
-}) {
+export function OrgOfferRow({ item }: { item: LibraryPackageItem }) {
   const { t } = useTranslation("settings");
-  const labels: Record<OfferChoice, string> = {
-    none: t("catalogue.orgOffer.modeNone"),
-    available: t("catalogue.orgOffer.modeAvailable"),
-    on_by_default: t("catalogue.orgOffer.modeOnByDefault"),
-  };
-  const help =
-    choice === "available"
-      ? t("catalogue.orgOffer.helpAvailable")
-      : choice === "on_by_default"
-        ? t("catalogue.orgOffer.helpOnByDefault")
-        : t("catalogue.orgOffer.helpNone");
+  const access = useUrlModal(ACCESS_PARAM);
+  const editable = mayOpenAudience(item);
+  const defaultActive = item.active_by_default && !hasOrgAxis(item.access);
+  const summary = reachSummaryText(t, item.access, t("reach.summary.homeOnly"));
   return (
-    <div className={cn(ROW_CLASS, className)}>
+    <div
+      className="border-border flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm"
+      data-testid="package-audience-row"
+    >
       <div className="min-w-0">
-        <p className="font-medium">{t("catalogue.orgOffer.label")}</p>
-        <p className="text-muted-foreground mt-0.5 text-xs">{help}</p>
+        {defaultActive ? (
+          <>
+            <p className="font-medium">{t("catalogue.orgOffer.defaultActive")}</p>
+            <p className="text-muted-foreground mt-0.5 text-xs">
+              {t("catalogue.orgOffer.defaultActiveHelp")}
+            </p>
+          </>
+        ) : (
+          <p>
+            <span className="text-muted-foreground">{t("audience.label")} · </span>
+            <span className="font-medium">{summary}</span>
+          </p>
+        )}
       </div>
-      {onChange ? (
-        <OptionSelect
-          value={choice}
-          onValueChange={(next) => onChange(next as OfferChoice)}
-          disabled={pending}
-          aria-label={t("catalogue.orgOffer.switch", { package: name })}
-          className="w-56 shrink-0"
-          options={(["none", "available", "on_by_default"] as const).map((value) => ({
-            value,
-            label: labels[value],
-          }))}
-        />
-      ) : (
-        <span className="shrink-0 font-medium">{labels[choice]}</span>
+      {editable && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="shrink-0"
+          aria-label={t("audience.edit", { package: item.name || item.id })}
+          onClick={() => access.open(item.id)}
+        >
+          {t("audience.editAction")}
+        </Button>
       )}
     </div>
   );
 }
 
-/**
- * Offers a package to the whole organization, in one of two modes, or withdraws the offer. A
- * package the deployment already activates everywhere takes no offer: a plain row says so. Shown
- * to a reader who may change the offer (`org_offerable`) and, read-only, to anyone else when it
- * stands. Withdrawing or downgrading asks first (see `offerChangeStep`).
- */
-export function OrgOfferRow({
-  item,
-  className,
-}: {
-  item: {
-    id: string;
-    name: string;
-    org_offer: OrgOfferMode | null;
-    org_offerable: boolean;
-    active_by_default: boolean;
-  };
-  className?: string;
-}) {
-  const { t } = useTranslation("settings");
-  const setOffer = useSetOrgOffer();
-  const [pendingChoice, setPendingChoice] = useState<"none" | "available" | null>(null);
-  const [closure, setClosure] = useState<{
-    mode: OrgOfferMode;
-    warnings: OfferWarning[];
-  } | null>(null);
-  const offerIn = (mode: OrgOfferMode, onDone?: () => void) =>
-    setOffer.mutate(
-      { packageId: item.id, mode },
-      {
-        onSuccess: (warnings) => {
-          if (warnings && warnings.length > 0) setClosure({ mode, warnings });
-          onDone?.();
-        },
-      },
-    );
-  if (item.active_by_default && !item.org_offer) {
-    return (
-      <div className={cn(ROW_CLASS, className)}>
-        <div className="min-w-0">
-          <p className="font-medium">{t("catalogue.orgOffer.defaultActive")}</p>
-          <p className="text-muted-foreground mt-0.5 text-xs">
-            {t("catalogue.orgOffer.defaultActiveHelp")}
-          </p>
-        </div>
-      </div>
-    );
-  }
-  if (!item.org_offer && !item.org_offerable) return null;
-  const name = item.name || item.id;
-  const choice: OfferChoice = item.org_offer ?? "none";
-  const change = (next: OfferChoice) => {
-    const step = offerChangeStep(choice, next);
-    if (step === "confirm_withdraw") setPendingChoice("none");
-    else if (step === "confirm_available") setPendingChoice("available");
-    else if (step === "apply" && next !== "none") offerIn(next);
-  };
+/** {@link OrgOfferRow} while the organization library loads: its frame, one line and the button's height. */
+export function OrgOfferRowSkeleton() {
   return (
-    <>
-      <OrgOfferChoiceRow
-        name={name}
-        choice={choice}
-        pending={setOffer.isPending}
-        className={className}
-        onChange={item.org_offerable ? change : undefined}
-      />
-      <ConfirmModal
-        open={pendingChoice === "none"}
-        onClose={() => setPendingChoice(null)}
-        title={t("catalogue.orgOffer.withdrawTitle")}
-        description={t("catalogue.orgOffer.withdrawConfirm", { name })}
-        confirmLabel={t("catalogue.orgOffer.withdrawAction")}
-        isPending={setOffer.isPending}
-        onConfirm={() =>
-          setOffer.mutate(
-            { packageId: item.id, mode: null },
-            { onSuccess: () => setPendingChoice(null) },
-          )
-        }
-      />
-      <ConfirmModal
-        open={pendingChoice === "available"}
-        onClose={() => setPendingChoice(null)}
-        title={t("catalogue.orgOffer.availableTitle")}
-        description={t("catalogue.orgOffer.availableConfirm")}
-        confirmLabel={t("catalogue.orgOffer.availableAction")}
-        isPending={setOffer.isPending}
-        onConfirm={() => offerIn("available", () => setPendingChoice(null))}
-      />
-      {closure && (
-        <OrgOfferClosureDialog
-          warnings={closure.warnings}
-          mode={closure.mode}
-          onClose={() => setClosure(null)}
-        />
-      )}
-    </>
+    <div className="border-border flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm">
+      <div className="flex min-h-8 min-w-0 items-center">
+        <SkeletonLine className="w-56 text-sm" />
+      </div>
+    </div>
   );
 }

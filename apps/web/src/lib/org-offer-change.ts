@@ -1,21 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { OrgOfferMode } from "../hooks/use-library";
+// The organization offer on its two boolean axes: every personal space, every team space.
 
-/** What the offer row shows: no offer, or one of the two modes. */
-export type OfferChoice = "none" | OrgOfferMode;
+import type { LibraryPackageItem } from "../hooks/use-library";
+import { hasOrgAxis } from "./reach-axes";
 
 /**
- * What choosing `next` does from `current`: nothing, a confirmation first (withdrawing, or going
- * from « activé par défaut » to « disponible », both of which take the package away from spaces
- * that have not placed it themselves), or the write itself.
+ * The team spaces the catalogue card counts, as the sheet's summary does: `"all"` when it reaches
+ * every team space, those created later included (the offer says so, or, with no offer, the
+ * deployment activates it everywhere; a space that switched it off still counts), else the team
+ * spaces its access chooses (a system package's own switches aside).
  */
-export function offerChangeStep(
-  current: OfferChoice,
-  next: OfferChoice,
-): "none" | "confirm_withdraw" | "confirm_available" | "apply" {
-  if (next === current) return "none";
-  if (next === "none") return "confirm_withdraw";
-  if (next === "available" && current === "on_by_default") return "confirm_available";
-  return "apply";
+export function teamReach(
+  item: Pick<LibraryPackageItem, "access" | "active_by_default">,
+): "all" | number {
+  const all = hasOrgAxis(item.access) ? item.access.all_team_spaces : item.active_by_default;
+  return all ? "all" : item.access.space_ids.length;
+}
+
+/** Whether a space is a team space: a space the listing does not resolve counts as one. */
+export function teamSpacePredicate(
+  listing: readonly { id: string; personal: boolean }[] | undefined,
+): (spaceId: string) => boolean {
+  const personal = new Set((listing ?? []).filter((space) => space.personal).map((s) => s.id));
+  return (spaceId) => !personal.has(spaceId);
 }

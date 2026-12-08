@@ -30,25 +30,30 @@ import { connectionLockHintKey } from "../integration-connect/connection-ownersh
 import {
   useRenameIntegrationConnection,
   useConnectionShare,
-  useConnectionShareAllSpaces,
+  useSetConnectionAccess,
   useAgentsConsumingIntegration,
   useIntegrationPins,
   useIntegrationClients,
 } from "../../hooks/use-integrations";
-import { usePermissions, useRowSpaceGrants } from "../../hooks/use-permissions";
+import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import {
   clientChoiceOffered,
   clientChoiceOptions,
+  clientChoiceRef,
   clientListsLoading,
+  initialClientChoice,
 } from "../../lib/integration-client-choice";
 import { OAuthClientChoiceModal } from "../integration-connect/oauth-client-choice-modal";
 import { useCurrentOrgId } from "../../hooks/use-org";
 import type { ConnectionRow } from "../../lib/connection-rows";
 import { spaceHeader } from "../../lib/scoping-headers";
-import { useOrgSpaces, useSpaceLabelOf } from "../../hooks/use-spaces";
+import { connectionShareTargets } from "../../lib/connection-share-targets";
+import { useSpaceLabelOf } from "../../hooks/use-spaces";
+import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useCanReach } from "../../hooks/use-can-reach";
 import { packageDetailPath } from "../../lib/package-paths";
+import { NO_TEAM_ACCESS } from "../../lib/reach-axes";
 import { TableRowActions } from "../table-row-actions";
 
 /**
@@ -179,22 +184,27 @@ export function SharingCell({
 }) {
   const { spaceId, canShare, canUnshareHere, lockKey } = useRowGrants(connection, isAdmin);
   const shareConnection = useConnectionShare("share", packageId, spaceId);
-  const allSpacesSharing = useConnectionShareAllSpaces(packageId, spaceId);
+  const setAccess = useSetConnectionAccess(packageId, spaceId);
   const unshareConnection = useConnectionShare("unshare", packageId, spaceId);
-  const orgId = useCurrentOrgId();
   const { text: lockText } = useLockText(connection, packageId, isAdmin, lockKey);
   const { on } = useOverviewMode();
   const labelOf = useSpaceLabelOf();
   // Only the owner carries either list.
-  const { data: orgSpaces } = useOrgSpaces(canShare ? orgId : null);
-  const shareTargets = useMemo(() => {
-    const names = new Map((orgSpaces ?? []).map((s) => [s.id, s.name]));
-    const shareable = connection.shareable_spaces ?? [];
-    const sharedOnly = (connection.shared_space_ids ?? []).filter(
-      (id) => !shareable.some((s) => s.id === id),
-    );
-    return [...shareable, ...sharedOnly.map((id) => ({ id, name: names.get(id) ?? id }))];
-  }, [orgSpaces, connection.shareable_spaces, connection.shared_space_ids]);
+  const { targets: orgSpaces } = useReachSpaceTargets({ enabled: canShare });
+  const shareableSpaceIds = useMemo(
+    () => (connection.shareable_spaces ?? []).map((space) => space.id),
+    [connection.shareable_spaces],
+  );
+  const shareTargets = useMemo(
+    () =>
+      connectionShareTargets(
+        orgSpaces,
+        connection.shareable_spaces ?? [],
+        // A space shared into but absent from the library is named by the reader's own listing.
+        (connection.shared_space_ids ?? []).map((id) => ({ id, name: labelOf(id) ?? id })),
+      ),
+    [orgSpaces, connection.shareable_spaces, connection.shared_space_ids, labelOf],
+  );
   return (
     <div className="flex min-w-0 flex-col items-start gap-1.5">
       <ConnectionShareEditor
@@ -203,22 +213,21 @@ export function SharingCell({
         rowSpaceId={connection.spaceId}
         hereSpaceId={spaceId}
         targets={shareTargets}
+        shareableSpaceIds={shareableSpaceIds}
         sharedSpaceIds={connection.shared_space_ids ?? []}
         sharedHere={connection.shared_here}
         canShare={canShare}
         canUnshareHere={canUnshareHere}
         lockHint={lockText}
-        pending={
-          shareConnection.isPending || unshareConnection.isPending || allSpacesSharing.isPending
-        }
+        pending={shareConnection.isPending || unshareConnection.isPending || setAccess.isPending}
         onShare={(targetSpaceId) =>
           shareConnection.mutate({ connectionId: connection.id, spaceId: targetSpaceId })
         }
-        canShareAllSpaces={connection.allowed_actions?.includes("share_all_spaces") ?? false}
-        shareAllSpaces={connection.share_all_spaces ?? false}
-        onShareAllSpacesChange={(enabled) =>
-          allSpacesSharing.mutate({ connectionId: connection.id, enabled })
+        canShareAllTeamSpaces={
+          connection.allowed_actions?.includes("share_all_team_spaces") ?? false
         }
+        access={connection.access ?? NO_TEAM_ACCESS}
+        onAccessChange={(body) => setAccess.mutateAsync({ connectionId: connection.id, body })}
         onUnshare={(targetSpaceId) =>
           unshareConnection.mutate({ connectionId: connection.id, spaceId: targetSpaceId })
         }
@@ -262,24 +271,22 @@ export function ConnectionActionsCell({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [choosingClient, setChoosingClient] = useState(false);
   const { canRename, lockKey, spaceId } = useRowGrants(connection, isAdmin);
-  // Whoever manages the clients of what the reconnect lands in may pick the client: an
-  // organization-level connection is the org admins', a space's the space admins'.
-  const orgLevel = connection.scope === "org";
+  // Whoever configures the integration in the row's space, where the reconnect runs, may pick
+  // the client among those the server lists for this reconnect.
   const grants = useRowSpaceGrants();
-  const { can } = usePermissions();
-  const mayChooseClient =
-    clientChoosable &&
-    canRenew &&
-    (orgLevel ? can("org-integrations:configure") : grants(spaceId, "integrations:configure"));
+  const mayChooseClient = clientChoosable && canRenew && grants(spaceId, "integrations:configure");
   const clientList = useIntegrationClients(
-    orgLevel ? "org" : "space",
+    "space",
     mayChooseClient ? packageId : undefined,
     authKey,
     spaceId,
+    connection.id,
   );
-  const clientOptions = clientList.data ? clientChoiceOptions(clientList.data, orgLevel) : null;
+  const clientOptions = clientList.data ? clientChoiceOptions(clientList.data) : null;
   // Until the list answers, a click could not ask which client: the reconnect waits.
   const awaitingClients = clientListsLoading(!!mayChooseClient, [clientList]);
+  // The server lists no client this connection may be renewed through.
+  const noClientServes = !!clientOptions && clientOptions.choices.length === 0;
   const askClient =
     !!clientOptions &&
     clientChoiceOffered({
@@ -318,18 +325,29 @@ export function ConnectionActionsCell({
             id: "reconnect",
             label: t("btn.reconnect", { ns: "common" }),
             icon: RefreshCw,
-            onSelect: () =>
-              askClient
-                ? setChoosingClient(true)
-                : void openPopup({ packageId, authKey, connectionId: connection.id, space }),
-            disabled: awaitingClients,
+            onSelect: () => {
+              if (askClient) return setChoosingClient(true);
+              // The one client left may not be the default: it is named.
+              const clientRef =
+                clientOptions &&
+                clientChoiceRef(initialClientChoice(clientOptions), clientOptions.defaultRef);
+              void openPopup({
+                packageId,
+                authKey,
+                connectionId: connection.id,
+                space,
+                ...(clientRef ? { clientRef } : {}),
+              });
+            },
+            disabled: awaitingClients || noClientServes,
+            reason: noClientServes ? t("integration.connection.reconnectNoClient") : undefined,
             hidden: !canRenew,
             testId: `connection-reconnect-${connection.id}`,
           },
           reconnectWithScopesAction({
             label: t("integration.connection.reconnectWithScopes"),
             openPopup,
-            enabled: canRenew,
+            enabled: canRenew && !noClientServes,
             packageId,
             authKey,
             connectionId: connection.id,

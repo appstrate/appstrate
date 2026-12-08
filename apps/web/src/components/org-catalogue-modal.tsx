@@ -29,8 +29,7 @@ import { cn } from "@appstrate/ui/cn";
 import type { PackageType } from "@appstrate/core/validation";
 import { useHereSpaceId, useOverviewMode } from "../hooks/use-overview-mode";
 import { useListScope } from "../hooks/use-org-scope";
-import { MoveHomeSpaceDialog } from "./package-detail/move-home-space-dialog";
-import { SHARE_PARAM, SharePackageDialog } from "./package-detail/share-package-dialog";
+import { PackageAudienceDialog, ACCESS_PARAM } from "./package-audience/audience-dialog";
 import { ActivationClosureDialog } from "./catalogue-activation-dialog";
 import { RemoveFromSpaceConfirm, type RemovalTarget } from "./remove-from-space-confirm";
 import {
@@ -43,7 +42,7 @@ import {
 } from "../lib/catalogue-link";
 import { searchOf } from "../lib/url-search";
 import { useOrg } from "../hooks/use-org";
-import { useSpaces } from "../hooks/use-spaces";
+import { usePackageOwnerOf, useSpaces } from "../hooks/use-spaces";
 import { fetchAgentActivationDetail, fetchPackageIndex, useAgents } from "../hooks/use-packages";
 import { packageKeys } from "../lib/query-keys";
 import { missingIntegrations, type MissingDependency } from "../lib/activation-closure";
@@ -55,7 +54,15 @@ import {
   useSetPackageActive,
   type LibraryPackageItem,
 } from "../hooks/use-library";
-import { activationGate, catalogueDeeds, catalogueOpenPage } from "../lib/catalogue-gates";
+import {
+  activationGate,
+  audienceActivation,
+  catalogueAdd,
+  catalogueDeeds,
+  catalogueOpenPage,
+  mayOpenAudience,
+  type AddedThroughAudience,
+} from "../lib/catalogue-gates";
 import { isSpaceEnterable } from "../lib/space-lists";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
 import {
@@ -64,7 +71,7 @@ import {
   type CataloguePlacement,
   type PlacementState,
 } from "../lib/catalogue-placement";
-import { useUrlModal, useUrlModalTarget } from "../hooks/use-url-modal";
+import { useUrlModalTarget } from "../hooks/use-url-modal";
 import { useListParams } from "../lib/list-params";
 import { INTEGRATION_SOURCES } from "../lib/integration-collection";
 import { IntegrationSourceLabel } from "./integration-source-label";
@@ -91,6 +98,7 @@ import { RailLink } from "./settings/rail-link";
 import { RailGroup, RailHeader } from "./settings/rail-shell";
 import { RailCount } from "./settings/rail-link";
 import { SettingsHeading } from "./settings/settings-heading";
+import { teamReach, teamSpacePredicate } from "../lib/org-offer-change";
 
 const TITLE_KEY: Record<PackageType, string> = {
   agent: "packages.type.agents",
@@ -126,14 +134,15 @@ export function OrgCatalogueModal({
 }) {
   const { t } = useTranslation(["settings", "agents", "common"]);
   // « Here »: the working space, none in « Tous les espaces », where the catalogue claims no
-  // space (no « ici », no bulk activation): the add menu and the « Par espace » matrix name the
-  // space of every deed.
+  // space (no « ici », no bulk activation): a card's « Gérer l'accès… » opens « Accès »,
+  // and the « Par espace » map names the space of every state.
   const spaceId = useHereSpaceId();
   const { currentOrg } = useOrg();
   const { data: library, isLoading, error } = useCatalogueLibrary();
   const activate = useSetPackageActive();
   const list = useListParams(["state", "origin", "source"]);
-  // Découvrir is BROWSING (cards); Par espace is MANAGING (a table of per-space state). No toggle.
+  // Découvrir is BROWSING (cards); Par espace is the MAP (a read-only table of per-space state, a
+  // row opening « Accès »). No toggle.
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // A tick belongs to one list: another view or kind starts with none.
   const listKey = `${view}/${active}`;
@@ -206,10 +215,12 @@ export function OrgCatalogueModal({
   const spaces = [...librarySpaces].sort(
     (a, b) => Number(b.id === spaceId) - Number(a.id === spaceId),
   );
-  // `/api/spaces` carries the grant of each space, the verdict a switch answers to.
+  // The spaces the reader can enter: where a package's own page may open.
   const { data: reachable } = useSpaces();
-  const grantById = new Map((reachable ?? []).map((space) => [space.id, space] as const));
   const enterable = (reachable ?? []).filter(isSpaceEnterable).map((space) => space.id);
+  const isTeamSpace = teamSpacePredicate(reachable);
+  // The map's columns: the team spaces.
+  const teamSpaces = spaces.filter((space) => isTeamSpace(space.id));
   const workingSpaceId = useCurrentSpaceId();
   const navigate = useNavigate();
   const location = useLocation();
@@ -243,7 +254,8 @@ export function OrgCatalogueModal({
   const placementById = new Map(ofKind.map((item) => [item.id, placementOf(item)] as const));
   const spaceNameOf = (id: string) => spaces.find((space) => space.id === id)?.name ?? id;
   const sources = list.values("source", INTEGRATION_SOURCES);
-  // A source filter judges a row by its integration read: until it lands the list is loading, not empty.
+  // A source filter judges a row by its integration read: until it lands the list is loading, not
+  // empty.
   const listLoading =
     isLoading ||
     (active === "integration" &&
@@ -260,47 +272,70 @@ export function OrgCatalogueModal({
     const placement = placementById.get(item.id);
     return !!placement && !placement.unplaced;
   });
-  const mayActivateIn = (pkg: LibraryPackageItem, targetSpaceId: string) =>
-    activationGate(pkg, targetSpaceId, true).allowed;
   const rowOf = (item: Pick<CardItem, "id">) => ofKind.find((row) => row.id === item.id);
-  /** A row joins a bulk activation only when there is something the reader may switch on here. */
-  const canActivate = (item: CardItem) => {
+  /** « Ajouter » here, by `catalogueAdd`: `null` once it runs here or with no working space. */
+  const addOf = (item: CardItem) => {
     const row = rowOf(item);
-    return (
-      !!row &&
-      !!spaceId &&
-      placementById.get(item.id)?.here !== "active" &&
-      mayActivateIn(row, spaceId)
-    );
+    return row && spaceId && placementById.get(item.id)?.here !== "active"
+      ? catalogueAdd(row, spaceId)
+      : null;
   };
-  const writableOf = (item: Pick<CardItem, "id">) => rowOf(item)?.home_writable === true;
+  /** A row joins a bulk activation only when « Ajouter » switches it on: « Accès » asks one at a time. */
+  const canActivate = (item: CardItem) => addOf(item) === "activate";
+  const addStateOf = (item: CardItem) =>
+    placementById.get(item.id)?.here === "active" ? "added" : addOf(item) ? "addable" : null;
   const deedsOf = (item: Pick<CardItem, "id">) => {
     const row = rowOf(item);
     return row ? catalogueDeeds(row, spaceId) : undefined;
   };
-  // Activations waiting on the missing-integrations question; a bulk activation queues several, asked one at a time.
+  // Activations waiting on the missing-integrations question; a bulk activation queues several,
+  // asked one at a time.
   const [closures, setClosures] = useState<Closure[]>([]);
   const closure = closures[0];
   const nextClosure = () => setClosures((queue) => queue.slice(1));
-  const [movingHome, setMovingHome] = useState<string | null>(null);
-  const share = useUrlModal(SHARE_PARAM);
+  // « Accès » on the package the URL names, of any kind, when it is the reader's to open.
+  const access = useUrlModalTarget(
+    ACCESS_PARAM,
+    library
+      ? CATALOGUE_KINDS.flatMap((kind) => library.packages[kind]).filter(mayOpenAudience)
+      : undefined,
+  );
+  const accessRow = access.target;
+  // Set by « Ajouter » only: any other opening of « Accès » edits the access alone.
+  const [addedThroughAudience, setAddedThroughAudience] = useState<AddedThroughAudience | null>(
+    null,
+  );
+  const openAccess = (packageId: string, addingIn: string | null = null) => {
+    setAddedThroughAudience(addingIn ? { packageId, spaceId: addingIn } : null);
+    access.open(packageId);
+  };
+  const closeAccess = () => {
+    setAddedThroughAudience(null);
+    access.close();
+  };
   const [removing, setRemoving] = useState<RemovalTarget | null>(null);
-  const revokeFrom = (item: CardItem, targetSpaceId: string) =>
+  // « Retirer » acts in the current space only (`revokeHere`).
+  const revokeHere = (item: CardItem) => {
+    if (!spaceId) return;
     setRemoving({
       packageId: item.id,
       name: item.displayName,
-      target: targetSpaceId,
-      targetLabel: spaceNameOf(targetSpaceId),
+      target: spaceId,
+      targetLabel: spaceNameOf(spaceId),
     });
+  };
 
-  // The STATE filter is for the matrix only; `catalogueListAddress` drops the key when the view changes.
+  // The STATE filter is for the map only; `catalogueListAddress` drops the key when the view
+  // changes.
   const states: PlacementState[] = discovering
     ? []
     : list.values("state", ["active", "inactive"] as const);
+  // What the map draws: the team spaces.
+  const inTeams = (ids: string[]) => ids.some(isTeamSpace);
   const statesIn = (placement: CataloguePlacement): PlacementState[] => {
     const out: PlacementState[] = [];
-    if (placement.activeIn.length > 0) out.push("active");
-    if (placement.inactiveIn.length > 0) out.push("inactive");
+    if (inTeams(placement.activeIn)) out.push("active");
+    if (inTeams(placement.inactiveIn)) out.push("inactive");
     return out;
   };
   const rows = all.filter((item) => {
@@ -344,23 +379,6 @@ export function OrgCatalogueModal({
     if (layout !== "cards") return row;
     const placement = placementById.get(item.id);
     const icon = tileOf(item.id, row.displayName);
-    // Spaces where it already runs (ticked, so nothing vanishes after a click) or where this reader may add it.
-    const addable = spaces
-      // Drawn with its tile: the listing's row, which every space the library names is in.
-      .flatMap((space) => {
-        const listed = grantById.get(space.id);
-        if (!listed) return [];
-        const running = placement?.activeIn.includes(space.id) ?? false;
-        return [
-          {
-            ...listed,
-            active: running,
-            // The « Par espace » switch's own verdict: the menu offers what the matrix offers.
-            removable: running && activationGate(item, space.id, false).allowed,
-          },
-        ];
-      })
-      .filter((space) => space.active || mayActivateIn(item, space.id));
     // Only the placement in the space on screen: another space's share says nothing here.
     const sharer = (spaceId && placement?.sharedBy[spaceId]) || undefined;
     const sourceKind = active === "integration" ? sourceKindOf(item.id) : undefined;
@@ -369,11 +387,14 @@ export function OrgCatalogueModal({
       icon,
       status: (
         <CatalogueAddButton
-          spaces={addable}
-          workingSpaceId={spaceId}
+          state={spaceId ? { space: addStateOf(row) } : { reach: teamReach(item) }}
           busy={activate.isPending}
-          onAdd={(targetSpaceId) => void onSetActive(row, targetSpaceId, true)}
-          onRemove={(targetSpaceId) => void onSetActive(row, targetSpaceId, false)}
+          onAdd={() => {
+            if (!spaceId) return;
+            if (addOf(row) === "audience") openAccess(item.id, spaceId);
+            else void onSetActive(row, spaceId, true);
+          }}
+          onOpenAudience={mayOpenAudience(item) ? () => openAccess(item.id) : undefined}
         />
       ),
       meta: (
@@ -435,44 +456,53 @@ export function OrgCatalogueModal({
       }),
     onToggleAll: () => setSelected(allSelected ? new Set() : new Set(activatable)),
   });
-  const originColumn = useCatalogueOriginColumn(orgName, (item) => {
-    const home = placementById.get(item.id)?.homeSpaceId;
-    // `null` when the caller does not reach the home: the server withholds the id (RBAC spec §6.9).
-    return home ? spaceNameOf(home) : null;
-  });
-  // Every control that changes where a package runs lands here; the mutation reports success and failure.
+  const ownerOf = usePackageOwnerOf();
+  // `null` when the caller does not reach the home: the server withholds the id (RBAC spec §6.9).
+  const originColumn = useCatalogueOriginColumn(
+    orgName,
+    (item) => ownerOf(placementById.get(item.id)?.homeSpaceId) ?? null,
+  );
+  // Every control that changes where a package runs lands here; the mutation reports success and
+  // failure.
   const setActive = (item: CardItem, targetSpaceId: string, next: boolean) =>
     activate.mutate({ spaceId: targetSpaceId, packageId: item.id, active: next });
 
   // Only an AGENT has a closure the target space must hold: its skills travel with it, its
   // integrations do not. The manifest is read at click time, from a space that holds the agent.
-  const onSetActive = async (item: CardItem, targetSpaceId: string, next: boolean) => {
-    if (!next || item.type !== "agent") return setActive(item, targetSpaceId, next);
+  // `true` when switching it on there waits on the question, queued.
+  const askClosure = async (item: CardItem, targetSpaceId: string): Promise<boolean> => {
+    if (item.type !== "agent") return false;
     const row = library?.packages.agent.find((agent) => agent.id === item.id);
     const from = row
       ? detailSpace(cataloguePlacement(row, spaceId), librarySpaces, spaceId)
       : undefined;
-    if (!from) return setActive(item, targetSpaceId, next);
+    if (!from) return false;
     let declared: { id: string }[];
     try {
       const detail = await fetchAgentActivationDetail(item.id, from);
       declared = detail.dependencies.integrations;
     } catch {
       // The question is a courtesy; the run gate is the authority.
-      return setActive(item, targetSpaceId, next);
+      return false;
     }
     const missing = missingIntegrations(
       declared,
       library?.packages.integration ?? [],
       targetSpaceId,
-      // A system INTEGRATION is not exempt like a system agent or skill: the target space's verdict alone.
+      // A system INTEGRATION is not exempt like a system agent or skill: the target space's verdict
+      // alone.
       (row) => activationGate(row, targetSpaceId, true).allowed,
     );
-    if (missing.length === 0) return setActive(item, targetSpaceId, next);
+    if (missing.length === 0) return false;
     setClosures((queue) => [...queue, { item, spaceId: targetSpaceId, missing }]);
+    return true;
+  };
+  const onSetActive = async (item: CardItem, targetSpaceId: string, next: boolean) => {
+    if (next && (await askClosure(item, targetSpaceId))) return;
+    setActive(item, targetSpaceId, next);
   };
 
-  /** The ticked rows, each through the same door as its own switch. */
+  /** The ticked rows, each through the door of the card's « Ajouter ». */
   const activatePicked = () => {
     if (!spaceId) return;
     for (const item of picked) void onSetActive(item, spaceId, true);
@@ -480,26 +510,21 @@ export function OrgCatalogueModal({
   };
 
   const spaceColumns = useCatalogueSpaceColumns({
-    spaces,
+    spaces: teamSpaces,
     currentSpaceId: spaceId,
     placementOf: (item) => placementById.get(item.id),
-    gateOf: (item, targetSpaceId, next) => {
+    reachOf: (item) => {
       const row = rowOf(item);
-      return row ? activationGate(row, targetSpaceId, next) : { allowed: false, refusal: null };
+      return row ? teamReach(row) : 0;
     },
-    busy: activate.isPending,
-    onSetActive: (item, targetSpaceId, next) => void onSetActive(item, targetSpaceId, next),
   });
   const sourceColumn = useCatalogueSourceColumn((item) => sourceKindOf(item.id));
   const actionsColumn = useCatalogueActionsColumn({
     isPending: activate.isPending,
     deedsOf,
-    spaceNameOf,
-    currentSpaceId: spaceId,
     onOpen: (item) => preview.open(item.id),
-    onMoveHome: (item) => setMovingHome(item.id),
-    onShare: (item) => share.open(item.id),
-    onRevoke: revokeFrom,
+    onAccess: (item) => openAccess(item.id),
+    onRevoke: revokeHere,
   });
 
   // The two VIEWS are one set seen two ways, so they sit in the bar with search and
@@ -622,7 +647,6 @@ export function OrgCatalogueModal({
           icon={tileOf(previewed.id, previewed.name || previewed.id)}
           spaces={librarySpaces}
           placement={placementOf(previewed)}
-          gateOf={(targetSpaceId, next) => activationGate(previewed, targetSpaceId, next)}
           integrations={library?.packages.integration ?? []}
           agents={library?.packages.agent ?? []}
           pinnedVersion={pinnedVersion}
@@ -633,8 +657,6 @@ export function OrgCatalogueModal({
               <CatalogueMenuItems
                 item={previewedItem}
                 deeds={catalogueDeeds(previewed, spaceId)}
-                spaceNameOf={spaceNameOf}
-                currentSpaceId={spaceId}
                 // The page reads the package where it is placed: a space without it would 404.
                 open={
                   openPage
@@ -645,15 +667,10 @@ export function OrgCatalogueModal({
                       }
                     : undefined
                 }
-                onMoveHome={(item) => setMovingHome(item.id)}
-                onShare={(item) => share.open(item.id)}
-                onRevoke={revokeFrom}
+                onAccess={(item) => openAccess(item.id)}
+                onRevoke={revokeHere}
               />
             </PageActionsMenu>
-          }
-          busy={activate.isPending}
-          onSetActive={(targetSpaceId, next) =>
-            void onSetActive(previewedItem, targetSpaceId, next)
           }
         />
       ) : (
@@ -678,7 +695,8 @@ export function OrgCatalogueModal({
           list={list}
           view={layout}
           header={<SettingsHeading className="mb-4" title={t(titleKey)} />}
-          // The library says where a package is placed, not what uses it: an activity filter would match nothing.
+          // The library says where a package is placed, not what uses it: an activity filter would
+          // match nothing.
           activityFilter={false}
           originLabels={{
             title: t("catalogue.origin"),
@@ -693,7 +711,8 @@ export function OrgCatalogueModal({
           cardRun={false}
           cardPlaceholder={<PackageCardSkeleton meta="line" keywords={false} />}
           columns={[
-            // No row to tick (« Tous les espaces », or all already on here): no « tout cocher » either.
+            // No row to tick (« Tous les espaces », or all already on here): no « tout cocher »
+            // either.
             ...(activatable.length > 0 ? [selectColumn] : []),
             ...nameColumns,
             originColumn,
@@ -701,7 +720,13 @@ export function OrgCatalogueModal({
             ...spaceColumns,
             actionsColumn,
           ]}
-          rowAction={(item) => preview.open(item.id)}
+          // On the map a row opens « Accès », which changes it; a reader it is closed to gets the
+          // sheet.
+          rowAction={(item) =>
+            layout === "table" && deedsOf(item)?.audience
+              ? openAccess(item.id)
+              : preview.open(item.id)
+          }
           actions={
             <>
               {viewSwitcher}
@@ -749,22 +774,12 @@ export function OrgCatalogueModal({
       )}
 
       <RemoveFromSpaceConfirm removal={removing} onClose={() => setRemoving(null)} />
-      {/* The dialogs mount only when their deed is the reader's; a URL names the shared package. */}
-      {movingHome && deedsOf({ id: movingHome })?.moveHome && (
-        <MoveHomeSpaceDialog
-          onClose={() => setMovingHome(null)}
-          packageId={movingHome}
-          type={active}
-          homeSpaceId={placementById.get(movingHome)?.homeSpaceId}
-        />
-      )}
-      {share.value && deedsOf({ id: share.value })?.share && (
-        <SharePackageDialog
-          onClose={share.close}
-          packageId={share.value}
-          type={active}
-          homeSpaceId={placementById.get(share.value)?.homeSpaceId}
-          canPublish={writableOf({ id: share.value })}
+      {accessRow && (
+        <PackageAudienceDialog
+          item={accessRow}
+          activation={audienceActivation(addedThroughAudience, accessRow.id)}
+          beforeActivate={(targetSpaceId) => askClosure(toCardItem(accessRow), targetSpaceId)}
+          onClose={closeAccess}
         />
       )}
     </PanelLayout>

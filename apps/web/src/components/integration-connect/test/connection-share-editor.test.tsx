@@ -3,7 +3,8 @@
 /**
  * The share editor reports one space per action: `onShare(spaceId)` or `onUnshare(spaceId)`. The
  * caller decides which controls a row gets from its `allowed_actions`, and the editor lists the
- * `targets` it is given without filtering them. Covered here: the owner's multi-select, a
+ * `targets` it is given without filtering them. Covered here: what the owner's popover hands its
+ * team-space picker (`reach-editor.test.tsx` covers the editor itself), a
  * space-scoped row's single toggle, a governor's "remove from this space", a plain member's read
  * only state, and the scope badge.
  */
@@ -12,7 +13,11 @@ import { describe, expect, it } from "bun:test";
 import { isValidElement, type ReactNode } from "react";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
-import { ConnectionShareEditor } from "../connection-share-editor.tsx";
+import { elementsByTestId, type TestIdProps } from "../../../test/testid-walker.tsx";
+import { ConnectionAccessForm, ConnectionShareEditor } from "../connection-share-editor.tsx";
+import type { TeamReachAccess } from "../../../lib/reach-axes.ts";
+import { ApiError } from "../../../api/errors.ts";
+import { refusalOf } from "../../../hooks/use-narrowing-gate.tsx";
 import { ConnectionScopeBadge } from "../connection-scope-badge.tsx";
 
 await i18nReady;
@@ -32,6 +37,7 @@ const base: Props = {
     { id: HERE, name: "Ici" },
     { id: "spc_other", name: "Ailleurs" },
   ],
+  shareableSpaceIds: [HERE, "spc_other"],
   sharedSpaceIds: [],
   sharedHere: false,
   canShare: true,
@@ -39,162 +45,293 @@ const base: Props = {
   lockHint: null,
   pending: false,
   onShare: () => {},
-  canShareAllSpaces: true,
-  shareAllSpaces: false,
-  onShareAllSpacesChange: () => {},
+  canShareAllTeamSpaces: true,
+  access: { all_team_spaces: false, space_ids: [] },
+  onAccessChange: async () => {},
   onUnshare: () => {},
 };
 
-function EditorProbe({ props, onTree }: { props: Props; onTree: (tree: ReactNode) => void }) {
-  onTree(ConnectionShareEditor(props));
-  return null;
-}
-
-/** The editor's element tree: the popover's items live in its children, which a static render drops. */
-function treeOf(props: Props): ReactNode {
-  const trees: ReactNode[] = [];
-  render(<EditorProbe props={props} onTree={(t) => trees.push(t)} />);
-  return trees[0];
-}
-
-function propsOf(node: ReactNode, testId: string): Record<string, unknown> | undefined {
-  if (Array.isArray(node)) {
-    for (const child of node) {
-      const found = propsOf(child, testId);
-      if (found) return found;
-    }
-    return undefined;
+/** The editor's controls by test id: the popover's items live in its children, which a static render drops. */
+function controls(props: Props): Map<string, TestIdProps> {
+  let items = new Map<string, TestIdProps>();
+  function Probe() {
+    items = elementsByTestId(ConnectionShareEditor(props));
+    return null;
   }
-  if (!isValidElement<Record<string, unknown>>(node)) return undefined;
-  if (node.props["data-testid"] === testId) return node.props;
-  return propsOf(node.props.children as ReactNode, testId);
+  render(<Probe />);
+  return items;
 }
 
-/** The `data-testid` of every share target in the tree, in order. */
-function targetTestIds(node: ReactNode): string[] {
-  const ids: string[] = [];
-  const walk = (n: ReactNode) => {
-    if (Array.isArray(n)) return n.forEach(walk);
-    if (!isValidElement<Record<string, unknown>>(n)) return;
-    const testId = n.props["data-testid"];
-    if (typeof testId === "string" && testId.startsWith("share-target-")) ids.push(testId);
-    walk(n.props.children as ReactNode);
-  };
-  walk(node);
-  return ids;
-}
+/** The test id of the owner's picker rows and « all » control: `<PICKER>-<spaceId>`, `<PICKER>-all`. */
+const PICKER = `share-target-${CONN}`;
 
 /** What one control reports: the spaces it shares into and withdraws from. */
 function actOn(props: Partial<Props>, testId: string, fire: (p: Record<string, unknown>) => void) {
-  const shared: string[] = [];
-  const unshared: string[] = [];
-  const control = propsOf(
-    treeOf({
-      ...base,
-      ...props,
-      onShare: (id) => shared.push(id),
-      onUnshare: (id) => unshared.push(id),
-    }),
-    testId,
-  );
+  const { shared, unshared, tree } = reported(props);
+  const control = tree.get(testId);
   if (!control) throw new Error(`no control ${testId}`);
   fire(control);
   return { shared, unshared };
 }
 
-const select = (p: Record<string, unknown>) => (p.onSelect as () => void)();
-const target = (id: string) => `share-target-${CONN}-${id}`;
+function reported(props: Partial<Props>) {
+  const shared: string[] = [];
+  const unshared: string[] = [];
+  const accessed: TeamReachAccess[] = [];
+  const tree = controls({
+    ...base,
+    ...props,
+    onShare: (id) => shared.push(id),
+    onUnshare: (id) => unshared.push(id),
+    onAccessChange: async (next) => void accessed.push(next),
+  });
+  return { shared, unshared, accessed, tree };
+}
 
 describe("ConnectionShareEditor — the owner's org-scoped row", () => {
-  it("lists exactly the targets it is given", () => {
-    const tree = treeOf({
+  it("offers exactly the targets it is given, ticked where its access chose them", () => {
+    const found = controls({
       ...base,
       targets: [
         { id: "s1", name: "Un" },
         { id: "s2", name: "Deux" },
       ],
-      sharedSpaceIds: ["s2"],
+      sharedSpaceIds: ["s1", "s2"],
+      access: { all_team_spaces: false, space_ids: ["s2"] },
     });
-    expect(targetTestIds(tree)).toEqual([target("s1"), target("s2")]);
-  });
-
-  it("toggles all-spaces sharing as one server policy, even when no space exists yet", () => {
-    for (const enabled of [false, true]) {
-      const changes: boolean[] = [];
-      const tree = treeOf({
-        ...base,
-        targets: [],
-        shareAllSpaces: enabled,
-        onShareAllSpacesChange: (value) => changes.push(value),
-      });
-      const control = propsOf(tree, "share-all-" + CONN)!;
-      expect(control.disabled).toBe(false);
-      expect(control.checked).toBe(enabled);
-      (control.onCheckedChange as (checked: boolean) => void)(!enabled);
-      expect(changes).toEqual([!enabled]);
-    }
+    expect(found.get(`${PICKER}-s1`)?.checked).toBe(false);
+    expect(found.get(`${PICKER}-s2`)?.checked).toBe(true);
+    expect([...found.keys()].filter((id) => id.startsWith(`${PICKER}-s`))).toHaveLength(2);
   });
 
   it("only offers organization consent when the server allows it", () => {
-    expect(
-      propsOf(treeOf({ ...base, canShareAllSpaces: false }), "share-all-" + CONN),
-    ).toBeUndefined();
-    expect(propsOf(treeOf({ ...base, pending: true }), "share-all-" + CONN)?.disabled).toBe(true);
+    expect(controls({ ...base, canShareAllTeamSpaces: false }).has(`${PICKER}-all`)).toBe(false);
+    expect(controls({ ...base, pending: true }).get(`${PICKER}-axis`)?.disabled).toBe(true);
   });
 
-  it("names all team spaces without counting personal spaces", () => {
+  it("names all team spaces instead of counting the shared ones, whatever the targets", () => {
     expect(render(<ConnectionShareEditor {...base} />)).toContain("Vous uniquement");
     const props = {
       ...base,
-      shareAllSpaces: true,
+      access: { all_team_spaces: true, space_ids: [] },
       sharedSpaceIds: [HERE, "spc_other"],
-      targets: [...base.targets, { id: "personal", name: "Mon espace" }],
     };
     const html = render(<ConnectionShareEditor {...props} />);
     expect(html).toContain("Tous les espaces d'équipe");
     expect(html).not.toContain("+ futurs");
-    expect(propsOf(treeOf(props), "share-all-" + CONN)?.checked).toBe(true);
-    expect(targetTestIds(treeOf(props))).toEqual([]);
-    expect(targetTestIds(treeOf({ ...props, shareAllSpaces: false }))).toEqual([
-      target(HERE),
-      target("spc_other"),
-      target("personal"),
-    ]);
-  });
-
-  it("reads the canonical server mode without a separate team-space listing", () => {
-    const props = { ...base, shareAllSpaces: true, sharedSpaceIds: [HERE], targets: [] };
-    expect(render(<ConnectionShareEditor {...props} />)).toContain("Tous les espaces d'équipe");
-    expect(propsOf(treeOf(props), "share-all-" + CONN)?.checked).toBe(true);
-    expect(targetTestIds(treeOf(props))).toEqual([]);
-    expect(render(<ConnectionShareEditor {...props} shareAllSpaces={false} />)).toContain(
-      "1 espace",
+    expect(controls(props).get(`${PICKER}-axis`)?.value).toBe("all");
+    const bare = { ...props, targets: [], access: { all_team_spaces: false, space_ids: [HERE] } };
+    expect(render(<ConnectionShareEditor {...bare} />)).toContain(
+      i18n.t("settings:reach.summary.teams", { count: 1 }),
     );
   });
 
-  it("shares into a space that is not yet in the set", () => {
-    expect(actOn({ sharedSpaceIds: [] }, target("spc_other"), select)).toEqual({
-      shared: ["spc_other"],
-      unshared: [],
+  it("ticks and locks every space while the stored team axis covers them all", () => {
+    const found = controls({
+      ...base,
+      access: { all_team_spaces: true, space_ids: [] },
+      sharedSpaceIds: [HERE, "spc_other"],
     });
-  });
-
-  it("withdraws a space that is already in the set", () => {
-    expect(actOn({ sharedSpaceIds: [HERE] }, target(HERE), select)).toEqual({
-      shared: [],
-      unshared: [HERE],
-    });
+    expect(found.get(`${PICKER}-axis`)?.value).toBe("all");
+    for (const id of [HERE, "spc_other"])
+      expect(found.get(`${PICKER}-${id}`)).toMatchObject({ checked: true, disabled: true });
   });
 
   it("leaves removing a space enabled under a lock: the owner's edits ignore it", () => {
-    const tree = treeOf({ ...base, sharedSpaceIds: [HERE], lockHint: "épinglée" });
-    expect(propsOf(tree, target(HERE))?.disabled).toBe(false);
+    const found = controls({
+      ...base,
+      access: { all_team_spaces: false, space_ids: [HERE] },
+      lockHint: "épinglée",
+    });
+    expect(found.get(`${PICKER}-axis`)?.disabled).toBe(false);
+    expect(found.get(`${PICKER}-${HERE}`)?.disabled).toBeFalsy();
   });
 
   it("renders the multi-select trigger with the count", () => {
-    const html = render(<ConnectionShareEditor {...base} sharedSpaceIds={[HERE, "spc_other"]} />);
+    const html = render(
+      <ConnectionShareEditor
+        {...base}
+        access={{ all_team_spaces: false, space_ids: [HERE, "spc_other"] }}
+      />,
+    );
     expect(html).toContain(`share-editor-${CONN}`);
-    expect(html).toContain(i18n.t("settings:integration.connection.share.count", { count: 2 }));
+    expect(html).toContain(i18n.t("settings:reach.summary.teams", { count: 2 }));
+  });
+});
+
+describe("ConnectionAccessForm — the owner's draft", () => {
+  const TARGETS = base.targets;
+  const STORED: TeamReachAccess = { all_team_spaces: false, space_ids: [HERE] };
+  function form(over: Partial<Parameters<typeof ConnectionAccessForm>[0]> = {}) {
+    const drafts: TeamReachAccess[] = [];
+    const saved: TeamReachAccess[] = [];
+    let tree = new Map<string, TestIdProps>();
+    function Probe() {
+      tree = elementsByTestId(
+        ConnectionAccessForm({
+          connectionId: CONN,
+          stored: STORED,
+          draft: STORED,
+          onDraftChange: (next) => drafts.push(next),
+          targets: TARGETS,
+          shareableSpaceIds: base.shareableSpaceIds,
+          canShareAllTeamSpaces: true,
+          pending: false,
+          onSave: (next) => saved.push(next),
+          ...over,
+        }),
+      );
+      return null;
+    }
+    render(<Probe />);
+    return { tree, drafts, saved };
+  }
+  const formHtml = (over: Partial<Parameters<typeof ConnectionAccessForm>[0]>) =>
+    render(
+      <ConnectionAccessForm
+        connectionId={CONN}
+        stored={STORED}
+        draft={STORED}
+        onDraftChange={() => {}}
+        targets={TARGETS}
+        shareableSpaceIds={base.shareableSpaceIds}
+        canShareAllTeamSpaces
+        pending={false}
+        onSave={() => {}}
+        {...over}
+      />,
+    );
+  const REASON = i18n.t("settings:integration.connection.share.notShareable");
+  const choose = (tree: Map<string, TestIdProps>, axis: string) =>
+    (tree.get(`${PICKER}-axis`)?.onValueChange as (value: string) => void)(axis);
+
+  it("empties the chosen list under « Tous les espaces d'équipe »", () => {
+    const { tree, drafts } = form();
+    choose(tree, "all");
+    expect(drafts).toEqual([{ all_team_spaces: true, space_ids: [] }]);
+  });
+
+  it("ticks and locks every space under the axis, with no refusal and nothing a tick can write", () => {
+    const axis = { all_team_spaces: true, space_ids: [] };
+    const { tree, drafts } = form({ stored: STORED, draft: axis, shareableSpaceIds: [HERE] });
+    for (const id of [HERE, "spc_other"])
+      expect(tree.get(`${PICKER}-${id}`)).toMatchObject({ checked: true, disabled: true });
+    expect(formHtml({ draft: axis, shareableSpaceIds: [HERE] })).not.toContain(REASON);
+    (tree.get(`${PICKER}-spc_other`)?.onCheckedChange as (v: boolean) => void)(false);
+    expect(drafts.every((draft) => draft.space_ids.length === 0)).toBe(true);
+  });
+
+  it("leaving a stored axis ticks every team space it reached", () => {
+    const axis = { all_team_spaces: true, space_ids: [] };
+    const { tree, drafts } = form({ stored: axis, draft: axis });
+    choose(tree, "chosen");
+    expect(drafts).toEqual([{ all_team_spaces: false, space_ids: [HERE, "spc_other"] }]);
+  });
+
+  it("leaving a stored axis ticks only the spaces the owner may share into, the others held with their reason", () => {
+    const axis = { all_team_spaces: true, space_ids: [] };
+    const { tree, drafts } = form({ stored: axis, draft: axis, shareableSpaceIds: [HERE] });
+    choose(tree, "chosen");
+    expect(drafts).toEqual([{ all_team_spaces: false, space_ids: [HERE] }]);
+    const chosen = { all_team_spaces: false, space_ids: [HERE] };
+    const after = form({ stored: axis, draft: chosen, shareableSpaceIds: [HERE] }).tree;
+    expect(after.get(`${PICKER}-spc_other`)).toMatchObject({ checked: false, disabled: true });
+    expect(after.get(`${PICKER}-${HERE}`)?.disabled).toBeFalsy();
+    expect(formHtml({ stored: axis, draft: chosen, shareableSpaceIds: [HERE] })).toContain(REASON);
+  });
+
+  it("keeps a stored share the owner may no longer add editable, so it can be withdrawn", () => {
+    const stored = { all_team_spaces: false, space_ids: ["spc_other"] };
+    const { tree } = form({ stored, draft: stored, shareableSpaceIds: [HERE] });
+    expect(tree.get(`${PICKER}-spc_other`)?.disabled).toBeFalsy();
+    expect(formHtml({ stored, draft: stored, shareableSpaceIds: [HERE] })).not.toContain(REASON);
+  });
+
+  it("lets an owner without the axis right leave a stored axis, never choose it", () => {
+    const axis = { all_team_spaces: true, space_ids: [] };
+    const stuck = form({ stored: axis, draft: axis, canShareAllTeamSpaces: false });
+    expect(stuck.tree.get(`${PICKER}-axis`)?.disabled).toBeFalsy();
+    choose(stuck.tree, "chosen");
+    expect(stuck.drafts).toEqual([{ all_team_spaces: false, space_ids: [HERE, "spc_other"] }]);
+    expect(form({ canShareAllTeamSpaces: false }).tree.get(`${PICKER}-axis`)).toBeUndefined();
+  });
+
+  it("states the draft with a space ticked", () => {
+    const { tree, drafts } = form();
+    (tree.get(`${PICKER}-spc_other`)?.onCheckedChange as (value: boolean) => void)(true);
+    expect(drafts).toEqual([{ all_team_spaces: false, space_ids: [HERE, "spc_other"] }]);
+  });
+
+  it("says a refused save in the reader's language, beneath the kept draft", async () => {
+    const refused = await refusalOf(
+      () => Promise.reject(new ApiError("connection_pinned", "pinned", 409)),
+      { all_team_spaces: false, space_ids: [] },
+    );
+    expect(refused).toBe(i18n.t("error.connectionPinned", { ns: "agents" }));
+    const wider = { all_team_spaces: false, space_ids: [HERE, "spc_other"] };
+    const { tree } = form({ draft: wider, error: refused });
+    expect(tree.get(`share-error-${CONN}`)?.children).toBe(refused);
+    expect(await refusalOf(async () => {}, wider)).toBeNull();
+  });
+
+  it("keeps the draft and shows the server's refusal beneath it", () => {
+    const wider = { all_team_spaces: false, space_ids: [HERE, "spc_other"] };
+    const { tree } = form({ draft: wider, error: "Connexion épinglée" });
+    expect(tree.get(`share-error-${CONN}`)?.children).toBe("Connexion épinglée");
+    expect(tree.get(`${PICKER}-spc_other`)?.checked).toBe(true);
+    expect(form({ draft: wider }).tree.has(`share-error-${CONN}`)).toBe(false);
+  });
+
+  it("saves the draft, held while it states what is stored", () => {
+    expect(form().tree.get(`share-save-${CONN}`)?.disabled).toBe(true);
+    const wider = { all_team_spaces: false, space_ids: ["spc_other", HERE] };
+    const both = { all_team_spaces: false, space_ids: [HERE, "spc_other"] };
+    const reordered = form({ stored: both, draft: wider });
+    expect(reordered.tree.get(`share-save-${CONN}`)?.disabled).toBe(true);
+    const { tree, saved } = form({ draft: wider });
+    (tree.get(`share-save-${CONN}`)?.onClick as () => void)();
+    expect(saved).toEqual([wider]);
+  });
+});
+
+describe("ConnectionShareEditor — the owner's save", () => {
+  /** The `onSave` the editor hands its form. */
+  function onSaveOf(props: Partial<Props>) {
+    const accessed: TeamReachAccess[] = [];
+    let found: ((next: TeamReachAccess) => void) | undefined;
+    const walk = (node: ReactNode): void => {
+      if (Array.isArray(node)) return node.forEach(walk);
+      if (!isValidElement<Record<string, unknown>>(node)) return;
+      if (node.type === ConnectionAccessForm) {
+        found = node.props.onSave as typeof found;
+        return;
+      }
+      if (typeof node.type === "function")
+        return walk((node.type as (p: unknown) => ReactNode)(node.props));
+      walk(node.props.children as ReactNode);
+    };
+    function Probe() {
+      walk(
+        ConnectionShareEditor({
+          ...base,
+          onAccessChange: async (next) => void accessed.push(next),
+          ...props,
+        }),
+      );
+      return null;
+    }
+    render(<Probe />);
+    return { save: found!, accessed };
+  }
+
+  it("asks before saving an access that withdraws a space, and saves a wider one at once", () => {
+    const narrow = onSaveOf({ access: { all_team_spaces: false, space_ids: [HERE, "spc_other"] } });
+    narrow.save({ all_team_spaces: false, space_ids: [HERE] });
+    expect(narrow.accessed).toEqual([]);
+    const wide = onSaveOf({ access: { all_team_spaces: false, space_ids: [HERE] } });
+    const next = { all_team_spaces: false, space_ids: [HERE, "spc_other"] };
+    wide.save(next);
+    expect(wide.accessed).toEqual([next]);
   });
 });
 
@@ -250,8 +387,8 @@ describe("ConnectionShareEditor — a governor on a colleague's row", () => {
   });
 
   it("is disabled while a pin or the default names the row here", () => {
-    const tree = treeOf({ ...base, ...governor, lockHint: "épinglée" });
-    expect(propsOf(tree, `share-remove-here-${CONN}`)?.disabled).toBe(true);
+    const tree = controls({ ...base, ...governor, lockHint: "épinglée" });
+    expect(tree.get(`share-remove-here-${CONN}`)?.disabled).toBe(true);
   });
 });
 

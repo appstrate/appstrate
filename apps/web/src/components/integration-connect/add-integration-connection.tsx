@@ -15,6 +15,7 @@ import {
   type IntegrationAuthStatus,
 } from "../../hooks/use-integrations";
 import { usePermissions } from "../../hooks/use-permissions";
+import { useInOwnPersonalSpace } from "../../hooks/use-current-space";
 import { clientChoiceOffered, clientChoiceOptions } from "../../lib/integration-client-choice";
 import { OAuthClientChoiceModal } from "./oauth-client-choice-modal";
 import { authMethodLabel } from "../../lib/integration-presentation";
@@ -45,7 +46,8 @@ type AddProps = {
  * method with a `scope_catalog` asks which permissions to request first, in a modal
  * (`?connectScopes=<method>`). Someone who manages the space's OAuth clients, with two or more to
  * pick from, is asked which client: in that modal when it opens, else in a dialog of its own; any
- * other connects at once.
+ * other connects through the space's default, and an auth whose default does not resolve is
+ * refused with the reason.
  */
 export function AddIntegrationConnection(props: AddProps) {
   const { packageId, detail } = props;
@@ -54,21 +56,19 @@ export function AddIntegrationConnection(props: AddProps) {
   });
   const { openPopup, isPending } = useHostedConnectPopup();
   const mayChooseClient = usePermissions().can("integrations:configure");
-  // Only someone who may choose reads the lists: a member connects through the default.
+  // Someone who may choose picks from the list; anyone else connects through its `default`.
   const clientLists = useSpaceClientLists(
     packageId,
-    mayChooseClient
-      ? detail.auths
-          .filter((auth) => auth.type === "oauth2" && !auth.client_auto_provisioned)
-          .map((auth) => auth.auth_key)
-      : [],
+    detail.auths
+      .filter((auth) => auth.type === "oauth2" && !auth.client_auto_provisioned)
+      .map((auth) => auth.auth_key),
   );
   const [choosingClient, setChoosingClient] = useState<IntegrationAuthStatus | null>(null);
   /** The clients to ask about before connecting through `auth`; null for the one-click flow. */
   const clientChoiceFor = (auth: IntegrationAuthStatus) => {
     const list = clientLists.lists[auth.auth_key];
     if (!list) return null;
-    const options = clientChoiceOptions(list, false);
+    const options = clientChoiceOptions(list);
     return clientChoiceOffered({
       mayChoose: mayChooseClient,
       oauth2: auth.type === "oauth2",
@@ -78,6 +78,9 @@ export function AddIntegrationConnection(props: AddProps) {
       ? options
       : null;
   };
+  /** The server refuses the connect: no default resolves here and the caller is not asked to pick. */
+  const noDefault = (auth: IntegrationAuthStatus) =>
+    clientLists.lists[auth.auth_key]?.default === null && !clientChoiceFor(auth);
   const popupInput = (auth: IntegrationAuthStatus) =>
     connectPopupInput({ packageId, authKey: auth.auth_key, choice: null }, []);
   const connect = (auth: IntegrationAuthStatus) => {
@@ -92,7 +95,12 @@ export function AddIntegrationConnection(props: AddProps) {
   return (
     <>
       {/* Until the lists answer, a click could not ask which client: it waits. */}
-      <AddButton {...props} connect={connect} isPending={isPending || clientLists.loading} />
+      <AddButton
+        {...props}
+        connect={connect}
+        noDefault={noDefault}
+        isPending={isPending || clientLists.loading}
+      />
       {choosingClient && choosingOptions && (
         <OAuthClientChoiceModal
           options={choosingOptions}
@@ -148,11 +156,17 @@ function AddButton({
   canConnect,
   blockedReason,
   connect,
+  noDefault,
   isPending,
-}: AddProps & { connect: (auth: IntegrationAuthStatus) => void; isPending: boolean }) {
+}: AddProps & {
+  connect: (auth: IntegrationAuthStatus) => void;
+  noDefault: (auth: IntegrationAuthStatus) => boolean;
+  isPending: boolean;
+}) {
   const { t } = useTranslation("settings");
   const allowed = connectableAuthKeys(detail.manifest, detail.auths);
   const label = t("integration.presentation.addConnection");
+  const inPersonal = useInOwnPersonalSpace();
   // The button the server would refuse stays, dead, with the reason on it.
   const refused = (reason: string, testId: string) => (
     <DisabledReasonTooltip reason={reason}>
@@ -162,7 +176,10 @@ function AddButton({
   if (!detail.auths.length) return null;
   // Only oauth2 methods without a usable client: registering one is an administrator's act.
   if (!allowed.size && !canConfigure)
-    return refused(t("integration.auth.noClientHint"), "no-oauth-client");
+    return refused(
+      t(inPersonal ? "integration.auth.noClientHintPersonal" : "integration.auth.noClientHint"),
+      "no-oauth-client",
+    );
   if (!allowed.size)
     return (
       <AddConnectionButton
@@ -178,6 +195,9 @@ function AddButton({
     allowed.has(auth.auth_key) ? canConnect : canConfigure,
   );
   if (!offered.length) return null;
+  const noDefaultReason = t("integration.connection.addNoDefaultClient");
+  if (detail.auths.length === 1 && noDefault(detail.auths[0]!))
+    return refused(noDefaultReason, "no-default-oauth-client");
   if (detail.auths.length === 1)
     return (
       <AddConnectionButton
@@ -196,16 +216,21 @@ function AddButton({
         {offered.map((auth) => (
           <DropdownMenuItem
             key={auth.auth_key}
+            disabled={allowed.has(auth.auth_key) && noDefault(auth)}
             onClick={() =>
               allowed.has(auth.auth_key) ? connect(auth) : onConfigure(auth.auth_key)
             }
           >
             <div>
               <p>{authMethodLabel(auth, detail.auths, t(`integration.auth.type.${auth.type}`))}</p>
-              {!allowed.has(auth.auth_key) && (
+              {!allowed.has(auth.auth_key) ? (
                 <p className="text-muted-foreground text-xs">
                   {t("integration.presentation.setupFirst")}
                 </p>
+              ) : (
+                noDefault(auth) && (
+                  <p className="text-muted-foreground text-xs">{noDefaultReason}</p>
+                )
               )}
             </div>
           </DropdownMenuItem>

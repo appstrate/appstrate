@@ -37,8 +37,8 @@ describe("space_packages writers", () => {
     expect(files).toEqual([WRITER_FILE]);
   });
 
-  it("are exactly these four functions, and only placePackage places outside the home", () => {
-    // `placePackage` is the share door. The other three create a row only where
+  it("are exactly these four functions, and only placePackage's write places outside the home", () => {
+    // `placePackage` is the share door's write. The other three create a row only where
     // the package is already placed without one: `activatePackageWithin` at
     // home or for a system package, `deactivatePackage` for the opt-out of a
     // default-on package, `updateSpacePackage` with the default's `enabled`.

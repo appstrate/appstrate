@@ -28,6 +28,13 @@ the root `CHANGELOG.md` (Operators). A database created before the `0000_init.sq
 have run `0018` first: drizzle `0096` drops `org_models_credential_id_model_provider_credentials_id_fk`
 by that name, which `0018` gave the constraint, and the migrate fails without it.
 
+`0041`, `0043`, `0045`, `0051`, `0059` and `0065` are below the upgrade floor `v1.0.0-beta.74` and
+are deleted (`docs/NO_TRANSITIONAL_CODE.md`, "How to retire"): a deployment upgrading past beta.74
+runs them first with the image that shipped them (the code is at tag `v1.0.0-beta.74`), except
+`0051`, whose one statement script `0069` runs. Beta.74 refused to boot only until `0059` and `0065`
+had run; drizzle `0128` refuses, naming the floor, what `0043` and `0065` leave behind. Their Log
+rows are the record.
+
 Where each command runs:
 
 - **`examples/self-hosting/`** (compose): the release image carries `scripts/migration/`, so the
@@ -70,9 +77,9 @@ Where each command runs:
    `CHANGELOG.md`, Changed).
 3. `0044` dry run, then `--apply`: `shared_space_ids` copied into `integration_connection_shares`.
    The release refuses to boot while a connection still holds an entry there, naming the command.
-4. `0041` dry run, then `--apply`: connections widened to org scope.
-5. `0043` dry run, then `--apply`: space-tier auto-provisioned OAuth clients moved to their org.
-6. `0045` dry run, then `--apply`: the connection a member made in a space pinned for the agents
+4. `0041` (at tag `v1.0.0-beta.74`): connections widened to org scope.
+5. `0043` (at tag `v1.0.0-beta.74`): space-tier auto-provisioned OAuth clients moved to their org.
+6. `0045` (at tag `v1.0.0-beta.74`): the connection a member made in a space pinned for the agents
    that bound it there by default. It refuses to run while `0041` or `0043` has work left, and
    lists the enabled schedules left naming no set (`no pin: name the set`): each one is disabled
    at its next fire, so tell their members to name the set.
@@ -1125,38 +1132,34 @@ runs the read paths project the column anyway.
 `DATABASE_URL=<platform> bun scripts/migration/0040-token-usage-shape.ts` is the dry run; `--apply`
 commits, and is needed only when the dry run lists a run.
 
-## Detail — Connections widened to org scope (script `0041`, drizzle `0086`)
+## Detail — Connections widened to org scope (script `0041`, deleted, at tag `v1.0.0-beta.74`; drizzle `0086`)
 
-**Not a runbook.** From this release a connection's scope is the tier of the OAuth client that
-minted it (#1870): a system or org client, or none, gives an org-scoped row (`space_id` NULL); a
-space's own client, or an end user, keeps the row in its space. `0086` leaves every existing row
-space-scoped. `0041` widens the user-owned rows whose client is not a space client with
-`widenConnectionsToOrgScope`, the function the promotion of a space client uses: `space_id` NULL,
-`origin_space_id` the old space, shares kept, a label the owner already holds at org scope renamed
-`<label> (n)`. End users' rows and space clients' rows (a space-tier auto client's included) are
-left as they are. A widened row stays usable in its origin space; no other member gains it.
+**Not a runbook.** From beta.67 a connection's scope was the tier of the OAuth client that
+minted it (#1870): a system or org client, or none, gave an org-scoped row (`space_id` NULL); a
+space's own client, or an end user, kept the row in its space. `0086` left every existing row
+space-scoped. `0041` widened the user-owned rows whose client was not a space client: `space_id`
+NULL, `origin_space_id` the old space, shares kept, a label the owner already held at org scope
+renamed `<label> (n)`. End users' rows and space clients' rows (a space-tier auto client's
+included) were left as they were. A widened row stayed usable in its origin space; no other member
+gained it.
 
-It prints the rows to widen, then widens one organization per transaction (its widened and
-relabeled rows printed); a failure rolls that organization back and exits 1 — on `--apply` the
-ones before it stay committed and a re-run widens what is left. With `--apply`, the rows left to
-widen must then be 0. Run it in the deploy window, after the migrate service and `0044`, the app
-still stopped (why: the `0045` section below), `pg_dump` first:
-`set -a && . ./.env && set +a && bun scripts/migration/0041-widen-connections-to-org-scope.ts`
-is the dry run; `--apply` commits. It refuses to run with neither `DATABASE_URL` nor `PGLITE_DATA_DIR` set (an embedded database is named, the platform stopped).
+It printed the rows to widen, then widened one organization per transaction, and exited 1 unless
+none was left. It ran in the deploy window, after the migrate service and `0044`, the app still
+stopped (why: the `0045` section below).
 
 Rollback:
 
-| File   | Before its script                                                                                                                                                    | After its script                                                                                                                            |
-| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0086` | **One-way at boot**: it drops `shared_with_org` and sets `org_id` NOT NULL, which an older build reads and omits. Restore the `pg_dump` taken before the deploy.     | Same.                                                                                                                                       |
-| `0087` | **One-way at boot**: it sets `org_models.provider_id` NOT NULL with no default, which an older build omits on insert. Restore the `pg_dump` taken before the deploy. | Same.                                                                                                                                       |
-| `0089` | **One-way at boot**: it drops `integration_pins.created_by` and `integration_org_defaults.created_by`, which an older build writes. Restore the `pg_dump`.           | Same.                                                                                                                                       |
-| `0041` | n/a — it is a script, not a migration.                                                                                                                               | Re-runnable: a second run finds nothing. Reverting it would narrow rows back into their origin space; no script does, restore the dump.     |
-| `0043` | n/a — it is a script, not a migration.                                                                                                                               | Re-runnable: a second run finds nothing to promote. Merged clients are deleted; no script restores them, restore the dump.                  |
-| `0044` | n/a — it is a script, not a migration.                                                                                                                               | Re-runnable: a second run inserts nothing. Revert: restore the `pg_dump`; the emptied `shared_space_ids` is not rebuilt from the table.     |
-| `0045` | n/a — it is a script, not a migration.                                                                                                                               | Re-runnable: a second run finds nothing to pin. Revert: delete the member pins its `reason: migrated` audit rows name, or restore the dump. |
+| File   | Before its script                                                                                                                                                    | After its script                                                                                                                        |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `0086` | **One-way at boot**: it drops `shared_with_org` and sets `org_id` NOT NULL, which an older build reads and omits. Restore the `pg_dump` taken before the deploy.     | Same.                                                                                                                                   |
+| `0087` | **One-way at boot**: it sets `org_models.provider_id` NOT NULL with no default, which an older build omits on insert. Restore the `pg_dump` taken before the deploy. | Same.                                                                                                                                   |
+| `0089` | **One-way at boot**: it drops `integration_pins.created_by` and `integration_org_defaults.created_by`, which an older build writes. Restore the `pg_dump`.           | Same.                                                                                                                                   |
+| `0041` | n/a — it is a script, not a migration.                                                                                                                               | Reverting it would narrow rows back into their origin space; no script does, restore the dump.                                          |
+| `0043` | n/a — it is a script, not a migration.                                                                                                                               | Merged clients are deleted; no script restores them, restore the dump.                                                                  |
+| `0044` | n/a — it is a script, not a migration.                                                                                                                               | Re-runnable: a second run inserts nothing. Revert: restore the `pg_dump`; the emptied `shared_space_ids` is not rebuilt from the table. |
+| `0045` | n/a — it is a script, not a migration.                                                                                                                               | Revert: delete the member pins its `reason: migrated` audit rows name, or restore the dump.                                             |
 
-## Detail — Connection shares become rows (scripts `0044`, `0043`, drizzle `0089`)
+## Detail — Connection shares become rows (scripts `0044`, `0043` (deleted, at tag `v1.0.0-beta.74`), drizzle `0089`)
 
 **Not a runbook.** A connection's shares are rows of `integration_connection_shares`, one per
 (connection, space), each with its foreign keys: a deleted space or connection takes its shares
@@ -1183,8 +1186,8 @@ boot while a connection still holds an entry in `shared_space_ids` (the `0044` e
    audited `share_added` (`reason: migrated`), each withdrawal `share_removed`
    (`reason: access_lost`), by the `system` actor. One transaction. A second run finds the column
    empty and inserts nothing, so a share withdrawn since stays withdrawn.
-3. `0041 --apply` (above), app still stopped: it keeps the shares `0044` copied.
-4. `0043 --apply`, app still stopped — after `0044` and `0041`: space-tier auto-provisioned (DCR/CIMD) OAuth clients
+3. `0041` (above, deleted, at tag `v1.0.0-beta.74`), app still stopped: it kept the shares `0044` copied.
+4. `0043` (deleted, at tag `v1.0.0-beta.74`), app still stopped — after `0044` and `0041`: space-tier auto-provisioned (DCR/CIMD) OAuth clients
    moved to their org tier, one per (integration, auth, issuer). The winner is the client of either tier minting the most
    connections, a tie going to the org-tier one (then the oldest, then the smallest id). Every
    other client of the key, org tier included, is merged into it: its connections are re-pointed
@@ -1192,18 +1195,17 @@ boot while a connection still holds an entry in `shared_space_ids` (the `0044` e
    registration), then it is deleted; a space-tier winner is then promoted as a space admin's
    promotion does. The user-owned rows of the key are widened to org scope, each audited
    `scope_widened` in the space it left by the `system` actor. One transaction per organization;
-   with `--apply`, the space-tier auto clients left must be 0 (exit 1 otherwise). The dry run
-   prints how many connections will need a reconnect.
-5. `0045 --apply` (below), app still stopped.
+   it exited 1 unless no space-tier auto client was left.
+5. `0045` (below, deleted, at tag `v1.0.0-beta.74`), app still stopped.
 6. Start the app.
 
-Each is `set -a && . ./.env && set +a && bun scripts/migration/<script>.ts` for the dry run (rolled
-back), `--apply` to commit; each refuses to run with neither `DATABASE_URL`
-nor `PGLITE_DATA_DIR` set (an embedded database is named, the platform stopped).
+`0044` is `set -a && . ./.env && set +a && bun scripts/migration/0044-connection-shares.ts` for the
+dry run (rolled back), `--apply` to commit; it refuses to run with neither `DATABASE_URL` nor
+`PGLITE_DATA_DIR` set (an embedded database is named, the platform stopped).
 
 Rollback: see the table above.
 
-## Detail — The connection a member made in a space pinned for the agents binding it there (script `0045`)
+## Detail — The connection a member made in a space pinned for the agents binding it there (script `0045`, deleted, at tag `v1.0.0-beta.74`)
 
 **Not a runbook.** With no pin, default or override, a run binds the actor's one own connection of
 an integration and answers `must_choose_connection` when they own several (#1929); a schedule fire
@@ -1236,16 +1238,10 @@ agent, and enables it again). End
 users' schedules are not listed: their connections stay in their space
 (`integration_connections_end_user_is_space`), so the widening changes nothing for them.
 
-It prints what `0041` and `0043` have left and refuses to run unless both are 0, then per
-organization (one transaction each) every pin and every listed schedule with its space, member and
-verdict, then the two totals: the pins (`pins:`) and the schedules with no pin;
-`grep 'no pin: name the set'` is the list to act on. With `--apply`, the pins left to write must
-then be 0. Rehearse on a restored dump, after `0041` and `0043` there. Run it
-after `0041 --apply` and `0043 --apply`, in the same window, the app still stopped: a fire landing
-between `0041 --apply` and the pins this writes disables the schedule they were for. `pg_dump`
-first:
-`set -a && . ./.env && set +a && bun scripts/migration/0045-pin-connection-made-in-space.ts` is the
-dry run; `--apply` commits. It refuses to run with neither `DATABASE_URL` nor `PGLITE_DATA_DIR` set (an embedded database is named, the platform stopped).
+It refused to run unless `0041` and `0043` had left nothing, then printed per organization every
+pin and every listed schedule with its space, member and verdict (`no pin: name the set` was the
+list to act on). It ran after `0041` and `0043`, in the same window, the app still stopped: a fire
+landing between `0041` and the pins it wrote would have disabled the schedule they were for.
 
 Rollback: see the table above.
 
@@ -1288,42 +1284,6 @@ dump first: the per-space counts are the check.
 Rollback: `0100` is one-way at boot — an older build inserts `space_packages` rows without
 `enabled`. Restore the `pg_dump`. `0048` is re-runnable (a second run writes nothing); the emptied
 `package_shares` is not rebuilt from the rows, so reverting it is restoring the dump.
-
-## Detail — Personal spaces take the org offer only (script `0059`, drizzle `0117`)
-
-**Not a runbook.** A personal space runs what its owner creates, what the organization offers
-(`org_package_offers`, either mode) and what the deployment runs by default; a share no longer
-places anything there, and the notification kind `package_shared` is gone. Drizzle `0117`
-re-states the kind CHECK `notifications_type_valid` `NOT VALID`, so existing `package_shared` rows
-survive the migration. Databases still hold rows written under the previous rule, so run `0059` before upgrading past the
-floor `v1.0.0-beta.74`; nothing checks it at boot. `pg_dump` BEFORE the deploy, the platform
-stopped, drizzle `0117` applied:
-
-1. `0059` dry run, then `--apply`. The rows it looks at are an ORGANIZATION package's
-   `space_packages` rows in a personal space, outside the package's home, with no offer to the
-   organization (system packages are left alone). (a) An ENABLED integration among them is kept by
-   an `available` offer (`offered_by` NULL, audited `package.offered_to_org` by the `system` actor,
-   `reason: personal_space_audience`): its owner switched on something only the old waiver allowed.
-   Every row an offer keeps in a personal space, those and the rows of packages already offered,
-   becomes a decision about that offer (`placed_by_offer` true, `shared_by` NULL), so withdrawing
-   the offer later removes it.
-   (b) Every other such row (a team package shared into the space, a switched-off integration) is
-   deleted as `withdrawPlacement` deletes: its enabled schedules in that space disabled
-   `package_removed`, the row removed, `package.unshared` audited (`reason: personal_space`). Each
-   is printed. The queue is not touched (the platform is stopped): at boot only enabled schedules
-   are synced, and a leftover job removes itself at its next fire. (c) `package_shared`
-   notifications are deleted and `ALTER TABLE notifications VALIDATE CONSTRAINT
-notifications_type_valid` runs. One transaction, rolled back on a dry run; a second `--apply`
-   writes nothing. An integration named by `SYSTEM_INTEGRATIONS` is active by the deployment's
-   default, which a script reading only the database cannot see: its row with no offer is treated
-   as any other.
-2. Start the app.
-
-`set -a && . ./.env && set +a && bun scripts/migration/0059-personal-space-audience.ts` is the dry
-run; `--apply` commits. It refuses to run with neither `DATABASE_URL` nor `PGLITE_DATA_DIR` set.
-
-Rollback: restore the `pg_dump`. The deleted rows and the deleted notifications are not rebuilt by
-any script.
 
 ## Detail — Organization icons pointing at an image in object storage (script `0049`, drizzle `0101`)
 
@@ -1382,7 +1342,7 @@ set they mean to ADD to the imposed one, and a disabled schedule is read the sam
 enabled again.
 `DATABASE_URL=<platform> bun scripts/migration/0050-report-narrowing-overrides.ts`. Exit 0.
 
-## Detail — Auto-provisioned OAuth clients still flagged default (script `0051`)
+## Detail — Auto-provisioned OAuth clients still flagged default (script `0051`, deleted, at tag `v1.0.0-beta.74`)
 
 **Not a runbook.** An auto-provisioned (DCR) OAuth client is never a default: connect finds it by
 its issuer, and neither a classic flow nor the default picker reads it. A row registered while DCR
@@ -1391,17 +1351,11 @@ clients were still flagged keeps `is_default = true`, which holds its tier's par
 it stands: such a row would make the tier look defaulted, so the first manual client registered
 there, or a space client promoted to the org, would land without the flag.
 
-Run it in the beta.69 window, after the migrations and `0048` to `0050`, before the release serves
-traffic. The dry run lists each row (org, space or org tier, integration, auth, client id, issuer)
-and the count; `--apply` sets `is_default = false`, `updated_at` bumped, on exactly those rows in
-one transaction, and exits 1 unless none is left. A second run finds nothing. No connection
-and no other client changes, and the effective default of every tier is the one it already was,
-since no picker read the flag; the rewrite also bumps `updated_at`, which gives a per-connection DCR
-row one extra lease window before pruning (harmless). Skipping it leaves the slot held: a manual org
-client registered later may land non-default while a system client exists.
-`set -a && . ./.env && set +a && bun scripts/migration/0051-clear-auto-provisioned-defaults.ts` is
-the dry run; `--apply` commits. It refuses to run with neither `DATABASE_URL` nor
-`PGLITE_DATA_DIR` set.
+It ran in the beta.69 window, after the migrations and `0048` to `0050`, before the release served
+traffic: `is_default = false`, `updated_at` bumped, on exactly those rows in one transaction. No
+connection and no other client changed, and the effective default of every tier stayed the one it
+was, since no picker read the flag. Nothing at beta.74 checked it at boot; script `0069` runs its
+statement, and drizzle `0128` refuses to apply while such a row is left, naming `0069`.
 
 Rollback: none needed; the flag was read by nothing.
 
@@ -1695,45 +1649,46 @@ Rollback: restore the `pg_dump`; merged models are deleted.
 | 0048 | not applied         | `package_shares` folded into `space_packages`: one row per share with no row, `enabled = false` and `shared_by` copied (`ON CONFLICT DO NOTHING`), `shared_by` copied onto existing rows that lack it, a share naming another organization's space skipped and printed, orphan rows (org package outside its home, no same-org share) deleted and printed, then `package_shares` emptied (#2045) — **run after the migrations apply drizzle `0100` and BEFORE the app starts**: an app serving `0100` before it runs loses every package shared and never activated, so the release refuses to boot while `package_shares` holds a row; `.ts`, dry run by default, `--apply` to commit       | shares and those left to fold, skipped shares and deleted orphan rows (each printed), rows inserted and `shared_by` copied, then per space the placements before (old rule) and after (new rule), which must be equal (rolled back otherwise), then the rows emptied, in one transaction rolled back on a dry run; a second `--apply` writes nothing                                                                                                                                                                                                                                                                                                                                                         |
 | 0049 | not yet             | organization icons left as `image:<version>` by drizzle `0097` (a database that applied it before `0101`: staging, never production) set to NULL and the `orgs` bucket emptied, the platform reading neither any more (#2046) — **run in the window, right after `0101`**: a leftover `image:<uuid>` reads as an Iconify id, which every viewer fetches from `api.iconify.design`                                                                                                                                                                                                                                                                                                            | prints both counts; `--apply` clears the rows in one transaction, deletes the objects, exits 1 unless both read 0 after; a second run finds nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | 0050 | not yet             | READ-ONLY report (#2043): the schedules, enabled or not, whose `connection_overrides` name `[]` or a strict subset of the set an admin pin (else an enforced org default) imposes on the integration — each binds the WHOLE imposed set after the deploy — with the override, the imposed set and the imposing layer — **run before deploying the release where an override can no longer narrow an imposed set**; nothing is rewritten, the schedule owner is told                                                                                                                                                                                                                          | read-only — prints the table and the enabled / disabled totals, or `0 schedules — nothing widens.`; exits 0                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| 0051 | not yet             | `is_default` cleared on the auto-provisioned (DCR) OAuth clients still flagged, which no flow or picker reads and which the platform's default bookkeeping no longer skips — **run in the beta.69 window, before the release serves traffic**                                                                                                                                                                                                                                                                                                                                                                                                                                                | dry run lists the rows and the count; `--apply` clears them in one transaction, exits 1 unless none is left; a second run finds nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| 0051 | not yet             | `is_default` cleared on the auto-provisioned (DCR) OAuth clients still flagged, which no flow or picker reads and which the platform's default bookkeeping no longer skips — **run in the beta.69 window, before the release serves traffic**; deleted, at tag `v1.0.0-beta.74`: script `0069` runs its statement                                                                                                                                                                                                                                                                                                                                                                            | dry run lists the rows and the count; `--apply` clears them in one transaction, exits 1 unless none is left; a second run finds nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | 0052 | not yet             | run read state copied from the run notifications into `run_reads` (drizzle `0103`), and the notifications of runs that did not fail or time out removed — **run once after the deploy; the app may keep running**                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | prints copied / removed / named / remaining-without-read-state (must be 0); a second run prints 0 0 0 0                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | 0053 | not yet             | every stored agent manifest carrying `runtime_tools`, or predating `--before` without `@appstrate/platform`, moved to `@appstrate/platform` in one transaction (dependency added and indexed in `package_version_dependencies`, tools = (`runtime_tools` ∩ {log, note, pin}) ∪ {recall_memory, run_history}, open `output.schema` for an agent selecting `output` without one, `runtime_tools` removed), malformed manifests listed and left, exit 1 — **rehearse on a production dump first; run in the release window, app stopped, after the schema migrations, before the app serves traffic**; `.ts`, `--before <RFC 3339 instant>` required, dry run by default, `--apply` to write    | prints the mode and the target database, then per store rewritten / of which `output.schema` added / malformed and left / after: carrying `runtime_tools` / after: before `--before` without `@appstrate/platform` — how many manifests still carry `runtime_tools` and how many written before `--before` still lack the dependency: each is one of those listed; a second run rewrites 0                                                                                                                                                                                                                                                                                                                   |
 | 0054 | not yet             | `mcp-server` packages folded into the local integrations that ran them (server block, tools, `_meta`, payload files, `user_config` bridge → `delivery.env`), `dependencies.mcp_servers` dropped, every `mcp-server` package deleted (#2220) — **run in the deploy window, app stopped, BEFORE the migrations** (drizzle `0106` drops the `mcp-server` enum label and fails while a row of that type remains); also removes stored `mcp-servers:*` grants                                                                                                                                                                                                                                     | dry run lists the `mcp-server` packages, the integrations folded, the `note` / `UNFOLDED` lines and the storage target; `--apply` refuses (exit 1, nothing written) on any `UNFOLDED` line, else commits in one transaction after verifying none is left; a second run finds nothing                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | 0055 | not yet             | chat `read_file` / `read_resource` calls on an `appfile://` persisted before #2280 (the file's text, or its bytes as a base64 resource) rewritten as the receipt the chat now persists (`{ uri, mimeType?, size?, note }`, no content); receipts, platform metadata and `skill://` reads untouched — model replay keeps only the file reference — **run in the release window with the app stopped**: until it has run, loading an old thread can return its stored file contents to the browser                                                                                                                                                                                             | dry run prints the messages and file reads to rewrite; `--apply` rewrites them in one transaction, exits 1 unless none is left; a second run finds nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 0056 | not yet             | refresh tokens marked by an administrative revocation (`revoked IS NOT NULL AND rotated_at IS NULL`: member exit, password change, `0019`, `/oauth2/revoke`, sign-out of non-`offline_access` tokens) deleted, access tokens through the `refresh_id` cascade, rotated-out rows kept (#2325) — **run once after the release that deletes instead of marking; the app may keep running**                                                                                                                                                                                                                                                                                                      | prints marked_to_delete / rotated_kept / live_kept, deleted, and left (must be 0); a second run deletes 0                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | 0057 | not yet             | Repair a run notification’s space where its organization, run and recipient agree, before copying recipient read state.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | On an isolated beta.68 restore with one deliberately incorrect space, the preflight went from 1 to 0 and the recipient read marker survived 0113 and 0052 on PostgreSQL 16.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| 0058 | not yet             | `model_provider_credentials.needs_reconnection` set to `true` on the credentials whose blob is flagged and whose column (added by drizzle `0114`, defaulting to `false`) is not, since the blob's flag is no longer read (#2411, #2437) — **run after drizzle `0114` and BEFORE the app starts**: run before upgrading past the floor `v1.0.0-beta.74`, nothing checks it at boot; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                             | dry run lists the rows and the three counts; `--apply` flags them in one transaction, exits 1 unless none is left; an unreadable blob is listed and left; a second run finds nothing. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| 0059 | not applied         | organization packages in a personal space with no offer to the organization: an enabled integration kept by an `available` offer (audited `package.offered_to_org`), every other row deleted with its enabled schedules disabled `package_removed` (audited `package.unshared`), then the `package_shared` notifications deleted and `notifications_type_valid` validated (#2428) — **run after drizzle `0117` and BEFORE the app starts**: run before upgrading past the floor `v1.0.0-beta.74`, nothing checks it at boot; `.ts`, dry run by default, `--apply` to commit                                                                                                                  | offers created, rows kept by an offer, rows deleted and schedules disabled (each printed), notifications deleted, in one transaction rolled back on a dry run; a second `--apply` writes nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| 0060 | not yet             | `org_settings.personal_space_role` (a preset key) moved into `organizations.personal_space_preset_role`, then the key removed (#2437) — **run after drizzle `0118` and BEFORE the app starts**: run before upgrading past the floor `v1.0.0-beta.74`, nothing checks it at boot; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                                               | each organization printed with the column's new value, in one transaction rolled back on a dry run; a second `--apply` writes nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| 0058 | 2026-11-29          | `model_provider_credentials.needs_reconnection` set to `true` on the credentials whose blob is flagged and whose column (added by drizzle `0114`, defaulting to `false`) is not, since the blob's flag is no longer read (#2411, #2437) — **run after drizzle `0114` and BEFORE the app starts**: run before upgrading past the floor `v1.0.0-beta.74`, nothing checks it at boot; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                             | dry run lists the rows and the three counts; `--apply` flags them in one transaction, exits 1 unless none is left; an unreadable blob is listed and left; a second run finds nothing. **Ran in the beta.72 window**: 14 credentials flagged                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| 0059 | 2026-11-29          | organization packages in a personal space with no offer to the organization: an enabled integration kept by an `available` offer (audited `package.offered_to_org`), every other row deleted with its enabled schedules disabled `package_removed` (audited `package.unshared`), then the `package_shared` notifications deleted and `notifications_type_valid` validated (#2428) — ran after drizzle `0117`, before the app started (beta.74's boot guard); deleted, at tag `v1.0.0-beta.74`                                                                                                                                                                                                | offers created, rows kept by an offer, rows deleted and schedules disabled (each printed), notifications deleted, in one transaction rolled back on a dry run; a second `--apply` writes nothing. **Ran in the beta.72 window**: 7 rows and 2 notifications (the split by kind was not recorded)                                                                                                                                                                                                                                                                                                                                                                                                             |
+| 0060 | 2026-11-29          | `org_settings.personal_space_role` (a preset key) moved into `organizations.personal_space_preset_role`, then the key removed (#2437) — **run after drizzle `0118` and BEFORE the app starts**: run before upgrading past the floor `v1.0.0-beta.74`, nothing checks it at boot; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                                               | each organization printed with the column's new value, in one transaction rolled back on a dry run; a second `--apply` writes nothing. **Ran in the beta.72 window**: 0 organizations                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | 0061 | not yet             | stored chat tool parts brought to the current stamps: `output.actedSpaceIds` moved into `resultProviderMetadata.appstrate.actedSpaceIds` (merged, never overwriting), and the trailing `[turn budget]` text block of a tool result given its `_meta` marker (`turnBudgetNoteBlock`) — **display only, not a boot guard**: until it has run an old conversation loses the space badge of its calls and shows the budget note text in old results; `.ts`, dry run by default, `--apply` to commit                                                                                                                                                                                              | dry run prints `messages scanned`, `parts rewritten (actedSpaceIds)`, `dropped (malformed actedSpaceIds)`, `blocks marked (turn budget)` and `rows changed`; `--apply` commits per page, exits 1 unless none is left; a second run finds nothing. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                             |
-| 0062 | not yet             | every model connection and organization model joined to a model configuration, duplicates merged, `personal_model_credentials` removed (#2451) — **run after drizzle `0119`, BEFORE the app starts** (boot guard); dry run by default                                                                                                                                                                                                                                                                                                                                                                                                                                                        | per-organization report; `--apply` exits 1 unless none is left. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| 0063 | not yet             | `auths.<key>.default_scopes` renamed to `required_scopes` in the draft and the published manifests of every organization integration (#2499) — **run BEFORE the app starts** (boot guard); dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                                                                                                                                            | the dry run lists the rows per store; a second `--apply` rewrites none. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| 0064 | not yet             | connections pinned to a `SYSTEM_INTEGRATIONS` client id flagged `needs_reconnection` (cause `unrefreshable`): a platform client is used through the row that adopts it, so that id names no client any more (#2505) — **run after drizzle `0122` and BEFORE the app starts**: the release refuses to boot while one is unflagged; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                              | each connection printed with its integration and the platform client id, in one transaction rolled back on a dry run; a second `--apply` writes nothing. Count them on a replica before the release and record the number here                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| 0065 | not yet             | every OAuth client default made explicit: flagged space clients and the old oldest-client fallbacks become choices in `space_packages.oauth_client_defaults` (a space where the integration is not placed gets none, counted), an org tier with manual clients and none flagged flags its oldest, space flags are cleared — **run after drizzle `0125` and BEFORE the app starts**: the release refuses to boot while one is pending; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                          | every choice, org flag and unwritten choice printed, in one transaction rolled back on a dry run; a second `--apply` writes nothing. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| 0062 | 2026-11-29          | every model connection and organization model joined to a model configuration, duplicates merged, `personal_model_credentials` removed (#2451) — **run after drizzle `0119`, BEFORE the app starts** (boot guard); dry run by default                                                                                                                                                                                                                                                                                                                                                                                                                                                        | per-organization report; `--apply` exits 1 unless none is left. **Ran in the beta.72 window**: 23 connection changes; 5 models without a connection, left unpinned                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| 0063 | 2026-12-04          | `auths.<key>.default_scopes` renamed to `required_scopes` in the draft and the published manifests of every organization integration (#2499) — run after drizzle `0121`, before upgrading past the floor `v1.0.0-beta.74`; nothing checks it at boot now; dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                                                                             | the dry run lists the rows per store; a second `--apply` rewrites none. **Ran in the beta.74 window**: 43 published versions and 28 drafts rewritten; a second `--apply` rewrote none                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| 0064 | 2026-12-04          | connections pinned to a `SYSTEM_INTEGRATIONS` client id flagged `needs_reconnection` (cause `unrefreshable`): a platform client is used through the row that adopts it, so that id names no client any more (#2505) — **run after drizzle `0122`, before upgrading past the floor `v1.0.0-beta.74`**: beta.74 refused to boot while one was unflagged; nothing checks it at boot now; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                          | each connection printed with its integration and the platform client id, in one transaction rolled back on a dry run; a second `--apply` writes nothing. **Ran in the beta.74 window**: 29 connections flagged; a second `--apply` flagged none                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| 0065 | 2026-12-04          | every OAuth client default made explicit: flagged space clients and the old oldest-client fallbacks become choices in `space_packages.oauth_client_defaults` (a space where the integration is not placed gets none, counted), an org tier with manual clients and none flagged flags its oldest, space flags are cleared — ran after drizzle `0125` (beta.74's boot guard); drizzle `0128` refuses to apply while a space-tier client still carries the default flag; deleted, at tag `v1.0.0-beta.74`                                                                                                                                                                                      | every choice, org flag and unwritten choice printed, in one transaction rolled back on a dry run; a second `--apply` writes nothing. **Ran in the beta.74 window**: 41 choices from flags, 7 by the fallback, 6 placement rows written, 41 space flags cleared; a second `--apply` wrote nothing                                                                                                                                                                                                                                                                                                                                                                                                             |
 | 0066 | not yet             | the `display_name` key of an `integration_tools_review` notice's payload renamed `integration_name`, the key the other integration notices use (#2562) — **display only, not a boot guard**: run AFTER the release; until it has run, such a notice shows the integration's package id; `.sql`, idempotent                                                                                                                                                                                                                                                                                                                                                                                   | prints the count renamed; a second run renames none                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | 0067 | not yet             | stored chat messages brought to the typed resume (#2562): the resume sentinel of a user message becomes `metadata.appstrate.resume` — **display only, not a boot guard**: until it has run, an old conversation shows the sentinel text instead of its resume notice; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                                                          | dry run prints the counts; `--apply` commits per page and exits 1 unless none is left; a second run finds nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | 0068 | not yet             | `connection_request_recipients.fulfilled_at` stored for the recipients a connection already covered before the column existed, through `settleRecipients` (`apps/api/src/services/connection-requests.ts`) for every organization with connection requests — **display and scope-set deletion only, not a boot guard**: run AFTER the release, the platform may keep running; until it has run, covered recipients read `pending` and their scope set cannot be deleted; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                       | dry run prints the organizations and the recipients without `fulfilled_at`; `--apply` prints how many were settled and how many remain (not covered); a second run settles none. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| 0069 | not yet             | Prepares the space reach (#2569, #2578) — **run with the release's image, app stopped, before drizzle `0128`, which refuses to apply until it has**; `.ts`, dry run by default, `--apply` to write; "Detail — prepare the space reach" below                                                                                                                                                                                                                                                                                                                                                                                                                                                 | printed per step (same Detail). Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| 0070 | not yet             | Settles the space reach (#2569) — **run after drizzle `0128`, before the app starts** (boot guard); `.ts`, dry run by default, `--apply` to write; "Detail — settle the space reach" below                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | printed per step (same Detail). Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 ## Detail — `default_scopes` becomes `required_scopes` (script `0063`)
 
 Nothing reads `auths.<key>.default_scopes` (#2499): the scopes every connection requests are the
-auth's `required_scopes`, and the manifest write paths refuse the old key
-(`findRetiredDefaultScopes`). `0063` renames the key in `packages.draft_manifest` and
+auth's `required_scopes`. `0063` renames the key in `packages.draft_manifest` and
 `package_versions.manifest` of every organization integration, so each connection keeps requesting
 what it requested. System packages ship migrated and are skipped.
 
 `set -a && . ./.env && set +a && bun scripts/migration/0063-rename-default-scopes.ts` is the dry
 run (rolled back; it lists the rows it would rewrite); `--apply` commits, in one transaction. Run
-it in the release window, after the image is installed and BEFORE the app starts: the release
-refuses to boot while a stored manifest still carries the key (`PENDING_DATA_SCRIPTS`).
+it after the image is installed and BEFORE the app starts, before upgrading past the floor
+`v1.0.0-beta.74`; nothing checks it at boot.
 
 - The list is added to the `required_scopes` the auth already declares, if any; a `default_scopes`
   that is empty or not a list is dropped.
 - A rewritten draft's `lock_version` is incremented, so an editor tab opened before the window
   saves against a stale `If-Match` and is refused.
 - The archive of a published version is not rewritten: restore and fork read
-  `package_versions.manifest`. An archive exported before this release and imported again is
-  refused until the key is renamed in its manifest.
+  `package_versions.manifest`. An archive exported before this release and imported again stores
+  the key, which nothing reads.
 - Re-running it is a no-op.
 
 A connection requested for no agent keeps asking for what it asked. What an AGENT requires
@@ -1747,9 +1702,8 @@ refusal names clears it. To narrow consent, move the scopes that only some tools
 
 ## Detail — Connections minted by a platform client flagged for reconnection (script `0064`, drizzle `0122`)
 
-**Run after drizzle `0122` has applied, before the platform serves: the release refuses to boot
-while a connection is pending (the `0064` entry of `PENDING_DATA_SCRIPTS`). Sequence: apply the
-migrations alone, run the script, start the platform.** A client declared in `SYSTEM_INTEGRATIONS` is no
+**Run after drizzle `0122` has applied, before upgrading past the floor `v1.0.0-beta.74`: beta.74
+refused to boot while a connection was pending; nothing checks it at boot now.** A client declared in `SYSTEM_INTEGRATIONS` is no
 longer used on its own (#2505): an administrator adopts it by registering an OAuth client that
 references it, and the connections it mints are pinned to that row. A connection minted before is
 pinned to the platform client's id, which names no client any more: its refresh cannot resolve.
@@ -1776,45 +1730,6 @@ Rollback: restore the backup. Without one, before starting the previous release,
 adopted since (`integration_oauth_clients` rows with a `system_client_ref`: that release would read
 them as clients with an empty `client_id`) and set `needs_reconnection` back to `false` (cause and
 date to NULL) on the listed ids.
-
-## Detail — OAuth client defaults become explicit (script `0065`, drizzle `0125`)
-
-**Run after drizzle `0125` has applied, before the platform serves: the release refuses to boot
-while a default is still implicit (the `0065` entry of `PENDING_DATA_SCRIPTS`).** A default used to
-be a flag on a client row with a fallback to the oldest manual client when none was flagged. The
-release reads an org default from its flag alone and a space's default from its choice on the
-integration's placement row, `space_packages.oauth_client_defaults` (auth key → client id); a space
-with no entry inherits the org default.
-
-`0065` writes down what the old rules produced, in one transaction, dry run by default (every row
-is printed), `--apply` commits, a second `--apply` writes nothing. It acts while the boot guard
-would refuse (a flagged space row, or an org tier with manual clients and none flagged) or while no
-space choice exists anywhere, which holds before the release and stops at the first choice written
-after it: a re-run after the release writes nothing, since a space may then legitimately hold own
-clients with no choice. Run it once, at the release:
-
-- every flagged space client becomes a space choice;
-- a space with manual clients of its own, none flagged and no choice yet, whose org flags none for
-  that auth, chooses its oldest one;
-- an org tier with manual clients and none flagged flags its oldest manual client;
-- every space row's flag is cleared. An auto-provisioned client is never a default.
-
-A choice lands on the space's `space_packages` row for the integration. Where the integration is
-placed without one (system package, home, organization offer) the script creates the row the
-service would (`updateSpacePackage`): `enabled` only under an `on_by_default` offer, which is
-what `isActiveWithoutRow` gives an integration holding OAuth clients (such an integration is never
-runtime-bound), so writing a choice never activates anything. Where the integration is not placed
-in the space at all, no choice is written: the script lists it and counts it (`space choices not
-written`). Such a space's own clients can mint nothing there while the integration is not placed;
-for each listed line, either place the integration in that space and choose the client again
-(`PUT /api/integrations/{packageId}/auths/{authKey}/default-client`), or delete the space's
-orphan clients.
-
-`set -a && . ./.env && set +a && bun scripts/migration/0065-explicit-oauth-client-defaults.ts [--apply]`;
-under PGlite, the database named and the app stopped (`lib/database-target.ts`).
-
-Rollback: restore the `pg_dump`. A space choice can name an organization client, which the previous
-release cannot express (it only knows a flag on a space's own row), so there is no reverse script.
 
 ## Detail — Tool-review notices name their integration like the others (script `0066`)
 
@@ -1849,3 +1764,163 @@ the request; recipients covered before the column existed hold NULL. `0068` call
 `set -a && . ./.env && set +a && bun scripts/migration/0068-settle-connection-request-recipients.ts [--apply]`.
 
 Rollback: none needed; `fulfilled_at` is derivable again by a re-run.
+
+## Detail — prepare the space reach (script `0069`, drizzle `0128`)
+
+Beta.74's `available` offer mode has no image under the offer reach (#2569), and drizzle `0128`
+allows one adoption of a platform client per organization (#2578), where beta.74 allowed one per
+tier (the organization and each space); and beta.74 kept in its space a user's connection made
+through a space's own client, which the release scopes to the organization and reads as a
+delegated row once script `0070` has turned that client's tier into reach; and an
+auto-provisioned client still flagged default (script `0051`'s leftover) would hold the
+organization's default slot `0128` rebuilds. `0128` raises on each. Beta.74's journal ends at `0125`. A refused `0128` leaves
+a PostgreSQL database at `0125` (drizzle applies the pending migrations in one transaction), but an
+embedded (PGlite) database at `0127`: it applies one transaction per file, so `0126` and `0127` are
+committed. On either, run `0069` with the release's image, then boot again; never restart beta.74 on an
+embedded database, which `0126` and `0127` already reshaped. **Run this script with the release's
+image or checkout, against the database still at `0125`, BEFORE the migrations** (beta.74's image
+does not carry it):
+
+1. Stop the app and `pg_dump` the database.
+2. `set -a && . ./.env && set +a && bun scripts/migration/0069-prepare-space-reach.ts` is the dry
+   run; `--apply` commits, and a second `--apply` writes nothing. It refuses to run with neither
+   `DATABASE_URL` nor `PGLITE_DATA_DIR` set. On a database already past `0128` it prints that and
+   writes nothing. Below the upgrade floor (a space-tier auto-provisioned or default client left,
+   beta.74's `0043` and `0065` not run) it refuses first and writes nothing, as `0128` does.
+3. Apply the migrations (`0126`, `0127`, `0128`), then run `0070` (below) before the app serves.
+
+In one transaction it:
+
+- writes a switched-off row (`enabled = false`) in every space where beta.74 ran an `available`
+  offer's package off with no row, then turns each `available` offer `on_by_default`, audited by
+  the `system` actor as `package.offer_mode_changed` (beta.74's name for a change of the `mode`
+  `0128` maps; the release writes `package.access_changed`) with `after.switchedOffSpaceIds`;
+- merges every group of adoptions of one platform client in one organization, whatever their
+  tiers, into one: the organization's adoption if the group has it, otherwise the lowest id, which
+  is widened to the organization (`space_id` NULL; audited `integration.oauth_client.access_changed`,
+  `after.reason: upgrade_merged_adoptions`): an adoption is never deleted without one that reaches
+  where it did. Each other adoption's connections are re-pointed and otherwise left as they are
+  (all name the same platform registration, so their refresh tokens stay valid), every space
+  choice naming it names the kept one, and it is deleted, audited `integration.oauth_client.merged`
+  (`before.spaceId`, `after.keptClientId`). Both events are the `system` actor's, in the
+  integration's home (the organization's for an integration with none); a personal former space is
+  named there by its owner (`before: { spaceId: null, spaceOwnerUserId }`), never by its id;
+- then widens to the organization each user's connection scoped to the space whose own client
+  minted it, as beta.74's `0041` did: `space_id` NULL, `origin_space_id` that space, shares kept,
+  and a label the owner already holds at organization scope renamed `<label> (n)`, audited by the
+  `system` actor as the release's `integration.connection.access_changed` in the organization
+  (`before` and `after` naming the scope and the label, `after.reason:
+upgrade_former_space_client`). A row delegated in the user's name cannot be told apart and is
+  widened too: after `0070` its client reaches that space and its integration's home (and, for a
+  personal space, every personal space), so the row serves where it did, and follows the client like any member
+  connection once an administrator widens it. End users' rows keep their space, and so do the rows
+  the merge above re-pointed to the kept adoption, which reaches every space;
+- clears `is_default` (and bumps `updated_at`) on every auto-provisioned client still flagged, the
+  one statement of beta.74's `0051`; no flow or picker reads that flag.
+
+Beta.74 serves the result of the first two steps, and of the last, as before, so a failed migration after this
+script can be answered by restarting beta.74. Beta.74 scopes a row by its tier, so it serves a
+widened row to its owner in every space, but it resolves the row's client at the organization's
+tier, where a space client is not: it cannot refresh the row, which needs reconnecting once its
+token expires. Every existing space keeps its answer. A space created after the upgrade gets
+the package of a former `available` offer active, as every `on_by_default` offer did under beta.74:
+a new team space, and the personal space of a new member (for example a system integration kept
+through an `available` offer).
+
+The switched-off rows written in team spaces are offer rows for an organization package. If an
+admin later turns the team axis off, the server deletes them unless the `space_ids` of that `PUT`
+names their spaces (the dashboard ticks the spaces the axis reached); a named one becomes a
+switched-off explicit placement attributed to that admin, listed in its team space's library. For
+a system package they are explicit placements (`placed_by_offer = false`) from the start.
+
+A deployment running data scripts unattended (`MIGRATIONS_DATA_SCRIPTS=apply-disposable-data`)
+cannot run this one: that service starts after the migrations, which fail first. A looping staging
+is repaired by running `0069` with the new image, then restarting; or reset the database.
+
+Rollback: restore the `pg_dump`. Without one, before `0128`: delete the rows listed in
+`after.switchedOffSpaceIds` and set the offer back to `available`; put a widened connection back
+from its audit event (`space_id` and `label` from `before`, `origin_space_id` NULL), and a widened
+adoption likewise (`space_id` from `before`); a merge is not undone (the space adoption is
+deleted), nor is a cleared flag (nothing read it). After `0128`,
+restore the dump.
+
+## Detail — settle the space reach (script `0070`, drizzle `0128`)
+
+**Run after drizzle `0128` has applied, before the platform serves: the release refuses to boot
+while any of the rows below is left (the `0070` entry of `PENDING_DATA_SCRIPTS`). Sequence:
+migrate, boot refused by the guard, run the script, restart.** Staging applies it unattended.
+
+`0128` gives every offer and every `share_all_spaces` connection the team axis (`all_team_spaces`),
+which leaves no team space chosen one by one, and every OAuth client both axes, keeping a
+space-tier client's `space_id`, which the release does not read: until this script runs, a client
+that served one space reaches every space. In one transaction:
+
+- each explicit placement (`placed_by_offer = false`) of an offered organization package in a team
+  space other than its home, where the offer's team axis is on, becomes an offer row:
+  `placed_by_offer = true`, `shared_by` NULL, `enabled`, settings and schedules kept. Beta.74 wrote
+  exactly such a row when a space the offer reached switched the package. A system package keeps
+  its explicit team rows (the release never writes them as offer rows);
+- every team-space share of a connection with `all_team_spaces` is deleted: beta.74 copied the flag
+  into one share per team space (`ON CONFLICT DO NOTHING`, no author, no origin), so a share made
+  before the flag cannot be told apart from a copy, and the axis still serves every one of those
+  spaces. A connection with the axis off keeps its shares;
+- each package and each connection is audited by the `system` actor as the release does when the
+  axis empties the chosen list (`package.access_changed` in the package's home,
+  `integration.connection.access_changed` in the organization), `before.spaceIds` the spaces no
+  longer chosen, `after.leftSpaceIds` and `after.enteredSpaceIds` empty,
+  `after.reason: upgrade_axis_covers_team_spaces`.
+
+The release reads a personal-space row of a system integration that is not active by default as an
+offer row: a personal space holds the integration only through an offer of its organization.
+Beta.74 wrote every system-package row with `placed_by_offer = false` and kept a personal-space row
+when an offer was withdrawn, so a row a member switched on cannot be told apart from a leftover. In
+the same transaction:
+
+- for each organization and integration with such a row switched on and no offer, it writes the
+  offer `{ all_personal_spaces: true, all_team_spaces: false }`, so nobody loses the integration
+  and every other personal space of the organization gets it, audited by the `system` actor as the
+  release audits that default offer: `package.access_changed` in the organization with
+  `after.reason: upgrade_kept_personal_rows`, `spaceIds: []` in `before` and `after` (a system
+  package names no space; the API refuses one) and `after.enteredSpaceIds` every personal space,
+  plus `package.space_entered` in each. An existing offer is left as it is (`0128` mapped every
+  offer to reach every personal space);
+- it deletes the switched-off rows no offer reaches: the integration is off there either way. The
+  row's per-space settings go with it: its client choice (`oauth_client_defaults`, which `0065` may
+  have written; the space's default is resolved when read, once the integration is switched on
+  there again) and `block_user_connections`;
+- it flags `placed_by_offer` on the others, keeping their settings.
+
+And for each OAuth client whose `space_id` names a space X (its former tier), still in the same
+transaction, it clears both axes, sets `space_id` NULL, and keeps X reached: nothing to add when X is
+its integration's home (`packages.home_space_id`, reached implicitly); X a chosen space when it is
+another team space; every personal space (`all_personal_spaces`) when it is another personal space,
+since a chosen space is never a personal one: the client widens to its organization's personal
+spaces rather than leave the one it served. Settled, the client reaches X, its integration's home
+(none for a system integration) and, with `all_personal_spaces`, every personal space: X a team space
+outside the home adds that home, which the former tier did not serve. Audited by the `system` actor
+in the integration's home (the organization's for a system integration) as
+`integration.oauth_client.access_changed`, `before.spaceId` X (a personal X is named by its owner,
+`before: { spaceId: null, spaceOwnerUserId }`), `after.reason: upgrade_former_space_tier`, `after.enteredSpaceIds` every space it serves besides X (the home, and
+each personal space the axis adds), and as `integration.oauth_client.space_entered` in each of them.
+The release after this one drops `integration_oauth_clients.space_id`, with the `0070` entry.
+
+Every space keeps the default client it connects through (its own choice, else the organization
+default, both untouched and still reaching it); a space that had none may now resolve through the
+single client reaching it.
+
+Governance follows: a former space-tier client is governed afterwards by its integration's
+governor, `integrations:configure` in the integration's home (`org-integrations:configure` for a
+system integration), not by whoever governed its former space. A client settled with
+`all_personal_spaces` (it served one personal space that is not its integration's home) serves
+every member's personal space, and only an organization administrator (`org-integrations:configure`)
+governs it, since an axis of the organization is on. The dry run lists those clients (id,
+integration, auth, former space) under `clients settled with all_personal_spaces`; an operator who
+wants otherwise narrows or deletes each one after `0070` (`PUT …/access`, or `DELETE`).
+
+`set -a && . ./.env && set +a && bun scripts/migration/0070-settle-space-reach.ts [--apply]`;
+under PGlite, the database named and the app stopped (`lib/database-target.ts`). It prints what each
+step wrote; `--apply` exits 1 unless the boot guard's count (the `0070` entry of
+`PENDING_DATA_SCRIPTS`) is then 0, and a second `--apply` writes nothing.
+
+Rollback: restore the `pg_dump` taken before the migrations. `0128` is one-way: beta.74 cannot read
+the schema it leaves, whether this script has run or not.

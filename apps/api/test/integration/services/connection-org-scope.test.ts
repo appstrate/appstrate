@@ -13,13 +13,9 @@ import { eq, inArray } from "drizzle-orm";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { seedShares, testCaller } from "../../helpers/connection-shares.ts";
 import { createTestContext, createTestUser, type TestContext } from "../../helpers/auth.ts";
-import { seedPackage, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
+import { seedOAuthClient, seedPackage, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
 import { localIntegrationManifest } from "../../helpers/integration-manifests.ts";
-import {
-  integrationConnectionShares,
-  integrationConnections,
-  integrationOauthClients,
-} from "@appstrate/db/schema";
+import { integrationConnectionShares, integrationConnections } from "@appstrate/db/schema";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { provisionMember } from "../../../src/services/organizations.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
@@ -117,14 +113,14 @@ describe("org-scope connections across spaces", () => {
     return row!.id;
   }
 
+  /** A client reaching `spaceId` alone among the spaces beyond the integration's home. */
   async function seedSpaceClient(spaceId: string): Promise<void> {
-    await db.insert(integrationOauthClients).values({
+    await seedOAuthClient({
       orgId: ctx.orgId,
-      spaceId,
+      access: { spaceIds: [spaceId] },
       integrationId: INTEGRATION,
       authKey: AUTH,
       clientId: "byo-app",
-      clientSecretEncrypted: "x",
     });
   }
 

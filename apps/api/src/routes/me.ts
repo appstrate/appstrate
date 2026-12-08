@@ -33,6 +33,7 @@
  *   - POST   /invitations/:id/decline — turn one of them down (dashboard session only)
  *   - GET    /connections               — the caller's integration connections
  *   - PATCH  /connections/:connectionId — rename it
+ *   - PUT    /connections/:connectionId/access — replace its whole access (all team spaces, spaces one by one)
  *   - PUT    /connections/:connectionId/shares/:spaceId — share it into a space
  *   - DELETE /connections/:connectionId/shares/:spaceId — withdraw it from a space
  *   - DELETE /connections/:connectionId — destructive global credential delete
@@ -83,6 +84,7 @@ import {
   pinAudit,
   pinAuditResourceId,
 } from "../services/integration-pins-service.ts";
+import { teamReachAccessSchema } from "../lib/reach-axes.ts";
 import {
   deleteOwnConnection,
   getIntegrationConnectionCredentialFields,
@@ -90,8 +92,7 @@ import {
 } from "../services/integration-connections.ts";
 import {
   applyConnectionRename,
-  applyConnectionShareAllSpaces,
-  connectionShareAllSpacesSchema,
+  applyConnectionAccess,
   applyConnectionShare,
   applyConnectionUnshare,
   connectionCaller,
@@ -399,15 +400,14 @@ router.patch("/connections/:connectionId", requireCeiling("integrations", "conne
 });
 
 router.put(
-  "/connections/:connectionId/shares",
+  "/connections/:connectionId/access",
   requireCeiling("integrations", "connect"),
   async (c) => {
     // No org context here, so a role preview names its org with X-Org-Id, as on the listing.
     if (c.req.header(VIEW_AS_HEADER) !== undefined)
       await resolveListingViewAs(c, await getUserOrganizations(c.get("user").id));
-    const body = await readJsonBody(c, connectionShareAllSpacesSchema);
-    await applyConnectionShareAllSpaces(c, meEdit(c), readConnectionId(c), body.share_all_spaces);
-    return c.body(null, 204);
+    const body = await readJsonBody(c, teamReachAccessSchema);
+    return c.json(await applyConnectionAccess(c, meEdit(c), readConnectionId(c), body));
   },
 );
 

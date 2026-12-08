@@ -17,10 +17,14 @@
  *     map (§7.4) — the connect layer renders it into the row's
  *     `identityClaims` JSONB and `accountId` discriminator.
  *
- *   - A connection belongs to an organization; its scope is the minting
- *     client's tier (`apps/api/src/services/connection-reach.ts`). The owner is
- *     either a dashboard user (`userId`) or a headless end-user
- *     (`endUserId`), enforced by a check constraint.
+ *   - A connection belongs to an organization: a member's session row is
+ *     org-scoped; a delegated, space-confined or end-user row is scoped to its
+ *     space, and a space-scoped row serves that space alone, whoever owns it
+ *     (docs/architecture/SPACES.md, "Connections"). Every row serves
+ *     only where its minting client reaches
+ *     (`apps/api/src/services/connection-reach.ts`). The owner is either a
+ *     dashboard user (`userId`) or a headless end-user (`endUserId`), enforced
+ *     by a check constraint.
  *
  * The runtime spawn flow hits this table once per declared
  * auth at integration boot, decrypts with the v1 credential envelope, and
@@ -64,7 +68,10 @@ export const integrationConnections = pgTable(
     orgId: uuid("org_id")
       .notNull()
       .references(() => organizations.id, { onDelete: "cascade" }),
-    /** NULL = org scope; else the only space this row serves (the minting client's tier). */
+    /**
+     * NULL = org scope (a member's session row); else the only space this row serves, whoever
+     * owns it. Either way bounded by its minting client's reach.
+     */
     spaceId: text("space_id").references(() => spaces.id, { onDelete: "cascade" }),
     /** Org scope only: the space it was connected from, in the row's own org (composite FK below). */
     originSpaceId: text("origin_space_id"),
@@ -146,8 +153,11 @@ export const integrationConnections = pgTable(
     // gymnastics. Never empty and unique per owner (`idx_integration_conn_owner_label`);
     // the resolver disambiguates a bound set holding two owners' equal labels.
     label: text("label").notNull(),
-    /** Shared with every current and future team space, while the owner administers the org. */
-    shareAllSpaces: boolean("share_all_spaces").notNull().default(false),
+    /**
+     * Shared with every current and future team space its minting client reaches, while the owner
+     * administers the org.
+     */
+    allTeamSpaces: boolean("all_team_spaces").notNull().default(false),
     // Read only by scripts/migration/0044 and the `0044` entry of
     // `PENDING_DATA_SCRIPTS` (apps/api/src/lib/boot-guards/pending-data-scripts.ts); no code writes
     // it. Dropped with its CHECKs and that entry in the next release. Shares live in
@@ -227,8 +237,8 @@ export const integrationConnections = pgTable(
       sql`origin_space_id IS NULL OR space_id IS NULL`,
     ),
     check(
-      "integration_connections_share_all_spaces_org_scoped_user",
-      sql`NOT share_all_spaces OR (user_id IS NOT NULL AND space_id IS NULL)`,
+      "integration_connections_all_team_spaces_org_scoped_user",
+      sql`NOT all_team_spaces OR (user_id IS NOT NULL AND space_id IS NULL)`,
     ),
     // A space-scoped row is shared with its own space or nowhere.
     check(
@@ -301,13 +311,15 @@ export const integrationConnectionShares = pgTable(
 );
 
 /**
- * OAuth2 clients of integration auths: a space row serves its space, the org rows
- * (`space_id IS NULL`) serve every space. A row either holds its own credentials
- * (BYO-app) or ADOPTS a client the deployment ships (`system_client_ref`), in
- * which case it holds none. `is_default` flags the ORG default only, at most one per
- * `(org, integration, auth)`; a space's own choice lives in
- * `space_packages.oauth_client_defaults`. The service keeps a space row's `org_id`
- * equal to its space's org.
+ * OAuth2 clients of integration auths. A client has no home of its own: it REACHES its
+ * integration's home (`packages.home_space_id`, none for a system integration) and the spaces of
+ * its org on two axes: `all_personal_spaces` and the team spaces,
+ * every one (`all_team_spaces`) or those chosen in `integration_oauth_client_spaces`.
+ * The one reach rule is `clientReachesSpaceSql` (apps/api `services/oauth-client-reach.ts`).
+ * A row either holds its own credentials (BYO-app) or ADOPTS a client the deployment
+ * ships (`system_client_ref`), in which case it holds none. `is_default` flags the
+ * ORG default, at most one per `(org, integration, auth)` and only on a client that
+ * reaches every space; a space's own choice lives in `space_packages.oauth_client_defaults`.
  */
 export const integrationOauthClients = pgTable(
   "integration_oauth_clients",
@@ -316,7 +328,15 @@ export const integrationOauthClients = pgTable(
     orgId: uuid("org_id")
       .notNull()
       .references(() => organizations.id, { onDelete: "cascade" }),
+    /**
+     * The former tier (NULL: the organization; else the one space served), used by no application
+     * code. Script `0070` turns it into reach and sets it NULL; the next release drops it.
+     */
     spaceId: text("space_id").references(() => spaces.id, { onDelete: "cascade" }),
+    /** Every personal space of the org, current and future. */
+    allPersonalSpaces: boolean("all_personal_spaces").notNull(),
+    /** Every team space of the org, current and future; otherwise the chosen ones only. */
+    allTeamSpaces: boolean("all_team_spaces").notNull(),
     integrationId: text("integration_package_id")
       .notNull()
       .references(() => packages.id, { onDelete: "cascade" }),
@@ -372,9 +392,9 @@ export const integrationOauthClients = pgTable(
     // Provenance: `true` for a client minted automatically via DCR/CIMD at
     // connect time (remote MCP public client), `false` for an admin-registered
     // (BYO-app) client. Multi-custom registration is an oauth2-classic feature;
-    // an auto-provisioned auth keeps ONE machine client per tier, enforced by the
-    // partial unique `idx_ioc_one_auto`, which preserves DCR find-or-create
-    // idempotence now that the global UNIQUE is gone.
+    // an auto-provisioned auth keeps ONE machine client per org and issuer, enforced
+    // by the partial unique `idx_ioc_one_auto` (DCR find-or-create idempotence); it
+    // reaches every space (`ioc_auto_reaches_all`).
     autoProvisioned: boolean("auto_provisioned").notNull().default(false),
     // Server an auto-provisioned client is registered at and bound to (AFPS §7.3, RFC 9700 §4.4).
     issuer: text("issuer"),
@@ -388,23 +408,28 @@ export const integrationOauthClients = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
-    // One org default per (org, integration, auth); space rows are never flagged.
+    // Referenced target of the chosen spaces' composite FK, which keeps them in the client's org.
+    uniqueIndex("uq_ioc_id_org_id").on(table.id, table.orgId),
+    // One org default per (org, integration, auth).
     uniqueIndex("idx_ioc_one_org_default")
       .on(table.orgId, table.integrationId, table.authKey)
-      .where(sql`${table.isDefault} AND ${table.spaceId} IS NULL`),
-    // At most one auto-provisioned (DCR/CIMD) client per (org, tier, integration,
-    // auth, issuer) — replaces the old global UNIQUE for the find-or-create path
-    // while leaving classic custom clients free to be N. `coalesce` stands in for
-    // NULLS NOT DISTINCT (drizzle cannot express it); `ioc_issuer_is_auto` keeps `''` out.
+      .where(sql`${table.isDefault}`),
+    // At most one auto-provisioned (DCR/CIMD) client per (org, integration, auth, issuer),
+    // leaving classic custom clients free to be N. `coalesce` stands in for NULLS NOT
+    // DISTINCT (drizzle cannot express it); `ioc_issuer_is_auto` keeps `''` out.
     uniqueIndex("idx_ioc_one_auto")
-      .on(
-        table.orgId,
-        sql`coalesce(${table.spaceId}, '')`,
-        table.integrationId,
-        table.authKey,
-        sql`coalesce(${table.issuer}, '')`,
-      )
+      .on(table.orgId, table.integrationId, table.authKey, sql`coalesce(${table.issuer}, '')`)
       .where(sql`${table.autoProvisioned}`),
+    // The default every space inherits reaches every space.
+    check(
+      "ioc_default_reaches_all",
+      sql`NOT ${table.isDefault} OR (${table.allPersonalSpaces} AND ${table.allTeamSpaces})`,
+    ),
+    // A machine client serves the whole organization; its reach is not edited.
+    check(
+      "ioc_auto_reaches_all",
+      sql`NOT ${table.autoProvisioned} OR (${table.allPersonalSpaces} AND ${table.allTeamSpaces})`,
+    ),
     // The refresh error and its date are written and cleared together.
     check(
       "ioc_refresh_error_dated",
@@ -434,32 +459,53 @@ export const integrationOauthClients = pgTable(
       "ioc_system_xor_own",
       sql`(${table.systemClientRef} IS NULL AND ${table.clientId} IS NOT NULL AND ${table.clientId} <> '') OR (${table.systemClientRef} IS NOT NULL AND ${table.clientId} IS NULL AND ${table.clientSecretEncrypted} = '' AND ${table.tokenEndpointAuthMethod} IS NULL AND ${table.redirectUri} IS NULL AND NOT ${table.autoProvisioned})`,
     ),
-    // A tier adopts a given system client once.
+    // An organization adopts a given system client once.
     uniqueIndex("idx_ioc_one_adoption")
-      .on(
-        table.orgId,
-        sql`coalesce(${table.spaceId}, '')`,
-        table.integrationId,
-        table.authKey,
-        table.systemClientRef,
-      )
+      .on(table.orgId, table.integrationId, table.authKey, table.systemClientRef)
       .where(sql`${table.systemClientRef} IS NOT NULL`),
     check(
       "ioc_issuer_is_auto",
       sql`${table.issuer} IS NULL OR (${table.autoProvisioned} AND ${table.issuer} <> '')`,
     ),
     index("idx_integration_oauth_clients_package").on(table.integrationId),
-    // Hot path: the connect resolver + clients list enumerate every custom
-    // client for a (space, integration, auth).
-    index("idx_integration_oauth_clients_lookup").on(
-      table.spaceId,
-      table.integrationId,
-      table.authKey,
-    ),
     index("idx_integration_oauth_clients_org_lookup").on(
       table.orgId,
       table.integrationId,
       table.authKey,
     ),
+  ],
+);
+
+/**
+ * One row per team space an OAuth client was chosen for: the client serves it
+ * (`clientReachesSpaceSql`). Never a personal space, never its integration's home (the service
+ * checks both under the client's row lock). Both FKs are composite on `org_id`, so a chosen space
+ * is of the client's org; deleting the space or the client takes the row with it.
+ */
+export const integrationOauthClientSpaces = pgTable(
+  "integration_oauth_client_spaces",
+  {
+    clientId: uuid("client_id").notNull(),
+    spaceId: text("space_id").notNull(),
+    /** The client's org, and so the space's: both composite FKs below pin it. */
+    orgId: uuid("org_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: "integration_oauth_client_spaces_pk",
+      columns: [table.clientId, table.spaceId],
+    }),
+    index("idx_iocs_space").on(table.spaceId),
+    foreignKey({
+      name: "iocs_client_org_fk",
+      columns: [table.clientId, table.orgId],
+      foreignColumns: [integrationOauthClients.id, integrationOauthClients.orgId],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "iocs_space_org_fk",
+      columns: [table.spaceId, table.orgId],
+      foreignColumns: [spaces.id, spaces.orgId],
+    }).onDelete("cascade"),
   ],
 );

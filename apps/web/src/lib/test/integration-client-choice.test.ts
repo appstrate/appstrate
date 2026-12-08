@@ -11,73 +11,69 @@ import {
   initialClientChoice,
   selectedClientChoice,
 } from "../integration-client-choice";
+import { integrationClient, type ClientOverrides } from "../../test/integration-client.ts";
 
-function client(ref: string, source: IntegrationClient["source"], over = {}): IntegrationClient {
-  return {
-    client_ref: ref,
-    source,
-    client_id: `${ref}.apps.example.com`,
-    client_id_fingerprint: null,
-    last_refresh_error: null,
-    last_refresh_error_at: null,
-    auto_provisioned: false,
-    has_client_secret: true,
-    token_endpoint_auth_method: null,
-    redirect_uri: null,
-    system_client_ref: null,
-    available: true,
-    connection_count: 0,
-    // The space's own clients were registered first: they lead the choices.
-    createdAt: source === "space" ? "2026-01-01T00:00:00.000Z" : "2026-01-02T00:00:00.000Z",
-    ...over,
-  };
+/** A client reaching only its integration's home; `over` widens its reach. */
+function client(ref: string, over: ClientOverrides = {}): IntegrationClient {
+  return integrationClient(ref, over);
 }
 
+/** A client reaching every space of the organization. */
+const everywhere = (ref: string, over: ClientOverrides = {}) =>
+  client(ref, {
+    all_personal_spaces: true,
+    all_team_spaces: true,
+    createdAt: "2026-01-02T00:00:00.000Z",
+    ...over,
+  });
+
 const list: IntegrationClientList = {
-  clients: [client("sp_1", "space"), client("org_a", "org")],
+  clients: [client("sp_1"), everywhere("org_a")],
   default: { client_ref: "org_a", inherited: true },
+  automatic: null,
   org_default_ref: "org_a",
 };
 
 describe("clientChoiceOptions", () => {
-  it("offers a space target every usable client, preselecting its effective default", () => {
-    const options = clientChoiceOptions(list, false);
+  it("offers a space target every usable client reaching it, preselecting its effective default", () => {
+    const options = clientChoiceOptions(list);
 
-    expect(options.choices.map((c) => c.clientRef)).toEqual(["sp_1", "org_a"]);
+    expect(options.choices).toEqual([
+      { clientRef: "sp_1", name: "sp_1.apps.example.com", everywhere: false },
+      { clientRef: "org_a", name: "org_a.apps.example.com", everywhere: true },
+    ]);
     expect(options.defaultRef).toBe("org_a");
   });
 
-  it("offers an org-level reconnect only org clients, defaulting to the org default", () => {
-    const orgList: IntegrationClientList = {
-      clients: [client("org_a", "org"), client("org_b", "org")],
-      default: { client_ref: "org_a", inherited: false },
-      org_default_ref: "org_a",
-    };
-    const options = clientChoiceOptions(orgList, true);
-
-    expect(options.choices.map((c) => c.clientRef)).toEqual(["org_a", "org_b"]);
-    expect(options.defaultRef).toBe("org_a");
+  it("has no preselected default when the list names none", () => {
+    expect(clientChoiceOptions({ ...list, default: null }).defaultRef).toBeNull();
   });
 
   it("leaves out an unavailable or auto-provisioned client", () => {
-    const options = clientChoiceOptions(
-      {
-        ...list,
-        clients: [
-          ...list.clients,
-          client("gone", "org", { available: false }),
-          client("auto", "space", { auto_provisioned: true }),
-        ],
-      },
-      false,
-    );
+    const options = clientChoiceOptions({
+      ...list,
+      clients: [
+        ...list.clients,
+        client("gone", { available: false }),
+        client("auto", { auto_provisioned: true }),
+      ],
+    });
 
     expect(options.choices.map((c) => c.clientRef)).toEqual(["sp_1", "org_a"]);
+  });
+
+  it("offers an adopted platform client under its platform name", () => {
+    const options = clientChoiceOptions({
+      ...list,
+      clients: [client("sys", { system_client_ref: "gmail", client_id: null })],
+    });
+
+    expect(options.choices).toEqual([{ clientRef: "sys", name: "gmail", everywhere: false }]);
   });
 });
 
 describe("clientChoiceOffered", () => {
-  const two = clientChoiceOptions(list, false).choices;
+  const two = clientChoiceOptions(list).choices;
   const base = { mayChoose: true, oauth2: true, autoProvisioned: false, choices: two };
 
   it("is offered to a manager of an oauth2 auth with two clients", () => {
@@ -95,18 +91,20 @@ describe("clientChoiceOffered", () => {
     expect(clientChoiceOffered({ ...base, autoProvisioned: true })).toBe(false);
   });
 
-  it("counts only the clients of the target: an org row reads the org list", () => {
-    const orgOnly = clientChoiceOptions(
-      { clients: [client("org_a", "org")], default: null, org_default_ref: null },
-      true,
-    ).choices;
+  it("counts only the clients reaching the target: a single one is no choice", () => {
+    const orgOnly = clientChoiceOptions({
+      clients: [everywhere("org_a")],
+      default: null,
+      automatic: null,
+      org_default_ref: null,
+    }).choices;
     expect(orgOnly).toHaveLength(1);
     expect(clientChoiceOffered({ ...base, choices: orgOnly })).toBe(false);
   });
 });
 
 describe("the chosen client", () => {
-  const options = clientChoiceOptions(list, false);
+  const options = clientChoiceOptions(list);
 
   it("preselects the default, else the first client", () => {
     expect(initialClientChoice(options)).toBe("org_a");

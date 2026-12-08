@@ -153,6 +153,25 @@ describe("recordAudit", () => {
     ).resolves.toBeUndefined();
   });
 
+  it("records a batch past Postgres's 65,535 bind parameters (12 per row) in full", async () => {
+    const ctx = await createTestContext({ orgSlug: "audit-batch" });
+    const count = 5_500;
+    await recordAudit(
+      Array.from({ length: count }, (_, i) => ({
+        orgId: ctx.orgId,
+        actorType: "system" as const,
+        action: "package.space_entered",
+        resourceType: "package",
+        resourceId: `res_${i}`,
+      })),
+    );
+    const rows = await db
+      .select({ id: auditEvents.id })
+      .from(auditEvents)
+      .where(eq(auditEvents.orgId, ctx.orgId));
+    expect(rows).toHaveLength(count);
+  });
+
   it("supports lookups by (resourceType, resourceId) — index-backed query path", async () => {
     const ctx = await createTestContext({ orgSlug: "audit-lookup" });
 

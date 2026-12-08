@@ -86,7 +86,8 @@ import {
 } from "./schedules-naming-connection.ts";
 import { batchLoadScheduleEndUserNames, batchLoadUserNames } from "../lib/user-helpers.ts";
 import { actorFromIds } from "../lib/actor.ts";
-import { orphanPersonalSpaces } from "./spaces.ts";
+import { hasFullAccess } from "../lib/permissions.ts";
+import { orphanPersonalSpaces } from "./space-lookup.ts";
 import { ensurePersonalSpace, isPlatformAccount, provisionOrg } from "@appstrate/db/provision-org";
 import type { ConnectionShare, RevokedSpaceAssignment } from "./space-members.ts";
 import { assignableRolesForMember, canRemoveMember } from "@appstrate/shared-types";
@@ -705,7 +706,7 @@ async function removeMemberInTx(
   // cover the member's schedules too, in the same id-ordered statement.
   const unshared = await unshareConnectionsOfOwnersWithoutAccess(
     tx,
-    { orgId, userId, stopSharingAllSpaces: true },
+    { orgId, userId, stopSharingAllTeamSpaces: true },
     departedSchedules,
   );
   const disabled = await tx
@@ -879,8 +880,8 @@ export async function leaveOrganization(orgId: string, userId: string): Promise<
  * 403 when the actor is not a member, `assignableRolesForMember` does not offer
  * `role`, or owner is granted or taken outside a dashboard session.
  *
- * @returns the previous role, the space grants the promotion revoked and the
- *   connection shares the demotion withdrew, for the audit.
+ * @returns the previous role, the space grants the promotion revoked, the
+ *   connection shares the demotion withdrew and the schedules it disabled, for the audit.
  */
 export async function updateMemberRole(
   orgId: string,
@@ -893,8 +894,10 @@ export async function updateMemberRole(
   unsharedShares: ConnectionShare[];
   /** The member's personal-space override a promotion to owner or admin dropped, if any. */
   personalSpaceRoleCleared: SpaceRoleColumns | null;
+  /** The schedules the change disabled (shares withdrawn); jobs already removed. */
+  disabledScheduleIds: string[];
 }> {
-  const { disabledScheduleIds, ...result } = await db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     await lockOrganizationRow(tx, orgId);
     const target = await lockOrgMember(tx, orgId, targetUserId);
     if (!target) throw notFound("Member not found");
@@ -917,17 +920,14 @@ export async function updateMemberRole(
           extra: [eq(organizationMembers.userId, targetUserId)],
         }),
       );
+    const fullAccess = hasFullAccess(role);
     // Unread by an owner or admin. Dropped first, so `revoked` never lists the personal space.
-    const personalSpaceRoleCleared =
-      role === "owner" || role === "admin"
-        ? await deletePersonalSpaceOverride(tx, orgId, targetUserId)
-        : null;
+    const personalSpaceRoleCleared = fullAccess
+      ? await deletePersonalSpaceOverride(tx, orgId, targetUserId)
+      : null;
     // An admin/owner's explicit space rows are unreadable (the org role answers
     // first) and would silently restore on a later demotion (RBAC spec §3.2).
-    const revoked =
-      role === "owner" || role === "admin"
-        ? await deleteSpaceMembershipsInOrg(tx, orgId, targetUserId)
-        : [];
+    const revoked = fullAccess ? await deleteSpaceMembershipsInOrg(tx, orgId, targetUserId) : [];
     // A demotion drops the implicit reach of the org role (admin → member,
     // member → guest on open spaces). Member row (above), then the spaces: see `lockSpaceRow`.
     await lockSpacesOfSharedConnections(tx, orgId, targetUserId);
@@ -935,7 +935,7 @@ export async function updateMemberRole(
     const unshared = await unshareConnectionsOfOwnersWithoutAccess(tx, {
       orgId,
       userId: targetUserId,
-      stopSharingAllSpaces: role !== "owner" && role !== "admin",
+      stopSharingAllTeamSpaces: !fullAccess,
     });
     return {
       previousRole: target.role,
@@ -945,7 +945,7 @@ export async function updateMemberRole(
       disabledScheduleIds: unshared.disabledScheduleIds,
     };
   });
-  await removeScheduleJobs(disabledScheduleIds);
+  await removeScheduleJobs(result.disabledScheduleIds);
   return result;
 }
 
@@ -1001,7 +1001,7 @@ export async function setPersonalSpaceRoleOverride(
     if (assignment === null) {
       return { previous: await deletePersonalSpaceOverride(tx, orgId, targetUserId) };
     }
-    if (target.role === "owner" || target.role === "admin") {
+    if (hasFullAccess(target.role)) {
       throw conflict(
         "redundant_space_role",
         `${target.role}s always hold admin in their own personal space; an override would grant nothing`,

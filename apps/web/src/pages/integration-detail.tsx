@@ -71,7 +71,7 @@ import { IntegrationActivateButton } from "../components/integration-detail/inte
 import { IntegrationAddConnectionButton } from "../components/integration-connect/integration-add-connection-button";
 import { ConfigurationSpace } from "../components/configuration-space";
 import { RoleLimitNotice } from "../components/role-limit-notice";
-import { usePermissions, useHomeSpaceName } from "../hooks/use-permissions";
+import { usePermissions } from "../hooks/use-permissions";
 import { toolSnapshot } from "../lib/integration-tool-snapshot";
 import { readIntegrationSource } from "../lib/package-manifest";
 import { serverReadAvailability } from "../lib/integration-server-sync";
@@ -88,7 +88,7 @@ import { useIntegrationSpaceAction } from "../components/integration-detail/use-
 import { useSpacesFor } from "../hooks/use-space-action";
 import type { SpaceEntry } from "../hooks/use-space-entry";
 import { useOverviewMode } from "../hooks/use-overview-mode";
-import { useSpaceLabelOf } from "../hooks/use-spaces";
+import { usePackageOwnerOf, useSpaceLabelOf } from "../hooks/use-spaces";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
 import {
   integrationSettingsHref,
@@ -456,7 +456,7 @@ export function IntegrationDetailPage() {
   const homeSpaceId = pkg?.home_space_id;
   const homeWritable = pkg?.home_writable;
   const homeDeletable = pkg?.home_deletable;
-  const homeSpaceName = useHomeSpaceName(homeSpaceId);
+  const homeOwner = usePackageOwnerOf()(homeSpaceId) ?? null;
   const spaceIds = pkg?.space_ids ?? [];
   // The working space's verdict, for what acts in it.
   const canConfigure = can("integrations:configure");
@@ -534,7 +534,7 @@ export function IntegrationDetailPage() {
           type: "integration",
           version,
           icon: detail.icon,
-          homeSpaceName,
+          homeOwner,
           homeSpaceId: homeSpaceId ?? null,
           spaceIds: pkgLoading ? undefined : (pkg?.space_ids ?? []),
         }}

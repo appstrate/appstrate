@@ -3,8 +3,9 @@
 /**
  * A Découvrir card's « Ajouter » adds where the reader works. With a space selected, it posts to
  * that space in one click and turns into « Ajouté ». In « Tous les espaces » no space is the
- * context: the same card opens a menu of checkboxes, those where the package already runs ticked,
- * and ticking one posts to THAT space, never the hidden working one; unticking takes it out there.
+ * context: the same card opens « Accès », those where the package already runs ticked,
+ * and ticking one and saving names THAT space in the one access write, never the hidden working
+ * one.
  */
 
 import type { Locator, Page } from "@playwright/test";
@@ -21,7 +22,7 @@ function catalogueCard(page: Page, displayName: string): Locator {
     .last();
 }
 
-test("« Ajouter » adds to the working space, and in « Tous les espaces » to the space picked", async ({
+test("« Ajouter » adds to the working space, and in « Tous les espaces » to the space ticked", async ({
   browser,
   browserCtx,
   apiClient,
@@ -64,7 +65,7 @@ test("« Ajouter » adds to the working space, and in « Tous les espaces » to 
     await inBeta.context().close();
   }
 
-  // ── In « Tous les espaces » over Default: the menu of spaces, the pick is where it lands ──
+  // ── In « Tous les espaces » over Default: « Accès », the tick is where it lands ──
   const context = await createOverviewContext(
     browser,
     browserCtx.auth,
@@ -75,50 +76,38 @@ test("« Ajouter » adds to the working space, and in « Tous les espaces » to 
   try {
     await page.goto("/catalogue/agent");
     const card = catalogueCard(page, displayName);
-    // It runs in Alpha and Beta: the trigger asks the space and counts those. Once nothing is left
-    // to add (a personal space takes only what the organization offers), it says where it runs.
-    const trigger = card.getByRole("button", { name: /^(Ajouter à…|Ajouté ·)/ });
-    await expect(trigger).toHaveAccessibleName(/\b2 espaces$/);
+    // Owned by Alpha, added to Beta: « Gérer l'accès… » counts the team spaces beyond its owner.
+    const trigger = card.getByRole("button", { name: /^Gérer l'accès…/ });
+    await expect(trigger).toHaveAccessibleName(/\b1 espace d'équipe$/);
     await trigger.click();
-    const menu = page.getByRole("menu").filter({ hasText: "Ajouter à…" });
-    await expect(menu).toBeVisible();
-    const entry = (spaceName: string) =>
-      menu.getByRole("menuitemcheckbox").filter({ hasText: spaceName });
-    // Where it runs: ticked, and undoable.
-    for (const running of [alpha.name, beta.name]) {
-      await expect(entry(running)).toHaveAttribute("aria-checked", "true");
-      await expect(entry(running)).not.toHaveAttribute("data-disabled", "");
-      await expect(entry(running)).toContainText("Actif");
-    }
+    const dialog = page.getByRole("dialog", { name: /Accès à|Access to/ });
+    await expect(dialog).toBeVisible();
+    const box = (spaceId: string) => page.getByTestId(`audience-space-${spaceId}`);
+    // Where it runs: ticked.
+    for (const running of [alpha.id, beta.id]) await expect(box(running)).toBeChecked();
     // Where it may be added: offered, unticked.
-    await expect(entry("Default")).toHaveAttribute("aria-checked", "false");
-    await expect(entry("Default")).not.toContainText("Actif");
+    await expect(box(browserCtx.org.defaultSpaceId)).not.toBeChecked();
 
-    const posted = addedTo(page);
-    await entry("Default").click();
-    const response = await posted;
-    expect(new URL(response.url()).pathname).toBe(
-      `/api/spaces/${browserCtx.org.defaultSpaceId}/packages`,
+    await box(browserCtx.org.defaultSpaceId).click();
+    const written = page.waitForResponse(
+      (response) => response.request().method() === "PUT" && response.url().endsWith("/access"),
     );
-    expect(response.status()).toBe(201);
-    // The count follows: it runs in three spaces now, and nowhere is left to add it.
-    await expect(trigger).toHaveAccessibleName(/^Ajouté · 3 espaces$/);
-    await trigger.click();
-    await expect(menu).toBeVisible();
-
-    // Unticking takes it out of THAT space.
-    const removed = page.waitForResponse(
-      (candidate) =>
-        candidate.request().method() === "DELETE" &&
-        /\/api\/spaces\/[^/]+\/packages\//.test(candidate.url()),
+    await page.getByTestId("audience-submit").click();
+    const response = await written;
+    expect(decodeURIComponent(new URL(response.url()).pathname)).toBe(
+      `/api/packages/${scope}/${name}/access`,
     );
-    await entry(beta.name).click();
-    const removal = await removed;
-    expect(decodeURIComponent(new URL(removal.url()).pathname)).toBe(
-      `/api/spaces/${beta.id}/packages/${scope}/${name}`,
-    );
-    expect(removal.ok()).toBe(true);
-    await expect(trigger).toHaveAccessibleName(/\b2 espaces$/);
+    // Beta, where « Ajouter » placed it, stays chosen; Default joins it.
+    const body = response.request().postDataJSON() as { space_ids: string[] };
+    expect({ ...body, space_ids: [...body.space_ids].sort() }).toEqual({
+      all_personal_spaces: false,
+      all_team_spaces: false,
+      space_ids: [beta.id, browserCtx.org.defaultSpaceId].sort(),
+    });
+    expect(response.status()).toBe(200);
+    await expect(dialog).toHaveCount(0);
+    // The count follows: Default is the second team space beyond its owner.
+    await expect(trigger).toHaveAccessibleName(/\b2 espaces d'équipe$/);
   } finally {
     await context.close();
   }

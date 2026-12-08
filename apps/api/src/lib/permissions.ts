@@ -52,9 +52,11 @@ import {
   type ModulePermission,
   type OrgLevelPermission,
   type OrgRole,
+  type OrgRoleWithFullAccess,
   type SpaceLevelPermission,
   type SpaceRolePreset,
   ORG_LEVEL_PERMISSIONS,
+  ORG_ROLES_WITH_FULL_ACCESS,
   RUNS_READ_PERMISSIONS,
   SPACE_LEVEL_PERMISSIONS,
   SPACE_ROLE_PRESETS,
@@ -366,6 +368,11 @@ export function orgPermissions(role: OrgRole): Set<Permission> {
     ...ORG_ROLE_PERMISSIONS[role],
     ...(getModuleRoleScopes(role) as ReadonlySet<Permission>),
   ]);
+}
+
+/** Owner or admin: the org roles that hold `admin` in every space (`ORG_ROLES_WITH_FULL_ACCESS`). */
+export function hasFullAccess(role: OrgRole): role is OrgRoleWithFullAccess {
+  return (ORG_ROLES_WITH_FULL_ACCESS as readonly OrgRole[]).includes(role);
 }
 
 /** Space-level permissions of a preset: static grants union module contributions naming it. */

@@ -585,7 +585,7 @@ describe("MCP server instructions — org-wide space choice", () => {
     // (a) off there: activate, or offer to the organization; a space's own row still wins.
     expect(text).toContain("(a) The integration is off there");
     expect(text).toContain("`activatePackage`");
-    expect(text).toContain("`offerPackageToOrg`");
+    expect(text).toContain("`setPackageAccess`");
     expect(text).toContain("from chat, the organization catalog");
     expect(text).toContain("a space's own switched-off row still wins");
     expect(text).toContain("no connection becomes reachable by it");
@@ -642,7 +642,7 @@ describe("MCP server instructions — org-wide space choice", () => {
     expect(text).not.toContain("Choose the space in this order");
     expect(text).not.toContain("never move it");
     expect(text).not.toContain("from chat");
-    expect(text).not.toContain("offerPackageToOrg");
+    expect(text).not.toContain("setPackageAccess");
   });
 
   it("states no space rule outside the Org & space context", () => {

@@ -2,12 +2,14 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { $api } from "../api/client";
 import { invalidatePaths } from "../lib/query-keys";
 import { useInvalidatePaths } from "./use-invalidate-paths";
 import { queryClient } from "../lib/query-client";
 import { isOwnPersonalSpace } from "../lib/own-personal-space";
 import { spaceLabel } from "../lib/space-label";
+import { packageOwner } from "../lib/package-owner";
 import { getCurrentOrgId } from "../stores/org-store";
 import { orgOnlyHeader, useOrgOnlyScope } from "./use-org-scope";
 import { invalidateIntegrationQueries } from "./use-integrations";
@@ -43,15 +45,22 @@ export function useSpacesOf(spaceIds: readonly string[]) {
   return spaceIds.flatMap((id) => spaces?.find((s) => s.id === id) ?? []);
 }
 
-/** What to call a space of the listing, by id; `undefined` for one the caller does not reach. */
-export function useSpaceLabelOf(): (id: string | null | undefined) => string | undefined {
+function useSpaceSayer(
+  say: (space: NonNullable<ReturnType<typeof useSpaces>["data"]>[number], t: TFunction) => string,
+): (id: string | null | undefined) => string | undefined {
   const { t } = useTranslation();
   const { data: spaces } = useSpaces();
   return (id) => {
     const space = spaces?.find((s) => s.id === id);
-    return space && spaceLabel(space, t);
+    return space && say(space, t);
   };
 }
+
+/** What to call a space of the listing, by id; `undefined` for one the caller does not reach. */
+export const useSpaceLabelOf = () => useSpaceSayer(spaceLabel);
+
+/** « Appartient à l'équipe Studio », by home space id; `undefined` for a home the listing lacks (§6.9). */
+export const usePackageOwnerOf = () => useSpaceSayer(packageOwner);
 
 /**
  * Start the listing at boot (`main.tsx`): every space-scoped request waits on it. Only once the

@@ -1,39 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * A package's audience: its placements outside its home (RBAC spec §6.10).
- * Places through `placePackage`, lists the placements, withdraws one.
- */
+/** A package's audience: its placements outside its home (RBAC spec §6.10). */
 
 import { and, eq, ne, or, isNull } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { organizationMembers, packages, spacePackages, spaces, user } from "@appstrate/db/schema";
 import { forbidden, notFound } from "../lib/errors.ts";
-import { loadPlaceablePackage, placePackage, type PlacementAuthority } from "./space-packages.ts";
-import { withdrawPlacement } from "./package-placement.ts";
+import {
+  assertNotCoveredByAxis,
+  loadPlaceablePackage,
+  placePackage,
+  type PlacementAuthority,
+} from "./space-packages.ts";
+import { withdrawPlacementPairs } from "./package-placement.ts";
 import type { PlacementRemovalAuthority } from "../lib/package-access.ts";
 
-/** Alias: the sharer and the personal-space owner are two `user` rows in one query. */
 const sharer = alias(user, "sharer");
 
 /** One entry of `GET /api/packages/{scope}/{name}/shares`. */
-export interface PackageShareView {
-  /** The team space the package is placed in. */
+interface PackageShareView {
   spaceId: string;
   space_name: string;
   /** `user_id`, not `userId`: one of the enumerated counter-exceptions of CASING_CONVENTIONS. */
   shared_by: { user_id: string; name: string } | null;
-  /** `space_packages.enabled` of that space's row. */
   enabled: boolean;
   createdAt: string;
 }
 
-/**
- * The sharer as the wire names them; `null` once the account is gone or the
- * sharer left the organization (a membership revocation does not clear
- * `shared_by`). Shared with `package-library.ts`.
- */
+/** `null` once the sharer's account is gone or they left the organization (`shared_by` is not cleared). */
 export function sharerView(row: {
   sharedBy: string | null;
   sharerName: string | null;
@@ -42,14 +37,8 @@ export function sharerView(row: {
 }
 
 /**
- * Place `packageId` in `spaceId`, outside its home. Idempotent: a repeat leaves
- * the row as is and returns `created: false`. Preconditions are `placePackage`'s,
- * decided against the home it locks. `enabled` is the route's answer to "may the
- * caller activate in the target?".
- *
- * @throws 403 when the caller holds no share authority in the LOCKED home; 409
- *   `share_target_is_home`, `personal_space_takes_offers_only` or `package_has_no_version`; 404 if the target
- *   space is not this organization's or the package went away.
+ * Idempotent {@link placePackage} outside the home, refused as it refuses. `enabled` (may the caller
+ * activate in the target?) applies to a new row only.
  */
 export async function sharePackage(params: {
   packageId: string;
@@ -57,29 +46,22 @@ export async function sharePackage(params: {
   orgId: string;
   placeAs: PlacementAuthority;
   enabled: boolean;
-}): Promise<{ created: boolean }> {
+}): Promise<{ placed: boolean; activated: boolean }> {
   const { packageId, spaceId, orgId, placeAs, enabled } = params;
-  // `space_packages` has no `org_id`: the org boundary is asserted here.
   return db.transaction(async (tx) => {
-    const [target] = await tx
-      .select({ id: spaces.id })
-      .from(spaces)
-      .where(and(eq(spaces.id, spaceId), eq(spaces.orgId, orgId)))
-      .limit(1);
-    if (!target) throw notFound(`Space '${spaceId}' not found`);
-    const pkg = await loadPlaceablePackage(tx, { orgId }, packageId);
+    const pkg = await loadPlaceablePackage(tx, { orgId, spaceId }, packageId);
     const row = await placePackage(tx, pkg, spaceId, { ...placeAs, enabled });
-    return { created: row !== null };
+    return {
+      placed: row !== null,
+      activated: row?.enabled ?? false,
+    };
   });
 }
 
 /**
- * Withdraw a placement outside the home ({@link withdrawPlacement}).
- *
- * @returns the authority that withdrew it and the disabled schedules, whose
- *   jobs the caller removes once committed.
- * @throws 404 when the space holds no such placement or is a personal space
- *   (a personal space holds no share); 403 when `authorityFor` refuses.
+ * {@link withdrawPlacementPairs} for one placement outside the home: 404 where none stands (a personal
+ * space holds no share), 409 `space_covered_by_axis` as the add. The caller removes the disabled
+ * schedules' jobs once committed.
  */
 export async function revokePackageShare(params: {
   packageId: string;
@@ -91,42 +73,26 @@ export async function revokePackageShare(params: {
   const { packageId, spaceId, orgId, authorityFor } = params;
   const notPlaced = () => notFound(`Package '${packageId}' is not placed in that space`);
   return db.transaction(async (tx) => {
-    // Authority is judged against the locked home: a concurrent re-home
-    // between the route's check and this delete must not slip through.
-    const [pkg] = await tx
-      .select({ homeSpaceId: packages.homeSpaceId })
-      .from(packages)
-      .where(eq(packages.id, packageId))
-      .limit(1)
-      .for("share");
-    if (!pkg) throw notFound(`Package '${packageId}' not found in this organization`);
+    // Judged against the locked home: a re-home since the route's check must not slip through.
+    const pkg = await loadPlaceablePackage(tx, { orgId, spaceId }, packageId);
     const authority = authorityFor(pkg.homeSpaceId);
     if (!authority) {
       throw forbidden(
         `Withdrawing a placement of '${packageId}' requires the share permission in its home space — the package moved home while this request was in flight.`,
       );
     }
-    if (pkg.homeSpaceId === spaceId) throw notPlaced();
-    // Org boundary (`space_packages` has no `org_id`).
-    const [target] = await tx
-      .select({ id: spaces.id })
-      .from(spaces)
-      .where(and(eq(spaces.id, spaceId), eq(spaces.orgId, orgId), isNull(spaces.ownerUserId)))
-      .limit(1);
-    if (!target) throw notPlaced();
-    const { removed, disabledScheduleIds } = await withdrawPlacement(tx, packageId, spaceId);
+    if (pkg.homeSpaceId === spaceId || pkg.inPersonalSpace) throw notPlaced();
+    assertNotCoveredByAxis(pkg, spaceId);
+    const { removed, disabledScheduleIds } = await withdrawPlacementPairs(tx, [
+      { packageId, spaceId },
+    ]);
     // Thrown so the schedules' disable rolls back too.
-    if (!removed) throw notPlaced();
+    if (removed.length === 0) throw notPlaced();
     return { authority, disabledScheduleIds };
   });
 }
 
-/**
- * Every space `packageId` is placed in within `orgId` outside its home,
- * rendered for the sharer. Ordered by `installed_at` so the listing is stable.
- * `spaceId` narrows it to one entry — what `POST …/shares` answers with, so the
- * write and the listing render a target through the same projection.
- */
+/** The team-space placements outside the home; `spaceId` narrows to the entry `POST …/shares` answers. */
 export async function listPackageShares(
   packageId: string,
   orgId: string,
@@ -156,12 +122,10 @@ export async function listPackageShares(
     .where(
       and(
         eq(spacePackages.packageId, packageId),
-        // A row that only decides about the organization's offer is no share.
         eq(spacePackages.placedByOffer, false),
         eq(spaces.orgId, orgId),
-        // A personal space holds no share: its rows are its own, the offer's or the deployment's.
         isNull(spaces.ownerUserId),
-        // A system package is never shared, and the home is not an audience.
+        // A system package is never shared.
         eq(packages.orgId, orgId),
         or(isNull(packages.homeSpaceId), ne(packages.homeSpaceId, spacePackages.spaceId)),
         spaceId ? eq(spacePackages.spaceId, spaceId) : undefined,

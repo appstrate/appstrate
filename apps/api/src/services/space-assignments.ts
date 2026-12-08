@@ -4,6 +4,7 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { spaceMembers, spaceRoles, spaces } from "@appstrate/db/schema";
 import type { SpaceAssignment } from "@appstrate/core/permissions";
+import { hasFullAccess } from "../lib/permissions.ts";
 import type { AssignableOrgRole } from "@appstrate/shared-types";
 import { invalidRequest, notFound } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
@@ -99,7 +100,7 @@ export async function applySpaceAssignments(
   const member = await lockOrgMember(tx, orgId, userId);
   if (!member) throw notFound("User is not a member of this organization");
   const orgRole = member.role;
-  if (orgRole === "owner" || orgRole === "admin") {
+  if (hasFullAccess(orgRole)) {
     logger.warn("Invitation space assignments skipped for an org admin", {
       orgId,
       userId,

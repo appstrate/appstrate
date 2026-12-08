@@ -20,7 +20,18 @@
  * behind the same lock.
  */
 
-import { and, asc, eq, inArray, isNull, notExists, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNull,
+  notExists,
+  or,
+  sql,
+  type SQL,
+  type SQLWrapper,
+} from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
   integrationOrgDefaults,
@@ -29,6 +40,7 @@ import {
   type ScheduleDisabledReason,
 } from "@appstrate/db/schema";
 import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
+import { inIds } from "../lib/sql-lists.ts";
 import { ApiError } from "../lib/errors.ts";
 import type { LoadedPackage } from "../types/index.ts";
 import { resolveAgentRunManifest } from "./agent-version-resolver.ts";
@@ -57,6 +69,11 @@ export function pinLayer(
     : { kind: "member_pin", spaceId, integrationId, agentPackageId, userId };
 }
 
+/** An org default as a layer. */
+export function orgDefaultLayer(row: { spaceId: string; integrationId: string }): NamingLayer {
+  return { kind: "org_default", spaceId: row.spaceId, integrationId: row.integrationId };
+}
+
 type ScheduleRow = typeof schedules.$inferSelect;
 
 /** `layer`'s own row among the pins, `undefined` for an org default; `orgDefaultOf` mirrors it. */
@@ -81,11 +98,11 @@ function orgDefaultOf(layer: NamingLayer): SQL | undefined {
 }
 
 /** `connection_overrides` holds a key for `integrationId`: a key names its set, `[]` included. */
-function hasOverrideKey(integrationId: string): SQL {
+function hasOverrideKey(integrationId: string | SQLWrapper): SQL {
   return sql`coalesce(${schedules.connectionOverrides} ? ${integrationId}, false)`;
 }
 
-function noOverrideKey(integrationId: string): SQL {
+function noOverrideKey(integrationId: string | SQLWrapper): SQL {
   return sql`NOT ${hasOverrideKey(integrationId)}`;
 }
 
@@ -98,15 +115,25 @@ function inLayerScope(layer: NamingLayer): SQL | undefined {
   );
 }
 
+/** No layer but `layer` names the enabled schedule's set: what a preview of its removal reads. */
+function leftUnnamedBesides(layer: NamingLayer): SQL {
+  const besides = (own: SQL | undefined) => (own ? sql`(${own}) IS NOT TRUE` : undefined);
+  return namedByNoLayer(layer.integrationId, besides(pinOf(layer)), besides(orgDefaultOf(layer)));
+}
+
 /**
- * No layer names the enabled schedule's set. Only a preview excludes the layer it simulates
- * removing; mutation checks count every layer currently present.
+ * The enabled schedule names no set for `integrationId` (a value, or a column of an outer query):
+ * no key of its own, no pin of its agent (the admin's or its member's), no org default; a pin or
+ * default matching `besidesPin` / `besidesOrgDefault` aside.
  */
-function leftUnnamed(layer: NamingLayer, excludeOwnLayer = false): SQL | undefined {
-  const besides = (own: SQL | undefined) => own && sql`(${own}) IS NOT TRUE`;
+function namedByNoLayer(
+  integrationId: string | SQLWrapper,
+  besidesPin?: SQL,
+  besidesOrgDefault?: SQL,
+): SQL {
   return and(
     eq(schedules.enabled, true),
-    noOverrideKey(layer.integrationId),
+    noOverrideKey(integrationId),
     notExists(
       db
         .select({ one: sql`1` })
@@ -115,9 +142,9 @@ function leftUnnamed(layer: NamingLayer, excludeOwnLayer = false): SQL | undefin
           and(
             eq(integrationPins.spaceId, schedules.spaceId),
             eq(integrationPins.packageId, schedules.packageId),
-            eq(integrationPins.integrationId, layer.integrationId),
+            sql`${integrationPins.integrationId} = ${integrationId}`,
             or(isNull(integrationPins.userId), eq(integrationPins.userId, schedules.userId)),
-            excludeOwnLayer ? besides(pinOf(layer)) : undefined,
+            besidesPin,
           ),
         ),
     ),
@@ -128,32 +155,32 @@ function leftUnnamed(layer: NamingLayer, excludeOwnLayer = false): SQL | undefin
         .where(
           and(
             eq(integrationOrgDefaults.spaceId, schedules.spaceId),
-            eq(integrationOrgDefaults.integrationId, layer.integrationId),
-            excludeOwnLayer ? besides(orgDefaultOf(layer)) : undefined,
+            sql`${integrationOrgDefaults.integrationId} = ${integrationId}`,
+            besidesOrgDefault,
           ),
         ),
     ),
-  );
+  )!;
 }
 
-async function unnamedAmong(
-  executor: DbOrTx,
-  layer: NamingLayer,
-  scheduleIds: readonly string[],
-  excludeOwnLayer = false,
-): Promise<string[]> {
-  if (scheduleIds.length === 0) return [];
-  const rows = await executor
-    .select({ id: schedules.id })
-    .from(schedules)
-    .where(
-      and(
-        inArray(schedules.id, [...scheduleIds]),
-        inLayerScope(layer),
-        leftUnnamed(layer, excludeOwnLayer),
-      ),
-    );
-  return rows.map((row) => row.id);
+/** `layers` as the row source `ly(space_id, package_id, user_id, integration_id)`: one bind parameter. */
+function layerRows(layers: readonly NamingLayer[]): SQL {
+  const rows = layers.map((layer) => ({
+    space_id: layer.spaceId,
+    package_id: layer.kind === "org_default" ? null : layer.agentPackageId,
+    user_id: layer.kind === "member_pin" ? layer.userId : null,
+    integration_id: layer.integrationId,
+  }));
+  return sql`jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
+    AS ly(space_id text, package_id text, user_id text, integration_id text)`;
+}
+
+/** The schedule is in the scope of a layer of `layers` ({@link inLayerScope}): one bind parameter. */
+function inSomeLayerScope(layers: readonly NamingLayer[]): SQL {
+  return sql`EXISTS (SELECT 1 FROM ${layerRows(layers)}
+    WHERE ly.space_id = ${schedules.spaceId}
+    AND (ly.package_id IS NULL OR ly.package_id = ${schedules.packageId})
+    AND (ly.user_id IS NULL OR ly.user_id = ${schedules.userId}))`;
 }
 
 /**
@@ -204,21 +231,53 @@ export async function schedulesLayerMayName(
   layer: NamingLayer,
   executor: DbOrTx = db,
 ): Promise<string[]> {
-  const candidates = await executor.select().from(schedules).where(inLayerScope(layer));
+  return (await schedulesLayersMayName([layer], executor))[0]!;
+}
+
+/** The schedule row is in `layer`'s scope: {@link inLayerScope} on a read row. */
+function rowInLayerScope(schedule: ScheduleRow, layer: NamingLayer): boolean {
+  if (schedule.spaceId !== layer.spaceId) return false;
+  if (layer.kind === "org_default") return true;
+  if (schedule.packageId !== layer.agentPackageId) return false;
+  return layer.kind === "admin_pin" || schedule.userId === layer.userId;
+}
+
+/**
+ * {@link schedulesLayerMayName} for each of `layers`, in order: the candidates in one statement of
+ * one bind parameter, each distinct fire resolved once across them.
+ */
+export async function schedulesLayersMayName(
+  layers: readonly NamingLayer[],
+  executor: DbOrTx = db,
+): Promise<string[][]> {
+  if (layers.length === 0) return [];
+  const candidates = await executor.select().from(schedules).where(inSomeLayerScope(layers));
+  const fireKey = (schedule: ScheduleRow) =>
+    JSON.stringify([schedule.packageId, schedule.versionOverride, schedule.dependencyOverrides]);
   const fired = new Map<string, string[]>();
-  const using: string[] = [];
   for (const schedule of candidates) {
-    const { packageId, versionOverride, dependencyOverrides } = schedule;
-    const fire = JSON.stringify([packageId, versionOverride, dependencyOverrides]);
+    const fire = fireKey(schedule);
     if (!fired.has(fire)) fired.set(fire, await integrationsFired(schedule, executor));
-    if (fired.get(fire)!.includes(layer.integrationId)) using.push(schedule.id);
   }
-  return using;
+  return layers.map((layer) =>
+    candidates
+      .filter(
+        (s) => rowInLayerScope(s, layer) && fired.get(fireKey(s))!.includes(layer.integrationId),
+      )
+      .map((s) => s.id),
+  );
 }
 
 /** The schedules removing `layer` would disable, read while it stands. */
 export async function schedulesLeftUnnamedWithout(layer: NamingLayer): Promise<string[]> {
-  return unnamedAmong(db, layer, await schedulesLayerMayName(layer), true);
+  // In the layer's scope already (`schedulesLayerMayName`).
+  const mayName = await schedulesLayerMayName(layer);
+  if (mayName.length === 0) return [];
+  const rows = await db
+    .select({ id: schedules.id })
+    .from(schedules)
+    .where(and(inArray(schedules.id, mayName), leftUnnamedBesides(layer)));
+  return rows.map((row) => row.id);
 }
 
 /**
@@ -231,16 +290,37 @@ export async function disableSchedulesLeftUnnamed(
   scheduleIds: readonly string[],
   reason: ScheduleDisabledReason,
 ): Promise<string[]> {
-  if (scheduleIds.length === 0) return [];
+  return disableSchedulesLeftUnnamedByLayers(tx, [{ layer, scheduleIds }], reason);
+}
+
+/** {@link disableSchedulesLeftUnnamed} for several removed layers at once: two statements, one bind each. */
+export async function disableSchedulesLeftUnnamedByLayers(
+  tx: Tx,
+  judged: readonly { layer: NamingLayer; scheduleIds: readonly string[] }[],
+  reason: ScheduleDisabledReason,
+): Promise<string[]> {
+  // Each judged id with its layer's integration, in its scope (`schedulesLayersMayName`).
+  const judgedRows = judged.flatMap(({ layer, scheduleIds }) =>
+    scheduleIds.map((id) => ({ id, integration_id: layer.integrationId })),
+  );
+  if (judgedRows.length === 0) return [];
   // Locked, then read by a second statement: under READ COMMITTED only a statement that starts
   // once the locks are granted sees the commit of a concurrent removal it waited on.
   await tx
     .select({ id: schedules.id })
     .from(schedules)
-    .where(inArray(schedules.id, [...scheduleIds]))
+    .where(inIds(schedules.id, [...new Set(judgedRows.map((row) => row.id))]))
     .orderBy(asc(schedules.id))
     .for("update");
-  const ids = await unnamedAmong(tx, layer, scheduleIds);
+  const rows = await tx
+    .select({ id: schedules.id })
+    .from(schedules)
+    .innerJoin(
+      sql`jsonb_to_recordset(${JSON.stringify(judgedRows)}::jsonb) AS jl(id text, integration_id text)`,
+      sql`jl.id = ${schedules.id}`,
+    )
+    .where(namedByNoLayer(sql`jl.integration_id`));
+  const ids = [...new Set(rows.map((row) => row.id))];
   await disableSchedules(tx, ids, reason);
   return ids;
 }

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Hono } from "hono";
-import { listOrgOffers } from "../services/package-placement.ts";
 import { getPackageLibrary } from "../services/package-library.ts";
 import type { Context, Next } from "hono";
 import { z } from "zod";
@@ -13,6 +12,7 @@ import {
   spacePackagePermission,
 } from "@appstrate/core/permissions";
 import type { SpaceRolePreset, SpaceVisibility } from "@appstrate/core/permissions";
+import { hasFullAccess } from "../lib/permissions.ts";
 import {
   modelGenerationSettingsSchema,
   reconcileModelGenerationSettings,
@@ -32,13 +32,12 @@ import {
   createSpace,
   emptyAndDeletePersonalSpace,
   ensurePersonalSpaceFor,
-  isSpaceVisibleTo,
-  listSpacesForPrincipal,
   getSpace,
   updateSpace,
   deleteSpace,
   spaceSettingsSchema,
 } from "../services/spaces.ts";
+import { isSpaceVisibleTo, listSpacesForPrincipal } from "../services/space-lookup.ts";
 import {
   listSpaceMembers,
   removeSpaceMember,
@@ -64,7 +63,8 @@ import { enterSpaceById } from "../middleware/space-context.ts";
 import { isUserPrincipal } from "../lib/principal.ts";
 import {
   activatePackage,
-  activationWarnings,
+  activationWarningsIn,
+  assertPlacedForSettings,
   deactivatePackage,
   listSpacePackages,
   getSpacePackage,
@@ -96,6 +96,7 @@ import type { SpaceSweepResult } from "@appstrate/shared-types";
 import { auditDiff, recordAuditFromContext } from "../services/audit.ts";
 import { runSizeSchema } from "../services/run-limits.ts";
 import { recordSharesRemoved } from "../services/connection-shares.ts";
+import { recordConvertedSpaceWithdrawal } from "../services/oauth-clients.ts";
 import { listSpaceRoles } from "../services/space-roles.ts";
 import { removeScheduleJobs } from "../services/scheduler.ts";
 import { assertCanGrantSpaceRole, canGrantSpaceRole } from "../lib/space-role-policy.ts";
@@ -135,7 +136,7 @@ function spaceWireForCaller(
   role: SpaceRoleRef | null,
 ) {
   const orgRole = callerOrgRole(c);
-  const administers = orgRole === "owner" || orgRole === "admin";
+  const administers = hasFullAccess(orgRole);
   return {
     object: "space" as const,
     ...toSpaceWire(space),
@@ -615,12 +616,15 @@ export function createSpacesRouter() {
     const orgId = c.get("orgId");
     const spaceId = c.req.param("id")!;
     assertSpaceAdminAct(await getSpace(orgId, spaceId), callerFor(c), "convert-to-team");
-    const space = await convertPersonalSpaceToTeam(orgId, spaceId);
+    const { space, retractedPackageIds, disabledScheduleIds, withdrawal } =
+      await convertPersonalSpaceToTeam(orgId, spaceId);
     await recordAuditFromContext(c, {
       action: "space.converted_to_team",
       resourceType: "space",
       resourceId: space.id,
+      after: { retractedPackageIds, disabledScheduleIds },
     });
+    await recordConvertedSpaceWithdrawal(c, space.id, withdrawal);
     // The caller now holds `admin` here through their org role, so the
     // projection is the ordinary one. A converted space is a team space: no personal default.
     const role = resolveSpaceRole(callerOrgRole(c), space, null, callerPersonalOwnerId(c), null);
@@ -877,8 +881,9 @@ export function createSpacesRouter() {
       {
         object: "space_package",
         ...activation.placement,
-        warnings: await activationWarnings(
-          scope,
+        warnings: await activationWarningsIn(
+          scope.orgId,
+          [scope.spaceId],
           data.packageId,
           activation.placement.package_type,
         ),
@@ -922,8 +927,8 @@ export function createSpacesRouter() {
     // placement row. The id is in the PATH here, so the whole gate can run
     // ahead of the payload: a caller with no authority gets the 403 without
     // learning whether the package is placed here, and without a validation
-    // error standing in for it. `requirePlacement` below turns a missing row
-    // into the 404, and only a caller who passed the gate can see it.
+    // error standing in for it. The 404 of a package not placed here comes next,
+    // before the settings are validated, and only a caller who passed the gate sees it.
     //
     // ONE gate, always `configure`: this route chooses how an already-placed
     // package runs, and nothing else. Activation left it when it got its own
@@ -931,11 +936,9 @@ export function createSpacesRouter() {
     // never be a free existence probe.
     await gateSpacePackageWrite(c, orgId, packageId, "configure");
     const data = await readJsonBody(c, updatePackageSchema);
+    await assertPlacedForSettings(scope, packageId);
 
     const placement = await getSpacePackage(scope, packageId);
-    if (!placement && !(await listOrgOffers(orgId, [packageId])).has(packageId)) {
-      throw notFound(`Package '${packageId}' is not placed in this space`);
-    }
     let generationConfig = data.generation_config;
     if (data.modelId !== undefined || generationConfig !== undefined) {
       const effectiveModelId =

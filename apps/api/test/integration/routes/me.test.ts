@@ -455,7 +455,7 @@ describe("Me API (/api/me)", () => {
       });
       await db
         .update(integrationConnections)
-        .set({ shareAllSpaces: true })
+        .set({ allTeamSpaces: true })
         .where(eq(integrationConnections.id, id));
 
       for (const person of [ctx, colleague]) {
@@ -1152,7 +1152,8 @@ describe("Me API (/api/me)", () => {
         await seedActive("@ctx/registered", { auths: { o: { type: "oauth2" } } });
         await db.insert(integrationOauthClients).values({
           orgId: ctx.orgId,
-          spaceId: null,
+          allPersonalSpaces: true,
+          allTeamSpaces: true,
           integrationId: "@ctx/registered",
           authKey: "o",
           clientId: "client",
@@ -1396,7 +1397,12 @@ describe("Me API (/api/me)", () => {
       kind: string;
       source_id: string;
       total_connections: number;
-      connections: Array<{ connection_id: string; kind: string; org: { id: string } }>;
+      connections: Array<{
+        connection_id: string;
+        kind: string;
+        org: { id: string };
+        access: { all_team_spaces: boolean; space_ids: string[] };
+      }>;
     };
 
     it("returns the caller's integration connections grouped by source", async () => {
@@ -1421,6 +1427,7 @@ describe("Me API (/api/me)", () => {
       expect(group?.kind).toBe("integration");
       expect(group?.total_connections).toBe(1);
       expect(group?.connections[0]?.kind).toBe("integration");
+      expect(group?.connections[0]?.access).toEqual({ all_team_spaces: false, space_ids: [] });
     });
 
     // Which lock wins is `integrations-connections-visibility.test.ts`'s; this route projects it.
@@ -1745,10 +1752,10 @@ describe("Me API (/api/me)", () => {
         userId: ctx.user.id,
       });
       const shareAll = (headers: Record<string, string>) =>
-        app.request(`/api/me/connections/${id}/shares`, {
+        app.request(`/api/me/connections/${id}/access`, {
           method: "PUT",
           headers: { ...headers, "Content-Type": "application/json" },
-          body: JSON.stringify({ share_all_spaces: true }),
+          body: JSON.stringify({ all_team_spaces: true, space_ids: [] }),
         });
 
       // A role preview cannot ride the missing org context: it must name its org.
@@ -1757,8 +1764,103 @@ describe("Me API (/api/me)", () => {
       expect(((await preview.json()) as { code: string }).code).toBe("invalid_view_as");
       expect(await sharesOf(id)).toEqual([]);
 
-      expect((await shareAll({ Cookie: ctx.cookie })).status).toBe(204);
-      expect(await sharesOf(id)).toEqual([ctx.defaultSpaceId, spaceB.id].toSorted());
+      const done = await shareAll({ Cookie: ctx.cookie });
+      expect(done.status).toBe(200);
+      expect(await done.json()).toEqual({ all_team_spaces: true, space_ids: [] });
+      // Computed from the flag, no share row per team space.
+      expect(await sharesOf(id)).toEqual([]);
+
+      // An item withdrawal of a team space the axis covers is refused.
+      const covered = await share("DELETE", id, { Cookie: ctx.cookie }, spaceB.id);
+      expect(covered.status).toBe(409);
+      expect(((await covered.json()) as { code: string }).code).toBe("space_covered_by_axis");
+      const listed = await app.request("/api/integrations/@meall/gmail/connections", {
+        headers: authHeaders(ctx),
+      });
+      const mine = (
+        (await listed.json()) as { data: { id: string; shared_space_ids?: string[] }[] }
+      ).data.find((row) => row.id === id);
+      expect([...(mine?.shared_space_ids ?? [])].toSorted()).toEqual(
+        [ctx.defaultSpaceId, spaceB.id].toSorted(),
+      );
+    });
+
+    it("PUT …/access: the body is the whole access; the axis stands alone and clears the shares; the old axis door is gone", async () => {
+      const ctx = await createTestContext({ orgSlug: "meaccess-org" });
+      const spaceB = await seedSpace({ orgId: ctx.orgId, name: "Bravo" });
+      const id = await seedConnectionFor({
+        orgId: ctx.orgId,
+        spaceId: null,
+        originSpaceId: ctx.defaultSpaceId,
+        integrationId: "@meaccess/gmail",
+        userId: ctx.user.id,
+      });
+      const put = (body: unknown, path = "access") =>
+        app.request(`/api/me/connections/${id}/${path}`, {
+          method: "PUT",
+          headers: { Cookie: ctx.cookie, "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+
+      expect((await put({ all_team_spaces: true })).status).toBe(400);
+      expect((await put({ space_ids: [] })).status).toBe(400);
+      expect((await put({ all_team_spaces: true, space_ids: [], extra: 1 })).status).toBe(400);
+      expect(
+        (await put({ all_team_spaces: false, space_ids: [spaceB.id, spaceB.id] })).status,
+      ).toBe(400);
+      expect((await put({ all_team_spaces: false, space_ids: ["spc_unknown"] })).status).toBe(400);
+
+      // The axis and a chosen space never stand together.
+      const both = await put({ all_team_spaces: true, space_ids: [spaceB.id] });
+      expect(both.status).toBe(400);
+      expect(
+        ((await both.json()) as { errors: { field: string }[] }).errors.map((e) => e.field),
+      ).toEqual(["space_ids"]);
+      expect(await sharesOf(id)).toEqual([]);
+
+      expect((await put({ all_team_spaces: false, space_ids: [spaceB.id] })).status).toBe(200);
+      const on = await put({ all_team_spaces: true, space_ids: [] });
+      expect(on.status).toBe(200);
+      expect(await on.json()).toEqual({ all_team_spaces: true, space_ids: [] });
+      expect(await sharesOf(id)).toEqual([]);
+      // The account list answers the access in the shape the PUT takes.
+      const listed = (await (
+        await app.request("/api/me/connections", { headers: { Cookie: ctx.cookie } })
+      ).json()) as {
+        data: { connections: { connection_id: string; access: unknown }[] }[];
+      };
+      expect(
+        listed.data.flatMap((g) => g.connections).find((c) => c.connection_id === id)?.access,
+      ).toEqual({ all_team_spaces: true, space_ids: [] });
+      // Under the axis, a single space is neither added nor withdrawn.
+      for (const method of ["PUT", "DELETE"] as const) {
+        const item = await share(method, id, { Cookie: ctx.cookie }, spaceB.id);
+        expect(item.status).toBe(409);
+        expect(((await item.json()) as { code: string }).code).toBe("space_covered_by_axis");
+      }
+      expect(await sharesOf(id)).toEqual([]);
+
+      const left = await put({ all_team_spaces: false, space_ids: [ctx.defaultSpaceId] });
+      expect(left.status).toBe(200);
+      expect(await left.json()).toEqual({
+        all_team_spaces: false,
+        space_ids: [ctx.defaultSpaceId],
+      });
+      expect(await sharesOf(id)).toEqual([ctx.defaultSpaceId]);
+      const events = await db
+        .select({ action: auditEvents.action, spaceId: auditEvents.spaceId })
+        .from(auditEvents)
+        .where(eq(auditEvents.resourceId, id));
+      const where = (action: string) =>
+        events.filter((e) => e.action === action).map((e) => e.spaceId);
+      // The org connection has no home space: its access change is recorded in the organization.
+      expect(where("integration.connection.access_changed")).toEqual([null, null, null]);
+      expect(where("integration.connection.space_left")).toEqual([spaceB.id]);
+      expect(where("integration.connection.share_added")).toEqual([]);
+
+      const retired = await put({ all_team_spaces: true }, "shares");
+      expect(retired.status).toBeGreaterThanOrEqual(400);
+      expect(await sharesOf(id)).toEqual([ctx.defaultSpaceId]);
     });
 
     it("lets the owner rename an org-scoped connection and share it, without a space header", async () => {

@@ -54,7 +54,7 @@ function gmailManifest(tokenUrl: string): IntegrationManifest {
 }
 
 /**
- * The integration, its token endpoint at `tokenUrl`, and the per-space OAuth client a connection
+ * The integration, its token endpoint at `tokenUrl`, and the OAuth client (reaching the integration's home) a connection
  * pins (`client_ref`) so its refresh context builds. Returns that client's id.
  */
 export async function seedPinnedClient(ctx: TestContext, tokenUrl: string): Promise<string> {
@@ -69,7 +69,8 @@ export async function seedPinnedClient(ctx: TestContext, tokenUrl: string): Prom
     .insert(integrationOauthClients)
     .values({
       orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
+      allPersonalSpaces: false,
+      allTeamSpaces: false,
       integrationId: GMAIL_PACKAGE_ID,
       authKey: "primary",
       clientId: "cid",

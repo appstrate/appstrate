@@ -9,7 +9,15 @@ import { assignableSpaces, hasUnavailableAssignments } from "../../lib/space-ass
 await i18nReady;
 await i18n.changeLanguage("fr");
 
-const spaces = [{ id: "spc_support", name: "Assistance clients Europe et Amérique" }];
+const spaces = [
+  {
+    id: "spc_support",
+    name: "Assistance clients Europe et Amérique",
+    personal: false,
+    icon: null,
+    color: null,
+  },
+];
 const roles = [{ value: "custom:srl_support", label: "Responsable assistance" }];
 const assignments = [{ spaceId: spaces[0]!.id, role: roles[0]!.value }];
 

@@ -23,6 +23,7 @@ import {
 } from "@appstrate/runner-pi";
 
 // --- End-User schemas (routes/end-users.ts) ---
+import { reachAccessSchema, teamReachAccessSchema } from "../lib/reach-axes.ts";
 import { createEndUserSchema, updateEndUserSchema } from "../routes/end-users.ts";
 
 // --- Model schemas (routes/models.ts) ---
@@ -90,7 +91,6 @@ import {
   packageJsonCreateWithContentSchema,
   packageJsonUpdateSchema,
   packageHomeSpaceSchema,
-  packageOrgOfferSchema,
   sharePackageSchema,
   createVersionBodySchema,
 } from "../routes/packages.ts";
@@ -142,7 +142,6 @@ import {
   oauthClientCreateSchema,
   oauthClientUpdateSchema,
   updateConnectionSchema,
-  connectionShareAllSpacesSchema,
   connectSessionSchema,
   connectSubmitSchema,
   setDefaultClientSchema,
@@ -560,9 +559,9 @@ const coreSchemas: OpenApiSchemaEntry[] = [
 
   {
     method: "PUT",
-    path: "/api/packages/{scope}/{name}/org-offer",
-    jsonSchema: toJsonSchema(packageOrgOfferSchema),
-    description: "Offer a package to the organization",
+    path: "/api/packages/{scope}/{name}/access",
+    jsonSchema: toJsonSchema(reachAccessSchema),
+    description: "Set a package's complete access",
   },
 
   {
@@ -718,15 +717,15 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   },
   {
     method: "PUT",
-    path: "/api/integrations/{packageId}/connections/{connectionId}/shares",
-    jsonSchema: toJsonSchema(connectionShareAllSpacesSchema),
-    description: "Share with current and future team spaces",
+    path: "/api/integrations/{packageId}/connections/{connectionId}/access",
+    jsonSchema: toJsonSchema(teamReachAccessSchema),
+    description: "Set the complete access of a connection",
   },
   {
     method: "PUT",
-    path: "/api/me/connections/{connectionId}/shares",
-    jsonSchema: toJsonSchema(connectionShareAllSpacesSchema),
-    description: "Share an owned connection with current and future team spaces",
+    path: "/api/me/connections/{connectionId}/access",
+    jsonSchema: toJsonSchema(teamReachAccessSchema),
+    description: "Set the complete access of an owned connection",
   },
   {
     method: "POST",
@@ -747,16 +746,10 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     description: "Select the default OAuth client for an integration auth",
   },
   {
-    method: "POST",
-    path: "/api/org-integrations/{scope}/{name}/auths/{authKey}/oauth-clients",
-    jsonSchema: toJsonSchema(oauthClientCreateSchema),
-    description: "Register an org-level integration OAuth client",
-  },
-  {
-    method: "PATCH",
-    path: "/api/org-integrations/{scope}/{name}/oauth-clients/{clientId}",
-    jsonSchema: toJsonSchema(oauthClientUpdateSchema),
-    description: "Update an org-level integration OAuth client",
+    method: "PUT",
+    path: "/api/integrations/{packageId}/oauth-clients/{clientId}/access",
+    jsonSchema: toJsonSchema(reachAccessSchema),
+    description: "Set where an integration OAuth client serves",
   },
   {
     method: "PUT",

@@ -6,11 +6,11 @@ import type { TFunction } from "i18next";
  * What to CALL a space in the UI. A personal space's stored `name` is written once
  * by the server; the label is the reader's own translation, keyed off `personal`
  * (the wire never says whose space it is, RBAC spec §3.6). An ORPHANED one is
- * always somebody else's. The namespace is pinned: some callers only have
+ * always somebody else's; a space known by name alone (no `personal`) reads its name. The namespace is pinned: some callers only have
  * `settings` as a secondary namespace.
  */
 export function spaceLabel(
-  space: { personal: boolean; name: string; orphaned_at?: string | null },
+  space: { personal?: boolean; name: string; orphaned_at?: string | null },
   t: TFunction,
 ): string {
   if (!space.personal) return space.name;

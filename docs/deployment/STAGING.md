@@ -71,6 +71,8 @@ What this does not prove: staging's rows are not production's. The evidence that
 on real data is the rehearsal on a production dump before each release, and staging does not
 replace it.
 
+A staging that loops at a migration refusing its data is repaired by running the pending script by hand with the new image, then restarting; drizzle `0128` needs `0069` before it and `0070` after it (`scripts/migration/README.md`, "0069" and "0070").
+
 ### Resetting staging
 
 1. Stop the stack.

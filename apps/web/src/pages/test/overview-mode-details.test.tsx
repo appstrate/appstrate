@@ -2,7 +2,7 @@
 
 /**
  * « Tous les espaces » on the surfaces of one resource and on the shell: the sidebar counts the
- * runs of every reached space, the integration header's « Activer » names or asks the space.
+ * runs of every reached space, the integration header's « Activer » opens « Accès ».
  */
 
 import { describe, expect, it } from "bun:test";
@@ -114,7 +114,7 @@ describe("an integration header's « Activer »", () => {
       seed(library),
     ).html;
 
-  it("is one click naming the one space it may switch it on in, in the mode", () => {
+  it("switches it on in the one space left, naming it, in the mode", () => {
     const html = button(
       true,
       row(
@@ -131,7 +131,7 @@ describe("an integration header's « Activer »", () => {
     expect(html).not.toContain("aria-haspopup");
   });
 
-  it("opens the menu of the spaces when several are eligible, in the mode", () => {
+  it("asks the space from a menu when several are eligible, in the mode", () => {
     const html = button(
       true,
       row([
@@ -140,7 +140,19 @@ describe("an integration header's « Activer »", () => {
       ]),
     );
     expect(html).toContain("Activer dans…<");
-    expect(html).toContain('aria-haspopup="menu"');
+    expect(html).toContain("aria-haspopup");
+  });
+
+  it("opens « Accès », not a menu, where activating asks the audience first, in the mode", () => {
+    const library = row([{ spaceId: "spc_a", activate: "allowed" }]);
+    Object.assign(library.packages.integration[0]!, {
+      org_offerable: true,
+      active_by_default: false,
+      access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
+    });
+    const html = button(true, library);
+    expect(html).toContain("Activer dans…<");
+    expect(html).not.toContain("aria-haspopup");
   });
 
   it("is not drawn in the mode when no space is left to switch it on in", () => {

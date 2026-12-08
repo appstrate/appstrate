@@ -12,6 +12,10 @@ describe("spaceLabel", () => {
     expect(spaceLabel({ personal: false, name: "Studio" }, i18n.t)).toBe("Studio");
   });
 
+  it("calls a space known by name alone (another organization's) by that name", () => {
+    expect(spaceLabel({ name: "Ailleurs" }, i18n.t)).toBe("Ailleurs");
+  });
+
   it("calls the caller's own personal space theirs, never by its stored name", () => {
     expect(spaceLabel({ personal: true, name: "Stored", orphaned_at: null }, i18n.t)).toBe(
       "Mon espace",

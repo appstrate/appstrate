@@ -3,7 +3,7 @@ title: Spaces
 description: The workspace inside an organization that owns agents, runs, schedules, end-users, API keys and connections, and decides who can reach them.
 ---
 
-A **space** is the working area of an organization. Agents run in a space, and runs, schedules, files, end-users, API keys and notifications belong to one, and so do the integration pins and OAuth clients that decide which connections its agents use. The organization is the membership and billing boundary, the space is the **scoping and access** boundary inside it.
+A **space** is the working area of an organization. Agents run in a space, and runs, schedules, files, end-users, API keys and notifications belong to one, and so do the integration pins that decide which connections its agents use. Integration OAuth clients belong to no space: each belongs to its integration, reaches its integration's home space and the spaces its access names, and a space uses the clients reaching it. The organization is the membership and billing boundary, the space is the **scoping and access** boundary inside it.
 
 ## What is in a space
 
@@ -15,7 +15,7 @@ Organization
 │   ├── Agents, skills, integrations placed here (and which are active)
 │   ├── Runs, files, notifications
 │   ├── Schedules
-│   ├── Integration OAuth clients, pins, shared connections
+│   ├── Integration pins, shared connections, the OAuth clients reaching it
 │   ├── End-users
 │   ├── API keys
 │   └── Webhooks (space level)

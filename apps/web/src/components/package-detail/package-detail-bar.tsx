@@ -9,7 +9,6 @@ import type { DetailTab } from "../detail-tabs";
 import { PackageIcon } from "../package-icon";
 import { PackageOriginMeta } from "../package-origin-meta";
 import { PackageSpaces } from "../package-spaces";
-import { homeNameBesideTiles } from "../../lib/package-home";
 import { SkeletonLine } from "../skeleton-line";
 import { usePackageListCrumb } from "../../hooks/use-package-list-crumb";
 
@@ -22,11 +21,10 @@ interface PackageDetailBarDetail {
   /** Raw image URL or Iconify id for integrations. */
   icon?: string | null;
   /**
-   * Name of the space this package lives in — the one whose permissions decide
-   * who may edit it. Absent for the org catalog and for a home the reader
-   * cannot enter. Said only when no space tile names it (`homeNameBesideTiles`).
+   * Who the package belongs to (`packageOwner`): its home space decides who may edit it. Absent
+   * for the org catalog and for a home the reader cannot enter.
    */
-  homeSpaceName?: string | null;
+  homeOwner?: string | null;
   /** The home, when the reader reaches it (`home_space_id`). */
   homeSpaceId: string | null;
   /** The spaces the reader reaches where the package is active, home first (`space_ids`); `undefined` while read. */
@@ -95,7 +93,7 @@ export function PackageDetailBar<T extends string>({
       meta={
         <>
           <DetailBarId id={detail.id} />
-          <PackageOriginMeta source={detail.source} homeSpaceName={homeNameBesideTiles(detail)} />
+          <PackageOriginMeta source={detail.source} homeOwner={detail.homeOwner} />
         </>
       }
       actions={actions}

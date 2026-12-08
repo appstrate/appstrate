@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ReachAccessWire } from "@appstrate/shared-types";
 import type { Context } from "hono";
 import { eq, and, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
@@ -19,7 +20,12 @@ import {
   spacePackagePermission,
   type CorePermission,
 } from "@appstrate/core/permissions";
-import { callerMayOffer, homeWireForCaller, packageAccessSpaces } from "../lib/package-access.ts";
+import {
+  callerMayOffer,
+  homeWireForCaller,
+  packageAccessSpaces,
+  placementAccessSpaces,
+} from "../lib/package-access.ts";
 import {
   isActiveEverywhereByDefault,
   isActiveHere,
@@ -34,7 +40,8 @@ import { mayLandInPersonalSpace } from "./space-packages.ts";
 import type { AppEnv } from "../types/index.ts";
 import { callerPersonalOwnerId } from "../lib/view-as.ts";
 import { listOrgOffers } from "./package-placement.ts";
-import type { OrgOfferMode } from "@appstrate/db/schema";
+import { isExplicitPlacement } from "./package-org-offers.ts";
+import { reachAccessWire, reachesKind, spaceKind } from "./space-reach.ts";
 
 /** Whether the space RUNS what it was placed. */
 type PlacementState = "active" | "inactive" | "none";
@@ -51,7 +58,7 @@ interface Placement {
 /**
  * Whether the caller may switch a package on/off in one space, as the
  * `…/packages` routes judge it: `not_offered` = a personal space, and the
- * package is neither its own, offered to the organization nor on by the
+ * package is neither its own, reached by an offer of the organization nor on by the
  * deployment's default (`mayLandInPersonalSpace`); `not_shareable` = not placed
  * there and no `<type>:share` in its home; `forbidden` = the `activate`/`deactivate` grant is
  * missing (a personal space's owner needs none); `runtime_bound` = a deactivate
@@ -78,9 +85,16 @@ interface LibraryPackage {
   home_writable: boolean;
   home_deletable: boolean;
   home_shareable: boolean;
-  /** The offer to the organization, placed in every space holding no row of its own: `on_by_default` is also active there, `available` waits for the space to switch it on. */
-  org_offer: OrgOfferMode | null;
-  /** Whether THIS caller may offer it or withdraw the offer (`PUT|DELETE …/org-offer`). */
+  /**
+   * Its whole access as `PUT …/access` takes it: the offer's two axes and the team spaces it is
+   * placed in one by one, those that route lets the caller name.
+   */
+  access: ReachAccessWire;
+  /**
+   * Whether THIS caller may change the offer's axes (`PUT …/access`). An axis turned on also needs a
+   * published version for a homed package: with an offer and nothing published, only a narrowing
+   * passes (a widening is `409 package_has_no_version`).
+   */
   org_offerable: boolean;
   /** Active in every space by the deployment's default: an offer would change nothing. */
   active_by_default: boolean;
@@ -117,6 +131,13 @@ async function readPackageLibrary(
   const packageIds = detail ? [detail.packageId] : undefined;
 
   const accessible = await packageAccessSpaces(c);
+  // `access.space_ids` names what `PUT …/access` can name: a credential bound to a set of spaces
+  // reads in the space it entered but places across its whole set.
+  const nameableSpaces = await placementAccessSpaces(c);
+  const nameable = new Set(nameableSpaces.map((space) => space.id));
+  const kindOf = new Map(
+    [...accessible, ...nameableSpaces].map((space) => [space.id, spaceKind(space)]),
+  );
   // The caller's own personal space takes no activation grant: ownership authorizes
   // (`coarseSpacePackageGate`, `routes/spaces.ts`).
   const personalOwnerId = callerPersonalOwnerId(c);
@@ -150,6 +171,7 @@ async function readPackageLibrary(
     : accessible.filter((space) => space.permissions.has("spaces:read"));
   const visibleIds = new Set(visibleSpaces.map((space) => space.id));
   const accessibleIds = accessible.map((space) => space.id);
+  const joinedIds = [...new Set([...accessibleIds, ...nameable])];
   const orgSpaces = visibleSpaces
     .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
     .map(({ id, name, isDefault }) => ({ id, name, isDefault }));
@@ -158,9 +180,6 @@ async function readPackageLibrary(
   // space RUNS is not narrowed here: a system package is placed in every space,
   // personal ones included, and its `state` is the activation rule's answer.
   // What it may switch on is the `activate` verdict (`not_offered`).
-  const personalSpaceIds = new Set(
-    accessible.filter((space) => space.ownerUserId !== null).map((space) => space.id),
-  );
   // Per type, the spaces whose placements this caller may see at all: read
   // permission for that type, and — in the space form — the requested space
   // alone. A personal target additionally hides every other space, since its
@@ -202,7 +221,7 @@ async function readPackageLibrary(
       and(
         eq(spacePackages.packageId, packages.id),
         // Scope to org spaces only — never leak placement state from another org.
-        inArray(spacePackages.spaceId, accessibleIds),
+        inArray(spacePackages.spaceId, joinedIds),
       ),
     )
     .leftJoin(
@@ -284,10 +303,15 @@ async function readPackageLibrary(
 
     const orgOffer = orgOffers.get(row.id) ?? null;
     const activeByDefault = isActiveEverywhereByDefault({ id: row.id, type, source: row.source });
-    const pkg = { ...row, type, orgOffer };
+    const pkgIn = (spaceId: string) => ({
+      ...row,
+      type,
+      offerReachesHere: orgOffer !== null && reachesKind(orgOffer, kindOf.get(spaceId)!),
+    });
     const placements: Placement[] = [];
     for (const space of readable) {
       const placementRow = rowsBySpace?.get(space);
+      const pkg = pkgIn(space);
       const via = placementVia(pkg, space, placementRow);
       if (via === null) continue;
       placements.push({
@@ -301,15 +325,19 @@ async function readPackageLibrary(
 
     // Unplaced packages are listed only as candidates the caller could place
     // (`<type>:share` in the home), never into a personal destination alone.
-    const proposable = [...readable].some((space) => !personalSpaceIds.has(space));
+    const proposable = [...readable].some((space) => kindOf.get(space) === "team");
     if (placements.length === 0 && !(proposable && home.home_shareable)) continue;
 
     const placedIn = new Set(placements.map((placement) => placement.space_id));
-    const activation = visibleSpaces.map((space): ActivationCell => ({
-      spaceId: space.id,
-      activate: activationVerdict(pkg, space, placedIn.has(space.id), home.home_shareable, true),
-      deactivate: activationVerdict(pkg, space, placedIn.has(space.id), home.home_shareable, false),
-    }));
+    const activation = visibleSpaces.map((space): ActivationCell => {
+      const pkg = pkgIn(space.id);
+      const placed = placedIn.has(space.id);
+      return {
+        spaceId: space.id,
+        activate: activationVerdict(pkg, space, placed, home.home_shareable, true),
+        deactivate: activationVerdict(pkg, space, placed, home.home_shareable, false),
+      };
+    });
 
     const m = asRecord(row.draftManifest);
     grouped[row.type]?.push({
@@ -320,10 +348,21 @@ async function readPackageLibrary(
       // §6.10): the home's id only when this caller reaches that space, and the
       // write, delete and share verdicts themselves.
       ...home,
-      org_offer: orgOffer,
-      // The offer door's verdict (`assertPackageOfferAccess`): the role and ceiling, the home's
-      // `share` (`home_shareable`) and, when creating an offer for a homed package, a published
-      // version; a system package already active by default takes no new offer.
+      access: reachAccessWire({
+        allPersonalSpaces: orgOffer?.allPersonalSpaces ?? false,
+        allTeamSpaces: orgOffer?.allTeamSpaces ?? false,
+        spaceIds: [...(rowsBySpace ?? [])]
+          .filter(
+            ([spaceId, placement]) =>
+              nameable.has(spaceId) &&
+              isExplicitPlacement(row, { ...placement, spaceId, kind: kindOf.get(spaceId)! }),
+          )
+          .map(([spaceId]) => spaceId)
+          .sort(),
+      }),
+      // The axis rule of `PUT …/access`: the role and ceiling (`callerMayOffer`), the home's
+      // `share` (`home_shareable`) and, before a homed package's offer reaches a new kind of
+      // space, a published version; a system package already active by default takes no new offer.
       org_offerable:
         callerMayOffer(c, type) &&
         (row.source === "system"
@@ -353,7 +392,7 @@ async function readPackageLibrary(
  * at all.
  */
 function placementState(
-  pkg: { id: string; type: PackageType; source: string; orgOffer: OrgOfferMode | null },
+  pkg: { id: string; type: PackageType; source: string; offerReachesHere: boolean },
   enabled: boolean | undefined,
 ): PlacementState {
   const row = enabled === undefined ? undefined : { enabled };
@@ -380,7 +419,7 @@ export async function packageAvailabilityIn(
   const { space_id: _space, ...here } = placement;
   return {
     ...here,
-    org_offer: entry.org_offer,
+    access: entry.access,
     org_offerable: entry.org_offerable,
     active_by_default: entry.active_by_default,
   };

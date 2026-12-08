@@ -486,7 +486,8 @@ describe("authorization server chosen per connection (AFPS §7.3)", () => {
     const [client] = await db.select().from(integrationOauthClients);
     expect(client!.issuer).toBe(base);
     expect(client!.autoProvisioned).toBe(true);
-    expect(client!.spaceId).toBeNull();
+    // A machine client reaches every space.
+    expect([client!.allPersonalSpaces, client!.allTeamSpaces]).toEqual([true, true]);
 
     const callback = await authorize(redirect_url);
     expect(callback.pathname).toBe(`/api/integrations/callback/${tag}`);
@@ -549,7 +550,12 @@ describe("authorization server chosen per connection (AFPS §7.3)", () => {
     expect(forge.registrations).toHaveLength(1);
     const clients = await db.select().from(integrationOauthClients);
     expect(clients).toHaveLength(1);
-    expect(clients[0]).toMatchObject({ spaceId: null, issuer: base });
+    // The machine client reaches every space.
+    expect(clients[0]).toMatchObject({
+      allPersonalSpaces: true,
+      allTeamSpaces: true,
+      issuer: base,
+    });
   });
 
   it("refuses a response arriving at the shared callback, or carrying another iss", async () => {

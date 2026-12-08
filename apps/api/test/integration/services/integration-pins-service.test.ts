@@ -15,7 +15,7 @@
 
 import { describe, it, expect, beforeEach } from "bun:test";
 import { db, truncateAll } from "../../helpers/db.ts";
-import { seedShares, testCaller } from "../../helpers/connection-shares.ts";
+import { orgSpaceIds, seedShares, testCaller } from "../../helpers/connection-shares.ts";
 import {
   createTestContext,
   createTestOrg,
@@ -25,6 +25,7 @@ import {
 } from "../../helpers/auth.ts";
 import {
   seedEndUser,
+  seedOAuthClient,
   seedPackage,
   seedSpacePackage,
   seedSchedule,
@@ -59,10 +60,11 @@ import {
 } from "../../../src/services/connection-shares.ts";
 import type { ConnectionCaller } from "../../../src/services/connection-reach.ts";
 import type { ConnectionPrincipal } from "../../../src/lib/connection-principal.ts";
+import { deleteOwnConnection } from "../../../src/services/integration-connections.ts";
 import {
-  deleteOwnConnection,
   deleteIntegrationOAuthClient,
-} from "../../../src/services/integration-connections.ts";
+  SYSTEM_GOVERNOR,
+} from "../../../src/services/oauth-clients.ts";
 import {
   deleteOrgDefault,
   getOrgDefault,
@@ -393,7 +395,8 @@ describe("integration-pins-service — DB access/ownership", () => {
         .insert(integrationOauthClients)
         .values({
           orgId: scope.orgId,
-          spaceId: scope.spaceId,
+          allPersonalSpaces: false,
+          allTeamSpaces: false,
           integrationId: INTEGRATION,
           authKey: "google",
           clientId: "byo-app",
@@ -836,9 +839,11 @@ describe("integration-pins-service — DB access/ownership", () => {
         const emptied = await scheduleWith({ [INTEGRATION]: [minted!] });
 
         const { disabledScheduleIds } = await deleteIntegrationOAuthClient(
-          scope,
+          scope.orgId,
           INTEGRATION,
           clientId,
+          SYSTEM_GOVERNOR,
+          await orgSpaceIds(scope.orgId),
         );
 
         expect(await memberPinSet(memberId)).toEqual([kept!]);
@@ -865,9 +870,11 @@ describe("integration-pins-service — DB access/ownership", () => {
         });
 
         const { disabledScheduleIds } = await deleteIntegrationOAuthClient(
-          scope,
+          scope.orgId,
           INTEGRATION,
           clientId,
+          SYSTEM_GOVERNOR,
+          await orgSpaceIds(scope.orgId),
         );
 
         expect(disabledScheduleIds).toEqual([colleague.id]);
@@ -887,9 +894,11 @@ describe("integration-pins-service — DB access/ownership", () => {
         const emptied = await scheduleWith({ [INTEGRATION]: minted });
 
         const { deletedConnections, disabledScheduleIds } = await deleteIntegrationOAuthClient(
-          scope,
+          scope.orgId,
           INTEGRATION,
           clientId,
+          SYSTEM_GOVERNOR,
+          await orgSpaceIds(scope.orgId),
         );
 
         // The pin goes and the schedule is disabled once, whichever connection is forgotten first.
@@ -949,7 +958,13 @@ describe("integration-pins-service — DB access/ownership", () => {
         allowAdditionalConnections: false,
       });
       await expect(
-        deleteIntegrationOAuthClient(scope, INTEGRATION, clientId),
+        deleteIntegrationOAuthClient(
+          scope.orgId,
+          INTEGRATION,
+          clientId,
+          SYSTEM_GOVERNOR,
+          await orgSpaceIds(scope.orgId),
+        ),
       ).rejects.toMatchObject({ status: 409, code: "connection_pinned" });
       const [kept] = await db
         .select({ id: integrationOauthClients.id })
@@ -1668,7 +1683,8 @@ describe("integration-pins-service — DB access/ownership", () => {
       });
       await db.insert(integrationOauthClients).values({
         orgId: ctx.orgId,
-        spaceId: scope.spaceId,
+        allPersonalSpaces: false,
+        allTeamSpaces: false,
         integrationId: INTEGRATION,
         authKey: "google",
         clientId: "byo-app",
@@ -1680,13 +1696,12 @@ describe("integration-pins-service — DB access/ownership", () => {
     });
 
     it("accepts a target defaulting to its own OAuth client", async () => {
-      await db.insert(integrationOauthClients).values({
+      await seedOAuthClient({
         orgId: ctx.orgId,
-        spaceId: other,
+        access: { spaceIds: [other] },
         integrationId: INTEGRATION,
         authKey: "google",
         clientId: "byo-app",
-        clientSecretEncrypted: "x",
       });
       const madeHere = await seedConnection({
         spaceId: scope.spaceId,

@@ -7,14 +7,16 @@ import {
   PACKAGE_WRITE_PERMISSIONS,
   packagePermission,
   reportPermissionDenial,
-  spacePackagePermission,
 } from "@appstrate/core/permissions";
 import type { Context } from "hono";
 import type { AppEnv } from "../types/index.ts";
 import { parsePackageZip, PackageZipError, zipArtifact } from "@appstrate/core/zip";
 import { buildDownloadHeaders } from "@appstrate/core/integrity";
 import { eq, and } from "drizzle-orm";
-import { packages, orgOfferModeValues } from "@appstrate/db/schema";
+import { packages, spaces } from "@appstrate/db/schema";
+import { lockOrganizationRow } from "../lib/db-helpers.ts";
+import { reachAccessSchema } from "../lib/reach-axes.ts";
+import { recordDispatchSpaces } from "../lib/internal-dispatch.ts";
 import { db } from "@appstrate/db/client";
 import { parseStrictQuery } from "../lib/list-query.ts";
 import { listResponse } from "@appstrate/core/list-query";
@@ -24,17 +26,19 @@ import { assertImportedType, readExpectedImportType } from "../lib/import-type.t
 import {
   activatePackage,
   activatePackageWithin,
-  activationWarnings,
-  assertHasPublishedVersion,
+  activationWarningsIn,
 } from "../services/space-packages.ts";
 import { listPackageShares, revokePackageShare, sharePackage } from "../services/package-shares.ts";
-import {
-  offerClosureWarnings,
-  offerPackageToOrg,
-  withdrawOrgOffer,
-} from "../services/package-org-offers.ts";
+import { offerClosureWarnings, setPackageAccess } from "../services/package-org-offers.ts";
 import { reconcilePlacementsAfterRehome } from "../services/package-placement.ts";
 import { removeScheduleJobs } from "../services/scheduler.ts";
+import {
+  homeMoveRefusal,
+  lockClientsFollowingHome,
+  moveClientsWithHome,
+  recordClientsFollowingHome,
+} from "../services/oauth-clients.ts";
+import { clientCaller } from "./integrations.ts";
 import { getAllPackageIds } from "../services/package-catalog.ts";
 import { isSystemPackage } from "../services/system-packages.ts";
 import { orgOrSystemFilter, notEphemeralFilter } from "../lib/package-helpers.ts";
@@ -87,7 +91,12 @@ import { packageAvailabilityIn } from "../services/package-library.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { VERSION_SELECTOR_DRAFT } from "../services/agent-version-resolver.ts";
-import { recordAuditFromContext } from "../services/audit.ts";
+import {
+  recordAuditFromContext,
+  recordAuditsFromContext,
+  recordReachChange,
+} from "../services/audit.ts";
+import { reachAccessFromBody, reachAccessWire } from "../services/space-reach.ts";
 import {
   assertCatalogPackageAccess,
   assertDraftSelectorAllowed,
@@ -98,9 +107,10 @@ import {
   assertExistingPackageActivationAccess,
   assertPackageMutationAccess,
   assertPackageShareAccessForPlacement,
-  assertPackageOfferAccess,
+  assertPackageReachableForPlacement,
   assertPackageShareAccess,
   assertPlacementRemovalAccess,
+  callerMayOffer,
   callerPlacementAuthority,
   heldPlacementAuthority,
   homeWireForCaller,
@@ -109,6 +119,7 @@ import {
   placementAccessSpaces,
   packageDetailSpaces,
   holdsHomeAuthority,
+  placementLandsOn,
   requireAgentRead,
   resolvePackageHome,
 } from "../lib/package-access.ts";
@@ -318,8 +329,6 @@ export const githubImportSchema = z
     }),
   })
   .strict();
-
-export const packageOrgOfferSchema = z.object({ org_offer: z.enum(orgOfferModeValues) }).strict();
 
 export const forkSchema = z
   .object({
@@ -1892,6 +1901,9 @@ export function createPackagesRouter() {
     }
 
     if (target !== pkg.homeSpaceId) {
+      // An integration's clients follow its home: judged as every client door judges them, read
+      // before the transaction (one connection on PGlite).
+      const clientGovernor = pkg.type === "integration" ? (await clientCaller(c)).governor : null;
       // `updatedAt` is deliberately NOT stamped: it is the DRAFT's timestamp,
       // and `has_unarchived_changes` compares it against the latest version's
       // (`computeHasUnpublishedChanges`). Moving the home changes no bytes, so
@@ -1914,13 +1926,47 @@ export function createPackagesRouter() {
           }
           // No special case for a concurrent move onto `target`: the steps below are idempotent.
         }
+        // The organization row before the UPDATE key-shares the target space row: a space
+        // deletion holds it, then locks the space (the `oauth-clients.ts` header order). An
+        // integration's clients reach its home: moving it is a reach write.
+        const integration = pkg.type === "integration";
+        await lockOrganizationRow(tx, orgId, integration ? "no key update" : "share");
+        // A deletion that ran before this lock is visible now, and none can run until commit.
+        const [live] = await tx
+          .select({ id: spaces.id })
+          .from(spaces)
+          .where(and(eq(spaces.id, target), eq(spaces.orgId, orgId)))
+          .limit(1);
+        if (!live) throw notFound(`Space '${target}' not found`);
+        const following =
+          integration && locked.homeSpaceId
+            ? await lockClientsFollowingHome(tx, orgId, packageId, {
+                from: locked.homeSpaceId,
+                to: target,
+                keep: body.keep_in_previous_home,
+              })
+            : null;
+        // An integration's home governs its OAuth clients, present or future: it moves only for a
+        // governor of both homes.
+        const refusal =
+          following && following.from !== following.to && clientGovernor
+            ? homeMoveRefusal(clientGovernor, packageId, following)
+            : null;
+        if (refusal !== null) {
+          reportPermissionDenial(c, "integrations:configure");
+          throw forbidden(refusal);
+        }
         await tx
           .update(packages)
           .set({ homeSpaceId: target })
           .where(and(eq(packages.id, packageId), eq(packages.orgId, orgId)));
+        const clients = following
+          ? await moveClientsWithHome(tx, orgId, following)
+          : { changes: [], disabledScheduleIds: [] };
         // `locked`, not `pkg`: the space left is the one this transaction holds.
         const rehome = locked.homeSpaceId
           ? await reconcilePlacementsAfterRehome(tx, {
+              orgId,
               packageId,
               newHomeSpaceId: target,
               previousHome: { spaceId: locked.homeSpaceId, keep: body.keep_in_previous_home },
@@ -1930,7 +1976,13 @@ export function createPackagesRouter() {
         const activation = await activatePackageWithin(tx, { orgId, spaceId: target }, packageId, {
           keepExistingDecision: true,
         });
-        return { ...activation, ...rehome };
+        return {
+          ...activation,
+          kept: rehome.kept,
+          clientMove: following,
+          clientChanges: clients.changes,
+          disabledScheduleIds: [...rehome.disabledScheduleIds, ...clients.disabledScheduleIds],
+        };
       });
       await removeScheduleJobs(activation.disabledScheduleIds);
       // A personal old home is audited as its owner, never by space id (§3.6).
@@ -1945,7 +1997,8 @@ export function createPackagesRouter() {
           previousHomeOwnerId === null
             ? { homeSpaceId: pkg.homeSpaceId }
             : { homeSpaceId: null, homeOwnerUserId: previousHomeOwnerId },
-        // `keptInPreviousHome: false` is a withdrawal of access; it rides on this event (one act, one entry).
+        // `keptInPreviousHome`: `true` its own row, `"offer"` an offer still reaches it, `false` a withdrawal
+        // of access riding on this event (one act, one entry).
         after: {
           homeSpaceId: target,
           keptInPreviousHome: activation.kept,
@@ -1954,6 +2007,9 @@ export function createPackagesRouter() {
             : {}),
         },
       });
+      if (activation.clientMove) {
+        await recordClientsFollowingHome(c, activation.clientMove, activation.clientChanges);
+      }
       // Recorded only when the destination actually started running the package.
       if (activation.placement.enabled && !activation.wasActive) {
         await recordAuditFromContext(c, {
@@ -2097,36 +2153,33 @@ export function createPackagesRouter() {
     if (!destination) throw notFound(`Space '${spaceId}' not found`);
 
     // `sharePackage` re-decides authority under the locked home and refuses a personal
-    // target before anything lands. The row lands ON when the caller holds the activation
-    // grant in the target, OFF otherwise.
-    const enabled =
-      destination.ownerUserId === null &&
-      destination.permissions.has(spacePackagePermission(pkg.type, "activate"));
-    // Landing ON is an activation: the version refusal the dialog knows how
-    // to answer comes first.
-    if (enabled) await assertHasPublishedVersion(packageId);
-    const { created } = await sharePackage({
+    // target, a space the team axis covers, or a package with nothing published, before
+    // anything lands. ON or OFF as `placementLandsOn` says.
+    const enabled = placementLandsOn(destination, pkg.type);
+    const { placed, activated } = await sharePackage({
       packageId,
       spaceId,
       orgId,
       placeAs: await callerPlacementAuthority(c, pkg, { visibleSpaceId: spaceId }),
       enabled,
     });
-    if (created) {
+    if (placed) {
       await recordAuditFromContext(c, {
         action: "package.shared",
         resourceType: "package",
         resourceId: packageId,
         after: { spaceId },
+        spaceIdOverride: spaceId,
       });
-      if (enabled) {
-        await recordAuditFromContext(c, {
-          action: "package.activated",
-          resourceType: "package",
-          resourceId: packageId,
-          after: { spaceId },
-        });
-      }
+    }
+    if (activated) {
+      await recordAuditFromContext(c, {
+        action: "package.activated",
+        resourceType: "package",
+        resourceId: packageId,
+        after: { spaceId },
+        spaceIdOverride: spaceId,
+      });
     }
 
     // 201 either way (idempotent), rendered through the listing's projection.
@@ -2139,7 +2192,7 @@ export function createPackagesRouter() {
     // set by the recipient must not leak the target's integration state.
     const warnings =
       enabled && view.enabled
-        ? await activationWarnings({ orgId, spaceId }, packageId, pkg.type)
+        ? await activationWarningsIn(orgId, [spaceId], packageId, pkg.type)
         : [];
     return c.json({ object: "package_share", ...view, warnings }, 201);
   });
@@ -2171,82 +2224,92 @@ export function createPackagesRouter() {
       action: "package.unshared",
       resourceType: "package",
       resourceId: packageId,
-      // Subject as `package.shared` records it; `authority` says which side withdrew.
+      // Subject and space as `package.shared` records them; `authority` says which side withdrew.
       after: {
         spaceId,
         authority,
         ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
       },
+      spaceIdOverride: spaceId,
     });
     return c.body(null, 204);
   });
 
-  // --- Offer to the organization (RBAC spec §6.10) ---
+  // --- A package's complete access (RBAC spec §6.10) ---
   //
-  // An owner/admin session, plus `<type>:share` in the home of a homed package
-  // (`assertPackageOfferAccess`). Both verbs are idempotent.
+  // The body is the whole state (RFC 9110 PUT): the offer's two axes and the team spaces chosen one
+  // by one. Changing an axis takes an owner/admin session (`callerMayOffer`) plus `<type>:share` in
+  // the home of a homed package; changing the chosen spaces takes `<type>:share` in the home.
+  // Idempotent.
 
-  router.put(`/${SCOPED_PACKAGE_ROUTE}/org-offer`, async (c) => {
+  router.put(`/${SCOPED_PACKAGE_ROUTE}/access`, async (c) => {
     const packageId = getItemId(c);
     const orgId = c.get("orgId");
-    const { pkg, authorizeHome } = await assertPackageOfferAccess(c, packageId);
-    const { org_offer: mode } = await readJsonBody(c, packageOrgOfferSchema);
-    const { created, previousMode } = await offerPackageToOrg({
-      orgId,
-      packageId,
-      offeredBy: c.get("user").id,
-      mode,
-      authorizeHome,
-    });
-    if (created) {
-      await recordAuditFromContext(c, {
-        action: "package.offered_to_org",
-        resourceType: "package",
-        resourceId: packageId,
-        after: { orgId, mode },
-      });
-    } else if (previousMode !== null && previousMode !== mode) {
-      await recordAuditFromContext(c, {
-        action: "package.offer_mode_changed",
-        resourceType: "package",
-        resourceId: packageId,
-        before: { mode: previousMode },
-        after: { orgId, mode },
-      });
+    // One read, 404 for an unreachable id. A system package has no home: the offer rule alone
+    // admits it. Any other needs `<type>:share` in its home, plus the offer rule for its axes.
+    const pkg = await assertPackageReachableForPlacement(c, packageId);
+    const system = pkg.source === "system";
+    const mayOffer = callerMayOffer(c, pkg.type);
+    const share = packagePermission(pkg.type, "share");
+    const accessible = await placementAccessSpaces(c);
+    if (system ? !mayOffer : !holdsHomeAuthority(pkg, accessible, share)) {
+      reportPermissionDenial(c, share);
+      throw forbidden(
+        system
+          ? `Changing the access of '${packageId}' requires an owner or admin user credential, unconfined to spaces, whose scope leaves '${share}'.`
+          : `Changing the access of '${packageId}' requires '${share}' in its home space.`,
+      );
     }
-    return c.json(
-      {
-        object: "package_org_offer",
-        packageId,
-        org_offer: mode,
-        warnings: await offerClosureWarnings(orgId, packageId, pkg.type),
-      },
-      created ? 201 : 200,
+    const body = await readJsonBody(c, reachAccessSchema);
+
+    const destinations = new Map(
+      accessible.map((space) => [space.id, { enabled: placementLandsOn(space, pkg.type) }]),
     );
-  });
-
-  router.delete(`/${SCOPED_PACKAGE_ROUTE}/org-offer`, async (c) => {
-    const packageId = getItemId(c);
-    const orgId = c.get("orgId");
-    const { authorizeHome } = await assertPackageOfferAccess(c, packageId);
-    const { removed, disabledScheduleIds } = await withdrawOrgOffer({
+    const placeAs = await callerPlacementAuthority(c, pkg, {
+      visibleSpaceId: null,
+      record: (ids) => recordDispatchSpaces(c, [...ids, ...body.space_ids]),
+    });
+    const change = await setPackageAccess({
       orgId,
       packageId,
-      authorizeHome,
+      actor: c.get("user").id,
+      next: reachAccessFromBody(body),
+      mayOffer,
+      placeAs,
+      destinations,
     });
-    await removeScheduleJobs(disabledScheduleIds);
-    if (removed) {
-      await recordAuditFromContext(c, {
-        action: "package.offer_withdrawn",
+    await removeScheduleJobs(change.disabledScheduleIds);
+    if (change.changed) {
+      await recordReachChange(c, {
+        prefix: "package",
         resourceType: "package",
         resourceId: packageId,
-        after: {
-          orgId,
-          ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
-        },
+        homeSpaceId: change.homeSpaceId,
+        before: { ...change.before },
+        after: { ...change.after },
+        left: change.left,
+        entered: change.entered,
+        disabledScheduleIds: change.disabledScheduleIds,
       });
     }
-    return c.body(null, 204);
+    // As `POST …/shares` for each added space that landed ON where the caller may activate.
+    await recordAuditsFromContext(
+      c,
+      change.activatedSpaceIds.map((spaceId) => ({
+        action: "package.activated",
+        resourceType: "package",
+        resourceId: packageId,
+        after: { spaceId },
+        spaceIdOverride: spaceId,
+      })),
+    );
+    return c.json({
+      ...reachAccessWire(change.visible),
+      warnings: [
+        ...(await offerClosureWarnings(orgId, packageId, pkg.type)),
+        ...(await activationWarningsIn(orgId, change.activatedSpaceIds, packageId, pkg.type)),
+      ],
+    });
   });
 
   // --- Package import/download/publish routes ---
@@ -2514,7 +2577,7 @@ export function createPackagesRouter() {
       ...collectAgentImportWarnings(manifest),
       ...collectLoginCriteriaWarnings(manifest),
       ...(activated
-        ? await activationWarnings({ orgId, spaceId }, packageId, packageType)
+        ? await activationWarningsIn(orgId, [spaceId], packageId, packageType)
         : []
       ).map((w) => w.message),
     ];

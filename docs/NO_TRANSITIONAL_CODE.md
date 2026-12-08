@@ -371,7 +371,9 @@ why.
 3. Rehearse it against a restored copy of production (`pg_dump` → throwaway
    container → apply → verify). Record the row counts.
 4. Run it, verify, and delete nothing else — the script stays as the record of
-   what was done, outside the replay path.
+   what was done, outside the replay path. A script below the supported upgrade
+   floor that a later schema change breaks is deleted with its test: the release
+   tag that shipped it is the record.
 5. If the old form can still arrive from outside (an env var, a stored token, a
    third-party payload), make it **fail loudly**. Never make it work — unless a
    tool already stands in that path, in which case have the TOOL rewrite the old

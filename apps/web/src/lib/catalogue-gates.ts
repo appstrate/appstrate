@@ -2,10 +2,11 @@
 
 // Pure verdicts on what a reader may DO to a package: controls read them so none offers what the server refuses.
 
-import type { LibraryPackageItem } from "../hooks/use-library";
+import type { LibraryPackageItem, LibraryPlacement } from "../hooks/use-library";
 import type { CataloguePlacement } from "./catalogue-placement";
 import { linkedSpacePath } from "./across-spaces";
 import { packageDetailPath } from "./package-paths";
+import { hasOrgAxis } from "./reach-axes";
 
 export type ActivationRefusal =
   "notPlaced" | "notOffered" | "activate" | "deactivate" | "runtimeBound";
@@ -28,8 +29,8 @@ export const ACTIVATION_REFUSAL_KEY: Record<ActivationRefusal, string> = {
 /**
  * The server's verdict (library row `activation`): the type's grant in the target space (a personal
  * space's owner needs none), where not placed yet the share right in its home, and, in a personal
- * space, that the organization offers the package. No verdict
- * for a space refuses without blaming either half.
+ * space, that the organization offers the package. No verdict for a space refuses without blaming
+ * either half.
  */
 export function activationGate(
   pkg: Pick<LibraryPackageItem, "activation">,
@@ -46,68 +47,152 @@ export function activationGate(
   return { allowed: false, refusal: next ? "activate" : "deactivate" };
 }
 
-/**
- * The recipient's removal (`DELETE …/shares/{spaceId}`): a placement someone else put in this space,
- * which the caller may switch off there (a personal space's owner always may) — the same verdict
- * as the switch, so no control offers what the server refuses.
- */
-export function mayRemoveFromSpace(
-  pkg: Pick<LibraryPackageItem, "placements" | "activation">,
+/** The package runs in `spaceId`: its placement there is switched on. */
+export function runsIn(
+  pkg: Pick<LibraryPackageItem, "placements">,
   spaceId: string | null | undefined,
 ): boolean {
-  return (
-    !!spaceId &&
-    pkg.placements.some(
-      (placement) => placement.space_id === spaceId && placement.via === "shared",
-    ) &&
-    activationGate(pkg, spaceId, false).allowed
+  return pkg.placements.some(
+    (placement) => placement.space_id === spaceId && placement.state === "active",
   );
 }
 
 /**
- * Whether a package page leaves for the catalogue once the package is taken out of `removedFrom`:
- * out of the space the page is read from. In « Tous les espaces » the page names the spaces
- * left, and stays.
+ * The reader may offer the package and nothing sets its audience yet: no offer, no deployment
+ * default.
  */
-export function removalLeavesPage(
-  overview: boolean,
-  removedFrom: string | null,
-  workingSpaceId: string | null,
+export const offerUnset = (
+  pkg: Pick<LibraryPackageItem, "access" | "org_offerable" | "active_by_default">,
+) => pkg.org_offerable && !hasOrgAxis(pkg.access) && !pkg.active_by_default;
+
+/**
+ * Whether activating `pkg` asks its audience first: the reader may offer it, no offer stands, and
+ * the working space cannot take it alone or no space runs it yet.
+ */
+export function audienceAsked(
+  pkg: Pick<LibraryPackageItem, "access" | "org_offerable" | "active_by_default">,
+  gate: ActivationGate,
+  orgRow: Pick<LibraryPackageItem, "placements"> | undefined,
 ): boolean {
-  return !overview && !!removedFrom && removedFrom === workingSpaceId;
+  if (!offerUnset(pkg)) return false;
+  if (gate.refusal === "notOffered") return true;
+  return (
+    gate.allowed && !!orgRow && !orgRow.placements.some((placement) => placement.state === "active")
+  );
+}
+
+/**
+ * A placement in `spaceId` the reader may take away (`DELETE …/shares/{spaceId}`): one of `vias`,
+ * withdrawn by either side, the home's `<type>:share` or the space's deactivation grant (the
+ * `deactivate` verdict). Only a share is removable as things stand; the audience plan also counts
+ * an offer placement in a team space, which leaving the team axis turns into one.
+ */
+export function mayRemoveFromSpace(
+  pkg: Pick<LibraryPackageItem, "placements" | "activation" | "home_shareable">,
+  spaceId: string | null | undefined,
+  vias: readonly LibraryPlacement["via"][] = ["shared"],
+): boolean {
+  return (
+    !!spaceId &&
+    pkg.placements.some(
+      (placement) => placement.space_id === spaceId && vias.includes(placement.via),
+    ) &&
+    (pkg.home_shareable || activationGate(pkg, spaceId, false).allowed)
+  );
+}
+
+type AudienceFacts = Pick<
+  LibraryPackageItem,
+  "access" | "org_offerable" | "home_shareable" | "placements" | "activation"
+>;
+
+/**
+ * The facts a package's detail also carries that open « Accès » on their own: the reader may set
+ * the organization offer or share the package.
+ */
+export function homeOpensAudience(
+  pkg: Pick<LibraryPackageItem, "org_offerable" | "home_shareable">,
+): boolean {
+  return pkg.org_offerable || pkg.home_shareable;
+}
+
+/**
+ * Whether « Accès » is the reader's to open: {@link homeOpensAudience}, or a placement deed in one
+ * of the library's spaces. The dialog enables only what they may change.
+ */
+export function mayOpenAudience(pkg: AudienceFacts): boolean {
+  if (homeOpensAudience(pkg)) return true;
+  return pkg.activation.some(({ spaceId }) => {
+    return (
+      activationGate(pkg, spaceId, !runsIn(pkg, spaceId)).allowed ||
+      mayRemoveFromSpace(pkg, spaceId)
+    );
+  });
+}
+
+/**
+ * The audience line (`OrgOfferRow`) stands: an offer or a deployment default, or the reader may
+ * change it.
+ */
+export function audienceLineShown(
+  pkg: AudienceFacts & Pick<LibraryPackageItem, "active_by_default">,
+) {
+  return hasOrgAxis(pkg.access) || pkg.active_by_default || mayOpenAudience(pkg);
 }
 
 export interface CatalogueDeeds {
-  /** `home_writable`: moving is the same authority as editing. */
-  moveHome: boolean;
-  /** `home_shareable`: a verb of its own (RBAC spec §6.10). */
-  share: boolean;
+  /** « Gérer l'accès… »: {@link mayOpenAudience}. */
+  audience: boolean;
   /**
-   * Spaces the package can be removed from: all its shared placements for a sharer; for its
-   * recipient, the current space, or with none (« Tous les espaces ») every placement it may remove.
+   * « Retirer » out of the current space: {@link mayRemoveFromSpace}, unless an offer reaches every
+   * team space. Never in « Tous les espaces »: « Accès » removes there.
    */
-  revokeFrom: string[];
+  revokeHere: boolean;
 }
 
 export function catalogueDeeds(
-  pkg: Pick<LibraryPackageItem, "home_writable" | "home_shareable" | "placements" | "activation">,
+  pkg: AudienceFacts,
   currentSpaceId: string | null | undefined,
 ): CatalogueDeeds {
-  const share = pkg.home_shareable === true;
-  const shared = pkg.placements
-    .filter((placement) => placement.via === "shared")
-    .map((placement) => placement.space_id);
   return {
-    moveHome: pkg.home_writable === true,
-    share,
-    revokeFrom: share
-      ? shared
-      : currentSpaceId
-        ? mayRemoveFromSpace(pkg, currentSpaceId)
-          ? [currentSpaceId]
-          : []
-        : shared.filter((spaceId) => mayRemoveFromSpace(pkg, spaceId)),
+    audience: mayOpenAudience(pkg),
+    // An offer reaching every team space places the package again where it is removed.
+    revokeHere: !pkg.access.all_team_spaces && mayRemoveFromSpace(pkg, currentSpaceId),
   };
+}
+
+/**
+ * What « Ajouter » does in a team space for a package not running there: `audience` opens « Accès »
+ * when activating asks the audience first ({@link audienceAsked}), `activate` switches it on,
+ * `null` when the reader may do neither.
+ */
+export function catalogueAdd(
+  pkg: Pick<
+    LibraryPackageItem,
+    "access" | "org_offerable" | "active_by_default" | "activation" | "placements"
+  >,
+  spaceId: string,
+): "activate" | "audience" | null {
+  const gate = activationGate(pkg, spaceId, true);
+  if (audienceAsked(pkg, gate, pkg)) return "audience";
+  return gate.allowed ? "activate" : null;
+}
+
+/** The space « Ajouter » was clicked in for a package whose activation asks « Accès » first. */
+export interface AddedThroughAudience {
+  packageId: string;
+  spaceId: string;
+}
+
+/**
+ * « Accès » on `packageId` activates where « Ajouter » opened it, as the package page's « Activer »
+ * does; opened any other way (« Gérer l'accès… », a link), it only edits the access.
+ */
+export function audienceActivation(
+  added: AddedThroughAudience | null,
+  packageId: string,
+): { spaceId: string } | undefined {
+  return added?.packageId === packageId ? { spaceId: added.spaceId } : undefined;
 }
 
 type PagePlacement = Pick<CataloguePlacement, "here" | "activeIn" | "inactiveIn" | "homeSpaceId">;

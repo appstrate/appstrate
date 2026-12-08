@@ -14,6 +14,7 @@ import {
   SelectValue,
 } from "@appstrate/ui/components/select";
 import { RoleCatalogState } from "./role-catalog-state";
+import { SpaceName, type SpaceListed } from "./space-name";
 import { SpaceRoleSelect } from "./space-role-select";
 import { DEFAULT_SPACE_ROLE_VALUE, type SpaceRoleOption } from "../hooks/use-roles";
 import type { AssignmentDraft } from "../lib/space-assignments";
@@ -42,7 +43,7 @@ export function SpaceAssignmentsField({
   onChange: (next: AssignmentDraft[]) => void;
   disabled: boolean;
   hint: string;
-  spaces: { id: string; name: string }[];
+  spaces: SpaceListed[];
   roleOptions: SpaceRoleOption[];
   loading: boolean;
   error: unknown;
@@ -87,9 +88,17 @@ export function SpaceAssignmentsField({
                   </>
                 ) : (
                   <>
-                    <span className="col-span-2 text-sm font-medium break-words sm:col-span-1">
-                      {spaceName}
-                    </span>
+                    {space ? (
+                      <SpaceName
+                        space={space}
+                        size="md"
+                        className="col-span-2 font-medium sm:col-span-1"
+                      />
+                    ) : (
+                      <span className="col-span-2 text-sm font-medium break-words sm:col-span-1">
+                        {spaceName}
+                      </span>
+                    )}
                     <SpaceRoleSelect
                       value={assignment.role}
                       options={roleOptions}
@@ -130,8 +139,8 @@ export function SpaceAssignmentsField({
               <SelectContent>
                 <SelectGroup>
                   {available.map((space) => (
-                    <SelectItem key={space.id} value={space.id}>
-                      {space.name}
+                    <SelectItem key={space.id} value={space.id} label={space.name}>
+                      <SpaceName space={space} size="md" />
                     </SelectItem>
                   ))}
                 </SelectGroup>

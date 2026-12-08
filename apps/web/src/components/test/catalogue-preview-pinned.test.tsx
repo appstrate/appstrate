@@ -35,7 +35,7 @@ const PACKAGE: LibraryPackageItem = {
   home_writable: true,
   home_deletable: true,
   home_shareable: true,
-  org_offer: null,
+  access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
   org_offerable: false,
   active_by_default: false,
   activation: [],
@@ -59,13 +59,10 @@ function sheet(options: { pinnedVersion?: string; latest?: string }): string {
       icon={null}
       spaces={SPACES}
       placement={cataloguePlacement(PACKAGE, "spc_on")}
-      gateOf={() => ({ allowed: true, refusal: null })}
       integrations={[]}
       agents={[]}
       pinnedVersion={options.pinnedVersion}
       onUnpin={() => {}}
-      busy={false}
-      onSetActive={() => {}}
     />,
     { queryClient },
   );

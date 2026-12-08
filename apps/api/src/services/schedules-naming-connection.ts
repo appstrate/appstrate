@@ -11,14 +11,17 @@
  */
 
 import { nextScheduleVersion } from "../lib/schedule-version.ts";
-import { and, asc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { schedules, type ScheduleDisabledReason } from "@appstrate/db/schema";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
 import type { Actor } from "../lib/actor.ts";
 import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
 
-/** `connection_overrides` names `connectionId` (a jsonpath variable, never spliced). */
-export function scheduleOverridesName(connectionId: string): SQL {
+/**
+ * `connection_overrides` names `connectionId`, a value or a column of the outer query (a jsonpath
+ * variable, never spliced).
+ */
+export function scheduleOverridesName(connectionId: string | SQLWrapper): SQL {
   return sql`jsonb_path_exists(
     ${schedules.connectionOverrides}, '$.*[*] ? (@ == $id)', jsonb_build_object('id', ${connectionId}::text)
   )`;
@@ -27,6 +30,14 @@ export function scheduleOverridesName(connectionId: string): SQL {
 /** `connection_overrides` names one of `connectionIds`; `undefined` for none. */
 export function schedulesNamingAny(connectionIds: readonly string[]): SQL | undefined {
   return or(...connectionIds.map((id) => scheduleOverridesName(id)));
+}
+
+/** {@link scheduleOverridesName} over a row already read. */
+export function overridesName(
+  overrides: ConnectionOverrides | null,
+  connectionId: string,
+): boolean {
+  return Object.values(overrides ?? {}).some((ids) => ids.includes(connectionId));
 }
 
 /** The keys of `overrides` naming one of `ownedIds`, in key order. */
@@ -69,7 +80,7 @@ export function isForeignNaming(schedule: NamingSchedule, connection: OwnedConne
   return (
     schedule.enabled &&
     !scheduleActorIs(schedule, connection.owner) &&
-    Object.values(schedule.connectionOverrides ?? {}).some((ids) => ids.includes(connection.id))
+    overridesName(schedule.connectionOverrides, connection.id)
   );
 }
 

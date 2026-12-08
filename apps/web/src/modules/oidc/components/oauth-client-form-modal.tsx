@@ -22,6 +22,7 @@ import { FormItem } from "@/components/app-ui/form-item";
 import { OptionSelect } from "@/components/app-ui/option-select";
 import { useAppForm } from "@/hooks/use-app-form";
 import { SpaceAssignmentsField } from "@/components/space-assignments-field";
+import type { SpaceListed } from "@/components/space-name";
 import { useAssignmentCatalog } from "@/hooks/use-assignment-catalog";
 import { spaceRoleValue, type SpaceRoleOption } from "@/hooks/use-roles";
 import {
@@ -434,7 +435,7 @@ export function SignupPolicyFields({
   assignments: AssignmentDraft[];
   onAssignmentsChange: (next: AssignmentDraft[]) => void;
   isPending: boolean;
-  spaces: { id: string; name: string }[];
+  spaces: SpaceListed[];
   roleOptions: SpaceRoleOption[];
   catalogLoading: boolean;
   catalogError: unknown;

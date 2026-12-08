@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Where an `integration_connections` row may be used. A row's scope is the tier of the client that
- * minted it: `space_id` set serves that space only, `space_id` NULL serves every space of its org.
- * Within that reach, an actor uses their own rows and the rows shared into the space;
+ * Where an `integration_connections` row may be used. An org-scoped row (`space_id` NULL: a
+ * member's session row) serves every space of its org; a space-scoped row, whoever owns it
+ * (delegated, space-confined, end-user: docs/architecture/SPACES.md, "Connections"), serves its
+ * space only. Each is bounded by the reach of the client that minted it (`client_ref`,
+ * `services/oauth-client-reach.ts`): a row never serves a space its client does not reach. Within
+ * that reach, an actor uses their own rows and the rows shared into the space;
  * `block_user_connections` restricts their own rows to the shared ones and those made in the space
  * (`coalesce(space_id, origin_space_id)`: they passed its creation gate, or predate the block).
  *
@@ -25,12 +28,16 @@ import {
 import type { ConnectionAction } from "@appstrate/shared-types";
 import type { OrgRole } from "@appstrate/core/permissions";
 import { displayAccountId } from "@appstrate/core/integration";
+import { alias } from "drizzle-orm/pg-core";
 import {
   integrationConnectionShares as shares,
   integrationConnections as c,
+  integrationOauthClients,
   spacePackages,
   spaces,
 } from "@appstrate/db/schema";
+import type { DbOrTx } from "../lib/db-helpers.ts";
+import { inIds } from "../lib/sql-lists.ts";
 import { actorFilter, actorOwns, type Actor } from "../lib/actor.ts";
 import {
   boundSpacesOf,
@@ -38,20 +45,81 @@ import {
   writesDelegated,
   type ConnectionPrincipal,
 } from "../lib/connection-principal.ts";
-import type { Permission } from "../lib/permissions.ts";
+import { hasFullAccess, type Permission } from "../lib/permissions.ts";
+import { clientReachesSpaceSql } from "./oauth-client-reach.ts";
+import { reachesSpaceSql } from "./space-reach.ts";
 
-function orgOf(spaceId: string): SQL {
+/** The minting client, aliased: inside `sql` an alias renders as its name only, so `FROM` names both. */
+const mint = alias(integrationOauthClients, "mint");
+
+/** The row's minting client reaches `spaceId`; a ref naming none of the org's clients is bounded by nothing. */
+function mintingClientReaches(spaceId: string | SQLWrapper): SQL {
+  return sql`NOT EXISTS (SELECT 1 FROM ${integrationOauthClients} AS "mint" WHERE ${mint.id}::text = ${c.clientRef}
+    AND ${mint.orgId} = ${c.orgId} AND NOT ${clientReachesSpaceSql(spaceId, mint)})`;
+}
+
+function orgOf(spaceId: string | SQLWrapper): SQL {
   return sql`(SELECT ${spaces.orgId} FROM ${spaces} WHERE ${spaces.id} = ${spaceId})`;
 }
 
 /** The rows that may serve space `spaceId`, whoever owns them. */
-function connectionInSpace(spaceId: string): SQL {
-  return and(eq(c.orgId, orgOf(spaceId)), or(eq(c.spaceId, spaceId), isNull(c.spaceId)))!;
+function connectionInSpace(spaceId: string | SQLWrapper): SQL {
+  return and(
+    eq(c.orgId, orgOf(spaceId)),
+    or(eq(c.spaceId, spaceId), isNull(c.spaceId)),
+    mintingClientReaches(spaceId),
+  )!;
 }
 
-/** The row is shared into `spaceId` (a value, or a column of an outer query). */
+/**
+ * The row is shared into `spaceId` (a value, or a column of an outer query): it holds a share row
+ * for the space, or `all_team_spaces` is on and the space is a team space its minting client reaches.
+ */
 export function sharedInto(spaceId: string | SQLWrapper): SQL {
-  return sql`EXISTS (SELECT 1 FROM ${shares} WHERE ${shares.connectionId} = ${c.id} AND ${shares.spaceId} = ${spaceId})`;
+  return reachesSpaceSql(spaceId, {
+    org: c.orgId,
+    personal: sql`FALSE`,
+    team: sql`(${c.allTeamSpaces} AND ${mintingClientReaches(spaceId)})`,
+    chosen: (space) =>
+      sql`EXISTS (SELECT 1 FROM ${shares} WHERE ${shares.connectionId} = ${c.id} AND ${shares.spaceId} = ${space})`,
+  });
+}
+
+/** The team spaces `all_team_spaces` covers for connection `row`, in id order: `sharedInto` as a list. */
+export async function allTeamSpaceIds(
+  tx: DbOrTx,
+  row: { id: string; orgId: string },
+): Promise<string[]> {
+  const found = await tx
+    .select({ id: spaces.id })
+    .from(spaces)
+    .innerJoin(c, eq(c.id, row.id))
+    .where(
+      and(eq(spaces.orgId, row.orgId), isNull(spaces.ownerUserId), mintingClientReaches(spaces.id)),
+    )
+    .orderBy(asc(spaces.id));
+  return found.map((space) => space.id);
+}
+
+/**
+ * The system turns `all_team_spaces` off for rows (their owner lost the right to hold it): every
+ * team space each reached stays as an explicit share, since no client states the access then.
+ * The caller holds the rows `FOR UPDATE` and clears the flag.
+ */
+export async function materializeTeamAxis(
+  tx: DbOrTx,
+  rows: readonly { id: string; orgId: string }[],
+): Promise<void> {
+  if (rows.length === 0) return;
+  await tx.execute(sql`INSERT INTO ${shares} (connection_id, org_id, space_id)
+    SELECT ${c.id}, ${c.orgId}, ${spaces.id} FROM ${c}
+    JOIN ${spaces} ON ${spaces.orgId} = ${c.orgId} AND ${spaces.ownerUserId} IS NULL
+      AND ${mintingClientReaches(spaces.id)}
+    WHERE ${inIds(
+      c.id,
+      rows.map((row) => row.id),
+    )}
+    ON CONFLICT DO NOTHING`);
 }
 
 /**
@@ -71,14 +139,17 @@ function spacesWhere(
 }
 
 /** The space's own `space_packages` row locks members' connections to the integration. */
-export function userConnectionsBlocked(spaceId: string, integrationId: SQLWrapper | string): SQL {
+export function userConnectionsBlocked(
+  spaceId: string | SQLWrapper,
+  integrationId: SQLWrapper | string,
+): SQL {
   return sql`EXISTS (SELECT 1 FROM ${spacePackages}
     WHERE ${spacePackages.spaceId} = ${spaceId} AND ${spacePackages.packageId} = ${integrationId}
     AND ${spacePackages.blockUserConnections})`;
 }
 
 /** An own row may be bound in `spaceId`: unblocked there, or made there. */
-function ownRowBindableIn(spaceId: string): SQL {
+function ownRowBindableIn(spaceId: string | SQLWrapper): SQL {
   return or(
     not(userConnectionsBlocked(spaceId, c.integrationId)),
     sql`coalesce(${c.spaceId}, ${c.originSpaceId}) = ${spaceId}`,
@@ -86,12 +157,12 @@ function ownRowBindableIn(spaceId: string): SQL {
 }
 
 /** An own row the actor may bind in `spaceId`: unblocked there, or made there. */
-function ownUsableIn(spaceId: string, actor: Actor): SQL {
+function ownUsableIn(spaceId: string | SQLWrapper, actor: Actor): SQL {
   return and(actorFilter(actor, c), ownRowBindableIn(spaceId))!;
 }
 
 /** The actor's own rows reaching `spaceId`, blocked or not: what the owner manages. */
-export function ownRowInSpace(spaceId: string, actor: Actor): SQL {
+export function ownRowInSpace(spaceId: string | SQLWrapper, actor: Actor): SQL {
   return and(connectionInSpace(spaceId), actorFilter(actor, c))!;
 }
 
@@ -104,8 +175,13 @@ export function sharedInSpace(spaceId: string): SQL {
   return and(connectionInSpace(spaceId), sharedInto(spaceId))!;
 }
 
-export function usableInSpace(spaceId: string, actor: Actor): SQL {
+export function usableInSpace(spaceId: string | SQLWrapper, actor: Actor): SQL {
   return and(connectionInSpace(spaceId), or(sharedInto(spaceId), ownUsableIn(spaceId, actor)))!;
+}
+
+/** {@link usableInSpace} for the row's own owner, in `spaceId` (a value, or a column of an outer query). */
+export function usableByItsOwnerIn(spaceId: string | SQLWrapper): SQL {
+  return and(connectionInSpace(spaceId), or(sharedInto(spaceId), ownRowBindableIn(spaceId)))!;
 }
 
 /** {@link usableInSpace} for any of `userIds` (non-empty): a row one of them reaches there. */
@@ -120,7 +196,7 @@ export function usableByAnyUserInSpace(spaceId: string, userIds: readonly string
  * The rows of {@link usableInSpace} the actor owns: what a run of theirs could bind there, minus
  * the colleagues' shared rows. An own row a block keeps out is back in once shared into the space.
  */
-export function ownUsableInSpace(spaceId: string, actor: Actor): SQL {
+export function ownUsableInSpace(spaceId: string | SQLWrapper, actor: Actor): SQL {
   return and(usableInSpace(spaceId, actor), actorFilter(actor, c))!;
 }
 
@@ -165,7 +241,7 @@ export interface ConnectionCaller {
   /** Holds `integrations:connect` where the credential acts. */
   canConnect: boolean;
   /** The credential permits org-wide consent; role and ownership are checked per row. */
-  canShareAllSpaces?: (orgId: string) => boolean;
+  canShareAllTeamSpaces?: (orgId: string) => boolean;
   /** Holds `integrations:configure` in `spaceId`. */
   governs: boolean;
   /** The credential may name this space at all (its pin, its allowlist): a share's target must be one. */
@@ -237,11 +313,12 @@ export function connectionActions(
       actions.push("share");
       if (
         row.spaceId === null &&
-        caller.canShareAllSpaces?.(row.orgId) &&
+        caller.canShareAllTeamSpaces?.(row.orgId) &&
         caller.principal.binding === null &&
-        (orgRole === "owner" || orgRole === "admin")
+        orgRole &&
+        hasFullAccess(orgRole)
       )
-        actions.push("share_all_spaces");
+        actions.push("share_all_team_spaces");
     }
     return actions;
   }

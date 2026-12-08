@@ -9,6 +9,7 @@
 import { useTranslation } from "react-i18next";
 import type { DataColumn } from "../../components/data-table";
 import { CellText } from "../../components/table-cells";
+import { SpaceNameOf } from "../../components/space-name";
 import { useSpaceSeatColumns } from "../../components/space-seat-columns";
 import type { SpaceRoleOption } from "../../hooks/use-roles";
 import type { components } from "../../api/client";
@@ -52,9 +53,15 @@ export function useUserSpaceColumns({
       width: 120,
       elastic: true,
       cell: (space) => (
-        <CellText strong title={space.name}>
-          {space.name}
-        </CellText>
+        <SpaceNameOf
+          spaceId={space.id}
+          className="font-medium"
+          fallback={
+            <CellText strong title={space.name}>
+              {space.name}
+            </CellText>
+          }
+        />
       ),
     },
     ...seatColumns,

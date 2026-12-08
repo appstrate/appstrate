@@ -16,7 +16,11 @@ import {
 } from "../../hooks/use-integrations";
 import { usePermissions } from "../../hooks/use-permissions";
 import { bindsConnection } from "./binds-connection";
-import { ActivateIntegrationButton } from "../activate-integration-button";
+import { ActivateButton } from "../activate-integration-button";
+import {
+  usePackageActivationFlow,
+  type PackageActivationFlow,
+} from "../package-audience/use-package-activation-flow";
 import { errorMessage } from "../../lib/mutation-error";
 import type { ConnectionSet } from "../../lib/connection-set";
 import { ItemList } from "../item-list";
@@ -214,18 +218,38 @@ function IntegrationPinActions({
   );
 }
 
-function IntegrationConnectionCell({
-  entry,
-  state,
-  agentPackageId,
-  scheduleOverrides,
-}: {
+/**
+ * Owns the « Accès » dialog of « Activer »: the cell outlives the switch (the body below swaps the
+ * button for the picker), and the dialog's `onActivated` and a partial-save refusal need it. An
+ * integration active here reads the libraries from the cache only: it offers no activation.
+ */
+function IntegrationConnectionCell(props: IntegrationConnectionCellProps) {
+  const flow = usePackageActivationFlow(props.entry.id, {
+    enabled: props.state.detail?.active !== true,
+  });
+  return (
+    <>
+      <IntegrationConnectionBody {...props} flow={flow} />
+      {flow.dialog}
+    </>
+  );
+}
+
+interface IntegrationConnectionCellProps {
   /** The agent's dependency; its `required` flag decides whether an inactive one refuses the run. */
   entry: AgentIntegrationEntry;
   state: DetailState;
   agentPackageId: string;
   scheduleOverrides?: ScheduleOverrides;
-}) {
+}
+
+function IntegrationConnectionBody({
+  entry,
+  state,
+  agentPackageId,
+  scheduleOverrides,
+  flow,
+}: IntegrationConnectionCellProps & { flow: PackageActivationFlow }) {
   const { detail, isLoading, error } = state;
   const packageId = entry.id;
   const required = entry.required === true;
@@ -234,7 +258,8 @@ function IntegrationConnectionCell({
     // A placeholder only while a fetch is in flight: a disabled read (no `integrations:read`) never settles.
     // The picker's own wait (`LoadingPicker`), so the cell keeps one shape.
     if (isLoading) return <Skeleton className="h-7 w-32 rounded-md" />;
-    if (state.notPlaced) return <InactiveIntegration packageId={packageId} required={required} />;
+    if (state.notPlaced)
+      return <InactiveIntegration packageId={packageId} required={required} flow={flow} />;
     // Any other failure is named; a disabled read has none to name.
     return error ? (
       <span className={cn(AMBER_TEXT, "text-xs break-words")}>{errorMessage(error)}</span>
@@ -244,7 +269,8 @@ function IntegrationConnectionCell({
   }
 
   // Not active here: a disabled, explanatory control rather than a picker the run gate would reject.
-  if (!detail.active) return <InactiveIntegration packageId={packageId} required={required} />;
+  if (!detail.active)
+    return <InactiveIntegration packageId={packageId} required={required} flow={flow} />;
 
   if (scheduleOverrides) {
     return (
@@ -262,16 +288,18 @@ function IntegrationConnectionCell({
     );
   }
 
-  return <ManagedIntegration entry={entry} agentPackageId={agentPackageId} />;
+  return <ManagedIntegration entry={entry} agentPackageId={agentPackageId} flow={flow} />;
 }
 
 /** Split from the parent so its reads run only once the loading / not-active guards have passed. */
 function ManagedIntegration({
   entry: integration,
   agentPackageId,
+  flow,
 }: {
   entry: AgentIntegrationEntry;
   agentPackageId: string;
+  flow: PackageActivationFlow;
 }) {
   const { t } = useTranslation(["agents", "settings"]);
   const packageId = integration.id;
@@ -282,7 +310,7 @@ function ManagedIntegration({
   // The verdict can know it is off when the detail did not; an `inactive` verdict is a warning,
   // so the run starts without it.
   if (resolution?.warning?.code === "integration_not_active") {
-    return <InactiveIntegration packageId={packageId} required={false} />;
+    return <InactiveIntegration packageId={packageId} required={false} flow={flow} />;
   }
   // AFPS §7.2: an integration declaring no auths binds no connection, there is nothing to pick.
   if (entry?.connection_required === false) {
@@ -324,7 +352,15 @@ function ManagedIntegration({
 }
 
 /** Switched off in this space: the reason and the activation button. Only a required one blocks. */
-function InactiveIntegration({ packageId, required }: { packageId: string; required: boolean }) {
+function InactiveIntegration({
+  packageId,
+  required,
+  flow,
+}: {
+  packageId: string;
+  required: boolean;
+  flow: PackageActivationFlow;
+}) {
   const { t } = useTranslation(["agents"]);
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -334,7 +370,7 @@ function InactiveIntegration({ packageId, required }: { packageId: string; requi
       >
         {t(required ? "detail.integrationInactive" : UNBOUND_LABEL_KEYS.integration_not_active)}
       </span>
-      <ActivateIntegrationButton packageId={packageId} />
+      <ActivateButton flow={flow} packageId={packageId} />
     </span>
   );
 }

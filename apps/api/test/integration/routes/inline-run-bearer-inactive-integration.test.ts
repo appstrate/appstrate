@@ -113,12 +113,16 @@ describe("POST /api/runs/inline — a required integration inactive in the enter
     try {
       await seedDefaultOrgModel(ctx);
       await expectInactive(await launch(headers));
-      const offered = await app.request(`/api/packages/${INTEGRATION}/org-offer`, {
+      const offered = await app.request(`/api/packages/${INTEGRATION}/access`, {
         method: "PUT",
         headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-        body: JSON.stringify({ org_offer: "on_by_default" }),
+        body: JSON.stringify({
+          all_personal_spaces: true,
+          all_team_spaces: true,
+          space_ids: [],
+        }),
       });
-      expect(offered.status).toBe(201);
+      expect(offered.status).toBe(200);
       const result = await launch(headers);
       expect(result.status, await result.clone().text()).toBe(201);
       const [run] = await db.select().from(runs);

@@ -30,12 +30,13 @@ import { requireAnyPermission } from "../middleware/require-permission.ts";
 import { getOrgMember, getOrgSettings } from "../services/organizations.ts";
 import type { PackageType } from "@appstrate/core/validation";
 import type { PackageHome } from "@appstrate/shared-types";
-import { ORG_ROLES_WITH_FULL_ACCESS, type OrgRole } from "@appstrate/core/permissions";
+import type { OrgRole } from "@appstrate/core/permissions";
 import type { AppEnv } from "../types/index.ts";
 import type { SpaceScope } from "./scope.ts";
 import {
   callerPermissions,
   ceilingAllows,
+  hasFullAccess,
   readsAgentContent,
   type Permission,
 } from "./permissions.ts";
@@ -652,62 +653,12 @@ export async function callerPlacementAuthority(
 
 /** An organization owner or admin acting through a user credential unconfined to spaces: the role half of the offer door. */
 function callerAdministersOrg(c: Context<AppEnv>): boolean {
-  return (
-    isUserPrincipal(c) &&
-    !credentialConfinedToSpaces(c) &&
-    (ORG_ROLES_WITH_FULL_ACCESS as readonly OrgRole[]).includes(callerOrgRole(c))
-  );
+  return isUserPrincipal(c) && !credentialConfinedToSpaces(c) && hasFullAccess(callerOrgRole(c));
 }
 
 /** {@link callerAdministersOrg}, and the credential's scope ceiling leaves `<type>:share` in reach (RBAC spec §7.1). */
 export function callerMayOffer(c: Context<AppEnv>, type: PackageType): boolean {
   return callerAdministersOrg(c) && ceilingAllows(c, packagePermission(type, "share"));
-}
-
-/**
- * Authority to OFFER a package to its organization, or to withdraw the offer
- * (RBAC spec §6.10): an owner or admin of the organization, acting with a user
- * credential unconfined to spaces whose scope ceiling leaves `<type>:share`,
- * AND for a package homed in a space, `<type>:share` in that home. A system
- * package has no home, so the role and the ceiling alone decide. The role is asked before the package is read, so a member
- * learns nothing about which ids exist. Returns the loaded row and the home
- * rule as a predicate, which the offer service re-asks against the locked home.
- */
-export async function assertPackageOfferAccess(
-  c: Context<AppEnv>,
-  packageId: string,
-): Promise<{
-  pkg: PackageAccessRow;
-  authorizeHome: PlacementAuthority["authorizeHome"];
-}> {
-  const orgId = c.get("orgId");
-  if (!callerAdministersOrg(c)) {
-    throw forbidden(
-      "Offering a package to the organization requires an owner or admin user credential, unconfined to spaces.",
-    );
-  }
-  const pkg = await loadPackageRow(packageId, orgId);
-  if (!callerMayOffer(c, pkg.type)) {
-    throw forbidden(
-      `Offering '${packageId}' to the organization is outside this credential's scope: it needs '${packagePermission(pkg.type, "share")}'.`,
-    );
-  }
-  if (isSystemPackageRow(pkg)) return { pkg, authorizeHome: () => true };
-  const accessible = await placementAccessSpaces(c);
-  const share = packagePermission(pkg.type, "share");
-  const authorizeHome: PlacementAuthority["authorizeHome"] = (homeSpaceId) =>
-    holdsHomeAuthority({ homeSpaceId }, accessible, share);
-  if (!authorizeHome(pkg.homeSpaceId)) {
-    await refuseHomeAuthority(
-      c,
-      packageId,
-      pkg,
-      accessible,
-      share,
-      `Offering '${packageId}' to the organization requires '${share}' in its home space.`,
-    );
-  }
-  return { pkg, authorizeHome };
 }
 
 /** Which side's authority withdrew a placement — recorded on `package.unshared`. */
@@ -975,6 +926,11 @@ export function holdsHomeAuthority(
 ): boolean {
   const home = accessible.find((space) => space.id === pkg.homeSpaceId);
   return home?.permissions.has(permission) ?? false;
+}
+
+/** Does a placement the caller adds to `space` (a team space: a personal one takes none) land ON? */
+export function placementLandsOn(space: PackageAccessSpace, type: PackageType): boolean {
+  return space.permissions.has(spacePackagePermission(type, "activate"));
 }
 
 /**

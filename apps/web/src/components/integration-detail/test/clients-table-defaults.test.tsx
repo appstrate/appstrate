@@ -7,6 +7,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
+import { integrationClient } from "../../../test/integration-client.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
@@ -23,34 +24,61 @@ await i18nModule.default.changeLanguage("fr");
 const PACKAGE = "@acme/gmail";
 const ORG_MANAGER = ["integrations:read", "integrations:configure", "org-integrations:configure"];
 
-function client(ref: string, source: IntegrationClient["source"]): IntegrationClient {
-  return {
-    client_ref: ref,
-    source,
-    client_id: `${ref}.apps.example.com`,
-    client_id_fingerprint: null,
-    last_refresh_error: null,
-    last_refresh_error_at: null,
-    auto_provisioned: false,
-    has_client_secret: true,
-    token_endpoint_auth_method: null,
-    redirect_uri: null,
-    system_client_ref: null,
-    available: true,
-    connection_count: 0,
-    createdAt: "2026-01-01T00:00:00.000Z",
-  };
-}
+/** Reaches every space of the organization. */
+const orgWide = (ref: string) =>
+  integrationClient(ref, { all_personal_spaces: true, all_team_spaces: true });
 
-function renderTable({ overview, loaded = true }: { overview: boolean; loaded?: boolean }) {
+function renderTable({
+  overview,
+  loaded = true,
+  spaceDefault = { client_ref: "org_a", inherited: false },
+  automatic = null,
+  permissions = ORG_MANAGER,
+  personalState,
+}: {
+  overview: boolean;
+  loaded?: boolean;
+  spaceDefault?: { client_ref: string; inherited: boolean };
+  automatic?: { client_ref: string } | null;
+  /** The reader's grants in the working space. */
+  permissions?: string[];
+  /** The working space is the reader's personal one, the integration's `availability.state` there. */
+  personalState?: "active" | "inactive" | "none";
+}) {
   const queryClient = memberSpaceClient([
-    testSpace("spc_a", ORG_MANAGER),
+    { ...testSpace("spc_a", permissions), personal: personalState !== undefined },
     testSpace("spc_b", ORG_MANAGER),
   ]);
-  const envelope = (clients: IntegrationClient[]) => ({
+  if (personalState)
+    queryClient.setQueryData(
+      $api.queryOptions("get", "/api/integrations/{packageId}", {
+        params: {
+          path: { packageId: PACKAGE },
+          header: { "X-Org-Id": "org_1", "X-Space-Id": "spc_a" },
+        },
+      }).queryKey,
+      { availability: { via: "system", state: personalState, shared_by: null } },
+    );
+  // An organization integration homed in another team space: an empty access serves it.
+  queryClient.setQueryData(
+    $api.queryOptions("get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } })
+      .queryKey,
+    {
+      spaces: [],
+      packages: {
+        agent: [],
+        skill: [],
+        integration: [
+          { id: PACKAGE, type: "integration", source: "local", home_space_id: "spc_b" },
+        ],
+      },
+    },
+  );
+  const envelope = (clients: IntegrationClient[], level: "space" | "org") => ({
     object: "list",
     hasMore: false,
-    default: { client_ref: "org_a", inherited: false },
+    default: level === "space" ? spaceDefault : { client_ref: "org_a", inherited: false },
+    automatic: level === "space" ? automatic : null,
     org_default_ref: "org_a",
     data: clients,
   });
@@ -62,7 +90,7 @@ function renderTable({ overview, loaded = true }: { overview: boolean; loaded?: 
           header: { "X-Org-Id": "org_1", "X-Space-Id": "spc_a" },
         },
       }).queryKey,
-      envelope([client("org_a", "org"), client("sp_1", "space")]),
+      envelope([orgWide("org_a"), integrationClient("sp_1")], "space"),
     );
     queryClient.setQueryData(
       $api.queryOptions("get", "/api/org-integrations/{scope}/{name}/auths/{authKey}/clients", {
@@ -71,7 +99,7 @@ function renderTable({ overview, loaded = true }: { overview: boolean; loaded?: 
           header: { "X-Org-Id": "org_1" },
         },
       }).queryKey,
-      envelope([client("org_a", "org")]),
+      envelope([orgWide("org_a"), integrationClient("sp_1"), integrationClient("sp_9")], "org"),
     );
   }
   return renderInSpace(
@@ -98,6 +126,33 @@ describe("the default-client fields", () => {
     expect(html).toContain("org-default-client-primary");
   });
 
+  it("draws no space field in a personal space nothing offers the integration to, where it cannot run", () => {
+    expect(renderTable({ overview: false, personalState: "none" })).not.toContain(
+      "space-default-client-primary",
+    );
+    // CONTROL: offered there (or switched on), its default is the space's to choose.
+    expect(renderTable({ overview: false, personalState: "active" })).toContain(
+      "space-default-client-primary",
+    );
+  });
+
+  it("lists, inside the space, only the clients reaching it, with no owner of their own", () => {
+    const html = renderTable({ overview: false });
+    expect(html).toContain("oauth-client-access-org_a");
+    expect(html).toContain("oauth-client-access-sp_1");
+    expect(html).not.toContain("oauth-client-access-sp_9");
+    expect(html).not.toContain("oauth-client-owner-");
+    expect(html).toContain('title="Tous les espaces"');
+    expect(html).toContain('title="Le propriétaire de l\'intégration seulement"');
+  });
+
+  it("lists, in « Tous les espaces », the org list's clients", () => {
+    const html = renderTable({ overview: true });
+    for (const ref of ["org_a", "sp_1", "sp_9"]) {
+      expect(html).toContain(`oauth-client-access-${ref}`);
+    }
+  });
+
   it("waits with one field per field to come, plus the organization's heading", () => {
     // A field's select bar, and the group heading's line.
     const count = (html: string, cls: string) => html.split(cls).length - 1;
@@ -106,5 +161,42 @@ describe("the default-client fields", () => {
     expect(count(inSpace, "mt-3 h-10")).toBe(2);
     expect(count(overview, "mt-3 h-10")).toBe(1);
     expect(count(inSpace, "text-base font-semibold")).toBe(1);
+  });
+});
+
+describe("the space field's « Automatique » option", () => {
+  const automaticLabel = (client: string) =>
+    i18nModule.default.t("settings:integration.clients.inheritFrom", { client });
+
+  it("names the client the server resolves the space to, not one the table would guess", () => {
+    // The org default reaches the space; only the server's `automatic` says sp_1.
+    const html = renderTable({
+      overview: false,
+      spaceDefault: { client_ref: "sp_1", inherited: true },
+      automatic: { client_ref: "sp_1" },
+    });
+    expect(html).toContain(automaticLabel("sp_1.apps.example.com"));
+    expect(html).not.toContain(automaticLabel("org_a.apps.example.com"));
+  });
+
+  const unresolved = (permissions: string[]) =>
+    renderTable({
+      overview: false,
+      spaceDefault: { client_ref: "sp_1", inherited: true },
+      automatic: null,
+      permissions,
+    });
+  const said = (key: string) => automaticLabel(i18nModule.default.t(`settings:${key}`));
+
+  it("says, when nothing resolves, that whoever may choose picks at each connection", () => {
+    const html = unresolved(ORG_MANAGER);
+    expect(html).toContain(said("integration.clients.inheritChoose"));
+    expect(html).not.toContain(said("integration.clients.inheritNone"));
+  });
+
+  it("tells a member who may not choose that an administrator must pick one", () => {
+    const html = unresolved(["integrations:read"]);
+    expect(html).toContain(said("integration.clients.inheritNone"));
+    expect(html).not.toContain(said("integration.clients.inheritChoose"));
   });
 });

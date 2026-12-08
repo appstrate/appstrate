@@ -38,11 +38,7 @@ import {
   readBundleFromBuffer,
 } from "@appstrate/afps-runtime/bundle";
 import { getErrorMessage } from "@appstrate/core/errors";
-import {
-  findRetiredDefaultScopes,
-  findRuntimeBinding,
-  findUnevaluableExpressions,
-} from "@appstrate/core/integration";
+import { findRuntimeBinding, findUnevaluableExpressions } from "@appstrate/core/integration";
 import { parsePackageZip } from "@appstrate/core/zip";
 import { db } from "@appstrate/db/client";
 import { packages, packageVersions } from "@appstrate/db/schema";
@@ -68,7 +64,11 @@ import { assertVersionNotLower, findHigherPublishedVersion } from "./package-ver
 import { packageStorageDeletionJobs } from "./package-storage-deletion.ts";
 import { enqueueStorageDeletion } from "./storage-deletion.ts";
 import { buildBundleFromUploadedAfps, type BundleAssemblyScope } from "./bundle-assembly.ts";
-import { activatePackage, activationWarnings, type PlacementAuthority } from "./space-packages.ts";
+import {
+  activatePackage,
+  activationWarningsIn,
+  type PlacementAuthority,
+} from "./space-packages.ts";
 import { downloadVersionZip } from "./package-storage.ts";
 import { logger } from "../lib/logger.ts";
 import {
@@ -625,7 +625,12 @@ export async function importBundle(
   // An agent root now on here: each declared integration it would run without, or be refused on.
   if (rootActive) {
     const rootType = bundleRootType(bundle);
-    for (const w of await activationWarnings(scope, rootParsed.packageId, rootType)) {
+    for (const w of await activationWarningsIn(
+      scope.orgId,
+      [scope.spaceId],
+      rootParsed.packageId,
+      rootType,
+    )) {
       warnings.push(`${bundle.root}: ${w.message}`);
     }
   }
@@ -753,20 +758,16 @@ function assertBundleScopesNotReserved(bundle: Bundle): void {
 /**
  * Refuse a dependency integration carrying a key no stored package may hold (the root is judged
  * by {@link assertBundleRootConforms}): a runtime binding (`findRuntimeBinding`), which makes the
- * platform serve its tools with the run's authority, and `default_scopes`
- * (`findRetiredDefaultScopes`), which the boot waits on (`PENDING_DATA_SCRIPTS`). Unlike the
- * root-only gates, a dependency is judged — no stored package carries either key, so the refusal
- * never blocks a bundle of already-published copies.
+ * platform serve its tools with the run's authority. Unlike the root-only gates, a dependency is
+ * judged — no stored package carries the key, so the refusal never blocks a bundle of
+ * already-published copies.
  */
 function assertBundleDependenciesStorable(bundle: Bundle): void {
   for (const [identity, pkg] of bundle.packages) {
     if (identity === bundle.root || pkg.manifest.type !== "integration") continue;
     const packageId = parsePackageIdentity(identity)?.packageId;
     if (packageId && isSystemPackage(packageId)) continue;
-    assertNoManifestViolations(
-      [...findRuntimeBinding(pkg.manifest), ...findRetiredDefaultScopes(pkg.manifest)],
-      `${identity}: `,
-    );
+    assertNoManifestViolations(findRuntimeBinding(pkg.manifest), `${identity}: `);
   }
 }
 

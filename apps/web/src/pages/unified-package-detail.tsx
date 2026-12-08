@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
 import { Database, Layers, LayoutGrid, Play, Settings2, TriangleAlert } from "lucide-react";
 import { usePermissions } from "../hooks/use-permissions";
+import { usePackageOwnerOf } from "../hooks/use-spaces";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import {
   usePackageDetail,
@@ -17,7 +18,6 @@ import {
   type Versioned,
 } from "../hooks/use-packages";
 import type { AgentDetail, OrgPackageItemDetail } from "@appstrate/shared-types";
-import { useHomeSpaceName } from "../hooks/use-permissions";
 import {
   canReadRuns,
   packagePermission,
@@ -182,7 +182,7 @@ function PackageDetailBody({ type }: { type: "agent" | "skill" }) {
   const homeSpaceId = base?.home_space_id;
   const homeWritable = base?.home_writable;
   const homeDeletable = base?.home_deletable;
-  const homeSpaceName = useHomeSpaceName(homeSpaceId);
+  const homeOwner = usePackageOwnerOf()(homeSpaceId) ?? null;
 
   // ── State ──
   // `useTabWithHash` falls back to the default tab for any hash outside this list. An agent's
@@ -274,7 +274,7 @@ function PackageDetailBody({ type }: { type: "agent" | "skill" }) {
     icon: type === "agent" ? agentDetail?.icon : pkgDetail?.icon,
     color: type === "agent" ? agentDetail?.color : undefined,
     readsPublished: type === "agent" && agentDetail?.definition === "published",
-    homeSpaceName,
+    homeOwner,
     homeSpaceId: homeSpaceId ?? null,
     spaceIds: (agentDetail ?? pkgDetail)?.space_ids ?? [],
   };
@@ -401,7 +401,7 @@ function PackageDetailBody({ type }: { type: "agent" | "skill" }) {
         {/* Placed here, switched off. The page renders in full — reading and
           configuring an agent is not running it — and says the one thing that
           would otherwise turn a click into a 404. */}
-        {agentDetail && !agentDetail.active && <AgentInactiveAlert packageId={packageId} />}
+        {agentDetail && <AgentInactiveAlert packageId={packageId} inactive={!agentDetail.active} />}
 
         {/* Nothing published and the working copy is not this reader's: says why Run is greyed out. */}
         <PackageOwnershipNotice
@@ -476,7 +476,6 @@ function PackageDetailBody({ type }: { type: "agent" | "skill" }) {
                 <PackageOverview
                   packageId={packageId}
                   type={type}
-                  name={displayName}
                   availability={pkgDetail.availability}
                   catalogueVersion={catalogueVersion}
                   content={isHistoricalVersion ? versionDetail?.content : pkgDetail.content}

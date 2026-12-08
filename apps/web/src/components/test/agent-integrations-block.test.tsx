@@ -513,6 +513,24 @@ describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () =
     expect(renderAs(admin, { active: false })).not.toContain(MENU);
   });
 
+  it("reads the space library only for an integration it may offer to activate", () => {
+    const admin = ["integrations:read", "integrations:configure"];
+    const libraryEnabled = (active: boolean) => {
+      const api = $api as unknown as { useQuery: (...args: unknown[]) => unknown };
+      const query = spyOn(api, "useQuery");
+      try {
+        renderAs(admin, { active });
+        return query.mock.calls
+          .filter((call) => call[1] === "/api/spaces/{id}/library")
+          .map((call) => (call[3] as { enabled?: boolean }).enabled);
+      } finally {
+        query.mockRestore();
+      }
+    };
+    expect(libraryEnabled(false)).toEqual([true]);
+    expect(libraryEnabled(true)).toEqual([false]);
+  });
+
   it("is not offered on a schedule's rows: a pin binds the agent, not the schedule", () => {
     const html = renderAs(["integrations:read", "integrations:configure"], { schedule: true });
     expect(html).not.toContain(MENU);

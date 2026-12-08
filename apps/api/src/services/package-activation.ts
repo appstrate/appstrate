@@ -8,10 +8,8 @@
  * once.
  *
  *   activeHere = the placement row's `enabled`, when there IS a row
- *              = the deployment's default OR an `on_by_default` offer to the
- *                space's organization (`org_package_offers`), when there is none
- *
- * An offer in either mode places the package in every space; only `on_by_default` activates it.
+ *              = the deployment's default OR an offer to the space's
+ *                organization that reaches it (`offerReachesSpaceSql`), when there is none
  *
  * The ROW ALWAYS WINS. That is why a system package can be switched off per
  * space like any other: an explicit `false` is an operator decision the
@@ -40,18 +38,20 @@
 import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { packages, spacePackages } from "@appstrate/db/schema";
-import type { OrgOfferMode } from "@appstrate/db/schema";
 import type { PackageType } from "@appstrate/core/validation";
 import { listRuntimeBoundSystemIntegrationIds } from "./system-packages.ts";
-import { offeredToSpaceOrgSql } from "./package-placement.ts";
+import { offerReachesSpaceSql } from "./package-placement.ts";
 
 /** The catalog columns the rule reads — every caller already has them. */
-export interface ActivatablePackage {
+export interface PackageDefaults {
   id: string;
   type: PackageType | string;
   source: string | null;
-  /** The mode of the offer to the organization of the space asked about (`org_package_offers`), or `null` when there is none. */
-  orgOffer: OrgOfferMode | null;
+}
+
+export interface ActivatablePackage extends PackageDefaults {
+  /** Does an offer to the organization reach the space asked about? */
+  offerReachesHere: boolean;
 }
 
 /** The integration ids active without a row: the runtime-bound ones, which serve the run's own tools. */
@@ -63,7 +63,7 @@ function activeWithoutRowIntegrationIds(): ReadonlySet<string> {
  * Is the package active in a space with no row and no offer: the deployment's
  * default alone? An offer to it would change nothing.
  */
-export function isActiveByDefault(pkg: Omit<ActivatablePackage, "orgOffer">): boolean {
+export function isActiveByDefault(pkg: PackageDefaults): boolean {
   if (pkg.type === "integration") return activeWithoutRowIntegrationIds().has(pkg.id);
   return pkg.source === "system";
 }
@@ -72,18 +72,18 @@ export function isActiveByDefault(pkg: Omit<ActivatablePackage, "orgOffer">): bo
  * Does the deployment alone make the package run in EVERY space: shipped by the
  * platform (`source = 'system'`, placed everywhere) AND active by default?
  */
-export function isActiveEverywhereByDefault(pkg: Omit<ActivatablePackage, "orgOffer">): boolean {
+export function isActiveEverywhereByDefault(pkg: PackageDefaults): boolean {
   return pkg.source === "system" && isActiveByDefault(pkg);
 }
 
 /**
  * Is the package active in a space that holds NO placement row for it?
  *
- * The deployment's default or an `on_by_default` offer: the half of the rule
+ * The deployment's default or a reaching offer: the half of the rule
  * that looks at the package rather than at the space's decision.
  */
 export function isActiveWithoutRow(pkg: ActivatablePackage): boolean {
-  return pkg.orgOffer === "on_by_default" || isActiveByDefault(pkg);
+  return pkg.offerReachesHere || isActiveByDefault(pkg);
 }
 
 /**
@@ -108,8 +108,7 @@ export type PlacementVia = "home" | "shared" | "system" | "organization";
 /**
  * Where a package's presence in a space comes from, or `null` when it is not
  * placed there. `row` is the space's placement row, or `undefined` when it has
- * none; `pkg.orgOffer` is the offer to that space's organization, in either
- * mode. A row an offer no longer explains (withdrawn) is a row outside the
+ * none. A row an offer no longer explains (withdrawn) is a row outside the
  * home: `shared`, as `placementReadFilter` reads it. A system package reports `system` unless the
  * offer is what activates it and the space holds no row, or only an offer row.
  */
@@ -118,42 +117,41 @@ export function placementVia(
   spaceId: string,
   row: { placedByOffer: boolean } | null | undefined,
 ): PlacementVia | null {
-  const offered = pkg.orgOffer !== null;
-  const activatedByOffer = offered && !isActiveByDefault(pkg);
-  // A system package the offer alone activates is `organization`, with no row or only an offer row.
+  const activatedByOffer = pkg.offerReachesHere && !isActiveByDefault(pkg);
   const offerDecides = activatedByOffer && (!row || row.placedByOffer);
   if (pkg.source === "system" && !offerDecides) return "system";
   if (pkg.homeSpaceId === spaceId) return "home";
-  if (row && (!row.placedByOffer || !offered)) return "shared";
-  return offered ? "organization" : null;
+  if (row && (!row.placedByOffer || !pkg.offerReachesHere)) return "shared";
+  return pkg.offerReachesHere ? "organization" : null;
+}
+
+/**
+ * {@link isActiveByDefault} in SQL, over the `packages` row. The `IN (…)` list is the runtime-bound
+ * integration ids, read from memory at query-build time: a boot-time constant (a handful of ids),
+ * so inlining it keeps the default identical to the in-memory twin instead of approximating it
+ * with `source = 'system'`.
+ */
+export function activeByDefaultSql() {
+  const runtimeBound = [...activeWithoutRowIntegrationIds()];
+  return or(
+    and(ne(packages.type, "integration"), eq(packages.source, "system")),
+    and(
+      eq(packages.type, "integration"),
+      runtimeBound.length > 0 ? inArray(packages.id, runtimeBound) : sql`false`,
+    ),
+  )!;
 }
 
 /**
  * The rule, in SQL. Expects a LEFT JOIN of `spacePackages` on (package, the
  * space asked about) — `placementRowJoin` (`services/package-placement.ts`) —
  * and takes that same space as `spaceId` (a value, or a column of the outer
- * query), against which the organization's `on_by_default` offer is read. A query that omits it loses the row half silently rather than loudly: every
+ * query), against which the organization's offer is read. A query that omits it loses the row half silently rather than loudly: every
  * package falls back to the deployment default, which is not the same question.
- *
- * The `IN (…)` list is the runtime-bound integration ids, read from memory at
- * query-build time: it is a boot-time constant (a handful of ids), so inlining
- * it costs nothing and keeps the default identical to the in-memory twin
- * instead of approximating it with `source = 'system'`.
  */
 export function activeHereSql(spaceId: string | AnyPgColumn) {
-  const runtimeBound = [...activeWithoutRowIntegrationIds()];
-  const systemDefault = or(
-    and(ne(packages.type, "integration"), eq(packages.source, "system")),
-    and(
-      eq(packages.type, "integration"),
-      runtimeBound.length > 0 ? inArray(packages.id, runtimeBound) : sql`false`,
-    ),
-  );
   return or(
     and(isNotNull(spacePackages.packageId), eq(spacePackages.enabled, true)),
-    and(
-      isNull(spacePackages.packageId),
-      or(systemDefault, offeredToSpaceOrgSql(spaceId, "on_by_default")),
-    ),
+    and(isNull(spacePackages.packageId), or(activeByDefaultSql(), offerReachesSpaceSql(spaceId))),
   );
 }

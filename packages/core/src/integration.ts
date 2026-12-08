@@ -385,23 +385,6 @@ export function findInvalidScopeTokens(manifest: unknown): AuthManifestIssue[] {
 }
 
 /**
- * The auths that carry `default_scopes`, which is not an AFPS field (§7.4): a WRITE-path policy.
- * The schema keeps unknown fields, so without it the key would be stored and read by nothing.
- */
-export function findRetiredDefaultScopes(manifest: unknown): AuthManifestIssue[] {
-  if (typeof manifest !== "object" || manifest === null) return [];
-  const { auths } = manifest as { auths?: unknown };
-  return Object.entries(auths ?? {})
-    .filter(([, auth]) => typeof auth === "object" && auth !== null && "default_scopes" in auth)
-    .map(([authKey]) => ({
-      authKey,
-      path: ["auths", authKey, "default_scopes"],
-      message:
-        "default_scopes is not an AFPS field: declare the scopes every connection needs in required_scopes, and a tool's own in tools_policy.<tool>.required_scopes",
-    }));
-}
-
-/**
  * List the auths that inject a credential over HTTP without an `authorized_uris` allowlist that
  * names their hosts — the write-path twin of the run-time `credentialUrlPolicy`.
  */

@@ -130,8 +130,8 @@ function orgDefaultKey(scope: SpaceScope, integrationId: string) {
 
 /**
  * Set or replace the org default for (space, integration); `previous` is the one it replaced.
- * Enforcing it is refused while an admin pin of the integration is open to additions. The check and
- * the write are one transaction behind the lock the admin pin upsert takes too
+ * Enforcing it is refused while an admin pin of the integration is open to additions. The checks
+ * (the targets' too) and the write are one transaction behind the lock the admin pin upsert takes too
  * ({@link lockIntegrationGovernance}), so a concurrent pin write cannot slip an open pin in between;
  * every statement runs on `tx` (PGlite has one connection: a query on `db` would wait on this very
  * transaction). Purges the member pins it masks ({@link purgeMemberPins}); the default still names
@@ -150,10 +150,11 @@ export async function upsertOrgDefault(
   memberPinsCleared: PurgedMemberPin[];
   disabledScheduleIds: string[];
 }> {
-  await validatePinTargets(scope, integrationId, input.connectionIds);
   const now = new Date();
   return db.transaction(async (tx) => {
     await lockIntegrationGovernance(tx, scope.spaceId, integrationId);
+    // Behind the governance a client leaving the space takes, so a target it withdrew is refused.
+    await validatePinTargets(scope, integrationId, input.connectionIds, {}, tx);
     if (input.enforce) await assertNoOpenAdminPin(tx, scope, integrationId);
     const [previous] = await tx
       .select()

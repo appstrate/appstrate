@@ -678,7 +678,7 @@ describe("the chat layer holds no common-layer rule", () => {
     "must_choose_connection",
     "required_integration_unbound",
     "integration_not_active",
-    "offerPackageToOrg",
+    "setPackageAccess",
     "activatePackage",
     "agent_not_active_in_space",
     "inline_run_not_allowed_in_space",

@@ -7,7 +7,7 @@
  *
  *   1. An `space_packages` row EXISTS → its `enabled` flag wins (the
  *      explicit, sticky operator decision; a disabled row stays inactive).
- *   2. NO row → active iff an `on_by_default` org offer exists or the integration
+ *   2. NO row → active iff an org offer reaching the space exists or the integration
  *      is runtime-bound. Naming an integration in `SYSTEM_INTEGRATIONS` activates
  *      NOTHING: it only offers OAuth clients an administrator may adopt.
  *
@@ -94,15 +94,18 @@ describe("integration activation precedence", () => {
     expect(await isIntegrationActive(DCR_INTEGRATION, ctx.defaultSpaceId)).toBe(false);
   });
 
-  it("activates it through an on_by_default org offer, with no row", async () => {
-    await seedOrgOffer(ctx.orgId, SYSTEM_INTEGRATION, "on_by_default");
+  it("activates it through an org offer reaching the space, with no row", async () => {
+    await seedOrgOffer(ctx.orgId, SYSTEM_INTEGRATION);
     expect(await isIntegrationActive(SYSTEM_INTEGRATION, ctx.defaultSpaceId)).toBe(true);
     // Not offered → still off.
     expect(await isIntegrationActive(DCR_INTEGRATION, ctx.defaultSpaceId)).toBe(false);
   });
 
-  it("an `available` offer places but does not activate", async () => {
-    await seedOrgOffer(ctx.orgId, SYSTEM_INTEGRATION, "available");
+  it("an offer to the admins' personal spaces only does not reach a team space", async () => {
+    await seedOrgOffer(ctx.orgId, SYSTEM_INTEGRATION, {
+      allPersonalSpaces: true,
+      allTeamSpaces: false,
+    });
     expect(await isIntegrationActive(SYSTEM_INTEGRATION, ctx.defaultSpaceId)).toBe(false);
   });
 
@@ -110,7 +113,7 @@ describe("integration activation precedence", () => {
     await installRow(SYSTEM_INTEGRATION, true);
     expect(await isIntegrationActive(SYSTEM_INTEGRATION, ctx.defaultSpaceId)).toBe(true);
 
-    await seedOrgOffer(ctx.orgId, DCR_INTEGRATION, "on_by_default");
+    await seedOrgOffer(ctx.orgId, DCR_INTEGRATION);
     await installRow(DCR_INTEGRATION, false);
     expect(await isIntegrationActive(DCR_INTEGRATION, ctx.defaultSpaceId)).toBe(false);
   });
@@ -136,8 +139,8 @@ describe("integration activation precedence", () => {
   });
 
   it("batched listActiveIntegrationIds applies the same precedence", async () => {
-    // named in env + no row → inactive; plain + no row → inactive; offered on_by_default → active.
-    await seedOrgOffer(ctx.orgId, DCR_INTEGRATION, "on_by_default");
+    // named in env + no row → inactive; plain + no row → inactive; offered to every space → active.
+    await seedOrgOffer(ctx.orgId, DCR_INTEGRATION);
     const first = await listActiveIntegrationIds(
       [SYSTEM_INTEGRATION, PLAIN_INTEGRATION, DCR_INTEGRATION],
       ctx.defaultSpaceId,
@@ -160,7 +163,7 @@ describe("integration activation precedence", () => {
   it("resolveIntegrationActivations applies the same precedence + carries block flag", async () => {
     // The shared resolver feeding BOTH the settings list endpoint and the
     // agent-editor detail endpoint. No row: env-named → inactive, offered → active.
-    await seedOrgOffer(ctx.orgId, DCR_INTEGRATION, "on_by_default");
+    await seedOrgOffer(ctx.orgId, DCR_INTEGRATION);
     const map = await resolveIntegrationActivations(
       [SYSTEM_INTEGRATION, DCR_INTEGRATION, PLAIN_INTEGRATION],
       ctx.defaultSpaceId,

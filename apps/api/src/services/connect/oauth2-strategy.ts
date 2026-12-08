@@ -45,11 +45,11 @@ import {
   extractIdentity,
   getIntegrationConnectionCredentialFields,
   readIntegrationAuth,
-  resolveClientChoice,
-  resolveConnectClient,
+  assertReconnectClientReach,
   saveIntegrationConnection,
   type IntegrationConnectionSummary,
 } from "../integration-connections.ts";
+import { resolveClientChoice, resolveConnectClient } from "../oauth-clients.ts";
 import {
   assertCredentialsMatchSchema,
   loginInputUnencodable,
@@ -329,7 +329,6 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
           manifest,
           auth,
           opts.clientRef,
-          ctx.target?.spaceId === null,
         )
       : undefined;
     // The client, provisioned for a remote MCP auth, and the endpoints/resource (discovered, else
@@ -349,14 +348,9 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
       redirectUri: clientRedirectUri,
       redirectTag,
       clientRef,
-    } = resolveConnectClient(
-      ctx.integrationId,
-      ctx.authKey,
-      manifest,
-      auth,
-      resolved,
-      ctx.target?.spaceId === null,
-    );
+    } = resolveConnectClient(ctx.integrationId, ctx.authKey, manifest, auth, resolved);
+    // A reconnect is refused before consent when its client does not serve where the row is used.
+    if (ctx.target) await assertReconnectClientReach(ctx.scope, ctx.target.id, clientRef);
     // The shared callback, the very string the admin UI displays (`platform_redirect_uri`).
     const effectiveRedirectUri = clientRedirectUri ?? integrationCallbackUrl();
     const issuer = resolved.issuer ?? auth.issuer;
@@ -501,7 +495,6 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
       actor: ctx.actor,
       ...(result.connectionId ? { connectionId: result.connectionId } : {}),
       ...(ctx.delegated ? { delegated: true } : {}),
-      ...(ctx.onScopeWidened ? { onScopeWidened: ctx.onScopeWidened } : {}),
       clientRef: result.clientRef,
       variables: result.variables ?? null,
       ...(result.resource ? { oauthResource: result.resource } : {}),
@@ -550,8 +543,8 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
       manifest,
       auth,
       resolved,
-      ctx.target?.spaceId === null,
     );
+    if (ctx.target) await assertReconnectClientReach(ctx.scope, ctx.target.id, clientRef);
     const oauthResource = resolved.resource ?? auth.resource ?? null;
     const log = { packageId: ctx.integrationId, authKey: ctx.authKey };
     let tokenContext: Awaited<ReturnType<typeof buildIntegrationOAuthRefreshContext>>;
@@ -665,7 +658,6 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
         actor: ctx.actor,
         ...(ctx.target ? { connectionId: ctx.target.id } : {}),
         ...(ctx.delegated ? { delegated: true } : {}),
-        ...(ctx.onScopeWidened ? { onScopeWidened: ctx.onScopeWidened } : {}),
         clientRef,
         variables: variables ?? null,
         ...(oauthResource ? { oauthResource } : {}),

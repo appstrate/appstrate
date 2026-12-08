@@ -181,7 +181,8 @@ describe("refreshConnectionCredential — the refresh and its write-back", () =>
       .insert(integrationOauthClients)
       .values({
         orgId: ctx.orgId,
-        spaceId: null,
+        allPersonalSpaces: true,
+        allTeamSpaces: true,
         integrationId: GMAIL_PACKAGE_ID,
         authKey: "primary",
         clientId: "org-cid",
@@ -208,27 +209,25 @@ describe("refreshConnectionCredential — the refresh and its write-back", () =>
     expect(stored.access_token).toBe("org-access");
   });
 
-  it("never refreshes through a client of another space or another org", async () => {
+  // A client is read by its organization alone (where a connection it minted is served is bounded
+  // by its reach, not by this lookup): only another organization's client is refused.
+  it("never refreshes through a client of another org", async () => {
     const otherOrg = await createTestContext({ orgSlug: "refresh-foreign" });
-    const otherSpace = await seedSpace({ orgId: ctx.orgId, name: "Other" });
-    for (const scope of [
-      { orgId: ctx.orgId, spaceId: otherSpace.id },
-      { orgId: otherOrg.orgId, spaceId: otherOrg.defaultSpaceId },
-    ]) {
-      const [foreign] = await db
-        .insert(integrationOauthClients)
-        .values({
-          ...scope,
-          integrationId: GMAIL_PACKAGE_ID,
-          authKey: "primary",
-          clientId: "foreign-cid",
-          clientSecretEncrypted: encryptCredentials({ client_secret: "foreign-csec" }),
-        })
-        .returning({ id: integrationOauthClients.id });
-      const connId = await seedRefreshConnection(ctx, foreign!.id, { scopesGranted: ["read"] });
+    const [foreign] = await db
+      .insert(integrationOauthClients)
+      .values({
+        orgId: otherOrg.orgId,
+        allPersonalSpaces: false,
+        allTeamSpaces: false,
+        integrationId: GMAIL_PACKAGE_ID,
+        authKey: "primary",
+        clientId: "foreign-cid",
+        clientSecretEncrypted: encryptCredentials({ client_secret: "foreign-csec" }),
+      })
+      .returning({ id: integrationOauthClients.id });
+    const connId = await seedRefreshConnection(ctx, foreign!.id, { scopesGranted: ["read"] });
 
-      expect((await refresh(connId)).status).not.toBe("refreshed");
-    }
+    expect((await refresh(connId)).status).not.toBe("refreshed");
     expect(token.requests()).toBe(0);
   });
 

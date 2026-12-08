@@ -42,7 +42,7 @@ import {
 } from "./space-packages.ts";
 import { getPackageDisplayName } from "../lib/package-helpers.ts";
 import { conflict, notFound } from "../lib/errors.ts";
-import type { Tx } from "../lib/db-helpers.ts";
+import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import type { OrgRole } from "@appstrate/core/permissions";
 import type { ValidationFieldError } from "../lib/errors.ts";
@@ -99,7 +99,7 @@ type PinSummary = IntegrationPin;
  * this transaction, rather than spelling the INSERT a second time.
  *
  * That door reports whether the package was ALREADY active, and only that case
- * may proceed: an integration the organization offers `on_by_default` is active
+ * may proceed: an integration an offer of the organization reaches here is active
  * with no row, so materializing one records the flag and changes no verdict — hence no
  * `package.activated` audit and no activation grant. Anything else would be
  * switched ON by the row, and recording a connection lock is not a decision to
@@ -396,15 +396,39 @@ export async function lockIntegrationGovernance(
   spaceId: string,
   integrationId: string,
 ): Promise<void> {
-  await tx.execute(
-    sql`SELECT pg_advisory_xact_lock(hashtext(${`integration-governance:${spaceId}:${integrationId}`})::bigint)`,
-  );
+  await lockIntegrationGovernances(tx, [{ spaceId, integrationId }]);
+}
+
+/**
+ * {@link lockIntegrationGovernance} for every pair of `pairs`, deduplicated, in one statement and
+ * in (space, integration) code-unit order, the order every multi-pair writer takes them in.
+ */
+export async function lockIntegrationGovernances(
+  tx: Tx,
+  pairs: readonly { spaceId: string; integrationId: string }[],
+): Promise<void> {
+  const unique = new Map(pairs.map((pair) => [`${pair.spaceId}\0${pair.integrationId}`, pair]));
+  const keys = [...unique.values()]
+    .sort(
+      (a, b) =>
+        codeUnitOrder(a.spaceId, b.spaceId) || codeUnitOrder(a.integrationId, b.integrationId),
+    )
+    .map((pair) => `integration-governance:${pair.spaceId}:${pair.integrationId}`);
+  if (keys.length === 0) return;
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(k.key)::bigint)
+    FROM (SELECT key FROM jsonb_array_elements_text(${JSON.stringify(keys)}::jsonb)
+      WITH ORDINALITY AS t(key, n) ORDER BY n) AS k`);
+}
+
+/** Code-unit order: the same on every host, where `localeCompare` follows a locale. */
+export function codeUnitOrder(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /**
  * Raw SQL: `onConflictDoUpdate` cannot target the index's `coalesce`; the
  * returned row goes through drizzle's column mappers (drivers differ). The
- * targets are validated first; the governance read, the write and the purge it
+ * governance lock, the target and governance checks, the write and the purge it
  * implies are one transaction, every statement on `tx`.
  */
 async function upsertPin(args: {
@@ -424,9 +448,10 @@ async function upsertPin(args: {
     connectionIds.map((id) => sql`${id}`),
     sql`, `,
   )}]::uuid[]`;
-  await validatePinTargets(scope, integrationId, connectionIds, args.validateOpts);
   return db.transaction(async (tx) => {
     await lockIntegrationGovernance(tx, scope.spaceId, integrationId);
+    // Behind the governance a client leaving the space takes, so a target it withdrew is refused.
+    await validatePinTargets(scope, integrationId, connectionIds, args.validateOpts, tx);
     if (allow) await assertNoEnforcedDefault(tx, scope, agentPackageId, integrationId);
     if (userIdValue !== null) {
       await assertMemberPinBinds(tx, scope, agentPackageId, integrationId, connectionIds);
@@ -625,10 +650,11 @@ export async function validatePinTargets(
   integrationId: string,
   connectionIds: string[],
   opts: { allowOwnedBy?: string } = {},
+  executor: DbOrTx = db,
 ): Promise<void> {
   if (connectionIds.length === 0) return;
   const c = integrationConnections;
-  const reachable = await db
+  const reachable = await executor
     .select({ id: c.id })
     .from(c)
     .where(
@@ -748,7 +774,7 @@ export async function listAccessibleConnections(
     db,
     rows.map((row) => row.id),
   );
-  const actionsOf = await listedConnectionActions(scope, integrationId, caller, orgRole);
+  const actionsOf = await listedConnectionActions(scope, caller, orgRole, rows);
   return rows.map((row): AccessibleIntegrationConnection => {
     return {
       id: row.id,

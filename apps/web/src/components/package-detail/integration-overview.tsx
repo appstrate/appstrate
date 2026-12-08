@@ -120,7 +120,6 @@ export function IntegrationOverview({
         <AvailabilityCard
           type="integration"
           packageId={packageId}
-          name={detail.display_name}
           availability={detail.availability}
         />
       )}

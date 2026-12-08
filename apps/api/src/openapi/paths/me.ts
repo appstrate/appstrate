@@ -10,10 +10,10 @@ import { DEFAULT_PACKAGE_HINT_LIMIT } from "../../services/space-packages.ts";
 import {
   agentPackageIdParam,
   connectionActionsSchema,
-  connectionShareAllSpacesOperation,
+  connectionAccessOperation,
   connectionIdSetJsonSchema,
   connectionScopeSchema,
-  shareAllSpacesSchema,
+  connectionAccessPropSchema,
   connectionSetRefusals,
   connectionShareDeleteConflicts,
   connectionShareEndpoints,
@@ -78,6 +78,7 @@ const meConnectionEntrySchema = {
     "identity",
     "auth_key",
     "scope",
+    "access",
     "shared_spaces",
     "allowed_actions",
     "shareable_spaces",
@@ -117,7 +118,7 @@ const meConnectionEntrySchema = {
     },
     auth_key: { type: "string" },
     scope: connectionScopeSchema,
-    share_all_spaces: shareAllSpacesSchema,
+    access: connectionAccessPropSchema,
     shared_spaces: {
       type: "array",
       items: namedSpaceSchema,
@@ -503,13 +504,13 @@ export const mePaths = {
       },
     },
   },
-  "/api/me/connections/{connectionId}/shares": {
+  "/api/me/connections/{connectionId}/access": {
     put: {
-      ...connectionShareAllSpacesOperation,
-      operationId: "setMeConnectionShareAllSpaces",
+      ...connectionAccessOperation,
+      operationId: "setMeConnectionAccess",
       "x-appstrate-space": { kind: "organization" },
       tags: ["Me"],
-      summary: "Share an owned connection with current and future team spaces",
+      summary: "Replace the access of an owned connection",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XViewAs" },
@@ -521,10 +522,10 @@ export const mePaths = {
         },
       ],
       responses: {
-        ...connectionShareAllSpacesOperation.responses,
+        ...connectionAccessOperation.responses,
         "400": {
           $ref: "#/components/responses/ViewAsRefused",
-          description: "Invalid sharing request, or a refused persona switch.",
+          description: "Invalid access request, or a refused persona switch.",
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
       },
@@ -1243,7 +1244,7 @@ export const mePaths = {
                         active: {
                           type: "boolean",
                           description:
-                            "Whether the integration is active in this space. False: the caller holds a connection usable here, but a run binds nothing of the integration until it is activated (or offered to the organization) here; `version` and `default_tools` are then absent.",
+                            "Whether the integration is active in this space. False: the caller holds a connection usable here, but a run binds nothing of the integration until it is activated here (or an offer to the organization reaches this space); `version` and `default_tools` are then absent.",
                         },
                         via: {
                           type: ["string", "null"],

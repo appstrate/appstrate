@@ -24,11 +24,18 @@ import {
 import { authStore } from "../stores/auth-store";
 import { orgStore } from "../stores/org-store";
 import { rememberedSpaceKey, spaceStore } from "../stores/space-store";
-import { useSpaces } from "./use-spaces";
+import { useOwnPersonalSpaceId, useSpaces } from "./use-spaces";
 
 /** Reactive hook — re-renders when the current space changes; null until one is resolved. */
 export function useCurrentSpaceId(): string | null {
   return useStore(spaceStore, (s) => s.id);
+}
+
+/** Whether the working space is the caller's own personal space. */
+export function useInOwnPersonalSpace(): boolean {
+  const working = useCurrentSpaceId();
+  const { spaceId } = useOwnPersonalSpaceId();
+  return working !== null && working === spaceId;
 }
 
 /**

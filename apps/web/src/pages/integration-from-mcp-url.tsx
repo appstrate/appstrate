@@ -31,7 +31,10 @@ import { useAuth } from "../hooks/use-auth";
 import { useOrg } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
 import { useCreatePackage } from "../hooks/use-mutations";
-import { usePackageActivation } from "../hooks/use-library";
+import {
+  usePackageActivationFlow,
+  type PackageActivationFlow,
+} from "../components/package-audience/use-package-activation-flow";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { RoleLimitNotice } from "../components/role-limit-notice";
 import { usePackageDetail } from "../hooks/use-packages";
@@ -189,11 +192,18 @@ function NewIntegrationWizard() {
   );
 }
 
-/** Once the package exists: the step it is at, read from it. */
+/**
+ * Once the package exists: the step it is at, read from it. Owns the « Accès » dialog of the
+ * inactive step's « Activer »: the step leaves once the integration runs, and a partial-save
+ * refusal needs the dialog to outlive it.
+ */
 function ExistingPackageWizard({ packageId }: { packageId: string }) {
   const { t } = useTranslation("agents");
   const draft = usePackageDetail("integration", packageId);
   const integration = useIntegrationDetail(packageId);
+  const activation = usePackageActivationFlow(packageId, {
+    enabled: integration.data?.active === false,
+  });
 
   if (draft.isLoading || integration.isLoading) return <TextSkeleton lines={6} />;
   const error = integration.error ?? draft.error;
@@ -239,7 +249,7 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
           </div>
         </WizardSection>
       )}
-      {step === "inactive" && <InactiveStep packageId={packageId} name={name} />}
+      {step === "inactive" && <InactiveStep flow={activation} name={name} />}
       {step === "connect" && <ConnectStep packageId={packageId} detail={detail} />}
       {step === "tools" &&
         (version ? (
@@ -265,15 +275,16 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
           </Button>
         </div>
       )}
+      {activation.dialog}
     </>
   );
 }
 
 /** Switched off in this space: no call reaches it, so nothing past this step can be done here. */
-function InactiveStep({ packageId, name }: { packageId: string; name: string }) {
+function InactiveStep({ flow, name }: { flow: PackageActivationFlow; name: string }) {
   const { t } = useTranslation("agents");
   // The integration page's own activation: offered only where the route would accept it.
-  const { mayActivate, activate, pending } = usePackageActivation(packageId);
+  const { mayActivate, activate, pending } = flow;
   return (
     <WizardSection
       title={t("integrationWizard.inactive.title")}

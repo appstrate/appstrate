@@ -9,8 +9,8 @@
  * refresh resolves that row's credentials (an adopting row: the registry's, at use).
  * A platform client id is NOT a `client_ref` and the platform client is not a tier
  * of the connect cascade. Covers:
- *   - persist stamps `client_ref` (round-trip insert/update), and the row takes
- *     its client's tier as its scope
+ *   - persist stamps `client_ref` (round-trip insert/update), and the row is
+ *     org-scoped whatever client minted it
  *   - `resolveIntegrationClientById` (adopted / custom-by-id / cross-scope / public)
  *   - refresh-context resolution by `client_ref`
  *   - the client listing + default resolution (space choice, else org default)
@@ -22,7 +22,9 @@ import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import {
   seedOAuthClient,
   seedPackage,
+  seedSpace,
   seedSpaceClientChoice,
+  WHOLE_ORG_ACCESS,
   spaceClientChoice,
 } from "../../helpers/seed.ts";
 import { EncryptionKeyUnavailableError } from "../../../src/lib/stored-credential.ts";
@@ -32,14 +34,16 @@ import {
   spacePackages,
 } from "@appstrate/db/schema";
 import { and, eq } from "drizzle-orm";
+import { saveIntegrationConnection } from "../../../src/services/integration-connections.ts";
 import {
-  saveIntegrationConnection,
   listIntegrationClients,
   resolveIntegrationClientById,
   resolveConnectClient,
   loadConnectDefaults,
+  deleteIntegrationOAuthClient,
+  setIntegrationOAuthClientAccess,
   setSpaceDefaultIntegrationClient,
-} from "../../../src/services/integration-connections.ts";
+} from "../../../src/services/oauth-clients.ts";
 import { ensureIntegrationOAuthClient } from "../../../src/services/integration-oauth-provisioning.ts";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import { buildIntegrationOAuthRefreshContext } from "../../../src/services/integration-token-refresh.ts";
@@ -50,6 +54,9 @@ import {
 import type { SpaceScope } from "../../../src/lib/scope.ts";
 import type { Actor } from "@appstrate/connect";
 import type { AfpsManifestAuth } from "../../../src/services/integration-manifest-helpers.ts";
+
+/** A caller holding every configure permission: governance is not what this file is about. */
+const GOVERNOR = { configuresOrg: true, configuresSpace: () => true };
 
 const INTEGRATION = "@appstrate/integration-gmail";
 const AUTH_KEY = "google";
@@ -103,13 +110,12 @@ describe("integration multi-client", () => {
   }
 
   /**
-   * A custom client of the default space; return its id. `chosen` (default true) makes it the
+   * A custom client reaching its integration's home (the default space) alone; return its id. `chosen` (default true) makes it the
    * space's default, mirroring `createIntegrationOAuthClient` for a first client.
    */
   function seedCustomClient(clientId: string, secret: string, chosen = true): Promise<string> {
     return seedOAuthClient({
       orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
       integrationId: INTEGRATION,
       authKey: AUTH_KEY,
       clientId,
@@ -118,11 +124,11 @@ describe("integration multi-client", () => {
     });
   }
 
-  /** An org-level custom client; `isDefault` flags it the org default. */
+  /** A whole-organization custom client; `isDefault` flags it the org default. */
   function seedOrgClient(clientId: string, isDefault: boolean): Promise<string> {
     return seedOAuthClient({
       orgId: ctx.orgId,
-      spaceId: null,
+      access: WHOLE_ORG_ACCESS,
       integrationId: INTEGRATION,
       authKey: AUTH_KEY,
       clientId,
@@ -148,13 +154,14 @@ describe("integration multi-client", () => {
   }
 
   /**
-   * A row adopting the platform client `SYSTEM_ID`, at the org tier (`space: false`) or the
-   * default space's; return its id. `isDefault` (default true) makes it its tier's default.
+   * A row adopting the platform client `SYSTEM_ID`, reaching the whole organization (`space: false`)
+   * or its integration's home alone; return its id. `isDefault` (default true) makes it the default
+   * there.
    */
   function seedAdoption(opts: { space: boolean; isDefault?: boolean }): Promise<string> {
     return seedOAuthClient({
       orgId: ctx.orgId,
-      spaceId: opts.space ? ctx.defaultSpaceId : null,
+      ...(opts.space ? {} : { access: WHOLE_ORG_ACCESS }),
       integrationId: INTEGRATION,
       authKey: AUTH_KEY,
       systemClientRef: SYSTEM_ID,
@@ -194,7 +201,7 @@ describe("integration multi-client", () => {
   }
 
   describe("persist stamps client_ref", () => {
-    it("stores the adopting row's id on insert, at org scope for an org adoption", async () => {
+    it("stores the adopting row's id on insert, org-scoped for a whole-org adoption", async () => {
       seedSystemClient();
       const adoptionId = await seedAdoption({ space: false });
       const created = await connect(adoptionId);
@@ -204,21 +211,23 @@ describe("integration multi-client", () => {
       expect(await readOriginSpaceId(created.id)).toBe(ctx.defaultSpaceId);
     });
 
-    it("stores the adopting row's id on insert, at space scope for a space adoption", async () => {
+    it("stores the adopting row's id on insert, org-scoped too for a home-only adoption", async () => {
+      // A member's connection is org-scoped whatever client minted it; the client's reach bounds
+      // where it is served, not where it is stored.
       seedSystemClient();
       const adoptionId = await seedAdoption({ space: true });
       const created = await connect(adoptionId);
       expect(await readClientRef(created.id)).toBe(adoptionId);
-      expect(created).toMatchObject({ scope: "space", spaceId: ctx.defaultSpaceId });
-      expect(await readOriginSpaceId(created.id)).toBeNull();
+      expect(created).toMatchObject({ scope: "org", spaceId: null });
+      expect(await readOriginSpaceId(created.id)).toBe(ctx.defaultSpaceId);
     });
 
-    it("stores the custom client id on insert, scoped to the client's space", async () => {
+    it("stores the custom client id on insert, org-scoped though the client is home-only", async () => {
       const customId = await seedCustomClient("org-client", "org-secret");
       const created = await connect(customId);
       expect(await readClientRef(created.id)).toBe(customId);
-      expect(created).toMatchObject({ scope: "space", spaceId: ctx.defaultSpaceId });
-      expect(await readOriginSpaceId(created.id)).toBeNull();
+      expect(created).toMatchObject({ scope: "org", spaceId: null });
+      expect(await readOriginSpaceId(created.id)).toBe(ctx.defaultSpaceId);
     });
 
     it("leaves client_ref NULL when omitted (non-oauth2 callers), at org scope", async () => {
@@ -256,7 +265,7 @@ describe("integration multi-client", () => {
         })
         .from(integrationConnections)
         .where(eq(integrationConnections.id, created.id));
-      // An org adoption serves the org: the reconnect widened the row.
+      // The row was org-scoped from its first connect; reconnecting changes the stamp only.
       expect(row).toEqual({ spaceId: null, originSpaceId: ctx.defaultSpaceId });
     });
   });
@@ -267,7 +276,7 @@ describe("integration multi-client", () => {
       const adoptionId = await seedAdoption({ space: false });
       const c = await resolveIntegrationClientById(
         adoptionId,
-        { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        { orgId: ctx.orgId },
         INTEGRATION,
         AUTH_KEY,
         undefined,
@@ -283,7 +292,7 @@ describe("integration multi-client", () => {
       seedSystemClient("sys-secret");
       const c = await resolveIntegrationClientById(
         SYSTEM_ID,
-        { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        { orgId: ctx.orgId },
         INTEGRATION,
         AUTH_KEY,
         undefined,
@@ -295,7 +304,7 @@ describe("integration multi-client", () => {
       const customId = await seedCustomClient("custom-client-id", "custom-secret");
       const c = await resolveIntegrationClientById(
         customId,
-        { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        { orgId: ctx.orgId },
         INTEGRATION,
         AUTH_KEY,
         undefined,
@@ -307,11 +316,12 @@ describe("integration multi-client", () => {
       });
     });
 
-    it("does NOT resolve a custom id belonging to another space (escalation guard)", async () => {
+    it("does NOT resolve a custom id belonging to another organization (escalation guard)", async () => {
       const customId = await seedCustomClient("custom-client-id", "custom-secret");
+      const other = await createTestContext({ orgSlug: "otherorg" });
       const c = await resolveIntegrationClientById(
         customId,
-        { orgId: ctx.orgId, spaceId: "spc_someone_else" },
+        { orgId: other.orgId },
         INTEGRATION,
         AUTH_KEY,
         undefined,
@@ -323,7 +333,7 @@ describe("integration multi-client", () => {
       const customId = await seedCustomClient("custom-client-id", "custom-secret");
       const c = await resolveIntegrationClientById(
         customId,
-        { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        { orgId: ctx.orgId },
         "@other/integration",
         AUTH_KEY,
         undefined,
@@ -343,7 +353,7 @@ describe("integration multi-client", () => {
       const resolve = () =>
         resolveIntegrationClientById(
           customId,
-          { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+          { orgId: ctx.orgId },
           INTEGRATION,
           AUTH_KEY,
           undefined,
@@ -361,7 +371,7 @@ describe("integration multi-client", () => {
     it("returns null when the id resolves to neither a system nor a custom client", async () => {
       const c = await resolveIntegrationClientById(
         "unknown-id",
-        { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        { orgId: ctx.orgId },
         INTEGRATION,
         AUTH_KEY,
         undefined,
@@ -386,7 +396,7 @@ describe("integration multi-client", () => {
       ]);
       const c = await resolveIntegrationClientById(
         adoptionId,
-        { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        { orgId: ctx.orgId },
         INTEGRATION,
         AUTH_KEY,
         undefined,
@@ -399,7 +409,7 @@ describe("integration multi-client", () => {
       const adoptionId = await seedAdoption({ space: false });
       const c = await resolveIntegrationClientById(
         adoptionId,
-        { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        { orgId: ctx.orgId },
         INTEGRATION,
         AUTH_KEY,
         "none",
@@ -417,7 +427,7 @@ describe("integration multi-client", () => {
       const customId = await seedCustomClient("custom-client-id", "custom-secret");
       const c = await resolveIntegrationClientById(
         customId,
-        { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        { orgId: ctx.orgId },
         INTEGRATION,
         AUTH_KEY,
         "none",
@@ -553,13 +563,18 @@ describe("integration multi-client", () => {
   });
 
   describe("listIntegrationClients", () => {
-    const list = async () => (await listIntegrationClients(scope, INTEGRATION, AUTH_KEY)).clients;
+    const list = async () =>
+      (await listIntegrationClients(scope, INTEGRATION, AUTH_KEY, GOVERNOR, new Set<string>()))
+        .clients;
 
     it("lists nothing for an env-declared platform client nobody adopted", async () => {
       seedSystemClient();
-      expect(await listIntegrationClients(scope, INTEGRATION, AUTH_KEY)).toEqual({
+      expect(
+        await listIntegrationClients(scope, INTEGRATION, AUTH_KEY, GOVERNOR, new Set<string>()),
+      ).toEqual({
         clients: [],
         default: null,
+        automatic: null,
         org_default_ref: null,
       });
     });
@@ -571,26 +586,33 @@ describe("integration multi-client", () => {
       expect(clients).toHaveLength(1);
       expect(clients[0]).toMatchObject({
         client_ref: adoptionId,
-        source: "space",
+        access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
         system_client_ref: SYSTEM_ID,
         available: true,
         has_client_secret: true,
       });
       expect(clients[0]).not.toHaveProperty("is_default");
+      expect(clients[0]).not.toHaveProperty("home_space_id");
       // The real system client_id (a deployment secret) must NEVER leak — an
       // adoption has no `client_id` of its own and carries an opaque `sys_` fingerprint.
       expect(clients[0]!.client_id).toBeNull();
       expect(clients[0]!.client_id_fingerprint).toMatch(/^sys_[0-9a-f]{16}$/);
     });
 
-    it("lists an org adoption to a space as `org`, the inherited default", async () => {
+    it("lists a whole-organization adoption to a space, as the inherited default", async () => {
       seedSystemClient();
       const adoptionId = await seedAdoption({ space: false });
-      const listed = await listIntegrationClients(scope, INTEGRATION, AUTH_KEY);
+      const listed = await listIntegrationClients(
+        scope,
+        INTEGRATION,
+        AUTH_KEY,
+        GOVERNOR,
+        new Set<string>(),
+      );
       expect(listed.clients).toHaveLength(1);
       expect(listed.clients[0]).toMatchObject({
         client_ref: adoptionId,
-        source: "org",
+        access: { all_personal_spaces: true, all_team_spaces: true, space_ids: [] },
         system_client_ref: SYSTEM_ID,
       });
       expect(listed.clients[0]).not.toHaveProperty("default_in_space_ids");
@@ -602,10 +624,16 @@ describe("integration multi-client", () => {
       seedSystemClient();
       const adoptionId = await seedAdoption({ space: false });
       const customId = await seedCustomClient("org-client", "org-secret");
-      const listed = await listIntegrationClients(scope, INTEGRATION, AUTH_KEY);
+      const listed = await listIntegrationClients(
+        scope,
+        INTEGRATION,
+        AUTH_KEY,
+        GOVERNOR,
+        new Set<string>(),
+      );
       expect(listed.clients).toHaveLength(2);
-      const custom = listed.clients.find((c) => c.source === "space");
-      const adopted = listed.clients.find((c) => c.source === "org");
+      const custom = listed.clients.find((c) => c.client_ref === customId);
+      const adopted = listed.clients.find((c) => c.client_ref === adoptionId);
       expect(custom).toMatchObject({
         client_ref: customId,
         client_id: "org-client",
@@ -620,7 +648,13 @@ describe("integration multi-client", () => {
       seedSystemClient();
       const adoptionId = await seedAdoption({ space: false });
       const customId = await seedCustomClient("org-client", "org-secret", false);
-      const listed = await listIntegrationClients(scope, INTEGRATION, AUTH_KEY);
+      const listed = await listIntegrationClients(
+        scope,
+        INTEGRATION,
+        AUTH_KEY,
+        GOVERNOR,
+        new Set<string>(),
+      );
       expect(listed.clients.map((c) => c.client_ref)).toContain(customId);
       expect(listed.default).toEqual({ client_ref: adoptionId, inherited: true });
     });
@@ -655,7 +689,9 @@ describe("integration multi-client", () => {
 
   describe("setSpaceDefaultIntegrationClient: the space's choice on its placement row", () => {
     async function defaultRef(): Promise<string | undefined> {
-      return (await listIntegrationClients(scope, INTEGRATION, AUTH_KEY)).default?.client_ref;
+      return (
+        await listIntegrationClients(scope, INTEGRATION, AUTH_KEY, GOVERNOR, new Set<string>())
+      ).default?.client_ref;
     }
 
     it("makes an adopting row the default by replacing the space's choice", async () => {
@@ -729,10 +765,11 @@ describe("integration multi-client", () => {
   });
 
   describe("resolveConnectClient resolves the effective default", () => {
-    function client(id: string, clientId: string, spaceId: string | null) {
+    function client(id: string, clientId: string, homeSpaceId: string, wholeOrg: boolean) {
       return {
         id,
-        spaceId,
+        integrationHomeSpaceId: homeSpaceId,
+        access: { allPersonalSpaces: wholeOrg, allTeamSpaces: wholeOrg, spaceIds: [] as string[] },
         integration_package_id: INTEGRATION,
         auth_key: AUTH_KEY,
         client_id: clientId,
@@ -743,7 +780,7 @@ describe("integration multi-client", () => {
         has_client_secret: true,
         token_endpoint_auth_method: null,
         redirect_uri: null,
-        isDefault: spaceId === null,
+        isDefault: wholeOrg,
         autoProvisioned: false,
         issuer: null,
         secretKeyUnavailable: false,
@@ -755,63 +792,57 @@ describe("integration multi-client", () => {
     }
     const A = "11111111-1111-4111-8111-111111111111";
     const B = "22222222-2222-4222-8222-222222222222";
-    const spaceChoice = client(A, "space-client-id", "spc_00000000-0000-4000-8000-000000000000");
-    const orgDefault = client(B, "org-client-id", null);
+    const spaceDefault = client(
+      A,
+      "space-client-id",
+      "spc_00000000-0000-4000-8000-000000000000",
+      false,
+    );
+    const provisionedClient = client(
+      B,
+      "machine-client-id",
+      "spc_00000000-0000-4000-8000-000000000000",
+      true,
+    );
 
-    it("uses the space's choice over the org default", () => {
+    it("uses the space's default over the provisioned machine client", () => {
       const out = resolveConnectClient(INTEGRATION, AUTH_KEY, LOCAL_MANIFEST, OAUTH2_AUTH, {
-        spaceChoice,
-        orgDefault,
+        spaceDefault,
+        provisionedClient,
       });
       expect(out.clientRef).toBe(A);
     });
 
-    it("inherits the org default when the space chose nothing", () => {
+    it("falls back to the provisioned machine client when the space has no default", () => {
       const out = resolveConnectClient(INTEGRATION, AUTH_KEY, LOCAL_MANIFEST, OAUTH2_AUTH, {
-        spaceChoice: null,
-        orgDefault,
+        spaceDefault: null,
+        provisionedClient,
       });
       expect(out.clientRef).toBe(B);
     });
 
-    it("an org-level connection reconnects on the org default, never the space's choice", () => {
-      const out = resolveConnectClient(
-        INTEGRATION,
-        AUTH_KEY,
-        LOCAL_MANIFEST,
-        OAUTH2_AUTH,
-        { spaceChoice, orgDefault },
-        true,
-      );
-      expect(out.clientRef).toBe(B);
-    });
-
-    it("refuses narrowing an org-level connection onto a space's clients when the org has no default", () => {
-      expect(() =>
+    it("a single client reaching the space serves it unchosen; a second one with no choice is a 409", async () => {
+      const only = await seedCustomClient("unchosen", "secret", false);
+      const resolve = async () =>
         resolveConnectClient(
           INTEGRATION,
           AUTH_KEY,
           LOCAL_MANIFEST,
           OAUTH2_AUTH,
-          { spaceChoice, orgDefault: null, spaceHasOwnClients: true },
-          true,
-        ),
-      ).toThrow(expect.objectContaining({ status: 409, code: "connection_scope_narrowing" }));
-    });
-
-    it("uses no client the space did not choose: a space client that is not chosen is not a fallback", async () => {
-      await seedCustomClient("unchosen", "secret", false);
-      const resolved = await ensureIntegrationOAuthClient(
-        scope,
-        INTEGRATION,
-        AUTH_KEY,
-        LOCAL_MANIFEST,
-        OAUTH2_AUTH,
-      );
-      expect(resolved).toMatchObject({ spaceChoice: null, orgDefault: null });
-      expect(() =>
-        resolveConnectClient(INTEGRATION, AUTH_KEY, LOCAL_MANIFEST, OAUTH2_AUTH, resolved),
-      ).toThrow(expect.objectContaining({ status: 409, code: "oauth_client_default_missing" }));
+          await ensureIntegrationOAuthClient(
+            scope,
+            INTEGRATION,
+            AUTH_KEY,
+            LOCAL_MANIFEST,
+            OAUTH2_AUTH,
+          ),
+        );
+      expect((await resolve()).clientRef).toBe(only);
+      await seedCustomClient("second", "secret", false);
+      await expect(resolve()).rejects.toMatchObject({
+        status: 409,
+        code: "oauth_client_default_missing",
+      });
     });
 
     it("refuses with oauth_client_not_registered when no client exists at all", async () => {
@@ -828,26 +859,18 @@ describe("integration multi-client", () => {
     });
 
     it("with no default anywhere, the space's own clients decide the refusal", () => {
-      const resolve = (spaceHasOwnClients: boolean, reconnectsOrgRow: boolean) => () =>
-        resolveConnectClient(
-          INTEGRATION,
-          AUTH_KEY,
-          LOCAL_MANIFEST,
-          OAUTH2_AUTH,
-          { spaceChoice: null, orgDefault: null, spaceHasOwnClients },
-          reconnectsOrgRow,
-        );
-      expect(resolve(true, false)).toThrow(
+      const resolve = (spaceHasOwnClients: boolean) => () =>
+        resolveConnectClient(INTEGRATION, AUTH_KEY, LOCAL_MANIFEST, OAUTH2_AUTH, {
+          spaceDefault: null,
+          provisionedClient: null,
+          spaceHasOwnClients,
+        });
+      expect(resolve(true)).toThrow(
         expect.objectContaining({ status: 409, code: "oauth_client_default_missing" }),
       );
-      expect(resolve(true, true)).toThrow(
-        expect.objectContaining({ status: 409, code: "connection_scope_narrowing" }),
+      expect(resolve(false)).toThrow(
+        expect.objectContaining({ status: 409, code: "oauth_client_not_registered" }),
       );
-      for (const reconnectsOrgRow of [false, true]) {
-        expect(resolve(false, reconnectsOrgRow)).toThrow(
-          expect.objectContaining({ status: 409, code: "oauth_client_not_registered" }),
-        );
-      }
     });
 
     it("resolves a chosen org client for the space", async () => {
@@ -889,8 +912,8 @@ describe("integration multi-client", () => {
       seedSystemClient("sys-secret");
       expect(() =>
         resolveConnectClient(INTEGRATION, AUTH_KEY, LOCAL_MANIFEST, OAUTH2_AUTH, {
-          spaceChoice: null,
-          orgDefault: null,
+          spaceDefault: null,
+          provisionedClient: null,
         }),
       ).toThrow(/Administrator must register OAuth client credentials/);
     });
@@ -899,8 +922,8 @@ describe("integration multi-client", () => {
       seedSystemClient("sys-secret");
       expect(() =>
         resolveConnectClient(INTEGRATION, AUTH_KEY, LOCAL_MANIFEST, OAUTH2_AUTH, {
-          spaceChoice: null,
-          orgDefault: null,
+          spaceDefault: null,
+          provisionedClient: null,
         }),
       ).toThrow(
         expect.objectContaining({
@@ -915,8 +938,8 @@ describe("integration multi-client", () => {
     it("offers no platform client when the deployment provides none", () => {
       expect(() =>
         resolveConnectClient(INTEGRATION, AUTH_KEY, LOCAL_MANIFEST, OAUTH2_AUTH, {
-          spaceChoice: null,
-          orgDefault: null,
+          spaceDefault: null,
+          provisionedClient: null,
         }),
       ).toThrow(
         expect.objectContaining({
@@ -964,18 +987,47 @@ describe("integration multi-client", () => {
     });
   });
 
-  describe("loadConnectDefaults on a corrupted choice", () => {
-    it("throws when the space's stored default names a client that does not exist", async () => {
-      await seedCustomClient("a", "sa", false);
-      await seedSpaceClientChoice(
-        ctx.defaultSpaceId,
+  describe("no dangling choice", () => {
+    it("a client narrowed out of a space, or deleted, leaves no space choosing it", async () => {
+      const team = await seedSpace({ orgId: ctx.orgId, name: "Team" });
+      const teamScope = { orgId: ctx.orgId, spaceId: team.id };
+      const narrowed = await seedOAuthClient({
+        orgId: ctx.orgId,
+        access: { spaceIds: [team.id] },
+        integrationId: INTEGRATION,
+        authKey: AUTH_KEY,
+      });
+      const deleted = await seedOrgClient("deleted", false);
+      const kept = await seedOrgClient("kept", true);
+      await seedSpaceClientChoice(team.id, INTEGRATION, AUTH_KEY, narrowed);
+      await chooseForSpace(deleted);
+
+      await setIntegrationOAuthClientAccess(
+        ctx.orgId,
         INTEGRATION,
-        AUTH_KEY,
-        "00000000-0000-4000-8000-000000000000",
+        narrowed,
+        { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [] },
+        GOVERNOR,
+        new Set([ctx.defaultSpaceId, team.id]),
       );
-      await expect(loadConnectDefaults(scope, INTEGRATION, AUTH_KEY)).rejects.toThrow(
-        /space client default names OAuth client '00000000-0000-4000-8000-000000000000'/,
+      await deleteIntegrationOAuthClient(
+        ctx.orgId,
+        INTEGRATION,
+        deleted,
+        GOVERNOR,
+        new Set([ctx.defaultSpaceId]),
       );
+
+      const choices = await db
+        .select({ choices: spacePackages.oauthClientDefaults })
+        .from(spacePackages)
+        .where(eq(spacePackages.packageId, INTEGRATION));
+      expect(choices.map((row) => row.choices[AUTH_KEY]).filter(Boolean)).toEqual([]);
+      for (const space of [scope, teamScope]) {
+        expect((await loadConnectDefaults(space, INTEGRATION, AUTH_KEY)).spaceDefault?.id).toBe(
+          kept,
+        );
+      }
     });
   });
 
@@ -1017,9 +1069,9 @@ describe("integration multi-client", () => {
       const seedAuto = (clientId: string) =>
         seedOAuthClient({
           orgId: ctx.orgId,
-          spaceId: ctx.defaultSpaceId,
           integrationId: INTEGRATION,
           authKey: AUTH_KEY,
+          access: WHOLE_ORG_ACCESS,
           clientId,
           autoProvisioned: true,
         });

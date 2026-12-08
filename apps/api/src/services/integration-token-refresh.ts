@@ -38,9 +38,8 @@ import {
   markIntegrationConnectionNeedsReconnection,
   recordIntegrationRefreshFailure,
   recordUnrefreshableRejection,
-  recordClientRefreshError,
-  resolveIntegrationClientById,
 } from "./integration-connections.ts";
+import { recordClientRefreshError, resolveIntegrationClientById } from "./oauth-clients.ts";
 import { checkEgressUrl } from "../lib/egress-host-guard.ts";
 import { getEnv } from "@appstrate/env";
 import { getErrorMessage } from "@appstrate/core/errors";

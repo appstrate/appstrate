@@ -306,64 +306,44 @@ Migrations run automatically on startup via the `migrate` service. Some
 releases also need a data task from `scripts/migration/` (shipped in the image)
 between the migrations and the start; their release notes say so.
 
-### Upgrading to 1.0.0-beta.67 — the app must stay stopped
+### Upgrading across a release with data scripts
 
-This upgrade runs four data tasks between the migrations and the start, with
-the app stopped so the scheduler fires nothing until the last one has run. The
-platform refuses to boot while a connection is still shared the old way, until
-`0044-connection-shares.ts --apply` has run: before it, every shared connection
-is invisible to the spaces it is shared with. Each script without `--apply` is
-a dry run that commits nothing; read its output before applying, and stop at
-the first one that exits non-zero. A database created before the migrations
-were squashed into `0000_init.sql` (#481) must have run
-`scripts/migration/0018-prod-schema-realign.sql` first: one of this release's
-migrations drops a constraint by the name that script gives it.
+The upgrade floor is `v1.0.0-beta.74` with its data scripts run: older databases
+go through that release first. Read the `Operators` section of the release in
+`CHANGELOG.md` (for the release in progress, `[Unreleased]`) and
+`scripts/migration/README.md` before pulling the image: they give each script's
+order (before the migrations with the new image, or after them and before the
+platform serves), whether the app must stay stopped, and its dry run. Every
+script without `--apply` is a dry run that commits nothing; read it, then apply,
+and stop at the first one that exits non-zero.
 
 ```bash
 # Back up, then stop the platform (the database keeps running)
-docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d appstrate -Fc' > pre-beta67.dump
+docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d appstrate -Fc' > pre-upgrade.dump
 docker compose stop appstrate
 
-# Point the stack at 1.0.0-beta.67 (APPSTRATE_VERSION in .env), then
+# Point the stack at the new version (APPSTRATE_VERSION in .env), then
 docker compose pull
+
+# A script the notes place before the migrations runs here, with the new image
+docker compose run --rm --no-deps appstrate bun scripts/migration/<script>.ts
+docker compose run --rm --no-deps appstrate bun scripts/migration/<script>.ts --apply
+
 docker compose run --rm migrate
 
-# Dry run, then --apply, in this order
-docker compose run --rm --no-deps appstrate bun scripts/migration/0044-connection-shares.ts
-docker compose run --rm --no-deps appstrate bun scripts/migration/0044-connection-shares.ts --apply
-docker compose run --rm --no-deps appstrate bun scripts/migration/0041-widen-connections-to-org-scope.ts
-docker compose run --rm --no-deps appstrate bun scripts/migration/0041-widen-connections-to-org-scope.ts --apply
-docker compose run --rm --no-deps appstrate bun scripts/migration/0043-promote-auto-clients-to-org.ts
-docker compose run --rm --no-deps appstrate bun scripts/migration/0043-promote-auto-clients-to-org.ts --apply
-docker compose run --rm --no-deps appstrate bun scripts/migration/0045-pin-connection-made-in-space.ts
-docker compose run --rm --no-deps appstrate bun scripts/migration/0045-pin-connection-made-in-space.ts --apply
-
-# Start
+# A script the notes place after the migrations runs here, then
 docker compose up -d
-
-# Once, app up: --apply only if the dry run lists a run
-docker compose exec appstrate bun scripts/migration/0040-token-usage-shape.ts
 ```
 
-Upgraded with the installer, which starts the stack? The app refuses to boot
-while `0044` is pending and restarts on its own the moment it has run, so run
-`docker compose stop appstrate` first, then the scripts from `0044` on (the
-migrations have already run).
-
-Tier 0 (no Docker, embedded database): the platform applies the migrations
-itself when it starts. Start the new version once and stop it (it stops itself
-while `0044` is pending; a schedule due in the seconds it runs can fire), then,
-from its directory and with it stopped (the embedded database opens in one
-process at a time), run the same four scripts in the same order, each as
-`PGLITE_DATA_DIR=./data/pglite bun scripts/migration/<script>.ts`, then with
-`--apply` (use the `PGLITE_DATA_DIR` of your `.env` if it sets one), and start
-it again. `0040-token-usage-shape.ts` runs the same way, once, with the platform
-stopped again: `--apply` only if its dry run lists a run.
-
-`0045` lists the schedules it could not settle (`no pin: name the set`): each is
-disabled at its next fire, until its member names the connection set on it and
-enables it again. A subscription pairing command minted before the upgrade has
-to be regenerated. Details: `scripts/migration/README.md`, "Release beta.67".
+A script that must run before the migrations is named by the refusal of the
+migration it guards: the `migrate` service stops with the script's name and
+leaves the database untouched, so run the script and migrate again. Tier 0
+(embedded database) has no `migrate` service: the platform migrates when it
+starts. With the platform stopped, run the scripts the notes place before the
+migrations (from `v1.0.0-beta.74`: `0069`), start the platform once so it
+migrates, stop it, run the scripts placed after them (`0070`), then start it.
+Run each as `PGLITE_DATA_DIR=./data/pglite bun scripts/migration/<script>.ts`,
+then with `--apply` (use the `PGLITE_DATA_DIR` of your `.env` if it sets one).
 
 ### Keeping `docker-compose.yml` in sync
 

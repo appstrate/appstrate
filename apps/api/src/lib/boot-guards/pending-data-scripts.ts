@@ -2,6 +2,7 @@
 
 import { resolve } from "node:path";
 import { sql, type SQL } from "drizzle-orm";
+import { PLATFORM_META_KEY } from "@appstrate/core/integration";
 import { db, reservePgConnection, toRows } from "@appstrate/db/client";
 import { withSessionAdvisoryLock } from "@appstrate/db/advisory-lock";
 import { logger } from "../logger.ts";
@@ -28,13 +29,45 @@ async function count(database: PendingDatabase, query: SQL): Promise<number> {
 }
 
 /**
+ * Over `packages p`: the deployment activates the package in a space with no row and no offer
+ * (`isActiveByDefault`, `services/package-activation.ts`), read from the stored manifest, as
+ * beta.74 and the release both decide it. Imported by `scripts/migration/0069`; deleted with the
+ * `0070` entry.
+ */
+export const UPGRADE_ACTIVE_BY_DEFAULT = sql`(p.source = 'system' AND (p.type <> 'integration'
+  OR jsonb_typeof(p.draft_manifest -> '_meta' -> ${PLATFORM_META_KEY}::text) IS NOT DISTINCT FROM 'object'))`;
+
+/**
+ * The rows `scripts/migration/0070-settle-space-reach.ts` settles, which it imports: the `0070`
+ * entry counts exactly what the script clears. Deleted with that entry.
+ */
+export const SPACE_REACH_ROWS = {
+  /** Over `space_packages sp`, `packages p`, `spaces s`: an explicit placement of an offered
+   * organization package in a team space its team axis covers. */
+  axisTeamPlacement: sql`(NOT sp.placed_by_offer AND s.owner_user_id IS NULL
+    AND p.home_space_id IS DISTINCT FROM s.id AND p.source <> 'system'
+    AND EXISTS (SELECT 1 FROM org_package_offers o
+      WHERE o.org_id = s.org_id AND o.package_id = p.id AND o.all_team_spaces))`,
+  /** Over `integration_connection_shares sh`, `integration_connections c`, `spaces s`: a team
+   * share of a connection whose team axis covers it. */
+  axisConnectionShare: sql`(c.all_team_spaces AND s.owner_user_id IS NULL)`,
+  /** Over `space_packages sp`, `packages p`, `spaces s`: a personal-space row of a system
+   * package not active by default (an integration not bound to the runtime) that does not stand
+   * on an offer. */
+  unflagged: sql`(NOT sp.placed_by_offer AND p.source = 'system' AND NOT ${UPGRADE_ACTIVE_BY_DEFAULT}
+    AND s.owner_user_id IS NOT NULL AND p.home_space_id IS DISTINCT FROM s.id)`,
+  /** Over `integration_oauth_clients c`: a client still in its former space tier. */
+  formerTierClient: sql`(c.space_id IS NOT NULL)`,
+};
+
+/**
  * Transitional boot refusals: one entry per one-off data script that must run before the
  * platform serves. Deleting an entry and its test case is the whole removal
  * (`docs/NO_TRANSITIONAL_CODE.md` §4).
  *
  * No ledger table: each `pending` predicate reads the data the script fixes, with EXACTLY the
  * script's own `WHERE`, so a half-applied script is caught and the script always clears the
- * refusal it causes. `0065` also acts beyond its predicate, while no space choice exists anywhere.
+ * refusal it causes.
  */
 export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
   {
@@ -117,94 +150,34 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "`model_provider_credentials.base_url_override`, `org_models.provider_id` and `org_models.credential_id`.",
   },
   {
-    script: "scripts/migration/0063-rename-default-scopes.ts",
-    // No migration opens this window, the release does: `0121` is the newest one it applies.
-    after: "0121",
-    // EXACTLY what `0063` rewrites: a draft or a published manifest of an organization integration
-    // with an auth carrying `default_scopes`.
+    script: "scripts/migration/0070-settle-space-reach.ts",
+    after: "0128",
+    // The rows `0070` settles (`SPACE_REACH_ROWS`); the release never writes one.
     pending: (database) =>
       count(
         database,
-        sql`
-      WITH manifests AS (
-        SELECT id AS package_id, draft_manifest AS manifest FROM packages
-        UNION ALL
-        SELECT package_id, manifest FROM package_versions
-      )
-      SELECT count(*)::int AS pending
-      FROM manifests m
-      JOIN packages p ON p.id = m.package_id
-      WHERE p.type = 'integration' AND p.source <> 'system'
-        AND jsonb_typeof(m.manifest -> 'auths') = 'object'
-        AND EXISTS (
-          SELECT 1 FROM jsonb_each(m.manifest -> 'auths') AS a(key, auth)
-          WHERE jsonb_typeof(auth) = 'object' AND auth ? 'default_scopes')
-    `,
+        sql`SELECT ((SELECT count(*) FROM space_packages sp
+            JOIN packages p ON p.id = sp.package_id JOIN spaces s ON s.id = sp.space_id
+            WHERE ${SPACE_REACH_ROWS.axisTeamPlacement} OR ${SPACE_REACH_ROWS.unflagged})
+          + (SELECT count(*) FROM integration_connection_shares sh
+            JOIN integration_connections c ON c.id = sh.connection_id JOIN spaces s ON s.id = sh.space_id
+            WHERE ${SPACE_REACH_ROWS.axisConnectionShare})
+          + (SELECT count(*) FROM integration_oauth_clients c
+            WHERE ${SPACE_REACH_ROWS.formerTierClient}))::int AS pending`,
       ),
     consequence:
-      "Integration scopes not renamed: organization integration manifests still declare " +
-      "`auths.<key>.default_scopes` (`0063` not run). Nothing reads that field, so every new " +
-      "connection on such an auth is requested without the scopes it lists, and saving such a " +
-      "draft is refused.",
+      "Space reach not settled (migration 0128 applied, `0070` not). Offers and connections hold " +
+      "team spaces chosen one by one beside their team axis, an access their door refuses, and " +
+      "turning that axis off would keep every one of them; personal spaces hold system " +
+      "integrations on no offer, so the other personal spaces do not get the integration its " +
+      "members switched on, and withdrawing an offer would leave those rows in place; OAuth " +
+      "clients of a single space (`integration_oauth_clients.space_id`) reach every space.",
     removeWhen:
-      "the release after the one that ships `0063`: delete this entry and its test case, and with " +
-      "them `findRetiredDefaultScopes` (`@appstrate/core/integration`), its tests, its two callers " +
-      "(`checkManifest`, the bundle import preflight) and its sentence in `AGENTS.md`.",
-  },
-  {
-    script: "scripts/migration/0064-flag-system-client-connections.ts",
-    after: "0122",
-    // EXACTLY `0064`'s `WHERE`: an unflagged connection whose `client_ref` is neither a client
-    // row's UUID nor a client metadata document's URL, i.e. a `SYSTEM_INTEGRATIONS` client id.
-    pending: (database) =>
-      count(
-        database,
-        sql`SELECT count(*)::int AS pending FROM integration_connections
-          WHERE client_ref IS NOT NULL
-            AND NOT needs_reconnection
-            AND client_ref !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-            AND client_ref !~ '^https?://'`,
-      ),
-    consequence:
-      "Connections minted by a platform client not flagged for reconnection: they are pinned to a " +
-      "`SYSTEM_INTEGRATIONS` client id, which no longer names a client (`0064` not run). They would " +
-      "read as healthy until their token expires, then fail every refresh.",
-    removeWhen: "the release after the one that ships `0064`: delete this entry and its test case.",
-  },
-  {
-    script: "scripts/migration/0065-explicit-oauth-client-defaults.ts",
-    after: "0125",
-    // `0065`'s `PENDING`, verbatim (its test holds the two equal): flagged space rows (steps a and
-    // d) and org tiers with manual clients and none flagged (step c). Step b's fallback is not
-    // counted: after the release a space with own clients, no choice and no org default is
-    // legitimate (it chose to inherit, or its chosen client was deleted).
-    pending: (database) =>
-      count(
-        database,
-        sql`SELECT (
-      (SELECT count(*) FROM integration_oauth_clients WHERE space_id IS NOT NULL AND is_default)
-      + (SELECT count(*) FROM (
-          SELECT DISTINCT g.org_id, g.integration_package_id, g.auth_key
-          FROM integration_oauth_clients g
-          WHERE g.space_id IS NULL
-            AND NOT g.auto_provisioned
-            AND NOT EXISTS (SELECT 1 FROM integration_oauth_clients f
-              WHERE f.org_id = g.org_id AND f.space_id IS NULL
-                AND f.integration_package_id = g.integration_package_id
-                AND f.auth_key = g.auth_key
-                AND f.is_default)
-        ) AS unflagged)
-    )::int AS pending`,
-      ),
-    consequence:
-      "OAuth client defaults still implicit: space clients carry the default flag, and org tiers have no flagged client (migration 0125 applied, `0065` " +
-      "not). The release reads an org default from its flag and a space default from the choice on its placement row, " +
-      "so until it runs, spaces and organizations with several clients lose the default they had " +
-      "and new connections are refused with `oauth_client_default_missing`.",
-    removeWhen:
-      "the release after the one that ships `0065`: delete this entry, its test case and the README note, " +
-      "and add the drizzle migration adding `CHECK (space_id IS NULL OR NOT is_default)` on " +
-      "`integration_oauth_clients` (validating, no data script: `0065` cleared every space flag).",
+      "the release after the one that ships `0070`: delete this entry, `SPACE_REACH_ROWS`, " +
+      "`UPGRADE_ACTIVE_BY_DEFAULT` and their test case, and scripts `0069` and `0070` with them " +
+      "(they import them), and add the drizzle migration that drops " +
+      "`integration_oauth_clients.space_id`: before the `DROP`, a `DO` block RAISEs while any " +
+      "row has `space_id IS NOT NULL`, naming `0070` at this release.",
   },
 ];
 

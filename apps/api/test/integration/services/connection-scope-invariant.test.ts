@@ -1,21 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A connection's scope is the tier of the client that minted it (#1870): a member's row minted by
- * a system client, an org client or no client serves the org; a space client's row and an end
- * user's row serve their space. Every write path keeps it: connect, promote, reconnect.
+ * A connection's scope follows its owner, never its minting client (#2578): a member's row made in
+ * a space is org-scoped (`space_id` NULL, the space it was made in kept as `origin_space_id`)
+ * whatever client minted it, an end user's row serves its space. The client bounds where the row
+ * is served (its reach), not what scope it carries, so a client that does not reach the space
+ * cannot mint a connection there. Every write path keeps it: connect and reconnect.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
-import { and, eq, isNotNull, isNull, not, or, sql } from "drizzle-orm";
-import { integrationConnections as ic, integrationOauthClients } from "@appstrate/db/schema";
+import { and, eq, isNotNull, isNull, or } from "drizzle-orm";
+import { integrationConnections as ic } from "@appstrate/db/schema";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { seedEndUser, seedPackage, seedSpace } from "../../helpers/seed.ts";
 import {
-  promoteIntegrationOAuthClient,
-  saveIntegrationConnection,
-} from "../../../src/services/integration-connections.ts";
+  WHOLE_ORG_ACCESS,
+  seedEndUser,
+  seedOAuthClient,
+  seedPackage,
+  seedSpace,
+} from "../../helpers/seed.ts";
+import { saveIntegrationConnection } from "../../../src/services/integration-connections.ts";
 import type { Actor } from "../../../src/lib/actor.ts";
 import type { SpaceScope } from "../../../src/lib/scope.ts";
 
@@ -23,23 +28,21 @@ const INTEGRATION = "@orga/probe";
 const AUTH_KEY = "oauth";
 const SYSTEM_ID = "probe-system";
 
-/** Rows whose scope is not their minting client's tier. */
+/** Rows whose scope is not their owner's: a member's row bound to a space, an end user's row bound to none. */
 async function scopeViolations(): Promise<string[]> {
-  const o = integrationOauthClients;
-  const spaceClient = sql`EXISTS (SELECT 1 FROM ${o} WHERE ${o.id}::text = ${ic.clientRef} AND ${o.spaceId} IS NOT NULL)`;
   const rows = await db
     .select({ id: ic.id })
     .from(ic)
     .where(
       or(
-        and(isNull(ic.spaceId), or(isNotNull(ic.endUserId), spaceClient)),
-        and(isNotNull(ic.spaceId), isNotNull(ic.userId), not(spaceClient)),
+        and(isNull(ic.spaceId), isNotNull(ic.endUserId)),
+        and(isNotNull(ic.spaceId), isNotNull(ic.userId)),
       ),
     );
   return rows.map((row) => row.id);
 }
 
-describe("connection scope = minting client tier", () => {
+describe("connection scope follows the owner; the client bounds where it serves", () => {
   let ctx: TestContext;
   let spaceA: SpaceScope;
   let spaceB: SpaceScope;
@@ -52,23 +55,21 @@ describe("connection scope = minting client tier", () => {
     const b = await seedSpace({ orgId: ctx.orgId, name: "B" });
     spaceB = { orgId: ctx.orgId, spaceId: b.id };
     member = { type: "user", id: ctx.user.id };
-    await seedPackage({ id: INTEGRATION, orgId: ctx.orgId, type: "integration", source: "local" });
+    // Homed in a third space, so a client can reach A or B alone.
+    const home = await seedSpace({ orgId: ctx.orgId, name: "Home" });
+    await seedPackage({
+      id: INTEGRATION,
+      orgId: ctx.orgId,
+      homeSpaceId: home.id,
+      type: "integration",
+      source: "local",
+    });
   });
 
-  async function seedClient(spaceId: string | null, clientId: string): Promise<string> {
-    const [row] = await db
-      .insert(integrationOauthClients)
-      .values({
-        orgId: ctx.orgId,
-        spaceId,
-        integrationId: INTEGRATION,
-        authKey: AUTH_KEY,
-        clientId,
-        clientSecretEncrypted: "unused",
-      })
-      .returning({ id: integrationOauthClients.id });
-    return row!.id;
-  }
+  const client = (
+    spec: Parameters<typeof seedOAuthClient>[0] extends infer O ? Partial<O> : never,
+  ) =>
+    seedOAuthClient({ orgId: ctx.orgId, integrationId: INTEGRATION, authKey: AUTH_KEY, ...spec });
 
   function connect(
     scope: SpaceScope,
@@ -87,45 +88,74 @@ describe("connection scope = minting client tier", () => {
     });
   }
 
-  it("holds across connect, promote and reconnect", async () => {
-    const orgClient = await seedClient(null, "org-client");
-    const spaceClientA = await seedClient(spaceA.spaceId, "space-a");
-    const spaceClientB = await seedClient(spaceB.spaceId, "space-b");
+  it("a member's connection is org-scoped whatever client minted it", async () => {
+    const wholeOrg = await client({ access: WHOLE_ORG_ACCESS, isDefault: true });
+    const onlyA = await client({ access: { spaceIds: [spaceA.spaceId] } });
+    const onlyB = await client({ access: { spaceIds: [spaceB.spaceId] } });
     const endUser = await seedEndUser({ orgId: ctx.orgId, spaceId: spaceA.spaceId });
 
-    expect((await connect(spaceA, member, SYSTEM_ID)).scope).toBe("org");
-    expect((await connect(spaceA, member, orgClient)).scope).toBe("org");
-    expect((await connect(spaceA, member)).scope).toBe("org");
-    expect((await connect(spaceB, member, SYSTEM_ID)).scope).toBe("org");
-    const spaceRow = await connect(spaceA, member, spaceClientA);
-    expect(spaceRow.scope).toBe("space");
+    for (const [scope, ref] of [
+      [spaceA, SYSTEM_ID],
+      [spaceA, wholeOrg],
+      [spaceA, undefined],
+      [spaceB, SYSTEM_ID],
+      [spaceA, onlyA],
+      [spaceB, onlyB],
+    ] as const) {
+      const row = await connect(scope, member, ref);
+      expect(row.scope, `${scope.spaceId} ${ref}`).toBe("org");
+    }
     expect((await connect(spaceA, { type: "end_user", id: endUser.id }, SYSTEM_ID)).scope).toBe(
       "space",
     );
-    const promoted = await connect(spaceB, member, spaceClientB);
     expect(await scopeViolations()).toEqual([]);
+    const [row] = await db
+      .select()
+      .from(ic)
+      .where(and(isNotNull(ic.clientRef), eq(ic.clientRef, onlyB)));
+    expect(row).toMatchObject({ originSpaceId: spaceB.spaceId, spaceId: null });
+  });
 
-    await promoteIntegrationOAuthClient(spaceB, INTEGRATION, spaceClientB);
-    const [widened] = await db.select().from(ic).where(eq(ic.id, promoted.id));
-    expect(widened).toMatchObject({ spaceId: null, originSpaceId: spaceB.spaceId });
-    expect(await scopeViolations()).toEqual([]);
+  it("a reconnect through another client keeps the scope and restamps the client", async () => {
+    const onlyA = await client({ access: { spaceIds: [spaceA.spaceId] } });
+    const wholeOrg = await client({ access: WHOLE_ORG_ACCESS, isDefault: true });
+    const first = await connect(spaceA, member, onlyA);
+    expect(first.scope).toBe("org");
 
-    const reconnected = await connect(spaceA, member, SYSTEM_ID, spaceRow.id);
-    expect(reconnected).toMatchObject({ scope: "org", spaceId: null });
-    const [reconnectedRow] = await db.select().from(ic).where(eq(ic.id, reconnected.id));
-    expect(reconnectedRow).toMatchObject({ originSpaceId: spaceA.spaceId });
+    const reconnected = await connect(spaceA, member, wholeOrg, first.id);
+    expect(reconnected).toMatchObject({ id: first.id, scope: "org", spaceId: null });
+    const [row] = await db.select().from(ic).where(eq(ic.id, first.id));
+    expect(row).toMatchObject({
+      spaceId: null,
+      clientRef: wholeOrg,
+      originSpaceId: spaceA.spaceId,
+    });
     expect(await scopeViolations()).toEqual([]);
   });
 
-  it("refuses to narrow an org row to a space client on reconnect", async () => {
-    const orgRow = await connect(spaceA, member, SYSTEM_ID);
-    const spaceClientA = await seedClient(spaceA.spaceId, "space-a");
-
-    await expect(connect(spaceA, member, spaceClientA, orgRow.id)).rejects.toMatchObject({
+  it("a client that does not reach the space cannot mint a connection there (409 client_reach_too_narrow)", async () => {
+    const onlyB = await client({ access: { spaceIds: [spaceB.spaceId] } });
+    await expect(connect(spaceA, member, onlyB)).rejects.toMatchObject({
       status: 409,
-      code: "connection_scope_narrowing",
+      code: "client_reach_too_narrow",
+      extensions: { space_ids: [spaceA.spaceId] },
     });
-    const [row] = await db.select().from(ic).where(eq(ic.id, orgRow.id));
-    expect(row).toMatchObject({ spaceId: null, clientRef: SYSTEM_ID });
+    expect(await db.select().from(ic)).toHaveLength(0);
+
+    // The same client mints in the space it reaches.
+    expect((await connect(spaceB, member, onlyB)).scope).toBe("org");
+  });
+
+  it("refuses restamping an org-scoped connection through a client that misses a space it is used in", async () => {
+    const onlyA = await client({ access: { spaceIds: [spaceA.spaceId] } });
+    const onlyB = await client({ access: { spaceIds: [spaceB.spaceId] } });
+    const row = await connect(spaceA, member, onlyA);
+
+    await expect(connect(spaceA, member, onlyB, row.id)).rejects.toMatchObject({
+      status: 409,
+      code: "client_reach_too_narrow",
+    });
+    const [after] = await db.select().from(ic).where(eq(ic.id, row.id));
+    expect(after).toMatchObject({ spaceId: null, clientRef: onlyA });
   });
 });

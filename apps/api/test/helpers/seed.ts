@@ -15,6 +15,7 @@ import { prefixedId, SPACE_ID_RE } from "@appstrate/db/ids";
 import {
   packages,
   integrationOauthClients,
+  integrationOauthClientSpaces,
   orgPackageOffers,
   spacePackages,
   runs,
@@ -32,7 +33,7 @@ import {
   spaceRoles,
   user as userTable,
 } from "@appstrate/db/schema";
-import type { ModelConfigProvidedBy, OrgOfferMode } from "@appstrate/db/schema";
+import type { ModelConfigProvidedBy } from "@appstrate/db/schema";
 import { and, eq, sql, type InferInsertModel, type InferSelectModel } from "drizzle-orm";
 import { zipArtifact } from "@appstrate/core/zip";
 import type { CredentialDeathCause } from "@appstrate/core/sidecar-types";
@@ -208,15 +209,26 @@ export async function spaceClientChoice(
   return row?.choices[authKey];
 }
 
+/** A seeded client's reach: the two axes and the chosen team spaces. */
+export interface SeedClientAccess {
+  allPersonalSpaces?: boolean;
+  allTeamSpaces?: boolean;
+  spaceIds?: string[];
+}
+
+/** Every space of the organization, present and future: what an org default and a machine client reach. */
+export const WHOLE_ORG_ACCESS = { allPersonalSpaces: true, allTeamSpaces: true } as const;
+
 /**
- * Insert an integration OAuth client row directly; returns its id. `spaceId: null` is an org row.
- * `isDefault` makes it its tier's default as the platform stores one: the `is_default` flag on an
- * org row, the space's choice (`seedSpaceClientChoice`) for a space row — never the flag there.
- * `systemClientRef` adopts a platform client: no credential of its own is stored.
+ * Insert an integration OAuth client row directly; returns its id. It reaches its integration's
+ * home plus `access` (the home alone by default; {@link WHOLE_ORG_ACCESS} for every space).
+ * `isDefault` makes it a default as the platform stores one: the org's `is_default` flag for a
+ * client reaching every space, else the choice of the integration's home (the org's default space
+ * for a homeless integration). `systemClientRef` adopts a platform client: no credential of its own.
  */
 export async function seedOAuthClient(opts: {
   orgId: string;
-  spaceId: string | null;
+  access?: SeedClientAccess;
   integrationId: string;
   authKey: string;
   /** Ignored for an adoption, which stores no `client_id` (NULL). */
@@ -235,11 +247,15 @@ export async function seedOAuthClient(opts: {
   const adopts = opts.systemClientRef !== undefined;
   const clientId = adopts ? null : (opts.clientId ?? `client-${crypto.randomUUID()}`);
   const secret = opts.clientSecret === undefined ? `${clientId}-secret` : opts.clientSecret;
+  const allPersonalSpaces = opts.access?.allPersonalSpaces ?? false;
+  const allTeamSpaces = opts.access?.allTeamSpaces ?? false;
+  const everywhere = allPersonalSpaces && allTeamSpaces;
   const [row] = await db
     .insert(integrationOauthClients)
     .values({
       orgId: opts.orgId,
-      spaceId: opts.spaceId,
+      allPersonalSpaces,
+      allTeamSpaces,
       integrationId: opts.integrationId,
       authKey: opts.authKey,
       clientId,
@@ -247,7 +263,7 @@ export async function seedOAuthClient(opts: {
         opts.clientSecretEncrypted ??
         (adopts || secret === null ? "" : encryptCredentials({ client_secret: secret })),
       ...(adopts ? { systemClientRef: opts.systemClientRef } : {}),
-      isDefault: opts.spaceId === null && (opts.isDefault ?? false),
+      isDefault: everywhere && (opts.isDefault ?? false),
       autoProvisioned: opts.autoProvisioned ?? false,
       ...(opts.tokenEndpointAuthMethod !== undefined
         ? { tokenEndpointAuthMethod: opts.tokenEndpointAuthMethod }
@@ -256,19 +272,40 @@ export async function seedOAuthClient(opts: {
       ...(opts.issuer !== undefined ? { issuer: opts.issuer } : {}),
     })
     .returning({ id: integrationOauthClients.id });
-  if (opts.spaceId !== null && opts.isDefault) {
-    await seedSpaceClientChoice(opts.spaceId, opts.integrationId, opts.authKey, row!.id);
+  const spaceIds = allTeamSpaces ? [] : (opts.access?.spaceIds ?? []);
+  if (spaceIds.length > 0) {
+    await db
+      .insert(integrationOauthClientSpaces)
+      .values(spaceIds.map((spaceId) => ({ clientId: row!.id, spaceId, orgId: opts.orgId })));
+  }
+  if (!everywhere && opts.isDefault) {
+    const [pkg] = await db
+      .select({ homeSpaceId: packages.homeSpaceId })
+      .from(packages)
+      .where(eq(packages.id, opts.integrationId));
+    const choiceSpaceId = pkg?.homeSpaceId ?? (await defaultSpaceIdOf(opts.orgId));
+    if (!choiceSpaceId) throw new Error(`org ${opts.orgId} has no default space`);
+    await seedSpaceClientChoice(choiceSpaceId, opts.integrationId, opts.authKey, row!.id);
   }
   return row!.id;
 }
 
-/** Offer a package to its organization (`org_package_offers`) in `mode`, bypassing the door. */
+/**
+ * Offer a package to its organization (`org_package_offers`), bypassing the door. `reach`
+ * defaults to everywhere (every personal space, every team space).
+ */
 export async function seedOrgOffer(
   orgId: string,
   packageId: string,
-  mode: OrgOfferMode,
+  reach: { allPersonalSpaces: boolean; allTeamSpaces: boolean } = {
+    allPersonalSpaces: true,
+    allTeamSpaces: true,
+  },
 ): Promise<void> {
-  await db.insert(orgPackageOffers).values({ orgId, packageId, mode }).onConflictDoNothing();
+  await db
+    .insert(orgPackageOffers)
+    .values({ orgId, packageId, ...reach })
+    .onConflictDoNothing();
 }
 
 /**

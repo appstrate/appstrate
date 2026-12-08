@@ -10,6 +10,8 @@
 
 import { describe, expect, it } from "bun:test";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
+import { libraryItem } from "../../../test/library-item.ts";
+import type { LibraryPackageItem } from "../../../hooks/use-library.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
@@ -30,7 +32,7 @@ const AVAILABILITY = {
   via: "shared",
   state: "active",
   shared_by: { user_id: "u_2", name: "Ada" },
-  org_offer: null,
+  access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
   org_offerable: false,
   active_by_default: false,
 };
@@ -83,13 +85,43 @@ function renderOverview(
     overview = false,
     spaceIds,
     detail = DETAIL,
-  }: { overview?: boolean; spaceIds?: string[]; detail?: IntegrationDetailWire } = {},
+    entry = {},
+  }: {
+    overview?: boolean;
+    spaceIds?: string[];
+    detail?: IntegrationDetailWire;
+    /** Offer overrides of the library entry the audience row reads; the availability repeats them. */
+    entry?: Partial<Pick<LibraryPackageItem, "access" | "org_offerable" | "active_by_default">>;
+  } = {},
 ): string {
   const queryClient = memberSpaceClient([
     testSpace("spc_a", ["integrations:read"], "Studio"),
     testSpace("spc_b", ["integrations:read"], "Coffre"),
   ]);
   queryClient.setQueryData(["get", "/api/me/connections", {}], MY_CONNECTIONS);
+  queryClient.setQueryData(
+    ["get", "/api/library", { params: { header: { "X-Org-Id": ORG_ID } } }],
+    {
+      spaces: [],
+      packages: {
+        agent: [],
+        skill: [],
+        integration: [
+          libraryItem({
+            id: "@acme/gmail",
+            type: "integration",
+            name: "Gmail",
+            home_space_id: "spc_b",
+            home_writable: false,
+            home_shareable: false,
+            org_offerable: false,
+            placements: [],
+            ...entry,
+          }),
+        ],
+      },
+    },
+  );
   queryClient.setQueryData(agentsKeys.list(ORG_ID, SPACE_ID), [
     { id: "@acme/here", display_name: "Ici" },
     { id: "@acme/unrelated", display_name: "Sans rapport" },
@@ -97,7 +129,10 @@ function renderOverview(
   return renderInSpace(
     <IntegrationOverview
       packageId="@acme/gmail"
-      detail={detail}
+      detail={{
+        ...detail,
+        availability: detail.availability && { ...detail.availability, ...entry },
+      }}
       spaceIds={spaceIds}
       dependentIds={dependentIds}
       onOpenConnections={() => {}}
@@ -170,12 +205,6 @@ describe("the integration overview", () => {
 
   describe("the availability card", () => {
     const t = i18nModule.default.getFixedT("fr", "settings");
-    const withAvailability = (patch: Record<string, unknown>) =>
-      ({
-        ...DETAIL,
-        availability: { ...AVAILABILITY, ...patch },
-      }) as unknown as IntegrationDetailWire;
-
     it("says how the working space got the integration", () => {
       const html = renderOverview([]);
       expect(html).toContain(t("packages.availability.title"));
@@ -191,10 +220,13 @@ describe("the integration overview", () => {
 
     it("draws the offer row only when the offer stands or the reader may change it", () => {
       const none = renderOverview([]);
-      expect(none).not.toContain(t("catalogue.orgOffer.label"));
-      for (const patch of [{ org_offerable: true }, { org_offer: "on_by_default" }]) {
-        const html = renderOverview([], { detail: withAvailability(patch) });
-        expect(html).toContain(t("catalogue.orgOffer.label"));
+      expect(none).not.toContain(t("audience.label"));
+      for (const patch of [
+        { org_offerable: true },
+        { access: { all_personal_spaces: true, all_team_spaces: true, space_ids: [] } },
+      ]) {
+        const html = renderOverview([], { entry: patch });
+        expect(html).toContain(t("audience.label"));
       }
     });
   });

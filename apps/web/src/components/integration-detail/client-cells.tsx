@@ -2,10 +2,11 @@
 
 import { useTranslation } from "react-i18next";
 import { Badge } from "@appstrate/ui/components/badge";
-import { CellEmpty } from "../table-cells";
+import { CellEmpty, CellText } from "../table-cells";
+import { SkeletonLine } from "../skeleton-line";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import type { ClientRow, DefaultBadge } from "../../lib/integration-clients";
+import { reachSummaryText } from "../../lib/reach-summary";
 
 /** A space's badge in the « Par défaut dans » column; the working space's carries the success tint. */
 function SpaceDefaultBadge({ spaceId, working }: { spaceId: string; working: boolean }) {
@@ -45,22 +46,36 @@ export function DefaultInCell({
   );
 }
 
-/** « 3 connexions dans l'organisation » for a row the org list counts, « 2 connexions dans <espace> » otherwise. */
+/**
+ * Where the client serves: the one summary of `reach-summary`, or its source when the platform
+ * provides it. With an empty access it serves its integration's home alone, or nowhere when the
+ * integration has none (a platform integration); a skeleton while that is not known yet.
+ */
+export function AccessCell({ row, homed }: { row: ClientRow; homed: boolean | undefined }) {
+  const { t } = useTranslation("settings");
+  const whenEmpty =
+    homed === undefined
+      ? ""
+      : t(homed ? "integration.clients.reach.homeOnly" : "integration.clients.reach.none");
+  const text = row.client.auto_provisioned
+    ? t("source.autoProvisioned")
+    : reachSummaryText(t, row.client.access, whenEmpty);
+  return (
+    <span className="min-w-0" data-testid={`oauth-client-access-${row.client.client_ref}`}>
+      {text ? <CellText title={text}>{text}</CellText> : <SkeletonLine className="w-24 text-sm" />}
+    </span>
+  );
+}
+
+/** The connections the client minted, in the whole organization. */
 export function ConnectionsCell({ row }: { row: ClientRow }) {
   const { t } = useTranslation("settings");
-  const spaceName = useSpaceLabelOf()(useCurrentSpaceId());
-  const text = row.inOrgList
-    ? t("integration.clients.connectionsInOrg", { count: row.connectionCount })
-    : t("integration.clients.connectionsInSpace", {
-        count: row.connectionCount,
-        space: spaceName ?? t("integration.clients.thisSpace"),
-      });
   return (
     <span
       className="text-muted-foreground text-xs tabular-nums"
       data-testid={`oauth-client-connections-${row.client.client_ref}`}
     >
-      {text}
+      {t("integration.clients.connectionsInOrg", { count: row.client.connection_count })}
     </span>
   );
 }

@@ -23,7 +23,8 @@ import type { AppEnv } from "../../../src/types/index.ts";
 import { ApiError } from "../../../src/lib/errors.ts";
 import { loadSpaceAccess, type SpaceContextRow } from "../../../src/lib/space-lookup.ts";
 import { applySpacePermissions } from "../../../src/middleware/space-context.ts";
-import { listSpacesForPrincipal, updateSpace } from "../../../src/services/spaces.ts";
+import { listSpacesForPrincipal } from "../../../src/services/space-lookup.ts";
+import { updateSpace } from "../../../src/services/spaces.ts";
 import { listSpaceMembers } from "../../../src/services/space-members.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import {

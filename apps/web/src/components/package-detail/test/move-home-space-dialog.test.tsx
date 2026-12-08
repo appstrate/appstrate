@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The move dialog's schedule line: said only once known, and following the "keep" checkbox. */
+/**
+ * The move dialog's schedule line: said only once known, and following the "keep" checkbox; and
+ * the line on an integration's OAuth clients, following that checkbox and the kind of space left.
+ */
 
 import { describe, expect, it } from "bun:test";
 import { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
-import { PreviousHomeSchedules } from "../move-home-space-dialog.tsx";
+import { ClientsFollowOwner, PreviousHomeSchedules } from "../move-home-space-dialog.tsx";
 
 await i18nReady;
 
@@ -37,5 +40,31 @@ describe("PreviousHomeSchedules", () => {
 
   it("renders nothing when not applicable", () => {
     expect(render(<PreviousHomeSchedules state={null} keep space="Marketing" />)).toBe("");
+  });
+});
+
+describe("ClientsFollowOwner", () => {
+  const props = { type: "integration", space: "Marketing" } as const;
+
+  it("says the clients stay in place in a team space kept, and also serve the new owner", () => {
+    const html = render(<ClientsFollowOwner {...props} keep team />);
+    expect(html).toContain("restent en place dans « Marketing »");
+    expect(html).toContain("servent aussi chez le nouveau propriétaire");
+  });
+
+  it("says the clients follow the new owner when the previous home is released", () => {
+    const html = render(<ClientsFollowOwner {...props} keep={false} team />);
+    expect(html).toContain("suivent le nouveau propriétaire et ne servent plus dans « Marketing »");
+  });
+
+  it("says the clients follow the new owner from a personal space, kept or not", () => {
+    // A personal space outside its home takes the offer only: no client stays there by choice.
+    const kept = render(<ClientsFollowOwner {...props} keep team={false} />);
+    expect(kept).toBe(render(<ClientsFollowOwner {...props} keep={false} team={false} />));
+    expect(kept).toContain("suivent le nouveau propriétaire");
+  });
+
+  it("says nothing for a package with no OAuth client", () => {
+    expect(render(<ClientsFollowOwner type="agent" keep team space="Marketing" />)).toBe("");
   });
 });

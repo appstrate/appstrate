@@ -19,7 +19,6 @@ import { AvailabilityCard, AvailabilityCardSkeleton } from "./availability-card"
 export function PackageOverview({
   packageId,
   type,
-  name,
   availability,
   catalogueVersion,
   content,
@@ -30,7 +29,6 @@ export function PackageOverview({
 }: {
   packageId: string;
   type: PackageType;
-  name: string;
   availability: PackageAvailability | undefined;
   /** The version the card's catalogue link opens on, as the actions menu (`catalogueVersionFor`). */
   catalogueVersion?: string;
@@ -51,7 +49,6 @@ export function PackageOverview({
         <AvailabilityCard
           type={type}
           packageId={packageId}
-          name={name}
           availability={availability}
           catalogueVersion={catalogueVersion}
         />

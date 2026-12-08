@@ -1,59 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Per-space rows graded by what the reader may do: readonly (switch nowhere), single (one line
-// with its switch), table (one row per space). Pure: the sheet renders through a portal.
-
-import { placementIn, type CataloguePlacement, type PlacementState } from "./catalogue-placement";
-import type { ActivationGate, ActivationRefusal } from "./catalogue-gates";
-
-export interface SheetSpaceRow {
-  id: string;
-  name: string;
-  state: PlacementState | null;
-  /** Where it is edited. */
-  home: boolean;
-  /** Placed by someone else and not switched on: switching it on is the consent. */
-  shared: boolean;
-  sharedBy: string | null;
-  mayToggle: boolean;
-  refusal: ActivationRefusal | null;
-}
-
-export type SheetSpaceMode = "readonly" | "single" | "table";
-
-export function sheetSpaceRows(
-  placement: CataloguePlacement,
-  spaces: readonly { id: string; name: string }[],
-  gateOf: (spaceId: string, next: boolean) => ActivationGate,
-  /** Its row comes first: it is the one they act on. */
-  currentSpaceId?: string | null,
-): SheetSpaceRow[] {
-  const ordered = currentSpaceId
-    ? [
-        ...spaces.filter((space) => space.id === currentSpaceId),
-        ...spaces.filter((space) => space.id !== currentSpaceId),
-      ]
-    : spaces;
-  return ordered.map((space) => {
-    const state = placementIn(placement, space.id);
-    const gate = gateOf(space.id, state !== "active");
-    return {
-      id: space.id,
-      name: space.name,
-      state,
-      home: placement.homeSpaceId === space.id,
-      shared: space.id in placement.sharedBy,
-      sharedBy: placement.sharedBy[space.id] ?? null,
-      mayToggle: gate.allowed,
-      refusal: gate.refusal,
-    };
-  });
-}
-
-export function sheetSpaceMode(rows: readonly SheetSpaceRow[]): SheetSpaceMode {
-  if (!rows.some((row) => row.mayToggle)) return "readonly";
-  return rows.length === 1 ? "single" : "table";
-}
+// The catalogue sheet's pure reads (the sheet renders through a portal).
 
 /**
  * What the sheet says about a version the address pinned: `missing` when the

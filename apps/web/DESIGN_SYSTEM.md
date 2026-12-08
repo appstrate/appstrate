@@ -245,7 +245,14 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    a space selected, « X dans {space} » when the mode leaves one space, « X dans… » when it asks
    (the trigger is then the menu of the spaces), and no entry when none grants it. Build it with
    `components/space-deed.ts`, and never twice on one page: an integration's « Activer » is its
-   header button, not a menu entry. A space is named with `SpaceName`/`SpaceNameOf`, several with
+   header button, not a menu entry. Placing a package (activate, deactivate, remove) is not one in
+   « Tous les espaces »: there every placement deed opens « Accès » (« Gérer l'accès… »), which
+   decides every space at once: under « Tous les espaces d'équipe » it keeps the list, each space
+   switched on or off there, with no add nor remove. A reader without the home's share acts per
+   space: their « Retirer » withdraws that one placement (`DELETE …/shares/{spaceId}`), never
+   through the access. That dialog opens on the package's owner, read-only (its home space and
+   who may edit it), then who uses it; « Changer de propriétaire… » in the « Actions » menu, for a
+   reader who may move it, opens `MoveHomeSpaceDialog`. A space is named with `SpaceName`/`SpaceNameOf`, several with
    `SpaceTileStack`; the integrations an agent connects to, on its card, its row or a run's line in the chat, with
    `IntegrationLogoStack` (`@appstrate/ui/components/integration-logo-stack`). Both are `TileStack`
    (`@appstrate/ui/components/tile-stack`), the one overlapping
@@ -367,11 +374,12 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
 - **An auth's default OAuth client** (`DefaultClientField`,
   `integration-detail/default-client-field.tsx`): two select fields above the clients table,
   applied at once with `SaveFeedback`. The space's (« Client par défaut de cet espace »: its own
-  pick, or « Hériter de l’organisation (client) ») shows only inside that space, never in « Tous
-  les espaces »; the organization's sits in its own `SettingsGroup` for whoever holds
-  `org-integrations:configure`. A choice the server would refuse stays listed, disabled, its label
-  saying why (« Hériter de l’organisation (aucun client par défaut) »); a stored default that can
-  no longer be chosen stays listed, disabled, under its name and « Indisponible », never as its id.
+  pick, or « Automatique (client) », the client the server resolves without a pick, read from the
+  list's `automatic`: the organization default reaching the space, else its one reaching client,
+  else none, which an administrator must choose) shows only inside that space, never in « Tous les
+  espaces »; the organization's sits in its own `SettingsGroup` for whoever holds
+  `org-integrations:configure`. A stored default that can no longer be chosen stays listed,
+  disabled, under its name and « Indisponible », never as its id.
   Picking a default never moves a row of the table.
 - **Choosing connections: text plus a modal, two lists of boxes.** No menu of modes.
   - the **agent's** and a **schedule's** Connexions (`IntegrationConnectionPicker`, fed by the
@@ -433,35 +441,40 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   of each of them (`retryDecision`).
 
 - **Connection use and sharing** occupy separate table columns: Use is a read-only scope badge
-  naming multi-space or single-space use by the owner; Sharing holds the access picker ("Only you",
-  "N spaces" or "All spaces"). The sharing control stays visible on narrow tables;
-  the usage column waits for room. The member-access explanation is visible in the popover.
-  Sharing with all team spaces uses an "All spaces" checkbox that includes future team spaces.
-  While checked, it hides the individual-space list; unchecking reveals the current selection
-  for editing and stops all-spaces sharing. Any effective withdrawal switches the backend to
-  specific-space sharing in the same transaction;
-  there is no intermediate mode or client-side comparison of space lists. Only an organization
-  administrator owning an org-scoped connection may consent; personal spaces stay private.
-  Sharing targets only team spaces; personal spaces are excluded from the picker and refused by
-  the backend. Stopping all-spaces sharing keeps existing shares.
+  naming multi-space or single-space use by the owner; Sharing holds the access picker. The
+  sharing control stays visible on narrow tables; the usage column waits for room. The
+  member-access explanation is visible in the popover. The popover edits a draft of the share
+  with `ReachEditor` (team axis only: a connection never reaches personal spaces by share): the
+  radio « Tous les espaces d'équipe » (the current and the future ones) or « Seulement ceux
+  choisis », which reveals the list of spaces to tick. « Enregistrer » writes the whole state in
+  one `PUT …/access`, and stays disabled while the draft equals what is stored. Choosing « Tous les
+  espaces d'équipe » empties the chosen list; leaving it pre-ticks every team space the STORED axis
+  reached (`accessAfterAxis`), so nothing is lost until unticked. A save that takes the connection
+  away from a space is confirmed first (`useNarrowingGate`: `ReachNarrowingConfirm` names the
+  spaces, and a sentence says that the schedules using it there are disabled). A refused save
+  (`connection_pinned`) keeps the popover and its draft open and shows the refusal beneath the picker. The trigger summarises the reach with `reachSummaryText` (« Tous les espaces
+  d'équipe », « N espaces d'équipe », « Vous uniquement » when it reaches nothing). Only an
+  organization administrator owning an org-scoped connection may choose the axis. Sharing targets only team
+  spaces; personal spaces are excluded from the picker and refused by the backend.
 
 ## 5. Choosing a value
 
-| Need                                                                 | Component                                                                                                                                                                                                                                                                                                                                                                                   |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A handful of options                                                 | `Select`                                                                                                                                                                                                                                                                                                                                                                                    |
-| Many options, or options worth searching (time zones, people, icons) | combobox: `Popover` + `Command`: `TimezoneSelect`, `ActorSelect`, the icon picker in `agent-editor/agent-appearance-fields.tsx`                                                                                                                                                                                                                                                             |
-| Several of a small set (weekdays)                                    | `ToggleGroup multiple` (in `FrequencyComposer`)                                                                                                                                                                                                                                                                                                                                             |
-| One value, alternative editors (an icon: Lucide, emoji, image)       | `Tabs`, one editor per tab (`AppearancePicker`); never a `ToggleGroup`, which does not switch panels                                                                                                                                                                                                                                                                                        |
-| On / off                                                             | `Switch` (a `SettingRow` `toggle`)                                                                                                                                                                                                                                                                                                                                                          |
-| Several of a long set (scopes, permissions)                          | `ScopeMultiSelect` (`components/scope-multi-select.tsx`, a searchable multi combobox grouped by resource, with a count and an all / none shortcut)                                                                                                                                                                                                                                          |
-| A model (agent, schedule, run with options, chat)                    | `ModelSelect` (`components/model-select.tsx`, over `ModelPicker` of `packages/ui/src/components/model-picker.tsx`): the one list, in a Popover + Command, grouped by who pays (see below). Never a `Select` of models, never a flat list. The groups are `groupModelsForPicker` (`packages/ui/src/components/model-picker-groups.ts`), the chat's composer draws the same `ModelPickerList` |
-| The scopes of an oauth2 connection or of a permission set            | `ScopeComposer` (`integration-detail/scope-composer.tsx`): ONE component for the connect dialog (`mode="connect"`, which adds the organization's sets as a group) and the permission set editor (`mode="scopeSet"`): tools and agents on the left, the requested permissions on the right, which stay tickable by hand. Never a second scope picker                                         |
-| Which connections of one integration                                 | The connections cell and `ConnectionPickerModal` (`integration-connect/`), or `ConnectionCheckboxList` for a set an admin imposes: section 4. Never a menu of modes                                                                                                                                                                                                                         |
-| A time                                                               | `TimeField` (`components/time-field.tsx`): hour and minute selects, a period select only where the app's language counts in 12 hours. Never `Input type="time"`: the browser draws it in ITS locale, not the app's                                                                                                                                                                          |
-| A schedule's rhythm                                                  | `FrequencyComposer` (`components/frequency-composer.tsx`; the cron model is `lib/cron-frequency.ts`), never raw presets                                                                                                                                                                                                                                                                     |
-| A value to copy exactly (endpoint, redirect URI)                     | `CopyBlock` (`components/copy-block.tsx`); programmatic copies go through `useCopyToClipboard`                                                                                                                                                                                                                                                                                              |
-| A secret shown once                                                  | `SecretRevealModal`                                                                                                                                                                                                                                                                                                                                                                         |
+| Need                                                                                 | Component                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A handful of options                                                                 | `Select`                                                                                                                                                                                                                                                                                                                                                                                    |
+| Many options, or options worth searching (time zones, people, icons)                 | combobox: `Popover` + `Command`: `TimezoneSelect`, `ActorSelect`, the icon picker in `agent-editor/agent-appearance-fields.tsx`                                                                                                                                                                                                                                                             |
+| Several of a small set (weekdays)                                                    | `ToggleGroup multiple` (in `FrequencyComposer`)                                                                                                                                                                                                                                                                                                                                             |
+| One value, alternative editors (an icon: Lucide, emoji, image)                       | `Tabs`, one editor per tab (`AppearancePicker`); never a `ToggleGroup`, which does not switch panels                                                                                                                                                                                                                                                                                        |
+| On / off                                                                             | `Switch` (a `SettingRow` `toggle`)                                                                                                                                                                                                                                                                                                                                                          |
+| Several of a long set (scopes, permissions)                                          | `ScopeMultiSelect` (`components/scope-multi-select.tsx`, a searchable multi combobox grouped by resource, with a count and an all / none shortcut)                                                                                                                                                                                                                                          |
+| A model (agent, schedule, run with options, chat)                                    | `ModelSelect` (`components/model-select.tsx`, over `ModelPicker` of `packages/ui/src/components/model-picker.tsx`): the one list, in a Popover + Command, grouped by who pays (see below). Never a `Select` of models, never a flat list. The groups are `groupModelsForPicker` (`packages/ui/src/components/model-picker-groups.ts`), the chat's composer draws the same `ModelPickerList` |
+| The scopes of an oauth2 connection or of a permission set                            | `ScopeComposer` (`integration-detail/scope-composer.tsx`): ONE component for the connect dialog (`mode="connect"`, which adds the organization's sets as a group) and the permission set editor (`mode="scopeSet"`): tools and agents on the left, the requested permissions on the right, which stay tickable by hand. Never a second scope picker                                         |
+| Which connections of one integration                                                 | The connections cell and `ConnectionPickerModal` (`integration-connect/`), or `ConnectionCheckboxList` for a set an admin imposes: section 4. Never a menu of modes                                                                                                                                                                                                                         |
+| Where something reaches (an offer, an OAuth client's access, a connection's sharing) | `ReachEditor` (`components/reach-editor.tsx`): the one editor of a reach, a personal-spaces axis where the subject has one and the team-spaces radio « Tous les espaces d'équipe » / « Seulement ceux choisis » with its list; its summary is `reachSummaryText` (`lib/reach-summary.ts`)                                                                                                   |
+| A time                                                                               | `TimeField` (`components/time-field.tsx`): hour and minute selects, a period select only where the app's language counts in 12 hours. Never `Input type="time"`: the browser draws it in ITS locale, not the app's                                                                                                                                                                          |
+| A schedule's rhythm                                                                  | `FrequencyComposer` (`components/frequency-composer.tsx`; the cron model is `lib/cron-frequency.ts`), never raw presets                                                                                                                                                                                                                                                                     |
+| A value to copy exactly (endpoint, redirect URI)                                     | `CopyBlock` (`components/copy-block.tsx`); programmatic copies go through `useCopyToClipboard`                                                                                                                                                                                                                                                                                              |
+| A secret shown once                                                                  | `SecretRevealModal`                                                                                                                                                                                                                                                                                                                                                                         |
 
 A `Select` never holds hundreds of entries.
 
@@ -744,8 +757,8 @@ surface that picks a model uses this component.
   phone becomes a bottom `Sheet` there (`notification-bell.tsx`).
 - **An action that needs a space it does not name** in « Tous les espaces » never asks in a
   dialog: with several eligible spaces its trigger is their menu (`SpaceChoiceDropdown`, or
-  `MenuAction.inSpaces`; the catalogue's « Ajouter à… » is the same menu), with one it acts there
-  (`useSpaceAction`). Its dialog passes `inSpace` to `Modal`/`FormModal`.
+  `MenuAction.inSpaces`), with one it acts there (`useSpaceAction`). Placing a package is the
+  exception (« Accès », see § 3). Its dialog passes `inSpace` to `Modal`/`FormModal`.
 - **Two kinds of modal, nothing in between.**
   - **State** (the default): a `useState` in the component that offers it, mounted
     while open (`{open && <FooModal onClose={() => setOpen(false)} />}`). Creations,
@@ -784,9 +797,10 @@ surface that picks a model uses this component.
 - **Choosing the OAuth client at connect** is an administrator's: for whoever may configure the
   target, with at least two usable clients, the field (`OAuthClientChoiceField`) stands above the
   scopes in the connect-scopes dialog, else in a `FormModal` of its own (`OAuthClientChoiceModal`)
-  opened before the popup, the default preselected. A member connects through the default with no
-  step; « Ajouter » (pending) and a row's « Reconnecter » (disabled) wait while an administrator's
-  client list loads.
+  opened before the popup, the default preselected. A member connects through the space list's
+  `default` with no step, and where none resolves « Ajouter une connexion » is disabled with the
+  reason; « Ajouter » (pending) waits while the client list loads, and a row's « Reconnecter »
+  (disabled) while an administrator's does.
 - **A queue to decide one by one** (the tools waiting for a review) is one state `Modal`, opened
   from a row (`rowAction`) or from the warning notice that counts the queue, never a stack of
   cards under the table. It follows its item by identity, not by position, keys its body on it

@@ -277,17 +277,21 @@ describe("GET /api/model-configs", () => {
     const schedule = (orgId: string, spaceId: string, packageId: string, userId: string) =>
       seedSchedule({ orgId, spaceId, packageId, userId, modelIdOverride: modelA.id });
     // No placement row: the activation rule decides, not "has a row".
-    const offered = await seedPackage({ orgId: owner.orgId, id: "@configs/offered" });
-    const onByDefault = await seedPackage({ orgId: owner.orgId, id: "@configs/default-on" });
+    const offeredToAdmins = await seedPackage({ orgId: owner.orgId, id: "@configs/admins" });
+    const offeredEverywhere = await seedPackage({ orgId: owner.orgId, id: "@configs/everywhere" });
     const system = await seedPackage({
       id: "@appstrate/system-agent",
       orgId: null,
       source: "system",
     });
-    await seedOrgOffer(owner.orgId, offered.id, "available"); // never switched on
-    await seedOrgOffer(owner.orgId, onByDefault.id, "on_by_default");
+    // Offered to the personal spaces only: it reaches none of the team spaces.
+    await seedOrgOffer(owner.orgId, offeredToAdmins.id, {
+      allPersonalSpaces: true,
+      allTeamSpaces: false,
+    });
+    await seedOrgOffer(owner.orgId, offeredEverywhere.id);
     const unplaced = await seedPackage({ orgId: owner.orgId, id: "@configs/unplaced" });
-    for (const pkg of [offered, onByDefault, system, unplaced])
+    for (const pkg of [offeredToAdmins, offeredEverywhere, system, unplaced])
       await schedule(owner.orgId, owner.defaultSpaceId, pkg.id, owner.user.id);
 
     // Another organization pointing at A's model id, by override and by pin: not A's.
@@ -296,7 +300,7 @@ describe("GET /api/model-configs", () => {
     await seedSpacePackage(other.defaultSpaceId, foreign.id, { modelId: modelA.id });
     await schedule(other.orgId, other.defaultSpaceId, foreign.id, other.user.id);
 
-    // Counted: the default-on offer and the system agent.
+    // Counted: the offer reaching every space and the system agent.
     expect((await list()).find((c) => c.id === a.id)).toMatchObject({
       pinned_agent_count: 0,
       pinned_schedule_count: 2,

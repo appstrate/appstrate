@@ -7,12 +7,11 @@
  *
  *   set -a && . ./.env && set +a && bun scripts/migration/0063-rename-default-scopes.ts [--apply]
  *
- * Run in the release window, before the app starts (backup first): the release refuses to boot
- * while a row remains (`PENDING_DATA_SCRIPTS`). Nothing reads `default_scopes`, so a connection on
- * such an auth would be requested without the scopes the field listed, and the next save of the
- * draft is refused (`findRetiredDefaultScopes`). Dry run by default (rolled back); `--apply`
- * commits. One transaction. Targets `DATABASE_URL` or `PGLITE_DATA_DIR`, exits 2 with neither
- * (`lib/database-target.ts`).
+ * Run after the image is installed and before the app starts (backup first), before upgrading past
+ * the floor `v1.0.0-beta.74`; nothing checks it at boot. Nothing reads `default_scopes`, so a
+ * connection on such an auth would be requested without the scopes the field listed. Dry run by
+ * default (rolled back); `--apply` commits. One transaction. Targets `DATABASE_URL` or
+ * `PGLITE_DATA_DIR`, exits 2 with neither (`lib/database-target.ts`).
  *
  * In `packages.draft_manifest` and `package_versions.manifest` of every integration that is not a
  * system package (the image ships those already migrated), each auth carrying `default_scopes`

@@ -12,7 +12,12 @@ import { orgPackageOffers, spacePackages } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { expectProblem } from "../../helpers/assertions.ts";
-import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
+import {
+  authHeaders,
+  createTestContext,
+  memberContext,
+  type TestContext,
+} from "../../helpers/auth.ts";
 import {
   seedPackage,
   seedPublishedVersion,
@@ -91,12 +96,17 @@ async function libraryEntry(
   return body.packages.integration.find((entry) => entry.id === id)!;
 }
 
-const offer = (id: string) =>
-  app.request(`/api/packages/${id}/org-offer`, {
+const setAccess = (id: string, allPersonalSpaces: boolean, allTeamSpaces: boolean) =>
+  app.request(`/api/packages/${id}/access`, {
     method: "PUT",
     headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-    body: JSON.stringify({ org_offer: "on_by_default" }),
+    body: JSON.stringify({
+      all_personal_spaces: allPersonalSpaces,
+      all_team_spaces: allTeamSpaces,
+      space_ids: [],
+    }),
   });
+const offer = (id: string, allTeamSpaces = true) => setAccess(id, true, allTeamSpaces);
 const deactivate = (id: string) =>
   app.request(`/api/spaces/${ctx.defaultSpaceId}/packages/${id}`, {
     method: "DELETE",
@@ -151,7 +161,7 @@ describe("a package active by default takes no offer", () => {
       org_offerable: true,
       active_by_default: false,
     });
-    expect((await offer(CATALOGUE)).status).toBe(201);
+    expect((await offer(CATALOGUE)).status).toBe(200);
   });
 
   it("treats an integration named in SYSTEM_INTEGRATIONS as an ordinary catalogue entry: inactive, offerable, offer accepted", async () => {
@@ -160,7 +170,7 @@ describe("a package active by default takes no offer", () => {
       org_offerable: true,
       active_by_default: false,
     });
-    expect((await offer(LISTED)).status).toBe(201);
+    expect((await offer(LISTED)).status).toBe(200);
     expect(await db.select().from(orgPackageOffers)).toHaveLength(1);
     // The offer places and activates it in every space, as for any catalogue integration.
     const entry = await libraryEntry(LISTED);
@@ -209,7 +219,7 @@ describe("an organization-published integration named in SYSTEM_INTEGRATIONS", (
       org_offerable: true,
       active_by_default: false,
     });
-    expect((await offer(ORG_LISTED)).status).toBe(201);
+    expect((await offer(ORG_LISTED)).status).toBe(200);
     expect(await db.select().from(orgPackageOffers)).toHaveLength(1);
 
     const seen = await libraryEntry(ORG_LISTED, second.id);
@@ -234,21 +244,24 @@ describe("an organization-published integration named in SYSTEM_INTEGRATIONS", (
       }) as unknown as Record<string, unknown>,
     });
     await seedPublishedVersion(ORG_LISTED, "1.0.0");
-    const second = await seedSpace({ orgId: ctx.orgId, name: "Second" });
-    const inSecond = authHeaders({ ...ctx, defaultSpaceId: second.id });
-    expect((await offer(ORG_LISTED)).status).toBe(201);
-    await seedSpacePackage(second.id, ORG_LISTED, { enabled: true, placedByOffer: true });
-    const detail = () => app.request(`/api/integrations/${ORG_LISTED}`, { headers: inSecond });
+    const member = await memberContext(ctx, "member");
+    const personal = await seedSpace({
+      orgId: ctx.orgId,
+      name: "Personal",
+      ownerUserId: member.user.id,
+      visibility: "private",
+    });
+    const inPersonal = authHeaders({ ...member, defaultSpaceId: personal.id });
+    expect((await offer(ORG_LISTED, false)).status).toBe(200);
+    await seedSpacePackage(personal.id, ORG_LISTED, { enabled: true, placedByOffer: true });
+    const detail = () => app.request(`/api/integrations/${ORG_LISTED}`, { headers: inPersonal });
     const before = await detail();
     expect(before.status, await before.text()).toBe(200);
 
-    const res = await app.request(`/api/packages/${ORG_LISTED}/org-offer`, {
-      method: "DELETE",
-      headers: authHeaders(ctx),
-    });
-    expect(res.status, await res.clone().text()).toBe(204);
+    const res = await setAccess(ORG_LISTED, false, false);
+    expect(res.status, await res.clone().text()).toBe(200);
 
-    expect((await rowsOf(ORG_LISTED)).filter((row) => row.spaceId === second.id)).toHaveLength(0);
+    expect((await rowsOf(ORG_LISTED)).filter((row) => row.spaceId === personal.id)).toHaveLength(0);
     expect((await detail()).status).toBe(404);
   });
 });

@@ -10,6 +10,7 @@ import { Button } from "@appstrate/ui/components/button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
 import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
+import { useInOwnPersonalSpace } from "../../hooks/use-current-space";
 import { refusalMessage } from "../../lib/mutation-error";
 
 /** The warning tone of a picker line (the constant keeps the name its callers import). */
@@ -172,13 +173,18 @@ export function NoClientPicker({
   canOpenIntegration: boolean;
 }) {
   const { t } = useTranslation(["agents", "settings"]);
+  const inPersonal = useInOwnPersonalSpace();
   return (
     <div data-testid={`member-picker-${integrationId}`}>
       <span
         className="text-muted-foreground text-xs"
         data-testid={`member-pick-no-client-${integrationId}`}
       >
-        {t("settings:integration.auth.noClientHint")}{" "}
+        {t(
+          inPersonal
+            ? "settings:integration.auth.noClientHintPersonal"
+            : "settings:integration.auth.noClientHint",
+        )}{" "}
         {/* The sentence names a screen; without the link the reader has to go
             find it. Points at the integration's Configuration tab, where the
             OAuth clients table lives. Shown to whoever may open that page, admin

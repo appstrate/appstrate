@@ -23,6 +23,7 @@ import {
   user as userTable,
 } from "@appstrate/db/schema";
 import type { SpaceRolePreset } from "@appstrate/core/permissions";
+import { hasFullAccess } from "../lib/permissions.ts";
 import type {
   OrganizationMemberSpace,
   SpaceMember,
@@ -48,7 +49,8 @@ import { assertCanGrantSpaceRole, assertCanManageSpaceMember } from "../lib/spac
 import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
 import { actorFromIds } from "../lib/actor.ts";
 import { disableForeignSchedules } from "./schedules-naming-connection.ts";
-import { sharedInto } from "./connection-reach.ts";
+import { materializeTeamAxis, sharedInto } from "./connection-reach.ts";
+import { reachesSpaceSql } from "./space-reach.ts";
 
 /** Resolve a known email without exposing the organization's member directory. */
 export async function resolveOrgMemberEmail(orgId: string, email: string): Promise<string> {
@@ -220,7 +222,7 @@ export async function saveSpaceMember(params: {
     const target = await lockOrgMember(tx, orgId, userId);
     const targetRole = target?.role;
     if (!targetRole) throw notFound("User is not a member of this organization");
-    if (targetRole === "owner" || targetRole === "admin") {
+    if (hasFullAccess(targetRole)) {
       throw conflict(
         "redundant_space_role",
         `${targetRole}s already run every space in the organization; an explicit role would grant nothing`,
@@ -430,35 +432,44 @@ export async function deleteSpaceMembershipsInOrg(
  */
 export async function unshareConnectionsOfOwnersWithoutAccess(
   tx: Tx,
-  scope: { orgId: string; userId?: string; spaceId?: string; stopSharingAllSpaces?: boolean },
+  scope: { orgId: string; userId?: string; spaceId?: string; stopSharingAllTeamSpaces?: boolean },
   alsoLockSchedules?: SQL,
 ): Promise<ConnectionsUnshared> {
   const c = integrationConnections;
   const s = integrationConnectionShares;
   const lost = await sharesLostIn(tx, scope);
-  const stopAllSpaces = scope.stopSharingAllSpaces
+  const stopAllTeamSpaces = scope.stopSharingAllTeamSpaces
     ? and(
         eq(c.orgId, scope.orgId),
         scope.userId ? eq(c.userId, scope.userId) : undefined,
-        eq(c.shareAllSpaces, true),
+        eq(c.allTeamSpaces, true),
       )
     : undefined;
   const locked =
-    lost.length === 0 && !stopAllSpaces
+    lost.length === 0 && !stopAllTeamSpaces
       ? []
       : await tx
           .select({
             id: c.id,
             userId: c.userId,
             endUserId: c.endUserId,
-            shareAllSpaces: c.shareAllSpaces,
+            allTeamSpaces: c.allTeamSpaces,
           })
           .from(c)
           .where(
-            or(inArray(c.id, [...new Set(lost.map((share) => share.connectionId))]), stopAllSpaces),
+            or(
+              inArray(c.id, [...new Set(lost.map((share) => share.connectionId))]),
+              stopAllTeamSpaces,
+            ),
           )
           .orderBy(asc(c.id))
           .for("update");
+  // No client states the access here: the team spaces the axis reached stay as shares, the lost
+  // ones are then withdrawn below like any other.
+  await materializeTeamAxis(
+    tx,
+    locked.filter((row) => row.allTeamSpaces).map((row) => ({ id: row.id, orgId: scope.orgId })),
+  );
   const withdrawn: ConnectionShare[] = [];
   for (const row of locked) {
     const targets = lost
@@ -469,11 +480,8 @@ export async function unshareConnectionsOfOwnersWithoutAccess(
       .delete(s)
       .where(and(eq(s.connectionId, row.id), inArray(s.spaceId, targets)))
       .returning({ spaceId: s.spaceId });
-    if (gone.length === 0 && !(scope.stopSharingAllSpaces && row.shareAllSpaces)) continue;
-    await tx
-      .update(c)
-      .set({ updatedAt: new Date(), shareAllSpaces: false })
-      .where(eq(c.id, row.id));
+    if (gone.length === 0 && !(scope.stopSharingAllTeamSpaces && row.allTeamSpaces)) continue;
+    await tx.update(c).set({ updatedAt: new Date(), allTeamSpaces: false }).where(eq(c.id, row.id));
     for (const { spaceId } of gone) withdrawn.push({ connectionId: row.id, spaceId });
   }
   const ownerOf = new Map(locked.map((row) => [row.id, actorFromIds(row.userId, row.endUserId)!]));
@@ -592,7 +600,8 @@ export async function assertConnectionShareable(
 
 /**
  * Share-lock, in id order, every space of `orgId` `userId` shares a connection into — the org
- * role change's side of {@link lockSpaceRow}; the caller's member lock keeps that set fixed.
+ * role change's side of {@link lockSpaceRow}; the caller's member lock keeps that set fixed. The
+ * reach rule without the minting client's narrowing (`sharedInto`): a superset, which is enough.
  */
 export async function lockSpacesOfSharedConnections(
   tx: Tx,
@@ -601,13 +610,20 @@ export async function lockSpacesOfSharedConnections(
 ): Promise<void> {
   const c = integrationConnections;
   const s = integrationConnectionShares;
+  const reached = reachesSpaceSql(spaces.id, {
+    org: c.orgId,
+    personal: sql`FALSE`,
+    team: c.allTeamSpaces,
+    chosen: (space) =>
+      sql`EXISTS (SELECT 1 FROM ${s} WHERE ${s.connectionId} = ${c.id} AND ${s.spaceId} = ${space})`,
+  });
   await tx
     .select({ id: spaces.id })
     .from(spaces)
     .where(
       and(
         eq(spaces.orgId, orgId),
-        sql`${spaces.id} IN (SELECT ${s.spaceId} FROM ${s} INNER JOIN ${c} ON ${c.id} = ${s.connectionId} WHERE ${c.userId} = ${userId})`,
+        sql`EXISTS (SELECT 1 FROM ${c} WHERE ${c.userId} = ${userId} AND ${reached})`,
       ),
     )
     .orderBy(asc(spaces.id))

@@ -6,28 +6,29 @@ import { Share2 } from "lucide-react";
 import { Badge } from "@appstrate/ui/components/badge";
 import type { PackageType } from "@appstrate/core/validation";
 import type { PackageAvailability } from "@appstrate/shared-types";
+import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { availabilityLabel } from "../../lib/package-availability";
 import { DetailSectionCard } from "../detail-section-card";
 import { OperationalStat } from "../operational-stat";
-import { OrgOfferRow } from "../org-offer-row";
+import { OrgOfferRow, OrgOfferRowSkeleton } from "../org-offer-row";
+import { audienceLineShown } from "../../lib/catalogue-gates";
+import { hasOrgAxis } from "../../lib/reach-axes";
 import { SkeletonLine } from "../skeleton-line";
 import { useCatalogueEntry } from "./catalogue-link";
 
 /**
- * Whether the working space runs the package and how it got there, then what the reader may do
- * about the organization offer and the sharing into other spaces (the catalogue's sheet). One card
- * for every package type; activation itself stays the page's own control.
+ * Whether the working space runs the package and how it got there, then its audience and where it
+ * runs, from its organization library entry (`OrgOfferRow`), and the link to the catalogue. One
+ * card for every package type; activation itself stays the page's own control.
  */
 export function AvailabilityCard({
   type,
   packageId,
-  name,
   availability,
   catalogueVersion,
 }: {
   type: PackageType;
   packageId: string;
-  name: string;
   availability: PackageAvailability;
   /** The version the catalogue sheet opens on, as the page's actions menu (`catalogueVersionFor`). */
   catalogueVersion?: string;
@@ -35,17 +36,27 @@ export function AvailabilityCard({
   const { t } = useTranslation("settings");
   const catalogue = useCatalogueEntry(type, packageId, catalogueVersion);
   const { key, params } = availabilityLabel(availability, type);
-  const { org_offer, org_offerable, active_by_default } = availability;
+  // Decided from the org-wide library row (`mayOpenAudience`, the page menu's criterion): the
+  // availability lacks the facts that open « Accès ».
+  const library = useCatalogueLibrary();
+  const entry = libraryRow(library.data, packageId);
+  const row = entry && audienceLineShown(entry) ? entry : undefined;
+  // The skeleton stands only where the availability already proves the line will: one shape,
+  // loaded or not.
+  const audienceLoading =
+    library.isLoading &&
+    (hasOrgAxis(availability.access) ||
+      availability.org_offerable ||
+      availability.active_by_default);
   return (
     <DetailSectionCard title={t("packages.availability.title")} icon={Share2} bodyClassName="p-0">
       <dl className="divide-y">
         <OperationalStat label={t("packages.availability.here")} value={t(key, params)} size="sm" />
       </dl>
-      {(org_offer || org_offerable || active_by_default || catalogue) && (
+      {(row || audienceLoading || catalogue) && (
         <div className="flex flex-col gap-3 border-t p-4">
-          <OrgOfferRow
-            item={{ id: packageId, name, org_offer, org_offerable, active_by_default }}
-          />
+          {audienceLoading && <OrgOfferRowSkeleton />}
+          {row && <OrgOfferRow item={row} />}
           {catalogue && (
             <Link
               to={catalogue.to}
@@ -85,7 +96,11 @@ export function AvailabilityBadge({
   );
 }
 
-/** {@link AvailabilityCard} while its page loads: the title and the « Dans cet espace » row. */
+/**
+ * {@link AvailabilityCard} while its page loads: the title and the « Dans cet espace » row, the
+ * part every card draws. The audience line stands only where the library row says so, which the
+ * skeleton cannot know.
+ */
 export function AvailabilityCardSkeleton() {
   const { t } = useTranslation("settings");
   return (

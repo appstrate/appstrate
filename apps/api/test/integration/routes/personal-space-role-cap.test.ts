@@ -281,7 +281,7 @@ describe("personal_space_role: operator", () => {
         type: "agent",
         homeSpaceId: owner.defaultSpaceId,
       });
-      await seedOrgOffer(owner.orgId, offered, "available");
+      await seedOrgOffer(owner.orgId, offered);
 
       const activated = await app.request(`/api/spaces/${personalId}/packages`, {
         method: "POST",

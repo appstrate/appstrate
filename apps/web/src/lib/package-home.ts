@@ -8,7 +8,7 @@ type SpaceOption = { id: string; name: string; permissions: string[]; personal?:
 /**
  * The spaces a package may be moved INTO: everything but its current home
  * (`packages.home_space_id`, RBAC spec §6.9) and any PERSONAL space, where the
- * caller holds the type's `write` (what the server demands of the destination).
+ * caller holds what the server demands of the destination (`moveHomePermissions`).
  * Not the same as "is a member": `GET /api/spaces` also lists `closed` spaces
  * nobody joined, with an empty permission array.
  *
@@ -20,28 +20,23 @@ export function writableDestinations<T extends SpaceOption>(
   type: PackageType,
   homeSpaceId: string | null | undefined,
 ): T[] {
-  const required = packagePermission(type, "write");
+  const required = moveHomePermissions(type);
   return (spaces ?? []).filter(
-    (space) => space.id !== homeSpaceId && !space.personal && space.permissions.includes(required),
+    (space) =>
+      space.id !== homeSpaceId &&
+      !space.personal &&
+      required.every((permission) => space.permissions.includes(permission)),
   );
 }
 
 /**
- * The home's name on a detail header's meta line (`PackageOriginMeta`): said only where no tile
- * names it — the home's tile leads when the package is active there — and not while the tiles
- * are read (`spaceIds` undefined), so the line does not jump.
+ * What moving a package's home asks in each of its two homes: the type's `write`, and for an
+ * integration `integrations:configure` too, its OAuth clients moving with it. Asked whether or not
+ * it has clients, which the caller cannot always tell.
  */
-export function homeNameBesideTiles({
-  homeSpaceId,
-  homeSpaceName,
-  spaceIds,
-}: {
-  homeSpaceId: string | null;
-  homeSpaceName?: string | null;
-  spaceIds: readonly string[] | undefined;
-}): string | null | undefined {
-  if (!spaceIds || (homeSpaceId && spaceIds.includes(homeSpaceId))) return null;
-  return homeSpaceName;
+function moveHomePermissions(type: PackageType): string[] {
+  const write = packagePermission(type, "write");
+  return type === "integration" ? [write, "integrations:configure"] : [write];
 }
 
 /**

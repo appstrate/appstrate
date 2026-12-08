@@ -38,7 +38,7 @@ import {
 import { sql } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
 import { sharePackage } from "../../../src/services/package-shares.ts";
-import { activatePackage } from "../../../src/services/space-packages.ts";
+import { activatePackage, isPackageActiveHere } from "../../../src/services/space-packages.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { assertDbMissing, expectProblem, getDbRow } from "../../helpers/assertions.ts";
 import { expectRejectedField } from "../../helpers/body-validation.ts";
@@ -158,17 +158,23 @@ async function principal(opts: {
   };
 }
 
-/** `PUT …/org-offer` by the organization owner — how a package reaches a personal space. */
-const offerToOrg = (packageId: string, mode: "available" | "on_by_default" = "available") =>
-  app.request(`/api/packages/${packageId}/org-offer`, {
+/** `PUT …/access` by the organization owner, choosing no space: how a package reaches a personal space. */
+const offerToOrg = (
+  packageId: string,
+  reach: { all_personal_spaces: boolean; all_team_spaces: boolean } = {
+    all_personal_spaces: true,
+    all_team_spaces: true,
+  },
+) =>
+  app.request(`/api/packages/${packageId}/access`, {
     method: "PUT",
     headers: { ...owner(), "Content-Type": "application/json" },
-    body: JSON.stringify({ org_offer: mode }),
+    body: JSON.stringify({ ...reach, space_ids: [] }),
   });
 
-/** `DELETE …/org-offer` by the organization owner. */
+/** `PUT …/access` reaching no space and choosing none, by the organization owner. */
 const withdrawOffer = (packageId: string) =>
-  app.request(`/api/packages/${packageId}/org-offer`, { method: "DELETE", headers: owner() });
+  offerToOrg(packageId, { all_personal_spaces: false, all_team_spaces: false });
 
 /** `POST …/shares` into a space. */
 const shareWithSpace = (headers: Headers, packageId: string, spaceId: string) =>
@@ -258,6 +264,10 @@ async function activeIn(spaceId: string, packageId: string): Promise<boolean> {
     .where(and(eq(spacePackages.spaceId, spaceId), eq(spacePackages.packageId, packageId)));
   return rows[0]?.enabled === true;
 }
+
+/** The activation verdict itself, which an offer decides where the space holds no row. */
+const activeByRule = (spaceId: string, packageId: string) =>
+  isPackageActiveHere({ orgId: ctx.orgId, spaceId }, packageId);
 
 /** The `space_packages` rows placing `packageId` anywhere but `homeSpaceId`. */
 const placementsOutside = (packageId: string, homeSpaceId: string) =>
@@ -557,20 +567,46 @@ describe("authority — `<type>:share` in the home space", () => {
   });
 
   it("records the SPACE in the audit trail of a share and of its withdrawal", async () => {
+    // Called from the home: the events still belong to the target, as `PUT …/access` records them.
     expect((await shareWithSpace(owner(), AGENT, teamId)).status).toBe(201);
     const shared = await getDbRow(auditEvents, eq(auditEvents.action, "package.shared"));
     expect(shared.after).toEqual({ spaceId: teamId });
+    expect(shared.spaceId).toBe(teamId);
+    const activated = await getDbRow(auditEvents, eq(auditEvents.action, "package.activated"));
+    expect(activated.spaceId).toBe(teamId);
 
     expect((await revokeShare(owner(), AGENT, teamId)).status).toBe(204);
     const unshared = await getDbRow(auditEvents, eq(auditEvents.action, "package.unshared"));
     expect(unshared.after).toEqual({ spaceId: teamId, authority: "home" });
+    expect(unshared.spaceId).toBe(teamId);
   });
 });
 
-describe("offered is not activated", () => {
+describe("an offer a space switched off is not activated there", () => {
+  const switchOff = (who: Principal) =>
+    app.request(`/api/spaces/${who.personalSpaceId}/packages/${AGENT}`, {
+      method: "DELETE",
+      headers: who.headers(),
+    });
+
+  // The offer activates every space it reaches; the recipient and the guest opted out, which is
+  // the one way a package offered to them is placed in their space and off.
   beforeEach(async () => {
     const offered = await offerToOrg(AGENT);
-    expect(offered.status, await offered.clone().text()).toBe(201);
+    expect(offered.status, await offered.clone().text()).toBe(200);
+    for (const who of [recipient, guest]) {
+      const off = await switchOff(who);
+      expect(off.status, await off.clone().text()).toBe(204);
+    }
+  });
+
+  it("is active with no row in a space that said nothing", async () => {
+    expect(await activeByRule(viewer.personalSpaceId, AGENT)).toBe(true);
+    expect(await agentIndexIds(viewer.headers())).toContain(AGENT);
+    await assertDbMissing(
+      spacePackages,
+      and(eq(spacePackages.packageId, AGENT), eq(spacePackages.spaceId, viewer.personalSpaceId))!,
+    );
   });
 
   /**
@@ -588,14 +624,14 @@ describe("offered is not activated", () => {
   it("shows the offer as an INACTIVE placement in the recipient's library", async () => {
     // A placement the recipient has not switched on is not a section of its
     // own: it is the package's own row, with a placement in the recipient's
-    // space saying `via: "organization"` and `state: "none"` (no row until the
-    // owner decides) — one row, one switch, one act. Nobody placed it, so it
+    // space saying `via: "organization"` and `state: "inactive"` (the owner's
+    // opt-out) — one row, one switch, one act. Nobody placed it, so it
     // names no sharer.
     const lib = await library(recipient.headers());
     const row = lib.packages.agent?.find((entry) => entry.id === AGENT);
     expect(row).toBeDefined();
     const placement = placementIn(row, recipient.personalSpaceId);
-    expect(placement).toMatchObject({ via: "organization", state: "none" });
+    expect(placement).toMatchObject({ via: "organization", state: "inactive" });
     expect(placement!.shared_by).toBeNull();
 
     const detail = await app.request(`/api/packages/agents/${AGENT}`, {
@@ -616,7 +652,7 @@ describe("offered is not activated", () => {
         (await library(recipient.headers())).packages.agent?.find((row) => row.id === AGENT),
         recipient.personalSpaceId,
       ),
-    ).toMatchObject({ via: "organization", state: "none" });
+    ).toMatchObject({ via: "organization", state: "inactive" });
 
     // Taking it up is what puts it on the index — the positive control that
     // separates "not yet activated" from "refused for some other reason".
@@ -775,12 +811,12 @@ describe("offered is not activated", () => {
 
   it("changes the placement's STATE when the offer is taken up, and keeps one row", async () => {
     // The placement and the activation are the same row throughout: only
-    // `state` moves, `none` → `active`. Two rows with two buttons for one act is the
+    // `state` moves, `inactive` → `active`. Two rows with two buttons for one act is the
     // duplicate this pin exists to catch.
     const before = await library(recipient.headers());
     const beforeRows = before.packages.agent?.filter((entry) => entry.id === AGENT) ?? [];
     expect(beforeRows).toHaveLength(1);
-    expect(placementIn(beforeRows[0], recipient.personalSpaceId)?.state).toBe("none");
+    expect(placementIn(beforeRows[0], recipient.personalSpaceId)?.state).toBe("inactive");
 
     expect((await takeUpOffer(recipient.headers(), AGENT)).status).toBe(201);
     const after = await library(recipient.headers());
@@ -809,11 +845,14 @@ describe("offered is not activated", () => {
     ]);
   });
 
-  it("withdrawing the offer removes the placement, settings and all", async () => {
+  it("withdrawing the offer removes the personal spaces' placements, settings and all", async () => {
     expect((await takeUpOffer(recipient.headers(), AGENT)).status).toBe(201);
     const withdrawn = await withdrawOffer(AGENT);
-    expect(withdrawn.status, await withdrawn.clone().text()).toBe(204);
-    expect(await placementsOutside(AGENT, homeId)).toEqual([]);
+    expect(withdrawn.status, await withdrawn.clone().text()).toBe(200);
+    const personal = [recipient, guest, viewer].map((who) => who.personalSpaceId);
+    for (const row of await placementsOutside(AGENT, homeId)) {
+      expect(personal).not.toContain(row.spaceId);
+    }
     await assertDbMissing(
       spacePackages,
       and(
@@ -825,7 +864,11 @@ describe("offered is not activated", () => {
     await expectProblem(await runAsRecipient(recipient), 404);
   });
 
-  it("answers 404 on a revoke of a target that holds no share", async () => {
+  it("answers 404 on a revoke of a target that holds no share, and 409 while the team axis covers it", async () => {
+    await expectProblem(await revokeShare(author.headers(homeId), AGENT, teamId), 409, {
+      code: "space_covered_by_axis",
+    });
+    expect((await withdrawOffer(AGENT)).status).toBe(200);
     await expectProblem(await revokeShare(author.headers(homeId), AGENT, teamId), 404);
   });
 
@@ -854,13 +897,13 @@ describe("offered is not activated", () => {
     // their own space carries none of `agents:configure` / `<type>:write`; what
     // authorizes the activation is that the space is theirs.
     const before = await library(guest.headers());
-    // ONE row, one placement, offered and not yet switched on. Nothing else is
+    // ONE row, one placement, offered and switched off. Nothing else is
     // in the library: not one other package, of any type.
     expect(Object.values(before.packages).flat()).toHaveLength(1);
     expect(before.packages.agent?.map((entry) => entry.id)).toEqual([AGENT]);
     expect(placementIn(before.packages.agent?.[0], guest.personalSpaceId)).toMatchObject({
       via: "organization",
-      state: "none",
+      state: "inactive",
     });
     expect(await activeIn(guest.personalSpaceId, AGENT)).toBe(false);
 
@@ -931,8 +974,8 @@ describe("offered is not activated", () => {
     // backs. Racing the two is not reproducible in-process; what is asserted is
     // the property the single transaction guarantees — after the withdrawal,
     // the activation finds no offer and writes nothing.
-    expect((await withdrawOffer(AGENT)).status).toBe(204);
-    // Not placed, not offered, and unreadable to the recipient: the id is not confirmed to exist.
+    expect((await withdrawOffer(AGENT)).status).toBe(200);
+    // Nothing reaches the recipient any more: the package is not even readable to them.
     await expectProblem(await takeUpOffer(recipient.headers(), AGENT), 404);
     await assertDbMissing(
       spacePackages,
@@ -973,8 +1016,28 @@ describe("a personal space takes only the offer", () => {
   });
 
   it("takes the catalogue integration once the organization offers it", async () => {
-    expect((await offerToOrg(CATALOGUE, "available")).status).toBe(201);
-    expect((await takeUpOffer(recipient.headers(), CATALOGUE)).status).toBe(201);
+    expect((await offerToOrg(CATALOGUE)).status).toBe(200);
+    expect(await activeByRule(recipient.personalSpaceId, CATALOGUE)).toBe(true);
+    // Already on: the door answers 200 and records the decision as an offer row.
+    expect((await takeUpOffer(recipient.headers(), CATALOGUE)).status).toBe(200);
+  });
+
+  it("offered to the team spaces alone, it is active in no personal space and refused in a member's", async () => {
+    expect(
+      (await offerToOrg(CATALOGUE, { all_personal_spaces: false, all_team_spaces: true })).status,
+    ).toBe(200);
+    expect(await activeByRule(admin.personalSpaceId, CATALOGUE)).toBe(false);
+    expect(await activeByRule(recipient.personalSpaceId, CATALOGUE)).toBe(false);
+    await expectProblem(await takeUpOffer(recipient.headers(), CATALOGUE), 409, {
+      code: "personal_space_takes_offers_only",
+    });
+    await assertDbMissing(
+      spacePackages,
+      and(
+        eq(spacePackages.packageId, CATALOGUE),
+        eq(spacePackages.spaceId, recipient.personalSpaceId),
+      )!,
+    );
   });
 
   it("takes a package homed in the personal space itself", async () => {
@@ -1004,7 +1067,7 @@ describe("a personal space takes only the offer", () => {
   });
 
   it("lets the owner switch off what no longer qualifies", async () => {
-    expect((await offerToOrg(AGENT, "on_by_default")).status).toBe(201);
+    expect((await offerToOrg(AGENT)).status).toBe(200);
     expect(await agentIndexIds(recipient.headers())).toContain(AGENT);
     const off = await app.request(`/api/spaces/${recipient.personalSpaceId}/packages/${AGENT}`, {
       method: "DELETE",
@@ -1060,7 +1123,7 @@ describe("a personal space takes only the offer", () => {
         ?.activation.find((entry) => entry.spaceId === recipient.personalSpaceId)?.activate;
     expect(cell(await library(recipient.headers()), CATALOGUE)).toBe("not_offered");
 
-    expect((await offerToOrg(CATALOGUE, "available")).status).toBe(201);
+    expect((await offerToOrg(CATALOGUE)).status).toBe(200);
     expect(cell(await library(recipient.headers()), CATALOGUE)).toBe("allowed");
   });
 });
@@ -1070,10 +1133,9 @@ describe("an offer whose version disappeared after it was made", () => {
   // survives for exactly one reason: the `latest` went away AFTER the offer.
   // The placement then names nothing to run, and the launch must say so rather
   // than fall back to the author's draft.
-  it("activates, then answers 404 `no_published_version` at launch — never the draft", async () => {
-    expect((await offerToOrg(AGENT)).status).toBe(201);
-    const activated = await takeUpOffer(recipient.headers(), AGENT);
-    expect(activated.status, await activated.clone().text()).toBe(201);
+  it("stays active, then answers 404 `no_published_version` at launch — never the draft", async () => {
+    expect((await offerToOrg(AGENT)).status).toBe(200);
+    expect(await activeByRule(recipient.personalSpaceId, AGENT)).toBe(true);
 
     await db.delete(packageDistTags).where(eq(packageDistTags.packageId, AGENT));
     await db
@@ -1184,8 +1246,8 @@ describe("activating is the fourth door closed: it needs `share`, or a placement
     // `operator` preset in their own space, which carries no
     // `integrations:uninstall` and no `<type>:write`. Ownership is the
     // authorization, both ways.
-    expect((await offerToOrg(AGENT)).status).toBe(201);
-    expect((await takeUpOffer(guest.headers(), AGENT)).status).toBe(201);
+    expect((await offerToOrg(AGENT)).status).toBe(200);
+    expect((await takeUpOffer(guest.headers(), AGENT)).status).toBe(200);
 
     const removed = await app.request(`/api/spaces/${guest.personalSpaceId}/packages/${AGENT}`, {
       method: "DELETE",
@@ -1603,8 +1665,7 @@ describe("copy control — `org_settings.restrict_package_copy`", () => {
 
   it("on: a run is unaffected — a bundle is assembled server-side, never copied", async () => {
     await setRestrictCopy(true);
-    expect((await offerToOrg(AGENT)).status).toBe(201);
-    expect((await takeUpOffer(viewer.headers(), AGENT)).status).toBe(201);
+    expect((await offerToOrg(AGENT)).status).toBe(200);
     const launched = await app.request(`/api/agents/${AGENT}/run`, {
       method: "POST",
       headers: { ...viewer.headers(), "Content-Type": "application/json" },
@@ -1867,8 +1928,7 @@ describe("the placement is judged against the LOCKED home", () => {
     await assertDbMissing(spacePackages, eq(spacePackages.spaceId, other.id));
 
     // The positive control — the same call with the authority granted writes it.
-    const { created } = await share(() => true);
-    expect(created).toBe(true);
+    expect(await share(() => true)).toEqual({ placed: true, activated: false });
   });
 
   // The tenant boundary is the service's own, not the route's and not the

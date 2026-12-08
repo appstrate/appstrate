@@ -8,7 +8,9 @@ import { CheckboxField } from "@/components/app-ui/checkbox-field";
 import { FormItem } from "@/components/app-ui/form-item";
 import type { PackageType } from "@appstrate/core/validation";
 import { FormModal } from "../form-modal";
+import { OwnerSpaceName } from "../owner-space-name";
 import { spaceLabel } from "../../lib/space-label";
+import { packageOwner, packageOwnerName } from "../../lib/package-owner";
 import { useSpaces } from "../../hooks/use-spaces";
 import { useMovePackageHome } from "../../hooks/use-packages";
 import { previousHomeSchedules, writableDestinations } from "../../lib/package-home";
@@ -43,13 +45,47 @@ export function PreviousHomeSchedules({
   return <p className="text-muted-foreground mt-2 text-xs tabular-nums">{text}</p>;
 }
 
-/** `PUT /api/packages/{scope}/{name}/home`; the only way out of the 409 a space deletion answers while it homes packages. */
+/**
+ * What the move does to an integration's OAuth clients, which serve its owner; follows the "keep"
+ * checkbox live. Kept in place, a team space stays one they serve; otherwise they leave it unless
+ * one of their access options covers it.
+ */
+export function ClientsFollowOwner({
+  type,
+  keep,
+  team,
+  space,
+}: {
+  type: PackageType;
+  keep: boolean;
+  /** The space being left is a team space (not a personal one). */
+  team: boolean;
+  space: string;
+}) {
+  const { t } = useTranslation("settings");
+  if (type !== "integration") return null;
+  return (
+    <p className="text-muted-foreground mt-2 text-xs" data-testid="move-home-clients-follow">
+      {keep && team
+        ? t("packages.moveHomeClientsKept", { space })
+        : t("packages.moveHomeClientsFollow", { space })}
+    </p>
+  );
+}
+
+/**
+ * `PUT /api/packages/{scope}/{name}/home`; the only way out of the 409 a space deletion answers
+ * while it homes packages. Kept mounted on `open` for its closing fade: a new `key` at each
+ * opening starts it afresh.
+ */
 export function MoveHomeSpaceDialog({
+  open,
   onClose,
   packageId,
   type,
   homeSpaceId,
 }: {
+  open: boolean;
   onClose: () => void;
   packageId: string;
   type: PackageType;
@@ -70,7 +106,7 @@ export function MoveHomeSpaceDialog({
   const grants = useRowSpaceGrants();
   const readable = grants(homeSpaceId ?? undefined, "schedules:read");
   const countable = type === "agent" && !!previousHome;
-  const schedules = useSchedules(countable && readable ? packageId : undefined, {
+  const schedules = useSchedules(open && countable && readable ? packageId : undefined, {
     spanning: true,
   });
   const schedulesState =
@@ -82,14 +118,6 @@ export function MoveHomeSpaceDialog({
       : null;
   const destination = writable.find((space) => space.id === target);
 
-  // The dialog stays mounted between openings, so every exit clears the selection.
-  const close = () => {
-    setTarget("");
-    setKeepInPreviousHome(true);
-    move.reset();
-    onClose();
-  };
-
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!destination) return;
@@ -97,8 +125,8 @@ export function MoveHomeSpaceDialog({
       { id: packageId, homeSpaceId: destination.id, keepInPreviousHome },
       {
         onSuccess: () => {
-          toast.success(t("packages.moveHomeDone", { space: destination.name }));
-          close();
+          toast.success(t("packages.moveHomeDone", { owner: packageOwner(destination, t) }));
+          onClose();
         },
       },
     );
@@ -106,7 +134,8 @@ export function MoveHomeSpaceDialog({
 
   return (
     <FormModal
-      onClose={close}
+      open={open}
+      onClose={onClose}
       onSubmit={submit}
       title={t("packages.moveHomeTitle")}
       isPending={move.isPending}
@@ -121,7 +150,7 @@ export function MoveHomeSpaceDialog({
           writable.length === 0
             ? t("packages.moveHomeEmpty")
             : destination
-              ? t("packages.moveHomePublisher", { space: destination.name })
+              ? t("packages.moveHomePublisher")
               : t("packages.moveHomeHint")
         }
       >
@@ -130,7 +159,11 @@ export function MoveHomeSpaceDialog({
           onValueChange={setTarget}
           placeholder={t("packages.moveHomePlaceholder")}
           className="w-full"
-          options={writable.map((space) => ({ value: space.id, label: space.name }))}
+          options={writable.map((space) => ({
+            value: space.id,
+            label: <OwnerSpaceName space={space} />,
+            textValue: packageOwnerName(space, t),
+          }))}
         />
       </FormItem>
       {previousHome ? (
@@ -150,6 +183,12 @@ export function MoveHomeSpaceDialog({
           <PreviousHomeSchedules
             state={schedulesState}
             keep={keepInPreviousHome}
+            space={spaceLabel(previousHome, t)}
+          />
+          <ClientsFollowOwner
+            type={type}
+            keep={keepInPreviousHome}
+            team={!previousHome.personal}
             space={spaceLabel(previousHome, t)}
           />
         </>

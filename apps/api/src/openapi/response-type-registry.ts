@@ -150,6 +150,16 @@ export const responseTypeRegistry: ResponseTypeEntry[] = [
     sharedTypeName: "IntegrationPin",
     description: "IntegrationPin",
   },
+  {
+    specSchemaName: "ReachAccess",
+    sharedTypeName: "ReachAccessWire",
+    description: "ReachAccess ↔ ReachAccessWire (package and OAuth client access)",
+  },
+  {
+    specSchemaName: "TeamReachAccess",
+    sharedTypeName: "TeamReachAccessWire",
+    description: "TeamReachAccess ↔ TeamReachAccessWire (connection access)",
+  },
   // Inline oauth-client response (create 201 / update 200) — both return the
   // secret-stripped public client via `toPublicClient`. Registered so the
   // shared-type's `id` (+ the rest) can't drift back out of the spec.
@@ -166,28 +176,6 @@ export const responseTypeRegistry: ResponseTypeEntry[] = [
     status: "200",
     sharedTypeName: "IntegrationOAuthClient",
     description: "PATCH .../oauth-clients/{clientId} 200 ↔ IntegrationOAuthClient",
-  },
-  {
-    path: "/api/integrations/{packageId}/oauth-clients/{clientId}/promote",
-    method: "post",
-    status: "200",
-    sharedTypeName: "IntegrationOAuthClient",
-    description: "POST .../oauth-clients/{clientId}/promote 200 ↔ IntegrationOAuthClient",
-  },
-  {
-    path: "/api/org-integrations/{scope}/{name}/auths/{authKey}/oauth-clients",
-    method: "post",
-    status: "201",
-    sharedTypeName: "IntegrationOAuthClient",
-    description: "POST /api/org-integrations/.../oauth-clients 201 ↔ IntegrationOAuthClient",
-  },
-  {
-    path: "/api/org-integrations/{scope}/{name}/oauth-clients/{clientId}",
-    method: "patch",
-    status: "200",
-    sharedTypeName: "IntegrationOAuthClient",
-    description:
-      "PATCH /api/org-integrations/.../oauth-clients/{clientId} 200 ↔ IntegrationOAuthClient",
   },
   // Inline connection response (import-connection 200) — the PR added `client_ref`
   // to both the schema and the type; register so they stay locked together.
@@ -292,9 +280,9 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
   LaunchWarnings:
     "`warnings` envelope merged by allOf into the launch success bodies; its items are ConnectionResolutionWarning, no shared-type",
   ActivationWarnings:
-    "`warnings` envelope merged by allOf into the activation, share and org-offer success bodies; its items are ActivationWarning, no shared-type",
+    "`warnings` envelope merged by allOf into the activation and share success bodies (PackageAccess carries it inline); its items are ActivationWarning, no shared-type",
   ActivationWarning:
-    "ResolutionFieldError narrowed to `integration_not_active` | `integration_not_offered` plus the agent's `required` flag; built by activationWarnings in services/space-packages.ts and offerClosureWarnings in services/package-org-offers.ts, no shared-type",
+    "ResolutionFieldError narrowed to `integration_not_active` | `integration_not_offered` plus the agent's `required` flag; built by activationWarningsIn in services/space-packages.ts and offerClosureWarnings in services/package-org-offers.ts, no shared-type",
   RunAndWaitResult:
     "MCP `run_and_wait` structuredContent and outputSchema; projected by @appstrate/core/run-and-wait-client, no shared-type",
   RunAndWaitPending: "RunAndWaitResult branch for `done: false`; no shared-type",
@@ -330,8 +318,8 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
     "package detail sub-object (integration, agent, skill); mirrored by the optional `availability` of the AgentDetail / OrgPackageItemDetail shared-types",
   PackageShare:
     "share-audience wire projected by `listPackageShares` (team spaces only); no persisted row shape and no shared-type — the SPA consumes the generated spec type",
-  PackageOrgOffer:
-    "offer acknowledgement of `PUT …/org-offer`; no persisted row shape and no shared-type — the SPA consumes the generated spec type",
+  PackageAccess:
+    "flat answer of `PUT …/access` (ReachAccess + warnings); no persisted row shape and no shared-type — the SPA consumes the generated spec type",
   OrgDetail: "composite org-detail response (members+invitations+settings); no single shared-type",
   // Drizzle-derived types whose shared-type shape intentionally diverges from
   // the wire (Date vs ISO string / joined-resource shape) — the SPA consumes

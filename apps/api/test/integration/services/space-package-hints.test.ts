@@ -231,14 +231,14 @@ describe("the hints and the type index render one set", () => {
   it("agrees on the integration default, which is the one per-type exception", async () => {
     // Integrations do not default on because they are `source: system`, and naming one in
     // `SYSTEM_INTEGRATIONS` does not switch it on either (it only offers a client): only a
-    // runtime-bound one, a row or an `on_by_default` org offer does. A listing that read `source`
+    // runtime-bound one, a row or an org offer reaching the space does. A listing that read `source`
     // alone would switch a shipped catalogue of tens of them on in every space.
     await seedPackage({ id: SYS_ON, orgId: null, type: "integration", source: "system" });
     await seedPackage({ id: SYS_SHIPPED, orgId: null, type: "integration", source: "system" });
 
     expect(await indexIds("/api/packages/integrations")).toEqual([]);
 
-    await seedOrgOffer(ctx.orgId, SYS_ON, "on_by_default");
+    await seedOrgOffer(ctx.orgId, SYS_ON);
     expect(await indexIds("/api/packages/integrations")).toEqual([SYS_ON]);
   });
 });

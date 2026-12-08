@@ -10,6 +10,7 @@ import type { RunStatus } from "@appstrate/core/run-status";
 import { actorMatch, type Actor } from "../../lib/actor.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
 import type { SpaceGrant } from "../../lib/permissions.ts";
+import { ORG_ROLES_WITH_FULL_ACCESS } from "@appstrate/core/permissions";
 import { runReadCondition } from "../../lib/run-visibility.ts";
 import { notifyRunFinished } from "./notifications.ts";
 
@@ -97,7 +98,7 @@ export async function resolveRunRecipients(
     .where(
       and(
         eq(organizationMembers.orgId, scope.orgId),
-        inArray(organizationMembers.role, ["owner", "admin"]),
+        inArray(organizationMembers.role, [...ORG_ROLES_WITH_FULL_ACCESS]),
       ),
     );
   return { run, recipients: admins.map((m) => ({ type: "user", id: m.userId })) };

@@ -11,13 +11,8 @@ import {
   authKeyParam,
   blockTools409,
   blockToolsRequestBody,
-  clientIdParam,
-  droppedPinEffect,
   integrationClientsListSchema,
   listSchemaOf,
-  oauthClientCreateBodySchema,
-  oauthClientSchema,
-  oauthClientUpdateBodySchema,
   scopeSetCreateBodySchema,
   scopeSetIdParam,
   scopeSetUpdateBodySchema,
@@ -30,9 +25,9 @@ import {
 } from "./integrations.ts";
 
 /**
- * Org-level integration OAuth clients (org context, no `X-Space-Id`). An org
- * client is inherited by every space of the org; a space's own client
- * (`/api/integrations/...`) overrides it.
+ * The organization's view of the integration OAuth clients (org context, no
+ * `X-Space-Id`): every client of the organization and its default. A client is
+ * registered, edited, given its access and deleted on `/api/integrations/...`.
  */
 
 const PERMISSION_NOTE =
@@ -66,10 +61,14 @@ export const orgIntegrationsPaths = {
       operationId: "listOrgIntegrationClients",
       "x-appstrate-space": { kind: "organization" },
       tags: ["Integrations"],
-      summary: "List the org-level OAuth clients of an integration auth",
+      summary: "List every OAuth client of an integration auth in the organization",
       description:
-        "Returns the org's own clients (`org`, oldest first): an org inherits none. " +
-        "`default` names the org default; `default_in_space_ids` names, per client, the spaces " +
+        "Returns every client of the organization, oldest first, with its access " +
+        "and the caller's `allowed_actions` on it, judged as on the space list (its integration's governance). `default` names the organization default; a space's " +
+        "own default is never stored for it: it is resolved when read (the space's choice, else the " +
+        "organization default reaching it, else the one client reaching it; see the space list's " +
+        "`default` and `automatic`), and `automatic` is always `null` here. " +
+        "`default_in_space_ids` names, per client, the spaces " +
         "the caller can see that explicitly chose it. Secrets are never returned. Only oauth2 auths " +
         "whose client is not auto-provisioned (client metadata document or DCR) are listed here — the org's machine " +
         "client of an auto-provisioned auth is not chosen by an admin; " +
@@ -77,7 +76,7 @@ export const orgIntegrationsPaths = {
       parameters: [...packageParams, authKeyParam],
       responses: {
         "200": {
-          description: "Org-level OAuth clients",
+          description: "The organization's OAuth clients",
           headers: STD_RESPONSE_HEADERS,
           content: { "application/json": { schema: integrationClientsListSchema } },
         },
@@ -92,17 +91,18 @@ export const orgIntegrationsPaths = {
       operationId: "setOrgDefaultIntegrationClient",
       "x-appstrate-space": { kind: "organization" },
       tags: ["Integrations"],
-      summary: "Set the org-level default OAuth client of an integration auth",
+      summary: "Set the organization default OAuth client of an integration auth",
       description:
-        "Selecting an org client flags it the org default, which every space that has not " +
-        "chosen its own default inherits. The default cannot be cleared. Any other `client_ref` is a 400. " +
-        "Returns the refreshed org clients list. " +
+        "Flags a manual client reaching every space (`access.all_personal_spaces` and `access.all_team_spaces` true) " +
+        "the organization default, which every space that has not chosen its own default inherits. The " +
+        "default cannot be cleared. Any other `client_ref` is a 400. " +
+        "Returns the refreshed client list. " +
         PERMISSION_NOTE,
       parameters: [...packageParams, authKeyParam],
       requestBody: jsonBody(setOrgDefaultClientBodySchema),
       responses: {
         "200": {
-          description: "Default set; org-level OAuth clients (re-badged)",
+          description: "Default set; the organization's OAuth clients (re-badged)",
           headers: STD_RESPONSE_HEADERS,
           content: { "application/json": { schema: integrationClientsListSchema } },
         },
@@ -112,97 +112,6 @@ export const orgIntegrationsPaths = {
         "409": {
           description:
             "`system_client_unavailable`: the client adopts a platform client this deployment no longer provides",
-          headers: STD_RESPONSE_HEADERS,
-          content: {
-            "application/problem+json": {
-              schema: { $ref: "#/components/schemas/ProblemDetail" },
-            },
-          },
-        },
-      },
-    },
-  },
-  "/api/org-integrations/{scope}/{name}/auths/{authKey}/oauth-clients": {
-    post: {
-      operationId: "createOrgIntegrationOAuthClient",
-      "x-appstrate-space": { kind: "organization" },
-      tags: ["Integrations"],
-      summary: "Register an org-level OAuth client for an integration auth",
-      description:
-        "Registers a client at the org level (`spaceId: null`), with its own " +
-        "credentials (BYO-app) or by adopting a client the platform provides " +
-        "(`system_client_ref`), inherited by every space of the org. The first one becomes the org " +
-        "default. Rejected (400) for auto-provisioned auths, whose client the platform " +
-        "provisions itself at connect time (its client metadata document, else an org-level " +
-        "client registered by DCR at the first connect from any space). " +
-        PERMISSION_NOTE,
-      parameters: [...packageParams, authKeyParam],
-      requestBody: jsonBody(oauthClientCreateBodySchema),
-      responses: {
-        "201": {
-          description: "Created",
-          headers: STD_RESPONSE_HEADERS,
-          content: { "application/json": { schema: oauthClientSchema } },
-        },
-        "400": { $ref: "#/components/responses/ValidationError" },
-        "403": { $ref: "#/components/responses/Forbidden" },
-        "404": { $ref: "#/components/responses/NotFound" },
-        "409": {
-          description:
-            "This tier already adopted that platform client (`system_client_already_adopted`).",
-          headers: STD_RESPONSE_HEADERS,
-          content: {
-            "application/problem+json": {
-              schema: { $ref: "#/components/schemas/ProblemDetail" },
-            },
-          },
-        },
-      },
-    },
-  },
-  "/api/org-integrations/{scope}/{name}/oauth-clients/{clientId}": {
-    patch: {
-      operationId: "updateOrgIntegrationOAuthClient",
-      "x-appstrate-space": { kind: "organization" },
-      tags: ["Integrations"],
-      summary:
-        "Update an org-level OAuth client (rotate its secret, change its redirect URI or method)",
-      description: `Updates one org-level client in place, by its id (a space client id is a 404 here). Its \`client_id\` cannot change. ${PERMISSION_NOTE}`,
-      parameters: [...packageParams, clientIdParam],
-      requestBody: jsonBody(oauthClientUpdateBodySchema),
-      responses: {
-        "200": {
-          description: "Updated",
-          headers: STD_RESPONSE_HEADERS,
-          content: { "application/json": { schema: oauthClientSchema } },
-        },
-        "400": { $ref: "#/components/responses/ValidationError" },
-        "403": { $ref: "#/components/responses/Forbidden" },
-        "404": { $ref: "#/components/responses/NotFound" },
-      },
-    },
-    delete: {
-      operationId: "deleteOrgIntegrationOAuthClient",
-      "x-appstrate-space": { kind: "organization" },
-      tags: ["Integrations"],
-      summary: "Delete an org-level OAuth client",
-      description:
-        "Deletes one org-level client by id (a space client id is a 404 here), " +
-        "with every connection it minted in any space of the org; a space that chose it as its " +
-        "default inherits the org default again; when it was the last org client, every space holding " +
-        "usable clients of its own and no choice gets its oldest one as its default. Refused with 409 `default_client_in_use` while it is " +
-        "the org default and other org clients exist (deleting the last one is allowed), and with 409 " +
-        "`connection_pinned` while an admin pin or an org default (enforced or soft) names one of them. " +
-        `${droppedPinEffect} ` +
-        PERMISSION_NOTE,
-      parameters: [...packageParams, clientIdParam],
-      responses: {
-        "204": { description: "OAuth client deleted", headers: STD_RESPONSE_HEADERS },
-        "403": { $ref: "#/components/responses/Forbidden" },
-        "404": { $ref: "#/components/responses/NotFound" },
-        "409": {
-          description:
-            "`default_client_in_use`: the client is the org default and other org clients exist. `connection_pinned`: a connection the client minted is named by an admin pin or an org default",
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/problem+json": {

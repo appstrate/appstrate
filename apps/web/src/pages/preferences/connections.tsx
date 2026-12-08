@@ -10,8 +10,10 @@ import { cn } from "@appstrate/ui/cn";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { SkeletonLine } from "../../components/skeleton-line";
 import { useMyConnections, useRenameMeConnection } from "../../hooks/use-me-connections";
-import { useConnectionShareAllSpaces, useConnectionShare } from "../../hooks/use-integrations";
+import { useSetConnectionAccess, useConnectionShare } from "../../hooks/use-integrations";
 import { formatDateField } from "../../lib/format-date";
+import { connectionShareTargets } from "../../lib/connection-share-targets";
+import type { TeamReachAccess } from "../../lib/reach-axes";
 import { EmptyState, EmptyStateAction } from "../../components/page-states";
 import { ItemList } from "../../components/item-list";
 import { PackageIcon } from "../../components/package-icon";
@@ -42,7 +44,7 @@ function ConnectionRow({
   packageId,
   onRename,
   onShare,
-  onShareAllSpacesChange,
+  onAccessChange,
   onUnshare,
   sharing,
 }: {
@@ -50,7 +52,7 @@ function ConnectionRow({
   packageId: string;
   onRename: (label: string) => Promise<unknown>;
   onShare: (spaceId: string) => void;
-  onShareAllSpacesChange: (enabled: boolean) => void;
+  onAccessChange: (next: TeamReachAccess) => Promise<unknown>;
   onUnshare: (spaceId: string) => void;
   sharing: boolean;
 }) {
@@ -66,12 +68,8 @@ function ConnectionRow({
   const { openPopup, isPending: reconnecting } = useHostedConnectPopup();
   const reconnectSpaceId = conn.reconnect_space_id;
   const canShare = conn.allowed_actions.includes("share");
-  const canShareAllSpaces = conn.allowed_actions.includes("share_all_spaces");
-  // Shareable spaces and the ones it is already shared into, one entry each.
-  const shareTargets = [
-    ...conn.shareable_spaces,
-    ...conn.shared_spaces.filter((s) => !conn.shareable_spaces.some((c) => c.id === s.id)),
-  ];
+  const canShareAllTeamSpaces = conn.allowed_actions.includes("share_all_team_spaces");
+  const shareTargets = connectionShareTargets(spaces, conn.shareable_spaces, conn.shared_spaces);
 
   const rows: { label: string; value: React.ReactNode }[] = [];
 
@@ -172,6 +170,7 @@ function ConnectionRow({
             rowSpaceId={conn.space?.id ?? null}
             hereSpaceId={null}
             targets={shareTargets}
+            shareableSpaceIds={conn.shareable_spaces.map((s) => s.id)}
             sharedSpaceIds={conn.shared_spaces.map((s) => s.id)}
             sharedHere={false}
             canShare={canShare}
@@ -179,9 +178,9 @@ function ConnectionRow({
             lockHint={null}
             pending={sharing}
             onShare={onShare}
-            canShareAllSpaces={canShareAllSpaces}
-            shareAllSpaces={conn.share_all_spaces ?? false}
-            onShareAllSpacesChange={onShareAllSpacesChange}
+            canShareAllTeamSpaces={canShareAllTeamSpaces}
+            access={conn.access}
+            onAccessChange={onAccessChange}
             onUnshare={onUnshare}
           />
           {lockHint && <span className="text-muted-foreground text-[0.65rem]">{lockHint}</span>}
@@ -339,7 +338,7 @@ export function PreferencesConnectionsPage() {
 
   const renameIntegration = useRenameMeConnection();
   const shareIntegration = useConnectionShare("share");
-  const allSpacesSharing = useConnectionShareAllSpaces();
+  const setAccess = useSetConnectionAccess();
   const unshareIntegration = useConnectionShare("unshare");
 
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -425,7 +424,7 @@ export function PreferencesConnectionsPage() {
                   sharing={
                     shareIntegration.isPending ||
                     unshareIntegration.isPending ||
-                    allSpacesSharing.isPending
+                    setAccess.isPending
                   }
                   onRename={(label) =>
                     renameIntegration.mutateAsync({
@@ -436,8 +435,8 @@ export function PreferencesConnectionsPage() {
                   onShare={(spaceId) =>
                     shareIntegration.mutate({ connectionId: conn.connection_id, spaceId })
                   }
-                  onShareAllSpacesChange={(enabled) =>
-                    allSpacesSharing.mutate({ connectionId: conn.connection_id, enabled })
+                  onAccessChange={(body) =>
+                    setAccess.mutateAsync({ connectionId: conn.connection_id, body })
                   }
                   onUnshare={(spaceId) =>
                     unshareIntegration.mutate({ connectionId: conn.connection_id, spaceId })

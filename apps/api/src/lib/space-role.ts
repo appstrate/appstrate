@@ -25,6 +25,7 @@ import type { OrgRole, SpaceRolePreset, SpaceVisibility } from "@appstrate/core/
 import {
   orgPermissions,
   partitionSpacePermissions,
+  hasFullAccess,
   presetPermissions,
   type Action,
   type Permission,
@@ -140,7 +141,7 @@ function personalSpaceRoleOf(orgRole: "member" | "guest", chosen: SpaceRoleRef):
 
 /** What a member holds in their own personal space by the org default alone (RBAC spec §3.6). */
 export function defaultPersonalSpaceRole(orgRole: OrgRole, orgDefault: SpaceRoleRef): SpaceRoleRef {
-  if (orgRole === "owner" || orgRole === "admin") return ADMIN_ROLE_REF;
+  if (hasFullAccess(orgRole)) return ADMIN_ROLE_REF;
   return personalSpaceRoleOf(orgRole, orgDefault);
 }
 
@@ -177,7 +178,7 @@ export function resolveSpaceRole(
   // The owner: `admin` for an org owner or admin, else their override or the org default.
   if (space.ownerUserId !== null) {
     if (space.ownerUserId !== callerId) return null;
-    if (orgRole === "owner" || orgRole === "admin") return ADMIN_ROLE_REF;
+    if (hasFullAccess(orgRole)) return ADMIN_ROLE_REF;
     if (!personalDefault) {
       throw new Error(
         `resolveSpaceRole: personal space '${space.id}' resolved without the org's personal-space default`,
@@ -189,7 +190,7 @@ export function resolveSpaceRole(
     );
   }
   // By org role, which is why an explicit row for them is refused at write.
-  if (orgRole === "owner" || orgRole === "admin") return ADMIN_ROLE_REF;
+  if (hasFullAccess(orgRole)) return ADMIN_ROLE_REF;
   // Explicit beats implicit: a `viewer` row in a `builder`-default open space
   // yields `viewer`.
   if (memberRow) return memberRow.ref;

@@ -15,7 +15,7 @@ import { SignupPolicyFields } from "../oauth-client-form-modal.tsx";
 await i18nReady;
 await i18n.changeLanguage("fr");
 
-const SPACES = [{ id: "spc_1", name: "Production" }];
+const SPACES = [{ id: "spc_1", name: "Production", personal: false, icon: null, color: null }];
 const ROLE_OPTIONS = [{ value: "preset:viewer", label: "viewer" }];
 
 function renderFields(overrides: { isOrgLevel?: boolean; allowSignup?: boolean } = {}): string {

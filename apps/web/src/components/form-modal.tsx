@@ -48,11 +48,15 @@ interface FormBodyProps {
   /** Left of Cancel, for an action that belongs to the form (a connection test). */
   secondaryActions?: ReactNode;
   /** The form attributes a caller needs; a `className` replaces the default `flex flex-col gap-4`. */
-  formProps?: Pick<ComponentProps<"form">, "noValidate" | "onChange" | "className">;
+  formProps?: Pick<ComponentProps<"form">, "noValidate" | "onChange" | "className"> & {
+    "data-testid"?: string;
+  };
   children: ReactNode;
 }
 
 interface FormModalProps extends Omit<FormBodyProps, "onCancel"> {
+  /** As on `Modal`: `false` closes with the animation, the dialog still mounted. */
+  open?: boolean;
   /** The dismiss button, Escape and the close button. */
   onClose: () => void;
   title: string;
@@ -109,9 +113,11 @@ export function FormBody({
 
 /**
  * A modal around one form: the footer's Cancel and submit are wired to it, so a caller supplies
- * the fields and the submit handler. Mount it while open: closing abandons what was typed.
+ * the fields and the submit handler. Mount it while open, closing abandons what was typed; or keep
+ * it mounted on `open`, remounting it (a new `key`) at each opening.
  */
 export function FormModal({
+  open,
   title,
   description,
   inSpace,
@@ -121,6 +127,7 @@ export function FormModal({
 }: FormModalProps) {
   return (
     <Modal
+      open={open}
       onClose={onClose}
       preventClose={body.isPending}
       title={title}

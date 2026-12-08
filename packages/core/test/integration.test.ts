@@ -33,7 +33,6 @@ import {
   resolveEffectiveToolSelection,
   authRequiredScopes,
   defaultConnectionScopes,
-  findRetiredDefaultScopes,
   resolveIntegrationToolCatalog,
   selectedApiCallConfigs,
   findNonSnakeCaseIdentityClaimKeys,
@@ -2186,27 +2185,6 @@ describe("authRequiredScopes / defaultConnectionScopes", () => {
     expect(
       defaultConnectionScopes(withRequired({ default_tools: ["read_tool"] }), "oauth").sort(),
     ).toEqual(["openid", "read:org"]);
-  });
-});
-
-describe("findRetiredDefaultScopes", () => {
-  it("locates each auth still carrying default_scopes, empty included", () => {
-    const found = findRetiredDefaultScopes({
-      auths: {
-        primary: { type: "oauth2", default_scopes: ["openid"] },
-        empty: { type: "oauth2", default_scopes: [] },
-        ok: { type: "oauth2", required_scopes: ["openid"] },
-      },
-    });
-    expect(found.map((v) => v.path.join("."))).toEqual([
-      "auths.primary.default_scopes",
-      "auths.empty.default_scopes",
-    ]);
-  });
-
-  it("finds nothing on a manifest without auths or that is not an object", () => {
-    expect(findRetiredDefaultScopes({})).toEqual([]);
-    expect(findRetiredDefaultScopes(null)).toEqual([]);
   });
 });
 

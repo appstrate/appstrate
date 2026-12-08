@@ -1,51 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useQueryClient } from "@tanstack/react-query";
-import { $api, type components } from "../api/client";
+import { $api, client } from "../api/client";
 import { splitPackageRef } from "../lib/package-paths";
-import { useInvalidatePaths } from "./use-invalidate-paths";
-import { useOrgOnlyScope } from "./use-org-scope";
 import { useInvalidatePackageActivation } from "./use-library";
 
-export type PackageShare = components["schemas"]["PackageShare"];
-
-/** A package's audience; only a holder of the type's `share` in its home space may read it, so `enabled` avoids a 403 for anyone else. */
-export function usePackageShares(packageId: string, enabled: boolean) {
-  const scope = useOrgOnlyScope();
-  return $api.useQuery(
-    "get",
-    "/api/packages/{scope}/{name}/shares",
-    { params: { path: splitPackageRef(packageId), header: scope.header } },
-    { enabled: enabled && scope.enabled, select: (envelope) => envelope.data },
-  );
-}
-
-/** Every write changes what the RECIPIENT sees (placement, local instance), so the library is invalidated with the share list. */
-function useInvalidateShares() {
-  const invalidateShares = useInvalidatePaths("/api/packages/{scope}/{name}/shares");
-  const invalidateActivation = useInvalidatePackageActivation();
-  return () => {
-    invalidateShares();
-    invalidateActivation();
-  };
-}
-
-export function useSharePackage() {
-  const invalidate = useInvalidateShares();
-  return $api.useMutation("post", "/api/packages/{scope}/{name}/shares", {
-    meta: { errorHandledByCaller: true },
-    onSuccess: invalidate,
+/** Withdraws `packageId` from `spaceId` (`DELETE …/shares/{spaceId}`): the home's share or the space's deactivation grant. */
+export async function removePackageFromSpace(packageId: string, spaceId: string) {
+  await client.DELETE("/api/packages/{scope}/{name}/shares/{spaceId}", {
+    params: { path: { ...splitPackageRef(packageId), spaceId } },
   });
-}
-
-function useRevokePackageShare() {
-  return $api.useMutation("delete", "/api/packages/{scope}/{name}/shares/{spaceId}");
 }
 
 /** Removes a package from one target (the sharer withdrawing an audience, or the recipient leaving a placement): the server drops the row, its settings, and disables its schedules there. `target` is the space id. */
 export function useRemovePackageFromSpace() {
-  const revoke = useRevokePackageShare();
-  const invalidate = useInvalidateShares();
+  const revoke = $api.useMutation("delete", "/api/packages/{scope}/{name}/shares/{spaceId}");
+  const invalidate = useInvalidatePackageActivation();
   const qc = useQueryClient();
   return {
     isPending: revoke.isPending,

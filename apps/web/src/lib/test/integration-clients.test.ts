@@ -1,159 +1,223 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { integrationClientModalRef, integrationClientModalValue } from "../integration-clients";
 import { describe, expect, it } from "bun:test";
 import type { IntegrationClient } from "../../hooks/use-integrations";
+import type { ReachAccess } from "../reach-axes.ts";
 import {
-  INHERIT_ORG_DEFAULT,
+  AUTOMATIC_CLIENT,
+  WHOLE_ORGANIZATION_ACCESS,
   adoptableSystemClientRefs,
-  clientChoiceLabel,
   clientDisplayName,
+  clientRows,
   defaultBadges,
   defaultClient,
-  inheritRefused,
-  lockedSpaceChoiceRef,
-  inheritedOrgDefaultName,
+  automaticClient,
   initialClientOrigin,
-  lockedOrgDefaultRef,
+  integrationClientModalRef,
+  integrationClientModalValue,
+  oauthClientCreateBody,
+  oauthClientFormState,
   orgDefaultChoices,
+  normalizeClientAccess,
+  reachesEverySpace,
   spaceDefaultBody,
   spaceDefaultChoices,
   spaceDefaultValue,
-  mergeClientTiers,
-  oauthClientCreateBody,
-  oauthClientFormState,
   type OAuthClientFormInput,
 } from "../integration-clients";
+import { integrationClient, type ClientOverrides } from "../../test/integration-client.ts";
 
-/** Creation dates interleaving the two levels; any other ref was created first. */
+/** Creation dates interleaving the two lists; any other ref was created first. */
 const CREATED: Record<string, string> = {
-  org_a: "2026-01-01T00:00:01.000Z",
-  sp_1: "2026-01-01T00:00:02.000Z",
-  org_b: "2026-01-01T00:00:03.000Z",
-  sp_2: "2026-01-01T00:00:04.000Z",
+  every_a: "2026-01-01T00:00:01.000Z",
+  here_1: "2026-01-01T00:00:02.000Z",
+  every_b: "2026-01-01T00:00:03.000Z",
+  here_2: "2026-01-01T00:00:04.000Z",
 };
 
-function client(
-  ref: string,
-  source: IntegrationClient["source"],
-  connectionCount = 0,
-  spaceIds?: string[],
-): IntegrationClient {
-  return {
-    client_ref: ref,
-    source,
-    client_id: `${ref}.apps.example.com`,
-    client_id_fingerprint: null,
-    last_refresh_error: null,
-    last_refresh_error_at: null,
-    auto_provisioned: false,
-    has_client_secret: true,
-    token_endpoint_auth_method: null,
-    redirect_uri: null,
-    system_client_ref: null,
-    available: true,
-    connection_count: connectionCount,
+/** A client reaching only its integration's home, unless `over` widens it. */
+function client(ref: string, over: ClientOverrides = {}, spaceIds?: string[]): IntegrationClient {
+  return integrationClient(ref, {
     ...(spaceIds ? { default_in_space_ids: spaceIds } : {}),
     createdAt: CREATED[ref] ?? "2026-01-01T00:00:00.000Z",
-  };
+    ...over,
+  });
 }
 
-describe("mergeClientTiers", () => {
-  it("lists each client once, in creation order across levels, and keeps both verdicts", () => {
-    const space = [client("org_a", "org"), client("sp_1", "space"), client("sp_2", "space")];
-    const org = [client("org_b", "org"), client("org_a", "org")];
+/** A client reaching every space of the organization, present and future. */
+function everywhere(ref: string, over: ClientOverrides = {}, spaceIds?: string[]) {
+  return client(ref, { all_personal_spaces: true, all_team_spaces: true, ...over }, spaceIds);
+}
 
-    const rows = mergeClientTiers(space, org, DEFS("sp_1", false, "org_a"));
-
-    expect(rows.map((r) => r.client.client_ref)).toEqual(["org_a", "sp_1", "org_b", "sp_2"]);
-    expect(rows.find((r) => r.spaceChoice)?.client.client_ref).toBe("sp_1");
-    expect(rows.find((r) => r.orgDefault)?.client.client_ref).toBe("org_a");
-    const orgRow = rows.find((r) => r.client.client_ref === "org_a")!;
-    expect(orgRow.inSpaceList && orgRow.inOrgList).toBe(true);
-  });
-
-  it("moves no row when the default changes", () => {
-    const refs = (spaceDefault: string, orgDefault: string) =>
-      mergeClientTiers(
-        [client(orgDefault, "org"), client("sp_1", "space"), client("sp_2", "space")],
-        [client("org_a", "org"), client("org_b", "org")],
-        DEFS(spaceDefault, spaceDefault === orgDefault, orgDefault),
-      ).map((r) => r.client.client_ref);
-    const order = ["org_a", "sp_1", "org_b", "sp_2"];
-
-    expect(refs("org_a", "org_a")).toEqual(order);
-    expect(refs("org_b", "org_b")).toEqual(order);
-    expect(refs("sp_2", "org_b")).toEqual(order);
-  });
-
-  it("moves no row when a space client is shared with the organization", () => {
-    const before = mergeClientTiers(
-      [client("org_a", "org"), client("sp_1", "space"), client("sp_2", "space")],
-      [client("org_a", "org"), client("org_b", "org")],
-      DEFS("org_a", true),
-    );
-    const after = mergeClientTiers(
-      [client("org_a", "org"), client("sp_1", "org"), client("sp_2", "space")],
-      [client("org_a", "org"), client("sp_1", "org"), client("org_b", "org")],
-      DEFS("org_a", true),
-    );
-
-    expect(after.map((r) => r.client.client_ref)).toEqual(before.map((r) => r.client.client_ref));
-    expect(after.find((r) => r.client.client_ref === "sp_1")?.level).toBe("org");
-  });
-
-  it("without the org tier, shows what the space list carries", () => {
-    const inherited = mergeClientTiers([client("org_a", "org")], undefined, DEFS("org_a", true));
-    expect(inherited).toHaveLength(1);
-    expect(inherited[0]).toMatchObject({ level: "org", spaceChoice: false, orgDefault: true });
-
-    const chosen = mergeClientTiers([client("org_a", "org")], undefined, DEFS("org_a", false));
-    expect(chosen[0]).toMatchObject({ spaceChoice: true, orgDefault: false });
-  });
-
-  it("reads which spaces chose an org client from the org list", () => {
-    const rows = mergeClientTiers(
-      [client("org_a", "org")],
-      [client("org_a", "org", 0, ["spc_1", "spc_2"])],
-      DEFS("org_a", true),
-    );
-
-    expect(rows[0]).toMatchObject({ orgDefault: true, defaultSpaceIds: ["spc_1", "spc_2"] });
-  });
-
-  it("counts an org client's connections from the org list, where deleting it acts", () => {
-    const space = [client("org_a", "org", 1), client("sp_1", "space", 3)];
-    const rows = mergeClientTiers(space, [client("org_a", "org", 5)]);
-
-    expect(rows.map((r) => [r.client.client_ref, r.connectionCount])).toEqual([
-      ["org_a", 5],
-      ["sp_1", 3],
-    ]);
-    expect(mergeClientTiers(space, undefined).map((r) => r.connectionCount)).toEqual([1, 3]);
-  });
-});
-
-/** The list envelope's two fields; with `inherited` the space follows the org default `ref`. */
+/** The list envelope's defaults; with `inherited` the space follows the org default `ref`. */
 function DEFS(ref: string, inherited: boolean, orgRef?: string | null) {
   return {
     default: { client_ref: ref, inherited },
+    automatic: null,
     org_default_ref: orgRef === undefined ? (inherited ? ref : null) : orgRef,
   };
 }
 
 function rowsFor(space: IntegrationClient[], org?: IntegrationClient[]) {
-  return mergeClientTiers(space, org);
+  return clientRows(
+    { clients: space, ...DEFS("none", false, null), default: null },
+    org && {
+      clients: org,
+      default: null,
+      automatic: null,
+      org_default_ref: null,
+    },
+  );
 }
 
-describe("defaultBadges", () => {
-  it("lists the org first, then the working space, then the other spaces", () => {
-    const [row] = mergeClientTiers(
-      [client("org_a", "org")],
-      [client("org_a", "org", 0, ["spc_b", "spc_w", "spc_c"])],
-      DEFS("org_a", true),
+describe("clientRows", () => {
+  it("lists each client once, in creation order across lists, and keeps both verdicts", () => {
+    const space = [everywhere("every_a"), client("here_1"), client("here_2")];
+    const org = [everywhere("every_b"), everywhere("every_a")];
+
+    const rows = clientRows(
+      { clients: space, ...DEFS("here_1", false, "every_a") },
+      {
+        clients: org,
+        default: { client_ref: "every_a", inherited: false },
+        automatic: null,
+        org_default_ref: "every_a",
+      },
     );
 
-    expect(defaultBadges(row!, "spc_w")).toEqual([
+    expect(rows.map((r) => r.client.client_ref)).toEqual([
+      "every_a",
+      "here_1",
+      "every_b",
+      "here_2",
+    ]);
+    expect(rows.find((r) => r.spaceChoice)?.client.client_ref).toBe("here_1");
+    expect(rows.find((r) => r.orgDefault)?.client.client_ref).toBe("every_a");
+    // Only the space list's clients reach the working space; every_b is known from the org list alone.
+    expect(rows.map((r) => [r.client.client_ref, r.reachesHere])).toEqual([
+      ["every_a", true],
+      ["here_1", true],
+      ["every_b", false],
+      ["here_2", true],
+    ]);
+  });
+
+  it("moves no row when the default changes or an access is widened", () => {
+    const refs = (spaceDefault: string, orgDefault: string, widened: boolean) =>
+      clientRows(
+        {
+          clients: [
+            everywhere("every_a"),
+            client("here_1", widened ? { all_team_spaces: true } : {}),
+            client("here_2"),
+          ],
+          ...DEFS(spaceDefault, spaceDefault === orgDefault, orgDefault),
+        },
+        {
+          clients: [everywhere("every_a"), everywhere("every_b")],
+          default: { client_ref: orgDefault, inherited: false },
+          automatic: null,
+          org_default_ref: orgDefault,
+        },
+      ).map((r) => r.client.client_ref);
+    const order = ["every_a", "here_1", "every_b", "here_2"];
+
+    expect(refs("every_a", "every_a", false)).toEqual(order);
+    expect(refs("every_b", "every_b", false)).toEqual(order);
+    expect(refs("here_2", "every_b", false)).toEqual(order);
+    expect(refs("here_1", "every_a", true)).toEqual(order);
+  });
+
+  it("without the org list, shows what the space list carries", () => {
+    const inherited = clientRows(
+      { clients: [everywhere("every_a")], ...DEFS("every_a", true) },
+      undefined,
+    );
+    expect(inherited).toHaveLength(1);
+    expect(inherited[0]).toMatchObject({
+      reachesHere: true,
+      spaceChoice: false,
+      orgDefault: true,
+      defaultSpaceIds: [],
+    });
+
+    const chosen = clientRows(
+      { clients: [everywhere("every_a")], ...DEFS("every_a", false) },
+      undefined,
+    );
+    expect(chosen[0]).toMatchObject({ spaceChoice: true, orgDefault: false });
+  });
+
+  it("in « Tous les espaces », reads the org list alone: no client reaches a working space", () => {
+    const rows = clientRows(undefined, {
+      clients: [everywhere("every_a"), client("here_1")],
+      default: { client_ref: "every_a", inherited: false },
+      automatic: null,
+      org_default_ref: "every_a",
+    });
+
+    expect(
+      rows.map((r) => [r.client.client_ref, r.reachesHere, r.spaceChoice, r.orgDefault]),
+    ).toEqual([
+      ["every_a", false, false, true],
+      ["here_1", false, false, false],
+    ]);
+  });
+
+  it("reads which spaces chose a client from the org list", () => {
+    const rows = clientRows(
+      { clients: [everywhere("every_a")], ...DEFS("every_a", true) },
+      {
+        clients: [everywhere("every_a", {}, ["spc_1", "spc_2"])],
+        default: { client_ref: "every_a", inherited: false },
+        automatic: null,
+        org_default_ref: "every_a",
+      },
+    );
+
+    expect(rows[0]).toMatchObject({ orgDefault: true, defaultSpaceIds: ["spc_1", "spc_2"] });
+  });
+
+  it("counts connections from whichever list carries the row first, the org list's org-wide count", () => {
+    const rows = clientRows(
+      {
+        clients: [
+          everywhere("every_a", { connection_count: 1 }),
+          client("here_1", { connection_count: 3 }),
+        ],
+        default: null,
+        automatic: null,
+        org_default_ref: null,
+      },
+      {
+        clients: [everywhere("every_a", { connection_count: 5 })],
+        default: null,
+        automatic: null,
+        org_default_ref: null,
+      },
+    );
+
+    expect(rows.map((r) => [r.client.client_ref, r.client.connection_count])).toEqual([
+      ["every_a", 5],
+      ["here_1", 3],
+    ]);
+  });
+});
+
+describe("defaultBadges", () => {
+  const orgDefaultRow = (spaceIds: string[], inherited = true) =>
+    clientRows(
+      { clients: [everywhere("every_a")], ...DEFS("every_a", inherited, "every_a") },
+      {
+        clients: [everywhere("every_a", {}, spaceIds)],
+        default: { client_ref: "every_a", inherited: false },
+        automatic: null,
+        org_default_ref: "every_a",
+      },
+    )[0]!;
+
+  it("lists the org first, then the working space, then the other spaces", () => {
+    expect(defaultBadges(orgDefaultRow(["spc_b", "spc_w", "spc_c"]), "spc_w")).toEqual([
       { kind: "org" },
       { kind: "space", spaceId: "spc_w", working: true },
       { kind: "space", spaceId: "spc_b", working: false },
@@ -162,100 +226,119 @@ describe("defaultBadges", () => {
   });
 
   it("without the org list, knows only the working space's choice and the inherited org default", () => {
-    const [chosen] = mergeClientTiers([client("sp_1", "space")], undefined, DEFS("sp_1", false));
+    const [chosen] = clientRows(
+      { clients: [client("here_1")], ...DEFS("here_1", false, null) },
+      undefined,
+    );
     expect(defaultBadges(chosen!, "spc_w")).toEqual([
       { kind: "space", spaceId: "spc_w", working: true },
     ]);
 
-    const [inherited] = mergeClientTiers([client("org_a", "org")], undefined, DEFS("org_a", true));
+    const [inherited] = clientRows(
+      { clients: [everywhere("every_a")], ...DEFS("every_a", true) },
+      undefined,
+    );
     expect(defaultBadges(inherited!, "spc_w")).toEqual([{ kind: "org" }]);
   });
 
   it("does not repeat the working space when the org list names it too", () => {
-    const [row] = mergeClientTiers(
-      [client("org_a", "org")],
-      [client("org_a", "org", 0, ["spc_w"])],
-      DEFS("org_a", false),
-    );
+    const row = clientRows(
+      { clients: [everywhere("every_a")], ...DEFS("every_a", false, null) },
+      {
+        clients: [everywhere("every_a", {}, ["spc_w"])],
+        default: null,
+        automatic: null,
+        org_default_ref: null,
+      },
+    )[0]!;
 
-    expect(defaultBadges(row!, "spc_w")).toEqual([
+    expect(defaultBadges(row, "spc_w")).toEqual([
       { kind: "space", spaceId: "spc_w", working: true },
     ]);
   });
 
   it("is empty for a client that is no default", () => {
-    expect(defaultBadges(rowsFor([client("sp_1", "space")])[0]!, "spc_w")).toEqual([]);
+    expect(defaultBadges(rowsFor([client("here_1")])[0]!, "spc_w")).toEqual([]);
   });
 });
 
 describe("default client choices", () => {
-  const unavailable = { ...client("sys_x", "org"), system_client_ref: "gmail", available: false };
-  const auto = { ...client("auto_1", "space"), auto_provisioned: true };
-  const space = [
-    client("sp_1", "space"),
-    auto,
-    unavailable,
-    client("org_a", "org"),
-    client("org_b", "org"),
-  ];
-  const org = [client("org_a", "org"), unavailable, client("org_b", "org")];
-  const rows = mergeClientTiers(space, org, DEFS("org_a", true));
+  const unavailable = everywhere("sys_x", { system_client_ref: "gmail", available: false });
+  const auto = client("auto_1", { auto_provisioned: true });
+  const orgOnly = everywhere("every_c");
+  const space = [client("here_1"), auto, unavailable, everywhere("every_a"), client("here_2")];
+  const org = [everywhere("every_a"), unavailable, orgOnly, client("here_1")];
+  const rows = clientRows(
+    { clients: space, ...DEFS("every_a", true) },
+    {
+      clients: org,
+      default: { client_ref: "every_a", inherited: false },
+      automatic: null,
+      org_default_ref: "every_a",
+    },
+  );
 
-  it("offers the space every usable manual client, never an auto-provisioned or unavailable one", () => {
-    expect(spaceDefaultChoices(rows).map((c) => [c.clientRef, c.level])).toEqual([
-      ["org_a", "org"],
-      ["sp_1", "space"],
-      ["org_b", "org"],
+  it("offers the space every usable client reaching it, never an auto-provisioned or unavailable one", () => {
+    expect(spaceDefaultChoices(rows).map((c) => [c.clientRef, c.everywhere])).toEqual([
+      ["every_a", true],
+      ["here_1", false],
+      ["here_2", false],
     ]);
   });
 
-  it("offers the org only its own clients", () => {
-    expect(orgDefaultChoices(rows).map((c) => c.clientRef)).toEqual(["org_a", "org_b"]);
+  it("offers the org only the usable clients reaching every space, in creation order", () => {
+    expect(orgDefaultChoices(rows)).toEqual([
+      { clientRef: "every_c", name: "every_c.apps.example.com", everywhere: true },
+      { clientRef: "every_a", name: "every_a.apps.example.com", everywhere: true },
+    ]);
+  });
+
+  it("does not offer the org a client reaching every team space but not the personal ones", () => {
+    const teamsOnly = clientRows(
+      {
+        clients: [client("here_1", { all_team_spaces: true })],
+        default: null,
+        automatic: null,
+        org_default_ref: null,
+      },
+      undefined,
+    );
+    expect(orgDefaultChoices(teamsOnly)).toEqual([]);
   });
 
   it("offers an available adopted platform client under its platform name", () => {
-    const adopted = { ...client("org_c", "org"), system_client_ref: "gmail" };
-    expect(spaceDefaultChoices(mergeClientTiers([adopted], undefined))[0]!.name).toBe("gmail");
+    const adopted = client("every_c", { system_client_ref: "gmail", client_id: null });
+    expect(spaceDefaultChoices(rowsFor([adopted]))[0]!.name).toBe("gmail");
   });
 });
 
 describe("the space field's value and request body", () => {
   it("reads inherit unless the space chose its own", () => {
-    expect(spaceDefaultValue(null)).toBe(INHERIT_ORG_DEFAULT);
-    expect(spaceDefaultValue({ client_ref: "org_a", inherited: true })).toBe(INHERIT_ORG_DEFAULT);
-    expect(spaceDefaultValue({ client_ref: "sp_1", inherited: false })).toBe("sp_1");
+    expect(spaceDefaultValue(null)).toBe(AUTOMATIC_CLIENT);
+    expect(spaceDefaultValue({ client_ref: "every_a", inherited: true })).toBe(AUTOMATIC_CLIENT);
+    expect(spaceDefaultValue({ client_ref: "here_1", inherited: false })).toBe("here_1");
   });
 
   it("sends null for inherit, never the sentinel, and the ref otherwise", () => {
-    expect(spaceDefaultBody(INHERIT_ORG_DEFAULT)).toEqual({ client_ref: null });
-    expect(spaceDefaultBody("sp_1")).toEqual({ client_ref: "sp_1" });
+    expect(spaceDefaultBody(AUTOMATIC_CLIENT)).toEqual({ client_ref: null });
+    expect(spaceDefaultBody("here_1")).toEqual({ client_ref: "here_1" });
   });
 });
 
-describe("inheritedOrgDefaultName", () => {
-  it("names the org default, even for a space that chose its own, without the org list", () => {
-    const rows = mergeClientTiers(
-      [client("sp_1", "space"), client("org_a", "org")],
-      undefined,
-      DEFS("sp_1", false, "org_a"),
+describe("automaticClient", () => {
+  it("is the listed client the server resolves a space to without its own choice", () => {
+    const clients = [client("here_1"), everywhere("every_a")];
+    const list = { clients, ...DEFS("here_1", false, "every_a") };
+    expect(automaticClient({ ...list, automatic: { client_ref: "every_a" } })?.client_ref).toBe(
+      "every_a",
     );
-
-    expect(rows.find((r) => r.client.client_ref === "org_a")).toMatchObject({
-      orgDefault: true,
-      spaceChoice: false,
-    });
-    expect(rows.find((r) => r.client.client_ref === "sp_1")).toMatchObject({
-      orgDefault: false,
-      spaceChoice: true,
-    });
-    expect(inheritedOrgDefaultName(rows)).toBe("org_a.apps.example.com");
   });
 
-  it("says none when the org has no default", () => {
-    const rows = mergeClientTiers([client("sp_1", "space")], undefined, DEFS("sp_1", false, null));
-
-    expect(inheritedOrgDefaultName(rows)).toBeNull();
-    expect(inheritedOrgDefaultName([])).toBeNull();
+  it("is none when nothing resolves, when it is not listed, or without a list", () => {
+    const list = { clients: [client("here_1")], ...DEFS("here_1", false, null) };
+    expect(automaticClient(list)).toBeUndefined();
+    expect(automaticClient({ ...list, automatic: { client_ref: "gone" } })).toBeUndefined();
+    expect(automaticClient(undefined)).toBeUndefined();
   });
 });
 
@@ -266,94 +349,24 @@ it("addresses only the exact auth key when restoring a client editor URL", () =>
   expect(integrationClientModalRef("key", "key:icl_2")).toBe("icl_2");
 });
 
-describe("lockedOrgDefaultRef", () => {
-  const org = (refs: string[], def: string) =>
-    mergeClientTiers(
-      [],
-      refs.map((r) => client(r, "org")),
-      {
-        default: null,
-        org_default_ref: def,
-      },
-    );
-
-  it("locks the org default while another manual org client could replace it", () => {
-    expect(lockedOrgDefaultRef(org(["org_a", "org_b"], "org_a"))).toBe("org_a");
-  });
-
-  it("leaves the last org client deletable", () => {
-    expect(lockedOrgDefaultRef(org(["org_a"], "org_a"))).toBeNull();
-  });
-
-  it("locks nothing when the org list is not read", () => {
-    const rows = mergeClientTiers([client("org_a", "org"), client("org_b", "org")], undefined, {
-      default: { client_ref: "org_a", inherited: true },
-      org_default_ref: "org_a",
-    });
-    expect(lockedOrgDefaultRef(rows)).toBeNull();
-  });
-});
-
 describe("defaultClient", () => {
-  it("is the listed client the tier's default names, none without a default", () => {
-    const clients = [client("org_a", "org"), client("sp_1", "space")];
-    expect(defaultClient({ clients, ...DEFS("sp_1", false) })?.client_ref).toBe("sp_1");
-    expect(defaultClient({ clients, default: null, org_default_ref: null })).toBeUndefined();
+  it("is the listed client the list's default names, none without a default", () => {
+    const clients = [everywhere("every_a"), client("here_1")];
+    expect(defaultClient({ clients, ...DEFS("here_1", false) })?.client_ref).toBe("here_1");
+    expect(
+      defaultClient({ clients, default: null, automatic: null, org_default_ref: null }),
+    ).toBeUndefined();
     expect(defaultClient(undefined)).toBeUndefined();
   });
 });
 
-describe("the defaults the server refuses to drop", () => {
-  const space = [client("org_a", "org"), client("sp_1", "space"), client("sp_2", "space")];
-
-  it("refuses inherit while the org has no default and the space has a usable client of its own", () => {
-    expect(inheritRefused(mergeClientTiers(space, undefined, DEFS("sp_1", false, null)))).toBe(
-      true,
-    );
-    expect(inheritRefused(mergeClientTiers(space, undefined, DEFS("sp_1", false, "org_a")))).toBe(
-      false,
-    );
-    const orgOnly = [client("org_a", "org")];
-    expect(inheritRefused(mergeClientTiers(orgOnly, undefined, DEFS("org_a", false, null)))).toBe(
-      false,
-    );
-    const gone = [{ ...client("sp_1", "space"), system_client_ref: "gmail", available: false }];
-    expect(inheritRefused(mergeClientTiers(gone, undefined, DEFS("sp_1", false, null)))).toBe(
-      false,
-    );
-  });
-
-  it("locks the space's choice while another own client could replace it and the org has no default", () => {
-    expect(
-      lockedSpaceChoiceRef(mergeClientTiers(space, undefined, DEFS("sp_1", false, null))),
-    ).toBe("sp_1");
-    expect(
-      lockedSpaceChoiceRef(mergeClientTiers(space, undefined, DEFS("sp_1", false, "org_a"))),
-    ).toBeNull();
-    expect(
-      lockedSpaceChoiceRef(
-        mergeClientTiers([client("sp_1", "space")], undefined, DEFS("sp_1", false, null)),
-      ),
-    ).toBeNull();
-    expect(
-      lockedSpaceChoiceRef(mergeClientTiers(space, undefined, DEFS("org_a", true, null))),
-    ).toBeNull();
-  });
-});
-
-it("labels a choice by its name and level", () => {
-  const t = ((key: string) => (key === "source.org" ? "Organisation" : "Espace")) as never;
-  expect(clientChoiceLabel({ name: "a", level: "org" }, t)).toBe("a · Organisation");
-  expect(clientChoiceLabel({ name: "b", level: "space" }, t)).toBe("b · Espace");
-});
-
 describe("clientDisplayName", () => {
   it("names an own client by its client_id", () => {
-    expect(clientDisplayName(client("a", "space"))).toBe("a.apps.example.com");
+    expect(clientDisplayName(client("a"))).toBe("a.apps.example.com");
   });
 
   it("names an adopted client by the platform's reference, available or not", () => {
-    const adopted = { ...client("a", "org"), system_client_ref: "gmail-platform" };
+    const adopted = client("a", { system_client_ref: "gmail-platform" });
     expect(
       clientDisplayName({ ...adopted, client_id: null, client_id_fingerprint: "sys_9f2c" }),
     ).toBe("gmail-platform");
@@ -363,7 +376,68 @@ describe("clientDisplayName", () => {
   });
 });
 
+describe("access", () => {
+  const access = (over: Partial<ReachAccess> = {}): ReachAccess => ({
+    all_personal_spaces: false,
+    all_team_spaces: false,
+    space_ids: [],
+    ...over,
+  });
+
+  it("reaches every space only with the personal and the team axes both open", () => {
+    expect(reachesEverySpace(access({ all_personal_spaces: true, all_team_spaces: true }))).toBe(
+      true,
+    );
+    expect(reachesEverySpace(access({ all_personal_spaces: true }))).toBe(false);
+    expect(reachesEverySpace(access({ all_team_spaces: true }))).toBe(false);
+    expect(reachesEverySpace(access())).toBe(false);
+  });
+
+  describe("normalizeClientAccess", () => {
+    it("chooses no space under all_team_spaces, which covers them all", () => {
+      expect(
+        normalizeClientAccess(
+          access({ all_team_spaces: true, space_ids: ["spc_1", "spc_2"] }),
+          "spc_home",
+        ),
+      ).toEqual({ all_personal_spaces: false, all_team_spaces: true, space_ids: [] });
+    });
+
+    it("removes the home and dedupes the chosen spaces", () => {
+      expect(
+        normalizeClientAccess(
+          access({
+            all_personal_spaces: true,
+            space_ids: ["spc_c", "spc_home", "spc_a", "spc_c", "spc_b"],
+          }),
+          "spc_home",
+        ),
+      ).toEqual({
+        all_personal_spaces: true,
+        all_team_spaces: false,
+        space_ids: ["spc_c", "spc_a", "spc_b"],
+      });
+    });
+
+    it("keeps the personal axis unchanged and an empty choice as is", () => {
+      expect(normalizeClientAccess(access(), "spc_home")).toEqual(access());
+    });
+
+    it("removes nothing for a platform integration, which has no home", () => {
+      expect(normalizeClientAccess(access({ space_ids: ["spc_a"] }), null)).toEqual(
+        access({ space_ids: ["spc_a"] }),
+      );
+    });
+  });
+});
+
 describe("oauthClientCreateBody", () => {
+  const chosen: ReachAccess = {
+    all_personal_spaces: true,
+    all_team_spaces: false,
+    space_ids: ["spc_1"],
+  };
+
   it("sends only the reference when a platform client is adopted", () => {
     expect(oauthClientCreateBody({ origin: "platform", systemClientRef: "sys_a" })).toEqual({
       system_client_ref: "sys_a",
@@ -397,28 +471,51 @@ describe("oauthClientCreateBody", () => {
       redirect_uri: "https://x.example.test/cb",
     });
   });
+
+  it("carries the access beside an adopted reference, and beside own credentials, when given", () => {
+    expect(oauthClientCreateBody({ origin: "platform", systemClientRef: "sys_a" }, chosen)).toEqual(
+      { system_client_ref: "sys_a", access: chosen },
+    );
+    expect(
+      oauthClientCreateBody(
+        {
+          origin: "own",
+          clientId: "id",
+          clientSecret: "shh",
+          publicClient: false,
+          redirectUri: "",
+        },
+        WHOLE_ORGANIZATION_ACCESS,
+      ),
+    ).toEqual({ client_id: "id", client_secret: "shh", access: WHOLE_ORGANIZATION_ACCESS });
+    expect(
+      oauthClientCreateBody(
+        { origin: "own", clientId: "id", clientSecret: "", publicClient: true, redirectUri: "" },
+        chosen,
+      ),
+    ).toEqual({ client_id: "id", token_endpoint_auth_method: "none", access: chosen });
+  });
+
+  it("omits the access key altogether when none is given", () => {
+    expect(
+      "access" in oauthClientCreateBody({ origin: "platform", systemClientRef: "sys_a" }),
+    ).toBe(false);
+  });
 });
 
 describe("adoptableSystemClientRefs", () => {
-  const adopted = (ref: string, tier: IntegrationClient["source"], systemRef: string) => ({
-    ...client(ref, tier),
-    system_client_ref: systemRef,
-  });
+  const adopted = (ref: string, systemRef: string, over = {}) =>
+    client(ref, { system_client_ref: systemRef, ...over });
 
-  it("keeps the refs the tier has not adopted yet", () => {
-    const clients = [adopted("c1", "space", "sys_a"), client("c2", "space")];
-    expect(adoptableSystemClientRefs(["sys_a", "sys_b"], clients, "space")).toEqual(["sys_b"]);
-  });
-
-  it("looks at the registering tier only", () => {
-    const clients = [adopted("c1", "org", "sys_a")];
-    expect(adoptableSystemClientRefs(["sys_a"], clients, "space")).toEqual(["sys_a"]);
-    expect(adoptableSystemClientRefs(["sys_a"], clients, "org")).toEqual([]);
+  it("keeps the refs the organization has not adopted yet, whatever reaches them", () => {
+    const clients = [adopted("c1", "sys_a", { all_team_spaces: true }), client("c2")];
+    expect(adoptableSystemClientRefs(["sys_a", "sys_b"], clients)).toEqual(["sys_b"]);
+    expect(adoptableSystemClientRefs(["sys_a"], [client("c2")])).toEqual(["sys_a"]);
   });
 
   it("counts an adopted client that is no longer available", () => {
-    const clients = [{ ...adopted("c1", "org", "sys_a"), available: false }];
-    expect(adoptableSystemClientRefs(["sys_a"], clients, "org")).toEqual([]);
+    const clients = [adopted("c1", "sys_a", { available: false })];
+    expect(adoptableSystemClientRefs(["sys_a"], clients)).toEqual([]);
   });
 });
 

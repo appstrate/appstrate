@@ -8,11 +8,8 @@
  */
 
 import type { TFunction } from "i18next";
-import { useTranslation } from "react-i18next";
 import type { MenuAction, SpaceChoiceMenu } from "../lib/menu-action";
 import { spaceLabel } from "../lib/space-label";
-import { usePackageActivationInSpaces } from "../hooks/use-library";
-import { useOverviewMode } from "../hooks/use-overview-mode";
 import type { useSpaceAction } from "../hooks/use-space-action";
 
 type ChoiceSpace = SpaceChoiceMenu["spaces"][number];
@@ -102,49 +99,5 @@ export function deedEntry(
     onSelect: deed?.onSelect,
     inSpaces: deed?.inSpaces,
     ...(deed?.label ? { label: deed.label } : {}),
-  };
-}
-
-/**
- * A package's placement deeds, the one way « Activer », « Désactiver » and « Retirer de » act
- * (`usePackageActivationInSpaces` + {@link deedInSpaces}): with a space selected, in it; in
- * « Tous les espaces », in the spaces the organization library lets the reader act in.
- * `activate` switches the package on at once; `deactivate` and `remove` hand their space to the
- * caller's confirmation (`onDeactivate`, `onRemove`), and are not offered without one. `pending`
- * while a switch is in flight; `setActive` performs one, for that confirmation.
- */
-export function usePlacementDeeds(
-  packageId: string,
-  {
-    onDeactivate,
-    onRemove,
-  }: { onDeactivate?: (spaceId: string) => void; onRemove?: (spaceId: string) => void } = {},
-) {
-  const { t } = useTranslation(["common", "settings"]);
-  const { on } = useOverviewMode();
-  const placement = usePackageActivationInSpaces(packageId, { spanning: on });
-  const deed = (
-    spaces: readonly ChoiceSpace[],
-    keys: [string, string],
-    act: ((spaceId: string) => void) | undefined,
-  ): SpaceDeed =>
-    act
-      ? {
-          ...deedInSpaces(on, spaces, spaceDeedLabels(t, ...keys), act),
-          disabled: placement.pending,
-        }
-      : { offered: false };
-  return {
-    activate: deed(placement.activateIn, ["spaceChoice.activate", "spaceChoice.activateIn"], (id) =>
-      placement.setActive(id, true),
-    ),
-    deactivate: deed(
-      placement.deactivateIn,
-      ["spaceChoice.deactivate", "spaceChoice.deactivateIn"],
-      onDeactivate,
-    ),
-    remove: deed(placement.removeFrom, ["spaceChoice.remove", "spaceChoice.removeIn"], onRemove),
-    setActive: placement.setActive,
-    pending: placement.pending,
   };
 }
