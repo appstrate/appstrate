@@ -13,7 +13,8 @@ import type { AppEnv } from "../types/index.ts";
 import { parsePackageZip, PackageZipError, zipArtifact } from "@appstrate/core/zip";
 import { buildDownloadHeaders } from "@appstrate/core/integrity";
 import { eq, and } from "drizzle-orm";
-import { packages } from "@appstrate/db/schema";
+import { packages, spaces } from "@appstrate/db/schema";
+import { lockOrganizationRow } from "../lib/db-helpers.ts";
 import { reachAccessSchema } from "../lib/reach-axes.ts";
 import { recordDispatchSpaces } from "../lib/internal-dispatch.ts";
 import { db } from "@appstrate/db/client";
@@ -1915,6 +1916,16 @@ export function createPackagesRouter() {
           }
           // No special case for a concurrent move onto `target`: the steps below are idempotent.
         }
+        // The organization row before the UPDATE key-shares the target space row: a space
+        // deletion holds it, then locks the space (the `oauth-clients.ts` header order).
+        await lockOrganizationRow(tx, orgId, "share");
+        // A deletion that ran before this lock is visible now, and none can run until commit.
+        const [live] = await tx
+          .select({ id: spaces.id })
+          .from(spaces)
+          .where(and(eq(spaces.id, target), eq(spaces.orgId, orgId)))
+          .limit(1);
+        if (!live) throw notFound(`Space '${target}' not found`);
         await tx
           .update(packages)
           .set({ homeSpaceId: target })

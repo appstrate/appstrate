@@ -191,16 +191,15 @@ async function reconnectSpaces(
       );
       const byPackage = Map.groupBy(placements, (p) => p.packageId);
       const methodAvailable = reconnectMethods(manifests, registrations);
-      const defaults = new Map<string, string | null>();
-      for (const row of connections) {
-        for (const p of byPackage.get(row.packageId) ?? []) {
-          defaults.set(
-            `${p.spaceId} ${row.connectionId}`,
-            defaultOf(p.spaceId, row.packageId, row.authKey),
-          );
-        }
-      }
-      const defaultIds = [...new Set([...defaults.values()].filter((id) => id !== null))];
+      const defaultIds = [
+        ...new Set(
+          connections.flatMap((row) =>
+            (byPackage.get(row.packageId) ?? []).flatMap(
+              (p) => defaultOf(p.spaceId, row.packageId, row.authKey) ?? [],
+            ),
+          ),
+        ),
+      ];
       const usedSpaces = [...new Set([...usedIn.values()].flat())];
       const reach =
         defaultIds.length > 0 && usedSpaces.length > 0
@@ -219,7 +218,7 @@ async function reconnectSpaces(
             if (!servedIn.get(row.connectionId)?.includes(spaceId)) return false;
             if (!methodAvailable(row.packageId, row.authKey, spaceId)) return false;
             if (!needsClient) return true;
-            const client = defaults.get(`${spaceId} ${row.connectionId}`);
+            const client = defaultOf(spaceId, row.packageId, row.authKey);
             return !!client && used.every((id) => reach.get(client)?.includes(id));
           })
           .sort((a, b) => Number(b === preferred) - Number(a === preferred))[0];

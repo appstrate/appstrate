@@ -96,7 +96,7 @@ import type { SpaceSweepResult } from "@appstrate/shared-types";
 import { auditDiff, recordAuditFromContext } from "../services/audit.ts";
 import { runSizeSchema } from "../services/run-limits.ts";
 import { recordSharesRemoved } from "../services/connection-shares.ts";
-import { recordHomedClients } from "../services/oauth-clients.ts";
+import { recordConvertedSpaceWithdrawal, recordHomedClients } from "../services/oauth-clients.ts";
 import { listSpaceRoles } from "../services/space-roles.ts";
 import { removeScheduleJobs } from "../services/scheduler.ts";
 import { assertCanGrantSpaceRole, canGrantSpaceRole } from "../lib/space-role-policy.ts";
@@ -618,16 +618,15 @@ export function createSpacesRouter() {
     const orgId = c.get("orgId");
     const spaceId = c.req.param("id")!;
     assertSpaceAdminAct(await getSpace(orgId, spaceId), callerFor(c), "convert-to-team");
-    const { space, retractedPackageIds, disabledScheduleIds } = await convertPersonalSpaceToTeam(
-      orgId,
-      spaceId,
-    );
+    const { space, retractedPackageIds, disabledScheduleIds, withdrawal } =
+      await convertPersonalSpaceToTeam(orgId, spaceId);
     await recordAuditFromContext(c, {
       action: "space.converted_to_team",
       resourceType: "space",
       resourceId: space.id,
       after: { retractedPackageIds, disabledScheduleIds },
     });
+    await recordConvertedSpaceWithdrawal(c, space.id, withdrawal);
     // The caller now holds `admin` here through their org role, so the
     // projection is the ordinary one. A converted space is a team space: no personal default.
     const role = resolveSpaceRole(callerOrgRole(c), space, null, callerPersonalOwnerId(c), null);

@@ -69,6 +69,11 @@ export function pinLayer(
     : { kind: "member_pin", spaceId, integrationId, agentPackageId, userId };
 }
 
+/** An org default as a layer. */
+export function orgDefaultLayer(row: { spaceId: string; integrationId: string }): NamingLayer {
+  return { kind: "org_default", spaceId: row.spaceId, integrationId: row.integrationId };
+}
+
 type ScheduleRow = typeof schedules.$inferSelect;
 
 /** `layer`'s own row among the pins, `undefined` for an org default; `orgDefaultOf` mirrors it. */
@@ -110,13 +115,9 @@ function inLayerScope(layer: NamingLayer): SQL | undefined {
   );
 }
 
-/**
- * No layer names the enabled schedule's set. Only a preview excludes the layer it simulates
- * removing; mutation checks count every layer currently present.
- */
-function leftUnnamed(layer: NamingLayer, excludeOwnLayer = false): SQL | undefined {
-  const besides = (own: SQL | undefined) =>
-    excludeOwnLayer && own ? sql`(${own}) IS NOT TRUE` : undefined;
+/** No layer but `layer` names the enabled schedule's set: what a preview of its removal reads. */
+function leftUnnamedBesides(layer: NamingLayer): SQL {
+  const besides = (own: SQL | undefined) => (own ? sql`(${own}) IS NOT TRUE` : undefined);
   return namedByNoLayer(layer.integrationId, besides(pinOf(layer)), besides(orgDefaultOf(layer)));
 }
 
@@ -186,18 +187,13 @@ async function unnamedAmong(
   executor: DbOrTx,
   layer: NamingLayer,
   scheduleIds: readonly string[],
-  excludeOwnLayer = false,
 ): Promise<string[]> {
   if (scheduleIds.length === 0) return [];
   const rows = await executor
     .select({ id: schedules.id })
     .from(schedules)
     .where(
-      and(
-        inArray(schedules.id, [...scheduleIds]),
-        inLayerScope(layer),
-        leftUnnamed(layer, excludeOwnLayer),
-      ),
+      and(inArray(schedules.id, [...scheduleIds]), inLayerScope(layer), leftUnnamedBesides(layer)),
     );
   return rows.map((row) => row.id);
 }
@@ -289,7 +285,7 @@ export async function schedulesLayersMayName(
 
 /** The schedules removing `layer` would disable, read while it stands. */
 export async function schedulesLeftUnnamedWithout(layer: NamingLayer): Promise<string[]> {
-  return unnamedAmong(db, layer, await schedulesLayerMayName(layer), true);
+  return unnamedAmong(db, layer, await schedulesLayerMayName(layer));
 }
 
 /**

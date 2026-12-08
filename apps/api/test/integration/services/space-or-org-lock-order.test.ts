@@ -5,8 +5,10 @@
  * `packages`, the organization row, client rows, governance, space rows, connections. A space
  * deletion takes the first four for the clients homed there, a conversion for the clients it
  * withdraws, then the space row; a connection insert or share locks its minting client before the
- * space. Narrowing a client's access waits on the organization row holding none of the connection
- * or client rows the deletion's cascade locks next; no write in a race with a deletion or a
+ * space. The adoptions a homed client may merge into are among the clients a deletion locks, and
+ * its space's placement rows come before the governance, as an armed schedule write takes them.
+ * Narrowing a client's access waits on the organization row holding none of the connection or
+ * client rows the deletion's cascade locks next; no write in a race with a deletion or a
  * conversion ends in a deadlock, an armed schedule write's included.
  */
 
@@ -23,13 +25,20 @@ import {
   organizations,
   packages,
   schedules,
+  spacePackages,
   spaces,
 } from "@appstrate/db/schema";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { truncateAll } from "../../helpers/db.ts";
-import { createTestContext, createTestUser, type TestContext } from "../../helpers/auth.ts";
+import {
+  authHeaders,
+  createTestContext,
+  createTestUser,
+  type TestContext,
+} from "../../helpers/auth.ts";
+import { getTestApp } from "../../helpers/app.ts";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
-import { seedOAuthClient, seedPackage, seedSpace } from "../../helpers/seed.ts";
+import { seedOAuthClient, seedPackage, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
 import { persistCredentialBundle } from "../../../src/services/integration-connections.ts";
 import { setIntegrationOAuthClientAccess } from "../../../src/services/oauth-clients.ts";
 import { lockIntegrationGovernance } from "../../../src/services/integration-pins-service.ts";
@@ -492,6 +501,115 @@ describeRequiresPostgres(
       ).toEqual([{ id: "sched_lockorder" }]);
     });
 
+    it("connecting in a space being deleted through the adoption a client homed there merges into deadlocks neither", async () => {
+      const target = (await seedSpace({ orgId: ctx.orgId, name: "T" })).id;
+      // G, homed in the space, reaches T, which holds K, an adoption of the same platform client
+      // reaching the space: the deletion merges G into K.
+      const merging = await seedOAuthClient({
+        orgId: ctx.orgId,
+        homeSpaceId: space,
+        integrationId: INTEGRATION,
+        authKey: AUTH,
+        systemClientRef: "sys",
+        access: { spaceIds: [target] },
+      });
+      const kept = await seedOAuthClient({
+        orgId: ctx.orgId,
+        homeSpaceId: target,
+        integrationId: INTEGRATION,
+        authKey: AUTH,
+        systemClientRef: "sys",
+        access: { spaceIds: [space] },
+      });
+      // A connect in the space through K: the client "share", then the space "key share".
+      const clientHeld = Promise.withResolvers<void>();
+      const insert = Promise.withResolvers<void>();
+      const connect = db.transaction(async (tx) => {
+        await tx
+          .select({ id: integrationOauthClients.id })
+          .from(integrationOauthClients)
+          .where(eq(integrationOauthClients.id, kept))
+          .for("share");
+        clientHeld.resolve();
+        await insert.promise;
+        await tx
+          .select({ id: spaces.id })
+          .from(spaces)
+          .where(eq(spaces.id, space))
+          .for("key share");
+      });
+      await clientHeld.promise;
+      const deletion = deleteSpace(ctx.orgId, space);
+      await untilWaiting(1);
+      insert.resolve();
+
+      const settled = await Promise.allSettled([connect, deletion]);
+      expect(settled.map((outcome) => outcome.status)).toEqual(["fulfilled", "fulfilled"]);
+      expect(await homeOf(merging)).toBeUndefined();
+      expect(await homeOf(kept)).toBe(target);
+    });
+
+    it("deleting a space while an armed schedule is written there, its agent's placement row locked first, deadlocks neither", async () => {
+      const agent = "@lockorg/agent";
+      await seedPackage({ id: agent, orgId: ctx.orgId, type: "agent" });
+      await seedSpacePackage(space, agent);
+      // Homed in the space, a member pin there naming what it minted: the deletion takes the
+      // governance of (space, integration).
+      const client = await seedClientHomedInSpace();
+      const [minted] = await db
+        .insert(integrationConnections)
+        .values({
+          integrationId: INTEGRATION,
+          authKey: AUTH,
+          accountId: "stored-account",
+          orgId: ctx.orgId,
+          spaceId: null,
+          originSpaceId: space,
+          userId: ctx.user.id,
+          credentialsEncrypted: encryptCredentialEnvelope({ outputs: { access_token: "t" } }),
+          clientRef: client,
+          label: "Connexion 1",
+        })
+        .returning({ id: integrationConnections.id });
+      await db.insert(integrationPins).values({
+        spaceId: space,
+        packageId: agent,
+        integrationId: INTEGRATION,
+        userId: ctx.user.id,
+        connectionIds: [minted!.id],
+      });
+
+      // An armed schedule write: the agent's placement row, the governance, then its insert.
+      const placed = Promise.withResolvers<void>();
+      const govern = Promise.withResolvers<void>();
+      const scheduleWrite = db.transaction(async (tx) => {
+        await tx
+          .select({ id: spacePackages.packageId })
+          .from(spacePackages)
+          .where(and(eq(spacePackages.spaceId, space), eq(spacePackages.packageId, agent)))
+          .for("update");
+        placed.resolve();
+        await govern.promise;
+        await lockIntegrationGovernance(tx, space, INTEGRATION);
+        await tx.insert(schedules).values({
+          id: "sched_deleted_space",
+          cronExpression: "0 * * * *",
+          orgId: ctx.orgId,
+          spaceId: space,
+          packageId: agent,
+          userId: ctx.user.id,
+        });
+      });
+      await placed.promise;
+      const deletion = deleteSpace(ctx.orgId, space);
+      await untilWaiting(1);
+      govern.resolve();
+
+      const settled = await Promise.allSettled([scheduleWrite, deletion]);
+      expect(settled.map((outcome) => outcome.status)).toEqual(["fulfilled", "fulfilled"]);
+      expect(await db.select().from(spaces).where(eq(spaces.id, space))).toEqual([]);
+    });
+
     it("converting a personal space while an armed schedule is written there deadlocks neither", async () => {
       const agent = "@lockorg/agent";
       await seedPackage({ id: agent, orgId: ctx.orgId, type: "agent" });
@@ -572,6 +690,32 @@ describeRequiresPostgres(
           .from(schedules)
           .where(eq(schedules.spaceId, personal)),
       ).toEqual([{ id: "sched_conversion" }]);
+    });
+
+    it("moving a package's home into a space being deleted deadlocks neither", async () => {
+      const skill = "@lockorg/moved";
+      await seedPackage({ id: skill, orgId: ctx.orgId, type: "skill" });
+      // The deletion waits on the organization row; the move, queued behind it there, must not
+      // already hold the key share on the space row the deletion locks next.
+      const [deletion, move] = await raceBehind(
+        holdOrganization,
+        () => deleteSpace(ctx.orgId, space),
+        async () =>
+          getTestApp().request(`/api/packages/${skill}/home`, {
+            method: "PUT",
+            headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+            body: JSON.stringify({ home_space_id: space }),
+          }),
+      );
+      expect(deletion!.status).toBe("fulfilled");
+      expect(move!.status).toBe("fulfilled");
+      // The space is gone by the time the move reads it under the organization row.
+      expect((move as PromiseFulfilledResult<Response>).value.status).toBe(404);
+      const [row] = await db
+        .select({ homeSpaceId: packages.homeSpaceId })
+        .from(packages)
+        .where(eq(packages.id, skill));
+      expect(row).toEqual({ homeSpaceId: ctx.defaultSpaceId });
     });
   },
 );

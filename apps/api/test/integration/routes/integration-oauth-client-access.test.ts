@@ -51,7 +51,7 @@ import {
   spaces,
 } from "@appstrate/db/schema";
 import type { IntegrationManifest } from "@appstrate/core/integration";
-import { convertPersonalSpaceToTeam } from "../../../src/services/spaces.ts";
+import { lockClientsHomedIn } from "../../../src/services/oauth-clients.ts";
 import { __resetSystemIntegrationsForTest } from "../../../src/services/integration-client-registry.ts";
 
 const app = getTestApp();
@@ -787,17 +787,19 @@ describe("deleting a space", () => {
     ).toEqual([]);
   });
 
-  it("deletes a home-only client homed there with its connections, disables the schedules naming them and audits it", async () => {
+  it("deletes a home-only client homed there with its connections and audits it with the schedules naming them, gone with the space", async () => {
     const homeOnly = await seedClient("home-only", { homeSpaceId: spaceB });
     const survivor = await seedClient("survivor", { access: WHOLE_ORG_ACCESS });
     const minted = await seedConnection({ clientRef: homeOnly, originSpaceId: spaceB });
     const other = await seedConnection({ clientRef: survivor, label: "Connexion 2" });
     const AGENT = "@myorg/agent-a";
     await seedAgent({ id: AGENT, orgId: ctx.orgId, homeSpaceId: ctx.defaultSpaceId });
+    await seedSpacePackage(spaceB, AGENT);
+    // In the client's only space, the one place its connection serves: gone with the space.
     const schedule = await seedSchedule({
       packageId: AGENT,
       orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
+      spaceId: spaceB,
       userId: ctx.user.id,
       connectionOverrides: { [INTEGRATION]: [minted] },
     });
@@ -805,11 +807,9 @@ describe("deleting a space", () => {
     const res = await deleteSpace(spaceB);
     expect(res.status, await res.clone().text()).toBeLessThan(300);
 
-    const [disabled] = await db
-      .select({ enabled: schedules.enabled })
-      .from(schedules)
-      .where(eq(schedules.id, schedule.id));
-    expect(disabled?.enabled).toBe(false);
+    expect(
+      await db.select({ id: schedules.id }).from(schedules).where(eq(schedules.id, schedule.id)),
+    ).toEqual([]);
     const deleted = await db
       .select()
       .from(auditEvents)
@@ -1151,7 +1151,36 @@ describe("space deletion: the other branches", () => {
     expect(merged[0]).toMatchObject({ spaceId: spaceC });
   });
 
-  it("rehomes to the first chosen space in id order, and the new home leaves the chosen set", async () => {
+  it("locks the adoptions a homed client may merge into with the homed clients, before the space row", async () => {
+    const moving = await seedOAuthClient({
+      orgId: ctx.orgId,
+      integrationId: INTEGRATION,
+      authKey: "google",
+      systemClientRef: "sys",
+      homeSpaceId: spaceB,
+      access: { spaceIds: [spaceC] },
+    });
+    const target = await seedOAuthClient({
+      orgId: ctx.orgId,
+      integrationId: INTEGRATION,
+      authKey: "google",
+      systemClientRef: "sys",
+      homeSpaceId: spaceC,
+    });
+    await seedOAuthClient({
+      orgId: ctx.orgId,
+      integrationId: INTEGRATION,
+      authKey: "google",
+      systemClientRef: "other-sys",
+      homeSpaceId: spaceC,
+    });
+    await seedClient("manual", { homeSpaceId: spaceC });
+
+    const locked = await db.transaction((tx) => lockClientsHomedIn(tx, ctx.orgId, spaceB));
+    expect(locked.map((client) => client.id).sort()).toEqual([moving, target].sort());
+  });
+
+  it("rehomes to the first chosen space in id order, the new home leaving the chosen set, and audits the move", async () => {
     const client = await seedClient("app", {
       homeSpaceId: spaceB,
       access: { spaceIds: [spaceC, ctx.defaultSpaceId] },
@@ -1161,6 +1190,17 @@ describe("space deletion: the other branches", () => {
     const rest = [spaceC, ctx.defaultSpaceId].filter((id) => id !== first);
     expect(await clientRow(client)).toMatchObject({ homeSpaceId: first });
     expect(await chosenOf(client)).toEqual(rest);
+    const moved = await db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "integration.oauth_client.home_space_changed"));
+    expect(moved).toHaveLength(1);
+    expect(moved[0]).toMatchObject({
+      spaceId: first,
+      resourceId: `${INTEGRATION}#google#${client}`,
+      before: { homeSpaceId: spaceB },
+      after: { homeSpaceId: first, reason: "space_deleted" },
+    });
   });
 });
 
@@ -1203,8 +1243,21 @@ describe("converting a personal space to a team space", () => {
       connectionIds: [leaving],
     });
     await seedSpaceClientChoice(personal.id, INTEGRATION, "google", client);
+    // A second withdrawn client, chosen in the same row for another auth.
+    const otherAuth = await seedOAuthClient({
+      orgId: ctx.orgId,
+      integrationId: INTEGRATION,
+      authKey: "other",
+      clientId: "other-app",
+      access: { allPersonalSpaces: true },
+    });
+    await seedSpaceClientChoice(personal.id, INTEGRATION, "other", otherAuth);
 
-    await convertPersonalSpaceToTeam(ctx.orgId, personal.id);
+    const res = await app.request(`/api/spaces/${personal.id}/convert-to-team`, {
+      method: "POST",
+      headers: authHeaders(ctx),
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
 
     expect(
       await db
@@ -1212,6 +1265,53 @@ describe("converting a personal space to a team space", () => {
         .from(integrationPins)
         .where(eq(integrationPins.spaceId, personal.id)),
     ).toEqual([{ connectionIds: [kept] }]);
+    const trail = await db
+      .select({
+        action: auditEvents.action,
+        spaceId: auditEvents.spaceId,
+        resourceId: auditEvents.resourceId,
+        before: auditEvents.before,
+        after: auditEvents.after,
+      })
+      .from(auditEvents)
+      .where(eq(auditEvents.orgId, ctx.orgId));
+    const of = (action: string) => trail.filter((event) => event.action === action);
+    const withdrawn = [`${INTEGRATION}#google#${client}`, `${INTEGRATION}#other#${otherAuth}`];
+    const byResource = (events: typeof trail) =>
+      events.toSorted((a, b) => a.resourceId!.localeCompare(b.resourceId!));
+    expect(byResource(of("integration.oauth_client.space_left"))).toEqual(
+      withdrawn
+        .toSorted()
+        .map((resourceId) => expect.objectContaining({ spaceId: personal.id, resourceId })),
+    );
+    expect(byResource(of("integration.oauth_client.access_changed"))).toEqual(
+      withdrawn.toSorted().map((resourceId) =>
+        expect.objectContaining({
+          spaceId: ctx.defaultSpaceId,
+          resourceId,
+          after: expect.objectContaining({
+            reason: "space_converted",
+            leftSpaceIds: [personal.id],
+          }),
+        }),
+      ),
+    );
+    expect(of("integration.pin.upserted")).toEqual([
+      expect.objectContaining({
+        spaceId: personal.id,
+        resourceId: `${INTEGRATION}#${agent}`,
+        before: { connectionIds: [leaving, kept] },
+        after: { connectionIds: [kept], reason: "space_converted" },
+      }),
+    ]);
+    expect(of("integration.org_default.deleted")).toEqual([
+      expect.objectContaining({
+        spaceId: personal.id,
+        resourceId: INTEGRATION,
+        before: { connectionIds: [leaving] },
+        after: { reason: "space_converted" },
+      }),
+    ]);
     expect(
       await db
         .select()
@@ -1219,6 +1319,7 @@ describe("converting a personal space to a team space", () => {
         .where(eq(integrationOrgDefaults.spaceId, personal.id)),
     ).toEqual([]);
     expect(await spaceClientChoice(personal.id, INTEGRATION, "google")).toBeUndefined();
+    expect(await spaceClientChoice(personal.id, INTEGRATION, "other")).toBeUndefined();
     expect(await clientRow(client)).toMatchObject({ allPersonalSpaces: true });
   });
 });

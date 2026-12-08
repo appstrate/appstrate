@@ -22,7 +22,12 @@
  * A write naming a space and a client locks the client first (`lockMintingClientThenSpaces`). A
  * space deletion takes 1 to 4 for the clients homed there ({@link lockClientsHomedIn}), a
  * conversion for the clients it withdraws ({@link lockClientsLeavingConvertedSpace}), then the
- * space row.
+ * space row. One exception to 7: an armed schedule write locks its agent's placement row
+ * (`currentPlacement`) before 4 and 5. So a space deletion, whose cascade deletes the space's
+ * placement rows, locks them all after 3 and before 4; every other writer that holds 4 and then
+ * writes a placement row (a client writer clearing choices, a conversion retracting the
+ * offer-placed rows of a personal space, whose schedule writes take the organization row "share"
+ * first) holds the organization row, which orders it against both.
  *
  * A space's default client is resolved at read time ({@link resolveSpaceDefault}); no writer
  * materializes one. Governance fails closed: every write takes a `ClientGovernor`; the platform's
@@ -42,6 +47,7 @@ import {
   arrayOverlaps,
   type SQL,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import {
   integrationConnections,
@@ -109,6 +115,7 @@ import {
   connectionsLeavingWhereNamed,
   dropFromAdminLayers,
   deletedConnectionOwner,
+  type AdminLayerRewrite,
   forgetConnectionsInSpaces,
   forgetDeletedConnection,
   lockGovernanceOfPinsNaming,
@@ -121,7 +128,8 @@ import { inIds } from "../lib/sql-lists.ts";
 import { schedulesNamingAny } from "./schedules-naming-connection.ts";
 import { assertSpaceInScope } from "./space-lookup.ts";
 import { lockPlaceablePackage, updateSpacePackage } from "./space-packages.ts";
-import { recordAudit, recordAuditsFromContext } from "./audit.ts";
+import { recordAudit, recordAuditsFromContext, recordReachChange } from "./audit.ts";
+import { pinAuditResourceId } from "./integration-pins-service.ts";
 import type { Context } from "hono";
 import type { AppEnv } from "../types/index.ts";
 
@@ -186,8 +194,7 @@ type ClientAction = OAuthClientAction;
  * The one governance rule of a client's reach: why `governor` may not move a client homed in
  * `homeSpaceId` from `before` (`null`: a new client) to `after`, `null` when it may. An organization
  * axis on either side needs `org-integrations:configure`; otherwise the home's governor, who also
- * governs each space added. Governing a client as it stands ({@link clientActions}) is moving it to
- * itself.
+ * governs each space added.
  */
 function accessChangeRefusal(
   governor: AnsweredGovernor,
@@ -211,11 +218,16 @@ function accessChangeRefusal(
     : `Adding space '${added}' to an OAuth client requires integrations:configure in that space`;
 }
 
-/** The writes `governor` holds on `client`: its reach's governor's; a machine client is only deleted, by an organization admin. */
+/**
+ * The writes `governor` holds on `client`: those of its reach's governor ({@link accessChangeRefusal}
+ * of the reach as it stands); a machine client is only deleted, by an organization admin.
+ */
 function clientActions(client: GovernedClient, governor: AnsweredGovernor): ClientAction[] {
   if (client.autoProvisioned) return governor.configuresOrg ? ["delete"] : [];
-  const standing = { ...client, spaceIds: [] };
-  if (accessChangeRefusal(governor, client.homeSpaceId, standing, standing) !== null) return [];
+  const governs = hasAnyAxis(client)
+    ? governor.configuresOrg
+    : governor.configuresSpace(client.homeSpaceId);
+  if (!governs) return [];
   return client.systemClientRef === null
     ? ["edit", "delete", "manage_access"]
     : ["delete", "manage_access"];
@@ -686,45 +698,46 @@ async function lockClientWriteScope(
 }
 
 /**
- * The `packages` rows of the integrations of the clients matching `where`, FOR SHARE in id order:
- * the first lock, for a writer that only learns from the clients which integrations it touches.
- * A client written between this read and the organization row is not covered.
- */
-async function lockPackagesOfClients(tx: Tx, orgId: string, where: SQL): Promise<void> {
-  const rows = await tx
-    .selectDistinct({ integrationId: integrationOauthClients.integrationId })
-    .from(integrationOauthClients)
-    .where(and(eq(integrationOauthClients.orgId, orgId), where))
-    .orderBy(asc(integrationOauthClients.integrationId));
-  if (rows.length === 0) return;
-  await tx
-    .select({ id: packages.id })
-    .from(packages)
-    .where(
-      inArray(
-        packages.id,
-        rows.map((r) => r.integrationId),
-      ),
-    )
-    .orderBy(asc(packages.id))
-    .for("share");
-}
-
-/**
  * The first locks of a deletion of space `spaceId`, in the module header's order, for the clients
- * homed there (moved or deleted with it): their integrations' `packages` rows, the organization
- * row "no key update", their auths, their rows, then the governance of the member pins naming
- * the connections they minted. The caller locks the space row next.
+ * homed there (moved or deleted with it) and the adoptions they may merge into (those of the same
+ * platform client for the auth): steps 1 to 3 ({@link lockClientsOfReachChange}), the space's
+ * placement rows its cascade deletes, then the governance of the member pins naming the
+ * connections the homed ones minted. The caller locks the space row next. Returns the clients
+ * locked.
  */
-export async function lockClientsHomedIn(tx: Tx, orgId: string, spaceId: string): Promise<void> {
-  const homed = and(
+export async function lockClientsHomedIn(
+  tx: Tx,
+  orgId: string,
+  spaceId: string,
+): Promise<LockedClient[]> {
+  const homed = alias(integrationOauthClients, "homed");
+  const homedOrMergeTarget = and(
     eq(integrationOauthClients.orgId, orgId),
-    eq(integrationOauthClients.homeSpaceId, spaceId),
+    or(
+      eq(integrationOauthClients.homeSpaceId, spaceId),
+      sql`(${integrationOauthClients.integrationId}, ${integrationOauthClients.authKey}, ${integrationOauthClients.systemClientRef}) IN (${tx
+        .select({
+          integrationId: homed.integrationId,
+          authKey: homed.authKey,
+          systemClientRef: homed.systemClientRef,
+        })
+        .from(homed)
+        .where(and(eq(homed.orgId, orgId), eq(homed.homeSpaceId, spaceId)))})`,
+    ),
   )!;
-  await lockPackagesOfClients(tx, orgId, homed);
-  await lockOrganizationRow(tx, orgId);
-  const clients = await lockClientsAndAuths(tx, orgId, homed);
-  await lockGovernanceOfMinted(tx, orgId, clients);
+  const clients = await lockClientsOfReachChange(tx, orgId, homedOrMergeTarget);
+  await tx
+    .select({ packageId: spacePackages.packageId })
+    .from(spacePackages)
+    .where(eq(spacePackages.spaceId, spaceId))
+    .orderBy(asc(spacePackages.packageId))
+    .for("update");
+  await lockGovernanceOfMinted(
+    tx,
+    orgId,
+    clients.filter((client) => client.homeSpaceId === spaceId),
+  );
+  return clients;
 }
 
 /** The clients a conversion of personal space `spaceId` withdraws: it reached them through `all_personal_spaces` alone. */
@@ -737,25 +750,22 @@ function leavingConvertedSpace(orgId: string, spaceId: string): SQL {
   )!;
 }
 
-/** A client row as {@link lockClientsAndAuths} returns it. */
-type LockedClient = Awaited<ReturnType<typeof lockClientsAndAuths>>[number];
+/** A client row as {@link lockClientsOfReachChange} returns it. */
+type LockedClient = Awaited<ReturnType<typeof lockClientsOfReachChange>>[number];
 
 /**
  * The first locks of a conversion of personal space `spaceId`, in the module header's order, for
- * the clients it withdraws: their integrations' `packages` rows, the organization row "no key
- * update", their auths and rows, then the governance their withdrawal may rewrite (the space's,
- * for their integrations, and wherever a member pin names a connection they minted). The caller
- * locks the space row next and passes the clients to {@link withdrawClientsFromConvertedSpace}.
+ * the clients it withdraws: steps 1 to 3 ({@link lockClientsOfReachChange}), then the governance
+ * their withdrawal may rewrite (the space's, for their integrations, and wherever a member pin
+ * names a connection they minted). The caller locks the space row next and passes the clients to
+ * {@link withdrawClientsFromConvertedSpace}.
  */
 export async function lockClientsLeavingConvertedSpace(
   tx: Tx,
   orgId: string,
   spaceId: string,
 ): Promise<LockedClient[]> {
-  const leaving = leavingConvertedSpace(orgId, spaceId);
-  await lockPackagesOfClients(tx, orgId, leaving);
-  await lockOrganizationRow(tx, orgId);
-  const clients = await lockClientsAndAuths(tx, orgId, leaving);
+  const clients = await lockClientsOfReachChange(tx, orgId, leavingConvertedSpace(orgId, spaceId));
   await lockGovernanceOfMinted(
     tx,
     orgId,
@@ -797,10 +807,12 @@ async function lockGovernanceOfMinted(
 }
 
 /**
- * Steps 3 and 4 of the module header for the clients matching `where`: their auths in
- * (integration, auth) order, then their rows FOR UPDATE in id order, returned.
+ * Steps 1 to 3 of the module header for a reach change of the clients matching `where`: their
+ * integrations' `packages` rows FOR SHARE, the organization row "no key update", their auths in
+ * (integration, auth) order, then their rows FOR UPDATE in id order, returned. A client written
+ * between the first read and the organization row is not covered.
  */
-async function lockClientsAndAuths(tx: Tx, orgId: string, where: SQL) {
+async function lockClientsOfReachChange(tx: Tx, orgId: string, where: SQL) {
   const auths = await tx
     .selectDistinct({
       integrationId: integrationOauthClients.integrationId,
@@ -809,12 +821,22 @@ async function lockClientsAndAuths(tx: Tx, orgId: string, where: SQL) {
     .from(integrationOauthClients)
     .where(where)
     .orderBy(asc(integrationOauthClients.integrationId), asc(integrationOauthClients.authKey));
+  if (auths.length > 0) {
+    await tx
+      .select({ id: packages.id })
+      .from(packages)
+      .where(inIds(packages.id, [...new Set(auths.map((auth) => auth.integrationId))]))
+      .orderBy(asc(packages.id))
+      .for("share");
+  }
+  await lockOrganizationRow(tx, orgId);
   for (const auth of auths) await lockAuthClients(tx, orgId, auth.integrationId, auth.authKey);
   return tx
     .select({
       id: integrationOauthClients.id,
       integrationId: integrationOauthClients.integrationId,
       authKey: integrationOauthClients.authKey,
+      homeSpaceId: integrationOauthClients.homeSpaceId,
     })
     .from(integrationOauthClients)
     .where(where)
@@ -1295,7 +1317,7 @@ export async function setIntegrationOAuthClientAccess(
     // The org row orders this with space creation, which reads the axes after it.
     await lockClientWriteScope(tx, orgId, packageId, read.authKey, "no key update");
     const row = await loadClientRow(orgId, packageId, clientId, tx, "update");
-    // Before the chosen spaces' rows, which writing them key-shares.
+    // Before the chosen spaces' rows, which writing them key-shares; {@link leaveSpaces} relies on it.
     await lockGovernanceOfMinted(tx, orgId, [row]);
     const previous = await projectClient(row, tx);
     if (row.autoProvisioned) {
@@ -1352,7 +1374,7 @@ export async function setIntegrationOAuthClientAccess(
       changed: true,
       left,
       entered,
-      disabledScheduleIds: await leaveSpaces(tx, orgId, row, left),
+      disabledScheduleIds: (await leaveSpaces(tx, orgId, [row], left)).disabledScheduleIds,
     };
   });
 }
@@ -1417,37 +1439,49 @@ async function assertDefaultNotInUse(
   );
 }
 
+/** A client as {@link leaveSpaces} and {@link clearChoicesNaming} name it. */
+type ClientKey = { id: string; integrationId: string; authKey: string };
+
 /**
- * Client `client` stops reaching `spaceIds`, its reach already narrowed: the choices of those spaces
- * naming it go, and the connections it minted stop serving there, nor their owners
+ * `clients` stop reaching `spaceIds`, their reach already narrowed and the governance of the
+ * member pins naming what they minted held ({@link lockGovernanceOfMinted}): the choices of those
+ * spaces naming them go, and the connections they minted stop serving there, nor their owners
  * ({@link connectionsLeavingWhereNamed}). An admin pin or org default there naming one refuses it
- * (`pinned` "refuse") or loses it (`"drop"`, {@link dropFromAdminLayers}); their shares there are
- * withdrawn and every schedule there naming one is disabled, the owner's included
- * ({@link forgetConnectionsInSpaces}). No statement grows with the connections or the spaces.
+ * (`pinned` "refuse") or loses it (`"drop"`, {@link dropFromAdminLayers}, returned rewritten);
+ * their shares there are withdrawn and every schedule there naming one is disabled, the owner's
+ * included ({@link forgetConnectionsInSpaces}). No statement grows with the clients, the
+ * connections or the spaces.
  */
 async function leaveSpaces(
   tx: Tx,
   orgId: string,
-  client: { id: string; integrationId: string; authKey: string },
+  clients: readonly ClientKey[],
   spaceIds: readonly string[],
   pinned: "refuse" | "drop" = "refuse",
-): Promise<string[]> {
-  if (spaceIds.length === 0) return [];
+): Promise<{ disabledScheduleIds: string[]; rewritten: AdminLayerRewrite[] }> {
+  if (clients.length === 0 || spaceIds.length === 0) {
+    return { disabledScheduleIds: [], rewritten: [] };
+  }
   const mintedBy = and(
     eq(integrationConnections.orgId, orgId),
-    eq(integrationConnections.clientRef, client.id),
+    inIds(
+      integrationConnections.clientRef,
+      clients.map((client) => client.id),
+    ),
   )!;
-  await lockGovernanceOfMinted(tx, orgId, [client]);
   const minted = await tx
     .select({ id: integrationConnections.id })
     .from(integrationConnections)
     .where(mintedBy)
     .orderBy(asc(integrationConnections.id))
     .for("update");
-  await clearChoicesNaming(tx, orgId, client, spaceIds);
-  if (minted.length === 0) return [];
+  await clearChoicesNaming(tx, orgId, clients, spaceIds);
+  if (minted.length === 0) return { disabledScheduleIds: [], rewritten: [] };
   const leaving = await connectionsLeavingWhereNamed(tx, mintedBy, spaceIds);
-  let dropped: string[] = [];
+  let dropped: Awaited<ReturnType<typeof dropFromAdminLayers>> = {
+    disabledScheduleIds: [],
+    rewritten: [],
+  };
   if (pinned === "drop") dropped = await dropFromAdminLayers(tx, leaving, "connection_unshared");
   else {
     await assertUnpinnedWhereLeaving(
@@ -1468,41 +1502,55 @@ async function leaveSpaces(
         inIds(integrationConnectionShares.spaceId, spaceIds),
       ),
     );
-  return [
-    ...new Set([
-      ...dropped,
-      ...(await forgetConnectionsInSpaces(tx, leaving, "connection_unshared", "lost")),
-    ]),
-  ];
+  return {
+    disabledScheduleIds: [
+      ...new Set([
+        ...dropped.disabledScheduleIds,
+        ...(await forgetConnectionsInSpaces(tx, leaving, "connection_unshared", "lost")),
+      ]),
+    ],
+    rewritten: dropped.rewritten,
+  };
 }
 
 /**
- * Drop the space choices naming `client`: of `spaceIds` when given (it left them), else of every
- * space of the organization (it is deleted). A choice never names a client that does not reach its
- * space, so widening the client again brings none back.
+ * Drop the space choices naming one of `clients`: of `spaceIds` when given (they left them), else
+ * of every space of the organization (they are deleted). One statement. A choice never names a
+ * client that does not reach its space, so widening a client again brings none back.
  */
 async function clearChoicesNaming(
   tx: Tx,
   orgId: string,
-  client: { id: string; integrationId: string; authKey: string },
+  clients: readonly ClientKey[],
   spaceIds?: readonly string[],
 ): Promise<void> {
+  if (clients.length === 0) return;
+  const rows = clients.map((client) => ({
+    id: client.id,
+    integration_id: client.integrationId,
+    auth_key: client.authKey,
+  }));
+  // A row may name several of them, one per auth: every key it names one with goes at once.
+  const namedKeys = sql`SELECT cl.auth_key FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
+    AS cl(id text, integration_id text, auth_key text)
+    WHERE cl.integration_id = ${spacePackages.packageId}
+    AND ${spacePackages.oauthClientDefaults} ->> cl.auth_key = cl.id`;
   await tx
     .update(spacePackages)
     .set({
-      oauthClientDefaults: sql`${spacePackages.oauthClientDefaults} - ${client.authKey}::text`,
+      oauthClientDefaults: sql`${spacePackages.oauthClientDefaults} - ARRAY(${namedKeys})`,
       updatedAt: new Date(),
     })
     .where(
       and(
-        eq(spacePackages.packageId, client.integrationId),
+        inIds(spacePackages.packageId, [...new Set(clients.map((client) => client.integrationId))]),
         spaceIds
           ? inIds(spacePackages.spaceId, spaceIds)
           : inArray(
               spacePackages.spaceId,
               tx.select({ id: spaces.id }).from(spaces).where(eq(spaces.orgId, orgId)),
             ),
-        sql`${spacePackages.oauthClientDefaults} ->> ${client.authKey}::text = ${client.id}::text`,
+        sql`EXISTS (${namedKeys})`,
       ),
     );
 }
@@ -2190,7 +2238,7 @@ async function deleteClientInTx(
     .delete(integrationOauthClients)
     .where(eq(integrationOauthClients.id, client.id))
     .returning();
-  await clearChoicesNaming(tx, orgId, client);
+  await clearChoicesNaming(tx, orgId, [client]);
   // Cascade: a connection whose minting client is gone can never refresh, so it is deleted in
   // the same transaction (as an IdP revokes an app's tokens). `client_ref` holds the client's
   // UUID, which no system id collides with; the DELETE trigger notifies the UI.
@@ -2257,8 +2305,18 @@ interface MergedClient {
   systemClientRef: string;
 }
 
-/** What {@link rehomeOrDeleteClientsOf} did that the caller records: the merges and the deletions. */
+/** A client the deletion of its home space moved to another home, and so to its governors. */
+interface RehomedClient {
+  clientId: string;
+  integrationId: string;
+  authKey: string;
+  from: string;
+  to: string;
+}
+
+/** What {@link rehomeOrDeleteClientsOf} did that the caller records: the moves, merges and deletions. */
 export interface HomedClientsOutcome {
+  rehomed: RehomedClient[];
   merged: MergedClient[];
   /** Each with its deleted connections and disabled schedules, whose jobs the caller removes. */
   deleted: ClientDeletion[];
@@ -2288,7 +2346,7 @@ export async function rehomeOrDeleteClientsOf(
       ),
     )
     .orderBy(asc(integrationOauthClients.id));
-  const outcome: HomedClientsOutcome = { merged: [], deleted: [] };
+  const outcome: HomedClientsOutcome = { rehomed: [], merged: [], deleted: [] };
   if (homed.length === 0) return outcome;
   const chosen = await loadChosenSpaces(
     homed.map((row) => row.id),
@@ -2300,7 +2358,7 @@ export async function rehomeOrDeleteClientsOf(
     const target = [
       ...spaceIds,
       ...(hasAnyAxis(row) && !spaceIds.includes(defaultSpaceId) ? [defaultSpaceId] : []),
-    ].find((id) => id !== spaceId);
+    ][0];
     if (target === undefined) {
       outcome.deleted.push(
         await deleteClientInTx(tx, orgId, row.integrationId, row.id, SYSTEM_GOVERNOR, false),
@@ -2335,11 +2393,18 @@ export async function rehomeOrDeleteClientsOf(
       spaceIds,
       spaceIds.filter((id) => id !== target),
     );
+    outcome.rehomed.push({
+      clientId: row.id,
+      integrationId: row.integrationId,
+      authKey: row.authKey,
+      from: spaceId,
+      to: target,
+    });
   }
   return outcome;
 }
 
-/** The adoption of `systemClientRef` homed in `homeSpaceId` for the auth, if any. */
+/** The adoption of `systemClientRef` homed in `homeSpaceId` for the auth, if any ({@link lockClientsHomedIn} locked it). */
 async function adoptionOf(
   tx: Tx,
   orgId: string,
@@ -2436,9 +2501,10 @@ export function auditedAccess(client: IntegrationOAuthClientWithSecret) {
 }
 
 /**
- * Record, after a space deletion, what it did to the clients homed there: one merge event in the
- * home of the adoption that absorbed the other, one deletion event in the deleted home with the
- * connections and schedules it took. `ctx` null: the platform acts (the sweeper).
+ * Record, after a space deletion, what it did to the clients homed there: one move event in the new
+ * home, one merge event in the home of the adoption that absorbed the other, one deletion event in
+ * the deleted home with the connections and schedules it took. `ctx` null: the platform acts (the
+ * sweeper).
  */
 export async function recordHomedClients(
   ctx: Context<AppEnv> | null,
@@ -2446,6 +2512,14 @@ export async function recordHomedClients(
   outcome: HomedClientsOutcome,
 ): Promise<void> {
   const events = [
+    ...outcome.rehomed.map((r) => ({
+      action: "integration.oauth_client.home_space_changed",
+      resourceType: "integration",
+      resourceId: `${r.integrationId}#${r.authKey}#${r.clientId}`,
+      before: { homeSpaceId: r.from },
+      after: { homeSpaceId: r.to, reason: "space_deleted" },
+      spaceId: r.to,
+    })),
     ...outcome.merged.map((m) => ({
       action: "integration.oauth_client.merged",
       resourceType: "integration",
@@ -2473,22 +2547,67 @@ export async function recordHomedClients(
   }
 }
 
+/** What {@link withdrawClientsFromConvertedSpace} did that the conversion records. */
+export interface ConvertedSpaceWithdrawal {
+  clients: readonly LockedClient[];
+  /** The admin pins and org defaults of the space that lost a connection one of them minted. */
+  rewritten: AdminLayerRewrite[];
+  disabledScheduleIds: string[];
+}
+
 /**
- * A personal space just became a team space: each of `clients` ({@link lockClientsLeavingConvertedSpace})
- * stops reaching it, and the connections it minted stop serving it as an access change makes them
+ * A personal space just became a team space: `clients` ({@link lockClientsLeavingConvertedSpace})
+ * stop reaching it, and the connections they minted stop serving it as an access change makes them
  * ({@link leaveSpaces}), except that the admin pins and org defaults there naming them lose them
- * instead of refusing: nobody may remove them from a space without an owner. Returns the schedules
- * disabled.
+ * instead of refusing: nobody may remove them from a space without an owner.
  */
 export async function withdrawClientsFromConvertedSpace(
   tx: Tx,
   orgId: string,
   spaceId: string,
   clients: readonly LockedClient[],
-): Promise<string[]> {
-  const disabled: string[] = [];
-  for (const client of clients) {
-    disabled.push(...(await leaveSpaces(tx, orgId, client, [spaceId], "drop")));
+): Promise<ConvertedSpaceWithdrawal> {
+  return { clients, ...(await leaveSpaces(tx, orgId, clients, [spaceId], "drop")) };
+}
+
+/**
+ * Record what a conversion of `spaceId` withdrew: each client's reach change, leaving the space
+ * ({@link recordReachChange}), and each admin pin or org default there rewritten, as its own door
+ * records it (`.upserted`, or `.deleted` when emptied).
+ */
+export async function recordConvertedSpaceWithdrawal(
+  c: Context<AppEnv>,
+  spaceId: string,
+  withdrawal: ConvertedSpaceWithdrawal,
+): Promise<void> {
+  for (const client of withdrawal.clients) {
+    await recordReachChange(c, {
+      prefix: "integration.oauth_client",
+      resourceType: "integration",
+      resourceId: `${client.integrationId}#${client.authKey}#${client.id}`,
+      homeSpaceId: client.homeSpaceId,
+      before: {},
+      after: { reason: "space_converted" },
+      left: [spaceId],
+      entered: [],
+      disabledScheduleIds: [],
+    });
   }
-  return disabled;
+  if (withdrawal.rewritten.length === 0) return;
+  await recordAuditsFromContext(
+    c,
+    withdrawal.rewritten.map(({ layer, before, after }) => {
+      const pin = layer.kind !== "org_default";
+      return {
+        action: `integration.${pin ? "pin" : "org_default"}.${after.length > 0 ? "upserted" : "deleted"}`,
+        resourceType: pin ? "integration_pin" : "integration_org_default",
+        resourceId: pin
+          ? pinAuditResourceId(layer.agentPackageId, layer.integrationId)
+          : layer.integrationId,
+        before: { connectionIds: before },
+        after: { ...(after.length > 0 ? { connectionIds: after } : {}), reason: "space_converted" },
+        spaceIdOverride: layer.spaceId,
+      };
+    }),
+  );
 }

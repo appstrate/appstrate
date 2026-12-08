@@ -142,8 +142,10 @@ import {
   disableSchedulesLeftUnnamed,
   disableSchedulesLeftUnnamedByLayers,
   disableSchedulesSelectingWithin,
+  orgDefaultLayer,
   pinLayer,
   schedulesLayerMayName,
+  type NamingLayer,
   schedulesLayersMayName,
 } from "./schedules-named-by-layer.ts";
 import {
@@ -2759,18 +2761,25 @@ async function rewriteConnectionSets<R extends { id: string }>(
   return emptied;
 }
 
+/** An admin pin or org default a leaving rewrote: its set before and after (empty: it is gone). */
+export interface AdminLayerRewrite {
+  layer: NamingLayer;
+  before: string[];
+  after: string[];
+}
+
 /**
  * The admin pins and org defaults of the spaces of `leaving` lose the connection leaving each, the
  * caller holding their governance: an emptied one goes, disabling with `reason` the schedules it
  * leaves unnamed, and, a floor (an admin pin, an enforced default), those selecting within it. For
- * a leaving nobody may refuse: a conversion. Returns the schedules disabled.
+ * a leaving nobody may refuse: a conversion. Returns the schedules disabled and the rows rewritten.
  */
 export async function dropFromAdminLayers(
   tx: Tx,
   leaving: readonly ConnectionLeavingSpace[],
   reason: ScheduleDisabledReason,
-): Promise<string[]> {
-  if (leaving.length === 0) return [];
+): Promise<{ disabledScheduleIds: string[]; rewritten: AdminLayerRewrite[] }> {
+  if (leaving.length === 0) return { disabledScheduleIds: [], rewritten: [] };
   const keys = new Set(leaving.map((item) => leavingKey(item.inSpaceId, item.id)));
   const rest = (row: { id: string; spaceId: string; connectionIds: string[] }) =>
     [row.id, row.connectionIds.filter((id) => !keys.has(leavingKey(row.spaceId, id)))] as const;
@@ -2792,25 +2801,16 @@ export async function dropFromAdminLayers(
     .where(namesLeavingConnection(leaving, integrationOrgDefaults))
     .orderBy(asc(integrationOrgDefaults.id))
     .for("update");
+  const pinsNext = new Map(pins.map(rest));
+  const defaultsNext = new Map(orgDefaults.map(rest));
   const removed = [
-    ...(await rewriteConnectionSets(tx, integrationPins, pins, new Map(pins.map(rest)))).map(
-      (pin) => ({ layer: pinLayer(pin, null), floor: pin.connectionIds }),
-    ),
-    ...(
-      await rewriteConnectionSets(
-        tx,
-        integrationOrgDefaults,
-        orgDefaults,
-        new Map(orgDefaults.map(rest)),
-      )
-    ).map((row) => ({
-      layer: {
-        kind: "org_default",
-        spaceId: row.spaceId,
-        integrationId: row.integrationId,
-      } as const,
-      floor: row.enforce ? row.connectionIds : [],
+    ...(await rewriteConnectionSets(tx, integrationPins, pins, pinsNext)).map((pin) => ({
+      layer: pinLayer(pin, null),
+      floor: pin.connectionIds,
     })),
+    ...(await rewriteConnectionSets(tx, integrationOrgDefaults, orgDefaults, defaultsNext)).map(
+      (row) => ({ layer: orgDefaultLayer(row), floor: row.enforce ? row.connectionIds : [] }),
+    ),
   ];
   const mayName = await schedulesLayersMayName(
     removed.map((item) => item.layer),
@@ -2824,7 +2824,21 @@ export async function dropFromAdminLayers(
   for (const { layer, floor } of removed) {
     disabled.push(...(await disableSchedulesSelectingWithin(tx, layer, floor)));
   }
-  return [...new Set(disabled)];
+  return {
+    disabledScheduleIds: [...new Set(disabled)],
+    rewritten: [
+      ...pins.map((pin) => ({
+        layer: pinLayer(pin, null),
+        before: pin.connectionIds,
+        after: pinsNext.get(pin.id)!,
+      })),
+      ...orgDefaults.map((row) => ({
+        layer: orgDefaultLayer(row),
+        before: row.connectionIds,
+        after: defaultsNext.get(row.id)!,
+      })),
+    ],
+  };
 }
 
 /** One of the owner's member pins naming the connection. */

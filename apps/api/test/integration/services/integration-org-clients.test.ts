@@ -386,7 +386,7 @@ describe("integration OAuth clients by reach", () => {
       expect(await connectClientId(spaceA)).toBe("org-default");
     });
 
-    it("there is no implicit fallback: unflagged clients and unchosen clients serve nothing", async () => {
+    it("two reaching clients, neither chosen nor the org default, leave the space without a default", async () => {
       await seedOrgClient("org-unflagged");
       await seedClient({ clientId: "space-unchosen" });
       await expect(connectClientId(spaceA)).rejects.toMatchObject({
@@ -410,16 +410,23 @@ describe("integration OAuth clients by reach", () => {
     });
 
     it("a client homed in another space serves a space only through its reach", async () => {
-      // Homed in B, reaching B alone: A cannot connect with it, B can.
+      // Homed in B with a second client there: B chooses between them, A reaches neither.
       const ofB = await seedClient({ clientId: "space-b", homeSpaceId: spaceB.spaceId });
-      await expect(connectClientId(spaceA)).rejects.toMatchObject({ status: 409 });
+      await seedClient({ clientId: "space-b-other", homeSpaceId: spaceB.spaceId });
+      await expect(connectClientId(spaceA)).rejects.toMatchObject({
+        status: 409,
+        code: "oauth_client_not_registered",
+      });
+      await expect(connectClientId(spaceB)).rejects.toMatchObject({
+        status: 409,
+        code: "oauth_client_default_missing",
+      });
       await chooseFor(spaceB, ofB);
       expect(await connectClientId(spaceB)).toBe("space-b");
-      // Reaching A as a chosen space: A may now choose it and connect with it.
+      // Reaching A as a chosen space, the only client there: A connects with it.
       await db
         .insert(integrationOauthClientSpaces)
         .values({ clientId: ofB, spaceId: spaceA.spaceId, orgId: ctx.orgId });
-      await chooseFor(spaceA, ofB);
       expect(await connectClientId(spaceA)).toBe("space-b");
     });
 

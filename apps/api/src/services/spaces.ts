@@ -26,6 +26,7 @@ import {
   lockClientsHomedIn,
   rehomeOrDeleteClientsOf,
   withdrawClientsFromConvertedSpace,
+  type ConvertedSpaceWithdrawal,
   type HomedClientsOutcome,
 } from "./oauth-clients.ts";
 import { isPlacedElsewhere, normalizeHomeRow } from "./package-placement.ts";
@@ -544,7 +545,12 @@ export async function ensurePersonalSpaceFor(orgId: string, userId: string): Pro
 export async function convertPersonalSpaceToTeam(
   orgId: string,
   spaceId: string,
-): Promise<{ space: SpaceRow; retractedPackageIds: string[]; disabledScheduleIds: string[] }> {
+): Promise<{
+  space: SpaceRow;
+  retractedPackageIds: string[];
+  disabledScheduleIds: string[];
+  withdrawal: ConvertedSpaceWithdrawal;
+}> {
   const result = await db.transaction(async (tx) => {
     // The header order of `oauth-clients.ts`: the clients it withdraws and their governance, then
     // the space row, "no key update": it excludes every reader and writer of the owner and the
@@ -577,12 +583,13 @@ export async function convertPersonalSpaceToTeam(
       .where(eq(spaces.id, spaceId))
       .returning();
     // The connections, then the `space_packages` rows: the header's last two steps.
-    const withdrawn = await withdrawClientsFromConvertedSpace(tx, orgId, spaceId, withdrawing);
+    const withdrawal = await withdrawClientsFromConvertedSpace(tx, orgId, spaceId, withdrawing);
     const retracted = await retractOffersFromSpaces(tx, orgId, eq(spaces.id, spaceId));
     return {
       space: space!,
       retractedPackageIds: retracted.packageIds,
-      disabledScheduleIds: [...retracted.disabledScheduleIds, ...withdrawn],
+      disabledScheduleIds: [...retracted.disabledScheduleIds, ...withdrawal.disabledScheduleIds],
+      withdrawal,
     };
   });
   await removeScheduleJobs(result.disabledScheduleIds);
