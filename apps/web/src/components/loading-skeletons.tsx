@@ -125,13 +125,17 @@ function HeaderBlocks({
           <div className="flex shrink-0 gap-2">
             {on && picker && <Skeleton className="h-8 w-13.5" />}
             {/* On a phone each deed is a 32px icon square (`TOOLBAR_PHONE_ICON`). */}
-            {Array.from({ length: deeds }, (_, i) => (
-              <DeedSkeleton
-                key={i}
-                className="w-28 max-sm:w-8"
-                split={on && inSpace && i === deeds - 1}
-              />
-            ))}
+            {Array.from({ length: deeds }, (_, i) => {
+              // Split, « Actions » leaves its chevron to the picker beside it.
+              const split = on && inSpace && i === deeds - 1;
+              return (
+                <DeedSkeleton
+                  key={i}
+                  className={split ? "w-24 max-sm:w-8" : "w-28 max-sm:w-8"}
+                  split={split}
+                />
+              );
+            })}
           </div>
         )}
       </div>

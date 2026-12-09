@@ -71,18 +71,20 @@ export function PageActionsMenu({
   const empty = offered.length === 0 && !hasChildren;
   // Kept greyed while the picker may still lead to a space that offers something.
   const keptEmpty = splitMenu && empty && page.spaces.length > 1;
+  // Split, the picker beside it carries the group's one chevron.
+  const joined = splitMenu && !disabled;
   const trigger = (
     <Button
       type="button"
       variant="outline"
       size="sm"
-      className={cn(TOOLBAR_ACTION, TOOLBAR_PHONE_ICON, splitMenu && !disabled && "rounded-r-none")}
+      className={cn(TOOLBAR_ACTION, TOOLBAR_PHONE_ICON, joined && "rounded-r-none")}
       disabled={disabled || keptEmpty}
       data-page-actions-trigger
     >
       <MoreHorizontal />
       <span className={TOOLBAR_PHONE_LABEL}>{t("pageActions.label")}</span>
-      <ChevronDown className="max-sm:hidden" />
+      {!joined && <ChevronDown className="max-sm:hidden" />}
     </Button>
   );
   const menu = disabled ? (
@@ -102,7 +104,7 @@ export function PageActionsMenu({
     </DropdownMenu>
   );
   const menuButton =
-    menu && splitMenu && !disabled ? (
+    menu && joined ? (
       <ButtonGroup>
         {menu}
         <PageSpacePicker />
