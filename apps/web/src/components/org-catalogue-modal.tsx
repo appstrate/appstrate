@@ -32,8 +32,7 @@ import { useListScope } from "../hooks/use-org-scope";
 import { PackageAudienceDialog, ACCESS_PARAM } from "./package-audience/audience-dialog";
 import { PackageActivationDialog } from "./package-activation/activation-dialog";
 import { MoveHomeSpaceDialog } from "./package-detail/move-home-space-dialog";
-import { catalogueDeeds } from "../lib/catalogue-deeds";
-import { useRowSpaceGrants } from "../hooks/use-permissions";
+import { useCatalogueDeeds } from "../hooks/use-catalogue-deeds";
 import type { CatalogueActs } from "./catalogue-row";
 import { ActivationClosureDialog } from "./catalogue-activation-dialog";
 import { RemoveFromSpaceConfirm, type RemovalTarget } from "./remove-from-space-confirm";
@@ -290,16 +289,11 @@ export function OrgCatalogueModal({
   const canActivate = (item: CardItem) => addOf(item) === "activate";
   const addStateOf = (item: CardItem) =>
     placementById.get(item.id)?.here === "active" ? "added" : addOf(item) ? "addable" : null;
-  const grants = useRowSpaceGrants();
-  const deedContext = {
-    here: spaceId,
-    audienceSpaces,
-    spaces: reachable ?? [],
-    grants,
-  };
+  const deedsOfRow = useCatalogueDeeds();
+
   const deedsOf = (item: Pick<CardItem, "id">) => {
     const row = rowOf(item);
-    return row ? catalogueDeeds(row, deedContext) : undefined;
+    return row ? deedsOfRow(row) : undefined;
   };
   // Activations waiting on the missing-integrations question; a bulk activation queues several,
   // asked one at a time.
@@ -688,7 +682,7 @@ export function OrgCatalogueModal({
             <PageActionsMenu>
               <CatalogueMenuItems
                 item={previewedItem}
-                deeds={catalogueDeeds(previewed, deedContext)}
+                deeds={deedsOfRow(previewed)}
                 // The page reads the package where it is placed: a space without it would 404.
                 open={
                   openPage
