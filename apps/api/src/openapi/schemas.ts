@@ -3688,15 +3688,15 @@ export const schemas = {
   ConnectionAudience: {
     type: "object",
     description:
-      "Who a connection reaches, for its owner: per team space the owner may share it into or already shares it into (and, when the owner may turn `all_team_spaces` on, every team space its minting OAuth client reaches), the people who reach that space, the owner excluded. The audience of an access is the union of the people of the spaces it reaches. A person is named exactly when `GET /api/spaces/{id}/members` would show them to the owner in one of those spaces (`space-members:read` there for an explicit member, `members:read` on top for an implicit one); every other person is listed under an opaque id, unique in this answer and the same in every space, so they are counted once and never identified.",
-    required: ["object", "spaces", "people"],
+      "Who a connection reaches, for its owner: each team space the owner may share it into or already shares it into (and, when the owner may turn `all_team_spaces` on, every team space its minting OAuth client reaches), with how many people reach it besides the owner. A space names, in that space alone, the people `GET /api/spaces/{id}/members` would show the owner there (`space-members:read` for an explicit member, `members:read` on top for an implicit one): nothing ties a person of one space to a person of another, so a total over several spaces is exact only when every person is named or one space is reached. Spaces the credential may not name are left out.",
+    required: ["object", "spaces"],
     properties: {
       object: { type: "string", enum: ["connection_audience"] },
       spaces: {
         type: "array",
         items: {
           type: "object",
-          required: ["id", "open", "member_ids"],
+          required: ["id", "open", "member_count", "people"],
           properties: {
             id: { type: "string", description: "The team space (`spc_…`)." },
             open: {
@@ -3704,24 +3704,23 @@ export const schemas = {
               description:
                 "Every member of the organization reaches the space (`visibility: open`), present and future.",
             },
-            member_ids: {
-              type: "array",
-              items: { type: "string" },
+            member_count: {
+              type: ["integer", "null"],
               description:
-                "The people who reach the space: a user id when listed in `people`, else an opaque id (`hidden_…`).",
+                "How many people reach the space besides the owner; `null` for an open space.",
             },
-          },
-        },
-      },
-      people: {
-        type: "array",
-        description: "The people the owner may see, by name.",
-        items: {
-          type: "object",
-          required: ["id", "name"],
-          properties: {
-            id: { type: "string", description: "The user id." },
-            name: { type: "string", description: "Display name, else name, else e-mail." },
+            people: {
+              type: "array",
+              description: "Those of them the owner may see in this space.",
+              items: {
+                type: "object",
+                required: ["id", "name"],
+                properties: {
+                  id: { type: "string", description: "The user id." },
+                  name: { type: "string", description: "Name, else e-mail." },
+                },
+              },
+            },
           },
         },
       },

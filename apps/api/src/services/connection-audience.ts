@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Who a connection reaches: the people of each team space its owner may share it into or already
- * shares it into, so the owner sees the people a share hands their account to, not only the
- * spaces. The owner alone reads it; the people are disclosed exactly as `GET /api/spaces/{id}/members`
- * would disclose them to the owner, and every other person is counted under an opaque id.
+ * Who a connection reaches, for its owner (`ConnectionAudience` in the OpenAPI spec states the
+ * rule): each space's headcount, and the people its member list would name to the owner there,
+ * never tied to a person of another space.
  */
 
 import { and, eq, inArray } from "drizzle-orm";
@@ -14,27 +13,23 @@ import { forbidden, notFound } from "../lib/errors.ts";
 import { allTeamSpaceIds, connectionActions } from "./connection-reach.ts";
 import { shareableSpaces, visibleTo, type EditInput } from "./connection-shares.ts";
 import { loadConnectionShares } from "./integration-connections.ts";
-import { listMembersOfSpaces } from "./space-members.ts";
+import { listMembersOfSpaces, memberRowsShown } from "./space-members.ts";
 
-/** One team space of the audience and the people who reach it, the owner excluded. */
-interface AudienceSpace {
-  id: string;
-  /** Every member of the organization reaches it (`visibility = 'open'`). */
-  open: boolean;
-  /** A person's user id when the owner may see them, else an opaque id unique in this answer. */
-  member_ids: string[];
-}
-
-/** A person the owner may see. */
 interface AudiencePerson {
   id: string;
   name: string;
 }
 
+interface AudienceSpace {
+  id: string;
+  open: boolean;
+  member_count: number | null;
+  people: AudiencePerson[];
+}
+
 export interface ConnectionAudience {
   object: "connection_audience";
   spaces: AudienceSpace[];
-  people: AudiencePerson[];
 }
 
 /**
@@ -71,60 +66,40 @@ export async function connectionAudience(input: EditInput): Promise<ConnectionAu
   const spaceIds = [...new Set([...shareable.map((space) => space.id), ...shared, ...axis])].filter(
     (id) => caller.admitsSpace(id),
   );
-  if (spaceIds.length === 0) return { object: "connection_audience", spaces: [], people: [] };
-
-  // What the members route would show the owner in each space: its explicit rows with
-  // `space-members:read` there, the implicit ones with `members:read` on top.
-  const permissionsOf = new Map(seen.map((space) => [space.id, space.permissions]));
-  const discloses = (spaceId: string, explicit: boolean) => {
-    const permissions = permissionsOf.get(spaceId);
-    if (!permissions?.has("space-members:read")) return false;
-    return explicit || permissions.has("members:read");
-  };
-
-  const [members, visibility] = await Promise.all([
-    listMembersOfSpaces(
-      row.orgId,
-      spaceIds.map((spaceId) => ({ spaceId, includeImplicit: true })),
-    ),
-    db
-      .select({ id: spaces.id, visibility: spaces.visibility })
-      .from(spaces)
-      .where(and(eq(spaces.orgId, row.orgId), inArray(spaces.id, spaceIds))),
-  ]);
-
-  const others = members.filter((entry) => entry.userId !== row.userId);
-  const named = new Map<string, string>();
-  for (const entry of others) {
-    if (discloses(entry.space.id, entry.source === "explicit")) {
-      named.set(entry.userId, entry.name ?? entry.email ?? "");
-    }
+  if (spaceIds.length === 0) {
+    return { object: "connection_audience", spaces: [] };
   }
-  // One opaque id per hidden person, so a person in two spaces is counted once.
-  const hidden = new Map<string, string>();
-  const idOf = (userId: string) => {
-    if (named.has(userId)) return userId;
-    let id = hidden.get(userId);
-    if (!id) {
-      id = `hidden_${hidden.size + 1}`;
-      hidden.set(userId, id);
-    }
-    return id;
-  };
-  const open = new Set(
-    visibility.filter((space) => space.visibility === "open").map((space) => space.id),
-  );
+
+  const visibility = await db
+    .select({ id: spaces.id, visibility: spaces.visibility })
+    .from(spaces)
+    .where(and(eq(spaces.orgId, row.orgId), inArray(spaces.id, spaceIds)));
+  const open = new Set(visibility.filter((s) => s.visibility === "open").map((s) => s.id));
+  const permissionsOf = new Map(seen.map((space) => [space.id, space.permissions]));
+  const members = (
+    await listMembersOfSpaces(
+      row.orgId,
+      spaceIds.filter((id) => !open.has(id)).map((spaceId) => ({ spaceId, includeImplicit: true })),
+    )
+  ).filter((entry) => entry.userId !== row.userId);
+
   return {
     object: "connection_audience",
-    spaces: spaceIds.map((id) => ({
-      id,
-      open: open.has(id),
-      member_ids: others
-        .filter((entry) => entry.space.id === id)
-        .map((entry) => idOf(entry.userId)),
-    })),
-    people: [...named]
-      .map(([id, name]) => ({ id, name }))
-      .sort((a, b) => a.name.localeCompare(b.name)),
+    spaces: spaceIds.map((id) => {
+      if (open.has(id)) return { id, open: true, member_count: null, people: [] };
+      const here = members.filter((entry) => entry.space.id === id);
+      const shown = memberRowsShown(permissionsOf.get(id));
+      return {
+        id,
+        open: false,
+        member_count: here.length,
+        people: here
+          .filter(
+            (entry) => shown === "all" || (shown === "explicit" && entry.source === "explicit"),
+          )
+          .map((entry) => ({ id: entry.userId, name: entry.name ?? entry.email ?? "" }))
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      };
+    }),
   };
 }

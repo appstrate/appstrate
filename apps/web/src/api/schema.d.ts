@@ -7124,7 +7124,7 @@ export interface components {
             /** @description The integration manifest's `icon` (an Iconify id or an image URL); null when it declares none or the package is gone. */
             icon: string | null;
         };
-        /** @description Who a connection reaches, for its owner: per team space the owner may share it into or already shares it into (and, when the owner may turn `all_team_spaces` on, every team space its minting OAuth client reaches), the people who reach that space, the owner excluded. The audience of an access is the union of the people of the spaces it reaches. A person is named exactly when `GET /api/spaces/{id}/members` would show them to the owner in one of those spaces (`space-members:read` there for an explicit member, `members:read` on top for an implicit one); every other person is listed under an opaque id, unique in this answer and the same in every space, so they are counted once and never identified. */
+        /** @description Who a connection reaches, for its owner: each team space the owner may share it into or already shares it into (and, when the owner may turn `all_team_spaces` on, every team space its minting OAuth client reaches), with how many people reach it besides the owner. A space names, in that space alone, the people `GET /api/spaces/{id}/members` would show the owner there (`space-members:read` for an explicit member, `members:read` on top for an implicit one): nothing ties a person of one space to a person of another, so a total over several spaces is exact only when every person is named or one space is reached. Spaces the credential may not name are left out. */
         ConnectionAudience: {
             /** @enum {string} */
             object: "connection_audience";
@@ -7133,15 +7133,15 @@ export interface components {
                 id: string;
                 /** @description Every member of the organization reaches the space (`visibility: open`), present and future. */
                 open: boolean;
-                /** @description The people who reach the space: a user id when listed in `people`, else an opaque id (`hidden_…`). */
-                member_ids: string[];
-            }[];
-            /** @description The people the owner may see, by name. */
-            people: {
-                /** @description The user id. */
-                id: string;
-                /** @description Display name, else name, else e-mail. */
-                name: string;
+                /** @description How many people reach the space besides the owner; `null` for an open space. */
+                member_count: number | null;
+                /** @description Those of them the owner may see in this space. */
+                people: {
+                    /** @description The user id. */
+                    id: string;
+                    /** @description Name, else e-mail. */
+                    name: string;
+                }[];
             }[];
         };
         /** @description A governor's request that members connect an integration auth with a scope set. It references the set: editing the set changes what the request expects, deleting it deletes the request. A recipient's `status` is derived when read from their own connections reachable in the space. */

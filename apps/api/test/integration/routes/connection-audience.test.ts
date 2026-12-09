@@ -2,8 +2,8 @@
 
 /**
  * `GET …/connections/{connectionId}/audience` and its `/api/me` twin: the people a connection
- * reaches, for its owner, named exactly as the members route would name them to the owner and
- * otherwise counted under one opaque id per person.
+ * reaches, for its owner. Each space counts its people and names, in that space alone, those the
+ * members route would name to the owner there.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
@@ -16,8 +16,9 @@ import {
   addOrgMember,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedPackage, seedSpace, seedSpaceMember } from "../../helpers/seed.ts";
-import { integrationConnections, spacePackages } from "@appstrate/db/schema";
+import { seedApiKey, seedPackage, seedSpace, seedSpaceMember } from "../../helpers/seed.ts";
+import { eq } from "drizzle-orm";
+import { integrationConnections, spaceMembers, spacePackages } from "@appstrate/db/schema";
 import {
   localIntegrationManifest,
   httpHeaderDelivery,
@@ -27,8 +28,12 @@ const app = getTestApp();
 
 interface Audience {
   object: string;
-  spaces: { id: string; open: boolean; member_ids: string[] }[];
-  people: { id: string; name: string }[];
+  spaces: {
+    id: string;
+    open: boolean;
+    member_count: number | null;
+    people: { id: string; name: string }[];
+  }[];
 }
 
 describe("GET …/connections/{connectionId}/audience", () => {
@@ -108,44 +113,110 @@ describe("GET …/connections/{connectionId}/audience", () => {
 
   const spaceOf = (audience: Audience, id: string) => audience.spaces.find((s) => s.id === id)!;
 
-  it("names everyone to an organization owner, the owner excluded, and marks open spaces", async () => {
-    const connectionId = await seedConnection(ctx.user.id);
-
-    const res = await spaceDoor(connectionId, authHeaders(ctx));
-
+  async function audienceOf(res: Response): Promise<Audience> {
     expect(res.status, await res.clone().text()).toBe(200);
-    const audience = (await res.json()) as Audience;
+    return (await res.json()) as Audience;
+  }
+
+  it("names everyone to an organization owner, the owner excluded, and counts no open space", async () => {
+    const audience = await audienceOf(
+      await spaceDoor(await seedConnection(ctx.user.id), authHeaders(ctx)),
+    );
+
     expect(audience.object).toBe("connection_audience");
-    const general = spaceOf(audience, ctx.defaultSpaceId);
-    expect(general.open).toBe(true);
-    expect(new Set(general.member_ids)).toEqual(new Set([alice.id, bob.id]));
-    const finance = spaceOf(audience, financeId);
-    expect(finance.open).toBe(false);
-    expect(new Set(finance.member_ids)).toEqual(new Set([alice.id, bob.id]));
-    expect(audience.people).toEqual([
-      { id: alice.id, name: "Alice" },
-      { id: bob.id, name: "Bob" },
-    ]);
-    expect(audience.spaces.flatMap((s) => s.member_ids)).not.toContain(ctx.user.id);
+    expect(spaceOf(audience, ctx.defaultSpaceId)).toEqual({
+      id: ctx.defaultSpaceId,
+      open: true,
+      member_count: null,
+      people: [],
+    });
+    expect(spaceOf(audience, financeId)).toEqual({
+      id: financeId,
+      open: false,
+      member_count: 2,
+      people: [
+        { id: alice.id, name: "Alice" },
+        { id: bob.id, name: "Bob" },
+      ],
+    });
   });
 
-  it("counts, without naming, the people a plain member may not list, once per person", async () => {
-    const connectionId = await seedConnection(alice.id);
+  it("counts, without naming, the people of a space whose members the owner may not list", async () => {
+    // Alice is a builder in Finance: no `space-members:read` there.
+    const audience = await audienceOf(
+      await spaceDoor(await seedConnection(alice.id), aliceHeaders()),
+    );
 
-    const res = await spaceDoor(connectionId, aliceHeaders());
+    // Bob, and the org owner who reaches every non-private space.
+    expect(spaceOf(audience, financeId)).toMatchObject({ member_count: 2, people: [] });
+    expect(JSON.stringify(audience)).not.toContain(bob.id);
+  });
 
-    expect(res.status, await res.clone().text()).toBe(200);
-    const audience = (await res.json()) as Audience;
-    expect(audience.people).toEqual([]);
-    const ids = audience.spaces.flatMap((s) => s.member_ids);
-    expect(ids.every((id) => id.startsWith("hidden_"))).toBe(true);
-    expect(ids).not.toContain(alice.id);
-    expect(ids).not.toContain(bob.id);
-    // The org owner and Bob reach the default space; Bob reaches Finance too, under the same id.
-    const general = spaceOf(audience, ctx.defaultSpaceId).member_ids;
-    const finance = spaceOf(audience, financeId).member_ids;
-    expect(general).toHaveLength(2);
-    expect(new Set([...general, ...finance]).size).toBe(2);
+  it("names a person only in the space that discloses them", async () => {
+    await db.delete(spaceMembers).where(eq(spaceMembers.userId, alice.id));
+    await seedSpaceMember({ spaceId: financeId, userId: alice.id, presetRole: "admin" });
+    const ops = await seedSpace({ orgId: ctx.orgId, name: "Ops", visibility: "closed" });
+    await seedSpaceMember({ spaceId: ops.id, userId: alice.id, presetRole: "builder" });
+    await seedSpaceMember({ spaceId: ops.id, userId: bob.id, presetRole: "viewer" });
+
+    const audience = await audienceOf(
+      await spaceDoor(await seedConnection(alice.id), aliceHeaders()),
+    );
+
+    expect(spaceOf(audience, financeId).people.map((p) => p.id)).toContain(bob.id);
+    // Ops does not let Alice list its members: Bob's place there stays unknown.
+    expect(spaceOf(audience, ops.id)).toEqual({
+      id: ops.id,
+      open: false,
+      member_count: 2,
+      people: [],
+    });
+  });
+
+  it("names the explicit members only, to a guest who may list a space but not the directory", async () => {
+    const carol = await createTestUser({ email: "carol@myorg.test", name: "Carol" });
+    await addOrgMember(ctx.orgId, carol.id, "guest");
+    await seedSpaceMember({ spaceId: financeId, userId: carol.id, presetRole: "admin" });
+    await db
+      .insert(spacePackages)
+      .values({ enabled: true, spaceId: financeId, packageId: "@myorg/gmail" });
+
+    const audience = await audienceOf(
+      await spaceDoor(await seedConnection(carol.id), {
+        Cookie: carol.cookie,
+        "X-Org-Id": ctx.orgId,
+        "X-Space-Id": financeId,
+      }),
+    );
+
+    // Alice and Bob were added to Finance; the org owner reaches it through their org role.
+    expect(spaceOf(audience, financeId)).toEqual({
+      id: financeId,
+      open: false,
+      member_count: 3,
+      people: [
+        { id: alice.id, name: "Alice" },
+        { id: bob.id, name: "Bob" },
+      ],
+    });
+  });
+
+  it("keeps to the spaces a pinned API key may name", async () => {
+    const key = await seedApiKey({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      createdBy: ctx.user.id,
+      scopes: ["integrations:read", "integrations:connect"],
+    });
+
+    const audience = await audienceOf(
+      await spaceDoor(await seedConnection(ctx.user.id), {
+        Authorization: `Bearer ${key.rawKey}`,
+        "X-Space-Id": ctx.defaultSpaceId,
+      }),
+    );
+
+    expect(audience.spaces.map((s) => s.id)).toEqual([ctx.defaultSpaceId]);
   });
 
   it("answers the same on the account door", async () => {
@@ -155,10 +226,8 @@ describe("GET …/connections/{connectionId}/audience", () => {
       headers: { Cookie: alice.cookie, "X-Org-Id": ctx.orgId },
     });
 
-    expect(res.status, await res.clone().text()).toBe(200);
-    const audience = (await res.json()) as Audience;
+    const audience = await audienceOf(res);
     expect(audience.spaces.map((s) => s.id).sort()).toEqual([ctx.defaultSpaceId, financeId].sort());
-    expect(audience.people).toEqual([]);
   });
 
   it("403s a reader who reaches the connection without owning it", async () => {
