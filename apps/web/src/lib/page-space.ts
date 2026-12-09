@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The space a page of « Tous les espaces » acts in: the reader's pick, else a default by page kind.
- * A list defaults to the reader's own personal space; a package's page to the package's home space,
- * else the personal one. A default that is not eligible is no default: the reader chooses.
- */
-
 import { matchPath } from "react-router-dom";
 import type { PackageType } from "@appstrate/core/validation";
 import { isOwnPersonalSpace } from "./own-personal-space";

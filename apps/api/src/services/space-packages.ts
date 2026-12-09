@@ -49,7 +49,6 @@ import type { PackageType } from "@appstrate/core/validation";
 import type { ResolvedRunConfig } from "@appstrate/shared-types";
 import type { OrgScope, SpaceScope } from "../lib/scope.ts";
 import { spaceListingOrder } from "./space-lookup.ts";
-import { packageReachesSpaceSql, placedSql, placementRowJoin } from "./package-placement.ts";
 import { oneSpaceAccessChange, type OneSpaceAccessChange } from "./package-org-offers.ts";
 import { getLatestVersionId } from "./package-versions.ts";
 import { assertRunSizeAllowed, effectiveRunSize } from "./run-limits.ts";
@@ -82,12 +81,14 @@ import {
   isActiveHere,
   isActiveWithoutRow,
   isPlacedHere,
+  packageReachesSpaceSql,
+  placedSql,
   type ActivatablePackage,
   type PackageDefaults,
   type PlacedPackage,
 } from "./package-activation.ts";
 import { listRuntimeBoundSystemIntegrationIds } from "./system-packages.ts";
-import { spaceCoveredByAxis } from "./space-reach.ts";
+import { personalSpaceProblem, spaceCoveredByAxis } from "./space-reach.ts";
 
 // ---------------------------------------------------------------------------
 // Activate / Deactivate
@@ -157,10 +158,7 @@ export async function assertScheduleAgentActive(tx: Tx, scope: SpaceScope, packa
   }
 }
 
-/**
- * Is a row this door creates in `spaceId` a decision only (`placed_by_offer`)? Any row of a
- * personal space but its home's is; in a team space, one the offer reaches.
- */
+/** Is a row this door creates in `spaceId` a decision only (`placed_by_offer`)? Any non-home row of a personal space; in a team space, one the offer reaches. */
 function offerOnlyRow(
   pkg: PackageDefaults & {
     homeSpaceId: string | null;
@@ -184,7 +182,7 @@ export interface PlacementAuthority {
  * The one door that creates a row outside the home (RBAC spec §6.10). Refuses
  * 403 without `<type>:share` in the locked home (checked first, so a caller who
  * no longer governs the package learns nothing), 409 `share_target_is_home`,
- * 400 on `space_ids` for any personal target, 409
+ * 400 `validation_failed` on `spaceId` (coded `personal_space`) for any personal target, 409
  * `package_has_no_version`. `pkg` comes from `loadPlaceablePackage` for `spaceId` in this
  * transaction. A new row lands as `params.enabled` says; an offer row becomes the space's own,
  * its state kept. Returns `null` when the space already held a row of its own (left untouched).
@@ -207,13 +205,7 @@ export async function placePackage(
     );
   }
   if (pkg.inPersonalSpace) {
-    throw validationFailed([
-      {
-        field: "spaceId",
-        code: "personal_space",
-        message: `Space '${spaceId}' is a personal space: it holds what the teams of its owner use, a package is never placed there`,
-      },
-    ]);
+    throw validationFailed([personalSpaceProblem("spaceId", spaceId)]);
   }
   assertNotCoveredByAxis(pkg, spaceId);
   await assertHasPublishedVersion(pkg.id, tx);
@@ -490,11 +482,15 @@ const spacePackageSelect = {
   draft_manifest: packages.draftManifest,
 };
 
-/** Every placement row of a space — active and inactive alike. */
+/** Every placement row of a space that the space places — active and inactive alike. */
 export async function listSpacePackages(scope: SpaceScope, type?: PackageType) {
   // `orgOrSystemFilter`: a stray row pointing at another org's package must not
   // surface that package — the projection carries `draft_manifest`.
-  const conditions = [eq(spacePackages.spaceId, scope.spaceId), orgOrSystemFilter(scope.orgId)];
+  const conditions = [
+    eq(spacePackages.spaceId, scope.spaceId),
+    orgOrSystemFilter(scope.orgId),
+    placedSql(scope.spaceId),
+  ];
   if (type) {
     conditions.push(eq(packages.type, type));
   }
@@ -517,6 +513,7 @@ export async function getSpacePackage(scope: SpaceScope, packageId: string) {
         eq(spacePackages.spaceId, scope.spaceId),
         eq(spacePackages.packageId, packageId),
         orgOrSystemFilter(scope.orgId),
+        placedSql(scope.spaceId),
       ),
     )
     .limit(1);
@@ -530,8 +527,8 @@ export async function getSpacePackage(scope: SpaceScope, packageId: string) {
 
 /**
  * WHERE for "active in this space, of this `type`", org-or-system owned, never
- * an ephemeral shadow. Expects the `spacePackages` join of {@link activeHereSql},
- * which index pages, hints and the run gate all share.
+ * an ephemeral shadow. Built on {@link activeHereSql}, which index pages, hints and the run gate
+ * all share.
  */
 export function activePackagesFilter(
   scope: OrgScope,
@@ -559,20 +556,13 @@ export function activeInSpaces<Q extends PgSelect>(
   type: PackageType,
   groupBy: AnyPgColumn[] = [],
 ) {
-  return joinSpacePlacements(query, orgId, spaceIds)
+  return joinSpaces(query, orgId, spaceIds)
     .where(activePackagesFilter({ orgId }, type, spaces.id))
     .groupBy(packages.id, ...groupBy);
 }
 
-/** `query` (a `$dynamic()` select from `packages`) per space of `spaceIds`, with its placement row if any. */
-function joinSpacePlacements<Q extends PgSelect>(
-  query: Q,
-  orgId: string,
-  spaceIds: readonly string[],
-) {
-  return query
-    .innerJoin(spaces, and(eq(spaces.orgId, orgId), inArray(spaces.id, [...spaceIds])))
-    .leftJoin(spacePackages, placementRowJoin(packages.id, spaces.id));
+function joinSpaces<Q extends PgSelect>(query: Q, orgId: string, spaceIds: readonly string[]) {
+  return query.innerJoin(spaces, and(eq(spaces.orgId, orgId), inArray(spaces.id, [...spaceIds])));
 }
 
 /** Org-or-system, never an ephemeral shadow, placed in the joined space. */
@@ -592,7 +582,7 @@ export async function packagePlacementsInSpaces(
     .select({ id: spaces.id, active: sql<boolean>`${activeHereSql(spaces.id)}` })
     .from(packages)
     .$dynamic();
-  return joinSpacePlacements(query, orgId, spaceIds)
+  return joinSpaces(query, orgId, spaceIds)
     .where(and(eq(packages.id, packageId), eq(packages.type, type), readablePlacementFilter(orgId)))
     .orderBy(sql`(${spaces.id} = ${packages.homeSpaceId}) IS TRUE DESC`, ...spaceListingOrder());
 }
@@ -605,7 +595,7 @@ export async function listPackagePlacements(
   type: PackageType,
 ) {
   const query = db.select({ packageId: packages.id, spaceId: spaces.id }).from(packages).$dynamic();
-  return joinSpacePlacements(query, orgId, spaceIds)
+  return joinSpaces(query, orgId, spaceIds)
     .where(
       and(
         inArray(packages.id, packageIds),
@@ -625,7 +615,7 @@ export async function spacesActiveForAll(
   const wanted = [...new Set(packageIds)];
   if (!wanted.length || !spaceIds.length) return new Set();
   const query = db.select({ spaceId: spaces.id }).from(packages).$dynamic();
-  const rows = await joinSpacePlacements(query, orgId, spaceIds)
+  const rows = await joinSpaces(query, orgId, spaceIds)
     .where(
       and(inArray(packages.id, wanted), readablePlacementFilter(orgId), activeHereSql(spaces.id)),
     )
@@ -824,7 +814,6 @@ async function listActivePackageHints<T extends PackageHint>(
       total: sql<number>`count(*) over ()`.mapWith(Number),
     })
     .from(packages)
-    .leftJoin(spacePackages, placementRowJoin(packages.id, scope.spaceId))
     .leftJoin(packageDistTags, latestTagJoin(packages.id))
     .where(activePackagesFilter(scope, type, scope.spaceId))
     .orderBy(...packageListingOrder())
@@ -942,7 +931,6 @@ export async function isPackageActiveHere(scope: SpaceScope, packageId: string):
   const [row] = await db
     .select({ id: packages.id })
     .from(packages)
-    .leftJoin(spacePackages, placementRowJoin(packages.id, scope.spaceId))
     .where(
       and(
         eq(packages.id, packageId),
@@ -986,7 +974,6 @@ export async function getResolvedRunConfig(
   const [placed] = await db
     .select({ id: packages.id })
     .from(packages)
-    .leftJoin(spacePackages, placementRowJoin(packages.id, scope.spaceId))
     .where(
       and(
         eq(packages.id, packageId),
@@ -1102,7 +1089,6 @@ export async function updateSpacePackage(
         );
       return;
     }
-    // The public settings door accepts a local row or a current reach.
     if (opts?.requirePlacement ? !pkg.offerReachesHere : !isPlacedHere(pkg, scope.spaceId, null)) {
       throw notPlacedHere(packageId);
     }

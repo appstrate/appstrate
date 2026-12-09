@@ -542,7 +542,7 @@ const clientAccessProps = {
 const clientCreateAccessProp = {
   $ref: "#/components/schemas/ReachAccess",
   description:
-    "Optional: where the client serves beyond its integration's home space (see PUT .../oauth-clients/{clientId}/access for the rules). Omitted, it serves the integration's home alone, or every space (both axes) for a platform integration, which has no home.",
+    "Optional: where the client serves beyond its integration's home space (see PUT .../oauth-clients/{clientId}/access for the rules). Omitted, it serves the integration's home alone, or every team space (the team axis) for a platform integration, which has no home.",
 } as const;
 
 // Shared by GET .../clients and PUT .../default-client (space and organization

@@ -48,6 +48,7 @@ export function SchedulesListPage() {
     onSelect: () => create.run(openNew),
     hidden: !create.offered,
     disabled: !create.ready,
+    reason: create.reason,
   };
 
   const allColumns = useScheduleColumns({ spanning });

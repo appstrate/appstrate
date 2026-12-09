@@ -518,8 +518,8 @@ export async function ensurePersonalSpaceFor(orgId: string, userId: string): Pro
  * administrative takeover of an active member's private workspace, which §3.6
  * exists to refuse.
  *
- * An orphaned personal space derives nothing, so converting it only widens what reaches it:
- * offers and clients that reach every team space now reach it, and nothing is withdrawn.
+ * System packages' rows there, decisions in a personal space (`placed_by_offer`), become the
+ * space's own, as in any team space.
  *
  * The 404-vs-409 decision belongs to {@link assertSpaceAdminAct}, which the
  * route applies first; the refusals here are the in-transaction backstop, taken
@@ -531,7 +531,7 @@ export async function ensurePersonalSpaceFor(orgId: string, userId: string): Pro
 export async function convertPersonalSpaceToTeam(
   orgId: string,
   spaceId: string,
-): Promise<{ space: SpaceRow }> {
+): Promise<SpaceRow> {
   return db.transaction(async (tx) => {
     // The space row, "no key update": it excludes every reader and writer of the owner and the
     // orphan stamp (they take "share" or stronger), not a foreign key's insert.
@@ -561,7 +561,19 @@ export async function convertPersonalSpaceToTeam(
       .set({ ownerUserId: null, orphanedAt: null, updatedAt: new Date() })
       .where(eq(spaces.id, spaceId))
       .returning();
-    return { space: space! };
+    await tx
+      .update(spacePackages)
+      .set({ placedByOffer: false })
+      .where(
+        and(
+          eq(spacePackages.spaceId, spaceId),
+          inArray(
+            spacePackages.packageId,
+            tx.select({ id: packages.id }).from(packages).where(eq(packages.source, "system")),
+          ),
+        ),
+      );
+    return space!;
   });
 }
 

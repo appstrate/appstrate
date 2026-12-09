@@ -20,7 +20,6 @@
 import { db } from "@appstrate/db/client";
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import {
-  spacePackages,
   integrationConnections,
   integrationPins,
   organizationMembers,
@@ -42,7 +41,6 @@ import {
 } from "../lib/package-helpers.ts";
 import { activeHereSql } from "./package-activation.ts";
 import { reconnectableIn, type ReconnectRow } from "./reconnect-methods.ts";
-import { placementRowJoin } from "./package-placement.ts";
 import {
   connectionLocks,
   connectionReach,
@@ -307,7 +305,6 @@ export async function listMeConnections(
             await db
               .select({ id: packages.id, integrationIds: declaredIntegrationIds })
               .from(packages)
-              .leftJoin(spacePackages, placementRowJoin(packages.id, sp.id))
               .where(
                 and(
                   eq(packages.type, "agent"),

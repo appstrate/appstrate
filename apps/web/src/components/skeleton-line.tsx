@@ -53,7 +53,7 @@ export function DeedSkeleton({ className, split = false }: { className: string; 
   return (
     <div className="flex">
       <Skeleton className={cn("h-8 rounded-r-none", className)} />
-      <Skeleton className="h-8 w-10 rounded-l-none max-sm:hidden" />
+      <Skeleton className="h-8 w-13.5 rounded-l-none" />
     </div>
   );
 }

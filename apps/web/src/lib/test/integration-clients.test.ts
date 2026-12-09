@@ -19,7 +19,6 @@ import {
   oauthClientFormState,
   orgDefaultChoices,
   normalizeClientAccess,
-  reachesEverySpace,
   spaceDefaultBody,
   spaceDefaultChoices,
   spaceDefaultValue,
@@ -368,12 +367,6 @@ describe("access", () => {
     all_team_spaces: false,
     space_ids: [],
     ...over,
-  });
-
-  it("reaches every space only with the team axis open", () => {
-    expect(reachesEverySpace(access({ all_team_spaces: true }))).toBe(true);
-    expect(reachesEverySpace(access({ space_ids: ["spc_a"] }))).toBe(false);
-    expect(reachesEverySpace(access())).toBe(false);
   });
 
   describe("normalizeClientAccess", () => {

@@ -77,7 +77,6 @@ import type {
   ReadinessErrorCode,
 } from "@appstrate/core/integration";
 import type { IntegrationManifestCache } from "./integration-service.ts";
-import { placementRowJoin } from "./package-placement.ts";
 import { userConnectionsBlockedBy } from "./package-settings.ts";
 import { pinLayer, removeNamingLayer, withinFloor } from "./schedules-named-by-layer.ts";
 
@@ -190,7 +189,6 @@ export async function listIntegrationPins(
     })
     .from(integrationPins)
     .leftJoin(packages, eq(packages.id, integrationPins.packageId))
-    .leftJoin(spacePackages, placementRowJoin(packages.id, scope.spaceId))
     .where(
       and(
         eq(integrationPins.spaceId, scope.spaceId),
@@ -219,7 +217,6 @@ export async function listAgentsConsumingIntegration(
   const rows = await db
     .select({ id: packages.id, draftManifest: packages.draftManifest })
     .from(packages)
-    .leftJoin(spacePackages, placementRowJoin(packages.id, scope.spaceId))
     .where(
       and(
         activePackagesFilter(scope, "agent", scope.spaceId),
@@ -368,7 +365,6 @@ export async function listOpenAdminPinAgents(
     .select({ agentPackageId: integrationPins.packageId })
     .from(integrationPins)
     .innerJoin(packages, eq(packages.id, integrationPins.packageId))
-    .leftJoin(spacePackages, placementRowJoin(packages.id, scope.spaceId))
     .where(
       and(
         eq(integrationPins.spaceId, scope.spaceId),

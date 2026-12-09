@@ -14,7 +14,7 @@ import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedSpacePackage } from "../../helpers/seed.ts";
-import { placementRowJoin } from "../../../src/services/package-placement.ts";
+import { placementRowJoin } from "../../../src/services/package-activation.ts";
 import {
   modelInForceSql,
   NO_BLOCK_LIFTS,

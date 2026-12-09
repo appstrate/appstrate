@@ -3,10 +3,10 @@
 /**
  * The one editor of « where does this reach »: the team spaces in three modes, the way a drive
  * shares a file: its own (« Vous uniquement », « Studio uniquement »), « Toute l'organisation »
- * (the team axis) or « Espaces choisis », whose list shows under that mode alone. The subject's owner space, when it
- * has one, is a row of its section, first, whatever the mode. A package's audience, an OAuth
- * client's access and a connection's sharing each hand it their own data, permissions and
- * sentences; it reports and owns no state of theirs.
+ * (the team axis) or « Espaces choisis », whose list shows under that mode alone. The subject's
+ * owner space, when it has one, is a row of its section, first, whatever the mode. A package's
+ * audience, an OAuth client's access and a connection's sharing each hand it their own data,
+ * permissions and sentences; it reports and owns no state of theirs.
  */
 
 import { useId, useState, type ReactNode } from "react";
@@ -76,10 +76,6 @@ interface ReachTeam {
 /** From this many rows on, a search field filters them. */
 const SEARCH_FROM = 8;
 
-export function ReachEditor({ team }: { team: ReachTeam }) {
-  return <TeamAxis {...team} />;
-}
-
 /** One row of a list; without `onToggle` its checkbox only shows where it stands. */
 function ReachRowItem({
   row,
@@ -128,15 +124,11 @@ function ReachRowItem({
   );
 }
 
-function TeamAxis({
-  modes,
-  rows,
-  onToggle,
-  loading = false,
-  disabled = false,
-  note,
-  testId,
-}: ReachTeam) {
+export function ReachEditor({
+  team: { modes, rows, onToggle, loading = false, disabled = false, note, testId },
+}: {
+  team: ReachTeam;
+}) {
   const { t } = useTranslation(["settings", "common"]);
   const [query, setQuery] = useState("");
   // « Espaces choisis » picked with nothing ticked yet, or after the last tick went: the access
@@ -255,7 +247,7 @@ function ModeChoice({
   const locked = disabled || !modes.onChange;
   return (
     <RadioGroup
-      aria-label={t("reach.team.label")}
+      aria-label={t("reach.team.title")}
       className="flex flex-col gap-2"
       value={mode}
       onValueChange={(next) => onPick(next as ReachMode)}

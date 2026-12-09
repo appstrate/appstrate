@@ -34,6 +34,7 @@ export function usePackageIndexActions(type: PackageType, createLabel: string) {
     onSelect: () => create.run(creation.open),
     hidden: !create.offered,
     disabled: !create.ready,
+    reason: create.reason,
   };
   const openImport = () => setImporting(true);
   const actionsMenu = (
@@ -54,6 +55,7 @@ export function usePackageIndexActions(type: PackageType, createLabel: string) {
           onSelect: () => create.run(openImport),
           hidden: !create.offered,
           disabled: !create.ready,
+          reason: create.reason,
         },
         createAction,
       ]}

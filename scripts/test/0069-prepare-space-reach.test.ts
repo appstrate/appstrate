@@ -368,17 +368,7 @@ describe("0069 — prepare the space reach", () => {
     const dataDir = await floorDatabase(FLOOR, FIXTURE);
     run(dataDir, true);
     await migrateEmbedded(dataDir, RELEASE);
-    // `0128` gives every client the whole organization, the former space tier kept for `0070`.
-    expect(
-      await query(
-        dataDir,
-        "SELECT id, space_id, all_personal_spaces, all_team_spaces FROM integration_oauth_clients ORDER BY id",
-      ),
-    ).toEqual([
-      { id: ORG_ADOPTION, space_id: null, all_personal_spaces: true, all_team_spaces: true },
-      { id: TEAM_CLIENT, space_id: TEAM, all_personal_spaces: true, all_team_spaces: true },
-    ]);
-    // `0131` drops the personal axis; no offer reaches no team space, so it applies.
+    // `0131` drops the personal axis.
     await migrateEmbeddedToHead(dataDir);
     const CLIENTS = `SELECT id, space_id, all_team_spaces FROM integration_oauth_clients ORDER BY id`;
     expect(await query(dataDir, CLIENTS)).toEqual([

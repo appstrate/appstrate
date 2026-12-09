@@ -35,9 +35,10 @@ import {
 import {
   activeHereSql,
   isActiveHere,
+  placedSql,
   placementVia,
 } from "../../../src/services/package-activation.ts";
-import { placedSql, reachesHereFor } from "../../../src/services/package-placement.ts";
+import { reachesHereFor } from "../../../src/services/package-placement.ts";
 import {
   initSystemIntegrations,
   __resetSystemIntegrationsForTest,

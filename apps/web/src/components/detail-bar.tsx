@@ -144,7 +144,6 @@ export function DetailBarSkeleton({
   meta?: boolean;
   /** The page draws an action at the bar's end. */
   actions?: boolean;
-  /** That action acts in the page's space: in « Tous les espaces » it is a split button, its picker at its end. */
   split?: boolean;
 }) {
   usePageBreadcrumb([...(trail ?? []), ...(title ? [{ label: title }] : [])]);

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { GitFork } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
+import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
 import { usePackageFork } from "../package-detail/use-package-fork";
 
 /**
@@ -37,17 +38,19 @@ export function ToolsWithoutPermissionNotice({
         data-testid="integration-tools-without-permission"
         action={
           forkable ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={fork.deed.disabled}
-              onClick={fork.deed.onSelect}
-              data-testid="integration-tools-without-permission-fork"
-            >
-              <GitFork />
-              {t("fork.button")}
-            </Button>
+            <DisabledReasonTooltip reason={fork.deed.reason}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={fork.deed.disabled}
+                onClick={fork.deed.onSelect}
+                data-testid="integration-tools-without-permission-fork"
+              >
+                <GitFork />
+                {t("fork.button")}
+              </Button>
+            </DisabledReasonTooltip>
           ) : undefined
         }
       >

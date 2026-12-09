@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Where an integration OAuth client serves (#2569): its integration's home space, the team axis and
- * its chosen team spaces (`integration_oauth_client_spaces`), by the one rule of `space-reach.ts` (a personal space is served through a team space it
- * reaches).
- * A client has no home of its own. Who may change it is `clientActions` (`oauth-clients.ts`).
+ * Where an integration OAuth client serves (#2569): its integration's home, the team axis and its
+ * chosen team spaces, by the one rule of `space-reach.ts`. Who may change it: `clientActions`.
  */
 
 import { and, asc, eq, inArray, sql, type SQL, type SQLWrapper } from "drizzle-orm";
@@ -16,12 +14,7 @@ import {
   spaces,
 } from "@appstrate/db/schema";
 import type { DbOrTx } from "../lib/db-helpers.ts";
-import { reachesSpaceSql, type ReachAxes } from "./space-reach.ts";
-
-/** Every team space of the organization (and so every personal space it feeds): the org default's and a machine client's reach. */
-export function reachesEverySpace(access: ReachAxes) {
-  return access.allTeamSpaces;
-}
+import { reachesSpaceSql } from "./space-reach.ts";
 
 /** The home space of the integration `integrationId` names (`NULL`: a system integration). */
 export function integrationHomeSql(integrationId: AnyPgColumn): SQL<string | null> {

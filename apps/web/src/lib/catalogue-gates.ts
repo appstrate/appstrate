@@ -53,7 +53,7 @@ export function runsIn(
   );
 }
 
-/** The reader may change the package's offer axes (`PUT …/access`, `set_axis`). */
+/** The reader may change the package's offer (`PUT …/access`, `set_axis`). */
 export const mayOffer = (pkg: { allowed_actions: readonly string[] }) =>
   pkg.allowed_actions.includes("set_axis");
 

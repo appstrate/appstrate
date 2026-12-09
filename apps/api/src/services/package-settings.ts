@@ -27,7 +27,7 @@ import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { orgOrSystemFilter } from "../lib/package-helpers.ts";
 import type { DbOrTx } from "../lib/db-helpers.ts";
 import type { SpaceScope } from "../lib/scope.ts";
-import { placementRowJoin } from "./package-placement.ts";
+import { placementRowJoin } from "./package-activation.ts";
 import { effectiveRunSize } from "./run-limits.ts";
 
 /** The organization's level of a package's settings: defaults only, never locks. */

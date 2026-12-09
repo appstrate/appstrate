@@ -13,7 +13,7 @@ Packages (agents, skills, integrations) belong to the **organization**, but they
 
 Sharing places a package in chosen team spaces; the organization offer (below) reaches every team space, current and future. A share lands switched on only where the sharer holds the activation permission in the target, and switched off otherwise. A space keeps the decision to run a package its members did not switch on themselves.
 
-A **personal space** is its member's private workshop and never receives a share or an offer. It reaches what its owner creates, what the platform activates by default and what the teams of its owner provide: a package that is active in a team space where the owner holds `agents:run`. A team that switched the package off does not provide it. This reach is computed when it is read, with nothing to activate, and it follows the owner's membership of the team. The owner can still switch such a package off in their personal space. Connections never carry over: a connection shared with a team does not serve its members' personal spaces.
+A **personal space** is its member's private workshop and never receives a share or an offer. It reaches what its owner creates, what the platform activates by default and what the teams of its owner provide: a package that is active in a team space where the owner holds `agents:run`. A team that switched the package off does not provide it. This reach follows the owner's membership of the team and needs nothing to activate. The owner can still switch such a package off in their personal space. Connections never carry over: a connection shared with a team does not serve its members' personal spaces.
 
 ## Home
 
@@ -44,7 +44,7 @@ curl -X POST https://your-instance/api/packages/@acme/support-triage/shares \
   -d '{ "spaceId": "spc_..." }'
 ```
 
-- `spaceId` names a team space you can reach. A personal space is `400 invalid_request` on `space_ids`.
+- `spaceId` names a team space you can reach. A personal space is `400 validation_failed` on `spaceId`, coded `personal_space`.
 - The package must have a **published version**. An offer of an unpublished package is `409 package_has_no_version`.
 - You can only target a space you can reach, and not the package's own home (`409 share_target_is_home`).
 - Sharing the same pair twice is idempotent.
@@ -69,7 +69,7 @@ Turning the axis off removes the placements and settings that depended on the of
 
 ## Placement and activation
 
-A package is **placed** in a space when it is homed there, shared with it, offered to its organization, or shipped with the platform (system packages are placed everywhere). A placed package is **active** when the space has switched it on. Only active packages can be launched there.
+A package is **placed** in a space when it is homed there, shared with it, reached by its organization's offer (a team space) or derived (a personal space), or shipped with the platform (system packages are placed everywhere). A placed package is **active** when the space has switched it on. Only active packages can be launched there.
 
 ```bash
 # Activate (idempotent: 201 when this call switched it on, 200 if it already was)

@@ -1,18 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The space picker of « Tous les espaces »: the right half of a split button (`PageSpacePicker`:
- * the page's space as its identity tile and a chevron) and the head of an Actions menu
- * (`PageSpaceMenuHead`, which recalls the space and opens the same choice). Both read and set the
- * one space of the page (`usePageSpace`).
- */
+/** The space picker of « Tous les espaces »: the half of a split button, and the head of an Actions menu. */
 
 import { useTranslation } from "react-i18next";
 import { ChevronDown } from "lucide-react";
-import { Button, type ButtonProps } from "@appstrate/ui/components/button";
+import { Button } from "@appstrate/ui/components/button";
 import { DropdownMenuLabel, DropdownMenuSeparator } from "@appstrate/ui/components/dropdown-menu";
 import { cn } from "@appstrate/ui/cn";
-import { TOOLBAR_ACTION, TOOLBAR_PRIMARY } from "../lib/toolbar-button";
+import { TOOLBAR_ACTION } from "../lib/toolbar-button";
 import { spaceLabel } from "../lib/space-label";
 import { usePageSpace } from "../hooks/use-page-space";
 import { SpaceChoiceDropdown, SpaceChoiceSubmenu } from "./space-choice-menu";
@@ -25,7 +20,7 @@ function usePageSpaceChoice() {
     page,
     t,
     choice: {
-      label: t("pageSpace.menuTitle"),
+      label: t("pageSpace.choose"),
       spaces: page.spaces,
       onPick: page.pick,
       selectedId: page.space?.id,
@@ -34,31 +29,12 @@ function usePageSpaceChoice() {
   };
 }
 
-/**
- * The picker segment of a split button, in the look of the button it follows (`primary`, or
- * `variant`/`size`). Nothing outside the mode; one possible space is its tile alone, no chevron.
- */
-export function PageSpacePicker({
-  primary = false,
-  variant,
-  size = "sm",
-  className,
-}: {
-  primary?: boolean;
-  variant?: ButtonProps["variant"];
-  size?: ButtonProps["size"];
-  className?: string;
-}) {
+/** The picker half of a split button. One possible space is its tile alone, no chevron. */
+export function PageSpacePicker() {
   const { page, t, choice, name } = usePageSpaceChoice();
   if (!page.on || page.spaces.length === 0) return null;
   const label = name ? t("pageSpace.pick", { space: name }) : t("pageSpace.choose");
-  // The look of the button it follows: its own `variant` and `className`, else the header deed's.
-  const base = variant
-    ? { variant, className: undefined }
-    : primary
-      ? { variant: "default" as const, className: TOOLBAR_PRIMARY }
-      : { variant: "outline" as const, className: TOOLBAR_ACTION };
-  const look = { variant: base.variant, size, className: cn(base.className, "px-2", className) };
+  const look = { variant: "outline", size: "sm", className: cn(TOOLBAR_ACTION, "px-2") } as const;
   const tile = page.space ? <SpaceTile space={page.space} /> : null;
 
   if (page.spaces.length === 1) {

@@ -288,10 +288,15 @@ describe("the activation that opened the dialog", () => {
   const opened = (row: LibraryPackageItem, more: Partial<AudienceInput> = {}) =>
     planOf(row, { choice: null, activation: personal, ...more });
 
-  it("from the reader's personal space, switches it on there and leaves the offer as it stands", () => {
-    const plan = opened(pkg());
+  it("from the reader's personal space, switches on a package reached there and leaves the offer as it stands", () => {
+    const plan = opened(pkg({ placements: [at("spc_me", "organization", "inactive")] }));
     expect(plan).toMatchObject({ chosen: NONE, activates: true });
     expect(plan.steps).toEqual([{ kind: "space", spaceId: "spc_me", verb: "activate" }]);
+  });
+
+  it("writes nothing for a package that does not reach the personal space (the server refuses it)", () => {
+    const plan = opened(pkg());
+    expect(plan.steps).toEqual([]);
   });
 
   it("switches the package on in its home, the reader's personal space, which no row lists", () => {

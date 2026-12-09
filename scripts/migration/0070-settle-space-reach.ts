@@ -173,9 +173,7 @@ export async function runSettleSpaceReach(options: {
             SET space_id = NULL, all_team_spaces = false, updated_at = now()
             FROM former f WHERE c.id = f.id
           ), entered AS (
-            SELECT f.id, s.id AS space_id
-            FROM former f JOIN spaces s ON s.org_id = f.org_id
-            WHERE s.id <> f.space_id AND s.id = f.home_space_id
+            SELECT id, home_space_id AS space_id FROM former WHERE home_space_id <> space_id
           ), audited AS (
             INSERT INTO audit_events (org_id, space_id, actor_type, action, resource_type, resource_id, before, after)
             SELECT f.org_id, f.home_space_id, 'system', 'integration.oauth_client.access_changed',
@@ -205,7 +203,9 @@ export async function runSettleSpaceReach(options: {
       }));
       for (const client of result.clients) {
         out(
-          `  client ${client.clientId} in ${client.orgId}: former space ${client.spaceId} reached ${client.reach === "home" ? "as its integration's home" : client.reach === "chosen" ? "as a chosen team space" : "by no space (personal), its integration's home only"}`,
+          client.reach === "personal"
+            ? `  client ${client.clientId} (${client.integrationId}, auth ${client.authKey}) in ${client.orgId}: former personal space ${client.spaceId}: reaches only its integration's home (a platform integration's reaches no space): widen it (\`PUT …/access\`) or delete it`
+            : `  client ${client.clientId} in ${client.orgId}: former space ${client.spaceId} reached ${client.reach === "home" ? "as its integration's home" : "as a chosen team space"}`,
         );
       }
       const count = (subjects: Subject[]) => subjects.reduce((n, s) => n + s.spaceIds.length, 0);

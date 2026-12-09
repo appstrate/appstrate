@@ -152,8 +152,8 @@ export const spacePackages = pgTable(
  * be chosen one by one, but that is a placement, not part of the offer. A personal space is never
  * named by an offer: it derives what it reaches from its owner's team spaces at read time.
  * `offered_by` is the admin who offered it (`NULL` once they are gone). Written by
- * `services/package-org-offers.ts`; read through `offerReachesSpaceSql`
- * (`services/package-placement.ts`).
+ * `services/package-org-offers.ts`; read through `packageReachesSpaceSql`
+ * (`services/package-activation.ts`).
  */
 export const orgPackageOffers = pgTable(
   "org_package_offers",

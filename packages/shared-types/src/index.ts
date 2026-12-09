@@ -683,9 +683,9 @@ export interface PackageAvailability {
   via: "home" | "shared" | "system" | "organization";
   state: "active" | "inactive" | "none";
   shared_by: { user_id: string; name: string } | null;
-  /** Its whole access as `PUT …/access` takes it: the offer's axes and the chosen team spaces. */
+  /** Its whole access as `PUT …/access` takes it: the team axis and the chosen team spaces. */
   access: ReachAccessWire;
-  /** What the caller may change through `PUT …/access`: the offer's axes, the chosen team spaces. */
+  /** What the caller may change through `PUT …/access`: the offer, the chosen team spaces. */
   allowed_actions: ("set_axis" | "choose_spaces")[];
   /** A system package the deployment activates in every space: it takes no offer. */
   active_by_default: boolean;

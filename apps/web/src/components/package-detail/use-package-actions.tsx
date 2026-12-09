@@ -26,7 +26,6 @@ import { useAgentRunsInFlightAcross } from "../../hooks/use-paginated-runs";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useSpaceAction, useSpacesFor } from "../../hooks/use-space-action";
-import { usePageSpace } from "../../hooks/use-page-space";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
@@ -47,10 +46,9 @@ import { menuSections, type PackageMenuEntry } from "./package-menu";
 import { usePackageAcrossSpaces, usePackagePlacement } from "../../hooks/use-library";
 import {
   deedEntry,
-  deedInPageSpace,
-  deedInSpaces,
+  activateInSpaces,
   deedOfAction,
-  spaceDeedLabels,
+  usePageSpaceDeed,
   type SpaceDeed,
 } from "../space-deed";
 
@@ -185,7 +183,6 @@ export function usePackageActions({
   // A run resolves an integration's published version in a space where it is active: the agent
   // using it is created in one of those that grants writing agents.
   const useInAgent = useSpaceAction({ permission: "agents:write" }, spaceIds);
-  const page = usePageSpace();
   // An agent with runs in flight is not deleted: in « Tous les espaces », in any space.
   const inFlight = useAgentRunsInFlightAcross(packageId, {
     enabled: overview && type === "agent",
@@ -218,11 +215,7 @@ export function usePackageActions({
   const activation = usePackageActivationFlow(packageId, { enabled: !overview });
   const activate: SpaceDeed = overview
     ? {
-        ...deedInSpaces(
-          across.activatableIn,
-          spaceDeedLabels(t, "spaceChoice.activate", "spaceChoice.activateIn"),
-          (target) => placement.setActive(target, true),
-        ),
+        ...activateInSpaces(t, across.activatableIn, (target) => placement.setActive(target, true)),
         disabled: placement.pending,
       }
     : {
@@ -230,7 +223,7 @@ export function usePackageActions({
         onSelect: () => activation.activate(),
         disabled: activation.pending,
       };
-  const deactivateInPage = deedInPageSpace(page, across.deactivatableIn, askConfirm);
+  const deactivateInPage = usePageSpaceDeed(across.deactivatableIn, askConfirm);
   const deactivate: SpaceDeed = overview
     ? { ...deactivateInPage, disabled: deactivateInPage.disabled || placement.pending }
     : {

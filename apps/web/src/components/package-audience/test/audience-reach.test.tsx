@@ -140,7 +140,6 @@ describe("AudienceReach", () => {
     expect(offered.get("audience-space-axis")?.value).toBe("all");
     for (const mode of ["own", "chosen"])
       expect(offered.get(`audience-space-${mode}`)?.disabled).toBe(true);
-    expect(html()).not.toContain("audience-personal");
   });
 
   it("keeps, under every team space, the spaces a reader may switch on or off, for whoever moves the axis or not", () => {

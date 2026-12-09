@@ -37,7 +37,6 @@ import {
   integrationConnections as c,
   integrationOauthClients,
   packages,
-  spacePackages,
   spaces,
 } from "@appstrate/db/schema";
 import { db } from "@appstrate/db/client";
@@ -55,7 +54,6 @@ import { clientReachesSpaceSql } from "./oauth-client-reach.ts";
 import { reachesSpaceSql } from "./space-reach.ts";
 import { userConnectionsBlocked } from "./package-settings.ts";
 import { activeHereSql } from "./package-activation.ts";
-import { placementRowJoin } from "./package-placement.ts";
 
 /** The minting client, aliased: inside `sql` an alias renders as its name only, so `FROM` names both. */
 const mint = alias(integrationOauthClients, "mint");
@@ -221,7 +219,6 @@ function integrationRunsIn(spaceId: string): SQL {
     db
       .select({ one: sql`1` })
       .from(packages)
-      .leftJoin(spacePackages, placementRowJoin(packages.id, spaceId))
       .where(and(eq(packages.id, c.integrationId), activeHereSql(spaceId))),
   );
 }

@@ -26,7 +26,7 @@
  * carrying the flag rather than the filter.
  *
  * NEGATIVE CONTROL for the whole file: make `placedSql`
- * (`services/package-placement.ts`) return `sql\`true\`` unconditionally.
+ * (`services/package-activation.ts`) return `sql\`true\`` unconditionally.
  * Every `it` that asserts absence or 404 goes red, which is what proves they
  * read the placement conjunct and not some other refusal (the org boundary,
  * the type filter, a missing permission).

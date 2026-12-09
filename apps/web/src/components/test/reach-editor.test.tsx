@@ -145,7 +145,7 @@ describe("ReachEditor team modes", () => {
   it("names the chosen list and the modes", () => {
     const out = html(base);
     expect(out).toContain(`aria-label="${t("reach.mode.chosen")}"`);
-    expect(out).toContain(`aria-label="${t("reach.team.label")}"`);
+    expect(out).toContain(`aria-label="${t("reach.team.title")}"`);
   });
 
   it("is the list alone for a caller without modes", () => {

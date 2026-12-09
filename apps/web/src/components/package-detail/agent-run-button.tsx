@@ -40,7 +40,6 @@ export function AgentRunButton({
     <RunAgentButton
       packageId={packageId}
       detail={detail}
-      // In « Tous les espaces » the page's space, among the agent's, with the picker beside it.
       spaceIds={detail.space_ids}
       picker={picker}
       version={versionLabel}

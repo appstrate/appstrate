@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * ONE rule for "does subject X (an offer, an OAuth client, a connection) reach space S".
- *
- * A TEAM space S is reached when S is X's home, the team axis (`all_team_spaces`) is on, or S is
- * one of X's chosen spaces. A PERSONAL space P of user U is reached when P is X's home, or when
- * some team space T of the same organization where U holds `agents:run` is reached by X (for a
- * package: active in T, which the caller supplies as `personalVia`). Derived at read time, never
- * stored; a subject with no `personalVia` (a connection) never reaches a personal space but its
- * home.
+ * ONE rule for "does subject X (an offer, an OAuth client, a connection) reach space S": a team
+ * space by its home, the team axis or a choice; a personal space by its home or, through
+ * `personalVia`, a team space of its owner (`agents:run`) that X reaches. Derived, never stored.
  */
 
 import { asc, eq, sql, type SQL, type SQLWrapper } from "drizzle-orm";
@@ -27,9 +22,7 @@ import type { ReachAccessWire } from "@appstrate/shared-types";
 
 export type SpaceKind = "team" | "personal";
 
-export type ReachAxes = {
-  allTeamSpaces: boolean;
-};
+export type SpaceRef = string | SQLWrapper;
 
 export interface ReachSpace {
   id: string;
@@ -41,12 +34,15 @@ export function spaceKind(row: { ownerUserId: string | null }): SpaceKind {
 }
 
 /** Does the team axis alone reach the space row: a team space, the axis on (a personal one is derived, `reachesSpaceSql`). */
-export function reachesByAxis(axes: ReachAxes, space: { ownerUserId: string | null }): boolean {
+export function reachesByAxis(
+  axes: Pick<ReachAccess, "allTeamSpaces">,
+  space: { ownerUserId: string | null },
+): boolean {
   return space.ownerUserId === null && axes.allTeamSpaces;
 }
 
-/** A subject's whole access, as its `PUT …/access` states it: the axis and the chosen spaces. */
-export interface ReachAccess extends ReachAxes {
+export interface ReachAccess {
+  allTeamSpaces: boolean;
   /** Sorted, unique; empty while `allTeamSpaces` is on. */
   spaceIds: string[];
 }
@@ -59,11 +55,6 @@ export function reachAccessWire(access: ReachAccess): ReachAccessWire {
 /** A `PUT …/access` body as an access, its chosen spaces normalized. */
 export function reachAccessFromBody(body: ReachAccessWire): ReachAccess {
   return normalizeAccess({ allTeamSpaces: body.all_team_spaces, spaceIds: body.space_ids });
-}
-
-/** Is the team axis on? An offer exists, a client is governed by the organization. */
-export function hasAnyAxis(axes: ReachAxes): boolean {
-  return axes.allTeamSpaces;
 }
 
 export function normalizeAccess<A extends ReachAccess>(access: A): A {
@@ -89,10 +80,7 @@ export function sameAccess(a: ReachAccess, b: ReachAccess): boolean {
   return a.allTeamSpaces === b.allTeamSpaces && a.spaceIds.join() === b.spaceIds.join();
 }
 
-/**
- * Of the TEAM `spaces` (the home left out; personal spaces are derived, never listed), those an
- * access change stopped and began to reach, by id.
- */
+/** Of the TEAM `spaces` (home left out), those an access change stopped and began to reach, by id. */
 export function reachDiff(
   before: ReachAccess,
   after: ReachAccess,
@@ -111,6 +99,14 @@ export function reachDiff(
   return {
     left: ids.filter((id) => was.has(id) && !is.has(id)),
     entered: ids.filter((id) => is.has(id) && !was.has(id)),
+  };
+}
+
+export function personalSpaceProblem(field: string, spaceId: string): ValidationFieldError {
+  return {
+    field,
+    code: "personal_space",
+    message: `Space '${spaceId}' is a personal space: it holds what the teams of its owner use, never chosen or placed into one by one`,
   };
 }
 
@@ -141,11 +137,7 @@ export function assertAccessSpaceIds(
   spaceIds.forEach((spaceId, index) => {
     const field = renderFieldPath(["space_ids", index]);
     if (kindOf.get(spaceId) === "personal") {
-      problems.push({
-        field,
-        code: "personal_space",
-        message: `Space '${spaceId}' is a personal space: it holds what the teams of its owner use, never chosen one by one`,
-      });
+      problems.push(personalSpaceProblem(field, spaceId));
     } else if (spaceId === check.homeSpaceId) {
       problems.push({
         field,
@@ -181,24 +173,16 @@ interface SqlReachSubject {
   team: SQLWrapper;
   /** The explicit per-space rows: does the subject hold one for `space`? */
   chosen?: (space: SQL) => SQL;
-  /**
-   * Does the subject reach (a package: is it active in) the team space `teamSpace` (a column of
-   * the outer query)? Absent: the subject reaches no personal space but its home.
-   */
+  /** Does the subject reach (a package: is it active in) the team space `teamSpace`? Absent: no personal space but its home. */
   personalVia?: (teamSpace: SQL) => SQL;
 }
 
-/**
- * Is the personal space `personal` (columns `owner_user_id`, `org_id`) served through a team
- * space of its organization where its owner holds `agents:run` and `via` holds? Correlated.
- */
-function personalDerivedSql(personal: string, via: (teamSpace: SQL) => SQL): SQL {
-  const owner = sql.raw(`${personal}.owner_user_id`);
+function personalDerivedSql(via: (teamSpace: SQL) => SQL): SQL {
   const t = (column: string) => sql.raw(`derive_team.${column}`);
   return sql`EXISTS (SELECT 1 FROM ${spaces} derive_team
-    WHERE derive_team.org_id = ${sql.raw(`${personal}.org_id`)} AND derive_team.owner_user_id IS NULL
+    WHERE derive_team.org_id = reach_space.org_id AND derive_team.owner_user_id IS NULL
       AND ${teamSpacePermissionSql(
-        owner,
+        sql`reach_space.owner_user_id`,
         {
           id: t("id"),
           orgId: t("org_id"),
@@ -211,12 +195,12 @@ function personalDerivedSql(personal: string, via: (teamSpace: SQL) => SQL): SQL
 }
 
 /** Does the subject reach `spaceId` (a value, or a column of the outer query)? Correlated. */
-export function reachesSpaceSql(spaceId: string | SQLWrapper, subject: SqlReachSubject): SQL {
+export function reachesSpaceSql(spaceId: SpaceRef, subject: SqlReachSubject): SQL {
   const space = (column: string) => sql.raw(`reach_space.${column}`);
   const home = subject.home ? sql`${subject.home} = ${space("id")} OR ` : sql``;
   const chosen = subject.chosen ? sql` OR ${subject.chosen(sql`${space("id")}`)}` : sql``;
   const personal = subject.personalVia
-    ? sql` OR (${space("owner_user_id")} IS NOT NULL AND ${personalDerivedSql("reach_space", subject.personalVia)})`
+    ? sql` OR (${space("owner_user_id")} IS NOT NULL AND ${personalDerivedSql(subject.personalVia)})`
     : sql``;
   return sql`EXISTS (SELECT 1 FROM ${spaces} reach_space
     WHERE reach_space.id = ${spaceId} AND reach_space.org_id = ${subject.org} AND (

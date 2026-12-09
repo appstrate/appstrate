@@ -12,17 +12,14 @@ import {
   useSetIntegrationOAuthClientAccess,
   type IntegrationClient,
 } from "../../hooks/use-integrations";
-import {
-  clientDisplayName,
-  normalizeClientAccess,
-  reachesEverySpace,
-} from "../../lib/integration-clients";
+import { clientDisplayName, normalizeClientAccess } from "../../lib/integration-clients";
 import {
   accessAfterMode,
   accessAfterToggle,
   chosenSpaceRow,
   reachMode,
   sameAccess,
+  hasOrgAxis,
   type ReachAccess,
 } from "../../lib/reach-axes";
 import { homeOnlyText } from "../../lib/reach-summary";
@@ -32,8 +29,9 @@ import { useIntegrationHome, type IntegrationHome } from "./use-integration-home
  * « Gérer l'accès… » of one OAuth client: the team spaces (its integration's home alone, the whole
  * organization, or those chosen) it serves, its integration's owner space first, ticked and locked
  * (none for a platform integration), saved as one `PUT .../access` and confirmed first when it
- * narrows. The team axis is `org-integrations:configure`'s; the chosen team spaces are the integration's governor's alone.
- * The dialog holds the draft and reads the integration's home; the form renders them.
+ * narrows. The team axis is `org-integrations:configure`'s; the chosen team spaces are the
+ * integration's governor's alone. The dialog holds the draft and reads the integration's home; the
+ * form renders them.
  */
 export function ClientAccessDialog({
   packageId,
@@ -43,7 +41,7 @@ export function ClientAccessDialog({
 }: Omit<ClientAccessProps, "draft" | "onDraftChange" | "integrationHome">) {
   const { t } = useTranslation("settings");
   const setAccess = useSetIntegrationOAuthClientAccess();
-  const [draft, setDraft] = useState<ReachAccess>(() => client.access);
+  const [draft, setDraft] = useState(() => client.access);
   const integrationHome = useIntegrationHome(packageId);
   return (
     <Modal
@@ -109,7 +107,7 @@ export function ClientAccessForm({
   const stored = client.access;
   const current = normalizeClientAccess(stored, home);
   const next = normalizeClientAccess(draft, home);
-  const defaultLocked = client.default_in_use && !reachesEverySpace(next);
+  const defaultLocked = client.default_in_use && !hasOrgAxis(next);
   // No home to fall back on: an access with the axis off and no space chosen serves nothing.
   const reachesNoSpace = noHome && !next.all_team_spaces && next.space_ids.length === 0;
 
@@ -126,9 +124,7 @@ export function ClientAccessForm({
     {
       consequence: t("integration.clients.accessDialog.narrowing"),
       noteOf: (body) =>
-        orgDefault && !reachesEverySpace(body)
-          ? t("integration.clients.accessDialog.defaultDrops")
-          : null,
+        orgDefault && !hasOrgAxis(body) ? t("integration.clients.accessDialog.defaultDrops") : null,
       draft,
     },
   );
@@ -157,41 +153,34 @@ export function ClientAccessForm({
             onChange: (mode) => onDraftChange(accessAfterMode(draft, stored, mode, teamSpaceIds)),
             // No home to fall back on: the client serves no space of its own.
             own: noHome ? undefined : { label: homeOnlyText(t, homeSpace ?? null) },
-            allHelp: t("integration.clients.accessDialog.allTeamsSummary"),
+            allHelp: t(
+              configuresOrg
+                ? "integration.clients.accessDialog.allTeamsSummary"
+                : "integration.clients.accessDialog.orgAxisNote",
+            ),
             // The axis is the organization's.
             allLocked: !configuresOrg,
           },
           loading: isLoading,
           disabled: setAccess.isPending,
-          note: (
-            <>
-              {!configuresOrg && (
-                <Alert size="sm" role="note">
-                  <AlertDescription>
-                    {t("integration.clients.accessDialog.orgAxisNote")}
-                  </AlertDescription>
-                </Alert>
-              )}
-              {(defaultLocked || reachesNoSpace) && (
-                <Alert
-                  size="sm"
-                  variant="destructive"
-                  data-testid={
-                    defaultLocked
-                      ? `oauth-client-access-default-locked-${client.client_ref}`
-                      : `oauth-client-access-no-space-${client.client_ref}`
-                  }
-                >
-                  <AlertDescription>
-                    {t(
-                      defaultLocked
-                        ? "integration.clients.accessDialog.defaultLocked"
-                        : "integration.clients.accessDialog.reachesNoSpace",
-                    )}
-                  </AlertDescription>
-                </Alert>
-              )}
-            </>
+          note: (defaultLocked || reachesNoSpace) && (
+            <Alert
+              size="sm"
+              variant="destructive"
+              data-testid={
+                defaultLocked
+                  ? `oauth-client-access-default-locked-${client.client_ref}`
+                  : `oauth-client-access-no-space-${client.client_ref}`
+              }
+            >
+              <AlertDescription>
+                {t(
+                  defaultLocked
+                    ? "integration.clients.accessDialog.defaultLocked"
+                    : "integration.clients.accessDialog.reachesNoSpace",
+                )}
+              </AlertDescription>
+            </Alert>
           ),
           testId: `oauth-client-access-team-${client.client_ref}`,
           rows: [

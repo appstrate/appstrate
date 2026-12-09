@@ -40,68 +40,43 @@ interface PageActionsMenuProps {
  * the trigger where it always is when the caller may not act (wrap it in a
  * `DisabledReasonTooltip`); `contentClassName` widens the menu. Both carry an icon (« … » for
  * the trigger) and shrink to it on a phone, the words kept as their accessible names.
- *
- * `inPageSpace` names the part that acts in the page's space: in « Tous les espaces » that part
- * is a split button, its space picker (`PageSpacePicker`) on its right, and the menu opens on the
- * space it acts in (`PageSpaceMenuHead`). Out of the mode it is the plain button.
  */
-export function PageActionsMenu(props: PageActionsMenuProps) {
-  return props.inPageSpace ? <InPageSpace {...props} /> : <PageActions {...props} />;
-}
-
-/** The page's space is read only where a part of the menu acts in it. */
-function InPageSpace(props: PageActionsMenuProps) {
-  const page = usePageSpace();
-  return (
-    <PageActions
-      {...props}
-      split={
-        page.on && page.spaces.length > 0
-          ? { part: props.inPageSpace!, spaces: page.spaces.length }
-          : undefined
-      }
-    />
-  );
-}
-
-function PageActions({
+export function PageActionsMenu({
   primary,
   filled = false,
+  inPageSpace,
   actions,
   children,
   disabled = false,
   contentClassName,
-  split,
-}: Omit<PageActionsMenuProps, "inPageSpace"> & {
-  split?: { part: "primary" | "menu"; spaces: number };
-}) {
+}: PageActionsMenuProps) {
+  const page = usePageSpace();
+  const split = page.on && page.spaces.length > 0 ? inPageSpace : undefined;
   const { t } = useTranslation("common");
   const offered = (actions ?? []).filter((action) => !action.hidden);
   const hasChildren = Children.toArray(children).length > 0;
-  const splitMenu = split?.part === "menu";
-  const splitPrimary = split?.part === "primary";
+  const splitMenu = split === "menu";
   const primaryButton =
     primary && !primary.hidden ? <PageActionButton action={primary} filled={filled} /> : null;
   const button =
-    primaryButton && splitPrimary ? (
+    primaryButton && split === "primary" ? (
       <ButtonGroup>
         {primaryButton}
-        <PageSpacePicker primary={filled} />
+        <PageSpacePicker />
       </ButtonGroup>
     ) : (
       primaryButton
     );
 
   const empty = offered.length === 0 && !hasChildren;
-  // A split menu with nothing to offer in the page's space stays, greyed, while the picker may
-  // still lead to a space that offers something.
-  const keptEmpty = splitMenu && empty && split.spaces > 1;
+  // Kept greyed while the picker may still lead to a space that offers something.
+  const keptEmpty = splitMenu && empty && page.spaces.length > 1;
   const trigger = (
     <Button
       type="button"
       variant="outline"
       size="sm"
-      className={cn(TOOLBAR_ACTION, TOOLBAR_PHONE_ICON)}
+      className={cn(TOOLBAR_ACTION, TOOLBAR_PHONE_ICON, splitMenu && !disabled && "rounded-r-none")}
       disabled={disabled || keptEmpty}
       data-page-actions-trigger
     >
@@ -110,21 +85,22 @@ function PageActions({
       <ChevronDown className="max-sm:hidden" />
     </Button>
   );
-  const menu =
-    disabled || keptEmpty ? (
-      trigger
-    ) : empty ? null : (
-      <DropdownMenu>
-        <DropdownMenuTrigger render={trigger} />
-        <DropdownMenuContent align="end" className={contentClassName}>
-          {splitMenu && <PageSpaceMenuHead />}
-          {offered.map((action) => (
-            <MenuActionItem key={action.id} action={action} pageAction />
-          ))}
-          {children}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    );
+  const menu = disabled ? (
+    trigger
+  ) : keptEmpty ? (
+    <DisabledReasonTooltip reason={page.unavailable}>{trigger}</DisabledReasonTooltip>
+  ) : empty ? null : (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={trigger} />
+      <DropdownMenuContent align="end" className={contentClassName}>
+        {splitMenu && <PageSpaceMenuHead />}
+        {offered.map((action) => (
+          <MenuActionItem key={action.id} action={action} pageAction />
+        ))}
+        {children}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
   const menuButton =
     menu && splitMenu && !disabled ? (
       <ButtonGroup>

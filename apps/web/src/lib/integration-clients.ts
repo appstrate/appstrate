@@ -10,7 +10,7 @@ import type {
   IntegrationClientDefault,
   IntegrationClientList,
 } from "../hooks/use-integrations";
-import type { ReachAccess, ReachAxes } from "./reach-axes";
+import { hasOrgAxis, type ReachAccess } from "./reach-axes";
 
 /** The two routes own the same published edit-modal parameter; only an integration scopes its value by auth. */
 export const EDIT_OAUTH_CLIENT_PARAM = "editOauthClient";
@@ -114,11 +114,6 @@ export const WHOLE_ORGANIZATION_ACCESS: ReachAccess = {
   space_ids: [],
 };
 
-/** It reaches every space of the organization, present and future: what an org default must. */
-export function reachesEverySpace(access: ReachAxes) {
-  return access.all_team_spaces;
-}
-
 /**
  * The access the dialog asks for, normalised: never the integration's home (always reached),
  * once each, and none at all under the team axis, which covers every team space.
@@ -154,7 +149,7 @@ function choiceOf({ client }: ClientRow): DefaultClientChoice {
   return {
     clientRef: client.client_ref,
     name: clientDisplayName(client),
-    everywhere: reachesEverySpace(client.access),
+    everywhere: hasOrgAxis(client.access),
   };
 }
 
@@ -165,9 +160,7 @@ export function spaceDefaultChoices(rows: readonly ClientRow[]): DefaultClientCh
 
 /** The clients the organization may choose as its default: those reaching every space. */
 export function orgDefaultChoices(rows: readonly ClientRow[]): DefaultClientChoice[] {
-  return rows
-    .filter((row) => reachesEverySpace(row.client.access) && mayBeDefault(row))
-    .map(choiceOf);
+  return rows.filter((row) => hasOrgAxis(row.client.access) && mayBeDefault(row)).map(choiceOf);
 }
 
 /** The value of the space field's « Automatique » option; never sent, see {@link spaceDefaultBody}. */

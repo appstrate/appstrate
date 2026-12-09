@@ -1174,6 +1174,5 @@ export async function createVersionAndUpload(params: {
     await deleteVersionZip(packageId, version);
     throw err;
   }
-  if (!created) return null;
   return created;
 }

@@ -34,7 +34,7 @@ import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedSpacePackage, seedPackage, seedPackageShare, seedSpace } from "../../helpers/seed.ts";
 import { listOrgItems } from "../../../src/services/package-items/crud.ts";
 import { CONFIG_BY_TYPE } from "../../../src/services/package-items/config.ts";
-import { placedSql } from "../../../src/services/package-placement.ts";
+import { placedSql } from "../../../src/services/package-activation.ts";
 
 type AccessibleSpaces = Awaited<ReturnType<typeof packageAccessSpaces>>;
 
@@ -287,7 +287,7 @@ describe("placementGrantsRead ⇄ placedSql — the TS rule and its SQL mirror",
   /**
    * The read rule has two implementations by necessity: `placementGrantsRead`
    * in TypeScript, for the readers that already hold the rows, and
-   * `placedSql` in SQL (`services/package-placement.ts`), for the
+   * `placedSql` in SQL (`services/package-activation.ts`), for the
    * readers that cannot load the organization's catalogue to filter it in
    * memory. Nothing makes them agree except this test, and a THIRD disjunct
    * added to one and not the other drifts silently: a package would be

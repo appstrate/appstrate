@@ -13,7 +13,6 @@ import {
 import { usePermissions, useRowSpaceGrants } from "../../hooks/use-permissions";
 import { useAgentSpaceAction } from "../../hooks/use-agent-run-space";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
-import { usePageSpace } from "../../hooks/use-page-space";
 import { useSpacesFor } from "../../hooks/use-space-action";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { launchFromOptions } from "../../lib/run-launch";
@@ -22,7 +21,7 @@ import { RunWithOptionsModal } from "../run-with-options-modal";
 import { RunLaunchRecovery } from "../run-launch-recovery";
 import { useScheduleCreation } from "./use-schedule-creation";
 import type { PackageActionsDropdownProps } from "./use-package-actions";
-import { deedInPageSpace, deedOfAction, type SpaceDeed } from "../space-deed";
+import { deedOfAction, usePageSpaceDeed, type SpaceDeed } from "../space-deed";
 
 type Confirmation = "clearRuns" | "clearMemories";
 
@@ -83,7 +82,6 @@ export function useAgentActions({
   } | null>(null);
   const [runOptionsOpen, setRunOptionsOpen] = useState(false);
 
-  const page = usePageSpace();
   const runSpace = useAgentSpaceAction(packageId, "agents:run", spaceIds);
   const schedule = useScheduleCreation(packageId, detail);
 
@@ -103,8 +101,7 @@ export function useAgentActions({
     overview ? inFlightAcross.busyIn(spaceId) : (detail?.running_runs ?? 0) > 0;
   const freeRunSpaces = runSpaces.filter((space) => !busy(space.id));
   const askClearRuns = (spaceId: string) => setConfirming({ kind: "clearRuns", spaceId });
-  const clearRunsDeed = deedInPageSpace(
-    page,
+  const clearRunsDeed = usePageSpaceDeed(
     freeRunSpaces.length ? freeRunSpaces : runSpaces,
     askClearRuns,
   );
@@ -120,7 +117,7 @@ export function useAgentActions({
   const memorySpaces = memoryDeleters.targets.filter((space) =>
     (memories ?? []).some((memory) => !overview || memory.spaceId === space.id),
   );
-  const clearMemories = deedInPageSpace(page, memorySpaces, (spaceId) =>
+  const clearMemories = usePageSpaceDeed(memorySpaces, (spaceId) =>
     setConfirming({ kind: "clearMemories", spaceId }),
   );
 

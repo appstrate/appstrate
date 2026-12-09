@@ -49,8 +49,14 @@ import {
   announceCredentialNeedsReconnection,
   announceRequestedScopes,
 } from "./credential-reconnection.ts";
-import { isActiveHere, placementVia, type PlacementVia } from "./package-activation.ts";
-import { reachesHereFor, placedSql, placementRowJoin } from "./package-placement.ts";
+import {
+  isActiveHere,
+  placedSql,
+  placementRowJoin,
+  placementVia,
+  type PlacementVia,
+} from "./package-activation.ts";
+import { reachesHereFor } from "./package-placement.ts";
 import {
   orgSettingsJoin,
   readPackageSettingLayers,
@@ -3191,7 +3197,6 @@ export async function assertIsIntegration(scope: SpaceScope, packageId: string):
   const [row] = await db
     .select({ type: packages.type })
     .from(packages)
-    .leftJoin(spacePackages, placementRowJoin(packages.id, scope.spaceId))
     .where(
       and(
         eq(packages.id, packageId),

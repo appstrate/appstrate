@@ -454,7 +454,7 @@ export const packageHomeSpaceSchema = z
 
 /**
  * Body of `POST /api/packages/{scope}/{name}/shares` (RBAC spec §6.10): a
- * team space the sharer reaches. A personal space takes no share (400 on `space_ids`): it derives
+ * team space the sharer reaches. A personal space takes no share (400 on `spaceId`): it derives
  * what its owner's teams use.
  */
 export const sharePackageSchema = z
@@ -2248,18 +2248,15 @@ export function createPackagesRouter() {
   });
 
   // --- A package's complete access (RBAC spec §6.10) ---
-  //
-  // The body is the whole state (RFC 9110 PUT): the offer to every team space and the team spaces
-  // chosen one by one. Changing the offer takes an owner/admin session (`callerMayOffer`) plus
-  // `<type>:share` in the home of a homed package; changing the chosen spaces takes `<type>:share`
-  // in the home.
+  // The body is the whole state (RFC 9110 PUT). Changing the offer takes an owner/admin session
+  // (`callerMayOffer`) plus `<type>:share` in the home; changing the chosen spaces, `<type>:share`.
   // Idempotent.
 
   router.put(`/${SCOPED_PACKAGE_ROUTE}/access`, async (c) => {
     const packageId = getItemId(c);
     const orgId = c.get("orgId");
     // One read, 404 for an unreachable id. A system package has no home: the offer rule alone
-    // admits it. Any other needs `<type>:share` in its home, plus the offer rule for its axes.
+    // admits it. Any other needs `<type>:share` in its home, plus the offer rule for the team axis.
     const pkg = await assertPackageReachableForPlacement(c, packageId);
     const system = pkg.source === "system";
     const mayOffer = callerMayOffer(c, pkg.type);

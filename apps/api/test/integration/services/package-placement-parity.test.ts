@@ -8,7 +8,7 @@
  * in a different dialect for a different caller, and nothing but reading all
  * four keeps them honest:
  *
- *   - `placedSql(spaceId)` — the SQL filter (`package-placement.ts`),
+ *   - `placedSql(spaceId)` — the SQL filter (`package-activation.ts`),
  *     conjoined into every listing;
  *   - `placementGrantsRead(pkg, placedIn, readable)` — the in-memory form
  *     (`lib/package-access.ts`), for callers holding rows and a set of spaces;
@@ -45,7 +45,8 @@ import { grepFiles, REPO_ROOT } from "../../helpers/source-grep.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { OFFERS, seedSpaceKinds } from "../../helpers/offer-reach-fixtures.ts";
 import { seedOrgOffer, seedPackage, seedPackageShare, seedSpace } from "../../helpers/seed.ts";
-import { placedSpaceIds, placedSql } from "../../../src/services/package-placement.ts";
+import { placedSql } from "../../../src/services/package-activation.ts";
+import { placedSpaceIds } from "../../../src/services/package-placement.ts";
 import type { SpaceKind } from "../../../src/services/space-reach.ts";
 import { isPackageReadableInSpace, placementGrantsRead } from "../../../src/lib/package-access.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";

@@ -9,7 +9,8 @@ const NAMED_UP_TO = 5;
 
 /**
  * Asked before a save that takes reach away (`reachNarrowing`): how many team spaces lose it, the
- * spaces named when there are few, then what the subject stops doing there. Mounted by `useNarrowingGate`.
+ * spaces named when there are few, then what the subject stops doing there. Mounted by
+ * `useNarrowingGate`.
  */
 export function ReachNarrowingConfirm({
   open,

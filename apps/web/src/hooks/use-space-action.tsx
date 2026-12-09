@@ -7,7 +7,6 @@
  */
 
 import { useCallback } from "react";
-import { useNavigate } from "react-router-dom";
 import { routeVerdict, type RoutePath } from "../lib/route-access";
 import { spacesWhere, type SpaceGate } from "../lib/space-lists";
 import { useAppConfig } from "./use-app-config";
@@ -88,20 +87,18 @@ interface SpaceActionOptions {
 
 /**
  * An action naming no space. In « Tous les espaces » it acts in the page's space (`usePageSpace`)
- * when that space grants `need`. `offered`: whether to show it (some space grants it). `ready`:
- * whether it can act now (greyed otherwise: the page's space does not grant it, or is none yet).
- * `run(act)`: performs `act` in the page's space, entering it first. `target`: that space.
- * `link(to)`: a link going to `to` the same way.
+ * when that space grants `need`. `offered`: show it. `ready`: it can act now (else greyed, with
+ * its `reason`).
+ * `run(act)`: performs `act` in the page's space, entering it first.
  */
 export function useSpaceAction(
   need: SpaceNeed,
   among?: readonly string[],
   { prepare }: SpaceActionOptions = {},
 ) {
-  const { on, targets, offered: grantedHere } = useSpacesFor(need, among);
+  const { on, targets, offered } = useSpacesFor(need, among);
   const page = usePageSpace();
   const actInSpace = useActInSpace();
-  const navigate = useNavigate();
   const target = on ? targets.find((space) => space.id === page.spaceId) : undefined;
 
   const actIn = (spaceId: string, act: () => void) => {
@@ -119,14 +116,9 @@ export function useSpaceAction(
 
   return {
     on,
-    offered: on ? targets.length > 0 : grantedHere,
+    offered,
     ready: !on || !!target,
-    target,
+    reason: on && !target ? page.unavailable : undefined,
     run,
-    /** A link to `to`: plain out of the mode; in it, `onSelect` replaces the navigation with `run`. */
-    link: (to: string): { to: string; onSelect?: () => void } => ({
-      to,
-      onSelect: on ? () => run(() => navigate(to)) : undefined,
-    }),
   };
 }

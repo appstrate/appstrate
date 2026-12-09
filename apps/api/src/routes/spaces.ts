@@ -611,7 +611,7 @@ export function createSpacesRouter() {
     const orgId = c.get("orgId");
     const spaceId = c.req.param("id")!;
     assertSpaceAdminAct(await getSpace(orgId, spaceId), callerFor(c), "convert-to-team");
-    const { space } = await convertPersonalSpaceToTeam(orgId, spaceId);
+    const space = await convertPersonalSpaceToTeam(orgId, spaceId);
     await recordAuditFromContext(c, {
       action: "space.converted_to_team",
       resourceType: "space",
@@ -813,8 +813,8 @@ export function createSpacesRouter() {
   // already was. In a team space, a package not placed here is placed by this
   // call, but only with `<type>:share` in the home
   // (`assertPackageShareAccessForPlacement`), so activation is no way around
-  // `share`; an API key never carries it. A personal space only switches on
-  // what the organization offers, what it creates and what the deployment ships.
+  // `share`; an API key never carries it. A personal space only switches on what reaches it:
+  // what is homed there, the deployment's defaults and what its owner's teams use.
   //
   // No permission guard is mounted: the gate below reads the package's own rows
   // (`gateSpacePackageWrite`, `assertPackageShareAccessForPlacement`).

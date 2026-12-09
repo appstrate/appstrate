@@ -121,13 +121,11 @@ import {
   clientInOrg,
   integrationHomeSql,
   loadChosenSpaces,
-  reachesEverySpace,
   clientReachesSpaceSql,
   spacesClientsReach,
 } from "./oauth-client-reach.ts";
 import {
   assertAccessSpaceIds,
-  hasAnyAxis,
   keepUnnameable,
   loadReachSpaces,
   normalizeAccess,
@@ -137,7 +135,6 @@ import {
   reachesByAxis,
   spaceKind,
   type ReachAccess,
-  type ReachAxes,
   type ReachSpace,
 } from "./space-reach.ts";
 import {
@@ -197,14 +194,14 @@ export interface IntegrationOAuthClientWithSecret extends Omit<
 
 /** What the caller holds, as client governance reads it. */
 export interface ClientGovernor {
-  /** `org-integrations:configure`: an axis of the whole organization, a system integration. */
+  /** `org-integrations:configure`: the team axis, a system integration. */
   configuresOrg: boolean;
   /** `integrations:configure` in `spaceId`. */
   configuresSpace(spaceId: string): boolean;
 }
 
-/** A client as governance reads it: its integration's home, its axes, whether it is the platform's. */
-interface GovernedClient extends ReachAxes {
+/** A client as governance reads it: its integration's home, its team axis, whether it is the platform's. */
+interface GovernedClient extends Pick<ReachAccess, "allTeamSpaces"> {
   id: string;
   integrationHomeSpaceId: string | null;
   autoProvisioned: boolean;
@@ -251,10 +248,10 @@ export function homeMoveRefusal(
 function accessChangeRefusal(
   governor: ClientGovernor,
   homeSpaceId: string | null,
-  before: ReachAccess | null,
-  after: ReachAccess,
+  before: Pick<ReachAccess, "allTeamSpaces"> | null,
+  after: Pick<ReachAccess, "allTeamSpaces">,
 ): string | null {
-  if (hasAnyAxis(after) || (before !== null && hasAnyAxis(before))) {
+  if (after.allTeamSpaces || before?.allTeamSpaces) {
     if (!governor.configuresOrg) {
       return "Only an organization administrator (org-integrations:configure) can make an OAuth client reach every team space, or narrow one that does";
     }
@@ -274,11 +271,8 @@ function accessChangeRefusal(
  */
 function clientActions(client: GovernedClient, governor: ClientGovernor): ClientAction[] {
   if (client.autoProvisioned) return governor.configuresOrg ? ["delete"] : [];
-  const axes = {
-    allTeamSpaces: client.allTeamSpaces,
-    spaceIds: [],
-  };
-  if (accessChangeRefusal(governor, client.integrationHomeSpaceId, axes, axes) !== null) return [];
+  if (accessChangeRefusal(governor, client.integrationHomeSpaceId, client, client) !== null)
+    return [];
   return client.systemClientRef === null
     ? ["edit", "delete", "manage_access"]
     : ["delete", "manage_access"];
@@ -782,7 +776,7 @@ export interface ClientsFollowingHome {
   keeping: readonly FollowingClient[];
   /** Those that stop reaching the previous home. */
   leaving: readonly FollowingClient[];
-  /** Those whose axes do not cover the new home: they enter it unless they chose it. */
+  /** Those whose team axis does not cover the new home: they enter it unless they chose it. */
   entering: readonly FollowingClient[];
 }
 
@@ -791,7 +785,7 @@ export interface ClientsFollowingHome {
  * behind the move's `packages` row FOR UPDATE and organization row: steps 1 to 3 for its clients
  * ({@link lockClientsOfReachChange}), then the governance their leaving the previous home may
  * rewrite. With `keep` and a team space left, each client not reaching it through
- * `all_team_spaces` keeps it as a chosen space; otherwise each client whose axes do not cover it
+ * `all_team_spaces` keeps it as a chosen space; otherwise each client whose team axis does not cover it
  * leaves it. The move writes the home next, then passes the result to {@link moveClientsWithHome}.
  */
 export async function lockClientsFollowingHome(
@@ -829,8 +823,6 @@ export async function lockClientsFollowingHome(
   const kind = spaceKind(previous);
   const keepAsChosen = move.keep && kind === "team";
   const keeping = keepAsChosen ? clients.filter((client) => !client.allTeamSpaces) : [];
-  // A personal home may stay reached by derivation once the home moves: every client is a
-  // candidate there, and moveClientsWithHome keeps those that still reach it.
   const leaving = keepAsChosen
     ? []
     : clients.filter((client) => kind === "personal" || !client.allTeamSpaces);
@@ -908,11 +900,16 @@ export async function moveClientsWithHome(
     const left = leaving.includes(client) ? previous : [];
     const entered = move.entering.includes(client) && !was.includes(move.to) ? [move.to] : [];
     if (left.length === 0 && entered.length === 0 && is.join() === was.join()) return [];
-    const axes = {
-      allTeamSpaces: client.allTeamSpaces,
-    };
-    const before = { ...axes, spaceIds: was };
-    return [{ client, before, after: { ...axes, spaceIds: is }, left, entered }];
+    const { allTeamSpaces } = client;
+    return [
+      {
+        client,
+        before: { allTeamSpaces, spaceIds: was },
+        after: { allTeamSpaces, spaceIds: is },
+        left,
+        entered,
+      },
+    ];
   });
   return { changes, disabledScheduleIds };
 }
@@ -1237,7 +1234,7 @@ async function insertClient(
     assertAccessChangeAllowed(governor, home, null, access);
     const makeOrgDefault =
       !values.autoProvisioned &&
-      reachesEverySpace(access) &&
+      access.allTeamSpaces &&
       (await orgDefaultId(orgId, packageId, authKey, tx)) === null;
     const [row] = await tx
       .insert(integrationOauthClients)
@@ -1302,7 +1299,7 @@ function checkedAccess(
     canName: (id) => seen.has(id),
     stored: before,
   });
-  if (homeSpaceId === null && !hasAnyAxis(access) && access.spaceIds.length === 0) {
+  if (homeSpaceId === null && !access.allTeamSpaces && access.spaceIds.length === 0) {
     throw validationFailed([
       {
         field: "access",
@@ -1334,7 +1331,7 @@ function assertClientAction(
 ): void {
   if (clientActions(client, governor).includes(action)) return;
   throw forbidden(
-    hasAnyAxis(client) || client.autoProvisioned || client.integrationHomeSpaceId === null
+    client.allTeamSpaces || client.autoProvisioned || client.integrationHomeSpaceId === null
       ? `OAuth client '${client.id}' is governed by the organization: only an organization administrator (org-integrations:configure) can ${action === "delete" ? "delete" : "change"} it`
       : `OAuth client '${client.id}' is governed by its integration's home space: integrations:configure there is required`,
   );
@@ -1553,7 +1550,7 @@ export async function setIntegrationOAuthClientAccess(
 ): Promise<ClientAccessChange> {
   const read = await loadVisibleClientRow(orgId, packageId, clientId, governor, seen);
   return db.transaction(async (tx) => {
-    // The org row orders this with space creation, which reads the axes after it.
+    // The org row orders this with space creation, which reads the team axis after it.
     const home = await lockClientWriteScope(tx, orgId, packageId, read.authKey, "no key update");
     const row = await loadClientRow(orgId, packageId, clientId, tx, "update");
     const previous = await projectClient(row, tx);
@@ -1596,10 +1593,10 @@ export async function setIntegrationOAuthClientAccess(
     );
 
     let isDefault = row.isDefault;
-    if (row.isDefault && !reachesEverySpace(after)) {
+    if (row.isDefault && !after.allTeamSpaces) {
       await assertDefaultNotInUse(tx, orgId, packageId, row);
       isDefault = false;
-    } else if (!row.isDefault && reachesEverySpace(after)) {
+    } else if (!row.isDefault && after.allTeamSpaces) {
       isDefault = (await orgDefaultId(orgId, packageId, row.authKey, tx)) === null;
     }
 
@@ -1730,11 +1727,12 @@ async function leaveSpaces(
       ),
     );
   return {
-    disabledScheduleIds: [
-      ...new Set(
-        await forgetConnectionsInSpaces(tx, leaving, "connection_out_of_client_reach", "lost"),
-      ),
-    ],
+    disabledScheduleIds: await forgetConnectionsInSpaces(
+      tx,
+      leaving,
+      "connection_out_of_client_reach",
+      "lost",
+    ),
   };
 }
 
@@ -2150,9 +2148,7 @@ export async function listIntegrationClients(
     : await spacesChoosing(scope, packageId, authKey, spacesSeen);
   // Every client reaching every space reaches `scope` too, so `manual` holds them all.
   const fullReach = new Set(
-    manual
-      .filter((c) => reachesEverySpace(c.access) && !c.systemClientUnavailable)
-      .map((c) => c.id),
+    manual.filter((c) => c.access.allTeamSpaces && !c.systemClientUnavailable).map((c) => c.id),
   );
   const clients = listed.map((c) =>
     describeClient(
@@ -2286,7 +2282,7 @@ async function requireUsableClient(
 ): Promise<IntegrationOAuthClientWithSecret> {
   const reaching = await loadScopeClients(scope, integrationId, authKey, "selectable", executor);
   const chosen = reaching.find(
-    (c) => c.id === clientRef && (isSpaceScope(scope) || reachesEverySpace(c.access)),
+    (c) => c.id === clientRef && (isSpaceScope(scope) || c.access.allTeamSpaces),
   );
   if (!chosen) throw unusableClient(clientRef, integrationId, authKey);
   if (chosen.systemClientUnavailable) {

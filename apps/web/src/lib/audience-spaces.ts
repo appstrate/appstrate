@@ -206,9 +206,10 @@ export function audiencePlan(
       ? [{ spaceId: entry.id, verb: entry.write }]
       : [],
   );
-  // A personal space has no row: it is switched on directly.
+  // A personal space has no row: it is switched on directly, when the package is placed there
+  // (its home, or reached through a team space): the server refuses to place it anywhere else.
   const home: SaveStep[] =
-    personal && !runsIn(row, personal)
+    personal && !runsIn(row, personal) && (placementOf(personal)?.state ?? "none") !== "none"
       ? [{ kind: "space", spaceId: personal, verb: "activate" }]
       : [];
   const working = rows.find((entry) => entry.id === input.activation?.spaceId);

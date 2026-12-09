@@ -8,13 +8,14 @@
 
 import { describe, expect, it } from "bun:test";
 import { Plus } from "lucide-react";
+import { DropdownMenu } from "@appstrate/ui/components/dropdown-menu";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
 installSpaStorage();
 
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
-const { PageSpacePicker } = await import("../page-space-picker.tsx");
+const { PageSpaceMenuHead, PageSpacePicker } = await import("../page-space-picker.tsx");
 const { PageActionsMenu } = await import("../page-actions-menu.tsx");
 
 await i18nReady;
@@ -44,10 +45,6 @@ describe("PageSpacePicker", () => {
     expect(html).toContain('data-testid="page-space-picker"');
     expect(html).toContain('aria-haspopup="menu"');
     expect(html).toContain("lucide-chevron-down");
-  });
-
-  it("starts on the personal space of a list", () => {
-    expect(renderPicker([STUDIO, ME, COFFRE])).toContain('aria-label="Espace : Mon espace"');
   });
 
   it("is the tile alone, without a chevron, when only one space is possible", () => {
@@ -102,5 +99,26 @@ describe("PageActionsMenu in the page's space", () => {
       "page-space-picker",
     );
     expect(renderPicker([ME, STUDIO], {}, menu())).not.toContain('aria-label="Espace :');
+  });
+});
+
+describe("PageSpaceMenuHead", () => {
+  const head = (spaces: readonly unknown[], options: Parameters<typeof renderPicker>[1] = {}) =>
+    renderPicker(
+      spaces,
+      options,
+      <DropdownMenu open>
+        <PageSpaceMenuHead />
+      </DropdownMenu>,
+    );
+
+  it("recalls the page's space as a plain line when only one is possible", () => {
+    const html = head([STUDIO, testSpace("spc_x", ["runs:read"])], { picked: "spc_b" });
+    expect(html).toContain("Dans l'espace Studio");
+    expect(html).not.toContain('data-testid="page-space-menu-head"');
+  });
+
+  it("draws nothing out of the mode", () => {
+    expect(head([ME, STUDIO], { overview: false })).toBe("");
   });
 });

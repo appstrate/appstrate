@@ -10,7 +10,7 @@
 
 import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { packages, packageVersions, packageDistTags, spacePackages } from "@appstrate/db/schema";
+import { packages, packageVersions, packageDistTags } from "@appstrate/db/schema";
 import { integrationManifestSchema } from "@appstrate/core/integration";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import { resolveVersionFromCatalog } from "@appstrate/core/semver";
@@ -26,7 +26,7 @@ import {
   orgOrSystemFilter,
 } from "../lib/package-helpers.ts";
 import type { SpaceScope } from "../lib/scope.ts";
-import { placedSql, placementRowJoin } from "./package-placement.ts";
+import { placedSql } from "./package-activation.ts";
 import { getVersionManifests } from "./package-versions.ts";
 import { VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
 import { logger } from "../lib/logger.ts";
@@ -672,7 +672,7 @@ function asIntegrationManifest(raw: unknown): IntegrationManifest | null {
  *
  * The placement conjunct is {@link placedSql}, the same rule
  * `GET /api/packages/integrations/{id}` and the space library read, stated
- * once in `services/package-placement.ts` rather than a third time here. It is
+ * once in `services/package-activation.ts` rather than a third time here. It is
  * what keeps an integration homed in somebody else's PERSONAL space out of
  * this answer: RBAC spec §3.6 says owners and admins neither read nor write a
  * personal space, and an org-wide read of the manifest — its name, its
@@ -713,7 +713,6 @@ async function findPlacedIntegrationRow(scope: SpaceScope, packageId: string) {
       draftManifest: packages.draftManifest,
     })
     .from(packages)
-    .leftJoin(spacePackages, placementRowJoin(packages.id, scope.spaceId))
     .where(
       and(
         orgOrSystemFilter(scope.orgId),
@@ -905,7 +904,6 @@ export async function listIntegrations(
       draftManifest: packages.draftManifest,
     })
     .from(packages)
-    .leftJoin(spacePackages, placementRowJoin(packages.id, scope.spaceId))
     .where(
       and(
         orgOrSystemFilter(scope.orgId),

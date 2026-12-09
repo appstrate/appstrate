@@ -1540,6 +1540,23 @@ describe("personal spaces — offboarding", () => {
     expect((await getDbRow(packages, eq(packages.id, HOMED))).homeSpaceId).toBe(personalId);
   });
 
+  it("makes a system package's decision row the space's own on conversion", async () => {
+    // In a personal space, a row of a package that is not its home is a decision
+    // (`placed_by_offer`); in a team space a system package's row is the space's own.
+    await seedPackage({ id: "@sys/converted", orgId: null, source: "system", homeSpaceId: null });
+    await seedSpacePackage(personalId, "@sys/converted", { placedByOffer: true });
+    await removeMember(owner.orgId, member.user.id, ownerActor(owner));
+    await ageOrphan(personalId);
+
+    await convertPersonalSpaceToTeam(owner.orgId, personalId);
+
+    const row = await getDbRow(
+      spacePackages,
+      and(eq(spacePackages.spaceId, personalId), eq(spacePackages.packageId, "@sys/converted"))!,
+    );
+    expect(row.placedByOffer).toBe(false);
+  });
+
   it("refuses to delete a space with a run in progress, and sweeps it once it settles", async () => {
     // The space delete cascade-drops `runs`, so performing it under a live
     // container rips the rows out from under it — the same rule organization

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback } from "react";
+import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router-dom";
 import { useStore } from "zustand";
 import { pageSpaceId, packageOfPage } from "../lib/page-space";
+import { spaceLabel } from "../lib/space-label";
 import { routeVerdict } from "../lib/route-access";
 import { routeOf } from "../lib/route-match";
 import { spacesWhere } from "../lib/space-lists";
@@ -13,14 +15,10 @@ import { useOverviewMode } from "./use-overview-mode";
 import { usePackageDetail } from "./use-packages";
 import { useSpaces } from "./use-spaces";
 
-/**
- * The space the current page acts in, in « Tous les espaces » (`on`): one for the whole page,
- * shared by its split buttons. `space` is the reader's pick, else the default (their personal space
- * on a list; a package's home on its page, else the personal one), `undefined` when neither is
- * among the `spaces` the page may be acted in: those admitting its route and, on a package's page,
- * holding the package. Not kept from one page to another.
- */
+// The page's space (shared by its split buttons) among `spaces`: those admitting the route and,
+// on a package's page, holding the package. The pick is per page, the default `pageSpaceId`'s.
 export function usePageSpace() {
+  const { t } = useTranslation("common");
   const { on } = useOverviewMode();
   const { data: listed } = useSpaces();
   const { features } = useAppConfig();
@@ -33,21 +31,25 @@ export function usePageSpace() {
 
   const among =
     pkg && detail ? new Set([...detail.space_ids, ...detail.read_space_ids]) : undefined;
-  const spaces = on
-    ? spacesWhere(
-        listed,
-        (can, space) =>
-          (!among || among.has(space.id)) &&
-          (!route ||
-            routeVerdict(route, can, space.shows_studio, features, space.personal) === "granted"),
-      )
-    : [];
+  // On a package's page the spaces wait for its detail, so the default does not flip on arrival.
+  const spaces =
+    on && !(pkg && !detail)
+      ? spacesWhere(
+          listed,
+          (can, space) =>
+            (!among || among.has(space.id)) &&
+            (!route ||
+              routeVerdict(route, can, space.shows_studio, features, space.personal) === "granted"),
+        )
+      : [];
   const spaceId = pageSpaceId(spaces, picked, detail?.home_space_id);
   const pick = useCallback(
     (id: string) => pageSpaceStore.getState().pick(pathname, id),
     [pathname],
   );
-  return { on, spaces, spaceId, space: spaces.find((space) => space.id === spaceId), pick };
+  const space = spaces.find((entry) => entry.id === spaceId);
+  const unavailable = space
+    ? t("pageSpace.unavailable", { space: spaceLabel(space, t) })
+    : t("pageSpace.choose");
+  return { on, spaces, spaceId, space, unavailable, pick };
 }
-
-export type PageSpace = ReturnType<typeof usePageSpace>;

@@ -65,6 +65,7 @@ interface LibraryRow {
   home_writable: boolean;
   allowed_actions: string[];
   placements: Placement[];
+  activation: { spaceId: string; activate: string; deactivate: string }[];
 }
 
 interface LibraryBody {
@@ -332,6 +333,27 @@ describe("GET /api/spaces/{id}/library — one space's page", () => {
     expect(own).toBeDefined();
     const row = rowOf(await spaceLibrary(owner(own!.id), own!.id), "agent", AGENT);
     expect(placementOf(row, own!.id)).toMatchObject({ via: "organization", state: "active" });
+  });
+
+  it("never lets the owner activate in their personal space what does not reach it", async () => {
+    // `POST /api/spaces/{id}/packages` answers 404 there (a personal space is no placement
+    // target), so the verdict says `not_shareable`, while a team space the caller may place into
+    // is `allowed`.
+    const unplaced = "@lib/unplaced";
+    await seedAgent({
+      id: unplaced,
+      orgId: ctx.orgId,
+      createdBy: ctx.user.id,
+      homeSpaceId: alphaId,
+      draftManifest: { name: unplaced, version: "0.1.0", type: "agent" },
+    });
+    const listed = await app.request("/api/spaces", { headers: owner(alphaId) });
+    const mine = ((await listed.json()) as { data: { id: string; personal: boolean }[] }).data;
+    const own = mine.find((space) => space.personal)!;
+    const row = rowOf(await orgLibrary(owner(alphaId)), "agent", unplaced);
+    const cell = (spaceId: string) => row?.activation.find((c) => c.spaceId === spaceId);
+    expect(cell(own.id)).toMatchObject({ activate: "not_shareable" });
+    expect(cell(betaId)).toMatchObject({ activate: "allowed" });
   });
 
   it("withholds a placement in a space the caller cannot read", async () => {

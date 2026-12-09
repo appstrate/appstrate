@@ -27,14 +27,11 @@ const TEAM = "spc_0070_team";
 const TEAM_BARE = "spc_0070_team_bare";
 const MINE = "spc_0070_mine";
 const THEIRS = "spc_0070_theirs";
-// System rows, never offered: left as they are.
+// A system row, never offered: left as it is.
 const KEPT = "@mig0070/kept";
-const OFFERED = "@mig0070/offered"; // already offered
-const OFF_ONLY = "@mig0070/off-only"; // switched off in a personal space
-const RUNTIME = "@mig0070/runtime"; // bound to the runtime
 // Organization packages homed in DEFAULT, each placed explicitly in TEAM:
 const TEAM_AXIS = "@mig0070/team-axis"; // offered to every team space only
-const PERSONAL_AXIS = "@mig0070/personal-axis"; // not offered
+const UNOFFERED = "@mig0070/unoffered"; // not offered
 const GMAIL = "@mig0070/gmail";
 const OWN_INT = "@mig0070/own-int"; // an organization integration homed in TEAM_BARE
 const THEIR_INT = "@mig0070/their-int"; // an organization integration homed in THEIRS
@@ -87,12 +84,9 @@ describe("0070 — settle the space reach", () => {
         ('${MINE}', '${ORG}', 'Mine', '${OWNER}', 'private'),
         ('${THEIRS}', '${ORG}', 'Theirs', '${MEMBER}', 'private');
       INSERT INTO packages (id, type, source, draft_manifest) VALUES
-        ('${KEPT}', 'integration', 'system', '{"name": "${KEPT}", "_meta": {}}'),
-        ('${OFFERED}', 'integration', 'system', '{"name": "${OFFERED}", "_meta": {}}'),
-        ('${OFF_ONLY}', 'integration', 'system', '{"name": "${OFF_ONLY}", "_meta": {}}'),
-        ('${RUNTIME}', 'integration', 'system', '{"name": "${RUNTIME}", "_meta": {"dev.appstrate/platform": {}}}');
+        ('${KEPT}', 'integration', 'system', '{"name": "${KEPT}", "_meta": {}}');
       INSERT INTO packages (id, org_id, type, home_space_id) VALUES
-        ('${TEAM_AXIS}', '${ORG}', 'skill', '${DEFAULT}'), ('${PERSONAL_AXIS}', '${ORG}', 'skill', '${DEFAULT}');
+        ('${TEAM_AXIS}', '${ORG}', 'skill', '${DEFAULT}'), ('${UNOFFERED}', '${ORG}', 'skill', '${DEFAULT}');
       INSERT INTO packages (id, type) VALUES ('${GMAIL}', 'integration');
       INSERT INTO packages (id, org_id, type, home_space_id) VALUES ('${OWN_INT}', '${ORG}', 'integration', '${TEAM_BARE}'),
         ('${THEIR_INT}', '${ORG}', 'integration', '${THEIRS}');
@@ -107,7 +101,7 @@ describe("0070 — settle the space reach", () => {
         ('${C_OWN_MINE}', '${ORG}', '${MINE}', true, '${OWN_INT}', 'primary', 'own-mine-app', 'x'),
         ('${C_THEIR_MINE}', '${ORG}', '${MINE}', true, '${THEIR_INT}', 'primary', 'their-mine-app', 'x');
       INSERT INTO space_packages (space_id, package_id, enabled, placed_by_offer, shared_by) VALUES
-        ('${TEAM}', '${TEAM_AXIS}', false, false, '${OWNER}'), ('${TEAM}', '${PERSONAL_AXIS}', true, false, '${OWNER}');
+        ('${TEAM}', '${TEAM_AXIS}', false, false, '${OWNER}'), ('${TEAM}', '${UNOFFERED}', true, false, '${OWNER}');
       INSERT INTO integration_connections
         (id, integration_package_id, auth_key, account_id, org_id, space_id, user_id,
          credentials_encrypted, label, all_team_spaces)
@@ -119,11 +113,9 @@ describe("0070 — settle the space reach", () => {
       INSERT INTO space_packages (space_id, package_id, enabled, placed_by_offer, oauth_client_defaults) VALUES
         ('${MINE}', '${KEPT}', true, false, '{"primary": "e0000000-0000-4000-8000-0000000000a1"}');
       INSERT INTO space_packages (space_id, package_id, enabled, placed_by_offer) VALUES
-        ('${THEIRS}', '${KEPT}', false, false), ('${TEAM}', '${KEPT}', true, false),
-        ('${MINE}', '${OFFERED}', true, false), ('${THEIRS}', '${OFF_ONLY}', false, false),
-        ('${MINE}', '${RUNTIME}', true, false);
+        ('${THEIRS}', '${KEPT}', false, false), ('${TEAM}', '${KEPT}', true, false);
       INSERT INTO org_package_offers (org_id, package_id)
-        VALUES ('${ORG}', '${OFFERED}'), ('${ORG}', '${TEAM_AXIS}')`;
+        VALUES ('${ORG}', '${TEAM_AXIS}')`;
     for (const statement of fixture.split(";")) await db.execute(sql.raw(statement));
   });
 
@@ -159,7 +151,7 @@ describe("0070 — settle the space reach", () => {
     ]);
     expect(await query(SPACE_PACKAGES)).toEqual(before);
     expect(await query(SHARES)).toHaveLength(3);
-    expect(await query("SELECT 1 FROM org_package_offers")).toHaveLength(2);
+    expect(await query("SELECT 1 FROM org_package_offers")).toHaveLength(1);
     expect(await pending()).toBe(8);
   });
 
@@ -173,19 +165,16 @@ describe("0070 — settle the space reach", () => {
       sp(KEPT, MINE, true, false),
       sp(KEPT, TEAM, true, false),
       sp(KEPT, THEIRS, false, false),
-      sp(OFF_ONLY, THEIRS, false, false),
-      sp(OFFERED, MINE, true, false),
-      // No offer covers it: still chosen one by one.
-      sp(PERSONAL_AXIS, TEAM, true, false),
-      sp(RUNTIME, MINE, true, false),
       // The offer covers TEAM: an offer row, switched off as it was.
       sp(TEAM_AXIS, TEAM, false, true),
+      // No offer covers it: still chosen one by one.
+      sp(UNOFFERED, TEAM, true, false),
     ]);
     expect(
       await query(
         `SELECT package_id, shared_by FROM space_packages WHERE space_id = '${TEAM}' AND shared_by IS NOT NULL ORDER BY 1`,
       ),
-    ).toEqual([{ package_id: PERSONAL_AXIS, shared_by: OWNER }]);
+    ).toEqual([{ package_id: UNOFFERED, shared_by: OWNER }]);
     // The copied team share is gone; a personal share, which the team axis does not cover, and the
     // share chosen one by one stay.
     expect(await query(SHARES)).toEqual([
@@ -198,10 +187,7 @@ describe("0070 — settle the space reach", () => {
       ),
     ).toEqual([{ oauth_client_defaults: { primary: "e0000000-0000-4000-8000-0000000000a1" } }]);
     expect(await query("SELECT package_id, offered_by FROM org_package_offers ORDER BY 1")).toEqual(
-      [
-        { package_id: OFFERED, offered_by: null },
-        { package_id: TEAM_AXIS, offered_by: null },
-      ],
+      [{ package_id: TEAM_AXIS, offered_by: null }],
     );
     expect(
       await query(
@@ -338,6 +324,9 @@ describe("0070 — settle the space reach", () => {
         after: { spaceId },
       })),
     ]);
+    expect(lines).toContain(
+      `  client ${C_MINE} (${GMAIL}, auth primary) in ${ORG}: former personal space ${MINE}: reaches only its integration's home (a platform integration's reaches no space): widen it (\`PUT …/access\`) or delete it`,
+    );
     expect(await pending()).toBe(0);
   });
 

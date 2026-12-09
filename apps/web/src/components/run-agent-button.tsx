@@ -28,17 +28,9 @@ const NO_SPACES: readonly string[] = [];
 
 interface RunAgentButtonProps {
   packageId: string;
-  /**
-   * The spaces the agent runs in, from its index row or its detail: in « Tous les espaces » a click
-   * enters the page's space (`usePageSpace`) before running, when it is among them. Read in the
-   * mode only.
-   */
+  /** The spaces the agent runs in: in « Tous les espaces » a click enters the page's space, if among them. */
   spaceIds?: readonly string[];
-  /**
-   * The button is the left half of a split button whose right half picks the page's space, in
-   * « Tous les espaces »: the agent's page, which draws it in its header. Without it (a row's
-   * card) the button runs in the page's space, and is not drawn where that space cannot run it.
-   */
+  /** The left half of a split button with the page's space picker (the agent's page); a card has none. */
   picker?: boolean;
   /** When provided, skips the lazy fetch (detail page case). */
   detail?: AgentDetail;
@@ -160,9 +152,10 @@ export function RunAgentButton({
       ? disabledTitle
       : neverPublished
         ? t("detail.titleNeverPublished")
-        : undefined;
+        : runAction.reason;
 
   if (!canRun && !(runsAgents && disabled && blockedTitle)) return null;
+  const split = picker && runAction.on;
 
   // Non-blocking warning dot — surfaced when integration connections aren't
   // ready, but the button stays clickable (recovery via MissingConnectionsModal).
@@ -181,7 +174,7 @@ export function RunAgentButton({
       <PendingButton
         variant={variant}
         size={size}
-        className={cn("relative", className)}
+        className={cn("relative", split && "rounded-r-none", className)}
         onClick={handleClick}
         pending={isPending}
         disabled={isDisabled}
@@ -199,10 +192,10 @@ export function RunAgentButton({
 
   return (
     <>
-      {picker && runAction.on ? (
+      {split ? (
         <ButtonGroup>
           {runButton}
-          <PageSpacePicker variant={variant} size={size} className={className} />
+          <PageSpacePicker />
         </ButtonGroup>
       ) : (
         runButton

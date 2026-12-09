@@ -165,8 +165,7 @@ export function SpaceFilterEmpty({ message, showAll }: { message: string; showAl
  * The way out of an empty collection: it does what the page's own entry does (one `MenuAction`,
  * handed to both). `onSelect` acts in place, `to` goes to an app route (`onSelect` replacing the
  * navigation when both are given); a `hidden` action renders nothing, a `disabled` one stays,
- * greyed, with its `reason` on it. Drawn with
- * the action's icon, the creation `+` when it names none.
+ * greyed, with its `reason` on it. Drawn with the action's icon, the creation `+` when it names none.
  */
 export function EmptyStateAction({
   action,

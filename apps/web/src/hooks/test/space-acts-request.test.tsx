@@ -94,7 +94,7 @@ describe("entering a space to act there", () => {
     const action = capture(() => useAgentSpaceAction(PACKAGE_ID, "agents:run", ["spc_b", "spc_c"]));
     const qc = renderInMode(<action.Probe />, "spc_c");
     let entered: unknown = "not run";
-    expect(action.current!.target?.id).toBe("spc_c");
+    expect(action.current!.ready).toBe(true);
 
     action.current!.run(() => {
       entered = qc.getQueryData(

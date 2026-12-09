@@ -13,7 +13,6 @@ import {
 import { MODEL_CREDENTIAL_OWNERS, MODEL_PAYERS } from "@appstrate/core/model-payer";
 import { runStatusValues } from "@appstrate/core/run-status";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "./needs-reconnection-record.ts";
-import { reachAccessSchema } from "./reach-axes.ts";
 import {
   RUN_AND_WAIT_RESUME_INSTRUCTION,
   RUN_RESULT_INLINE_MAX_BYTES,
@@ -69,13 +68,26 @@ const MODEL_CONFIG_CONNECTION_STATES = [
   "none",
 ] as const;
 
-const REACH_ACCESS_TEXT = {
+const REACH_ACCESS = {
+  type: "object",
+  additionalProperties: false,
+  required: ["all_team_spaces", "space_ids"],
   description:
     "The complete access of a package, an OAuth client or a connection: the team axis and the team spaces chosen one by one. A personal space is never listed: it is derived at read time from the teams of its owner (a package or an OAuth client reaches it when a team space where the owner may run agents is reached; a connection never does). `PUT …/access` takes and answers exactly this; every field is required, and an unknown field is a 400. `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids` otherwise): the axis covers every team space.",
-  all_team_spaces: "Whether every team space is reached, present and future.",
-  space_ids:
-    "The team spaces chosen one by one (`spc_…`): unique (a repeat is a 400), never the home, empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A space the caller cannot see is not listed in a read, and is kept by a write while the team axis stays off.",
-};
+  properties: {
+    all_team_spaces: {
+      type: "boolean",
+      description: "Whether every team space is reached, present and future.",
+    },
+    space_ids: {
+      type: "array",
+      items: { type: "string", minLength: 1 },
+      uniqueItems: true,
+      description:
+        "The team spaces chosen one by one (`spc_…`): unique (a repeat is a 400), never the home, empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A space the caller cannot see is not listed in a read, and is kept by a write while the team axis stays off.",
+    },
+  },
+} as const;
 
 const activationWarningsSchema = {
   type: "object",
@@ -84,7 +96,7 @@ const activationWarningsSchema = {
     warnings: {
       type: "array",
       description:
-        "Always present. On the access of an AGENT (`PUT …/access`): one item per integration it declares whose own offer reaches fewer spaces than the agent's and that is not active by default (`code: integration_not_offered`), plus, for each space the call added and switched ON (the caller may activate there, and the package did not run there before), one item per integration it declares that is not active there (`code: integration_not_active`, its `message` naming that space); `[]` for any other type. Otherwise, when the package is an AGENT left switched ON in the space: one item per integration it declares that is not active there, judged on the definition a launch with `version` omitted runs (see `inactive_required_integrations` on `GET /api/agents`). `[]` when every declared integration is active, for any other package type, for a placement left OFF, and on a share whose caller may not activate in the target (a row a recipient switched on reports nothing of their space). Nothing was activated in its place and the activation stands: activating an integration opens its credentials to the space, so it is a decision of its own — `POST /api/spaces/{id}/packages` with the integration's `packageId`, or leave the agent on without it.",
+        "Always present. On the access of an AGENT (`PUT …/access`): one item per integration it declares not offered while the agent is and that is not active by default (`code: integration_not_offered`), plus, for each space the call added and switched ON (the caller may activate there, and the package did not run there before), one item per integration it declares that is not active there (`code: integration_not_active`, its `message` naming that space); `[]` for any other type. Otherwise, when the package is an AGENT left switched ON in the space: one item per integration it declares that is not active there, judged on the definition a launch with `version` omitted runs (see `inactive_required_integrations` on `GET /api/agents`). `[]` when every declared integration is active, for any other package type, for a placement left OFF, and on a share whose caller may not activate in the target (a row a recipient switched on reports nothing of their space). Nothing was activated in its place and the activation stands: activating an integration opens its credentials to the space, so it is a decision of its own — `POST /api/spaces/{id}/packages` with the integration's `packageId`, or leave the agent on without it.",
       items: { $ref: "#/components/schemas/ActivationWarning" },
     },
   },
@@ -3721,7 +3733,7 @@ export const schemas = {
       },
     },
   },
-  ReachAccess: reachAccessSchema(REACH_ACCESS_TEXT),
+  ReachAccess: REACH_ACCESS,
   ConnectionAudience: {
     type: "object",
     description:
@@ -3763,21 +3775,16 @@ export const schemas = {
       },
     },
   },
-  PackageAccess: (() => {
-    const access = reachAccessSchema({
-      ...REACH_ACCESS_TEXT,
-      description:
-        "The access of a package to its organization as it stands after `PUT …/access`: the `ReachAccess` fields and the activation `warnings`.",
-    });
-    return {
-      ...access,
-      required: [...access.required, "warnings"],
-      properties: {
-        ...access.properties,
-        warnings: activationWarningsSchema.properties.warnings,
-      },
-    };
-  })(),
+  PackageAccess: {
+    ...REACH_ACCESS,
+    description:
+      "The access of a package to its organization as it stands after `PUT …/access`: the `ReachAccess` fields and the activation `warnings`.",
+    required: [...REACH_ACCESS.required, "warnings"],
+    properties: {
+      ...REACH_ACCESS.properties,
+      warnings: activationWarningsSchema.properties.warnings,
+    },
+  },
   PackageHome: {
     type: "object",
     description:

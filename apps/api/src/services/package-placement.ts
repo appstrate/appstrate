@@ -2,66 +2,14 @@
 
 /** PLACEMENT (RBAC spec §6.9, §6.10): the deployment's, homed here, reached, or a row of the space's own. */
 
-import { and, asc, eq, exists, inArray, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, ne, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
-import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { orgPackageOffers, packages, schedules, spacePackages, spaces } from "@appstrate/db/schema";
 import { lockOrganizationRow, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import { disableSchedules } from "./schedules-naming-connection.ts";
-import { activeInTeamSql } from "./package-activation.ts";
-import { reachesSpaceSql } from "./space-reach.ts";
+import { packageReachesSpaceSql, placedSql, placementRowJoin } from "./package-activation.ts";
 
-/** A space id: a value, a column, or SQL of the outer query. */
-export type SpaceRef = string | AnyPgColumn | SQL;
-
-const offerSpace = alias(spaces, "offer_space");
-
-/** Is the outer package offered to the organization of the space `spaceId`? Correlated. */
-function offeredToSql(spaceId: SpaceRef) {
-  return exists(
-    db
-      .select({ one: sql`1` })
-      .from(orgPackageOffers)
-      .innerJoin(offerSpace, eq(offerSpace.orgId, orgPackageOffers.orgId))
-      .where(and(eq(orgPackageOffers.packageId, packages.id), eq(offerSpace.id, spaceId))),
-  );
-}
-
-/**
- * Does the outer package reach the space `spaceId`? A team space: the offer to its organization
- * exists. A personal space: the package is active in a team space of its owner who may run there
- * (`derived`, off inside that step so the rule does not recurse). Correlated; needs the outer
- * `packages`.
- */
-export function packageReachesSpaceSql(spaceId: SpaceRef, { derived = true } = {}) {
-  return reachesSpaceSql(spaceId, {
-    org: sql`(SELECT reach_org.org_id FROM ${spaces} reach_org WHERE reach_org.id = ${spaceId})`,
-    team: offeredToSql(spaceId),
-    ...(derived ? { personalVia: activeInTeamSql } : {}),
-  });
-}
-
-/**
- * THE definition of "placed in the space": shipped with the deployment, homed there, reached, or a
- * row of the space's own that is not a decision (`placed_by_offer`). Correlated; needs the outer
- * `packages`; no join of `space_packages` is required.
- */
-export function placedSql(spaceId: SpaceRef, { derived = true } = {}) {
-  return or(
-    eq(packages.source, "system"),
-    eq(packages.homeSpaceId, spaceId),
-    packageReachesSpaceSql(spaceId, { derived }),
-    exists(
-      db
-        .select({ one: sql`1` })
-        .from(spacePackages)
-        .where(and(placementRowJoin(packages.id, spaceId), eq(spacePackages.placedByOffer, false))),
-    ),
-  )!;
-}
-
-/** The packages offered to `orgId`, among `packageIds` when given. */
 export async function listOfferedPackageIds(
   orgId: string,
   packageIds?: readonly string[],
@@ -80,10 +28,7 @@ export async function listOfferedPackageIds(
   return new Set(rows.map((row) => row.packageId));
 }
 
-/**
- * Of `packageIds`, those that reach each space of `spaceIds`, in one query: the one loader behind
- * every in-memory `offerReachesHere`. A space reaching none of them is absent.
- */
+/** Of `packageIds`, those that reach each space of `spaceIds`: the loader behind every in-memory `offerReachesHere`. */
 export async function reachesHereFor(
   packageIds: readonly string[],
   spaceIds: readonly string[],
@@ -116,14 +61,6 @@ export async function placedSpaceIds(
     .innerJoin(packages, eq(packages.id, packageId))
     .where(and(eq(spaces.orgId, orgId), placedSql(spaces.id)));
   return rows.map((row) => row.id);
-}
-
-/**
- * The ON clause of every placement-aware join: `(this package, THIS space)`; without the space it
- * means "placed anywhere" (`package-placement-parity.test.ts`). `spaceId` may be a column.
- */
-export function placementRowJoin(packageId: string | AnyPgColumn, spaceId: SpaceRef) {
-  return and(eq(spacePackages.packageId, packageId), eq(spacePackages.spaceId, spaceId));
 }
 
 /** Placed (a row that is not a decision) in a space other than `exceptSpaceId`, or offered? Then the sweeper re-homes it. */

@@ -10,8 +10,7 @@ import { deedOfAction, type SpaceDeed } from "../space-deed";
 /**
  * « Planifier » on an agent: the deed (the Actions menu's, the schedules tab's empty state) and the
  * dialog it opens. A schedule is created in one space: in « Tous les espaces », the page's, entered
- * with the agent already read there. A schedule cannot
- * carry a file input: none is offered then.
+ * with the agent already read there. A schedule cannot carry a file input: none is offered then.
  */
 export function useScheduleCreation(packageId: string, detail: AgentDetail | undefined) {
   const [open, setOpen] = useState(false);

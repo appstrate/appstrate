@@ -41,6 +41,7 @@ import {
   remoteIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
 import { isPackageActiveHere } from "../../../src/services/space-packages.ts";
+import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
 
 const app = getTestApp();
 
@@ -479,5 +480,25 @@ describe("activating an agent names its integrations left off, and activates non
     const res = await activate(REQUIRED_OFF);
     expect(res.status, await res.clone().text()).toBe(201);
     expect(((await res.json()) as Body).warnings).toEqual([]);
+  });
+});
+
+describe("a decision row the space does not place is inert", () => {
+  it("is neither listed nor served by the space's package reads", async () => {
+    // OFFERED is switched off everywhere it is placed, so the owner's personal space derives
+    // nothing: the row it holds there is a decision that places nothing.
+    const personal = await ensurePersonalSpaceFor(ctx.orgId, ctx.user.id);
+    await seedSpacePackage(personal.id, OFFERED, { enabled: true, placedByOffer: true });
+
+    const list = await app.request(`/api/spaces/${personal.id}/packages`, {
+      headers: authHeaders(ctx),
+    });
+    expect(list.status, await list.clone().text()).toBe(200);
+    expect(((await list.json()) as { data: unknown[] }).data).toEqual([]);
+
+    const one = await app.request(`/api/spaces/${personal.id}/packages/${OFFERED}`, {
+      headers: authHeaders(ctx),
+    });
+    expect(one.status).toBe(404);
   });
 });

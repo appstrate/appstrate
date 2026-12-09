@@ -292,8 +292,8 @@ export const integrationConnectionShares = pgTable(
 
 /**
  * OAuth2 clients of integration auths. A client has no home of its own: it REACHES its
- * integration's home (`packages.home_space_id`, none for a system integration) and the spaces of
- * its org's team spaces, every one (`all_team_spaces`) or those chosen in
+ * integration's home (`packages.home_space_id`, none for a system integration) and its org's
+ * team spaces: every one (`all_team_spaces`) or those chosen in
  * `integration_oauth_client_spaces`; a personal space derives its reach from its owner's team spaces.
  * The one reach rule is `clientReachesSpaceSql` (apps/api `services/oauth-client-reach.ts`).
  * A row either holds its own credentials (BYO-app) or ADOPTS a client the deployment

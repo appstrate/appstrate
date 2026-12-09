@@ -83,20 +83,6 @@ describe("usePageSpace", () => {
     expect(page.spaces.map((s) => s.id)).toEqual(["spc_b", "spc_c"]);
   });
 
-  it("falls back to the personal space when the home is not one the page offers", () => {
-    const page = pageSpace("/agents/@acme/reporter", {
-      detail: reporter({ home_space_id: null, space_ids: ["spc_b", "spc_me"], read_space_ids: [] }),
-    });
-    expect(page.spaceId).toBe("spc_me");
-  });
-
-  it("has no space to act in when neither default is eligible: the reader chooses", () => {
-    const page = pageSpace("/agents", { spaces: [STUDIO, COFFRE] });
-    expect(page.spaceId).toBeNull();
-    expect(page.space).toBeUndefined();
-    expect(page.spaces).toHaveLength(2);
-  });
-
   it("takes the reader's pick, on the page it was made on only", () => {
     expect(pageSpace("/agents", { picked: "spc_c" }).spaceId).toBe("spc_c");
     expect(pageSpace("/agents", { picked: "spc_c", pickedOn: "/skills" }).spaceId).toBe("spc_me");
@@ -126,13 +112,15 @@ describe("an action in the page's space", () => {
   };
 
   it("follows the picked space", () => {
-    expect(target("spc_b").target?.id).toBe("spc_b");
-    expect(target("spc_c").target?.id).toBe("spc_c");
+    expect(target("spc_b").ready).toBe(true);
+    expect(target("spc_c").ready).toBe(true);
   });
 
   it("is greyed where the picked space does not grant it, still offered by the others", () => {
     const action = target("spc_a");
     expect(action).toMatchObject({ offered: true, ready: false });
-    expect(action.target).toBeUndefined();
+    // Greyed with its reason, which names the page's space.
+    expect(action.reason).toContain("Indisponible dans");
+    expect(target("spc_b").reason).toBeUndefined();
   });
 });

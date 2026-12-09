@@ -2,7 +2,7 @@
 
 import { eq, and, count, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { packages, spacePackages } from "@appstrate/db/schema";
+import { packages } from "@appstrate/db/schema";
 import type { PackageType } from "@appstrate/core/validation";
 import { caretRange } from "@appstrate/core/semver";
 import type { AgentManifest, LoadedPackage } from "../types/index.ts";
@@ -10,7 +10,7 @@ import { asRecord } from "@appstrate/core/safe-json";
 import { orgOrSystemFilter, notEphemeralFilter } from "../lib/package-helpers.ts";
 import { extractSkillIdsFromManifest, parseDraftManifest } from "../lib/manifest-utils.ts";
 import { isPackageReadableInSpace } from "../lib/package-access.ts";
-import { placedSql, placementRowJoin } from "./package-placement.ts";
+import { placedSql } from "./package-activation.ts";
 import type { DbOrTx } from "../lib/db-helpers.ts";
 
 interface DbPackageRow {
@@ -123,7 +123,6 @@ export async function resolveDeclaredSkills(
       draftManifest: packages.draftManifest,
     })
     .from(packages)
-    .leftJoin(spacePackages, placementRowJoin(packages.id, anchor))
     .where(and(inArray(packages.id, skillIds), orgOrSystemFilter(orgId), placedSql(anchor)));
 
   // A row of the wrong type is not a skill dependency, resolved or otherwise.

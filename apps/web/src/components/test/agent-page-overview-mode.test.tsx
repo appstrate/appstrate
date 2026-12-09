@@ -3,10 +3,9 @@
 /**
  * The agent page in « Tous les espaces »: its header names the spaces the agent runs in and no
  * working space, so nothing on it may act in, or be judged by, the hidden working space. A deed
- * that needs a space asks it — one click naming it when one space fits, the menu of them when
- * several do, nothing when none does — and the run is judged in the space chosen at launch.
- * Placing the agent is « Gérer l'accès… » alone, which decides every space at once. With a
- * space selected, every deed acts there as before.
+ * that needs a space acts in the page's space (one picker, its default the agent's home), greyed
+ * where that space cannot take it, and the run is judged in the space it enters. Placing the agent
+ * is « Gérer l'accès… » alone. With a space selected, every deed acts there as before.
  */
 
 import { afterAll, describe, expect, it } from "bun:test";
@@ -542,12 +541,6 @@ describe("« Lancer » in the mode", () => {
     // The agent's home (Studio) is the default; the picker names it and opens the choice.
     expect(html).toContain('aria-label="Espace : Studio"');
     expect(html).toContain('data-testid="page-space-picker"');
-  });
-
-  it("draws the one space it runs in as a tile alone, without a chevron", () => {
-    const html = split(["spc_b"]);
-    expect(html).toContain('aria-label="Espace : Studio"');
-    expect(html).not.toContain('data-testid="page-space-picker"');
   });
 
   it("follows the picked space, where it runs the agent", () => {

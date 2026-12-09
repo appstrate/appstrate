@@ -235,24 +235,13 @@ export function spacePermissions(ref: SpaceRoleRef | null): Set<Permission> {
   return granted;
 }
 
-/** The columns of a TEAM space row (a column or SQL of the outer query) the SQL twin reads. */
-export interface TeamSpaceColumns {
-  id: SQLWrapper;
-  orgId: SQLWrapper;
-  visibility: SQLWrapper;
-  defaultRole: SQLWrapper;
-}
-
 /**
- * The SQL twin of `spacePermissions(resolveSpaceRole(orgRole, space, memberRow, userId, null))
- * .has(permission)` for a TEAM space, correlated on `userId` and `space`: an org owner or admin
- * holds `admin`; else an explicit `space_members` row decides alone (preset, or custom bundle);
- * else an org `member` of an `open` space holds its `default_role`. Pinned to the TS rule by
- * `space-permission-sql-parity.test.ts`.
+ * The SQL twin of `spacePermissions(resolveSpaceRole(…)).has(permission)` for a TEAM space,
+ * correlated on `userId` and `space`; pinned to the TS rule by `space-permission-sql-parity.test.ts`.
  */
 export function teamSpacePermissionSql(
   userId: SQLWrapper,
-  space: TeamSpaceColumns,
+  space: { id: SQLWrapper; orgId: SQLWrapper; visibility: SQLWrapper; defaultRole: SQLWrapper },
   permission: Permission,
 ): SQL {
   const presets = SPACE_ROLE_PRESETS.filter((preset) => presetPermissions(preset).has(permission));
