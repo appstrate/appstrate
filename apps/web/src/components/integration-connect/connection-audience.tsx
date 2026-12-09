@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The people a connection reaches, drawn: their stacked avatars, and in the share popover the line
+ * The people a connection reaches, drawn: their stacked avatars, and in the share dialog the line
  * that says how many they are and who. Everyone the owner may not see by name stands as an
  * anonymous tile, so the stack counts them too.
  */
@@ -67,7 +67,7 @@ export function AudienceStack({
   );
 }
 
-/** The popover's foot: who the draft hands the connection to, with their avatars and names. */
+/** The share dialog's foot: who the draft hands the connection to, with their avatars and names. */
 export function AudienceLine({ summary, testId }: { summary: AudienceSummary; testId: string }) {
   const { t, i18n } = useTranslation("settings");
   const lead = summary.wholeOrg

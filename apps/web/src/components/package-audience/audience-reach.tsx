@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // « Accès » on the shared reach editor: the offer's personal axis, the team spaces in three modes
-// (its home alone, the whole organization, the chosen ones) and, per team space, the checkbox with the note that says what the tick cannot (waiting for members, removed
-// on save, locked, what an agent misses). The home is its section's first row: who edits the
-// package, and the link to the home's members.
+// (its home alone, the whole organization, the chosen ones) and, per team space, the checkbox
+// with the note that says what the tick cannot (waiting for members, removed on save, locked,
+// what an agent misses). The home is its section's first row: who edits the package, and the
+// link to the home's members.
 
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -14,6 +15,7 @@ import { HereBadge } from "../here-badge";
 import { ReachEditor } from "../reach-editor";
 import type { SpaceListed } from "../space-name";
 import { spaceLabel } from "../../lib/space-label";
+import { homeOnlyText } from "../../lib/reach-summary";
 import { homeOwnerKind } from "../../lib/package-owner";
 import { isOwnPersonalSpace } from "../../lib/own-personal-space";
 import { ACTIVATION_REFUSAL_KEY } from "../../lib/catalogue-gates";
@@ -138,9 +140,7 @@ export function AudienceReach({
               value: packageMode(plan),
               onChange: onModeChange,
               own: {
-                label: home
-                  ? t("reach.mode.ownSpace", { space: spaceLabel(home, t) })
-                  : t("reach.summary.homeOnly"),
+                label: homeOnlyText(t, home ?? null),
                 blocked: stuck ? t("reach.mode.ownBlocked") : undefined,
               },
               allHelp,

@@ -5,7 +5,7 @@
  * gives its headcount and the people the owner may see there, and nothing ties a person of one
  * space to a person of another: a total over several spaces is exact when every person is named
  * or one space is reached, and otherwise an upper bound, said « jusqu'à N ». Pure, so the share
- * popover can say it for the draft before it is saved.
+ * dialog can say it for the draft before it is saved.
  */
 
 import type { TFunction } from "i18next";

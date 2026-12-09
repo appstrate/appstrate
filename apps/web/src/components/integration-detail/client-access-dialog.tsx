@@ -25,14 +25,15 @@ import {
   sameAccess,
   type ReachAccess,
 } from "../../lib/reach-axes";
-import { spaceLabel } from "../../lib/space-label";
+import { homeOnlyText } from "../../lib/reach-summary";
 import { useIntegrationHome, type IntegrationHome } from "./use-integration-home";
 
 /**
  * « Gérer l'accès… » of one OAuth client: the personal spaces (none or all) and the team spaces
- * (its integration's home alone, the whole organization, or those chosen) it serves, its integration's owner space first in
- * its section, ticked and locked (none for a platform integration), saved as one `PUT .../access` and
- * confirmed first when it narrows. Both axes of the organization are
+ * (its integration's home alone, the whole organization, or those chosen) it serves, its
+ * integration's owner space first in its section, ticked and locked (none for a platform
+ * integration), saved as one `PUT .../access` and confirmed first when it narrows. Both axes of
+ * the organization are
  * `org-integrations:configure`'s; the chosen team spaces are the integration's governor's alone.
  * The dialog holds the draft and reads the integration's home; the form renders them.
  */
@@ -104,10 +105,6 @@ export function ClientAccessForm({
     disabled: true,
     owner: true,
   });
-  const homeSpace = team ?? personal;
-  const ownLabel = homeSpace
-    ? t("reach.mode.ownSpace", { space: spaceLabel(homeSpace, t) })
-    : t("reach.summary.homeOnly");
   const teamSpaces = targets.filter((space) => space.id !== home);
   const teamSpaceIds = teamSpaces.map((space) => space.id);
   const stored = client.access;
@@ -180,7 +177,7 @@ export function ClientAccessForm({
             value: reachMode(draft),
             onChange: (mode) => onDraftChange(accessAfterMode(draft, stored, mode, teamSpaceIds)),
             // No home to fall back on: the client serves no space of its own.
-            own: noHome ? undefined : { label: ownLabel },
+            own: noHome ? undefined : { label: homeOnlyText(t, team ?? personal ?? null) },
             allHelp: t("integration.clients.accessDialog.allTeamsSummary"),
             // Both axes are the organization's.
             allLocked: !configuresOrg,

@@ -495,7 +495,7 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   person of one space to a person of another, so a total over several spaces is exact only when
   everyone is named or one space is reached, and otherwise an upper bound, « Jusqu'à N
   personnes ». An open space holds every member: once one is reached the total is its headcount,
-  exact, and `AudienceLine` adds that the organization's future members will have access too. In the popover each space, open ones
+  exact, and `AudienceLine` adds that the organization's future members will have access too. In the dialog each space, open ones
   included, says whom it holds besides the owner today: an `AudienceStack` and its names as far as
   the owner may see them (« Alice, Bob et 2 autres »), else its count (« N autres membres »); and
   `AudienceLine`, under the list, says whom the DRAFT reaches and names the first of them; the

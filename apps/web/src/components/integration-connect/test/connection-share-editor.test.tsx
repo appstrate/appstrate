@@ -3,7 +3,7 @@
 /**
  * The share editor reports one space per action: `onShare(spaceId)` or `onUnshare(spaceId)`. The
  * caller decides which controls a row gets from its `allowed_actions`, and the editor lists the
- * `targets` it is given without filtering them. Covered here: what the owner's popover hands its
+ * `targets` it is given without filtering them. Covered here: what the owner's dialog hands its
  * team-space picker (`reach-editor.test.tsx` covers the editor itself), a
  * space-scoped row's single toggle, a governor's "remove from this space", a plain member's read
  * only state, and the scope badge.
@@ -53,7 +53,10 @@ const base: Props = {
   onUnshare: () => {},
 };
 
-/** The editor's controls by test id: the dialog's items live in its children, which a static render drops. */
+/**
+ * The editor's controls by test id: the dialog's items live in its children, which a static render
+ * drops.
+ */
 function controls(props: Props): Map<string, TestIdProps> {
   let items = new Map<string, TestIdProps>();
   function Probe() {
