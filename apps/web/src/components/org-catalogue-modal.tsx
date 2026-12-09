@@ -65,6 +65,7 @@ import {
 } from "../lib/catalogue-gates";
 import { isSpaceEnterable } from "../lib/space-lists";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
+import { useAudienceSpaceIds } from "../hooks/use-reach-space-targets";
 import {
   cataloguePlacement,
   detailSpace,
@@ -139,6 +140,7 @@ export function OrgCatalogueModal({
   const spaceId = useHereSpaceId();
   const { currentOrg } = useOrg();
   const { data: library, isLoading, error } = useCatalogueLibrary();
+  const audienceSpaces = useAudienceSpaceIds();
   const activate = useSetPackageActive();
   const list = useListParams(["state", "origin", "source"]);
   // Découvrir is BROWSING (cards); Par espace is the MAP (a read-only table of per-space state, a
@@ -286,7 +288,7 @@ export function OrgCatalogueModal({
     placementById.get(item.id)?.here === "active" ? "added" : addOf(item) ? "addable" : null;
   const deedsOf = (item: Pick<CardItem, "id">) => {
     const row = rowOf(item);
-    return row ? catalogueDeeds(row, spaceId) : undefined;
+    return row ? catalogueDeeds(row, spaceId, audienceSpaces) : undefined;
   };
   // Activations waiting on the missing-integrations question; a bulk activation queues several,
   // asked one at a time.
@@ -297,7 +299,9 @@ export function OrgCatalogueModal({
   const access = useUrlModalTarget(
     ACCESS_PARAM,
     library
-      ? CATALOGUE_KINDS.flatMap((kind) => library.packages[kind]).filter(mayOpenAudience)
+      ? CATALOGUE_KINDS.flatMap((kind) => library.packages[kind]).filter((row) =>
+          mayOpenAudience(row, audienceSpaces),
+        )
       : undefined,
   );
   const accessRow = access.target;
@@ -394,7 +398,9 @@ export function OrgCatalogueModal({
             if (addOf(row) === "audience") openAccess(item.id, spaceId);
             else void onSetActive(row, spaceId, true);
           }}
-          onOpenAudience={mayOpenAudience(item) ? () => openAccess(item.id) : undefined}
+          onOpenAudience={
+            mayOpenAudience(item, audienceSpaces) ? () => openAccess(item.id) : undefined
+          }
         />
       ),
       meta: (
@@ -656,7 +662,7 @@ export function OrgCatalogueModal({
             <PageActionsMenu>
               <CatalogueMenuItems
                 item={previewedItem}
-                deeds={catalogueDeeds(previewed, spaceId)}
+                deeds={catalogueDeeds(previewed, spaceId, audienceSpaces)}
                 // The page reads the package where it is placed: a space without it would 404.
                 open={
                   openPage

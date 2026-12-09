@@ -42,7 +42,7 @@ describe("org proxy under a missing kid", () => {
 
   it("refuses the launch with a 503 instead of falling through the cascade", async () => {
     const unavailable = { status: 503, code: "encryption_key_unavailable" };
-    await expect(resolveProxy(ctx.orgId, "@acme/agent", proxyId)).rejects.toMatchObject(
+    await expect(resolveProxy(ctx.orgId, "@acme/agent", [proxyId])).rejects.toMatchObject(
       unavailable,
     );
     await expect(testProxyConnection(ctx.orgId, proxyId)).rejects.toMatchObject(unavailable);

@@ -56,13 +56,24 @@ function renderWithReads(node: ReactElement, organization: OrganizationChoices):
       modelId: null,
       generation: null,
       organization: { modelId: organization.modelId, generation: { temperature: 0.3 } },
+      in_force: {
+        value: { modelId: organization.modelId, generation: { temperature: 0.3 } },
+        source: "organization",
+      },
     },
   );
   qc.setQueryData(
     $api.queryOptions("get", "/api/agents/{scope}/{name}/proxy", {
       params: { path: PATH, header: SPACE },
     }).queryKey,
-    { proxyId: null, resolved: true, organization: { proxyId: organization.proxyId } },
+    {
+      proxyId: null,
+      organization: { proxyId: organization.proxyId },
+      in_force: {
+        value: organization.proxyId,
+        source: organization.proxyId ? "organization" : "default",
+      },
+    },
   );
   qc.setQueryData(
     packageDetailQueryOptions("agent", { orgId: "org_1", spaceId: "spc_a" }, PACKAGE_ID).queryKey,
@@ -77,6 +88,13 @@ function renderWithReads(node: ReactElement, organization: OrganizationChoices):
         values: { tone: "Formel" },
         locked_fields: [],
         organization: { values: organization.values },
+        in_force: {
+          values: { ...organization.values, tone: "Formel" },
+          sources: {
+            ...Object.fromEntries(Object.keys(organization.values).map((k) => [k, "organization"])),
+            tone: "space",
+          },
+        },
       },
     }),
   );

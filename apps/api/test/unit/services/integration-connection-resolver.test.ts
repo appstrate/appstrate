@@ -132,7 +132,6 @@ function conn(input: Partial<ConnectionRow> & { authKey?: string }): ConnectionR
     // NOT NULL in `integration_connections`: the sidecar keys its `connection`
     // tool parameter on this value, so a nameless row is unaddressable.
     label: `conn-${connId}`,
-    sharedSpaceIds: [],
     createdAt: new Date(),
     updatedAt: new Date(),
     ...input,
@@ -451,8 +450,7 @@ describe("resolveConnections — fallback (cascade layer 6)", () => {
   const COLLEAGUE = "user_colleague";
   const END_USER = "eu_1";
   const own = (over: Partial<ConnectionRow> = {}) => conn(over);
-  const shared = (over: Partial<ConnectionRow> = {}) =>
-    conn({ userId: COLLEAGUE, sharedSpaceIds: [SPACE_ID], ...over });
+  const shared = (over: Partial<ConnectionRow> = {}) => conn({ userId: COLLEAGUE, ...over });
   const DEAD = { needsReconnection: true };
 
   /**
@@ -865,8 +863,8 @@ describe("resolveConnections — labels of a bound set", () => {
     }).resolved[INTEG]!.map((r) => [r.connectionId, r.label]);
 
   it("suffixes two owners' equal labels in set order, so every member is addressable", () => {
-    const mine = conn({ label: "Work", sharedSpaceIds: [SPACE_ID] });
-    const theirs = conn({ userId: COLLEAGUE, label: "Work", sharedSpaceIds: [SPACE_ID] });
+    const mine = conn({ label: "Work" });
+    const theirs = conn({ userId: COLLEAGUE, label: "Work" });
     expect(labelsOf([mine.id, theirs.id], [mine, theirs])).toEqual([
       [mine.id, "Work"],
       [theirs.id, "Work (2)"],
@@ -878,9 +876,9 @@ describe("resolveConnections — labels of a bound set", () => {
   });
 
   it("skips a suffix another member already holds", () => {
-    const a = conn({ label: "Work", sharedSpaceIds: [SPACE_ID] });
-    const b = conn({ userId: COLLEAGUE, label: "Work", sharedSpaceIds: [SPACE_ID] });
-    const c = conn({ userId: "user_third", label: "Work (2)", sharedSpaceIds: [SPACE_ID] });
+    const a = conn({ label: "Work" });
+    const b = conn({ userId: COLLEAGUE, label: "Work" });
+    const c = conn({ userId: "user_third", label: "Work (2)" });
     const labels = labelsOf([a.id, b.id, c.id], [a, b, c]).map(([, label]) => label);
     expect(labels).toEqual(["Work", "Work (2)", "Work (2) (2)"]);
     expect(new Set(labels).size).toBe(3);
@@ -1315,7 +1313,7 @@ describe("resolveConnections — must_choose candidates carry their scopes", () 
 
 describe("resolveConnections — insufficient_scopes names its remedy", () => {
   const underScoped = (input: Partial<ConnectionRow> = {}) => conn({ scopesGranted: [], ...input });
-  const foreign = () => underScoped({ userId: "user_someone_else", sharedSpaceIds: [SPACE_ID] });
+  const foreign = () => underScoped({ userId: "user_someone_else" });
   const remedyOf = (input: Partial<Parameters<typeof resolveConnections>[0]>) => {
     const result = resolveConnections({
       requirements: [requiredReq(oauth2Manifest(), [], ["read"])],
@@ -1431,7 +1429,6 @@ describe("resolveConnections — insufficient scopes on resolved connection", ()
   it("flags ownedByActor=false when the under-scoped connection belongs to someone else", () => {
     const foreign = conn({
       userId: "user_someone_else",
-      sharedSpaceIds: [SPACE_ID],
       scopesGranted: [],
     });
     const result = resolveConnections({
@@ -1557,7 +1554,7 @@ describe("resolveConnections — org default", () => {
   const SOFT = (...ids: string[]) => ({ [INTEG]: { connectionIds: ids, enforce: false } });
 
   it("ENFORCE default refuses a launch override outside it with override_outranked", () => {
-    const def = conn({ sharedSpaceIds: [SPACE_ID] });
+    const def = conn({});
     const other = conn({});
     const result = resolveConnections({
       requirements: [req(oauth2Manifest())],
@@ -1572,7 +1569,7 @@ describe("resolveConnections — org default", () => {
   });
 
   it("a SOFT default never outranks a launch override", () => {
-    const def = conn({ sharedSpaceIds: [SPACE_ID] });
+    const def = conn({});
     const other = conn({});
     const result = resolveConnections({
       requirements: [req(oauth2Manifest())],
@@ -1585,7 +1582,7 @@ describe("resolveConnections — org default", () => {
   });
 
   it("ENFORCE default wins over the member pin", () => {
-    const def = conn({ sharedSpaceIds: [SPACE_ID] });
+    const def = conn({});
     const other = conn({});
     const result = resolveConnections({
       requirements: [req(oauth2Manifest())],
@@ -1606,7 +1603,7 @@ describe("resolveConnections — org default", () => {
 
   it("per-agent admin pin beats the ENFORCE org default (agent-specific exception)", () => {
     const pinned = conn({});
-    const def = conn({ sharedSpaceIds: [SPACE_ID] });
+    const def = conn({});
     const result = resolveConnections({
       requirements: [req(oauth2Manifest())],
       accessibleConnections: [pinned, def],
@@ -1630,7 +1627,7 @@ describe("resolveConnections — org default", () => {
   });
 
   it("SOFT default kills must_choose: used when N candidates and no pin/override", () => {
-    const def = conn({ sharedSpaceIds: [SPACE_ID] });
+    const def = conn({});
     const otherA = conn({});
     const otherB = conn({});
     const result = resolveConnections({
@@ -1652,7 +1649,7 @@ describe("resolveConnections — org default", () => {
   });
 
   it("member pin beats the SOFT default (explicit preference wins)", () => {
-    const def = conn({ sharedSpaceIds: [SPACE_ID] });
+    const def = conn({});
     const mine = conn({});
     const result = resolveConnections({
       requirements: [req(oauth2Manifest())],
@@ -1667,7 +1664,7 @@ describe("resolveConnections — org default", () => {
 
   it("SOFT default with an unreachable member fails loud — it never falls through to the fallback", () => {
     const onlyOne = conn({});
-    const live = conn({ sharedSpaceIds: [SPACE_ID] });
+    const live = conn({});
     const result = resolveConnections({
       requirements: [req(oauth2Manifest())],
       accessibleConnections: [onlyOne, live],
@@ -1729,7 +1726,7 @@ describe("resolveConnections — org default", () => {
       },
       tools_policy: { t1: { required_scopes: { oauth: ["repo"] } } },
     } as unknown as IntegrationManifest;
-    const def = conn({ sharedSpaceIds: [SPACE_ID], scopesGranted: [] });
+    const def = conn({ scopesGranted: [] });
     const result = resolveConnections({
       requirements: [req(manifest, ["t1"])],
       accessibleConnections: [def],
@@ -2407,8 +2404,8 @@ describe("resolveConnections — connection sets", () => {
   });
 
   it("an ENFORCE org default of 2 binds whole under an override naming one of its members", () => {
-    const defA = conn({ label: "web-1", sharedSpaceIds: [SPACE_ID] });
-    const defB = conn({ authKey: "pat", label: "db", sharedSpaceIds: [SPACE_ID] });
+    const defA = conn({ label: "web-1" });
+    const defB = conn({ authKey: "pat", label: "db" });
     const result = resolveConnections({
       requirements: [req(oauth2Manifest())],
       accessibleConnections: [defA, defB],
@@ -2469,7 +2466,7 @@ describe("resolveConnections — connection sets", () => {
   });
 
   it("an ENFORCE default with a gone member fails loud, naming it", () => {
-    const live = conn({ label: "web-1", sharedSpaceIds: [SPACE_ID] });
+    const live = conn({ label: "web-1" });
     const result = resolveConnections({
       requirements: [req(oauth2Manifest())],
       accessibleConnections: [live],
@@ -2791,7 +2788,7 @@ describe("resolveConnections — a layer absent, set to `[]`, or naming a set", 
     for (const noFallback of [false, true]) {
       it(`${layer.name} naming a set → binds it, however many own connections exist (noFallback ${noFallback})`, () => {
         for (const ownCount of [0, 1, 3]) {
-          const named = conn({ userId: "user_colleague", sharedSpaceIds: [SPACE_ID] });
+          const named = conn({ userId: "user_colleague" });
           const result = resolveConnections({
             requirements: [requiredReq(oauth2Manifest())],
             accessibleConnections: [named, ...Array.from({ length: ownCount }, () => conn({}))],
@@ -2930,8 +2927,7 @@ describe("resolveConnections — an imposed set and its additions (floor ∪ sel
   const SOFT = (...ids: string[]) => ({ [INTEG]: { connectionIds: ids, enforce: false } });
   const bound = (result: ReturnType<typeof resolveConnections>) =>
     result.resolved[INTEG]?.map((r) => [r.connectionId, r.source]);
-  const shared = (over: Partial<ConnectionRow> = {}) =>
-    conn({ userId: "user_colleague", sharedSpaceIds: [SPACE_ID], ...over });
+  const shared = (over: Partial<ConnectionRow> = {}) => conn({ userId: "user_colleague", ...over });
 
   describe("additions closed", () => {
     it("an override naming a subset of the floor binds the whole floor", () => {
@@ -3385,7 +3381,7 @@ describe("resolveConnections — a warning carries the code its state raises on 
       code: "must_choose_connection",
       requirement: req(oauth2Manifest()),
       input: () => ({
-        accessibleConnections: [conn({ userId: "user_colleague", sharedSpaceIds: [SPACE_ID] })],
+        accessibleConnections: [conn({ userId: "user_colleague" })],
       }),
     },
     {

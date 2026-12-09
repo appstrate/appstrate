@@ -58,7 +58,7 @@ Where each command runs:
   value if it sets one), the platform stopped: PGlite opens in one process at a time. With neither
   variable set, `0040` and the window scripts exit 2 rather than open the default directory
   (`lib/database-target.ts`). The platform applies the migrations itself there: start it once, stop it (it stops
-  itself while `0044` is pending), run steps 3 to 6, start it, then `0040` with the platform
+  itself while a data script is pending), run steps 3 to 6, start it, then `0040` with the platform
   stopped again.
 
 **Before the deploy, on the running release (read-only):**
@@ -75,8 +75,9 @@ Where each command runs:
 2. Run the migrations alone (above, per deployment): it applies the pending drizzle migrations, `0084` to
    `0096`. `0096` adds or replaces constraints, each validated: a row breaking one fails the migrate (root
    `CHANGELOG.md`, Changed).
-3. `0044` dry run, then `--apply`: `shared_space_ids` copied into `integration_connection_shares`.
-   The release refuses to boot while a connection still holds an entry there, naming the command.
+3. `0044` (deleted, at tag `v1.0.0-beta.74`) dry run, then `--apply`: `shared_space_ids` copied into
+   `integration_connection_shares`. Drizzle `0130`, which drops the column, refuses to apply while a
+   connection still holds an entry there, naming the command.
 4. `0041` (at tag `v1.0.0-beta.74`): connections widened to org scope.
 5. `0043` (at tag `v1.0.0-beta.74`): space-tier auto-provisioned OAuth clients moved to their org.
 6. `0045` (at tag `v1.0.0-beta.74`): the connection a member made in a space pinned for the agents
@@ -301,15 +302,6 @@ Record the affected clients before deploying the new image, then run `0011` afte
    `metadata` JSON key `selfService`. Until it runs, every self-registered
    client reads as operator-provisioned and `/oauth2/token` does not confine its
    tokens to one protected resource.
-
-   **The API refuses to boot until it has run**
-   (the `0011` entry of `PENDING_DATA_SCRIPTS`, `apps/api/src/lib/boot-guards/pending-data-scripts.ts`): it counts the
-   rows still unfolded and exits naming this file, and under a supervisor it
-   restarts into the same refusal. The runbook's order is what makes that
-   refusal never fire — `0011` is step 4, the application starts at step 5. A
-   deployment that lets the platform boot first meets the refusal instead, and
-   the fix is the same script followed by a restart. A deployment that never
-   accepted a self-registered client counts zero and never sees it either way.
 
 4. Check the script's `to_fold_after` prints 0 and `self_service_after` grew by
    `to_fold_before`. A non-zero `unparseable_metadata` is a manual read of those
@@ -1149,17 +1141,17 @@ stopped (why: the `0045` section below).
 
 Rollback:
 
-| File   | Before its script                                                                                                                                                    | After its script                                                                                                                        |
-| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `0086` | **One-way at boot**: it drops `shared_with_org` and sets `org_id` NOT NULL, which an older build reads and omits. Restore the `pg_dump` taken before the deploy.     | Same.                                                                                                                                   |
-| `0087` | **One-way at boot**: it sets `org_models.provider_id` NOT NULL with no default, which an older build omits on insert. Restore the `pg_dump` taken before the deploy. | Same.                                                                                                                                   |
-| `0089` | **One-way at boot**: it drops `integration_pins.created_by` and `integration_org_defaults.created_by`, which an older build writes. Restore the `pg_dump`.           | Same.                                                                                                                                   |
-| `0041` | n/a — it is a script, not a migration.                                                                                                                               | Reverting it would narrow rows back into their origin space; no script does, restore the dump.                                          |
-| `0043` | n/a — it is a script, not a migration.                                                                                                                               | Merged clients are deleted; no script restores them, restore the dump.                                                                  |
-| `0044` | n/a — it is a script, not a migration.                                                                                                                               | Re-runnable: a second run inserts nothing. Revert: restore the `pg_dump`; the emptied `shared_space_ids` is not rebuilt from the table. |
-| `0045` | n/a — it is a script, not a migration.                                                                                                                               | Revert: delete the member pins its `reason: migrated` audit rows name, or restore the dump.                                             |
+| File             | Before its script                                                                                                                                                    | After its script                                                                                                                                                                                                  |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0086`           | **One-way at boot**: it drops `shared_with_org` and sets `org_id` NOT NULL, which an older build reads and omits. Restore the `pg_dump` taken before the deploy.     | Same.                                                                                                                                                                                                             |
+| `0087`           | **One-way at boot**: it sets `org_models.provider_id` NOT NULL with no default, which an older build omits on insert. Restore the `pg_dump` taken before the deploy. | Same.                                                                                                                                                                                                             |
+| `0089`           | **One-way at boot**: it drops `integration_pins.created_by` and `integration_org_defaults.created_by`, which an older build writes. Restore the `pg_dump`.           | Same.                                                                                                                                                                                                             |
+| `0041`           | n/a — it is a script, not a migration.                                                                                                                               | Reverting it would narrow rows back into their origin space; no script does, restore the dump.                                                                                                                    |
+| `0043`           | n/a — it is a script, not a migration.                                                                                                                               | Merged clients are deleted; no script restores them, restore the dump.                                                                                                                                            |
+| `0044` (deleted) | n/a — it is a script, not a migration.                                                                                                                               | Re-runnable: a second run inserts nothing. Revert: restore the `pg_dump`; the emptied `shared_space_ids` is not rebuilt from the table. Script deleted, at tag `v1.0.0-beta.74`; the column is dropped by `0130`. |
+| `0045`           | n/a — it is a script, not a migration.                                                                                                                               | Revert: delete the member pins its `reason: migrated` audit rows name, or restore the dump.                                                                                                                       |
 
-## Detail — Connection shares become rows (scripts `0044`, `0043` (deleted, at tag `v1.0.0-beta.74`), drizzle `0089`)
+## Detail — Connection shares become rows (scripts `0044` (deleted, at tag `v1.0.0-beta.74`), `0043` (deleted, at tag `v1.0.0-beta.74`), drizzle `0089`)
 
 **Not a runbook.** A connection's shares are rows of `integration_connection_shares`, one per
 (connection, space), each with its foreign keys: a deleted space or connection takes its shares
@@ -1167,12 +1159,12 @@ with it. Drizzle `0089` creates the table, re-keys `integration_connections.orig
 space of the row's own org (`SET NULL` on that column alone, PostgreSQL 15+), and drops
 `integration_pins.created_by` and `integration_org_defaults.created_by` (who set a pin or a default
 is in the audit trail). It leaves `integration_connections.shared_space_ids` and its two CHECKs in
-place, read only by `0044` and the boot guard (its unread GIN index goes); the next release drops
-them. A share row carries no author: who added it is in the audit trail (`share_added`).
+place, read only by `0044` and the boot guard (its unread GIN index goes); drizzle `0130` drops
+them and refuses to apply while a row still holds an entry. A share row carries no author: who added it is in the audit trail (`share_added`).
 
 `0089` copies nothing into the table: an app serving `0089` before `0044` has run sees no
 existing share. So `0044` runs between the migration and the app's start, and the release refuses to
-boot while a connection still holds an entry in `shared_space_ids` (the `0044` entry of `PENDING_DATA_SCRIPTS`, `apps/api/src/lib/boot-guards/pending-data-scripts.ts`). `pg_dump` taken BEFORE the deploy, the app stopped, in this order:
+boot while a connection still holds an entry in `shared_space_ids` (a `0044` entry of `PENDING_DATA_SCRIPTS`, removed with the column by `0130`). `pg_dump` taken BEFORE the deploy, the app stopped, in this order:
 
 1. Run the migrations alone — per deployment, as "Release beta.67" above says (`bun run db:migrate`
    on a local PostgreSQL) — it applies `0089` and the release's other drizzle migrations; the app
@@ -1199,7 +1191,7 @@ boot while a connection still holds an entry in `shared_space_ids` (the `0044` e
 5. `0045` (below, deleted, at tag `v1.0.0-beta.74`), app still stopped.
 6. Start the app.
 
-`0044` is `set -a && . ./.env && set +a && bun scripts/migration/0044-connection-shares.ts` for the
+From the release tag `v1.0.0-beta.74`, `0044` is `set -a && . ./.env && set +a && bun scripts/migration/0044-connection-shares.ts` for the
 dry run (rolled back), `--apply` to commit; it refuses to run with neither `DATABASE_URL` nor
 `PGLITE_DATA_DIR` set (an embedded database is named, the platform stopped).
 

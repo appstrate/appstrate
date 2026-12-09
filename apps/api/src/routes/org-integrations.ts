@@ -14,6 +14,7 @@ import type { AppEnv } from "../types/index.ts";
 import { getOrgScope } from "../lib/scope.ts";
 import { getActor } from "../lib/actor.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
+import { requireOrgWideCredential } from "../middleware/require-org-wide-credential.ts";
 import { loadManifestOrThrow } from "../services/integration-connections.ts";
 import { setOrgDefaultIntegrationClient } from "../services/oauth-clients.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
@@ -25,6 +26,7 @@ import {
   updateScopeSet,
 } from "../services/integration-scope-sets.ts";
 import {
+  clientCaller,
   oauthClientListHandlers,
   setOrgDefaultClientSchema,
   toolPolicyHandlers,
@@ -70,19 +72,33 @@ export function createOrgIntegrationsRouter() {
     packageIdOf,
     async (c, packageId, authKey) => {
       const body = await readJsonBody(c, setOrgDefaultClientSchema);
-      await setOrgDefaultIntegrationClient(getOrgScope(c), packageId, authKey, body.client_ref);
+      const { seen } = await clientCaller(c);
+      await setOrgDefaultIntegrationClient(
+        getOrgScope(c),
+        packageId,
+        authKey,
+        body.client_ref,
+        seen,
+      );
     },
   );
   const configure = requirePermission("org-integrations", "configure");
+  // Every write of this router governs every space.
+  const orgWide = requireOrgWideCredential();
   router.get("/:scope{@[^/]+}/:name/auths/:authKey/clients", configure, clients.list);
-  router.put("/:scope{@[^/]+}/:name/auths/:authKey/default-client", configure, clients.setDefault);
+  router.put(
+    "/:scope{@[^/]+}/:name/auths/:authKey/default-client",
+    configure,
+    orgWide,
+    clients.setDefault,
+  );
 
   const scopeSetsPath = "/:scope{@[^/]+}/:name/auths/:authKey/scope-sets";
   router.get(scopeSetsPath, configure, async (c) => {
     const authKey = c.req.param("authKey")!;
     return c.json(listResponse(await listScopeSets(getOrgScope(c), packageIdOf(c), authKey)));
   });
-  router.post(scopeSetsPath, configure, async (c) => {
+  router.post(scopeSetsPath, configure, orgWide, async (c) => {
     const packageId = packageIdOf(c);
     const authKey = c.req.param("authKey")!;
     const body = await readJsonBody(c, scopeSetCreateSchema);
@@ -105,7 +121,7 @@ export function createOrgIntegrationsRouter() {
     });
     return c.json(set, 201);
   });
-  router.patch("/:scope{@[^/]+}/:name/scope-sets/:scopeSetId", configure, async (c) => {
+  router.patch("/:scope{@[^/]+}/:name/scope-sets/:scopeSetId", configure, orgWide, async (c) => {
     const packageId = packageIdOf(c);
     const scopeSetId = c.req.param("scopeSetId")!;
     const body = await readJsonBody(c, scopeSetUpdateSchema);
@@ -123,7 +139,7 @@ export function createOrgIntegrationsRouter() {
     });
     return c.json(updated);
   });
-  router.delete("/:scope{@[^/]+}/:name/scope-sets/:scopeSetId", configure, async (c) => {
+  router.delete("/:scope{@[^/]+}/:name/scope-sets/:scopeSetId", configure, orgWide, async (c) => {
     const packageId = packageIdOf(c);
     const scopeSetId = c.req.param("scopeSetId")!;
     const removed = await deleteScopeSet(getOrgScope(c), packageId, scopeSetId);
@@ -143,7 +159,7 @@ export function createOrgIntegrationsRouter() {
     await loadManifestOrThrow({ orgId }, packageId);
     return { level: { orgId, spaceId: null }, packageId, actor: getActor(c) };
   });
-  const write = toolPolicyWriteGuards(configure);
+  const write = [...toolPolicyWriteGuards(configure), orgWide] as const;
   const path = "/:scope{@[^/]+}/:name/tool-policy";
   router.get(path, configure, toolPolicy.read);
   router.post(`${path}/approvals`, ...write, toolPolicy.approve);

@@ -91,11 +91,12 @@ describe("its owner's connections under a space allowlist", () => {
         body: JSON.stringify(body),
       });
     expect((await access({ all_team_spaces: true, space_ids: [] })).status).toBe(403);
-    // Naming a space outside the allowlist through the access door is refused too.
+    // Naming a space outside the allowlist through the access door is refused too: a space the
+    // credential cannot name is a 404 there, as on the other access doors.
     expect(
       (await access({ all_team_spaces: false, space_ids: [owner.defaultSpaceId, gestion.id] }))
         .status,
-    ).toBe(403);
+    ).toBe(404);
     expect(await sharedSpaces()).toEqual([owner.defaultSpaceId]);
   });
 

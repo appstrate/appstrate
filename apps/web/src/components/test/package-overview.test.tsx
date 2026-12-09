@@ -25,7 +25,7 @@ const AVAILABILITY = {
   state: "inactive",
   shared_by: null,
   access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
-  org_offerable: false,
+  allowed_actions: [],
   active_by_default: false,
 } as const;
 
@@ -35,8 +35,7 @@ function libraryEntry(overrides: Partial<LibraryPackageItem> = {}): LibraryPacka
     name: "Rapprochement",
     home_writable: false,
     home_deletable: false,
-    home_shareable: false,
-    org_offerable: false,
+    allowed_actions: [],
     placements: [{ space_id: "spc_a", via: "home", state: "inactive", shared_by: null }],
     ...overrides,
   });
@@ -70,7 +69,7 @@ function render(
       availability={{
         ...AVAILABILITY,
         access: entry.access,
-        org_offerable: entry.org_offerable,
+        allowed_actions: entry.allowed_actions,
         active_by_default: entry.active_by_default,
       }}
       content="Vérifiez les pièces sources."
@@ -159,13 +158,13 @@ describe("package overview", () => {
     it("draws the offer row only when the offer stands or the reader may change it", () => {
       expect(render()).not.toContain(t("audience.label"));
       expect(render()).not.toContain('data-testid="package-audience-row"');
-      const html = render({}, { entry: libraryEntry({ org_offerable: true }) });
+      const html = render({}, { entry: libraryEntry({ allowed_actions: ["set_axes"] }) });
       expect(html).toContain(t("audience.label"));
     });
     it("offers « Modifier » wherever the page menu offers « Gérer l'accès… »", () => {
       // A home builder without the org offer, on chosen team spaces: `mayOpenAudience` holds.
       const entry = libraryEntry({
-        home_shareable: true,
+        allowed_actions: ["choose_spaces"],
         access: { all_personal_spaces: false, all_team_spaces: false, space_ids: ["spc_b"] },
       });
       const html = render({}, { entry });

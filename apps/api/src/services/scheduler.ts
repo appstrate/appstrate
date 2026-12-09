@@ -686,8 +686,14 @@ export async function triggerScheduledRun(
 
     const runId = `run_${crypto.randomUUID()}`;
 
-    const finalModelId = row.modelIdOverride ?? packageSettings.modelId;
-    const finalProxyId = row.proxyIdOverride ?? packageSettings.proxyId;
+    const finalModelIds = [
+      ...(row.modelIdOverride ? [row.modelIdOverride] : []),
+      ...packageSettings.modelIds,
+    ];
+    const finalProxyIds = [
+      ...(row.proxyIdOverride ? [row.proxyIdOverride] : []),
+      ...packageSettings.proxyIds,
+    ];
 
     try {
       await prepareAndExecuteRun({
@@ -698,10 +704,10 @@ export async function triggerScheduledRun(
         // A schedule never spends a personal credential: organization credentials only.
         payerUserId: null,
         input: resolvedInput,
-        modelId: finalModelId,
+        modelIds: finalModelIds,
         generationConfig: packageSettings.generationConfig,
         generationConfigOverride: row.generationConfigOverride ?? null,
-        proxyId: finalProxyId,
+        proxyIds: finalProxyIds,
         runSize: packageSettings.runSize,
         overrideVersionLabel,
         scheduleId,

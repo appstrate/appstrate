@@ -14,7 +14,6 @@ import {
   integrationConnectionShares as shares,
   integrationConnections as c,
   organizationMembers,
-  spaces,
   type IntegrationConnectionRow as ConnectionRow,
 } from "@appstrate/db/schema";
 import type { OrgRole } from "@appstrate/core/permissions";
@@ -48,7 +47,9 @@ import {
 } from "./integration-connections.ts";
 import { userConnectionsBlockedBy } from "./package-settings.ts";
 import {
+  assertAccessSpaceIds,
   keepUnnameable,
+  loadReachSpaces,
   normalizeAccess,
   reachDiff,
   sameAccess,
@@ -396,12 +397,19 @@ export async function setConnectionAccess(
     .where(visibleTo(input))
     .limit(1);
   if (!read) throw connectionNotFound(connectionId);
+  // The spaces named, checked as every door of an access checks its `space_ids`: one the credential
+  // cannot name is answered as one that does not exist, a personal space is a 400 (the connection
+  // never enters one).
+  assertAccessSpaceIds(requested.spaceIds, {
+    spaces: await loadReachSpaces(read.orgId, db),
+    homeSpaceId: null,
+    canName: caller.admitsSpace,
+  });
   // Judged outside the transaction, on `db`, for every space named: which of them the change adds
   // is known only under the row lock, where a concurrent withdrawal may have turned a kept share
   // into an added one.
   const refusals = new Map<string, ApiError | null>();
   for (const spaceId of requested.spaceIds) {
-    assertAdmittedTarget(caller, spaceId);
     refusals.set(spaceId, await shareRefusal(caller, read.orgId, read.integrationId, spaceId));
   }
 
@@ -420,23 +428,6 @@ export async function setConnectionAccess(
       ...(await allTeamSpaceIds(tx, { id: connectionId, orgId: read.orgId })),
     ];
     await lockGovernanceBeforeRow(tx, { id: connectionId, ...read }, mayLeave);
-    // Every space named is a team space of the connection's organization.
-    if (requested.spaceIds.length > 0) {
-      const found = await tx
-        .select({ id: spaces.id })
-        .from(spaces)
-        .where(
-          and(
-            inArray(spaces.id, requested.spaceIds),
-            eq(spaces.orgId, read.orgId),
-            sql`${spaces.ownerUserId} IS NULL`,
-          ),
-        );
-      const missing = requested.spaceIds.find((id) => !found.some((space) => space.id === id));
-      if (missing !== undefined) {
-        throw invalidShareTarget(`'${missing}' is not a team space of this organization`);
-      }
-    }
     for (const spaceId of requested.spaceIds) {
       await assertConnectionShareable(tx, connectionId, spaceId);
     }

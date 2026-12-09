@@ -10,7 +10,6 @@ import {
 import { usePermissions } from "../../hooks/use-permissions";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
 import { clientChoiceOffered, clientChoiceOptions } from "../../lib/integration-client-choice";
-import { connectionCreationBlocked } from "../../lib/connection-block";
 import { CONNECT_SCOPES_COMPANIONS, CONNECT_SCOPES_PARAM } from "../../lib/connect-request-params";
 import { connectPopupInput, scopeChoiceFor } from "../integration-detail/connect-scope-choice";
 import { ConnectScopesModal } from "../integration-detail/connect-scopes-dialog";
@@ -21,8 +20,8 @@ import { useHostedConnectPopup } from "./use-hosted-connect-popup";
 
 /**
  * « Ajouter une connexion » for the caller: what they may do (`integrations:connect` /
- * `integrations:configure`) and the connection-creation block of the space and of the
- * organization, read once for every place that offers it (the integration page, the integration
+ * `integrations:configure`) and whether the block of the space or of the organization binds them
+ * (`user_connections_blocked`, the server's verdict), read once for every place that offers it (the integration page, the integration
  * wizard). The caller renders its `dialogs` once, so a connection request's invitation opens them
  * from any tab. Not `enabled` (the integration is not active in the working space), it offers
  * nothing.
@@ -43,15 +42,8 @@ export function useIntegrationAddConnection({
   const { can } = usePermissions();
   const canConfigure = can("integrations:configure");
   const canConnect = can("integrations:connect");
-  // The server answers 403 `connection_blocked_by_admin`.
-  const blockedByAdmin =
-    !!detail &&
-    connectionCreationBlocked({
-      spaceBlocks: detail.block_user_connections,
-      orgBlocks: detail.organization.block_user_connections,
-      configuresSpace: canConfigure,
-      configuresOrg: can("org-integrations:configure"),
-    });
+  // A connect would answer 403 `connection_blocked_by_admin`.
+  const blockedByAdmin = !!detail?.user_connections_blocked;
   return useAddConnection({
     enabled: enabled && (canConfigure || canConnect),
     packageId,

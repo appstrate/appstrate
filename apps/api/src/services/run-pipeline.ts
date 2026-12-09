@@ -114,12 +114,14 @@ interface RunPipelineParams {
    * Set by the run routes; unset for scheduler runs (no user input refs).
    */
   consumedFileIds?: string[];
-  modelId?: string | null;
+  /** The models asked for, in order: a per-run override, then the settings in force's (`modelIds`). */
+  modelIds?: readonly string[];
   /** Persisted agent defaults resolved by preflight. */
   generationConfig?: ModelGenerationSettings | null;
   /** Raw manual/schedule invocation layer. */
   generationConfigOverride?: ModelGenerationSettings | null;
-  proxyId?: string | null;
+  /** The proxies asked for, in order: a per-run override, then the settings in force's (`proxyIds`). */
+  proxyIds?: readonly string[];
   /** Persisted run size resolved by preflight. */
   runSize?: RunSize | null;
   overrideVersionLabel?: string;
@@ -380,8 +382,8 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     actor,
     input,
     files,
-    modelId,
-    proxyId,
+    modelIds,
+    proxyIds,
     overrideVersionLabel,
     scheduleId,
     spaceId,
@@ -404,7 +406,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
   const modelCascade = await resolveModelCascade(
     orgId,
     params.agent.id,
-    modelId ?? null,
+    modelIds ?? [],
     payerUserId,
   );
   if (modelCascade) requireBoundModel(modelCascade.model, payerUserId);
@@ -510,6 +512,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
   let modelSource: ModelPayer;
   let modelCost: ModelCost | null;
   let generationConfig: ModelGenerationSettings;
+  let runSize: RunSize;
   // Declared integrations this run will start WITHOUT. Persisted as run logs
   // after `createRun` below — the `run_logs.run_id` FK forbids writing them
   // any earlier.
@@ -531,6 +534,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
       modelSource,
       modelCost,
       generationConfig,
+      runSize,
       droppedIntegrations,
       unavailableTools,
       droppedGenerationSettings,
@@ -545,11 +549,11 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
         modelCascade,
         input: input ?? undefined,
         files,
-        modelId,
+        modelIds,
         generationConfig: params.generationConfig,
         generationConfigOverride: params.generationConfigOverride,
         scheduleId: params.scheduleId,
-        proxyId,
+        proxyIds,
         runSize: params.runSize,
         overrideVersionLabel,
         dependencyOverrides: params.dependencyOverrides ?? null,
@@ -667,6 +671,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
         // create. Non-aliased runs keep it for the connections/credentials panel.
         modelCredentialId: pinnedCredentialId,
         modelConnectionLabel,
+        runSize,
         payerUserId: plan.llmConfig.payerUserId ?? null,
         consumedFileIds: params.consumedFileIds,
       },

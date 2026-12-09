@@ -33,6 +33,9 @@ import {
 const PERMISSION_NOTE =
   "Requires `org-integrations:configure`, which is never granted to an API key.";
 
+const ORG_WIDE_NOTE =
+  "Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space and for any call through the space-pinned MCP endpoint).";
+
 const packageParams = [
   { $ref: "#/components/parameters/XOrgId" },
   { $ref: "#/components/parameters/PackageScope" },
@@ -97,7 +100,7 @@ export const orgIntegrationsPaths = {
         "the organization default, which every space that has not chosen its own default inherits. The " +
         "default cannot be cleared. Any other `client_ref` is a 400. " +
         "Returns the refreshed client list. " +
-        PERMISSION_NOTE,
+        `${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
       parameters: [...packageParams, authKeyParam],
       requestBody: jsonBody(setOrgDefaultClientBodySchema),
       responses: {
@@ -148,7 +151,7 @@ export const orgIntegrationsPaths = {
       description:
         "Refused with 400 unless the auth is `oauth2` with a `scope_catalog` and every scope is a " +
         "catalog value; 409 `scope_set_name_taken` for a duplicate name, 409 `scope_sets_limit` " +
-        `past 50 sets per auth. ${PERMISSION_NOTE}`,
+        `past 50 sets per auth. ${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
       parameters: [...packageParams, authKeyParam],
       requestBody: jsonBody(scopeSetCreateBodySchema),
       responses: {
@@ -172,7 +175,7 @@ export const orgIntegrationsPaths = {
       "x-appstrate-space": { kind: "organization" },
       tags: ["Integrations"],
       summary: "Update a scope set",
-      description: `Merges the fields sent; absent is unchanged, \`description: null\` clears it. Only a change of \`scopes\` is checked against the catalog; it also notifies again the recipients of the set's connection requests it leaves uncovered. ${PERMISSION_NOTE}`,
+      description: `Merges the fields sent; absent is unchanged, \`description: null\` clears it. Only a change of \`scopes\` is checked against the catalog; it also notifies again the recipients of the set's connection requests it leaves uncovered. ${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
       parameters: [...packageParams, scopeSetIdParam],
       requestBody: jsonBody(scopeSetUpdateBodySchema),
       responses: {
@@ -194,7 +197,7 @@ export const orgIntegrationsPaths = {
       "x-appstrate-space": { kind: "organization" },
       tags: ["Integrations"],
       summary: "Delete a scope set",
-      description: `Refused with a 409 \`scope_set_in_use\` while an open connection request (a recipient has neither declined nor been fulfilled) uses the set: the body lists them in \`requests\` (\`id\`, \`spaceId\`). Closed requests are deleted with the set. ${PERMISSION_NOTE}`,
+      description: `Refused with a 409 \`scope_set_in_use\` while an open connection request (a recipient has neither declined nor been fulfilled) uses the set: the body lists them in \`requests\` (\`id\`, \`spaceId\`). Closed requests are deleted with the set. ${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
       parameters: [...packageParams, scopeSetIdParam],
       responses: {
         "204": { description: "Scope set deleted", headers: STD_RESPONSE_HEADERS },

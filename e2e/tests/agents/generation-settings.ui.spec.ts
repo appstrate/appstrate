@@ -6,7 +6,7 @@
  * holds edits locally until its explicit Save button is pressed.
  *
  * The reasoning level travels as `reasoning_level` inside `generation` (the
- * agent model route) and inside `generation_config` (the space placement row).
+ * agent model route and the space placement row).
  * The form's editor key and its "back to Auto" path both read that one field
  * name, so a mismatch shows up either as a saved level the tab forgets after a
  * reload, or as an "Auto" that never clears the stored level.
@@ -138,6 +138,10 @@ test("an agent's reasoning level set in the UI persists across a reload and on t
     modelId: null,
     generation: { reasoning_level: "high" },
     organization: { modelId: null, generation: null },
+    in_force: {
+      value: { modelId: null, generation: { reasoning_level: "high" } },
+      source: "space",
+    },
   });
 
   const placements = await apiClient.get(`/spaces/${spaceId}/packages`);
@@ -146,7 +150,8 @@ test("an agent's reasoning level set in the UI persists across a reload and on t
     (p) => p.packageId === `${scope}/${name}`,
   );
   expect(placement).toBeDefined();
-  expect(placement!.generation_config).toEqual({ reasoning_level: "high" });
+  expect(placement!.generation).toEqual({ reasoning_level: "high" });
+  expect(placement).not.toHaveProperty("generation_config");
   expect(placement).not.toHaveProperty("generationConfig");
 
   // Back to "Auto": the level is removed rather than sent under another name,

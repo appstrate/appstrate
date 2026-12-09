@@ -119,6 +119,16 @@ function renderSection(
         modelId: organization.modelId ?? null,
         generation: organization.generation ?? null,
       },
+      in_force: {
+        value: {
+          modelId: space.modelId ?? organization.modelId ?? null,
+          generation:
+            space.modelId != null || (organization.modelId == null && space.generation != null)
+              ? (space.generation ?? null)
+              : (organization.generation ?? null),
+        },
+        source: "space",
+      },
     },
   );
   if (!input.none)
@@ -129,7 +139,7 @@ function renderSection(
       {
         packageId: PACKAGE_ID,
         modelId: organization.modelId ?? null,
-        generation_config: organization.generation ?? null,
+        generation: organization.generation ?? null,
         proxyId: organization.proxyId ?? null,
         run_size: organization.run_size ?? null,
         values: organization.values ?? {},
@@ -147,7 +157,11 @@ function renderSection(
     $api.queryOptions("get", "/api/agents/{scope}/{name}/proxy", {
       params: { path: PATH, header: SPACE },
     }).queryKey,
-    { proxyId: space.proxyId ?? null, organization: { proxyId: space.orgProxyId ?? null } },
+    {
+      proxyId: space.proxyId ?? null,
+      organization: { proxyId: space.orgProxyId ?? null },
+      in_force: { value: space.proxyId ?? space.orgProxyId ?? null, source: "space" },
+    },
   );
   qc.setQueryData(
     $api.queryOptions("get", "/api/agents/{scope}/{name}/run-size", {
@@ -155,13 +169,13 @@ function renderSection(
     }).queryKey,
     {
       run_size: space.run_size ?? null,
-      effective_size: space.run_size ?? "s",
+      in_force: { value: space.run_size ?? organization.run_size ?? "s", source: "space" },
       default_size: "s",
       applied: true,
       organization: { run_size: organization.run_size ?? null },
       sizes: [
-        { size: "s", memory_mb: 1024, cpu: 1, allowed: true },
-        { size: "m", memory_mb: 2048, cpu: 2, allowed: true },
+        { size: "s", memory_mb: 1024, cpu: 1, allowed: true, held_size: "s" },
+        { size: "m", memory_mb: 2048, cpu: 2, allowed: true, held_size: "m" },
       ],
     },
   );
@@ -185,6 +199,15 @@ function renderSection(
         values: input.values ?? {},
         locked_fields: input.locked ?? [],
         organization: { values: input.orgValues ?? {} },
+        in_force: {
+          values: { ...input.orgValues, ...input.values },
+          sources: {
+            ...Object.fromEntries(
+              Object.keys(input.orgValues ?? {}).map((k) => [k, "organization"]),
+            ),
+            ...Object.fromEntries(Object.keys(input.values ?? {}).map((k) => [k, "space"])),
+          },
+        },
       },
     }),
   );

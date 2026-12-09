@@ -53,8 +53,9 @@ import {
   placementReadFilter,
   placementRowJoin,
 } from "./package-placement.ts";
+import { oneSpaceAccessChange, type OneSpaceAccessChange } from "./package-org-offers.ts";
 import { getLatestVersionId } from "./package-versions.ts";
-import { assertRunSizeAllowed } from "./run-limits.ts";
+import { assertRunSizeAllowed, effectiveRunSize } from "./run-limits.ts";
 import {
   governingIntegrationManifest,
   readPublishedIntegrationManifests,
@@ -283,7 +284,7 @@ function spacePackageWire(
 ) {
   return {
     packageId: row.packageId,
-    generation_config: row.generationConfig,
+    generation: row.generationConfig,
     modelId: row.modelId,
     proxyId: row.proxyId,
     run_size: row.runSize,
@@ -304,6 +305,8 @@ export interface PackageActivation {
   created: boolean;
   /** Whether THIS call placed the package here through {@link placePackage}. */
   shared: boolean;
+  /** When {@link shared}: the package's access before and after this placement, for its audit. */
+  access?: OneSpaceAccessChange;
   /** Whether the package was ALREADY active here when the call arrived. */
   wasActive: boolean;
 }
@@ -394,9 +397,16 @@ export async function activatePackageWithin(
   }
 
   if (!opts?.placeAs) throw notFound(`Package '${packageId}' not found in this organization`);
+  const access = await oneSpaceAccessChange(tx, scope.orgId, pkg, scope.spaceId, "add");
   const placed = await placePackage(tx, pkg, scope.spaceId, { ...opts.placeAs, enabled: true });
   if (placed) {
-    return { placement: spacePackageWire(placed, pkg), created: true, shared: true, wasActive };
+    return {
+      placement: spacePackageWire(placed, pkg),
+      created: true,
+      shared: true,
+      wasActive,
+      access,
+    };
   }
   // A concurrent call placed it first: switch that row on, like any other.
   return switchOn(false, false);
@@ -502,7 +512,7 @@ export async function deactivatePackage(
 // `input_settings` is deliberately not projected: it is read via `AgentDetail.input`.
 const spacePackageSelect = {
   packageId: spacePackages.packageId,
-  generation_config: spacePackages.generationConfig,
+  generation: spacePackages.generationConfig,
   modelId: spacePackages.modelId,
   proxyId: spacePackages.proxyId,
   run_size: spacePackages.runSize,
@@ -994,7 +1004,7 @@ export async function isPackageActiveHere(scope: SpaceScope, packageId: string):
 
 /**
  * The run configuration of the agent `packageId` in the space: the settings it runs with there
- * ({@link getPackageSettingsInForce}), empty when neither level stores any. `null` when it is not
+ * ({@link resolvePackageSettings}), empty when neither level stores any. `null` when it is not
  * an agent placed in the space — the caller (route or CLI) decides whether that is a 404 or a "no
  * inheritance, fall back to flags + defaults" signal.
  *
@@ -1026,6 +1036,8 @@ export async function getResolvedRunConfig(
     generation: settings.generationConfig,
     modelId: settings.modelId,
     proxyId: settings.proxyId,
+    // The size a launch gets, held under the operator ceiling.
+    run_size: effectiveRunSize(settings.runSize),
     input: { values: settings.values, locked_fields: settings.locked },
   };
 }

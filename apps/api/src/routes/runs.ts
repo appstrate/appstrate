@@ -474,10 +474,10 @@ export function createRunsRouter() {
           pendingFiles,
           // `appfile://` inputs to protect via `file_links` (chaining).
           consumedFileIds: consumedFiles?.map((file) => file.id),
-          modelId: modelIdOverride ?? packageSettings.modelId,
+          modelIds: [...(modelIdOverride ? [modelIdOverride] : []), ...packageSettings.modelIds],
           generationConfig: packageSettings.generationConfig,
           generationConfigOverride: generationConfigOverride ?? null,
-          proxyId: proxyIdOverride ?? packageSettings.proxyId,
+          proxyIds: [...(proxyIdOverride ? [proxyIdOverride] : []), ...packageSettings.proxyIds],
           runSize: packageSettings.runSize,
           overrideVersionLabel,
           dependencyOverrides: dependencyOverrides ?? null,

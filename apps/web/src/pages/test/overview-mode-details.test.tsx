@@ -83,6 +83,7 @@ describe("an integration header's « Activer »", () => {
       integration: [
         {
           id: "@acme/crm",
+          allowed_actions: [],
           placements: active.map((spaceId) => ({
             space_id: spaceId,
             via: "home",
@@ -146,7 +147,7 @@ describe("an integration header's « Activer »", () => {
   it("opens « Accès », not a menu, where activating asks the audience first, in the mode", () => {
     const library = row([{ spaceId: "spc_a", activate: "allowed" }]);
     Object.assign(library.packages.integration[0]!, {
-      org_offerable: true,
+      allowed_actions: ["set_axes"],
       active_by_default: false,
       access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
     });

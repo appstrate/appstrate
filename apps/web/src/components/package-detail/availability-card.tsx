@@ -7,11 +7,12 @@ import { Badge } from "@appstrate/ui/components/badge";
 import type { PackageType } from "@appstrate/core/validation";
 import type { PackageAvailability } from "@appstrate/shared-types";
 import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
+import { useAudienceSpaceIds } from "../../hooks/use-reach-space-targets";
 import { availabilityLabel } from "../../lib/package-availability";
 import { DetailSectionCard } from "../detail-section-card";
 import { OperationalStat } from "../operational-stat";
 import { OrgOfferRow, OrgOfferRowSkeleton } from "../org-offer-row";
-import { audienceLineShown } from "../../lib/catalogue-gates";
+import { audienceLineShown, mayOffer } from "../../lib/catalogue-gates";
 import { hasOrgAxis } from "../../lib/reach-axes";
 import { SkeletonLine } from "../skeleton-line";
 import { useCatalogueEntry } from "./catalogue-link";
@@ -40,14 +41,13 @@ export function AvailabilityCard({
   // availability lacks the facts that open « Accès ».
   const library = useCatalogueLibrary();
   const entry = libraryRow(library.data, packageId);
-  const row = entry && audienceLineShown(entry) ? entry : undefined;
+  const audienceSpaces = useAudienceSpaceIds();
+  const row = entry && audienceLineShown(entry, audienceSpaces) ? entry : undefined;
   // The skeleton stands only where the availability already proves the line will: one shape,
   // loaded or not.
   const audienceLoading =
     library.isLoading &&
-    (hasOrgAxis(availability.access) ||
-      availability.org_offerable ||
-      availability.active_by_default);
+    (hasOrgAxis(availability.access) || mayOffer(availability) || availability.active_by_default);
   return (
     <DetailSectionCard title={t("packages.availability.title")} icon={Share2} bodyClassName="p-0">
       <dl className="divide-y">
@@ -56,7 +56,7 @@ export function AvailabilityCard({
       {(row || audienceLoading || catalogue) && (
         <div className="flex flex-col gap-3 border-t p-4">
           {audienceLoading && <OrgOfferRowSkeleton />}
-          {row && <OrgOfferRow item={row} />}
+          {row && <OrgOfferRow item={row} audienceSpaces={audienceSpaces} />}
           {catalogue && (
             <Link
               to={catalogue.to}

@@ -303,7 +303,7 @@ function ModelSection({ packageId, level, canWrite, organization }: LevelProps) 
   const stored = atOrg
     ? organization && {
         modelId: organization.modelId,
-        generation: organization.generation_config,
+        generation: organization.generation,
         organization: { modelId: null, generation: null },
       }
     : space.data;
@@ -606,15 +606,6 @@ function ProxySection(props: LevelProps) {
   );
 }
 
-/** The size runs get for `size` stored: itself, or the largest the instance ceiling allows. */
-function heldUnderCeiling(
-  sizes: readonly { size: RunSize; allowed: boolean }[],
-  size: RunSize,
-): RunSize {
-  if (sizes.find((s) => s.size === size)?.allowed) return size;
-  return [...sizes].reverse().find((s) => s.allowed)?.size ?? size;
-}
-
 function RunSizeSection(props: LevelProps) {
   const { packageId, level, organization } = props;
   const { t, i18n } = useTranslation(["agents"]);
@@ -636,10 +627,10 @@ function RunSizeSection(props: LevelProps) {
         })
       : size.toUpperCase();
   };
+  // The size runs get for `size` stored, as the server answers it (`held_size`): itself, or the ceiling.
+  const held = (size: RunSize) => runSize.sizes.find((s) => s.size === size)?.held_size ?? size;
   const stored = atOrg ? (organization?.run_size ?? null) : runSize.run_size;
-  const effective = atOrg
-    ? stored && heldUnderCeiling(runSize.sizes, stored)
-    : runSize.effective_size;
+  const effective = atOrg ? stored && held(stored) : runSize.in_force.value;
   // A stored size the instance ceiling lowers; the inherit option names the size runs get.
   const ceilinged = stored !== null && stored !== effective;
   const fallback = inheritedValue(level, runSize.organization.run_size, runSize.default_size);
@@ -670,7 +661,7 @@ function RunSizeSection(props: LevelProps) {
       }
       overrides={organization?.overrides.run_size ?? []}
       stored={stored}
-      inherited={fallback && heldUnderCeiling(runSize.sizes, fallback)}
+      inherited={fallback && held(fallback)}
       name={sizeLabel}
       options={runSize.sizes.map((s) => ({
         value: s.size,

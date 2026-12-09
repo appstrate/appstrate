@@ -30,6 +30,7 @@ import {
   credentialSourceEnum,
   inferenceRouteEnum,
   scheduleDisabledReasonEnum,
+  RUN_SIZES,
 } from "./enums.ts";
 import { user } from "./auth.ts";
 import { spaces, endUsers } from "./spaces.ts";
@@ -330,6 +331,12 @@ export const runs = pgTable(
     /** The connection's label as it read at launch, stamped with `model_credential_id`; NULL = not recorded. */
     modelConnectionLabel: text("model_connection_label"),
     /**
+     * The workload size the run's plan was sized to at launch: the effective size after the
+     * organization ceiling, not the one a settings level named. NULL = not recorded (a run
+     * created before the column existed).
+     */
+    runSize: text("run_size", { enum: RUN_SIZES }),
+    /**
      * The member whose own credential pays this run's inference: set iff
      * `model_source = 'user'`, stamped at launch, the one fact every later
      * door compares against. No FK: it outlives the member and the credential.
@@ -454,6 +461,10 @@ export const runs = pgTable(
     check("runs_model_error_status_http", sql`model_error_status BETWEEN 100 AND 599`),
     // The proxy serves the run's pinned model, never one the request names.
     check("runs_proxy_route_has_model", sql`inference_route <> 'proxy' OR model_id IS NOT NULL`),
+    check(
+      "runs_run_size_valid",
+      sql`run_size IS NULL OR run_size IN (${sql.raw(RUN_SIZES.map((v) => `'${v}'`).join(", "))})`,
+    ),
     // A remote runner brings its own model and credentials.
     check(
       "runs_remote_has_no_platform_model",

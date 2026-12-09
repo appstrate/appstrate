@@ -23,10 +23,12 @@ import { db } from "@appstrate/db/client";
 import { updateSpacePackage } from "../services/space-packages.ts";
 import {
   readSettingLevels,
-  resolvePackageSettings,
+  scalarsInForce,
   type OrgPackageSettings,
   type SpacePackageSettings,
 } from "../services/package-settings.ts";
+import { changedInputFields, recordSettingsChanges } from "../services/package-settings-audit.ts";
+import { assertProxyChoiceExists } from "../services/org-proxies.ts";
 import { resolveAgentRunVersion } from "../services/agent-version-resolver.ts";
 import { asRecord } from "@appstrate/core/safe-json";
 import { launchSpacesLookup } from "../lib/launch-spaces.ts";
@@ -313,33 +315,32 @@ export async function agentInputSchema(
 
 type SettingLevels = { space: SpacePackageSettings; organization: OrgPackageSettings };
 
-/** The proxy resource: the space's own choice (`null` inherits) beside its organization's. */
+/** The proxy resource: the space's own choice (`null` inherits) beside its organization's, and the one in force. */
 function proxySetting({ space, organization }: SettingLevels) {
   return {
     proxyId: space.proxyId,
-    resolved: resolvePackageSettings(space, organization).proxyId !== "none",
     organization: { proxyId: organization.proxyId },
+    in_force: scalarsInForce(space, organization).proxy,
   };
 }
 
-/** The model resource: the space's own choice (`null` inherits) beside its organization's. */
+/** The model resource: the space's own choice (`null` inherits) beside its organization's, and the one in force. */
 function modelSetting({ space, organization }: SettingLevels) {
   return {
     modelId: space.modelId,
     generation: space.generationConfig,
     organization: { modelId: organization.modelId, generation: organization.generationConfig },
+    in_force: scalarsInForce(space, organization).model,
   };
 }
 
-/** The run-size resource of the agent in the space. */
+/** The run-size resource of the agent in the space; `in_force` is the size a run gets, held under the operator ceiling. */
 function runSizeSetting({ space, organization }: SettingLevels) {
   return {
     run_size: space.runSize,
     organization: { run_size: organization.runSize },
-    ...describeRunSizes(
-      resolvePackageSettings(space, organization).runSize,
-      orchestratorAgentResources(getExecutionMode()),
-    ),
+    in_force: scalarsInForce(space, organization).run_size,
+    ...describeRunSizes(orchestratorAgentResources(getExecutionMode())),
   };
 }
 
@@ -365,6 +366,7 @@ export function createAgentsRouter() {
       const body = await readJsonBody(c, agentInputSettingsSchema);
 
       const values = storedInputValues(schema, body.values);
+      const { space: before } = await readSettingLevels(scope, agent.id);
 
       // A required field locked with no value behind it is invisible at launch
       // AND unsatisfiable — every run would fail and nobody could see why.
@@ -385,12 +387,15 @@ export function createAgentsRouter() {
         await dropLockedFieldsFromSchedules(tx, scope, agent.id, body.locked_fields);
       });
 
-      await recordAuditFromContext(c, {
-        action: "agent.input_settings_updated",
-        resourceType: "agent",
-        resourceId: agent.id,
-        after: { locked: body.locked_fields },
-      });
+      await recordSettingsChanges(c, [
+        {
+          packageId: agent.id,
+          level: "space",
+          spaceId: scope.spaceId,
+          changes: { locked: [before.locked, body.locked_fields] },
+          fields: changedInputFields(before.values, values),
+        },
+      ]);
 
       // 200 + the bare persisted resource: validation failures are
       // 400s, so a 200 needs no valid:true scrap.
@@ -471,18 +476,23 @@ export function createAgentsRouter() {
       const agent = c.get("package");
       const scope = getSpaceScope(c);
       const data = await readJsonBody(c, proxyIdSchema);
+      await assertProxyChoiceExists(scope.orgId, data.proxyId);
 
+      const { space: before } = await readSettingLevels(scope, agent.id);
       await updateSpacePackage(scope, agent.id, { proxyId: data.proxyId });
+      const levels = await readSettingLevels(scope, agent.id);
 
-      await recordAuditFromContext(c, {
-        action: "agent.proxy_updated",
-        resourceType: "agent",
-        resourceId: agent.id,
-        after: { proxyId: data.proxyId },
-      });
+      await recordSettingsChanges(c, [
+        {
+          packageId: agent.id,
+          level: "space",
+          spaceId: scope.spaceId,
+          changes: { proxyId: [before.proxyId, levels.space.proxyId] },
+        },
+      ]);
 
       // The bare proxy-setting resource, as GET /agents/:scope/:name/proxy answers it.
-      return c.json(proxySetting(await readSettingLevels(scope, agent.id)));
+      return c.json(proxySetting(levels));
     },
   );
 
@@ -508,16 +518,20 @@ export function createAgentsRouter() {
       const scope = getSpaceScope(c);
       const data = await readJsonBody(c, agentRunSizeSchema);
 
+      const { space: before } = await readSettingLevels(scope, agent.id);
       await updateSpacePackage(scope, agent.id, { runSize: data.run_size });
+      const levels = await readSettingLevels(scope, agent.id);
 
-      await recordAuditFromContext(c, {
-        action: "agent.run_size_updated",
-        resourceType: "agent",
-        resourceId: agent.id,
-        after: { runSize: data.run_size },
-      });
+      await recordSettingsChanges(c, [
+        {
+          packageId: agent.id,
+          level: "space",
+          spaceId: scope.spaceId,
+          changes: { runSize: [before.runSize, levels.space.runSize] },
+        },
+      ]);
 
-      return c.json(runSizeSetting(await readSettingLevels(scope, agent.id)));
+      return c.json(runSizeSetting(levels));
     },
   );
 
@@ -539,7 +553,7 @@ export function createAgentsRouter() {
       const scope = getSpaceScope(c);
       const data = await readJsonBody(c, modelIdSchema);
 
-      const { generation } = await spaceGenerationForModelPatch(
+      const { space: before, generation } = await spaceGenerationForModelPatch(
         scope,
         agent.id,
         { modelId: data.modelId, generation: data.generation },
@@ -551,15 +565,21 @@ export function createAgentsRouter() {
         ...(generation !== undefined ? { generationConfig: generation } : {}),
       });
 
-      await recordAuditFromContext(c, {
-        action: "agent.model_updated",
-        resourceType: "agent",
-        resourceId: agent.id,
-        after: { modelId: data.modelId, generation },
-      });
+      const levels = await readSettingLevels(scope, agent.id);
+      await recordSettingsChanges(c, [
+        {
+          packageId: agent.id,
+          level: "space",
+          spaceId: scope.spaceId,
+          changes: {
+            modelId: [before.modelId, levels.space.modelId],
+            generation: [before.generationConfig, levels.space.generationConfig],
+          },
+        },
+      ]);
 
       // The bare model-setting resource, as GET /agents/:scope/:name/model answers it.
-      return c.json(modelSetting(await readSettingLevels(scope, agent.id)));
+      return c.json(modelSetting(levels));
     },
   );
 

@@ -90,7 +90,9 @@ import {
 import { spaceRoleReferenceSchema } from "@appstrate/core/permissions";
 import type { PackageType } from "@appstrate/core/validation";
 import type { SpaceSweepResult } from "@appstrate/shared-types";
-import { auditDiff, recordAuditFromContext } from "../services/audit.ts";
+import { recordAuditFromContext, recordReachChange } from "../services/audit.ts";
+import { recordSettingsChanges } from "../services/package-settings-audit.ts";
+import { assertProxyChoiceExists } from "../services/org-proxies.ts";
 import { runSizeSchema } from "../services/run-limits.ts";
 import { recordSharesRemoved } from "../services/connection-shares.ts";
 import { recordConvertedSpaceWithdrawal } from "../services/oauth-clients.ts";
@@ -242,7 +244,7 @@ export const activatePackageSchema = z
 // has its own `POST` / `DELETE` doors); `.strict()` makes either a 400.
 export const updatePackageSchema = z
   .object({
-    generation_config: modelGenerationSettingsSchema.nullable().optional(),
+    generation: modelGenerationSettingsSchema.nullable().optional(),
     modelId: z.string().nullable().optional(),
     proxyId: z.string().nullable().optional(),
     run_size: runSizeSchema.nullable().optional(),
@@ -849,12 +851,19 @@ export function createSpacesRouter() {
     // True only if this call turned the package on (a default-on package was already active).
     const turnedOn = !activation.wasActive;
     // Audited off what the transaction wrote, not the earlier read (a concurrent call may have placed it).
-    if (activation.shared) {
-      await recordAuditFromContext(c, {
-        action: "package.shared",
+    // The same pair as the access door and `POST …/shares`: `access_changed` in the home,
+    // `space_entered` here.
+    if (activation.access) {
+      await recordReachChange(c, {
+        prefix: "package",
         resourceType: "package",
         resourceId: data.packageId,
-        after: { spaceId },
+        homeSpaceId: activation.access.homeSpaceId,
+        before: { ...activation.access.before },
+        after: { ...activation.access.after },
+        left: [],
+        entered: [spaceId],
+        disabledScheduleIds: [],
       });
     }
     // A repeat is not audited.
@@ -934,8 +943,8 @@ export function createSpacesRouter() {
     const { space, generation: generationConfig } = await spaceGenerationForModelPatch(
       scope,
       packageId,
-      { modelId: data.modelId, generation: data.generation_config },
-      "generation_config",
+      { modelId: data.modelId, generation: data.generation },
+      "generation",
     );
 
     const updates = {
@@ -944,26 +953,25 @@ export function createSpacesRouter() {
       ...(data.run_size !== undefined ? { runSize: data.run_size } : {}),
       ...(generationConfig !== undefined ? { generationConfig } : {}),
     };
+    await assertProxyChoiceExists(orgId, data.proxyId);
     // An EXISTING placement only: a package not placed here (or not visible
     // to the org) is a 404, never an implicit activation via upsert.
     await updateSpacePackage(scope, packageId, updates, { requirePlacement: true });
     const updated = await getSpacePackage(scope, packageId);
-    // One event for every setting the write moved.
-    const diff = auditDiff({
-      modelId: [space.modelId, updated?.modelId ?? null],
-      proxyId: [space.proxyId, updated?.proxyId ?? null],
-      runSize: [space.runSize, updated?.run_size ?? null],
-      generationConfig: [space.generationConfig, updated?.generation_config ?? null],
-    });
-    if (diff) {
-      await recordAuditFromContext(c, {
-        action: "package.placement.updated",
-        resourceType: "package",
-        resourceId: packageId,
-        before: { spaceId, ...diff.before },
-        after: { spaceId, ...diff.after },
-      });
-    }
+    // This door writes settings and nothing else: one event for every setting the write moved.
+    await recordSettingsChanges(c, [
+      {
+        packageId,
+        level: "space",
+        spaceId,
+        changes: {
+          modelId: [space.modelId, updated?.modelId ?? null],
+          proxyId: [space.proxyId, updated?.proxyId ?? null],
+          runSize: [space.runSize, updated?.run_size ?? null],
+          generation: [space.generationConfig, updated?.generation ?? null],
+        },
+      },
+    ]);
     return c.json({ object: "space_package", ...updated });
   });
 

@@ -507,9 +507,9 @@ export const mePaths = {
   "/api/me/connections/{connectionId}/access": {
     put: {
       ...connectionAccessOperation,
-      operationId: "setMeConnectionAccess",
+      operationId: "setMyConnectionAccess",
       "x-appstrate-space": { kind: "organization" },
-      tags: ["Me"],
+      tags: ["Profile"],
       summary: "Replace the access of an owned connection",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },

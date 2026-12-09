@@ -293,10 +293,10 @@ describe("launchInput", () => {
     ...WRAPPER,
     values: { tone: "Formal" } as Record<string, unknown>,
     locked_fields: [],
-    organization: { values: { query: "from the organization", tone: "Casual" } },
+    in_force: { values: { query: "from the organization", tone: "Formal" } },
   };
 
-  it("prefills a field the organization fills, the space's own value winning", () => {
+  it("reads the values in force: a field the organization fills, the space's own value winning", () => {
     const input = launchInput(detailInput);
     expect(input.values).toEqual({ query: "from the organization", tone: "Formal" });
     // A required field the organization fills is not asked at launch.

@@ -911,6 +911,13 @@
       "when": 1796765916529,
       "tag": "0129_org_package_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 130,
+      "version": "7",
+      "when": 1796851200000,
+      "tag": "0130_drop_connection_shared_space_ids",
+      "breakpoints": true
     }
   ]
 }

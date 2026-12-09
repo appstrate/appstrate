@@ -682,6 +682,17 @@ export function callerBlockLifts(c: Context<AppEnv>): BlockLifts {
   };
 }
 
+/**
+ * Whether a level blocks members' own connections and the caller does not lift it: the in-memory
+ * twin of `userConnectionsBlocked`, for a listing that already holds the flags.
+ */
+export function blockBindsCaller(
+  blocks: Readonly<Record<"space" | "organization", boolean>>,
+  lifts: BlockLifts,
+): boolean {
+  return (blocks.space && !lifts.space) || (blocks.organization && !lifts.organization);
+}
+
 /** An organization owner or admin acting org-wide ({@link callerActsOrgWide}): the role half of the offer door. */
 function callerAdministersOrg(c: Context<AppEnv>): boolean {
   return callerActsOrgWide(c) && hasFullAccess(callerOrgRole(c));
@@ -692,7 +703,7 @@ export function callerMayOffer(c: Context<AppEnv>, type: PackageType): boolean {
   return callerAdministersOrg(c) && ceilingAllows(c, packagePermission(type, "share"));
 }
 
-/** Which side's authority withdrew a placement — recorded on `package.unshared`. */
+/** Which side's authority withdrew a placement — recorded on the `package.access_changed` of the withdrawal. */
 export type PlacementRemovalAuthority = "home" | "recipient";
 
 /**

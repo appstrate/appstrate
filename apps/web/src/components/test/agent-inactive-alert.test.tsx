@@ -51,7 +51,7 @@ function renderAlert(verdict: Verdict, overview = false): string {
         agent: [
           {
             id: "@acme/worker",
-            org_offerable: false,
+            allowed_actions: [],
             access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
             active_by_default: false,
             placements: [],

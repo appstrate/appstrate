@@ -194,40 +194,9 @@ export function spaceModelBody(
 export function orgModelBody(draft: {
   modelId: string | null;
   generation: ModelGenerationSettings;
-}): { modelId: string | null; generation_config: ModelGenerationSettings | null } {
+}): { modelId: string | null; generation: ModelGenerationSettings | null } {
   return {
     modelId: draft.modelId,
-    generation_config: Object.keys(draft.generation).length > 0 ? draft.generation : null,
+    generation: Object.keys(draft.generation).length > 0 ? draft.generation : null,
   };
-}
-
-/** A space's model read: its own choice beside the organization's (`GET …/model`). */
-interface SpaceModelRead {
-  modelId: string | null;
-  generation: ModelGenerationSettings | null;
-  organization: { modelId: string | null; generation: ModelGenerationSettings | null };
-}
-
-/** The server's `resolvePackageSettings`: the model and generation settings a run in the space starts from. */
-export function effectiveModelSetting(read: SpaceModelRead | undefined): {
-  modelId: string | null;
-  generation: ModelGenerationSettings | null;
-} {
-  if (!read) return { modelId: null, generation: null };
-  const { organization } = read;
-  return {
-    modelId: read.modelId ?? organization.modelId,
-    generation: inheritsGeneration("space", read.modelId, organization.modelId)
-      ? organization.generation
-      : read.modelId === null
-        ? (read.generation ?? organization.generation)
-        : read.generation,
-  };
-}
-
-/** The proxy a run in the space starts from: its own, else the organization's. */
-export function effectiveProxyId(
-  read: { proxyId: string | null; organization: { proxyId: string | null } } | undefined,
-): string | null {
-  return read ? (read.proxyId ?? read.organization.proxyId) : null;
 }
