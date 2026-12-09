@@ -181,6 +181,8 @@ describe("« Mon accès »", () => {
     expect(html).toContain(i18n.t("settings:myAccess.orgRoleAdds.member"));
     // Every space the reader can enter, with its role and what it is; a closed one not joined is left out.
     expect(html).toContain(i18n.t("settings:myAccess.spacesTitle"));
+    // A row's click opens its rights: the table says so.
+    expect(html).toContain(i18n.t("settings:myAccess.spacesHint"));
     expect(html).toContain("Default");
     expect(html).toContain("Opérateur");
     expect(html).toContain(i18n.t("settings:roles.presetDesc.operator"));
@@ -200,6 +202,7 @@ describe("« Mon accès »", () => {
     const html = renderPage(member, [closed]);
     expect(html).toContain(i18n.t("settings:myAccess.orgRoleTitle"));
     expect(html).toContain(i18n.t("settings:myAccess.noSpaces"));
+    expect(html).not.toContain(i18n.t("settings:myAccess.spacesHint"));
     expect(html).not.toContain("Coffre");
   });
 

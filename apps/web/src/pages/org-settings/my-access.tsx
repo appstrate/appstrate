@@ -227,7 +227,11 @@ function SpacesTable({
     },
   ];
   return (
-    <SettingsGroup title={title}>
+    <SettingsGroup
+      title={title}
+      // A row's click is its only deed (DESIGN_SYSTEM « A row has ONE way to act »): said here.
+      description={spaces.length > 0 ? t("myAccess.spacesHint") : undefined}
+    >
       <DataTable
         tableId="my-access-spaces"
         label={title}

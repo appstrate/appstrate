@@ -1850,6 +1850,7 @@
   "myAccess.orgRoleAdds.member": "Voit l'organisation, ses utilisateurs, ses rôles, ses espaces, ses modèles et ses proxies, et entre dans ses espaces ouverts et dans ceux qui lui sont attribués.",
   "myAccess.orgRoleAdds.guest": "Voit l'organisation, ses espaces, ses modèles et ses proxies, mais ni ses utilisateurs ni ses rôles ; n'entre que dans son espace personnel et les espaces qui lui sont attribués.",
   "myAccess.spacesTitle": "Vos rôles dans les espaces",
+  "myAccess.spacesHint": "Cliquez sur un espace pour voir le détail de vos droits.",
   "myAccess.openRights": "Voir vos droits dans {{space}}",
   "myAccess.noSpaces": "Vous n'êtes membre d'aucun espace.",
   "myAccess.permissionsTitle": "Vos droits dans {{space}}",

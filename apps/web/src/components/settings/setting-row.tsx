@@ -29,16 +29,19 @@ export function SettingValue({ label, children }: { label: ReactNode; children: 
 
 export function SettingsGroup({
   title,
+  description,
   children,
   className,
 }: {
   title?: ReactNode;
+  /** A sentence under the title, read only with one. */
+  description?: ReactNode;
   children: ReactNode;
   className?: string;
 }) {
   return (
     <section className={cn("mb-8", className)}>
-      {title && <SettingsHeading level="group" title={title} />}
+      {title && <SettingsHeading level="group" title={title} description={description} />}
       <div>{children}</div>
     </section>
   );
