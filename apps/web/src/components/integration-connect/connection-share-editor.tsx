@@ -2,20 +2,33 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronsUpDown } from "lucide-react";
 import type { ConnectionScope } from "@appstrate/shared-types";
 import { Button } from "@appstrate/ui/components/button";
 import { Checkbox } from "@appstrate/ui/components/checkbox";
-import { Popover, PopoverContent, PopoverTrigger } from "@appstrate/ui/components/popover";
 import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
+import { FormBody } from "../form-modal";
+import { Modal } from "../modal";
 import { ReachEditor } from "../reach-editor";
 import type { TeamSpace } from "../../lib/team-space";
 import { reachSummaryText } from "../../lib/reach-summary";
 import { useNarrowingGate } from "../../hooks/use-narrowing-gate";
+import { useConnectionAudience } from "../../hooks/use-integrations";
 import {
-  accessAfterAxis,
+  audienceCountText,
+  audienceLeaving,
+  audienceLeavingText,
+  reachedAudience,
+  ROW_NAMES,
+  spaceAudienceText,
+  spaceSummary,
+  type ConnectionAudience,
+} from "../../lib/connection-audience";
+import { AudienceLine, AudienceStack } from "./connection-audience";
+import {
+  accessAfterMode,
   accessAfterToggle,
   chosenSpaceRow,
+  reachMode,
   sameAccess,
   type TeamReachAccess,
 } from "../../lib/reach-axes";
@@ -23,10 +36,14 @@ import {
 /**
  * The spaces a connection is shared into. Which controls show is decided by the caller from the
  * row's `allowed_actions`; the editor only renders them and reports the space to share or withdraw,
- * or, from the owner's popover, the whole access to save (confirmed first when it narrows).
+ * or, from the owner's dialog, the whole access to save (confirmed first when it narrows), as the
+ * package and OAuth client access dialogs do. The owner sees the people the access hands the
+ * connection to (`GET …/audience`, read through `audienceDoor` once the dialog opens or while the
+ * connection is shared anywhere).
  */
 export function ConnectionShareEditor({
   connectionId,
+  name,
   scope,
   rowSpaceId,
   hereSpaceId,
@@ -44,8 +61,11 @@ export function ConnectionShareEditor({
   onAccessChange,
   onUnshare,
   spaceNameOf,
+  audienceDoor,
 }: {
   connectionId: string;
+  /** The connection's label, in the dialog's title. */
+  name: string;
   scope: ConnectionScope;
   /** The one space a space-scoped row lives in; its share toggle targets that space. */
   rowSpaceId: string | null;
@@ -74,24 +94,40 @@ export function ConnectionShareEditor({
   onUnshare: (spaceId: string) => void;
   /** In « Tous les espaces », where « cet espace » is no space on screen: the spaces are named. */
   spaceNameOf?: (spaceId: string | null) => string | undefined;
+  /** Where the owner reads the audience from: a space's door (`packageId` set) or the account's. */
+  audienceDoor: { packageId?: string; orgId: string | null; spaceId: string | null };
 }) {
-  const { t } = useTranslation("settings");
+  const { t, i18n } = useTranslation("settings");
   const named = (plain: string, naming: string, spaceId: string | null) => {
     const space = spaceNameOf?.(spaceId);
     return space ? t(naming, { space }) : t(plain);
   };
   const [open, setOpen] = useState(false);
-  // `null`: the popover shows what is stored. Reset each time it opens.
+  // `null`: the dialog shows what is stored. Reset each time it opens.
   const [draft, setDraft] = useState<TeamReachAccess | null>(null);
+  const ownerDialog = canShare && scope !== "space";
+  const sharedAnywhere = access.all_team_spaces || access.space_ids.length > 0;
+  const { data: audience } = useConnectionAudience(
+    connectionId,
+    audienceDoor,
+    ownerDialog && (open || sharedAnywhere),
+  );
+  const lng = i18n.resolvedLanguage ?? i18n.language;
   const gate = useNarrowingGate(
     access,
     targets,
-    // A refusal keeps the popover and its draft open, as the client and package dialogs do.
+    // A refusal keeps the dialog and its draft open, as the client and package dialogs do.
     async (next: TeamReachAccess) => {
       await onAccessChange(next);
       setOpen(false);
     },
-    { consequence: t("integration.connection.share.narrowing"), draft: draft ?? access },
+    {
+      consequence: t("integration.connection.share.narrowing"),
+      // Who loses it, not only where: a person still reached through another space keeps it.
+      noteOf: (next) =>
+        audience ? audienceLeavingText(t, lng, audienceLeaving(audience, access, next)) : null,
+      draft: draft ?? access,
+    },
   );
 
   if (canShare && scope === "space") {
@@ -131,49 +167,55 @@ export function ConnectionShareEditor({
 
   if (canShare) {
     const names = targets.filter((s) => sharedSpaceIds.includes(s.id)).map((s) => s.name);
+    const stored = audience ? reachedAudience(audience, access) : null;
     return (
       <>
-        <Popover
-          open={open}
-          onOpenChange={(next) => {
-            setOpen(next);
-            if (next) {
-              setDraft(null);
-            }
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 max-w-full min-w-0 justify-start gap-1 px-1.5 text-xs font-normal"
+          disabled={pending}
+          title={names.join(", ") || t("integration.connection.share.help")}
+          onClick={() => {
+            setDraft(null);
+            setOpen(true);
           }}
+          data-testid={`share-editor-${connectionId}`}
         >
-          <PopoverTrigger
-            render={
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 max-w-full min-w-0 justify-between gap-1 px-1.5 text-xs font-normal"
-                disabled={pending}
-                title={names.join(", ") || t("integration.connection.share.help")}
-                data-testid={`share-editor-${connectionId}`}
-              />
-            }
-          >
-            <span className="truncate">
-              {reachSummaryText(t, access, t("integration.connection.share.none"))}
-            </span>
-            <ChevronsUpDown className="shrink-0 opacity-50" />
-          </PopoverTrigger>
-          <PopoverContent className="flex w-80 flex-col gap-3 p-3" align="start">
-            <ConnectionAccessForm
-              connectionId={connectionId}
-              stored={access}
-              draft={draft ?? access}
-              onDraftChange={setDraft}
-              targets={targets}
-              shareableSpaceIds={shareableSpaceIds}
-              canShareAllTeamSpaces={canShareAllTeamSpaces}
-              pending={pending}
-              error={gate.error}
-              onSave={gate.request}
-            />
-          </PopoverContent>
-        </Popover>
+          {/* « Toute l'organisation » is said in words alone, the dialog draws its faces: a
+              fixed-width cell holds two faces and a count, not the faces and that sentence. */}
+          {stored && !stored.wholeOrg && (
+            <AudienceStack summary={stored} max={2} testId={`share-audience-${connectionId}`} />
+          )}
+          <span className="truncate">
+            {stored
+              ? audienceCountText(t, stored, t("integration.connection.share.none"))
+              : reachSummaryText(t, access, t("integration.connection.share.none"))}
+          </span>
+        </Button>
+        <Modal
+          open={open}
+          onClose={() => setOpen(false)}
+          preventClose={pending}
+          title={t("integration.connection.share.title", { name })}
+          description={t("integration.connection.share.help")}
+          className="sm:max-w-lg"
+        >
+          <ConnectionAccessForm
+            connectionId={connectionId}
+            stored={access}
+            draft={draft ?? access}
+            onDraftChange={setDraft}
+            targets={targets}
+            shareableSpaceIds={shareableSpaceIds}
+            canShareAllTeamSpaces={canShareAllTeamSpaces}
+            pending={pending}
+            error={gate.error}
+            onSave={gate.request}
+            onCancel={() => setOpen(false)}
+            audience={audience}
+          />
+        </Modal>
         {gate.confirm}
       </>
     );
@@ -223,11 +265,12 @@ export function ConnectionShareEditor({
 }
 
 /**
- * The owner's popover body: the draft on the reach editor, then « Enregistrer », which hands the
- * whole access to `onSave`. Under « Tous les espaces d'équipe » every team space is ticked and
- * locked; leaving it ticks the stored choices and the team spaces the owner may share into, and a
- * space it may not share into and does not hold stays unticked and disabled. The caller holds the
- * draft.
+ * The owner's dialog body: the draft on the reach editor, then « Enregistrer », which hands the
+ * whole access to `onSave`: « Vous uniquement », « Toute l'organisation » (every team space, the
+ * axis only an organization administrator turns on for an org-scoped connection) or « Espaces
+ * choisis ». Leaving the axis for the chosen spaces ticks the stored choices and the team spaces the
+ * owner may share into; a space it may not share into and does not hold stays unticked and
+ * disabled. The caller holds the draft.
  */
 export function ConnectionAccessForm({
   connectionId,
@@ -240,6 +283,8 @@ export function ConnectionAccessForm({
   pending,
   error,
   onSave,
+  onCancel,
+  audience,
 }: {
   connectionId: string;
   stored: TeamReachAccess;
@@ -252,57 +297,80 @@ export function ConnectionAccessForm({
   /** The server's refusal of the last save, shown beneath the picker. */
   error?: string | null;
   onSave: (next: TeamReachAccess) => void;
+  onCancel: () => void;
+  /** The people each space holds; absent while it is read, when the form says nothing of them. */
+  audience?: ConnectionAudience;
 }) {
-  const { t } = useTranslation(["settings", "common"]);
+  const { t, i18n } = useTranslation(["settings", "common"]);
+  const lng = i18n.resolvedLanguage ?? i18n.language;
+  // Leaving a stored axis takes no right: coming back to it restores what is stored.
+  const allLocked = !canShareAllTeamSpaces && !stored.all_team_spaces;
   // A stored share stays editable: withdrawing it, or keeping it, adds nothing.
   const refusedOf = (spaceId: string) =>
     !shareableSpaceIds.includes(spaceId) && !stored.space_ids.includes(spaceId);
   return (
-    <>
-      <p className="text-muted-foreground text-xs">{t("integration.connection.share.help")}</p>
+    <FormBody
+      onCancel={onCancel}
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSave(draft);
+      }}
+      isPending={pending}
+      error={error}
+      submitLabel={t("btn.save", { ns: "common" })}
+      submitDisabled={pending || sameAccess(draft, stored)}
+      submitTestId={`share-save-${connectionId}`}
+      formProps={{ className: "flex flex-col gap-4", "data-testid": `share-form-${connectionId}` }}
+    >
       <ReachEditor
         team={{
-          all: draft.all_team_spaces,
-          // Leaving a stored axis takes no right: coming back to it restores what is stored.
-          onAllChange:
-            canShareAllTeamSpaces || stored.all_team_spaces
-              ? (all) => onDraftChange(accessAfterAxis(draft, stored, all, shareableSpaceIds))
-              : undefined,
-          allHelp: t("integration.connection.share.allSummary"),
-          rows: targets.map((space) => ({
-            space,
-            ...chosenSpaceRow(draft, space.id),
+          modes: {
+            value: reachMode(draft),
+            onChange: (mode) =>
+              onDraftChange(accessAfterMode(draft, stored, mode, shareableSpaceIds)),
+            own: { label: t("integration.connection.share.none") },
+            allHelp: t(
+              allLocked
+                ? "integration.connection.share.allReserved"
+                : "integration.connection.share.allSummary",
+            ),
+            allLocked,
+          },
+          rows: targets.map((space) => {
             // Under the axis the connection is shared there whatever the owner may add.
-            ...(!draft.all_team_spaces &&
-              refusedOf(space.id) && {
-                disabled: true,
-                description: t("integration.connection.share.notShareable"),
+            const refused = !draft.all_team_spaces && refusedOf(space.id);
+            const people = audience?.spaces.find((entry) => entry.id === space.id);
+            const lines = [
+              people && (
+                <span key="people" className="flex items-center gap-1.5">
+                  <AudienceStack summary={spaceSummary(people)} max={ROW_NAMES} />
+                  <span>{spaceAudienceText(t, lng, people)}</span>
+                </span>
+              ),
+              refused && (
+                <span key="refused">{t("integration.connection.share.notShareable")}</span>
+              ),
+            ].filter(Boolean);
+            return {
+              space,
+              ...chosenSpaceRow(draft, space.id),
+              ...(refused && { disabled: true }),
+              ...(lines.length > 0 && {
+                description: lines,
               }),
-          })),
+            };
+          }),
           onToggle: (spaceId, checked) => onDraftChange(accessAfterToggle(draft, spaceId, checked)),
           disabled: pending,
           testId: `share-target-${connectionId}`,
         }}
       />
-      {error && (
-        <p
-          className="text-destructive text-xs"
-          role="alert"
-          data-testid={`share-error-${connectionId}`}
-        >
-          {error}
-        </p>
+      {audience && (
+        <AudienceLine
+          summary={reachedAudience(audience, draft)}
+          testId={`share-audience-line-${connectionId}`}
+        />
       )}
-      <Button
-        type="button"
-        size="sm"
-        className="self-end"
-        disabled={pending || sameAccess(draft, stored)}
-        onClick={() => onSave(draft)}
-        data-testid={`share-save-${connectionId}`}
-      >
-        {t("btn.save", { ns: "common" })}
-      </Button>
-    </>
+    </FormBody>
   );
 }

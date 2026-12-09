@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import { audiencePlan, type AudienceInput, type AudienceSpace } from "../audience-spaces.ts";
+import {
+  audiencePlan,
+  homeOnlyEdits,
+  packageMode,
+  type AudienceInput,
+  type AudienceSpace,
+} from "../audience-spaces.ts";
 import { reachNarrowing } from "../reach-narrowing.ts";
 import type { LibraryPackageItem, LibraryPlacement } from "../../hooks/use-library.ts";
 import type { ReachAxes } from "../reach-axes.ts";
@@ -422,5 +428,30 @@ describe("a system package leaving « Tous les espaces d'équipe »", () => {
 
   it("names, before saving, the spaces it held only through the offer", () => {
     expect(narrowingOf(plan).teamSpaceIds).toEqual([ON, OFF]);
+  });
+});
+
+describe("the team spaces' mode", () => {
+  it("stands on the offer, on the spaces beyond the home that run the package, or on its home alone", () => {
+    expect(packageMode(planOf(offeredToTeams(), { choice: EVERYONE }))).toBe("all");
+    expect(packageMode(planOf(SHARED_ON))).toBe("chosen");
+    expect(packageMode(planOf(pkg()))).toBe("own");
+  });
+
+  it("« {home} uniquement » leaving the offer removes what it kept, on or off, and the save names none", () => {
+    const left = planOf(offeredToTeams(), { choice: PERSONAL });
+    const edits = homeOnlyEdits(left.rows);
+    expect(edits).toEqual({ removals: [ON, OFF], offs: [] });
+    const done = planOf(offeredToTeams(), { choice: PERSONAL, removals: new Set(edits.removals) });
+    expect(packageMode(done)).toBe("own");
+    expect(done.access?.space_ids).toEqual([]);
+    expect(done.access?.all_team_spaces).toBe(false);
+  });
+
+  it("« {home} uniquement » withdraws a shared space", () => {
+    const edits = homeOnlyEdits(planOf(SHARED_ON).rows);
+    expect(edits.removals).toEqual([ON]);
+    const done = planOf(SHARED_ON, { removals: new Set(edits.removals) });
+    expect(packageMode(done)).toBe("own");
   });
 });

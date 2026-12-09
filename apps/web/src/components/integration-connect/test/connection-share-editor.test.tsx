@@ -3,7 +3,7 @@
 /**
  * The share editor reports one space per action: `onShare(spaceId)` or `onUnshare(spaceId)`. The
  * caller decides which controls a row gets from its `allowed_actions`, and the editor lists the
- * `targets` it is given without filtering them. Covered here: what the owner's popover hands its
+ * `targets` it is given without filtering them. Covered here: what the owner's dialog hands its
  * team-space picker (`reach-editor.test.tsx` covers the editor itself), a
  * space-scoped row's single toggle, a governor's "remove from this space", a plain member's read
  * only state, and the scope badge.
@@ -30,6 +30,8 @@ type Props = Parameters<typeof ConnectionShareEditor>[0];
 
 const base: Props = {
   connectionId: CONN,
+  name: "Compte de Léa",
+  audienceDoor: { packageId: "@acme/gmail", orgId: "org_1", spaceId: HERE },
   scope: "org",
   rowSpaceId: null,
   hereSpaceId: HERE,
@@ -51,7 +53,10 @@ const base: Props = {
   onUnshare: () => {},
 };
 
-/** The editor's controls by test id: the popover's items live in its children, which a static render drops. */
+/**
+ * The editor's controls by test id: the dialog's items live in its children, which a static render
+ * drops.
+ */
 function controls(props: Props): Map<string, TestIdProps> {
   let items = new Map<string, TestIdProps>();
   function Probe() {
@@ -104,8 +109,10 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
     expect([...found.keys()].filter((id) => id.startsWith(`${PICKER}-s`))).toHaveLength(2);
   });
 
-  it("only offers organization consent when the server allows it", () => {
-    expect(controls({ ...base, canShareAllTeamSpaces: false }).has(`${PICKER}-all`)).toBe(false);
+  it("only offers « Toute l'organisation » when the server allows it, and says who may", () => {
+    const refused = { ...base, canShareAllTeamSpaces: false };
+    expect(controls(refused).get(`${PICKER}-all`)?.disabled).toBe(true);
+    expect(controls(base).get(`${PICKER}-all`)?.disabled).toBeFalsy();
     expect(controls({ ...base, pending: true }).get(`${PICKER}-axis`)?.disabled).toBe(true);
   });
 
@@ -126,15 +133,14 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
     );
   });
 
-  it("ticks and locks every space while the stored team axis covers them all", () => {
+  it("stands on « Toute l'organisation » while the stored team axis covers every space, the list hidden", () => {
     const found = controls({
       ...base,
       access: { all_team_spaces: true, space_ids: [] },
       sharedSpaceIds: [HERE, "spc_other"],
     });
     expect(found.get(`${PICKER}-axis`)?.value).toBe("all");
-    for (const id of [HERE, "spc_other"])
-      expect(found.get(`${PICKER}-${id}`)).toMatchObject({ checked: true, disabled: true });
+    for (const id of [HERE, "spc_other"]) expect(found.has(`${PICKER}-${id}`)).toBe(false);
   });
 
   it("leaves removing a space enabled under a lock: the owner's edits ignore it", () => {
@@ -178,6 +184,7 @@ describe("ConnectionAccessForm — the owner's draft", () => {
           canShareAllTeamSpaces: true,
           pending: false,
           onSave: (next) => saved.push(next),
+          onCancel: () => {},
           ...over,
         }),
       );
@@ -198,6 +205,7 @@ describe("ConnectionAccessForm — the owner's draft", () => {
         canShareAllTeamSpaces
         pending={false}
         onSave={() => {}}
+        onCancel={() => {}}
         {...over}
       />,
     );
@@ -205,20 +213,30 @@ describe("ConnectionAccessForm — the owner's draft", () => {
   const choose = (tree: Map<string, TestIdProps>, axis: string) =>
     (tree.get(`${PICKER}-axis`)?.onValueChange as (value: string) => void)(axis);
 
-  it("empties the chosen list under « Tous les espaces d'équipe »", () => {
+  it("empties the chosen list under « Toute l'organisation », and under « Vous uniquement »", () => {
     const { tree, drafts } = form();
     choose(tree, "all");
-    expect(drafts).toEqual([{ all_team_spaces: true, space_ids: [] }]);
+    choose(tree, "own");
+    expect(drafts).toEqual([
+      { all_team_spaces: true, space_ids: [] },
+      { all_team_spaces: false, space_ids: [] },
+    ]);
   });
 
-  it("ticks and locks every space under the axis, with no refusal and nothing a tick can write", () => {
+  it("stands on « Vous uniquement » with nothing shared, its list hidden; « Espaces choisis » leaves the draft as it stands", () => {
+    const none = { all_team_spaces: false, space_ids: [] };
+    const { tree, drafts } = form({ stored: none, draft: none });
+    expect(tree.get(`${PICKER}-axis`)?.value).toBe("own");
+    expect(tree.has(`${PICKER}-${HERE}`)).toBe(false);
+    choose(tree, "chosen");
+    expect(drafts).toEqual([none]);
+  });
+
+  it("hides the spaces under the axis, with no refusal", () => {
     const axis = { all_team_spaces: true, space_ids: [] };
-    const { tree, drafts } = form({ stored: STORED, draft: axis, shareableSpaceIds: [HERE] });
-    for (const id of [HERE, "spc_other"])
-      expect(tree.get(`${PICKER}-${id}`)).toMatchObject({ checked: true, disabled: true });
+    const { tree } = form({ stored: STORED, draft: axis, shareableSpaceIds: [HERE] });
+    for (const id of [HERE, "spc_other"]) expect(tree.has(`${PICKER}-${id}`)).toBe(false);
     expect(formHtml({ draft: axis, shareableSpaceIds: [HERE] })).not.toContain(REASON);
-    (tree.get(`${PICKER}-spc_other`)?.onCheckedChange as (v: boolean) => void)(false);
-    expect(drafts.every((draft) => draft.space_ids.length === 0)).toBe(true);
   });
 
   it("leaving a stored axis ticks every team space it reached", () => {
@@ -253,7 +271,11 @@ describe("ConnectionAccessForm — the owner's draft", () => {
     expect(stuck.tree.get(`${PICKER}-axis`)?.disabled).toBeFalsy();
     choose(stuck.tree, "chosen");
     expect(stuck.drafts).toEqual([{ all_team_spaces: false, space_ids: [HERE, "spc_other"] }]);
-    expect(form({ canShareAllTeamSpaces: false }).tree.get(`${PICKER}-axis`)).toBeUndefined();
+    const refused = form({ canShareAllTeamSpaces: false }).tree;
+    expect(refused.get(`${PICKER}-all`)?.disabled).toBe(true);
+    expect(formHtml({ canShareAllTeamSpaces: false })).toContain(
+      i18n.t("settings:integration.connection.share.allReserved"),
+    );
   });
 
   it("states the draft with a space ticked", () => {
@@ -269,17 +291,15 @@ describe("ConnectionAccessForm — the owner's draft", () => {
     );
     expect(refused).toBe(i18n.t("error.connectionPinned", { ns: "agents" }));
     const wider = { all_team_spaces: false, space_ids: [HERE, "spc_other"] };
-    const { tree } = form({ draft: wider, error: refused });
-    expect(tree.get(`share-error-${CONN}`)?.children).toBe(refused);
+    expect(formHtml({ draft: wider, error: refused })).toContain(refused!);
     expect(await refusalOf(async () => {}, wider)).toBeNull();
   });
 
   it("keeps the draft and shows the server's refusal beneath it", () => {
     const wider = { all_team_spaces: false, space_ids: [HERE, "spc_other"] };
-    const { tree } = form({ draft: wider, error: "Connexion épinglée" });
-    expect(tree.get(`share-error-${CONN}`)?.children).toBe("Connexion épinglée");
-    expect(tree.get(`${PICKER}-spc_other`)?.checked).toBe(true);
-    expect(form({ draft: wider }).tree.has(`share-error-${CONN}`)).toBe(false);
+    expect(formHtml({ draft: wider, error: "Connexion épinglée" })).toContain("Connexion épinglée");
+    expect(form({ draft: wider, error: "x" }).tree.get(`${PICKER}-spc_other`)?.checked).toBe(true);
+    expect(formHtml({ draft: wider })).not.toContain("Connexion épinglée");
   });
 
   it("saves the draft, held while it states what is stored", () => {
@@ -289,8 +309,72 @@ describe("ConnectionAccessForm — the owner's draft", () => {
     const reordered = form({ stored: both, draft: wider });
     expect(reordered.tree.get(`share-save-${CONN}`)?.disabled).toBe(true);
     const { tree, saved } = form({ draft: wider });
-    (tree.get(`share-save-${CONN}`)?.onClick as () => void)();
+    (tree.get(`share-form-${CONN}`)?.onSubmit as (e: { preventDefault: () => void }) => void)({
+      preventDefault() {},
+    });
     expect(saved).toEqual([wider]);
+  });
+});
+
+describe("ConnectionAccessForm — the people the draft reaches", () => {
+  const alice = { id: "u_alice", name: "Alice" };
+  const bob = { id: "u_bob", name: "Bob" };
+  const AUDIENCE = {
+    object: "connection_audience" as const,
+    spaces: [
+      { id: HERE, open: true, member_count: 4, people: [alice, bob] },
+      { id: "spc_other", open: false, member_count: 3, people: [alice, bob] },
+    ],
+  };
+  const html = (draft: TeamReachAccess, audience?: typeof AUDIENCE) =>
+    render(
+      <ConnectionAccessForm
+        connectionId={CONN}
+        stored={{ all_team_spaces: false, space_ids: [] }}
+        draft={draft}
+        onDraftChange={() => {}}
+        targets={base.targets}
+        shareableSpaceIds={base.shareableSpaceIds}
+        canShareAllTeamSpaces
+        pending={false}
+        onSave={() => {}}
+        onCancel={() => {}}
+        audience={audience}
+      />,
+    );
+
+  it("names and stacks who each space holds, an open one counted like any other", () => {
+    const out = html({ all_team_spaces: false, space_ids: ["spc_other"] }, AUDIENCE);
+    expect(out).toContain("Alice, Bob et 2 autres");
+    expect(out).toContain("Alice, Bob et 1 autre");
+    expect(out).not.toContain("Tous les membres de l'organisation");
+    // One stack per space row, Alice first in each, and the draft's own under the list.
+    expect(out.match(/font-semibold">A<\/span>/g)?.length).toBe(3);
+  });
+
+  it("counts the draft's people once and names those the owner may see", () => {
+    const out = html({ all_team_spaces: false, space_ids: ["spc_other"] }, AUDIENCE);
+    expect(out).toContain("Accessible à 3 personnes en plus de vous");
+    expect(out).toContain("Alice, Bob et 1 autre");
+  });
+
+  it("says the whole organization under the axis alone; an open space counts everyone and says the future members", () => {
+    expect(html({ all_team_spaces: true, space_ids: [] }, AUDIENCE)).toContain(
+      "Accessible à toute l'organisation",
+    );
+    const open = html({ all_team_spaces: false, space_ids: [HERE] }, AUDIENCE);
+    expect(open).not.toContain("Accessible à toute l'organisation");
+    expect(open).toContain("Accessible à 4 personnes en plus de vous");
+    expect(open).toContain(i18n.t("settings:integration.connection.audience.reachesOpen"));
+    expect(html({ all_team_spaces: false, space_ids: [] }, AUDIENCE)).toContain(
+      "Accessible à vous uniquement",
+    );
+  });
+
+  it("says nothing of people while the audience is read", () => {
+    const out = html({ all_team_spaces: false, space_ids: ["spc_other"] }, undefined);
+    expect(out).not.toContain("Accessible à");
+    expect(out).not.toContain("3 autres membres");
   });
 });
 

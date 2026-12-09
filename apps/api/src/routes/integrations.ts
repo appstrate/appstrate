@@ -226,6 +226,7 @@ import {
   shareConnection,
   unshareConnection,
 } from "../services/connection-shares.ts";
+import { connectionAudience } from "../services/connection-audience.ts";
 import {
   getOrgDefault,
   upsertOrgDefault,
@@ -2222,6 +2223,13 @@ export function createIntegrationsRouter() {
       const body = await readJsonBody(c, teamReachAccessSchema);
       return c.json(await applyConnectionAccess(c, spaceEdit(c), readConnectionId(c), body));
     },
+  );
+
+  router.get(
+    "/:packageId{@[^/]+/[^/]+}/connections/:connectionId/audience",
+    requirePermission("integrations", "connect"),
+    async (c) =>
+      c.json(await connectionAudience({ ...spaceEdit(c), connectionId: readConnectionId(c) })),
   );
 
   router.put(

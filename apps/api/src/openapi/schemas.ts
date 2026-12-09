@@ -3730,6 +3730,47 @@ export const schemas = {
     space_ids:
       "The team spaces shared one by one (`spc_…`): unique (a repeat is a 400), empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A share the credential cannot name is not listed in a read, and is kept by a write while the team axis stays off.",
   }),
+  ConnectionAudience: {
+    type: "object",
+    description:
+      "Who a connection reaches, for its owner: each team space the owner may share it into or already shares it into (and, when the owner may turn `all_team_spaces` on, every team space its minting OAuth client reaches), with how many people reach it besides the owner. A space names, in that space alone, the people `GET /api/spaces/{id}/members` would show the owner there (`space-members:read` for an explicit member, `members:read` on top for an implicit one): nothing ties a person of one space to a person of another, so a total over several spaces is exact only when every person is named or one space is reached. Spaces the credential may not name are left out.",
+    required: ["object", "spaces"],
+    properties: {
+      object: { type: "string", enum: ["connection_audience"] },
+      spaces: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["id", "open", "member_count", "people"],
+          properties: {
+            id: { type: "string", description: "The team space (`spc_…`)." },
+            open: {
+              type: "boolean",
+              description:
+                "Every member of the organization reaches the space (`visibility: open`), present and future.",
+            },
+            member_count: {
+              type: "integer",
+              description:
+                "How many people reach the space besides the owner today; an open space counts every member of the organization.",
+            },
+            people: {
+              type: "array",
+              description: "Those of them the owner may see in this space.",
+              items: {
+                type: "object",
+                required: ["id", "name"],
+                properties: {
+                  id: { type: "string", description: "The user id." },
+                  name: { type: "string", description: "Name, else e-mail." },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
   PackageAccess: (() => {
     const access = reachAccessSchema({
       ...REACH_ACCESS_TEXT,

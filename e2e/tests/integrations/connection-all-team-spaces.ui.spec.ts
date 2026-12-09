@@ -24,10 +24,11 @@ test("an owner shares a connection with every team space from their connections 
       new URL(r.url()).pathname === `/api/me/connections/${connectionId}/access`,
   );
   await page.getByTestId(`share-target-${connectionId}-all`).click();
-  // The popover edits a draft: nothing is written until « Enregistrer ».
+  // The dialog edits a draft: nothing is written until « Enregistrer ».
   await page.getByTestId(`share-save-${connectionId}`).click();
   const response = await shared;
   expect(response.status()).toBe(200);
   expect(response.request().postDataJSON()).toEqual({ all_team_spaces: true, space_ids: [] });
-  await expect(editor).toHaveText("Tous les espaces d'équipe");
+  // The team axis is said in words alone, without faces.
+  await expect(editor).toHaveText("Toute l'organisation");
 });

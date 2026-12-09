@@ -53,7 +53,7 @@ function props(o: Partial<Props> = {}): Props {
     offerEditable: true,
     hint: () => "hint",
     onPersonalChange: () => {},
-    onAllChange: () => {},
+    onModeChange: () => {},
     onToggle: () => {},
     onMarkRemoval: () => {},
     ...o,
@@ -138,10 +138,14 @@ describe("AudienceReach", () => {
     expect(html({ plan: { ...props().plan, offerShown: false } })).not.toContain(
       "audience-personal",
     );
-    expect(controls({ offerEditable: false }).get("audience-space-axis")).toBeUndefined();
+    // A reader who may not offer still sees where the modes stand, the offer locked.
+    const chosen = controls({ offerEditable: false });
+    expect(chosen.get("audience-space-axis")?.value).toBe("chosen");
+    expect(chosen.get("audience-space-all")?.disabled).toBe(true);
     const offered = controls({ offerEditable: false, plan: { ...props().plan, chosen: EVERYONE } });
-    // A reader who may not offer still sees the axis where it stands.
-    expect(offered.get("audience-space-axis")).toMatchObject({ value: "all", disabled: true });
+    expect(offered.get("audience-space-axis")?.value).toBe("all");
+    for (const mode of ["own", "chosen"])
+      expect(offered.get(`audience-space-${mode}`)?.disabled).toBe(true);
     expect(controls({ offerEditable: false }).get("audience-personal")?.disabled).toBe(true);
     expect(controls().get("audience-personal")?.disabled).toBeFalsy();
   });
@@ -265,5 +269,42 @@ describe("AudienceReach owner row", () => {
     const foreign = render(<AudienceReach {...personal({ home: { ...me, access: "none" } })} />);
     expect(foreign).toContain(OWNER);
     expect(foreign).not.toContain(settingsFr["packages.homePersonal"]);
+  });
+});
+
+describe("AudienceReach modes", () => {
+  const HOME = space("spc_home", { home: true, after: "active", verb: null });
+  const homeOnly = { ...props().plan, rows: [HOME, space("spc_live")] };
+
+  it("names its home first: « {home} uniquement », else « Son espace seulement »", () => {
+    expect(html({ home: undefined })).toContain(settingsFr["reach.summary.homeOnly"]);
+    const named = html({
+      home: {
+        ...{ id: "spc_home", name: "Studio", personal: false, icon: null, color: null },
+        ...{ isDefault: false, access: "member" as const },
+      },
+    });
+    expect(named).toContain("Studio uniquement");
+  });
+
+  it("stands on its home alone when no space beyond it runs the package, on the chosen ones otherwise", () => {
+    expect(controls({ plan: homeOnly }).get("audience-space-axis")?.value).toBe("own");
+    expect(controls().get("audience-space-axis")?.value).toBe("chosen");
+    expect(
+      controls({ plan: { ...props().plan, chosen: EVERYONE } }).get("audience-space-axis")?.value,
+    ).toBe("all");
+  });
+
+  it("says why it cannot come back to its home alone when a space stays on whatever the reader does", () => {
+    const stuck = { ...homeOnly, rows: [HOME, space("spc_kept", { after: "active", verb: null })] };
+    expect(controls({ plan: stuck }).get("audience-space-own")?.disabled).toBe(true);
+    expect(html({ plan: stuck })).toContain(settingsFr["reach.mode.ownBlocked"]);
+    expect(controls({ plan: homeOnly }).get("audience-space-own")?.disabled).toBeFalsy();
+  });
+
+  it("has no modes for a package the deployment activates everywhere", () => {
+    const tree = controls({ plan: { ...props().plan, offerShown: false } });
+    expect(tree.has("audience-space-axis")).toBe(false);
+    expect(tree.has("audience-space-spc_live")).toBe(true);
   });
 });

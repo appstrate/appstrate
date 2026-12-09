@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// « Accès » on the shared reach editor: the offer's personal axis, the team axis and, per team
-// space, the checkbox with the note that says what the tick cannot (waiting for members, removed
-// on save, locked, what an agent misses). The home is its section's first row: who edits the
-// package, and the link to the home's members.
+// « Accès » on the shared reach editor: the offer's personal axis, the team spaces in three modes
+// (its home alone, the whole organization, the chosen ones) and, per team space, the checkbox
+// with the note that says what the tick cannot (waiting for members, removed on save, locked,
+// what an agent misses). The home is its section's first row: who edits the package, and the
+// link to the home's members.
 
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -14,10 +15,17 @@ import { HereBadge } from "../here-badge";
 import { ReachEditor } from "../reach-editor";
 import type { SpaceListed } from "../space-name";
 import { spaceLabel } from "../../lib/space-label";
+import { homeOnlyText } from "../../lib/reach-summary";
 import { homeOwnerKind } from "../../lib/package-owner";
 import { isOwnPersonalSpace } from "../../lib/own-personal-space";
 import { ACTIVATION_REFUSAL_KEY } from "../../lib/catalogue-gates";
-import { runs, type AudiencePlan, type AudienceSpaceRow } from "../../lib/audience-spaces";
+import {
+  packageMode,
+  runs,
+  type AudiencePlan,
+  type AudienceSpaceRow,
+} from "../../lib/audience-spaces";
+import type { ReachMode } from "../../lib/reach-axes";
 
 /** The home as the reader's listing draws it. */
 export type HomeListed = SpaceListed & { isDefault: boolean; access: "member" | "none" };
@@ -40,7 +48,7 @@ export function AudienceReach({
   offerEditable,
   hint,
   onPersonalChange,
-  onAllChange,
+  onModeChange,
   onToggle,
   onMarkRemoval,
 }: {
@@ -60,7 +68,8 @@ export function AudienceReach({
   /** A line under a space the package will run in (what an agent still misses there). */
   hint?: (spaceId: string) => string | null;
   onPersonalChange: (all: boolean) => void;
-  onAllChange: (all: boolean) => void;
+  /** « {home} uniquement », « Toute l'organisation » or « Espaces choisis » picked. */
+  onModeChange: (mode: ReachMode) => void;
   onToggle: (spaceId: string, active: boolean) => void;
   /** Marks (`true`) or unmarks a removable placement for removal at save. */
   onMarkRemoval: (spaceId: string, marked: boolean) => void;
@@ -86,6 +95,10 @@ export function AudienceReach({
     if (row.write === "remove") return t("audience.space.removedOnSave", { context: type });
     return refusal ?? (runs(row.after) ? (hint?.(row.id) ?? null) : null);
   };
+  // A space the reader can neither switch off nor remove keeps the package beyond its home.
+  const stuck =
+    !plan.chosen.all_team_spaces &&
+    plan.rows.some((row) => !row.home && row.checked && !row.verb && !row.removable);
   const allHelp = [
     t("audience.teams.allSummary", { context: type }),
     plan.switchedOff > 0 &&
@@ -121,10 +134,21 @@ export function AudienceReach({
       }
       team={{
         title: t("reach.team.title"),
-        // Where the axis stands, for a reader who cannot move it too.
-        all: plan.offerShown && plan.chosen.all_team_spaces,
-        onAllChange: plan.offerShown && offerEditable ? onAllChange : undefined,
-        allHelp,
+        // A package the deployment activates everywhere takes no offer: its spaces alone.
+        modes: plan.offerShown
+          ? {
+              value: packageMode(plan),
+              onChange: onModeChange,
+              own: {
+                label: homeOnlyText(t, home ?? null),
+                blocked: stuck ? t("reach.mode.ownBlocked") : undefined,
+              },
+              allHelp,
+              allLocked: !offerEditable,
+              // Each space keeps its own switch under the offer.
+              rowsUnderAll: true,
+            }
+          : undefined,
         disabled,
         onToggle,
         testId: "audience-space",

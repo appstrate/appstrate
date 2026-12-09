@@ -18,19 +18,22 @@ import {
   reachesEverySpace,
 } from "../../lib/integration-clients";
 import {
-  accessAfterAxis,
+  accessAfterMode,
   accessAfterToggle,
   chosenSpaceRow,
+  reachMode,
   sameAccess,
   type ReachAccess,
 } from "../../lib/reach-axes";
+import { homeOnlyText } from "../../lib/reach-summary";
 import { useIntegrationHome, type IntegrationHome } from "./use-integration-home";
 
 /**
  * « Gérer l'accès… » of one OAuth client: the personal spaces (none or all) and the team spaces
- * (every one, ticked and locked, or those chosen) it serves, its integration's owner space first in
- * its section, ticked and locked (none for a platform integration), saved as one `PUT .../access` and
- * confirmed first when it narrows. Both axes of the organization are
+ * (its integration's home alone, the whole organization, or those chosen) it serves, its
+ * integration's owner space first in its section, ticked and locked (none for a platform
+ * integration), saved as one `PUT .../access` and confirmed first when it narrows. Both axes of
+ * the organization are
  * `org-integrations:configure`'s; the chosen team spaces are the integration's governor's alone.
  * The dialog holds the draft and reads the integration's home; the form renders them.
  */
@@ -170,11 +173,15 @@ export function ClientAccessForm({
         }}
         team={{
           title: t("reach.team.title"),
-          all: draft.all_team_spaces,
-          onAllChange: configuresOrg
-            ? (all) => onDraftChange(accessAfterAxis(draft, stored, all, teamSpaceIds))
-            : undefined,
-          allHelp: t("integration.clients.accessDialog.allTeamsSummary"),
+          modes: {
+            value: reachMode(draft),
+            onChange: (mode) => onDraftChange(accessAfterMode(draft, stored, mode, teamSpaceIds)),
+            // No home to fall back on: the client serves no space of its own.
+            own: noHome ? undefined : { label: homeOnlyText(t, team ?? personal ?? null) },
+            allHelp: t("integration.clients.accessDialog.allTeamsSummary"),
+            // Both axes are the organization's.
+            allLocked: !configuresOrg,
+          },
           loading: isLoading,
           disabled: setAccess.isPending,
           note: (defaultLocked || reachesNoSpace) && (

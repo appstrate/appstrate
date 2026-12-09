@@ -10,6 +10,9 @@ export type SubjectAccess = TeamReachAccess & { all_personal_spaces?: boolean };
 /** The two axes of a {@link ReachAccess}, its chosen spaces aside. */
 export type ReachAxes = Omit<ReachAccess, "space_ids">;
 
+/** How a subject reaches team spaces: its own alone, every one (the team axis), or those chosen. */
+export type ReachMode = "own" | "all" | "chosen";
+
 /** No reach beyond the home: neither axis, no space chosen. */
 export const NO_TEAM_ACCESS: TeamReachAccess = { all_team_spaces: false, space_ids: [] };
 export const NO_ACCESS: ReachAccess = { all_personal_spaces: false, ...NO_TEAM_ACCESS };
@@ -75,4 +78,26 @@ export function chosenSpaceRow(access: TeamReachAccess, spaceId: string) {
     checked: access.all_team_spaces || access.space_ids.includes(spaceId),
     disabled: access.all_team_spaces,
   };
+}
+
+/** The mode a team access stands in: the axis, else the chosen spaces, else none beyond its own. */
+export function reachMode(access: TeamReachAccess): ReachMode {
+  if (access.all_team_spaces) return "all";
+  return access.space_ids.length > 0 ? "chosen" : "own";
+}
+
+/**
+ * The draft once a mode is picked. Its own: no axis, nothing chosen. « Toute l'organisation »: the
+ * axis. « Espaces choisis »: leaving the axis starts from what is stored, as unticking it did;
+ * from its own, nothing is ticked yet.
+ */
+export function accessAfterMode<A extends SubjectAccess>(
+  draft: A,
+  stored: SubjectAccess,
+  mode: ReachMode,
+  teamSpaceIds: readonly string[],
+): A {
+  if (mode === "own") return { ...draft, all_team_spaces: false, space_ids: [] };
+  if (mode === "all") return accessAfterAxis(draft, stored, true, teamSpaceIds);
+  return draft.all_team_spaces ? accessAfterAxis(draft, stored, false, teamSpaceIds) : draft;
 }
