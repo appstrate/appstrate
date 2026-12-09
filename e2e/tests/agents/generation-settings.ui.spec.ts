@@ -134,7 +134,11 @@ test("an agent's reasoning level set in the UI persists across a reload and on t
   const agentModel = await apiClient.get(`/agents/${scope}/${name}/model`);
   expect(agentModel.status()).toBe(200);
   const agentModelBody = await agentModel.json();
-  expect(agentModelBody).toEqual({ modelId: null, generation: { reasoning_level: "high" } });
+  expect(agentModelBody).toEqual({
+    modelId: null,
+    generation: { reasoning_level: "high" },
+    organization: { modelId: null, generation: null },
+  });
 
   const placements = await apiClient.get(`/spaces/${spaceId}/packages`);
   expect(placements.status()).toBe(200);
