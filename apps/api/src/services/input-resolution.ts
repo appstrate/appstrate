@@ -61,7 +61,7 @@ export function resolveEffectiveInput(
 
 /**
  * Stored input values (layer 2) as a settings door writes them, at either level: the WHOLE
- * document, pruned to the properties `schema` declares, then validated as a partial layer.
+ * document (at the organization's, the result of the RFC 7396 merge), pruned to the properties `schema` declares, then validated as a partial layer.
  *
  * Pruning, not refusing: the editor form only renders declared properties, so a key naming none is
  * invisible and un-removable there, and the launch form would seed it as caller input on every

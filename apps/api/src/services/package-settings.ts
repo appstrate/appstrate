@@ -8,7 +8,8 @@
  *   generation settings     = the layer naming the model; with none, the space's, else the org's
  *   input values            = per field, the space's, else the organization's
  *   locked inputs           = the space's alone
- *   block user connections  = either level's block, each lifted for its own governor
+ *   block user connections  = either level's block, each lifted for its own governor (SQL only:
+ *                              `userConnectionsBlocked`, `resolvePackageSettings` leaves it out)
  */
 
 import { and, eq, exists, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";

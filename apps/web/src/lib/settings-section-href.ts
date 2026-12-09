@@ -35,12 +35,12 @@ export type IntegrationSettingsSection =
  * Whether a settings section, in « Tous les espaces », says in one sentence that what it holds is
  * set in each space: an agent's connections; an integration's default connection and exceptions
  * (`access`), and its OAuth clients (`authentication`) for a reader who does not configure the
- * organization's (`configuresOrganization`).
+ * organization's (`configuresOrganization`, read only there).
  */
 export function setInEachSpace(
   type: "agent" | "integration",
   section: string,
-  configuresOrganization: boolean,
+  configuresOrganization = false,
 ): boolean {
   if (type === "agent") return section === "connections";
   return section === "access" || (section === "authentication" && !configuresOrganization);

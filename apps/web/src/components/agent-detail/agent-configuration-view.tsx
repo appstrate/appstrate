@@ -59,7 +59,7 @@ export function AgentConfigurationView({
 }) {
   const { t } = useTranslation("agents");
   const { on: overview } = useOverviewMode();
-  const perSpace = overview && setInEachSpace("agent", section, false);
+  const perSpace = overview && setInEachSpace("agent", section);
   const sharedConfigurationProps = {
     packageId,
     inputWrapperOverride,

@@ -62,6 +62,7 @@ import {
   orgModelBody,
   type SettingLevel,
   type SpaceOverride,
+  type ValueOverride,
 } from "../../lib/setting-level";
 
 type OrgSettings = NonNullable<ReturnType<typeof useOrgPackageSettings>["data"]>;
@@ -113,7 +114,7 @@ function InputSettingsSection({
   /** The organization's values, which a space's empty field takes. */
   inherited: Record<string, unknown>;
   /** At the organization's level, per field, the spaces setting their own value. */
-  overriding: Record<string, SpaceOverride[]>;
+  overriding: Record<string, ValueOverride[]>;
   isHistorical?: boolean;
 }) {
   const { t } = useTranslation(["agents"]);

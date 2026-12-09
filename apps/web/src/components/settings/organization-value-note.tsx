@@ -17,7 +17,7 @@ import { OverridesPill } from "./overrides-pill";
  * A setting's note against the other level. At the organization's: the overrides pill, null
  * without overrides, so the slot draws no empty line. In a space setting its own: the
  * organization's value (`organizationValueNote`) with « Rétablir » (`onReset`, absent for a reader
- * who may not write).
+ * who may not write, or on a field the space locks).
  */
 // eslint-disable-next-line react-refresh/only-export-components -- the note's one placement rule
 export function levelNote(

@@ -92,7 +92,7 @@ const ORG_PACKAGE_SETTINGS = {
       required: ["model", "proxy", "run_size", "block_user_connections", "values"],
       additionalProperties: false,
       description:
-        "Per setting, the spaces that set their own value, with that value, ordered by name: for model, proxy, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings, and `values` lists only the input fields some space sets. " +
+        "Per setting, the spaces that set their own value, with that value, ordered by name: for model, proxy, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings: an entry with `value: null` keeps its own generation settings and does not name a model, and `values` lists only the input fields some space sets. " +
         "A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space.",
       properties: {
         model: overridingSpaces,

@@ -52,6 +52,9 @@ export function inheritedName(t: TFunction, inherited: string | null): string {
 /** A space setting its own value, as the organization's settings read lists it (`overrides`). */
 export type SpaceOverride = OrgPackageSettings["overrides"]["model"][number];
 
+/** An input field's override: the space's `locked` comes with its value. */
+export type ValueOverride = OrgPackageSettings["overrides"]["values"][string][number];
+
 type ResetBody = NonNullable<
   operations["resetOrgPackageSpaceSettings"]["requestBody"]
 >["content"]["application/json"];
@@ -78,7 +81,7 @@ export interface OverrideRow {
 }
 
 export function overrideRows(
-  overrides: readonly (SpaceOverride & { locked?: boolean })[],
+  overrides: readonly (SpaceOverride | ValueOverride)[],
   organization: unknown,
   format: (value: unknown) => string,
   same: (a: unknown, b: unknown) => boolean = (a, b) => a === b,
@@ -89,7 +92,7 @@ export function overrideRows(
     label: format(space.value),
     sameAsOrganization: same(space.value, organization),
     canReset: space.can_reset,
-    locked: space.locked === true,
+    locked: "locked" in space && space.locked,
   }));
 }
 

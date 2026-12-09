@@ -250,7 +250,8 @@ export interface ConnectionCaller {
 
 /**
  * Where the owner may share: `integrations:connect` there. `configures`: the spaces where it also
- * holds `integrations:configure`; `configuresOrg`: it holds `org-integrations:configure`.
+ * holds `integrations:configure`; `configuresOrg`: it lifts the organization's block (`configuresOrgIntegrations`: the
+ * permission, on a credential acting org-wide).
  */
 interface ShareTargets {
   spaceIds: string[];

@@ -330,7 +330,7 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
   // alone: the accounts are chosen in each space.
   const agentSection = new URLSearchParams(useLocation().search).get("agentSettings");
   const headingOnly =
-    overview && type === "agent" && !!agentSection && setInEachSpace("agent", agentSection, false);
+    overview && type === "agent" && !!agentSection && setInEachSpace("agent", agentSection);
   return (
     <DetailPageSkeleton
       title={title}

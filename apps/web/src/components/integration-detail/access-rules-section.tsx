@@ -13,7 +13,6 @@ import {
   useSettingLevel,
   useUpdateOrgPackageSettings,
 } from "../../hooks/use-org-package-settings";
-import { setInEachSpace } from "../../lib/settings-section-href";
 import { OrgDefaultSection } from "./org-default-section";
 import { PinManagementSection } from "./pin-management-section";
 
@@ -53,7 +52,7 @@ export function AccessRulesSection({
         <SpaceBlockToggle packageId={packageId} blocked={blocked} imposed={blockedByOrganization} />
       )}
       {scopeSets}
-      {atOrg && setInEachSpace("integration", "access", canWrite) ? (
+      {atOrg ? (
         <p className="text-muted-foreground text-sm" data-testid="connection-rules-per-space">
           {t("integration.config.connectionRulesPerSpace")}
         </p>

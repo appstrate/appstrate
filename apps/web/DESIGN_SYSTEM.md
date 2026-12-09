@@ -264,8 +264,8 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    an integration's default connection and exceptions) is one plain sentence in the mode, saying
    it is set in each space: no picker, no button (`setInEachSpace`, `lib/settings-section-href.ts`;
    the skeleton draws an agent's connections as their heading alone). So are an integration's
-   OAuth clients for a reader without `org-integrations:configure`. Its tool review there reads the
-   organization's own policy.
+   OAuth clients for a reader without `org-integrations:configure`. An integration's tool review in the mode is the
+   organization's own policy, not a space's decisions.
 3. **The band** between the header and the tabs, for a **present state that
    blocks and asks for an act** only: a model missing, an agent switched off
    here (`AgentInactiveAlert`), a schedule the platform disabled. An `Alert`

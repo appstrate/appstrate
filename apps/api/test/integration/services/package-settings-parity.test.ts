@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * ONE definition of "the settings in force", stated twice (`services/package-settings.ts`):
- * `modelInForceSql` / `userConnectionsBlocked` for queries, `resolvePackageSettings` for
- * callers holding both rows. Every pairing of a space row and an organization row below must get
- * the same answer from both, and each level's block must hold unless the caller lifts it.
+ * ONE definition of "the model in force", stated twice (`services/package-settings.ts`):
+ * `modelInForceSql` for queries, `resolvePackageSettings` for callers holding both rows. Every
+ * pairing of a space row and an organization row below must get the same answer from both. The
+ * block is stated once, in SQL (`userConnectionsBlocked`): each level's holds unless lifted.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
@@ -108,6 +108,10 @@ describe("modelInForceSql and resolvePackageSettings agree", () => {
         const fromSql = await sqlSettings(spaceId);
 
         expect(fromSql.modelId).toBe(fromTs.modelId);
+        expect(fromSql.blockedPredicate).toBe(
+          (layers.space?.blockUserConnections || layers.organization?.blockUserConnections) ??
+            false,
+        );
         expect(fromSql.spaceLifted).toBe(layers.organization?.blockUserConnections ?? false);
         expect(fromSql.organizationLifted).toBe(layers.space?.blockUserConnections ?? false);
         expect(fromSql.bothLifted).toBe(false);

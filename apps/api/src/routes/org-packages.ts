@@ -137,7 +137,7 @@ const RESETS: Record<
 };
 
 /** The overriding spaces of one setting, on the wire (an input value's with its `locked`). */
-const wireSpaces = (spaces: (VisibleSpace & { value: unknown; locked?: boolean })[]) =>
+const wireSpaces = <S extends VisibleSpace & { value: unknown }>(spaces: S[]) =>
   spaces.map(({ canReset, ...space }) => ({ ...space, can_reset: canReset }));
 
 /** The one answer of every method: the organization's level, and the spaces overriding it. */
