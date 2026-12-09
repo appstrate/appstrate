@@ -176,7 +176,7 @@ export function RunAgentButton({
       <PendingButton
         variant={variant}
         size={size}
-        className={cn("relative", split && "rounded-r-none", className)}
+        className={cn("relative", className)}
         onClick={handleClick}
         pending={isPending}
         disabled={isDisabled}
@@ -195,7 +195,7 @@ export function RunAgentButton({
   return (
     <>
       {split ? (
-        <ButtonGroup>
+        <ButtonGroup seamless>
           {runButton}
           <PageSpacePicker />
         </ButtonGroup>

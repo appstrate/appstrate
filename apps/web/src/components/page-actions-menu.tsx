@@ -60,7 +60,7 @@ export function PageActionsMenu({
     primary && !primary.hidden ? <PageActionButton action={primary} filled={filled} /> : null;
   const button =
     primaryButton && split === "primary" ? (
-      <ButtonGroup>
+      <ButtonGroup seamless>
         {primaryButton}
         <PageSpacePicker />
       </ButtonGroup>
@@ -78,7 +78,7 @@ export function PageActionsMenu({
       type="button"
       variant="outline"
       size="sm"
-      className={cn(TOOLBAR_ACTION, TOOLBAR_PHONE_ICON, joined && "rounded-r-none")}
+      className={cn(TOOLBAR_ACTION, TOOLBAR_PHONE_ICON)}
       disabled={disabled || keptEmpty}
       data-page-actions-trigger
     >
@@ -105,7 +105,7 @@ export function PageActionsMenu({
   );
   const menuButton =
     menu && joined ? (
-      <ButtonGroup>
+      <ButtonGroup seamless>
         {menu}
         <PageSpacePicker />
       </ButtonGroup>
