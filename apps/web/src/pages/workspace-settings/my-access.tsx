@@ -15,7 +15,7 @@ import type { components } from "../../api/client";
 import { DataTable, type DataColumn } from "../../components/data-table";
 import { MyAccessSkeleton } from "../../components/loading-skeletons";
 import { EmptyState, ErrorState } from "../../components/page-states";
-import { PermissionMark } from "../../components/permission-mark";
+import { usePermissionMatrixGroups } from "../../components/permission-matrix-groups";
 import { PermissionMatrix } from "../../components/permission-matrix";
 import { SettingsGroup } from "../../components/settings/setting-row";
 import { SkeletonLine } from "../../components/skeleton-line";
@@ -31,11 +31,6 @@ import {
   type RoleObject,
 } from "../../hooks/use-roles";
 import { useSpaces } from "../../hooks/use-spaces";
-import {
-  groupPermissionsByResource,
-  permissionLabel,
-  permissionResourceLabel,
-} from "../../lib/permission-labels";
 import { hasFullOrgAccess } from "../../lib/org-role";
 import { spaceLabel } from "../../lib/space-label";
 
@@ -205,33 +200,18 @@ function SpacePermissions({
   const permissions = vocabulary
     ? vocabulary.flatMap((group) => group.permissions.map((entry) => entry.permission))
     : space.permissions.filter((permission) => !ORG_LEVEL.has(permission)).sort();
+  const groups = usePermissionMatrixGroups<"self">(
+    permissions,
+    (permission) => held.has(permission),
+    () => space.shows_studio,
+  );
 
   return (
     <PermissionMatrix<"self">
       ariaLabel={t("myAccess.permissionsLabel")}
       firstHeader={t("roles.matrixPermission")}
       columns={[{ key: "self", label: roleLabel }]}
-      groups={[
-        ...groupPermissionsByResource(permissions).map(([resource, group]) => ({
-          label: permissionResourceLabel(resource, t),
-          rows: group.map((permission) => ({
-            key: permission,
-            label: permissionLabel(permission, t),
-            title: permission,
-            cell: () => <PermissionMark granted={held.has(permission)} />,
-          })),
-        })),
-        {
-          label: t("products.studio", { ns: "common" }),
-          rows: [
-            {
-              key: "shows_studio",
-              label: t("roles.showsStudio"),
-              cell: () => <PermissionMark granted={space.shows_studio} />,
-            },
-          ],
-        },
-      ]}
+      groups={groups}
     />
   );
 }

@@ -60,6 +60,7 @@ import { useOverviewRules } from "./hooks/use-overview-mode";
 import { useHome, useStudioReach } from "./hooks/use-can-reach";
 import { NotFoundPage, RouteGate } from "./components/route-gate";
 import { routeOf } from "./lib/route-match";
+import { MY_ACCESS_PATH } from "./lib/role-refusal";
 import {
   sidebarWidthCss,
   useChatSidebarStore,
@@ -335,7 +336,7 @@ const PAGES: Record<RoutePath, ReactNode> = {
   "/workspace-settings/end-users/sign-in-methods": <WorkspaceSettingsAuthPage />,
   "/workspace-settings/webhooks": <WebhooksPage />,
   "/workspace-settings/webhooks/:id": <WebhookDetailPage />,
-  "/workspace-settings/my-access": <WorkspaceSettingsMyAccessPage />,
+  [MY_ACCESS_PATH]: <WorkspaceSettingsMyAccessPage />,
 };
 
 const PATHS = Object.keys(PAGES) as RoutePath[];
@@ -406,7 +407,7 @@ function skeletonOf(path: RoutePath): ReactNode {
   if (path === "/dashboard") return <DashboardSkeleton />;
   if (path === "/org-settings/models") return <ModelsPageSkeleton />;
   if (path === "/preferences/models") return <ModelsPageSkeleton withDefault={false} />;
-  if (path === "/workspace-settings/my-access") return <MyAccessSkeleton />;
+  if (path === MY_ACCESS_PATH) return <MyAccessSkeleton />;
   if (inLayout(path)) return <SettingsSkeleton />;
   if (isOverlayPath(path)) return <OverlayPanelSkeleton list />;
   if (path === "/chat/:conversationId") return <ChatConversationSkeleton />;

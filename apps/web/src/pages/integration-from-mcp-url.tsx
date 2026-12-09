@@ -13,7 +13,6 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { Button } from "@appstrate/ui/components/button";
-import { spacePackagePermission } from "@appstrate/core/permissions";
 import { $api } from "../api/client";
 import { DetailBar } from "../components/detail-bar";
 import { TextSkeleton } from "../components/loading-skeletons";
@@ -22,6 +21,7 @@ import { AddressStep } from "../components/integration-wizard/address-step";
 import { ReviewStep } from "../components/integration-wizard/review-step";
 import { ConnectStep } from "../components/integration-wizard/connect-step";
 import { ToolsStep } from "../components/integration-wizard/tools-step";
+import { InactiveStep } from "../components/integration-wizard/inactive-step";
 import {
   WizardProgress,
   WizardSection,
@@ -32,18 +32,12 @@ import { useAuth } from "../hooks/use-auth";
 import { useOrg } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
 import { useCreatePackage } from "../hooks/use-mutations";
-import {
-  usePackageActivationFlow,
-  type PackageActivationFlow,
-} from "../components/package-audience/use-package-activation-flow";
-import { PendingButton } from "@/components/app-ui/pending-button";
-import { RoleLimitNotice } from "../components/role-limit-notice";
+import { usePackageActivationFlow } from "../components/package-audience/use-package-activation-flow";
 import { usePackageDetail } from "../hooks/use-packages";
 import { useIntegrationDetail, type IntegrationDetailWire } from "../hooks/use-integrations";
 import { encodeIconDataUri } from "../lib/icon-image";
 import { agentCreationWithIntegrationPath } from "../lib/creation-handoff";
 import { packageDetailPath } from "../lib/package-paths";
-import { ACTIVATION_REFUSAL_KEY } from "../lib/catalogue-gates";
 import {
   integrationCreationManifest,
   integrationWizardStep,
@@ -279,50 +273,6 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
       )}
       {activation.dialog}
     </>
-  );
-}
-
-/** What switching an integration on in a space asks of the role there. */
-const INTEGRATION_ACTIVATE = [spacePackagePermission("integration", "activate")];
-
-/**
- * Switched off in this space: no call reaches it, so nothing past this step can be done here.
- * Without the activation permission the role refuses; holding it, the server's verdict says why.
- */
-function InactiveStep({ flow, name }: { flow: PackageActivationFlow; name: string }) {
-  const { t } = useTranslation("agents");
-  const { can } = usePermissions();
-  // The integration page's own activation: offered only where the route would accept it.
-  const { mayActivate, activate, pending, refusal } = flow;
-  return (
-    <WizardSection
-      title={t("integrationWizard.inactive.title")}
-      description={t("integrationWizard.inactive.description", { name })}
-    >
-      {mayActivate ? (
-        <div>
-          <PendingButton
-            type="button"
-            onClick={() => activate()}
-            pending={pending}
-            data-testid="integration-wizard-activate"
-          >
-            {t("integrationWizard.inactive.activate")}
-          </PendingButton>
-        </div>
-      ) : !INTEGRATION_ACTIVATE.some(can) ? (
-        <RoleLimitNotice
-          refusal={{
-            refusal: "agents:integrationWizard.inactive.noPermission",
-            needs: INTEGRATION_ACTIVATE,
-          }}
-        />
-      ) : (
-        refusal && (
-          <RoleLimitNotice>{t(ACTIVATION_REFUSAL_KEY[refusal], { ns: "common" })}</RoleLimitNotice>
-        )
-      )}
-    </WizardSection>
   );
 }
 

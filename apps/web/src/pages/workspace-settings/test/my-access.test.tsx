@@ -74,7 +74,13 @@ const CUSTOM_ROLE: Role = {
 };
 
 /** The page with `current` as the working space of `org`, the listing holding `spaces`. */
-function renderPage(org: Org, current: Space, spaces: Space[], catalogue?: Role[]): string {
+function renderPage(
+  org: Org,
+  current: Space,
+  spaces: Space[],
+  catalogue?: Role[],
+  vocabulary?: components["schemas"]["RoleVocabularyGroup"][],
+): string {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
   const orgSnapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
     ...orgStore.getInitialState(),
@@ -94,6 +100,12 @@ function renderPage(org: Org, current: Space, spaces: Space[], catalogue?: Role[
     queryClient.setQueryData(
       $api.queryOptions("get", "/api/roles", { params: { header } }).queryKey,
       { object: "list", data: catalogue, hasMore: false },
+    );
+  }
+  if (vocabulary) {
+    queryClient.setQueryData(
+      $api.queryOptions("get", "/api/roles/vocabulary", { params: { header } }).queryKey,
+      { object: "list", data: vocabulary, hasMore: false },
     );
   }
   try {
@@ -243,5 +255,31 @@ describe("« Mon accès »", () => {
     const html = renderPage(orgFixture("member", MEMBER_ORG_PERMISSIONS), admin, [admin]);
     expect(html).toContain("Administrateur de l'espace");
     expect(html).not.toContain("Pour obtenir davantage");
+  });
+
+  it("lists the whole vocabulary when it is readable, marking what the role does not hold", () => {
+    const html = renderPage(
+      orgFixture("member", MEMBER_ORG_PERMISSIONS),
+      defaultSpace,
+      [defaultSpace],
+      [CUSTOM_ROLE],
+      [
+        {
+          resource: "agents",
+          permissions: ["read", "run", "write"].map((action) => ({
+            permission: `agents:${action}`,
+            action,
+            api_key_grantable: true,
+            requires_one_of: [],
+          })),
+        },
+      ],
+    );
+    expect(html).toContain(i18n.t("settings:permissions.label.agents.run"));
+    // Held (agents:read, agents:run) and not held (agents:write) both have a row.
+    expect(html).toContain(i18n.t("settings:permissions.label.agents.write"));
+    expect(html.split(i18n.t("settings:roles.matrixGranted")).length - 1).toBeGreaterThanOrEqual(2);
+    // agents:write is not held, and the Studio row is shown held: at least one of each mark.
+    expect(html).toContain(i18n.t("settings:roles.matrixNotGranted"));
   });
 });

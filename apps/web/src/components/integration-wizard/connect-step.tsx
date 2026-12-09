@@ -6,12 +6,12 @@ import { AddConnectionAction } from "../integration-connect/add-integration-conn
 import { useIntegrationAddConnection } from "../integration-connect/use-integration-add-connection";
 import { connectableAuthKeys } from "../integration-connect/connectable-auth-keys";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
-import { RoleLimitNotice } from "../role-limit-notice";
+import { MyAccessLink, RoleLimitNotice } from "../role-limit-notice";
 import { connectBlocker, type ConnectBlocker } from "../../lib/integration-wizard";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
-import { roleRefusalText } from "../../lib/role-refusal";
+import { INTEGRATIONS_CONNECT, pointsToMyAccess, roleRefusalText } from "../../lib/role-refusal";
 import type { IntegrationDetailWire } from "../../hooks/use-integrations";
 import { packageDetailPath } from "../../lib/package-paths";
 import { integrationSettingsHref } from "../../lib/settings-section-href";
@@ -36,8 +36,6 @@ const ROLE_BLOCKER_NEEDS: Partial<Record<ConnectBlocker, readonly string[]>> = {
   notPermitted: ["credential-proxy:call-own", "credential-proxy:call"],
   notPermittedImposed: ["credential-proxy:call"],
 };
-
-const CONNECT = ["integrations:connect"];
 
 /**
  * Connecting an account, through the integration's own connect flow, or the blocker the space's
@@ -75,7 +73,11 @@ export function ConnectStep({
       description={t("integrationWizard.connect.description")}
     >
       {blocker !== "none" && (
-        <Alert variant="warning" data-testid="integration-wizard-connect-blocker">
+        <Alert
+          variant="warning"
+          data-testid="integration-wizard-connect-blocker"
+          action={!!blockerNeeds && pointsToMyAccess(blockerFacts) && <MyAccessLink />}
+        >
           <AlertDescription>
             {blockerNeeds
               ? roleRefusalText(t, BLOCKER_KEY[blocker], blockerFacts)
@@ -85,7 +87,11 @@ export function ConnectStep({
       )}
       {!offerConnect ? null : !canConnect ? (
         <RoleLimitNotice
-          refusal={{ refusal: "agents:integrationWizard.connect.noPermission", needs: CONNECT }}
+          refusal={{
+            refusal: "agents:integrationWizard.connect.noPermission",
+            needs: INTEGRATIONS_CONNECT,
+            then: "agents:integrationWizard.connect.someoneElse",
+          }}
         />
       ) : clientMissing && !canConfigure ? (
         <RoleLimitNotice>{t("integrationWizard.connect.clientMissing")}</RoleLimitNotice>

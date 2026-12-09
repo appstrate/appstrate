@@ -80,7 +80,11 @@ describe("the switcher's role in the current space", () => {
     expect(html).not.toContain("Opérateur");
   });
 
-  it("keeps the accessible name as it was", () => {
-    expect(trigger([space("spc_a", OPERATOR)])).toContain('(actuel : Acme, Atelier)"');
+  it("carries the role shown in the accessible name", () => {
+    expect(trigger([space("spc_a", OPERATOR)])).toContain('(actuel : Acme, Atelier · Opérateur)"');
+  });
+
+  it("keeps the accessible name free of a role when none is shown", () => {
+    expect(trigger([space("spc_a", null)])).toContain('(actuel : Acme, Atelier)"');
   });
 });

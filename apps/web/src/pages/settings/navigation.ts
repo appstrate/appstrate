@@ -34,6 +34,7 @@ import {
   settingsTabsAt,
   type SettingsTab,
 } from "../../lib/settings-surface";
+import { MY_ACCESS_PATH } from "../../lib/role-refusal";
 
 export interface UnifiedSettingsNavItem {
   /** Where the entry opens: its page, or the first of its tabs the caller reaches. */
@@ -104,7 +105,7 @@ export function visibleSettingsSections(
         tabbed("/workspace-settings/end-users", UserRound, "endUsers.title"),
         // Every member's own role and rights here: last, so a scope's index still opens on
         // the first page the caller administers.
-        entry("/workspace-settings/my-access", IdCard, "myAccess.tabTitle"),
+        entry(MY_ACCESS_PATH, IdCard, "myAccess.tabTitle"),
       ],
     },
     {

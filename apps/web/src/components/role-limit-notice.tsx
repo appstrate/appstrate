@@ -14,9 +14,8 @@ import { Lock } from "lucide-react";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
-import { useOverviewMode } from "../hooks/use-overview-mode";
 import { useRoleRefusal } from "../hooks/use-role-refusal";
-import { MY_ACCESS_PATH, roleRefusalText } from "../lib/role-refusal";
+import { blamesRole, MY_ACCESS_PATH, pointsToMyAccess, roleRefusalText } from "../lib/role-refusal";
 
 const NO_NEEDS: readonly string[] = [];
 
@@ -26,11 +25,24 @@ interface RoleRefusalAsk {
   needs: readonly string[];
   /** The space whose role refuses; the working space's by default. */
   spaceId?: string | null;
+  /** A key whose sentence closes the refusal, whatever refuses. */
+  then?: string;
+}
+
+/** « Voir mon accès », the action beside a refusal that `pointsToMyAccess`. */
+export function MyAccessLink() {
+  const { t } = useTranslation();
+  return (
+    <Button variant="outline" size="sm" render={<Link to={MY_ACCESS_PATH} />}>
+      {t("common:roleRefusal.seeMyAccess")}
+    </Button>
+  );
 }
 
 /**
  * `refusal` says it in the one form of a role refusal (`roleRefusalText`), with a link to « Mon
- * accès » when the space is the working one; `children` says a limit that names no role.
+ * accès » when the space is the working one; `children` says a limit that names no role, and
+ * stands in for `refusal` when the role is unknown or holds the permission (another cause).
  */
 export function RoleLimitNotice({
   refusal,
@@ -43,26 +55,19 @@ export function RoleLimitNotice({
 }) {
   const { t } = useTranslation();
   const workingSpaceId = useCurrentSpaceId();
-  const { on: overview } = useOverviewMode();
   const spaceId = refusal?.spaceId === undefined ? workingSpaceId : refusal.spaceId;
   const facts = useRoleRefusal(spaceId, refusal?.needs ?? NO_NEEDS, !!refusal);
-  const inWorkingSpace = !!refusal && !overview && !!spaceId && spaceId === workingSpaceId;
+  const said = !!refusal && (blamesRole(facts) || children === undefined);
 
   return (
     <Alert
       role="note"
       icon={Lock}
       className={className}
-      action={
-        inWorkingSpace && (
-          <Button variant="outline" size="sm" render={<Link to={MY_ACCESS_PATH} />}>
-            {t("common:roleRefusal.seeMyAccess")}
-          </Button>
-        )
-      }
+      action={said && pointsToMyAccess(facts) && <MyAccessLink />}
     >
       <AlertDescription className="text-muted-foreground">
-        {refusal ? roleRefusalText(t, refusal.refusal, facts) : children}
+        {refusal && said ? roleRefusalText(t, refusal.refusal, facts, refusal.then) : children}
       </AlertDescription>
     </Alert>
   );

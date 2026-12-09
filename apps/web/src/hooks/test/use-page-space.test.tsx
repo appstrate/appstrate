@@ -16,6 +16,7 @@ const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test
 const { packageDetailQueryOptions } = await import("../use-packages.ts");
 const { usePageSpace } = await import("../use-page-space.ts");
 const { useSpaceAction } = await import("../use-space-action.tsx");
+const { usePageSpaceDeed } = await import("../../components/space-deed.ts");
 
 const PERSONAL = { ...testSpace("spc_me", ["agents:read", "agents:run"], "Moi"), personal: true };
 const STUDIO = testSpace("spc_b", ["agents:read", "agents:run"]);
@@ -103,41 +104,66 @@ describe("usePageSpace", () => {
   });
 });
 
+/** The catalogue's presets the tests name (`lowestPresetGranting`). */
+const CATALOGUE = {
+  object: "list",
+  data: [
+    {
+      kind: "preset",
+      key: "admin",
+      id: null,
+      name: "admin",
+      permissions: ["agents:read", "agents:run", "agents:write"],
+    },
+    { kind: "preset", key: "runner", id: null, name: "runner", permissions: ["agents:run"] },
+    { kind: "preset", key: "viewer", id: null, name: "viewer", permissions: ["agents:read"] },
+  ],
+};
+
+/**
+ * Renders `useHook` in « Tous les espaces » on `/agents`, `picked` being the page's space. The
+ * catalogue is cached when `catalogue`; the organization role reads it when `readsRoles`.
+ */
+function inPageSpace<T>(
+  useHook: () => T,
+  picked: string,
+  { catalogue = false, readsRoles = false }: { catalogue?: boolean; readsRoles?: boolean } = {},
+): T {
+  const probe = capture(useHook);
+  const qc = memberSpaceClient(SPACES);
+  qc.setQueryData(
+    ["orgs"],
+    [
+      {
+        id: "org_1",
+        name: "Acme",
+        slug: "acme",
+        role: readsRoles ? "member" : "guest",
+        permissions: readsRoles ? ["roles:read"] : [],
+      },
+    ],
+  );
+  if (catalogue) {
+    qc.setQueryData(
+      ["get", "/api/roles", { params: { header: { "X-Org-Id": "org_1" } } }],
+      CATALOGUE,
+    );
+  }
+  renderInSpace(<probe.Probe />, {
+    overview: true,
+    queryClient: qc,
+    initialEntries: ["/agents"],
+    pageSpace: { pathname: "/agents", spaceId: picked },
+  });
+  return probe.current!;
+}
+
 describe("an action in the page's space", () => {
-  const target = (
-    picked: string,
-    { among, readsRoles = false }: { among?: string[]; readsRoles?: boolean } = {},
-  ) => {
-    const probe = capture(() => useSpaceAction({ permission: "agents:run" }, among));
-    const qc = memberSpaceClient(SPACES);
-    if (readsRoles) {
-      qc.setQueryData(
-        ["orgs"],
-        [{ id: "org_1", name: "Acme", slug: "acme", role: "member", permissions: ["roles:read"] }],
-      );
-      qc.setQueryData(["get", "/api/roles", { params: { header: { "X-Org-Id": "org_1" } } }], {
-        object: "list",
-        data: [
-          {
-            kind: "preset",
-            key: "admin",
-            id: null,
-            name: "admin",
-            permissions: ["agents:read", "agents:run", "agents:write"],
-          },
-          { kind: "preset", key: "runner", id: null, name: "runner", permissions: ["agents:run"] },
-          { kind: "preset", key: "viewer", id: null, name: "viewer", permissions: ["agents:read"] },
-        ],
-      });
-    }
-    renderInSpace(<probe.Probe />, {
-      overview: true,
-      queryClient: qc,
-      initialEntries: ["/agents"],
-      pageSpace: { pathname: "/agents", spaceId: picked },
+  const target = (picked: string, among?: string[], readsRoles = false) =>
+    inPageSpace(() => useSpaceAction({ permission: "agents:run" }, among), picked, {
+      catalogue: readsRoles,
+      readsRoles,
     });
-    return probe.current!;
-  };
 
   it("follows the picked space", () => {
     expect(target("spc_b").ready).toBe(true);
@@ -147,22 +173,58 @@ describe("an action in the page's space", () => {
   it("is greyed where the picked space's role does not grant it, saying so, still offered by the others", () => {
     const action = target("spc_a");
     expect(action).toMatchObject({ offered: true, ready: false });
-    // The role refuses in the page's space: its reason names the role, the space and whom to ask.
+    // The role refuses in the page's space: its reason names the role, its space and whom to ask.
     expect(action.reason).toBe(
-      "Votre rôle (Lecteur) ne permet pas cette action dans Atelier. Demandez à un administrateur de l'espace.",
+      "Votre rôle (Lecteur) dans Atelier ne permet pas cette action. Demandez à un administrateur de l'espace.",
     );
     expect(target("spc_b").reason).toBeUndefined();
   });
 
   it("names the lowest preset allowing it where the organization role reads the catalogue", () => {
-    expect(target("spc_a", { readsRoles: true }).reason).toBe(
-      "Votre rôle (Lecteur) ne permet pas cette action dans Atelier : il faut le rôle Exécutant. Demandez-le à un administrateur de l'espace.",
+    expect(target("spc_a", undefined, true).reason).toBe(
+      "Votre rôle (Lecteur) dans Atelier ne permet pas cette action : il faut le rôle Exécutant. Demandez-le à un administrateur de l'espace.",
+    );
+  });
+
+  it("ignores a cached catalogue where the organization role does not read it (a guest)", () => {
+    const reason = inPageSpace(() => useSpaceAction({ permission: "agents:run" }), "spc_a", {
+      catalogue: true,
+    }).reason;
+    expect(reason).toBe(
+      "Votre rôle (Lecteur) dans Atelier ne permet pas cette action. Demandez à un administrateur de l'espace.",
     );
   });
 
   it("keeps « Indisponible dans … » for another cause: the object is not in the page's space", () => {
-    const action = target("spc_b", { among: ["spc_c"] });
+    const action = target("spc_b", ["spc_c"]);
     expect(action).toMatchObject({ offered: true, ready: false });
     expect(action.reason).toBe("Indisponible dans Studio : choisissez un autre espace");
+  });
+});
+
+describe("a deed on the page's space without entering it (`usePageSpaceDeed`)", () => {
+  const act = () => {};
+  const deed = (spaces: readonly (typeof SPACES)[number][], picked: string, permission?: string) =>
+    inPageSpace(() => usePageSpaceDeed(spaces, act, permission), picked);
+
+  it("blames the role where the page's space lacks the permission the spaces were drawn on", () => {
+    expect(deed([STUDIO, COFFRE], "spc_a", "agents:run")).toMatchObject({
+      offered: true,
+      disabled: true,
+      reason:
+        "Votre rôle (Lecteur) dans Atelier ne permet pas cette action. Demandez à un administrateur de l'espace.",
+    });
+  });
+
+  it("keeps « Indisponible dans … » where the role holds it and another cause excluded the space", () => {
+    expect(deed([COFFRE], "spc_b", "agents:run").reason).toBe(
+      "Indisponible dans Studio : choisissez un autre espace",
+    );
+  });
+
+  it("CONTROL: names no role without the permission", () => {
+    expect(deed([STUDIO, COFFRE], "spc_a").reason).toBe(
+      "Indisponible dans Atelier : choisissez un autre espace",
+    );
   });
 });

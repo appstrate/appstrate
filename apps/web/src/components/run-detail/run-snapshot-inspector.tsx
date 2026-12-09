@@ -26,7 +26,7 @@ import { useFiles, type FileDto } from "../../hooks/use-files";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
-import { roleRefusalText } from "../../lib/role-refusal";
+import { FILES_READ, roleRefusalText } from "../../lib/role-refusal";
 import { DocumentListPanel } from "../document-list-panel";
 import { JsonView } from "../json-view";
 import { runFileDirection } from "../../lib/files";
@@ -51,9 +51,6 @@ import { Fact, FactGrid } from "@appstrate/ui/components/fact-grid";
 import { OperationalStat } from "../operational-stat";
 import { SkeletonLine } from "../skeleton-line";
 import { cn } from "@appstrate/ui/cn";
-
-/** What listing the run's files asks of the role. */
-const FILES_READ = ["files:read"];
 
 export function RunSnapshotInspector({
   run,

@@ -23,6 +23,7 @@ const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test
 const i18nModule = await import("../../i18n.ts");
 const settingsFr = (await import("../../locales/fr/settings.json")).default;
 const agentsFr = (await import("../../locales/fr/agents.json")).default;
+const commonFr = (await import("../../locales/fr/common.json")).default;
 
 await i18nModule.i18nReady;
 await i18nModule.default.changeLanguage("fr");
@@ -324,5 +325,90 @@ describe("the tools step, resumed", () => {
     );
     expect(html).toContain('href="/workspace-settings/my-access"');
     expect(html).not.toContain(agentsFr["integrationWizard.tools.notWritable"]);
+  });
+});
+
+const { InactiveStep } = await import("../integration-wizard/inactive-step.tsx");
+const { ConnectStep } = await import("../integration-wizard/connect-step.tsx");
+
+/** The working space, where the reader is an Opérateur. */
+const OPERATOR_HERE = {
+  ...testSpace("spc_a", ["integrations:read"], "Default"),
+  role: { preset_role: "operator", name: "operator" },
+};
+
+describe("the inactive step, when the integration cannot be switched on", () => {
+  type Flow = Parameters<typeof InactiveStep>[0]["flow"];
+  const inactive = (flow: Partial<Flow>) =>
+    renderInSpace(
+      <InactiveStep
+        name="Acme"
+        flow={{
+          mayActivate: false,
+          loading: false,
+          refusal: null,
+          pending: false,
+          activate: noop,
+          dialog: null,
+          ...flow,
+        }}
+      />,
+      { overview: false, queryClient: memberSpaceClient([OPERATOR_HERE]) },
+    );
+
+  it("blames the role when the server's verdict is the activation grant", () => {
+    const html = inactive({ refusal: "activate" });
+    expect(html).toContain(
+      "Votre rôle (Opérateur) ne permet pas d’activer cette intégration dans cet espace. Demandez à un administrateur de l'espace.",
+    );
+  });
+
+  it("says the server's other verdict, naming no role: the package is not placed here", () => {
+    const html = inactive({ refusal: "notPlaced" });
+    expect(html).not.toContain("Votre rôle");
+    expect(html).toContain(commonFr["library.cannotShareHere"]);
+  });
+
+  it("holds a line while the verdict loads, never an empty section nor a refusal", () => {
+    const html = inactive({ loading: true });
+    expect(html).toContain('aria-busy="true"');
+    expect(html).not.toContain('role="note"');
+  });
+
+  it("says it cannot be switched on here when no verdict names why", () => {
+    expect(inactive({})).toContain(agentsFr["integrationWizard.inactive.cannotActivate"]);
+  });
+});
+
+describe("the connect step, when the role refuses", () => {
+  const detail = (status: string) =>
+    ({
+      manifest: { auths: { key: { type: "api_key" } } },
+      auths: [],
+      proxy_connection: { status, imposed: false },
+    }) as unknown as Parameters<typeof ConnectStep>[0]["detail"];
+  const connect = (status: string) =>
+    renderInSpace(<ConnectStep packageId="@org/acme" detail={detail(status)} />, {
+      overview: false,
+      queryClient: memberSpaceClient([OPERATOR_HERE]),
+    });
+
+  it("links « Mon accès » beside a blocker that is the role's", () => {
+    const html = connect("not_permitted");
+    expect(html).toContain(
+      "Votre rôle (Opérateur) ne permet pas de lire les outils du serveur avec votre compte. Demandez à un administrateur de l'espace.",
+    );
+    expect(html).toContain('href="/workspace-settings/my-access"');
+  });
+
+  it("CONTROL: links nothing beside a blocker the role has no part in", () => {
+    expect(connect("proxy_closed")).not.toContain('href="/workspace-settings/my-access"');
+  });
+
+  it("without the right to connect, says a member who may can finish the addition", () => {
+    const html = connect("ok");
+    expect(html).toContain(
+      "Votre rôle (Opérateur) ne permet pas de connecter un compte. Demandez à un administrateur de l'espace. Un membre qui le peut pourra connecter le sien et terminer cet ajout.",
+    );
   });
 });

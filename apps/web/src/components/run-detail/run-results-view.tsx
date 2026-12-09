@@ -13,7 +13,7 @@ import { useFile, useFilesPaged, type FileDto } from "../../hooks/use-files";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
-import { roleRefusalText } from "../../lib/role-refusal";
+import { FILES_READ, roleRefusalText } from "../../lib/role-refusal";
 import { usePackageDetail } from "../../hooks/use-packages";
 import { classifyRunResults } from "../../lib/run-results";
 import { AgentDetailSplit } from "../agent-detail/agent-detail-split";
@@ -40,9 +40,6 @@ interface RunResultsProps {
   /** The run's memory rows are still being read. */
   memoryLoading: boolean;
 }
-
-/** What listing the run's files asks of the role. */
-const FILES_READ = ["files:read"];
 
 function RunDeliverable({ fileId }: { fileId: string }) {
   const { t } = useTranslation("agents");

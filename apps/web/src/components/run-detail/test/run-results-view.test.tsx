@@ -12,15 +12,17 @@ import { describe, it, expect } from "bun:test";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import agentsFr from "../../../locales/fr/agents.json";
 import commonFr from "../../../locales/fr/common.json";
-import filesFr from "../../../locales/fr/files.json";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import type { FileDto } from "../../../hooks/use-files.ts";
-import { fileFixture, render } from "../../../test/render.tsx";
+import { fileFixture } from "../../../test/render.tsx";
+import { memberSpaceClient, renderInSpace, testSpace } from "../../../test/space-context.ts";
 import { makeRun } from "../../../test/run-fixture.ts";
 import { RunResultsContent } from "../run-results-view.tsx";
 
-// The role refusal names the reader's role (none in this harness): its role-independent part.
-const FILES_REFUSED = filesFr["run.noAccess"].split("({{role}}) ")[1]!;
+// The working space, where the reader is a Lecteur: the refusal names that role.
+const ATELIER = { ...testSpace("spc_a", []), role: { preset_role: "viewer", name: "viewer" } };
+const FILES_REFUSED =
+  "Votre rôle (Lecteur) ne donne pas accès aux fichiers de cet espace. Demandez à un administrateur de l'espace.";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -39,7 +41,7 @@ function results(
     id: RUN_ID,
     file_counts: { input: 0, output: extra.producedCount ?? files.length },
   });
-  return render(
+  return renderInSpace(
     <RunResultsContent
       run={run}
       packageId="@inline/reporter"
@@ -54,6 +56,7 @@ function results(
       error={null}
       filesDenied={extra.filesDenied ?? false}
     />,
+    { overview: false, queryClient: memberSpaceClient([ATELIER]) },
   );
 }
 

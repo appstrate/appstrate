@@ -124,8 +124,10 @@ export function AgentSettingsView({
   // not write agents; a pinned version, a system agent or a home out of reach is not a role's.
   const homeRefuses = useHomeRoleRefuses(detail.home_space_id, "agents:write");
   const definitionRefusedByRole = !isHistorical && homeRefuses;
-  // A section refused in « Tous les espaces » is refused in every space of the agent, the page's
-  // included: its role is the one named. Out of the mode, the working space's.
+  // In « Tous les espaces » a refused section names the page's space; its role is blamed only where
+  // it lacks the section's permission (`RoleLimitNotice`): a read-only placement refuses a setting
+  // its role may hold, since settings open among the agent's active spaces. Out of the mode, the
+  // working space's.
   const pageSpace = usePageSpace();
   // Every section stays in the rail for every role; one the role does not open
   // is marked with a lock and its panel says why (`RoleLimitNotice`). Only a

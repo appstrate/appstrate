@@ -265,19 +265,29 @@ describe("the configuration view", () => {
 });
 
 describe("the settings rail in « Tous les espaces »", () => {
-  // Atelier (working, hidden) reads but does not configure; Studio configures.
+  // Atelier (working, hidden) reads but does not configure; Studio configures. The reader holds a
+  // role in each, so a refusal may name it.
+  const VIEWER = { preset_role: "viewer", name: "viewer" };
+  const BUILDER = { preset_role: "builder", name: "builder" };
+  const withRole = <S extends object>(space: S, role = VIEWER) => ({ ...space, role });
+  const ROLED = SPACES.map((space) => withRole(space));
   const placedHere = {
     ...DETAIL,
     space_ids: ["spc_a", "spc_b"],
     read_space_ids: ["spc_a", "spc_b"],
     etag: null,
   };
-  const settings = (overview: boolean, section = "model", spaces: readonly unknown[] = SPACES) =>
+  const settings = (
+    overview: boolean,
+    section = "model",
+    spaces: readonly unknown[] = ROLED,
+    detail = placedHere,
+  ) =>
     renderIn(
       overview,
       <AgentSettingsView
         packageId={PACKAGE_ID}
-        detail={placedHere}
+        detail={detail}
         isHistorical={false}
         versions={{ canRestore: false, canDelete: false }}
       />,
@@ -285,31 +295,53 @@ describe("the settings rail in « Tous les espaces »", () => {
       spaces,
     );
   const t = (key: string) => i18n.t(key, { ns: "agents" });
-  // The fixture spaces carry no role: the refusal names that (`spaceMembers.noRole`).
-  const LIMIT = i18n
-    .t("detail.roleLimit.section", { ns: "agents", role: i18n.t("settings:spaceMembers.noRole") })
-    .replace(/'/g, "&#x27;");
+  const escape = (text: string) => text.replace(/'/g, "&#x27;");
+  // What a section refused by the role says, whichever role and space it names.
+  const REFUSED = escape(t("detail.roleLimit.section").split("{{role}} ")[1]!);
 
   it("opens a space setting where some space of the agent's configures it, without asking for one", () => {
     const html = settings(true);
-    expect(html).toContain(t("detail.configuration.modelIntro").replace(/'/g, "&#x27;"));
-    expect(html).not.toContain(LIMIT);
+    expect(html).toContain(escape(t("detail.configuration.modelIntro")));
+    expect(html).not.toContain(REFUSED);
   });
 
   it("opens it to whoever sets the organization's level, configuring it in no space", () => {
     const html = settings(true, "model", [
-      testSpace("spc_a", [...READS, "org-agents:configure"]),
-      testSpace("spc_b", READS),
+      withRole(testSpace("spc_a", [...READS, "org-agents:configure"])),
+      withRole(testSpace("spc_b", READS)),
     ]);
-    expect(html).not.toContain(LIMIT);
+    expect(html).not.toContain(REFUSED);
   });
 
-  it("reads the files in the hidden space: a role there refusing them is the role limit", () => {
-    const html = settings(true, "files", [testSpace("spc_a", []), ...SPACES.slice(1)]);
-    expect(html).toContain(LIMIT);
+  it("reads the files in the hidden space: a role there refusing them is the role limit, naming the space", () => {
+    const html = settings(true, "files", [withRole(testSpace("spc_a", [])), ...ROLED.slice(1)]);
+    expect(html).toContain(
+      "Votre rôle (Lecteur) dans Atelier ne donne pas accès à cette section. Demandez à un administrateur de l'espace.",
+    );
   });
 
-  it("CONTROL: is a role limit out of the mode, the working space's verdict", () => {
-    expect(settings(false)).toContain(LIMIT);
+  it("never blames the role of a read-only placement that holds the setting's permission", () => {
+    // Active in Coffre only, which does not configure; Studio, the page's space (the home), only
+    // reads the agent there, and its role (Créateur) does configure.
+    const html = settings(
+      true,
+      "model",
+      [ROLED[0], withRole(testSpace("spc_b", [...READS, "agents:configure"]), BUILDER), ROLED[2]],
+      { ...placedHere, space_ids: ["spc_c"], read_space_ids: ["spc_b", "spc_c"] },
+    );
+    expect(html).not.toContain("Votre rôle");
+    expect(html).toContain("Indisponible dans Studio.");
+  });
+
+  it("names no role in a space where the reader holds none", () => {
+    expect(settings(false, "model", SPACES)).not.toContain("Votre rôle");
+  });
+
+  it("CONTROL: is a role limit out of the mode, the working space's verdict, unnamed", () => {
+    const html = settings(false);
+    expect(html).toContain(
+      "Votre rôle (Lecteur) ne donne pas accès à cette section. Demandez à un administrateur de l'espace.",
+    );
+    expect(html).toContain('href="/workspace-settings/my-access"');
   });
 });

@@ -13,7 +13,7 @@ import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
 import { useCurrentSpaceId, useInOwnPersonalSpace } from "../../hooks/use-current-space";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
 import { refusalMessage } from "../../lib/mutation-error";
-import { roleRefusalText } from "../../lib/role-refusal";
+import { INTEGRATIONS_CONNECT, roleRefusalText, roleRefusedClause } from "../../lib/role-refusal";
 
 /** The warning tone of a picker line (the constant keeps the name its callers import). */
 export const AMBER_TEXT = "text-warning";
@@ -141,8 +141,6 @@ export function ReconfigurePicker({
   );
 }
 
-const CONNECT = ["integrations:connect"];
-
 /**
  * A disabled button naming what blocks adding a connection: the admin's policy, or the role in
  * the working space (`canConnect` is its verdict), whose full refusal the tooltip says.
@@ -155,7 +153,7 @@ export function BlockedPicker({
   canConnect: boolean;
 }) {
   const { t } = useTranslation(["agents", "settings"]);
-  const facts = useRoleRefusal(useCurrentSpaceId(), CONNECT, !canConnect);
+  const facts = useRoleRefusal(useCurrentSpaceId(), INTEGRATIONS_CONNECT, !canConnect);
   const byRole = "agents:detail.integrationMemberPicker.blockedByRole";
   return (
     <StatusPicker
@@ -165,7 +163,7 @@ export function BlockedPicker({
       label={
         canConnect
           ? t("detail.integrationMemberPicker.blockedByAdmin")
-          : t(byRole, { role: facts.role })
+          : roleRefusedClause(t, byRole, facts)
       }
       reason={canConnect ? undefined : roleRefusalText(t, byRole, facts)}
     />

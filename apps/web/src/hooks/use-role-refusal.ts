@@ -3,6 +3,7 @@
 import { useTranslation } from "react-i18next";
 import { lowestPresetGranting } from "../lib/lowest-preset";
 import {
+  blamesRole,
   needPermissions,
   roleRefusalText,
   roleRefusesIn,
@@ -11,17 +12,21 @@ import {
 } from "../lib/role-refusal";
 import { spaceLabel } from "../lib/space-label";
 import { useAppConfig } from "./use-app-config";
+import { useCurrentSpaceId } from "./use-current-space";
 import { useOrg } from "./use-org";
+import { useOverviewMode } from "./use-overview-mode";
 import type { usePageSpace } from "./use-page-space";
 import { catalogRoleLabel, spaceRoleLabel, useRoles } from "./use-roles";
 import { useSpaces } from "./use-spaces";
 
 /**
  * What a refusal of `needs` (any of them) in `spaceId` names (`roleRefusalText`): the reader's role
- * there, the lowest preset holding one of `needs`, and whether the space is their personal one.
+ * there, the lowest preset holding one of `needs`, whether the space is their personal one, and
+ * the space itself when it is not the working one or « Tous les espaces » is on. `resolved` and
+ * `held` say whether the role may be blamed at all (`blamesRole`): unknown while the spaces load,
+ * for a space they hold no role in, or when the role holds one of `needs` (another cause refuses).
  * The catalogue is read only where the org role holds `roles:read` (a guest would be refused it),
- * only while `enabled`, and only when the role holds none of `needs` (else the refusal is not
- * about them, and no preset is named).
+ * only while `enabled`, and only when the role holds none of `needs`.
  */
 export function useRoleRefusal(
   spaceId: string | null | undefined,
@@ -31,12 +36,16 @@ export function useRoleRefusal(
   const { t } = useTranslation();
   const { currentOrg } = useOrg();
   const { data: spaces } = useSpaces();
+  const workingSpaceId = useCurrentSpaceId();
+  const { on: overview } = useOverviewMode();
   const space = spaceId ? spaces?.find((row) => row.id === spaceId) : undefined;
+  const resolved = !!space && space.role !== null;
+  const held = !!space && needs.some((permission) => space.permissions.includes(permission));
   const asksPreset =
     (currentOrg?.permissions.includes("roles:read") ?? false) &&
-    !!space &&
+    resolved &&
     needs.length > 0 &&
-    !needs.some((permission) => space.permissions.includes(permission));
+    !held;
   // A disabled query still answers from the cache: the catalogue counts only where it is asked.
   const { data: catalogue } = useRoles(enabled && asksPreset);
   const preset = asksPreset ? lowestPresetGranting(needs, catalogue) : null;
@@ -44,6 +53,10 @@ export function useRoleRefusal(
     role: spaceRoleLabel(space?.role, t) ?? t("settings:spaceMembers.noRole"),
     needed: preset && catalogRoleLabel(preset, t),
     personal: space?.personal ?? false,
+    space: space ? spaceLabel(space, t) : null,
+    elsewhere: overview || spaceId !== workingSpaceId,
+    resolved,
+    held,
   };
 }
 
@@ -64,8 +77,8 @@ export function usePageSpaceReason(
   const byRole = !!space && !!need && roleRefusesIn(space, need, among, features);
   const facts = useRoleRefusal(space?.id, need ? needPermissions(need) : [], byRole);
   if (!greyed) return undefined;
-  return space && byRole
-    ? roleRefusalText(t, "common:pageSpace.roleRefused", facts, { space: spaceLabel(space, t) })
+  return byRole && blamesRole(facts)
+    ? roleRefusalText(t, "common:pageSpace.roleRefused", facts)
     : page.unavailable;
 }
 

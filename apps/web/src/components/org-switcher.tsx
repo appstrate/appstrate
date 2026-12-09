@@ -386,7 +386,10 @@ export function OrgSwitcher() {
         closeSwitcherAndSidebar();
       });
   };
-  const switcherLabel = t("switcher.ariaLabel", { current: contextNames });
+  // The label replaces the visible text, so it carries the role shown after the space's name.
+  const switcherLabel = t("switcher.ariaLabel", {
+    current: accessRole ? `${contextNames} · ${accessRole}` : contextNames,
+  });
   const overviewLabel = t("overview.title");
   // Offered by nearly every listing, so it shows while the spaces load; only their rows wait.
   const offersOverview =
@@ -615,8 +618,6 @@ export function OrgSwitcher() {
                   })}
                 </div>
               )}
-              {/* Adding a workspace happens in the current organization's settings. Creating is
-                  `spaces:write`, an organization-level permission the org listing carries. */}
               {accessSpace && (
                 <AddRow
                   to={MY_ACCESS_PATH}
@@ -629,6 +630,8 @@ export function OrgSwitcher() {
                   })}
                 />
               )}
+              {/* Adding a workspace happens in the current organization's settings. Creating is
+                  `spaces:write`, an organization-level permission the org listing carries. */}
               {maySpaceWrite && (
                 <AddRow
                   divider={!accessSpace}

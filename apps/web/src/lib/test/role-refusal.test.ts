@@ -2,7 +2,13 @@
 
 import { beforeAll, describe, expect, it } from "bun:test";
 import i18n, { i18nReady } from "../../i18n";
-import { needPermissions, roleRefusalText, roleRefusesIn } from "../role-refusal";
+import {
+  needPermissions,
+  roleRefusalText,
+  roleRefusedClause,
+  roleRefusesIn,
+  type RoleRefusalFacts,
+} from "../role-refusal";
 
 const t = i18n.t.bind(i18n);
 
@@ -11,24 +17,36 @@ beforeAll(async () => {
   await i18n.changeLanguage("fr");
 });
 
+/** A refusal by a known role lacking the permission, in the working space. */
+const facts = (over: Partial<RoleRefusalFacts>): RoleRefusalFacts => ({
+  role: "Opérateur",
+  needed: null,
+  personal: false,
+  space: "Default",
+  elsewhere: false,
+  resolved: true,
+  held: false,
+  ...over,
+});
+
 describe("roleRefusalText", () => {
   it("names the role, the lowest preset allowing it, and a space admin to ask", () => {
-    const text = roleRefusalText(t, "agents:detail.roleLimit.runs", {
-      role: "Opérateur",
-      needed: "Lecteur",
-      personal: false,
-    });
+    const text = roleRefusalText(
+      t,
+      "agents:detail.roleLimit.runs",
+      facts({ role: "Opérateur", needed: "Lecteur" }),
+    );
     expect(text).toBe(
       "Votre rôle (Opérateur) ne donne pas accès aux runs de cet agent : il faut le rôle Lecteur. Demandez-le à un administrateur de l'espace.",
     );
   });
 
   it("without a readable catalogue, names the role and whom to ask only", () => {
-    const text = roleRefusalText(t, "agents:schedule.settings.roleLimit", {
-      role: "Lecteur",
-      needed: null,
-      personal: false,
-    });
+    const text = roleRefusalText(
+      t,
+      "agents:schedule.settings.roleLimit",
+      facts({ role: "Lecteur", needed: null }),
+    );
     expect(text).toBe(
       "Votre rôle (Lecteur) permet de consulter cette planification, pas de la modifier. Demandez à un administrateur de l'espace.",
     );
@@ -36,34 +54,72 @@ describe("roleRefusalText", () => {
 
   it("in a personal space, sends to an organization admin, who sets its role", () => {
     expect(
-      roleRefusalText(t, "agents:detail.roleLimit.memory", {
-        role: "Opérateur",
-        needed: "Créateur",
-        personal: true,
-      }),
+      roleRefusalText(
+        t,
+        "agents:detail.roleLimit.memory",
+        facts({ needed: "Créateur", personal: true }),
+      ),
     ).toBe(
       "Votre rôle (Opérateur) ne donne pas accès à la mémoire de cet agent : il faut le rôle Créateur. Demandez-le à un administrateur de l'organisation.",
     );
-    expect(
-      roleRefusalText(t, "agents:detail.roleLimit.memory", {
-        role: "Opérateur",
-        needed: null,
-        personal: true,
-      }),
-    ).toBe(
+    expect(roleRefusalText(t, "agents:detail.roleLimit.memory", facts({ personal: true }))).toBe(
       "Votre rôle (Opérateur) ne donne pas accès à la mémoire de cet agent. Demandez à un administrateur de l'organisation.",
     );
   });
 
-  it("words a greyed deed of « Tous les espaces » with its space", () => {
-    const text = roleRefusalText(
-      t,
-      "common:pageSpace.roleRefused",
-      { role: "Opérateur", needed: "Créateur", personal: false },
-      { space: "Default" },
+  it("names the space of a role that is not the working one's, once, after the role", () => {
+    expect(
+      roleRefusalText(
+        t,
+        "common:pageSpace.roleRefused",
+        facts({ needed: "Créateur", elsewhere: true }),
+      ),
+    ).toBe(
+      "Votre rôle (Opérateur) dans Default ne permet pas cette action : il faut le rôle Créateur. Demandez-le à un administrateur de l'espace.",
     );
-    expect(text).toBe(
-      "Votre rôle (Opérateur) ne permet pas cette action dans Default : il faut le rôle Créateur. Demandez-le à un administrateur de l'espace.",
+    expect(
+      roleRefusalText(t, "agents:detail.roleLimit.editDefinition", facts({ elsewhere: true })),
+    ).toBe(
+      "Votre rôle (Opérateur) dans Default ne permet pas de modifier la définition de cet agent. Demandez à un administrateur de l'espace.",
+    );
+  });
+
+  it("never blames a role that holds the permission, nor one not known yet", () => {
+    expect(roleRefusalText(t, "agents:detail.roleLimit.section", facts({ held: true }))).toBe(
+      "Indisponible dans Default.",
+    );
+    expect(
+      roleRefusalText(
+        t,
+        "agents:detail.roleLimit.section",
+        facts({ resolved: false, space: null }),
+      ),
+    ).toBe("Indisponible ici.");
+    expect(
+      roleRefusedClause(
+        t,
+        "agents:detail.integrationMemberPicker.blockedByRole",
+        facts({ held: true }),
+      ),
+    ).toBe("Indisponible dans Default");
+  });
+
+  it("closes with the caller's last sentence, whatever refuses", () => {
+    const then = "agents:integrationWizard.connect.someoneElse";
+    expect(
+      roleRefusalText(t, "agents:integrationWizard.connect.noPermission", facts({}), then),
+    ).toBe(
+      "Votre rôle (Opérateur) ne permet pas de connecter un compte. Demandez à un administrateur de l'espace. Un membre qui le peut pourra connecter le sien et terminer cet ajout.",
+    );
+    expect(
+      roleRefusalText(
+        t,
+        "agents:integrationWizard.connect.noPermission",
+        facts({ held: true }),
+        then,
+      ),
+    ).toBe(
+      "Indisponible dans Default. Un membre qui le peut pourra connecter le sien et terminer cet ajout.",
     );
   });
 
@@ -71,13 +127,25 @@ describe("roleRefusalText", () => {
     await i18n.changeLanguage("en");
     try {
       expect(
-        roleRefusalText(t, "agents:detail.roleLimit.runs", {
-          role: "Operator",
-          needed: "Viewer",
-          personal: false,
-        }),
+        roleRefusalText(
+          t,
+          "agents:detail.roleLimit.runs",
+          facts({ role: "Operator", needed: "Viewer" }),
+        ),
       ).toBe(
         "Your role (Operator) does not give access to this agent's runs: it takes the Viewer role. Ask an administrator of the space for it.",
+      );
+      expect(
+        roleRefusalText(
+          t,
+          "common:pageSpace.roleRefused",
+          facts({ role: "Viewer", elsewhere: true }),
+        ),
+      ).toBe(
+        "Your role (Viewer) in Default does not allow this action. Ask an administrator of the space.",
+      );
+      expect(roleRefusalText(t, "agents:detail.roleLimit.section", facts({ held: true }))).toBe(
+        "Unavailable in Default.",
       );
     } finally {
       await i18n.changeLanguage("fr");
