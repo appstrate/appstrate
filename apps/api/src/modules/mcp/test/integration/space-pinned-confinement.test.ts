@@ -8,7 +8,9 @@
  *     an integration switched on in another space is no part of it, whatever the connection reaches;
  *   - the org-wide endpoint keeps telling its caller what it holds but cannot use (`active: false`);
  *   - an MCP token, bound to one organization by its audience, lists that organization alone, where
- *     the person's own session lists every organization they belong to.
+ *     the person's own session lists every organization they belong to;
+ *   - the space URL confines whatever reaches it, an organization-bound token or a session, as it
+ *     confines a token minted for the space.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
@@ -101,9 +103,12 @@ async function mint(ctx: TestContext, resource: string): Promise<string> {
   return String(token.access_token);
 }
 
+/** A bearer token, or the headers of another credential (a session). */
+type Credential = string | Record<string, string>;
+
 async function callTool(
   path: string,
-  bearer: string,
+  credential: Credential,
   name: string,
   args: Record<string, unknown> = {},
 ): Promise<{ isError: boolean; payload: Record<string, unknown> }> {
@@ -112,7 +117,7 @@ async function callTool(
     headers: {
       "content-type": "application/json",
       Accept: MCP_ACCEPT,
-      Authorization: `Bearer ${bearer}`,
+      ...(typeof credential === "string" ? { Authorization: `Bearer ${credential}` } : credential),
     },
     body: JSON.stringify({
       jsonrpc: "2.0",
@@ -133,7 +138,7 @@ async function callTool(
 /** The 200 body of an operation dispatched through `invoke_operation`. */
 async function invoke(
   path: string,
-  bearer: string,
+  bearer: Credential,
   operationId: string,
   args: Record<string, unknown> = {},
 ): Promise<{ status: number; body: Record<string, unknown> }> {
@@ -148,7 +153,11 @@ async function invoke(
 }
 
 /** The organization ids an operation listing organizations answers. */
-async function listedOrgs(path: string, bearer: string, operationId: string): Promise<string[]> {
+async function listedOrgs(
+  path: string,
+  bearer: Credential,
+  operationId: string,
+): Promise<string[]> {
   const { status, body } = await invoke(path, bearer, operationId);
   expect(status).toBe(200);
   return ((body.data ?? []) as Array<{ id: string }>).map((org) => org.id);
@@ -157,7 +166,7 @@ async function listedOrgs(path: string, bearer: string, operationId: string): Pr
 /** The integration ids `get_me` lists under `connections`. */
 async function getMeIntegrations(
   path: string,
-  bearer: string,
+  bearer: Credential,
   args: Record<string, unknown> = {},
 ): Promise<Array<{ id: string; active: boolean }>> {
   const { isError, payload } = await callTool(path, bearer, "get_me", args);
@@ -169,7 +178,7 @@ async function getMeIntegrations(
 }
 
 /** The integration ids `listMyConnections` groups the caller's connections under. */
-async function myConnectionIntegrations(path: string, bearer: string): Promise<string[]> {
+async function myConnectionIntegrations(path: string, bearer: Credential): Promise<string[]> {
   const { status, body } = await invoke(path, bearer, "listMyConnections");
   expect(status).toBe(200);
   return ((body.data ?? []) as Array<{ source_id: string }>).map((g) => g.source_id).sort();
@@ -265,6 +274,52 @@ describe("a connection confined to one space names nothing beside it", () => {
         const ids = ((await res.json()) as { data: Array<{ id: string }> }).data.map((o) => o.id);
         expect(ids.sort()).toEqual([ctx.orgId, otherOrgId].sort());
       }
+    });
+  });
+
+  describe("the space URL confines whatever reaches it", () => {
+    let otherOrgId: string;
+
+    beforeEach(async () => {
+      otherOrgId = (await createTestOrg(ctx.user.id, { slug: "third-org" })).org.id;
+    });
+
+    async function expectConfinedToTeam(credential: Credential) {
+      const path = spacePath(ctx.orgId, team);
+      const spaces = await invoke(path, credential, "listSpaces");
+      expect(spaces.status).toBe(200);
+      expect(((spaces.body.data ?? []) as Array<{ id: string }>).map((s) => s.id)).toEqual([team]);
+      expect(
+        (await invoke(path, credential, "getSpace", { path_params: { id: ctx.defaultSpaceId } }))
+          .status,
+      ).toBe(403);
+      expect(await getMeIntegrations(path, credential)).toEqual([{ id: HERE, active: true }]);
+      expect(await myConnectionIntegrations(path, credential)).toEqual([HERE]);
+      expect(await listedOrgs(path, credential, "listMyOrgs")).toEqual([ctx.orgId]);
+      expect(otherOrgId).not.toBe(ctx.orgId);
+      const rename = await callTool(path, credential, "invoke_operation", {
+        operation_id: "updateOrganization",
+        path_params: { orgId: ctx.orgId },
+        body: { name: "Renamed from a space URL" },
+      });
+      expect(rename.isError).toBe(true);
+      expect(rename.payload).toMatchObject({ code: "not_granted", status: 403 });
+    }
+
+    it("an organization-bound token", async () => {
+      await expectConfinedToTeam(await mint(ctx, getMcpOrgResourceUri(ctx.orgId)));
+    });
+
+    it("a session", async () => {
+      await expectConfinedToTeam({ Cookie: ctx.cookie, "X-Org-Id": ctx.orgId });
+    });
+
+    it("while the same session keeps the organization on the org-wide endpoint", async () => {
+      const session = { Cookie: ctx.cookie, "X-Org-Id": ctx.orgId };
+      const spaces = await invoke(orgPath(ctx.orgId), session, "listSpaces", { space_id: team });
+      expect(((spaces.body.data ?? []) as Array<{ id: string }>).map((s) => s.id)).toContain(
+        ctx.defaultSpaceId,
+      );
     });
   });
 });

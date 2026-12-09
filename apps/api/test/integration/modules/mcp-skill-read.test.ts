@@ -37,7 +37,7 @@ import {
   seedSpaceRole,
   seedSystemSkill,
 } from "../../helpers/seed.ts";
-import { mcpRpc, inSpace, mcpAuthHeaders } from "../../helpers/mcp.ts";
+import { mcpRpc, mcpAuthHeaders } from "../../helpers/mcp.ts";
 import { skillFileUri } from "@appstrate/core/skill-address";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import {
@@ -239,7 +239,8 @@ function turnHeaders(
     permissions: opts.permissions ?? ["mcp:read", "chat:write"],
     injectedSkills: claimOf(skills, spaceId),
   });
-  return inSpace({ Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId }, spaceId);
+  // The chat reaches the platform on the organization's endpoint, never a space URL.
+  return { Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId };
 }
 
 const PUBLISHED_1_0: ServedSkill = { definition: "published", version: "1.0.0" };
@@ -482,10 +483,7 @@ describe("skill:// — a chat turn under a role preview", () => {
         },
         injectedSkills: claimOf({ [TONE]: PUBLISHED_1_0 }, owner.defaultSpaceId),
       });
-      return inSpace(
-        { Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId },
-        owner.defaultSpaceId,
-      );
+      return { Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId };
     };
     const guide = uriOf(TONE, "references/guide.md");
     // A builder chats: the pinned version. A viewer does not: the claim is

@@ -695,7 +695,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       : (request) =>
           dispatchInProcess(request, {
             spaceId: scope.spaceId,
-            endpoint: orgSpaces === undefined,
+            ...(orgSpaces === undefined ? { endpoint: { orgId: org } } : {}),
           });
     // The caller identity + space scope for tools that call a service directly (the
     // file resource provider). Resolved the same way the in-process

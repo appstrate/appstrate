@@ -98,6 +98,19 @@ export function mcpBindingFromAudiences(
 }
 
 /**
+ * The org and space the space-pinned endpoint `/api/mcp/o/<org>/s/<spc>` (with one trailing `/`
+ * or none) names; `undefined` for any other path, the org endpoint included.
+ */
+export function mcpSpaceEndpointOf(path: string): Required<McpResourceBinding> | undefined {
+  const prefix = `${MCP_RESOURCE_PREFIX}/`;
+  if (!path.startsWith(prefix)) return undefined;
+  const binding = parseBinding(path.slice(prefix.length).replace(/\/$/, ""));
+  return binding?.spaceId === undefined
+    ? undefined
+    : { orgId: binding.orgId, spaceId: binding.spaceId };
+}
+
+/**
  * The resource a request path addresses: `/api/mcp/o/<org>` is the org URI,
  * `/api/mcp/o/<org>/s/<spc>` the space URI (either with one trailing `/`), and
  * any other path under the prefix addresses no resource.

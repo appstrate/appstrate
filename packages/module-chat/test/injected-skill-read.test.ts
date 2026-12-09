@@ -25,7 +25,7 @@ import {
   seedSpaceMember,
   seedSpaceRole,
 } from "../../../apps/api/test/helpers/seed.ts";
-import { mcpRpc, inSpace } from "../../../apps/api/test/helpers/mcp.ts";
+import { mcpRpc } from "../../../apps/api/test/helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../../apps/api/test/helpers/platform-app.ts";
 import { buildPlatformMcpTools, connectPlatformMcp } from "../src/pi-chat/mcp-tools.ts";
 import type { ExtensionAPI } from "@appstrate/runner-pi";
@@ -127,10 +127,11 @@ async function discoveryOffTurn(
     permissions,
     injectedSkills: block.injected,
   });
-  const bearer = inSpace(
-    { Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId },
-    owner.defaultSpaceId,
-  );
+  // The chat reaches the platform on the organization's endpoint, never a space URL.
+  const bearer: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+    "X-Org-Id": owner.orgId,
+  };
   // Control: the same turn's bearer without the claim, which the read must refuse.
   const unclaimed = {
     ...bearer,

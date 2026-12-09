@@ -37,9 +37,11 @@ import {
 } from "./auth-cookies.ts";
 import { authChallengeResponder } from "./auth-challenges.ts";
 import { enforceResourceAudience } from "./protected-resources.ts";
+import { mcpSpaceEndpointOf } from "./audiences.ts";
+import { dispatchPin } from "./internal-dispatch.ts";
 import { adoptViewAs, orgHalfFor, resolveViewAs, viewAsTransportGuard } from "./view-as.ts";
 import { principalGrants } from "./principal-permissions.ts";
-import { toScopeCeiling } from "./permissions.ts";
+import { getApiKeyAllowedScopes, toScopeCeiling } from "./permissions.ts";
 import { getClientIp, propagateRequestClientIp } from "./client-ip.ts";
 import { skipAuth } from "./auth-paths.ts";
 import { logger } from "./logger.ts";
@@ -431,6 +433,15 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
     return resourceAudienceGuard(c, next);
   });
 
+  // The space-pinned MCP endpoint confines the request to its space, whatever credential reaches
+  // it. Before org context: the ceiling it narrows is the one org context applies.
+  app.use("*", async (c, next) => {
+    if (skipAuth(c.req.path, publicPaths(), c.req.raw.headers)) return next();
+    if (!c.get("user")) return next();
+    await confineToEndpointSpace(c);
+    return next();
+  });
+
   // Org context middleware: require X-Org-Id for org-scoped /api/* routes.
   app.use("*", async (c, next) => {
     const path = c.req.path;
@@ -463,6 +474,39 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
     }
     return next();
   });
+}
+
+/**
+ * The space-pinned MCP endpoint (`/api/mcp/o/:org/s/:space`) and its in-process dispatches
+ * (`DispatchPin.endpoint`) confine the request as a token minted for that space is confined (the
+ * oidc strategy): bound to the endpoint's org and pinned to its space, under the API-key scope
+ * allowlist, so org-level reads and writes are refused, other spaces cannot be named, and the
+ * caller's other orgs and spaces are not listed. Whatever the credential: a token bound to the
+ * organization, a session. A credential already pinned keeps its pin, and the endpoint refuses one
+ * pinned to another space.
+ */
+async function confineToEndpointSpace(c: Context<AppEnv>): Promise<void> {
+  if (c.get("credentialSpaceId") !== undefined) return;
+  const dispatch = dispatchPin(c);
+  const endpoint = dispatch
+    ? dispatch.endpoint && { orgId: dispatch.endpoint.orgId, spaceId: dispatch.spaceId }
+    : mcpSpaceEndpointOf(c.req.path);
+  if (!endpoint) return;
+  if (c.get("orgId") === undefined) c.set("orgId", endpoint.orgId);
+  c.set("credentialSpaceId", endpoint.spaceId);
+  c.set("spaceId", endpoint.spaceId);
+  const keyScopes = getApiKeyAllowedScopes();
+  const ceiling = c.get("scopeCeiling");
+  c.set(
+    "scopeCeiling",
+    toScopeCeiling(ceiling ? [...ceiling].filter((p) => keyScopes.has(p)) : keyScopes),
+  );
+  // A credential resolved inline holds an org set computed under the wider ceiling; any other
+  // gets its set from org context, below.
+  const orgRole = c.get("orgRole");
+  if (orgRole !== undefined && c.get("authMethod") !== "session" && !c.get("deferOrgResolution")) {
+    c.set("permissions", applyOrgPermissions(c, orgRole, await principalGrants(c, c.get("orgId"))));
+  }
 }
 
 /**
