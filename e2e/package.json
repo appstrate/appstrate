@@ -12,6 +12,6 @@
   },
   "devDependencies": {
     "@appstrate/mcp-transport": "workspace:*",
-    "@playwright/test": "^1.65.1"
+    "@playwright/test": "^1.65.2"
   }
 }
