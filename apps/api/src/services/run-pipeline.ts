@@ -510,6 +510,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
   let modelSource: ModelPayer;
   let modelCost: ModelCost | null;
   let generationConfig: ModelGenerationSettings;
+  let runSize: RunSize;
   // Declared integrations this run will start WITHOUT. Persisted as run logs
   // after `createRun` below — the `run_logs.run_id` FK forbids writing them
   // any earlier.
@@ -531,6 +532,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
       modelSource,
       modelCost,
       generationConfig,
+      runSize,
       droppedIntegrations,
       unavailableTools,
       droppedGenerationSettings,
@@ -667,6 +669,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
         // create. Non-aliased runs keep it for the connections/credentials panel.
         modelCredentialId: pinnedCredentialId,
         modelConnectionLabel,
+        runSize,
         payerUserId: plan.llmConfig.payerUserId ?? null,
         consumedFileIds: params.consumedFileIds,
       },

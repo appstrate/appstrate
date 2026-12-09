@@ -54,7 +54,7 @@ import {
   placementRowJoin,
 } from "./package-placement.ts";
 import { getLatestVersionId } from "./package-versions.ts";
-import { assertRunSizeAllowed } from "./run-limits.ts";
+import { assertRunSizeAllowed, describeRunSizes } from "./run-limits.ts";
 import {
   governingIntegrationManifest,
   readPublishedIntegrationManifests,
@@ -62,7 +62,8 @@ import {
 import { isAuthConnectable, readOAuthClientRegistrations } from "./reconnect-methods.ts";
 import { loadEffectiveToolCatalog } from "./integration-tool-catalog.ts";
 import {
-  getPackageSettingsInForce,
+  readPackageSettingLayers,
+  resolvePackageSettings,
   userConnectionsBlocked,
   type BlockLifts,
 } from "./package-settings.ts";
@@ -994,7 +995,7 @@ export async function isPackageActiveHere(scope: SpaceScope, packageId: string):
 
 /**
  * The run configuration of the agent `packageId` in the space: the settings it runs with there
- * ({@link getPackageSettingsInForce}), empty when neither level stores any. `null` when it is not
+ * ({@link resolvePackageSettings}), empty when neither level stores any. `null` when it is not
  * an agent placed in the space — the caller (route or CLI) decides whether that is a 404 or a "no
  * inheritance, fall back to flags + defaults" signal.
  *
@@ -1021,11 +1022,20 @@ export async function getResolvedRunConfig(
     )
     .limit(1);
   if (!placed) return null;
-  const settings = await getPackageSettingsInForce(scope, packageId);
+  const layers = await readPackageSettingLayers(scope, packageId);
+  const settings = resolvePackageSettings(layers.space, layers.organization);
   return {
     generation: settings.generationConfig,
     modelId: settings.modelId,
     proxyId: settings.proxyId,
+    // The size a launch gets (held under the operator ceiling) and the level that named it.
+    run_size: describeRunSizes(settings.runSize, undefined).effective_size,
+    run_size_source:
+      layers.space?.runSize != null
+        ? "space"
+        : layers.organization?.runSize != null
+          ? "organization"
+          : "default",
     input: { values: settings.values, locked_fields: settings.locked },
   };
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { packageTypeValues } from "@appstrate/db/schema";
+import { packageTypeValues, RUN_SIZES } from "@appstrate/db/schema";
 import { SPACE_ROLE_PRESETS, SPACE_VISIBILITIES } from "@appstrate/core/permissions";
 import { APPEARANCE_COLORS, ICON_MAX_LENGTH } from "@appstrate/core/appearance";
 import { STD_RESPONSE_HEADERS, REQUEST_ID_ONLY_HEADERS } from "../headers.ts";
@@ -602,7 +602,7 @@ export const spacesPaths = {
                 run_size: {
                   ...NULLABLE_RUN_SIZE,
                   description:
-                    "Run size of the agent in this space. `null` clears it. A size above the instance's largest allowed one (`PLATFORM_RUN_LIMITS.max_run_size`) is a 400.",
+                    "Run size of the agent in this space. `null` clears it: the agent then inherits the organization's size, else the default size. A size above the instance's largest allowed one (`PLATFORM_RUN_LIMITS.max_run_size`) is a 400.",
                 },
               },
               additionalProperties: false,
@@ -675,11 +675,30 @@ export const spacesPaths = {
             "application/json": {
               schema: {
                 type: "object",
-                required: ["generation", "modelId", "proxyId", "input"],
+                required: [
+                  "generation",
+                  "modelId",
+                  "proxyId",
+                  "run_size",
+                  "run_size_source",
+                  "input",
+                ],
                 properties: {
                   generation: NULLABLE_GENERATION,
                   modelId: { type: ["string", "null"] },
                   proxyId: { type: ["string", "null"] },
+                  run_size: {
+                    type: "string",
+                    enum: [...RUN_SIZES],
+                    description:
+                      "The run size a launch gets: the size in force (the space's, else the organization's, else the default size), held under the instance's ceiling.",
+                  },
+                  run_size_source: {
+                    type: "string",
+                    enum: ["space", "organization", "default"],
+                    description:
+                      "The level that named `run_size`: `space`, `organization`, or `default` when neither stores a size.",
+                  },
                   input: {
                     type: "object",
                     allOf: [{ $ref: "#/components/schemas/AgentInputSettings" }],
@@ -692,6 +711,8 @@ export const spacesPaths = {
                 generation: { temperature: 0.2, reasoning_level: "high" },
                 modelId: "claude-sonnet-4-6",
                 proxyId: null,
+                run_size: "m",
+                run_size_source: "default",
                 input: { values: { dry_run: true }, locked_fields: ["dry_run"] },
               },
             },

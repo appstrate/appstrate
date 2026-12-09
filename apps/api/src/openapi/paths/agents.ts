@@ -521,7 +521,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "Set agent run size",
       description:
-        "Set the run size of this agent in the current space, or null to use the default size. A size above the instance ceiling is a 400 naming `run_size`.",
+        "Set the run size of this agent in the current space, or null to inherit the organization's size (else the default size). A size above the instance ceiling is a 400 naming `run_size`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -538,7 +538,8 @@ export const agentsPaths = {
               properties: {
                 run_size: {
                   ...NULLABLE_RUN_SIZE,
-                  description: "Run size, or null for the default size",
+                  description:
+                    "Run size, or null to inherit the organization's size, else the default size",
                 },
               },
               additionalProperties: false,

@@ -143,7 +143,7 @@ describe("0089 — connection shares", () => {
     expect(rows).toEqual([{ origin_space_id: null, org_id: ORG_A }]);
   });
 
-  it("drops created_by from pins and org defaults and keeps shared_space_ids for 0044", async () => {
+  it("drops created_by from pins and org defaults, and `0130` drops shared_space_ids", async () => {
     expect(
       await count(
         `SELECT count(*)::int AS n FROM information_schema.columns
@@ -157,6 +157,6 @@ describe("0089 — connection shares", () => {
          WHERE table_schema = 'public' AND table_name = 'integration_connections'
            AND column_name = 'shared_space_ids'`,
       ),
-    ).toBe(1);
+    ).toBe(0);
   });
 });

@@ -1747,6 +1747,7 @@ export const schemas = {
       "api_key_name",
       "schedule_name",
       "model_connection_label",
+      "run_size",
       "connections_used",
       "integrations_unbound",
       "package_ephemeral",
@@ -1931,6 +1932,11 @@ export const schemas = {
         type: ["string", "null"],
         description:
           "Name of the model connection the run was launched on (`modelCredentialId`), as it read at launch: a later rename does not change it, nor does the deletion of the connection (`modelCredentialId` then reads `null`). `null` for a built-in or aliased model and for a run launched before the label was recorded. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended.",
+      },
+      run_size: {
+        ...NULLABLE_RUN_SIZE,
+        description:
+          "The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. `null` for a run launched before the size was recorded.",
       },
       runner_name: {
         type: ["string", "null"],

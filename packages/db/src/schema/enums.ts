@@ -55,7 +55,7 @@ export type PackageType = (typeof packageTypeValues)[number];
 
 /**
  * The sizes a run's workload comes in. A text column held by a CHECK
- * (`space_packages_run_size_valid`), not a Postgres enum: the allocation behind
+ * (`space_packages_run_size_valid`, `runs_run_size_valid`, …), not a Postgres enum: the allocation behind
  * each size is platform configuration (`apps/api/src/services/run-limits.ts`),
  * not data.
  */
@@ -105,6 +105,7 @@ export const scheduleDisabledReasonValues = [
   "connection_set_unnamed",
   "connection_choice_invalid",
   "package_removed",
+  "connection_out_of_client_reach",
 ] as const;
 export const scheduleDisabledReasonEnum = pgEnum(
   "schedule_disabled_reason",

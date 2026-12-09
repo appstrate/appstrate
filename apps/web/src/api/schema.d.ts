@@ -448,7 +448,7 @@ export interface paths {
         get: operations["getAgentRunSize"];
         /**
          * Set agent run size
-         * @description Set the run size of this agent in the current space, or null to use the default size. A size above the instance ceiling is a 400 naming `run_size`.
+         * @description Set the run size of this agent in the current space, or null to inherit the organization's size (else the default size). A size above the instance ceiling is a 400 naming `run_size`.
          */
         put: operations["setAgentRunSize"];
         post?: never;
@@ -8380,6 +8380,11 @@ export interface components {
             schedule_name: string | null;
             /** @description Name of the model connection the run was launched on (`modelCredentialId`), as it read at launch: a later rename does not change it, nor does the deletion of the connection (`modelCredentialId` then reads `null`). `null` for a built-in or aliased model and for a run launched before the label was recorded. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended. */
             model_connection_label: string | null;
+            /**
+             * @description The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. `null` for a run launched before the size was recorded.
+             * @enum {string|null}
+             */
+            run_size: "s" | "m" | "l" | "xl" | null;
             /** @description Human-friendly label for the runner that triggered the run — CLI host (`os.hostname()`), GitHub Action workflow, or whatever the caller passes via `X-Appstrate-Runner-Name`. Stamped at INSERT and never updated. */
             runner_name: string | null;
             /** @description Free-form classifier driving the dashboard icon (`cli`, `github-action`, …). Sourced from `X-Appstrate-Runner-Kind` or inferred from the auth context. */
@@ -8545,7 +8550,7 @@ export interface components {
              * @description The system act that disabled the schedule; `null` while `enabled` is true and when a write switched it off (`PATCH` with `enabled: false`). `actor_invalid`: a fire found its actor can no longer run agents in this space. `actor_left_org`: its member actor left or was removed from the organization. `connection_deleted`: a connection its `connection_overrides` named was deleted. On the schedule of the connection's owner, that emptied the integration's set, whose key is dropped — re-enabling resolves that integration through the rest of the cascade, so re-check `connection_overrides` first. On another actor's schedule the overrides keep the id: while the connection stays unreachable, re-enabling requires a new choice. It also marks a schedule of the connection's owner whose member pin, emptied by the delete and removed, alone named an integration's set. `connection_unshared`: a connection another actor owns, which its `connection_overrides` named, stopped being shared; the overrides keep the id: while the connection stays unreachable, re-enabling requires a new choice. `connection_set_unnamed`: a pin or an org default was removed, and nothing names an integration's set for its fire any more — or an imposed set (an admin pin, an enforced org default, or that enforcement) was removed while the schedule's own `connection_overrides` set strictly narrowed it (only connections of it, fewer than it holds, `[]` included), which added nothing under it and would bind fewer connections as written without it; re-enabling goes through the schedule write rule (the `POST`/`PATCH` of a schedule). `connection_choice_invalid`: a fire was refused over the schedule's own connection choice, one the schedule write refuses too — a set left to choose (`must_choose_connection`), or a `connection_overrides` set naming a connection its actor cannot reach (`override_connection_unavailable`), falling outside an admin pin closed to additions or an enforced org default (`override_outranked`), binding a floor plus additions above the per-integration cap (`connection_set_too_large`), binding a connection on an auth that serves none of the selected tools (`auth_serves_no_selected_tool`) or empty for an integration the agent requires (`required_integration_unbound`). The schedule stays disabled even when the cause is reverted elsewhere; re-enabling goes through that write rule, which judges the choice again. `package_removed`: the agent's placement in the space was withdrawn (`DELETE /api/packages/{scope}/{name}/shares/{spaceId}`, or a home move leaving the space); re-enabling it fails every fire until the agent is placed there again. Cleared by re-enabling.
              * @enum {string|null}
              */
-            disabled_reason: "actor_invalid" | "actor_left_org" | "connection_deleted" | "connection_unshared" | "connection_set_unnamed" | "connection_choice_invalid" | "package_removed" | null;
+            disabled_reason: "actor_invalid" | "actor_left_org" | "connection_deleted" | "connection_unshared" | "connection_set_unnamed" | "connection_choice_invalid" | "package_removed" | "connection_out_of_client_reach" | null;
             cron_expression: string;
             timezone: string;
             input: {
@@ -10425,6 +10430,7 @@ export interface operations {
                      *       "api_key_name": null,
                      *       "schedule_name": null,
                      *       "model_connection_label": null,
+                     *       "run_size": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": false,
@@ -10614,7 +10620,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /**
-                     * @description Run size, or null for the default size
+                     * @description Run size, or null to inherit the organization's size, else the default size
                      * @enum {string|null}
                      */
                     run_size: "s" | "m" | "l" | "xl" | null;
@@ -26665,6 +26671,7 @@ export interface operations {
                      *       "api_key_name": null,
                      *       "schedule_name": "Weekday morning sort",
                      *       "model_connection_label": null,
+                     *       "run_size": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": false,
@@ -30264,6 +30271,7 @@ export interface operations {
                      *       "api_key_name": null,
                      *       "schedule_name": null,
                      *       "model_connection_label": null,
+                     *       "run_size": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": true,
@@ -30735,6 +30743,7 @@ export interface operations {
                      *       "api_key_name": null,
                      *       "schedule_name": "Weekday morning sort",
                      *       "model_connection_label": null,
+                     *       "run_size": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": false,
@@ -30845,6 +30854,7 @@ export interface operations {
                      *       "api_key_name": null,
                      *       "schedule_name": null,
                      *       "model_connection_label": null,
+                     *       "run_size": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": false,
@@ -32944,7 +32954,7 @@ export interface operations {
                     modelId?: string | null;
                     proxyId?: string | null;
                     /**
-                     * @description Run size of the agent in this space. `null` clears it. A size above the instance's largest allowed one (`PLATFORM_RUN_LIMITS.max_run_size`) is a 400.
+                     * @description Run size of the agent in this space. `null` clears it: the agent then inherits the organization's size, else the default size. A size above the instance's largest allowed one (`PLATFORM_RUN_LIMITS.max_run_size`) is a 400.
                      * @enum {string|null}
                      */
                     run_size?: "s" | "m" | "l" | "xl" | null;
@@ -33003,6 +33013,8 @@ export interface operations {
                      *       },
                      *       "modelId": "claude-sonnet-4-6",
                      *       "proxyId": null,
+                     *       "run_size": "m",
+                     *       "run_size_source": "default",
                      *       "input": {
                      *         "values": {
                      *           "dry_run": true
@@ -33017,6 +33029,16 @@ export interface operations {
                         generation: components["schemas"]["ModelGenerationSettings"] | null;
                         modelId: string | null;
                         proxyId: string | null;
+                        /**
+                         * @description The run size a launch gets: the size in force (the space's, else the organization's, else the default size), held under the instance's ceiling.
+                         * @enum {string}
+                         */
+                        run_size: "s" | "m" | "l" | "xl";
+                        /**
+                         * @description The level that named `run_size`: `space`, `organization`, or `default` when neither stores a size.
+                         * @enum {string}
+                         */
+                        run_size_source: "space" | "organization" | "default";
                         /** @description Stored input layer for this space — the editor's values and the fields it locked. A locally executed run applies `values` under the caller's input and refuses a caller value naming a locked field. */
                         input: components["schemas"]["AgentInputSettings"];
                     };

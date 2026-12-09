@@ -27,6 +27,7 @@ import type { OrgScope } from "../lib/scope.ts";
 import { logger } from "../lib/logger.ts";
 import {
   DEFAULT_RUN_TIMEOUT_SECONDS,
+  describeRunSizes,
   getPlatformRunLimits,
   resolveAgentResources,
 } from "./run-limits.ts";
@@ -147,6 +148,8 @@ export async function buildRunContext(params: {
   modelSource: ModelPayer;
   modelCost: ModelCost | null;
   generationConfig: ModelGenerationSettings;
+  /** The size the plan was sized to, after the operator ceiling: what the caller records on the run. */
+  runSize: RunSize;
   /**
    * Integrations the agent declared that this run will start WITHOUT (not
    * active / not connected / unresolvable). Empty on the happy path. The
@@ -339,10 +342,14 @@ export async function buildRunContext(params: {
     unavailable: unavailableTools,
   } = await integrationSpawnsPromise;
 
-  const resources = resolveAgentResources(
-    params.runSize !== undefined ? params.runSize : spaceSettings?.runSize,
-    getPlatformRunLimits(),
-    orchestratorAgentResources(getExecutionMode()),
+  const configuredRunSize = params.runSize !== undefined ? params.runSize : spaceSettings?.runSize;
+  const backendResources = orchestratorAgentResources(getExecutionMode());
+  const platformRunLimits = getPlatformRunLimits();
+  const resources = resolveAgentResources(configuredRunSize, platformRunLimits, backendResources);
+  const { effective_size: runSize } = describeRunSizes(
+    configuredRunSize ?? null,
+    backendResources,
+    platformRunLimits,
   );
 
   const plan: AppstrateRunPlan = {
@@ -372,6 +379,7 @@ export async function buildRunContext(params: {
     modelSource,
     modelCost,
     generationConfig,
+    runSize,
     droppedIntegrations,
     unavailableTools,
     droppedGenerationSettings,

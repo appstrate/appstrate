@@ -158,14 +158,6 @@ export const integrationConnections = pgTable(
      * administers the org.
      */
     allTeamSpaces: boolean("all_team_spaces").notNull().default(false),
-    // Read only by scripts/migration/0044 and the `0044` entry of
-    // `PENDING_DATA_SCRIPTS` (apps/api/src/lib/boot-guards/pending-data-scripts.ts); no code writes
-    // it. Dropped with its CHECKs and that entry in the next release. Shares live in
-    // `integration_connection_shares`.
-    sharedSpaceIds: text("shared_space_ids")
-      .array()
-      .notNull()
-      .default(sql`'{}'::text[]`),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
@@ -221,13 +213,6 @@ export const integrationConnections = pgTable(
       "integration_conn_exactly_one_owner",
       sql`(user_id IS NOT NULL AND end_user_id IS NULL) OR (user_id IS NULL AND end_user_id IS NOT NULL)`,
     ),
-    // Only a member shares: an end user's connection serves that end user's runs, so it never
-    // enters an admin pin or an org default, and its `end_user_id` cascade strands no id in
-    // either (`assertConnectionShareable` refuses the share with 409 first).
-    check(
-      "integration_connections_end_user_not_shared",
-      sql`cardinality(shared_space_ids) = 0 OR user_id IS NOT NULL`,
-    ),
     check(
       "integration_connections_end_user_is_space",
       sql`end_user_id IS NULL OR space_id IS NOT NULL`,
@@ -239,11 +224,6 @@ export const integrationConnections = pgTable(
     check(
       "integration_connections_all_team_spaces_org_scoped_user",
       sql`NOT all_team_spaces OR (user_id IS NOT NULL AND space_id IS NULL)`,
-    ),
-    // A space-scoped row is shared with its own space or nowhere.
-    check(
-      "integration_connections_space_shares_own",
-      sql`space_id IS NULL OR shared_space_ids <@ ARRAY[space_id]`,
     ),
     // AFPS §7.2 (audit 03c §D-4): manifest auth keys MUST match
     // `^[a-z][a-z0-9_]*$`. The DB mirrors the manifest-side validation

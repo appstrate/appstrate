@@ -416,6 +416,7 @@ describe("schedule disabled reasons", () => {
       actor_left_org: true,
       connection_deleted: true,
       connection_unshared: true,
+      connection_out_of_client_reach: true,
       connection_set_unnamed: true,
       connection_choice_invalid: true,
       package_removed: true,

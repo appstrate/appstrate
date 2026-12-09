@@ -2,7 +2,7 @@
 
 // The generic behaviour of the transitional boot refusal: the list's own invariants and the
 // message assembled from injected entries. Each entry's predicate against a live database is
-// exercised in its own test (scripts/test/00NN-*-boot-gate.test.ts, the 0011 integration test).
+// exercised in its own test (scripts/test/00NN-*-boot-gate.test.ts).
 
 import { describe, it, expect } from "bun:test";
 import { existsSync } from "node:fs";
