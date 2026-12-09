@@ -8,8 +8,7 @@ import { ListToolbar, type FilterSpec } from "../list-toolbar";
 import { SpaceTile } from "../space-name";
 import { isOauthAuthConnectable } from "../integration-connect/connectable-auth-keys";
 import { isConnectionOwnedBy } from "../integration-connect/connection-ownership";
-import { connectionCreationBlocked } from "../../lib/connection-block";
-import { usePermissions, useRowSpaceGrants } from "../../hooks/use-permissions";
+import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { useAuth } from "../../hooks/use-auth";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useSpaces } from "../../hooks/use-spaces";
@@ -45,7 +44,6 @@ export function ConnectionsTable({
 }) {
   const { t } = useTranslation("settings");
   const grants = useRowSpaceGrants();
-  const { can } = usePermissions();
   const currentSpaceId = useCurrentSpaceId();
   const { data: spaces } = useSpaces();
   const { user } = useAuth();
@@ -90,13 +88,8 @@ export function ConnectionsTable({
     authForConnection: (connection) => {
       const auth = authOf(connection);
       const methodReady = !!auth && (auth.type !== "oauth2" || isOauthAuthConnectable(auth));
-      const rowDetail = detailOf.get(connection.rowSpaceId);
-      const blocked = connectionCreationBlocked({
-        spaceBlocks: !!rowDetail?.block_user_connections,
-        orgBlocks: !!rowDetail?.organization.block_user_connections,
-        configuresSpace: isAdminOf(connection),
-        configuresOrg: can("org-integrations:configure"),
-      });
+      // The row's space answers whether its block binds the caller there.
+      const blocked = !!detailOf.get(connection.rowSpaceId)?.user_connections_blocked;
       return {
         authKey: connection.auth_key,
         methodReady,
