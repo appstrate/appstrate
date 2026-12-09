@@ -113,7 +113,6 @@ function renderOverview(
             name: "Gmail",
             home_space_id: "spc_b",
             home_writable: false,
-            home_shareable: false,
             allowed_actions: [],
             placements: [],
             ...entry,

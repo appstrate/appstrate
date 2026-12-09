@@ -174,8 +174,9 @@ const PACKAGE_PLACEMENT_STATE_PROPERTIES = {
 /**
  * The `home_space_id` / `home_writable` / `home_deletable` / `home_shareable`
  * group, on every shape that carries a package's home (`AgentDetail`,
- * `OrgPackageItem`, `OrgPackageItemDetail`, `LibraryPackageList`,
- * `PackageHome`); `AgentListItem` carries `home_space_id` alone. ONE
+ * `OrgPackageItem`, `OrgPackageItemDetail`, `PackageHome`); `AgentListItem`
+ * carries `home_space_id` alone, and `LibraryPackageList` the group without
+ * `home_shareable`, which its `allowed_actions` (`choose_spaces`) already says. ONE
  * definition: the server computes all four in one place (`homeWireForCaller`),
  * and four hand-copied descriptions drifted the moment the contract changed.
  */
@@ -201,6 +202,8 @@ const PACKAGE_HOME_PROPERTIES = {
       "Whether THIS caller holds the package type's `share` in its home space — the exact predicate every act that widens the audience enforces: the share and the audience listing (`/shares`), plus the activation that has to create the placement first (`POST /api/spaces/{id}/packages` on a package this space does not yet hold). A withdrawal (`DELETE …/shares/{spaceId}`) accepts it too, or the target space's `deactivate` grant. Activating an ALREADY-placed package asks for no `share`. `share` decides who runs the package with whose credentials, so it is granted by the `admin` and `builder` presets and carried by no API key; a custom role may hold it without `write`, or `write` without it.",
   },
 } as const;
+
+const { home_shareable: _homeShareable, ...LIBRARY_HOME_PROPERTIES } = PACKAGE_HOME_PROPERTIES;
 
 const readablePackageSpaceIds = {
   type: "array",
@@ -3606,7 +3609,6 @@ export const schemas = {
         "home_space_id",
         "home_writable",
         "home_deletable",
-        "home_shareable",
         "access",
         "allowed_actions",
         "active_by_default",
@@ -3631,7 +3633,7 @@ export const schemas = {
           description:
             "Description from the package draft manifest; empty string when not provided.",
         },
-        ...PACKAGE_HOME_PROPERTIES,
+        ...LIBRARY_HOME_PROPERTIES,
         access: {
           $ref: "#/components/schemas/ReachAccess",
           description:

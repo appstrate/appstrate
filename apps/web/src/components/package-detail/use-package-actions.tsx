@@ -199,10 +199,8 @@ export function usePackageActions({
   // not the version's or the source's: neither `isHistoricalVersion` nor `isOwned` gates it.
   const homeOpens =
     !!detail &&
-    homeOpensAudience({
-      allowed_actions: detail.availability?.allowed_actions ?? [],
-      home_shareable: detail.home_shareable,
-    });
+    (detail.home_shareable ||
+      homeOpensAudience({ allowed_actions: detail.availability?.allowed_actions ?? [] }));
   const across = usePackageAcrossSpaces(packageId, {
     enabled: !!detail && (overview || !homeOpens),
   });

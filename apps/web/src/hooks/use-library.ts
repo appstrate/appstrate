@@ -18,12 +18,13 @@ import type { ReachAccess } from "../lib/reach-axes";
 import {
   activationGate,
   audienceAsked,
-  catalogueDeeds,
   mayOpenAudience,
   offerUnset,
+  revokableHere,
   runsIn,
   type ActivationGate,
 } from "../lib/catalogue-gates";
+import { audienceSpaceIds } from "../lib/reach-space-targets";
 
 /** `GET /api/library`: every package and where it is PLACED. The space form (`/api/spaces/{id}/library`) is the same shape narrowed to one space. */
 export type LibraryResponse =
@@ -269,7 +270,7 @@ export function usePackageAcrossSpaces(packageId: string, { enabled = true } = {
     row ? (spaces ?? []).filter((space) => switches(row, space.id)) : [];
   return {
     loading: isLoading,
-    audience: !!row && mayOpenAudience(row),
+    audience: !!row && mayOpenAudience(row, audienceSpaceIds(data?.spaces ?? [], spaces)),
     activatable:
       !!row &&
       row.activation.some(
@@ -297,7 +298,7 @@ export function usePackagePlacement(packageId: string, { enabled = true } = {}) 
   const row = enabled ? libraryRow(data, packageId) : undefined;
   return {
     deactivatable: !!row && !!here && runsIn(row, here) && activationGate(row, here, false).allowed,
-    removable: !!row && catalogueDeeds(row, here).revokeHere,
+    removable: !!row && revokableHere(row, here),
     setActive: (spaceId: string, active: boolean, options?: { onSuccess?: () => void }) =>
       setActive.mutate({ spaceId, packageId, active }, options),
     pending: setActive.isPending,

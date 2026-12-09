@@ -23,9 +23,8 @@ function pkg(
     home_space_id: home,
     home_writable: true,
     home_deletable: true,
-    home_shareable: true,
     access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
-    allowed_actions: [],
+    allowed_actions: ["choose_spaces"],
     active_by_default: false,
     activation: [],
     placements: placements.map((p) => ({

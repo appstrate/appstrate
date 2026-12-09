@@ -61,6 +61,10 @@ export function runsIn(
 export const mayOffer = (pkg: { allowed_actions: readonly string[] }) =>
   pkg.allowed_actions.includes("set_axes");
 
+/** The reader holds the home's `<type>:share`: they may choose team spaces one by one (`choose_spaces`). */
+export const mayChooseSpaces = (pkg: { allowed_actions: readonly string[] }) =>
+  pkg.allowed_actions.includes("choose_spaces");
+
 /**
  * The reader may offer the package and nothing sets its audience yet: no offer, no deployment
  * default.
@@ -92,7 +96,7 @@ export function audienceAsked(
  * an offer placement in a team space, which leaving the team axis turns into one.
  */
 export function mayRemoveFromSpace(
-  pkg: Pick<LibraryPackageItem, "placements" | "activation" | "home_shareable">,
+  pkg: Pick<LibraryPackageItem, "placements" | "activation" | "allowed_actions">,
   spaceId: string | null | undefined,
   vias: readonly LibraryPlacement["via"][] = ["shared"],
 ): boolean {
@@ -101,32 +105,33 @@ export function mayRemoveFromSpace(
     pkg.placements.some(
       (placement) => placement.space_id === spaceId && vias.includes(placement.via),
     ) &&
-    (pkg.home_shareable || activationGate(pkg, spaceId, false).allowed)
+    (mayChooseSpaces(pkg) || activationGate(pkg, spaceId, false).allowed)
   );
 }
 
 type AudienceFacts = Pick<
   LibraryPackageItem,
-  "access" | "allowed_actions" | "home_shareable" | "placements" | "activation"
+  "access" | "allowed_actions" | "placements" | "activation"
 >;
 
 /**
  * The facts a package's detail also carries that open « Accès » on their own: the reader may set
  * the organization offer or share the package.
  */
-export function homeOpensAudience(
-  pkg: Pick<LibraryPackageItem, "allowed_actions" | "home_shareable">,
-): boolean {
-  return mayOffer(pkg) || pkg.home_shareable;
+export function homeOpensAudience(pkg: Pick<LibraryPackageItem, "allowed_actions">): boolean {
+  return mayOffer(pkg) || mayChooseSpaces(pkg);
 }
 
 /**
  * Whether « Accès » is the reader's to open: {@link homeOpensAudience}, or a placement deed in one
- * of the library's spaces. The dialog enables only what they may change.
+ * of the spaces the dialog lists (`audienceSpaces`, `useAudienceSpaceIds`): a deed in a space it
+ * leaves out, the reader's own personal space, would open a dialog with nothing to change. The
+ * dialog enables only what they may change.
  */
-export function mayOpenAudience(pkg: AudienceFacts): boolean {
+export function mayOpenAudience(pkg: AudienceFacts, audienceSpaces: ReadonlySet<string>): boolean {
   if (homeOpensAudience(pkg)) return true;
   return pkg.activation.some(({ spaceId }) => {
+    if (!audienceSpaces.has(spaceId)) return false;
     return (
       activationGate(pkg, spaceId, !runsIn(pkg, spaceId)).allowed ||
       mayRemoveFromSpace(pkg, spaceId)
@@ -140,8 +145,9 @@ export function mayOpenAudience(pkg: AudienceFacts): boolean {
  */
 export function audienceLineShown(
   pkg: AudienceFacts & Pick<LibraryPackageItem, "active_by_default">,
+  audienceSpaces: ReadonlySet<string>,
 ) {
-  return hasOrgAxis(pkg.access) || pkg.active_by_default || mayOpenAudience(pkg);
+  return hasOrgAxis(pkg.access) || pkg.active_by_default || mayOpenAudience(pkg, audienceSpaces);
 }
 
 export interface CatalogueDeeds {
@@ -154,14 +160,23 @@ export interface CatalogueDeeds {
   revokeHere: boolean;
 }
 
+/** {@link CatalogueDeeds.revokeHere}. */
+export function revokableHere(
+  pkg: AudienceFacts,
+  currentSpaceId: string | null | undefined,
+): boolean {
+  // An offer reaching every team space places the package again where it is removed.
+  return !pkg.access.all_team_spaces && mayRemoveFromSpace(pkg, currentSpaceId);
+}
+
 export function catalogueDeeds(
   pkg: AudienceFacts,
   currentSpaceId: string | null | undefined,
+  audienceSpaces: ReadonlySet<string>,
 ): CatalogueDeeds {
   return {
-    audience: mayOpenAudience(pkg),
-    // An offer reaching every team space places the package again where it is removed.
-    revokeHere: !pkg.access.all_team_spaces && mayRemoveFromSpace(pkg, currentSpaceId),
+    audience: mayOpenAudience(pkg, audienceSpaces),
+    revokeHere: revokableHere(pkg, currentSpaceId),
   };
 }
 

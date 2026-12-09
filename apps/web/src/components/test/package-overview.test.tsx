@@ -35,7 +35,6 @@ function libraryEntry(overrides: Partial<LibraryPackageItem> = {}): LibraryPacka
     name: "Rapprochement",
     home_writable: false,
     home_deletable: false,
-    home_shareable: false,
     allowed_actions: [],
     placements: [{ space_id: "spc_a", via: "home", state: "inactive", shared_by: null }],
     ...overrides,
@@ -165,7 +164,7 @@ describe("package overview", () => {
     it("offers « Modifier » wherever the page menu offers « Gérer l'accès… »", () => {
       // A home builder without the org offer, on chosen team spaces: `mayOpenAudience` holds.
       const entry = libraryEntry({
-        home_shareable: true,
+        allowed_actions: ["choose_spaces"],
         access: { all_personal_spaces: false, all_team_spaces: false, space_ids: ["spc_b"] },
       });
       const html = render({}, { entry });

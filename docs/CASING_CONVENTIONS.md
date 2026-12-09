@@ -573,7 +573,7 @@ Authority: `afps-spec/packages/schema/src/schemas.ts`; Appstrate extensions are 
 
 **Space-package DTO domain fields** (snake_case — `space_package` object on `/api/spaces/{id}/packages*`): `installed_at`, `package_type`, `package_source`, `draft_manifest`, `generation`. `modelId`/`proxyId` on the same object stay camelCase per asymmetry 5c. `installed_at` keeps the spelling of the column it aliases: the act is spelled activate / deactivate everywhere else, and renaming a column is a migration of rows rather than of code.
 
-**Library DTO domain fields** (snake_case — `LibraryPackageList` and its `PackagePlacement` entries on `GET /api/library` and `GET /api/spaces/{id}/library`): `home_space_id`, `home_writable`, `home_shareable`, and on each placement `space_id`, `via`, `state`, `shared_by.{user_id, name}` (see the counter-exception below).
+**Library DTO domain fields** (snake_case — `LibraryPackageList` and its `PackagePlacement` entries on `GET /api/library` and `GET /api/spaces/{id}/library`): `home_space_id`, `home_writable`, `home_deletable`, `allowed_actions`, and on each placement `space_id`, `via`, `state`, `shared_by.{user_id, name}` (see the counter-exception below).
 
 **Import-bundle response domain fields** (snake_case — `POST /api/packages/import-bundle` 201): `root_active`, `root_package_id`, `root_version`, and per-item `imported[].version_id`.
 

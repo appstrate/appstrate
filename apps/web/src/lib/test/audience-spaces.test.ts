@@ -118,7 +118,7 @@ describe("the team spaces' rows", () => {
 
   it("locks a space the reader may not change, says why, and ignores its tick", () => {
     const locked = pkg({
-      home_shareable: false,
+      allowed_actions: ["set_axes"],
       activation: [may(NEW, "forbidden", "forbidden")],
     });
     const plan = planOf(locked, { ticks: { spc_new: true } });
@@ -163,7 +163,7 @@ describe("unticking a space, and « Retirer »", () => {
 
   it("withdraws the placement of a reader without the home's share alone, outside the access", () => {
     const recipient = pkg({
-      home_shareable: false,
+      allowed_actions: ["set_axes"],
       access: stands(NONE, [ON]),
       placements: [at(ON, "shared", "active")],
       activation: [may(ON, "allowed", "allowed")],
@@ -181,7 +181,10 @@ describe("unticking a space, and « Retirer »", () => {
 
   it("locks the tick of a placement the reader may not switch off, yet lets the sharer remove it", () => {
     const refused = { verb: null, refusal: "deactivate", write: null, after: "active" };
-    check(noDeactivate({ home_shareable: false }), ON, untick, { ...refused, removable: false });
+    check(noDeactivate({ allowed_actions: ["set_axes"] }), ON, untick, {
+      ...refused,
+      removable: false,
+    });
     check(noDeactivate(), ON, {}, { verb: null, removable: true });
   });
 
@@ -382,7 +385,7 @@ it("switches a system package on in a team space, never choosing the space in it
   const system = pkg({
     source: "system",
     home_space_id: null,
-    home_shareable: false,
+    allowed_actions: ["set_axes"],
     placements: [at(NEW, "system", "none")],
   });
   const plan = planOf(system, { choice: NONE, ticks: { spc_new: true } });
@@ -394,7 +397,7 @@ describe("a system package leaving « Tous les espaces d'équipe »", () => {
   const system = pkg({
     source: "system",
     home_space_id: null,
-    home_shareable: false,
+    allowed_actions: ["set_axes"],
     access: stands(TEAMS),
     placements: [
       at(ON, "organization", "active"),

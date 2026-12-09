@@ -93,7 +93,6 @@ interface LibraryPackage {
   home_space_id: string | null;
   home_writable: boolean;
   home_deletable: boolean;
-  home_shareable: boolean;
   /**
    * Its whole access as `PUT …/access` takes it: the offer's two axes and the team spaces it is
    * placed in one by one, those that route lets the caller name.
@@ -355,8 +354,10 @@ async function readPackageLibrary(
       source: row.source,
       // ONE contract for the home group, computed server-side (RBAC spec §6.9,
       // §6.10): the home's id only when this caller reaches that space, and the
-      // write, delete and share verdicts themselves.
-      ...home,
+      // write and delete verdicts; the share verdict is `choose_spaces` below.
+      home_space_id: home.home_space_id,
+      home_writable: home.home_writable,
+      home_deletable: home.home_deletable,
       access: reachAccessWire({
         allPersonalSpaces: orgOffer?.allPersonalSpaces ?? false,
         allTeamSpaces: orgOffer?.allTeamSpaces ?? false,

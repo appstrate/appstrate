@@ -22,6 +22,15 @@ import {
 } from "../catalogue-gates.ts";
 import type { LibraryPackageItem, LibraryPlacement } from "../../hooks/use-library.ts";
 
+/** The team spaces « Accès » lists in these fixtures (`useAudienceSpaceIds`). */
+const LISTED: ReadonlySet<string> = new Set([
+  "spc_home",
+  "spc_guest",
+  "spc_new",
+  "spc_other",
+  "spc_a",
+]);
+
 function placement(
   space_id: string,
   via: LibraryPlacement["via"],
@@ -43,7 +52,6 @@ function packageRow(
     source: "local",
     home_space_id: null,
     home_writable: false,
-    home_shareable: false,
     access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
     allowed_actions: [],
     active_by_default: false,
@@ -112,25 +120,32 @@ describe("catalogueDeeds", () => {
     packageRow("agent", placements, {
       home_space_id: "spc_home",
       home_writable: true,
-      home_shareable: true,
+      allowed_actions: ["choose_spaces"],
       ...overrides,
     });
 
   it("offers the access dialog to a reader with the home's authority", () => {
-    expect(catalogueDeeds(sharer(), "spc_home")).toEqual({ audience: true, revokeHere: false });
+    expect(catalogueDeeds(sharer(), "spc_home", LISTED)).toEqual({
+      audience: true,
+      revokeHere: false,
+    });
   });
 
   it("offers no deed to a reader without the home's authority", () => {
     // CONTROL for the case above, on the same placements.
     expect(
-      catalogueDeeds(packageRow("agent", placements, { home_space_id: "spc_home" }), "spc_home"),
+      catalogueDeeds(
+        packageRow("agent", placements, { home_space_id: "spc_home" }),
+        "spc_home",
+        LISTED,
+      ),
     ).toEqual({ audience: false, revokeHere: false });
   });
 
   it("lets a sharer remove it from the current space only where it is shared there", () => {
-    expect(catalogueDeeds(sharer(), "spc_guest").revokeHere).toBe(true);
+    expect(catalogueDeeds(sharer(), "spc_guest", LISTED).revokeHere).toBe(true);
     // Its home is no share: nothing to take out there.
-    expect(catalogueDeeds(sharer(), "spc_home").revokeHere).toBe(false);
+    expect(catalogueDeeds(sharer(), "spc_home", LISTED).revokeHere).toBe(false);
   });
 
   it("lets the recipient remove a placement from the space they stand in, where the switch may", () => {
@@ -138,23 +153,23 @@ describe("catalogueDeeds", () => {
       packageRow("agent", placements, {
         activation: [{ spaceId: "spc_guest", activate: "allowed", deactivate }],
       });
-    expect(catalogueDeeds(row("allowed"), "spc_guest").revokeHere).toBe(true);
-    expect(catalogueDeeds(row("forbidden"), "spc_guest").revokeHere).toBe(false);
+    expect(catalogueDeeds(row("allowed"), "spc_guest", LISTED).revokeHere).toBe(true);
+    expect(catalogueDeeds(row("forbidden"), "spc_guest", LISTED).revokeHere).toBe(false);
   });
 
   it("offers no removal where an offer reaching every team space would place it again", () => {
     const offered = sharer({
       access: { all_personal_spaces: false, all_team_spaces: true, space_ids: [] },
     });
-    expect(catalogueDeeds(offered, "spc_guest").revokeHere).toBe(false);
+    expect(catalogueDeeds(offered, "spc_guest", LISTED).revokeHere).toBe(false);
   });
 
   it("offers no removal in « Tous les espaces »: the dialog removes there", () => {
     const recipient = packageRow("agent", placements, {
       activation: [{ spaceId: "spc_guest", activate: "allowed", deactivate: "allowed" }],
     });
-    expect(catalogueDeeds(sharer(), null).revokeHere).toBe(false);
-    expect(catalogueDeeds(recipient, null).revokeHere).toBe(false);
+    expect(catalogueDeeds(sharer(), null, LISTED).revokeHere).toBe(false);
+    expect(catalogueDeeds(recipient, null, LISTED).revokeHere).toBe(false);
   });
 });
 
@@ -243,7 +258,7 @@ describe("mayRemoveFromSpace", () => {
       "skill",
       [...placements, placement("spc_offer", "organization", "active")],
       {
-        home_shareable: true,
+        allowed_actions: ["choose_spaces"],
         activation: verdicts("forbidden"),
       },
     );
@@ -291,12 +306,12 @@ describe("mayOpenAudience", () => {
     });
 
   it("opens for a sharer or a reader who may set the offer, whatever the placement verdicts", () => {
-    expect(mayOpenAudience(row({ home_shareable: true }))).toBe(true);
-    expect(mayOpenAudience(row({ allowed_actions: ["set_axes"] }))).toBe(true);
+    expect(mayOpenAudience(row({ allowed_actions: ["choose_spaces"] }), LISTED)).toBe(true);
+    expect(mayOpenAudience(row({ allowed_actions: ["set_axes"] }), LISTED)).toBe(true);
   });
 
   it("stays closed for a reader who may only edit the package: moving its home is no access deed", () => {
-    expect(mayOpenAudience(row({ home_writable: true }))).toBe(false);
+    expect(mayOpenAudience(row({ home_writable: true }), LISTED)).toBe(false);
   });
 
   it("opens for a placement-only reader: switch on, switch off, or take a share out", () => {
@@ -311,21 +326,37 @@ describe("mayOpenAudience", () => {
         ),
       });
     // Switch it on where it does not run yet.
-    expect(mayOpenAudience(allowing("spc_new", { activate: "allowed" }))).toBe(true);
+    expect(mayOpenAudience(allowing("spc_new", { activate: "allowed" }), LISTED)).toBe(true);
     // Switch it off where it runs.
-    expect(mayOpenAudience(allowing("spc_home", { deactivate: "allowed" }))).toBe(true);
+    expect(mayOpenAudience(allowing("spc_home", { deactivate: "allowed" }), LISTED)).toBe(true);
     // Take out a share left off (its switch on refused).
-    expect(mayOpenAudience(allowing("spc_guest", { deactivate: "allowed" }))).toBe(true);
+    expect(mayOpenAudience(allowing("spc_guest", { deactivate: "allowed" }), LISTED)).toBe(true);
+  });
+
+  it("stays closed when the only deed is in a space « Accès » does not list", () => {
+    // The reader's own personal space: offered to every personal space, they may switch it off
+    // there, yet the dialog lists team spaces only and would open with nothing to change.
+    const ownPersonal = row({
+      activation: [
+        { spaceId: "spc_home", ...refused },
+        { spaceId: "spc_mine", activate: "forbidden", deactivate: "allowed" },
+      ],
+      placements: [...placements, placement("spc_mine", "organization", "active")],
+    });
+    expect(mayOpenAudience(ownPersonal, LISTED)).toBe(false);
+    // CONTROL: the same deed in a listed space opens it.
+    expect(mayOpenAudience(ownPersonal, new Set([...LISTED, "spc_mine"]))).toBe(true);
   });
 
   it("stays closed for a reader with neither, or a verdict that changes nothing", () => {
-    expect(mayOpenAudience(row({}))).toBe(false);
+    expect(mayOpenAudience(row({}), LISTED)).toBe(false);
     // Switching it on where it already runs is no deed.
     expect(
       mayOpenAudience(
         row({
           activation: [{ spaceId: "spc_home", activate: "allowed", deactivate: "forbidden" }],
         }),
+        LISTED,
       ),
     ).toBe(false);
   });
@@ -334,27 +365,29 @@ describe("mayOpenAudience", () => {
 describe("audienceLineShown", () => {
   const none = packageRow("agent", []);
   it("is false for a package not offered, not default and with no deed", () => {
-    expect(audienceLineShown(none)).toBe(false);
+    expect(audienceLineShown(none, LISTED)).toBe(false);
   });
   it("is false when every activation is refused", () => {
     const refused = packageRow("agent", [], {
       activation: [{ spaceId: "spc_a", activate: "forbidden", deactivate: "forbidden" }],
     });
-    expect(audienceLineShown(refused)).toBe(false);
+    expect(audienceLineShown(refused, LISTED)).toBe(false);
   });
   it("is true for an organization offer", () => {
     const offered = packageRow("agent", [], {
       access: { all_personal_spaces: true, all_team_spaces: false, space_ids: [] },
     });
-    expect(audienceLineShown(offered)).toBe(true);
+    expect(audienceLineShown(offered, LISTED)).toBe(true);
   });
   it("is true for a deployment default", () => {
-    expect(audienceLineShown(packageRow("agent", [], { active_by_default: true }))).toBe(true);
-  });
-  it("is true where the reader may open « Accès »", () => {
-    expect(audienceLineShown(packageRow("agent", [], { allowed_actions: ["set_axes"] }))).toBe(
+    expect(audienceLineShown(packageRow("agent", [], { active_by_default: true }), LISTED)).toBe(
       true,
     );
+  });
+  it("is true where the reader may open « Accès »", () => {
+    expect(
+      audienceLineShown(packageRow("agent", [], { allowed_actions: ["set_axes"] }), LISTED),
+    ).toBe(true);
   });
 });
 
@@ -363,7 +396,9 @@ describe("homeOpensAudience", () => {
     expect(homeOpensAudience(packageRow("agent", [], { allowed_actions: ["set_axes"] }))).toBe(
       true,
     );
-    expect(homeOpensAudience(packageRow("agent", [], { home_shareable: true }))).toBe(true);
+    expect(homeOpensAudience(packageRow("agent", [], { allowed_actions: ["choose_spaces"] }))).toBe(
+      true,
+    );
     expect(homeOpensAudience(packageRow("agent", [], { home_writable: true }))).toBe(false);
     expect(homeOpensAudience(packageRow("agent", []))).toBe(false);
   });
