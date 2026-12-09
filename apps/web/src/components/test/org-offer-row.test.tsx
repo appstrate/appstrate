@@ -36,6 +36,12 @@ describe("the audience line", () => {
     expect(html).not.toContain("<button");
   });
 
+  it("says each space switches a system package on itself when nothing offers it", () => {
+    const html = render(<OrgOfferRow item={pkg({ source: "system", home_space_id: null })} />);
+    expect(html).toContain(settingsFr["reach.summary.eachSpace"]);
+    expect(html).not.toContain(settingsFr["reach.summary.homeOnly"]);
+  });
+
   it("says an offer reaching only team spaces reaches people, and counts the home out", () => {
     const offer = { all_team_spaces: true, space_ids: [] };
     const html = render(<OrgOfferRow item={pkg({ access: offer })} />);
@@ -64,7 +70,7 @@ describe("the audience line", () => {
     });
     const html = render(<OrgOfferRow item={system} />);
     // Counting its placements, active or all, would add « 2 » or « 3 espaces d'équipe ».
-    expect(html).toContain(`>${settingsFr["reach.summary.homeOnly"]}<`);
+    expect(html).toContain(`>${settingsFr["reach.summary.eachSpace"]}<`);
     for (const count of [1, 2, 3]) expect(html).not.toContain(teams(count));
   });
 

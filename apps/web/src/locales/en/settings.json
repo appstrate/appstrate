@@ -1837,5 +1837,6 @@
   "reach.team.none": "No space",
   "reach.summary.teams_one": "{{count}} team space",
   "reach.summary.teams_other": "{{count}} team spaces",
+  "reach.summary.eachSpace": "Each space switches it on",
   "reach.summary.homeOnly": "Its space only"
 }

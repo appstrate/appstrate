@@ -339,6 +339,12 @@ it("switches a system package on in a team space, never choosing the space in it
   expect(plan.steps).toEqual([{ kind: "space", spaceId: NEW, verb: "activate" }]);
 });
 
+it("gives a package with a home its « {home} uniquement » mode, and a system package none", () => {
+  const system = pkg({ source: "system", home_space_id: null, allowed_actions: ["set_axis"] });
+  expect(planOf(system, { choice: NONE, ticks: {} }).ownShown).toBe(false);
+  expect(planOf(pkg(), { choice: NONE, ticks: {} }).ownShown).toBe(true);
+});
+
 // The server refuses space_ids on a system package (400): only the axes apply to it.
 describe("a system package leaving « Tous les espaces d'équipe »", () => {
   const system = pkg({

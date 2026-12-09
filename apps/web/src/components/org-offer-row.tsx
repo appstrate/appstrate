@@ -14,7 +14,11 @@ import { reachSummaryText } from "../lib/reach-summary";
 export function OrgOfferRow({ item }: { item: LibraryPackageItem }) {
   const { t } = useTranslation("settings");
   const defaultActive = item.active_by_default && !hasOrgAxis(item.access);
-  const summary = reachSummaryText(t, item.access, t("reach.summary.homeOnly"));
+  // A system package has no home: without the offer, each space switches it on itself.
+  const whenEmpty = t(
+    item.source === "system" ? "reach.summary.eachSpace" : "reach.summary.homeOnly",
+  );
+  const summary = reachSummaryText(t, item.access, whenEmpty);
   return (
     <div
       className="border-border rounded-lg border px-4 py-3 text-sm"
