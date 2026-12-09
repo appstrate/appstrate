@@ -60,7 +60,7 @@ export function PageActionsMenu({
     primary && !primary.hidden ? <PageActionButton action={primary} filled={filled} /> : null;
   const button =
     primaryButton && split === "primary" ? (
-      <ButtonGroup>
+      <ButtonGroup seamless>
         {primaryButton}
         <PageSpacePicker />
       </ButtonGroup>
@@ -105,7 +105,7 @@ export function PageActionsMenu({
   );
   const menuButton =
     menu && joined ? (
-      <ButtonGroup>
+      <ButtonGroup seamless>
         {menu}
         <PageSpacePicker />
       </ButtonGroup>

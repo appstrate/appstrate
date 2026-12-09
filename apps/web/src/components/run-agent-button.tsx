@@ -195,7 +195,7 @@ export function RunAgentButton({
   return (
     <>
       {split ? (
-        <ButtonGroup>
+        <ButtonGroup seamless>
           {runButton}
           <PageSpacePicker />
         </ButtonGroup>
