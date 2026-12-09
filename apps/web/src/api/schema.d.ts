@@ -23918,6 +23918,31 @@ export interface operations {
                         };
                         /** @description Integration only: refuses members' own connections in every space. */
                         block_user_connections: boolean;
+                        /** @description Per setting, the spaces that set their own value, ordered by name: for model, proxy, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space. */
+                        overrides: {
+                            model: {
+                                id: string;
+                                name: string;
+                            }[];
+                            proxy: {
+                                id: string;
+                                name: string;
+                            }[];
+                            run_size: {
+                                id: string;
+                                name: string;
+                            }[];
+                            block_user_connections: {
+                                id: string;
+                                name: string;
+                            }[];
+                            values: {
+                                [key: string]: {
+                                    id: string;
+                                    name: string;
+                                }[];
+                            };
+                        };
                     };
                 };
             };
@@ -23984,6 +24009,31 @@ export interface operations {
                         };
                         /** @description Integration only: refuses members' own connections in every space. */
                         block_user_connections: boolean;
+                        /** @description Per setting, the spaces that set their own value, ordered by name: for model, proxy, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space. */
+                        overrides: {
+                            model: {
+                                id: string;
+                                name: string;
+                            }[];
+                            proxy: {
+                                id: string;
+                                name: string;
+                            }[];
+                            run_size: {
+                                id: string;
+                                name: string;
+                            }[];
+                            block_user_connections: {
+                                id: string;
+                                name: string;
+                            }[];
+                            values: {
+                                [key: string]: {
+                                    id: string;
+                                    name: string;
+                                }[];
+                            };
+                        };
                     };
                 };
             };

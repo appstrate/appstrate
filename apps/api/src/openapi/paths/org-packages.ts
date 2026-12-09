@@ -3,6 +3,7 @@
 import { RUN_SIZES } from "@appstrate/db/schema";
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
 import { NULLABLE_GENERATION } from "../schemas.ts";
+import { namedSpaceSchema } from "./integrations.ts";
 
 /**
  * The organization's level of a package's settings (org context, no `X-Space-Id`): every space
@@ -22,6 +23,8 @@ const packageParams = [
 
 const NULLABLE_RUN_SIZE = { type: ["string", "null"], enum: [...RUN_SIZES, null] };
 
+const overridingSpaces = { type: "array", items: namedSpaceSchema } as const;
+
 const ORG_PACKAGE_SETTINGS = {
   type: "object",
   required: [
@@ -32,6 +35,7 @@ const ORG_PACKAGE_SETTINGS = {
     "run_size",
     "values",
     "block_user_connections",
+    "overrides",
   ],
   properties: {
     packageId: { type: "string" },
@@ -50,6 +54,21 @@ const ORG_PACKAGE_SETTINGS = {
     block_user_connections: {
       type: "boolean",
       description: "Integration only: refuses members' own connections in every space.",
+    },
+    overrides: {
+      type: "object",
+      required: ["model", "proxy", "run_size", "block_user_connections", "values"],
+      additionalProperties: false,
+      description:
+        "Per setting, the spaces that set their own value, ordered by name: for model, proxy, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings, and `values` lists only the input fields some space sets. " +
+        "A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space.",
+      properties: {
+        model: overridingSpaces,
+        proxy: overridingSpaces,
+        run_size: overridingSpaces,
+        block_user_connections: overridingSpaces,
+        values: { type: "object", additionalProperties: overridingSpaces },
+      },
     },
   },
 } as const;

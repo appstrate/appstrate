@@ -31,8 +31,10 @@ import { storedInputValues } from "../services/input-resolution.ts";
 import { generationForModelPatch } from "../services/org-models.ts";
 import { runSizeSchema } from "../services/run-limits.ts";
 import {
+  listSettingOverrides,
   readOrgPackageSettings,
   updateOrgPackageSettings,
+  type NamedSpace,
   type OrgSettingsPatch,
 } from "../services/org-package-settings.ts";
 import type { OrgPackageSettings } from "../services/package-settings.ts";
@@ -65,15 +67,28 @@ const CONFIGURE = {
   integration: ["org-integrations", "configure"],
 } as const;
 
-function wire(packageId: string, settings: OrgPackageSettings) {
+/** The one answer of both methods: the organization's level, and the spaces overriding it. */
+async function wire(
+  orgId: string,
+  pkg: { id: string; visibleSpaces: NamedSpace[] },
+  settings: OrgPackageSettings,
+) {
+  const overrides = await listSettingOverrides(orgId, pkg.id, pkg.visibleSpaces);
   return {
-    packageId,
+    packageId: pkg.id,
     modelId: settings.modelId,
     generation_config: settings.generationConfig,
     proxyId: settings.proxyId,
     run_size: settings.runSize,
     values: settings.values,
     block_user_connections: settings.blockUserConnections,
+    overrides: {
+      model: overrides.model,
+      proxy: overrides.proxy,
+      run_size: overrides.runSize,
+      block_user_connections: overrides.blockUserConnections,
+      values: overrides.values,
+    },
   };
 }
 
@@ -83,7 +98,8 @@ function wire(packageId: string, settings: OrgPackageSettings) {
  * launch form, not its settings, and configuring the type adds nothing to that sight. A package
  * homed in another member's personal space is seen where it is placed, never in its home (RBAC
  * spec §3.6). 404 otherwise: a skill has no settings, and an unreadable package is not confirmed
- * to exist.
+ * to exist. `visibleSpaces`: the spaces where the caller holds that read, the only ones an answer
+ * may name.
  */
 async function loadConfigurable(c: Context<AppEnv>, packageId: string) {
   const [home, accessible] = await Promise.all([
@@ -92,10 +108,12 @@ async function loadConfigurable(c: Context<AppEnv>, packageId: string) {
   ]);
   if (home?.type === "agent" || home?.type === "integration") {
     const read = packagePermission(home.type, "read");
-    const reads = home.read_space_ids.some((id) =>
-      accessible.find((space) => space.id === id)?.permissions.has(read),
-    );
-    if (reads) return { id: packageId, type: home.type };
+    const visibleSpaces = accessible
+      .filter((space) => space.permissions.has(read))
+      .map(({ id, name }) => ({ id, name }));
+    if (visibleSpaces.some((space) => home.read_space_ids.includes(space.id))) {
+      return { id: packageId, type: home.type, visibleSpaces };
+    }
   }
   throw notFound(`Package '${packageId}' not found`);
 }
@@ -125,8 +143,9 @@ export function createOrgPackagesRouter() {
     `/${SCOPED_PACKAGE_ROUTE}/settings`,
     requireAnyCeiling(["agents:read", "integrations:read"]),
     async (c) => {
+      const { orgId } = getOrgScope(c);
       const pkg = await loadConfigurable(c, packageIdOf(c));
-      return c.json(wire(pkg.id, await readOrgPackageSettings(getOrgScope(c).orgId, pkg.id)));
+      return c.json(await wire(orgId, pkg, await readOrgPackageSettings(orgId, pkg.id)));
     },
   );
 
@@ -193,7 +212,7 @@ export function createOrgPackagesRouter() {
           after: { ...diff?.after, ...(values.length > 0 ? { values } : {}) },
         });
       }
-      return c.json(wire(pkg.id, after));
+      return c.json(await wire(orgId, pkg, after));
     },
   );
 

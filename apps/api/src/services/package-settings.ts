@@ -200,7 +200,10 @@ export async function userConnectionsBlockedBy(
 }
 
 /** The narrowed input document of a `space_packages` row (JSONB: never trust the `$type`). */
-function readInputSettings(stored: unknown): { values: Record<string, unknown>; locked: string[] } {
+export function readInputSettings(stored: unknown): {
+  values: Record<string, unknown>;
+  locked: string[];
+} {
   const doc = asRecord(stored);
   return {
     values: asRecord(doc.values),

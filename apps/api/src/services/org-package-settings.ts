@@ -3,11 +3,12 @@
 /**
  * The organization's level of a package's settings (`org_package_settings`), resolved against a
  * space's own in `package-settings.ts`. One row, one fact: a write leaving every default deletes it.
+ * Also the spaces that override it with their own value ({@link listSettingOverrides}).
  */
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { orgPackageSettings, type RunSize } from "@appstrate/db/schema";
+import { orgPackageSettings, spacePackages, spaces, type RunSize } from "@appstrate/db/schema";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { parseBody } from "../lib/errors.ts";
 import { orgInputValuesSchema } from "../lib/jsonb-schemas.ts";
@@ -16,6 +17,7 @@ import {
   emptyOrgSettings,
   ORG_SETTINGS_FIELDS,
   orgLayerOf,
+  readInputSettings,
   type OrgPackageSettings,
 } from "./package-settings.ts";
 import { lockPlaceablePackage } from "./space-packages.ts";
@@ -94,4 +96,79 @@ export async function updateOrgPackageSettings(
       .where(where);
     return { before, after };
   });
+}
+
+/** A space as {@link listSettingOverrides} names it. */
+export interface NamedSpace {
+  id: string;
+  name: string;
+}
+
+/** Per setting, the spaces that set their own value; generation settings follow the model. */
+interface SettingOverrides {
+  model: NamedSpace[];
+  proxy: NamedSpace[];
+  runSize: NamedSpace[];
+  blockUserConnections: NamedSpace[];
+  /** Per input field, only fields some space sets. */
+  values: Record<string, NamedSpace[]>;
+}
+
+/**
+ * The spaces among `visible` whose own row sets a setting (as `resolvePackageSettings` reads it:
+ * a row counts whether or not the package is enabled there), ordered by name. Only `visible` is
+ * queried: the caller's sight is decided before, never widened here.
+ */
+export async function listSettingOverrides(
+  orgId: string,
+  packageId: string,
+  visible: readonly NamedSpace[],
+): Promise<SettingOverrides> {
+  const overrides: SettingOverrides = {
+    model: [],
+    proxy: [],
+    runSize: [],
+    blockUserConnections: [],
+    values: {},
+  };
+  if (visible.length === 0) return overrides;
+  const rows = await db
+    .select({
+      spaceId: spacePackages.spaceId,
+      modelId: spacePackages.modelId,
+      proxyId: spacePackages.proxyId,
+      runSize: spacePackages.runSize,
+      blockUserConnections: spacePackages.blockUserConnections,
+      inputSettings: spacePackages.inputSettings,
+    })
+    .from(spacePackages)
+    .innerJoin(spaces, eq(spaces.id, spacePackages.spaceId))
+    .where(
+      and(
+        eq(spaces.orgId, orgId),
+        eq(spacePackages.packageId, packageId),
+        inArray(
+          spacePackages.spaceId,
+          visible.map((space) => space.id),
+        ),
+      ),
+    );
+  const byId = new Map(rows.map((row) => [row.spaceId, row]));
+  const ordered = [...visible].sort(
+    (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
+  );
+  for (const { id, name } of ordered) {
+    const row = byId.get(id);
+    if (!row) continue;
+    const space = { id, name };
+    // `!= null`, as the rule's IS NOT NULL: an empty string still names a level.
+    if (row.modelId != null) overrides.model.push(space);
+    if (row.proxyId != null) overrides.proxy.push(space);
+    if (row.runSize != null) overrides.runSize.push(space);
+    if (row.blockUserConnections) overrides.blockUserConnections.push(space);
+    for (const field of Object.keys(readInputSettings(row.inputSettings).values)) {
+      (overrides.values[field] ??= []).push(space);
+    }
+  }
+  return overrides;
 }

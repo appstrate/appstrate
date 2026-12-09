@@ -32,6 +32,7 @@ import {
   seedPackage,
   seedSchedule,
   seedSpace,
+  seedSpaceGrant,
   seedSpaceMember,
   seedSpacePackage,
   seedUnreachableSpace,
@@ -209,6 +210,7 @@ describe("who writes and reads the organization's level", () => {
       run_size: null,
       values: { topic: "org" },
       block_user_connections: false,
+      overrides: { model: [], proxy: [], run_size: [], block_user_connections: [], values: {} },
     });
   });
 
@@ -791,5 +793,110 @@ describe("a block at either level blocks a member's own connection", () => {
     expect(await bindable(team.id)).toBe(0);
     // Made in the default space, it passed that space's gate: it still binds there.
     expect(await bindable(ctx.defaultSpaceId)).toBe(1);
+  });
+});
+
+describe("the spaces keeping their own value", () => {
+  interface Named {
+    id: string;
+    name: string;
+  }
+  interface Overrides {
+    model: Named[];
+    proxy: Named[];
+    run_size: Named[];
+    block_user_connections: Named[];
+    values: Record<string, Named[]>;
+  }
+
+  async function overridesOf(id: string, caller: TestContext = ctx): Promise<Overrides> {
+    const res = await get(id, orgOnlyHeaders(caller));
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { overrides: Overrides }).overrides;
+  }
+
+  const named = (space: { id: string; name: string }) => ({ id: space.id, name: space.name });
+  const inputs = (values: Record<string, unknown>) => ({ values, locked: [] });
+
+  it("lists, per setting, the spaces whose own row sets it, by name, enabled or not", async () => {
+    const ventes = await seedSpace({ orgId: ctx.orgId, name: "Ventes" });
+    const achats = await seedSpace({ orgId: ctx.orgId, name: "Achats" });
+    await seedSpacePackage(ventes.id, AGENT, {
+      modelId: modelB,
+      runSize: "s",
+      inputSettings: inputs({ tone: "dry" }),
+    });
+    await seedSpacePackage(achats.id, AGENT, {
+      enabled: false,
+      proxyId: "none",
+      inputSettings: inputs({ tone: "warm", topic: "buying" }),
+    });
+    await seedSpacePackage(ventes.id, INTEGRATION, { blockUserConnections: true });
+    // The organization setting a value of its own changes nothing.
+    await patch(AGENT, { modelId: modelA });
+
+    expect(await overridesOf(AGENT)).toEqual({
+      model: [named(ventes)],
+      proxy: [named(achats)],
+      run_size: [named(ventes)],
+      block_user_connections: [],
+      values: { tone: [named(achats), named(ventes)], topic: [named(achats)] },
+    });
+    expect(await overridesOf(INTEGRATION)).toEqual({
+      model: [],
+      proxy: [],
+      run_size: [],
+      block_user_connections: [named(ventes)],
+      values: {},
+    });
+  });
+
+  it("names only the spaces where the caller reads the package's type", async () => {
+    const ventes = await seedSpace({ orgId: ctx.orgId, name: "Ventes", visibility: "private" });
+    const achats = await seedSpace({ orgId: ctx.orgId, name: "Achats", visibility: "private" });
+    const runOnly = await seedSpace({ orgId: ctx.orgId, name: "Run only", visibility: "private" });
+    for (const space of [ventes, achats, runOnly]) {
+      await seedSpacePackage(space.id, AGENT, { runSize: "s" });
+    }
+    const member = await memberContext(ctx, "member", "viewer");
+    await seedSpaceMember({ spaceId: achats.id, userId: member.user.id, presetRole: "viewer" });
+    await seedSpaceGrant({
+      orgId: ctx.orgId,
+      spaceId: runOnly.id,
+      userId: member.user.id,
+      permissions: ["agents:run"],
+    });
+    // Another member's personal space is named to its owner alone.
+    const other = await memberContext(ctx, "member");
+    const personal = await ensurePersonalSpaceFor(ctx.orgId, other.user.id);
+    await seedSpacePackage(personal.id, AGENT, { runSize: "m" });
+
+    expect((await overridesOf(AGENT, member)).run_size).toEqual([named(achats)]);
+    const admin = await memberContext(ctx, "admin");
+    for (const caller of [ctx, admin]) {
+      expect((await overridesOf(AGENT, caller)).run_size).toEqual([
+        named(achats),
+        named(runOnly),
+        named(ventes),
+      ]);
+    }
+    expect((await overridesOf(AGENT, other)).run_size).toEqual([named(personal)]);
+  });
+
+  it("answers the same overrides to a write", async () => {
+    const ventes = await seedSpace({ orgId: ctx.orgId, name: "Ventes" });
+    await seedSpacePackage(ventes.id, AGENT, {
+      modelId: modelB,
+      inputSettings: inputs({ topic: "sales" }),
+    });
+    const res = await patch(AGENT, { run_size: "m", values: { topic: "org" } });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { run_size: string; overrides: Overrides };
+    expect(body.run_size).toBe("m");
+    expect(body.overrides).toEqual(await overridesOf(AGENT));
+    expect(body.overrides).toMatchObject({
+      model: [named(ventes)],
+      values: { topic: [named(ventes)] },
+    });
   });
 });
