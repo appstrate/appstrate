@@ -4,9 +4,9 @@
  * The agent page in « Tous les espaces » acts in the space the reader picks, never in the hidden
  * working space. The case that hid a bug: the hidden working space is a THIRD space where the
  * agent is not placed, so the page first reopens in a space that holds it, then « Lancer » is a
- * split button whose picker offers the two spaces it runs in, and the space picked is the one both
- * the detail read made before entering it and the launch name in `X-Space-Id`. With a space
- * selected, « Lancer » runs there at once.
+ * split button whose picker offers the spaces it runs in (the reader's personal space too), and
+ * the space picked is the one both the detail read made before entering it and the launch name in
+ * `X-Space-Id`. With a space selected, « Lancer » runs there at once.
  *
  * The org gets a model so « Lancer » is not held back; the launch is asserted on its request, not
  * on the run, which fails in the background (no provider is reached).
@@ -68,11 +68,14 @@ test("in « Tous les espaces », « Lancer » launches in the space its picker n
     // It reopens in a space that holds it (`?enterSpace=`), then drops the parameter.
     await expect(page).toHaveURL(new RegExp(`/agents/${scope}/${name}$`));
     await expect(page.getByText(`Test Agent ${name}`, { exact: true }).first()).toBeVisible();
-    // The header names both spaces it runs in: its home, and Beta behind the count.
+    // The header names the spaces it runs in: its home, then behind the count the reader's personal
+    // space (it reaches what reaches their team spaces) and Beta.
     await expect(page.getByText(alpha.name, { exact: true }).first()).toBeVisible();
-    await expect(page.getByRole("img", { name: `Actif aussi dans ${beta.name}` })).toBeVisible();
+    await expect(
+      page.getByRole("img", { name: `Actif aussi dans Mon espace, ${beta.name}` }),
+    ).toBeVisible();
 
-    // « Lancer » is split: its picker (the page's space) offers the two spaces it runs in. Its
+    // « Lancer » is split: its picker (the page's space) offers the three spaces it runs in. Its
     // default is the agent's home, Alpha.
     const picker = page.getByRole("button", { name: /^Espace : / }).first();
     await expect(picker).toHaveAccessibleName(`Espace : ${alpha.name}`);
@@ -80,12 +83,13 @@ test("in « Tous les espaces », « Lancer » launches in the space its picker n
     const menu = page.getByRole("menu");
     await expect(menu).toBeVisible();
     const entries = menu.getByRole("menuitem");
-    await expect(entries).toHaveCount(2);
+    await expect(entries).toHaveCount(3);
+    await expect(entries.filter({ hasText: "Mon espace" })).toHaveCount(1);
     await expect(entries.filter({ hasText: alpha.name })).toHaveCount(1);
     await expect(entries.filter({ hasText: beta.name })).toHaveCount(1);
     expect(launches).toHaveLength(0);
 
-    // The redirect entered one of the two; pick the OTHER, so the page must read it there
+    // The redirect entered one of the team spaces; pick the OTHER, so the page must read it there
     // before entering it.
     const entered = spaceOf((await loaded).request());
     expect([alpha.id, beta.id]).toContain(entered);
