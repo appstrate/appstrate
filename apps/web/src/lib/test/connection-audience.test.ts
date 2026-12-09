@@ -23,7 +23,7 @@ const bob = { id: "u_bob", name: "Bob" };
 const audience: ConnectionAudience = {
   object: "connection_audience",
   spaces: [
-    { id: "spc_general", open: true, member_count: null, people: [] },
+    { id: "spc_general", open: true, member_count: 3, people: [alice, bob] },
     { id: "spc_design", open: false, member_count: 2, people: [alice, bob] },
     { id: "spc_finance", open: false, member_count: 2, people: [alice] },
     { id: "spc_ops", open: false, member_count: 3, people: [] },
@@ -135,7 +135,7 @@ describe("the words", () => {
 
   it("says each space's people: named as far as the owner sees them, else counted", () => {
     const [general, design, finance, ops] = audience.spaces;
-    expect(spaceAudienceText(t, "fr", general!)).toBe("Tous les membres de l'organisation");
+    expect(spaceAudienceText(t, "fr", general!)).toBe("Alice, Bob et 1 autre");
     expect(spaceAudienceText(t, "fr", design!)).toBe("Alice et Bob");
     expect(spaceAudienceText(t, "fr", finance!)).toBe("Alice et 1 autre");
     expect(spaceAudienceText(t, "fr", ops!)).toBe("3 autres membres");

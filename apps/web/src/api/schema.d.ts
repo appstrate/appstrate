@@ -7133,8 +7133,8 @@ export interface components {
                 id: string;
                 /** @description Every member of the organization reaches the space (`visibility: open`), present and future. */
                 open: boolean;
-                /** @description How many people reach the space besides the owner; `null` for an open space. */
-                member_count: number | null;
+                /** @description How many people reach the space besides the owner today; an open space counts every member of the organization. */
+                member_count: number;
                 /** @description Those of them the owner may see in this space. */
                 people: {
                     /** @description The user id. */

@@ -301,7 +301,7 @@ describe("ConnectionAccessForm — the people the draft reaches", () => {
   const AUDIENCE = {
     object: "connection_audience" as const,
     spaces: [
-      { id: HERE, open: true, member_count: null, people: [] },
+      { id: HERE, open: true, member_count: 4, people: [alice, bob] },
       { id: "spc_other", open: false, member_count: 3, people: [alice, bob] },
     ],
   };
@@ -321,10 +321,13 @@ describe("ConnectionAccessForm — the people the draft reaches", () => {
       />,
     );
 
-  it("names who each space holds, the whole organization for an open one", () => {
+  it("names and stacks who each space holds, an open one counted like any other", () => {
     const out = html({ all_team_spaces: false, space_ids: [] }, AUDIENCE);
-    expect(out).toContain("Tous les membres de l'organisation");
+    expect(out).toContain("Alice, Bob et 2 autres");
     expect(out).toContain("Alice, Bob et 1 autre");
+    expect(out).not.toContain("Tous les membres de l'organisation");
+    // One stack per space row, Alice first in each; nothing under the list for an empty draft.
+    expect(out.match(/font-semibold">A<\/span>/g)?.length).toBe(2);
   });
 
   it("counts the draft's people once and names those the owner may see", () => {

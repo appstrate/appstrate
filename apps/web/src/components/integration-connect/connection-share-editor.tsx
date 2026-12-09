@@ -18,7 +18,9 @@ import {
   audienceLeaving,
   audienceLeavingText,
   reachedAudience,
+  ROW_NAMES,
   spaceAudienceText,
+  spaceSummary,
   type ConnectionAudience,
 } from "../../lib/connection-audience";
 import { AudienceLine, AudienceStack } from "./connection-audience";
@@ -316,15 +318,22 @@ export function ConnectionAccessForm({
             const refused = !draft.all_team_spaces && refusedOf(space.id);
             const people = audience?.spaces.find((entry) => entry.id === space.id);
             const lines = [
-              people && spaceAudienceText(t, lng, people),
-              refused && t("integration.connection.share.notShareable"),
-            ].filter((line): line is string => !!line);
+              people && (
+                <span key="people" className="flex items-center gap-1.5">
+                  <AudienceStack summary={spaceSummary(people)} max={ROW_NAMES} />
+                  <span>{spaceAudienceText(t, lng, people)}</span>
+                </span>
+              ),
+              refused && (
+                <span key="refused">{t("integration.connection.share.notShareable")}</span>
+              ),
+            ].filter(Boolean);
             return {
               space,
               ...chosenSpaceRow(draft, space.id),
               ...(refused && { disabled: true }),
               ...(lines.length > 0 && {
-                description: lines.map((line) => <span key={line}>{line}</span>),
+                description: lines,
               }),
             };
           }),

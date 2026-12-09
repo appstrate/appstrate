@@ -3705,9 +3705,9 @@ export const schemas = {
                 "Every member of the organization reaches the space (`visibility: open`), present and future.",
             },
             member_count: {
-              type: ["integer", "null"],
+              type: "integer",
               description:
-                "How many people reach the space besides the owner; `null` for an open space.",
+                "How many people reach the space besides the owner today; an open space counts every member of the organization.",
             },
             people: {
               type: "array",

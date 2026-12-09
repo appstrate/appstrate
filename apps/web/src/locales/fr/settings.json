@@ -940,7 +940,6 @@
   "integration.connection.audience.people_other": "{{count}} personnes",
   "integration.connection.audience.others_one": "{{count}} autre",
   "integration.connection.audience.others_other": "{{count}} autres",
-  "integration.connection.audience.spaceOpen": "Tous les membres de l'organisation",
   "integration.connection.audience.spaceEmpty": "Aucun autre membre",
   "integration.connection.audience.spaceMembers_one": "{{count}} autre membre",
   "integration.connection.audience.spaceMembers_other": "{{count}} autres membres",

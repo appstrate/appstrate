@@ -23,7 +23,7 @@ interface AudiencePerson {
 interface AudienceSpace {
   id: string;
   open: boolean;
-  member_count: number | null;
+  member_count: number;
   people: AudiencePerson[];
 }
 
@@ -79,19 +79,18 @@ export async function connectionAudience(input: EditInput): Promise<ConnectionAu
   const members = (
     await listMembersOfSpaces(
       row.orgId,
-      spaceIds.filter((id) => !open.has(id)).map((spaceId) => ({ spaceId, includeImplicit: true })),
+      spaceIds.map((spaceId) => ({ spaceId, includeImplicit: true })),
     )
   ).filter((entry) => entry.userId !== row.userId);
 
   return {
     object: "connection_audience",
     spaces: spaceIds.map((id) => {
-      if (open.has(id)) return { id, open: true, member_count: null, people: [] };
       const here = members.filter((entry) => entry.space.id === id);
       const shown = memberRowsShown(permissionsOf.get(id));
       return {
         id,
-        open: false,
+        open: open.has(id),
         member_count: here.length,
         people: here
           .filter(

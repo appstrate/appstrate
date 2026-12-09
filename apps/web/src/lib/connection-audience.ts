@@ -42,10 +42,7 @@ export function reachedAudience(
   const named = [
     ...new Map(reached.flatMap((space) => space.people).map((p) => [p.id, p])).values(),
   ].sort((a, b) => a.name.localeCompare(b.name));
-  const hidden = reached.reduce(
-    (sum, space) => sum + (space.member_count ?? 0) - space.people.length,
-    0,
-  );
+  const hidden = reached.reduce((sum, space) => sum + space.member_count - space.people.length, 0);
   const exact = hidden === 0 || reached.length === 1;
   return { named, total: named.length + hidden, exact, wholeOrg: false };
 }
@@ -110,17 +107,23 @@ export function audienceNames(
   return new Intl.ListFormat(lng, { style: "long", type: "conjunction" }).format(items);
 }
 
+/** How many people a space's row names, and how many faces its stack shows: the same. */
+export const ROW_NAMES = 2;
+
+/** Whom one space holds besides the owner: exact, since nobody is counted twice in one space. */
+export function spaceSummary(space: AudienceSpace): AudienceSummary {
+  return { named: space.people, total: space.member_count, exact: true, wholeOrg: false };
+}
+
 /**
- * One row's line in the picker: the whole organization, or whom the space holds besides the
- * owner, named as far as the owner may see them (« Alice, Bob et 2 autres »), else counted.
+ * One row's line in the picker: whom the space holds besides the owner today, named as far as the
+ * owner may see them (« Alice, Bob et 2 autres »), else counted (« 3 autres membres »).
  */
 export function spaceAudienceText(t: TFunction, lng: string, space: AudienceSpace): string {
-  if (space.open) return t("integration.connection.audience.spaceOpen", { ns: "settings" });
-  if (!space.member_count)
+  if (space.member_count === 0)
     return t("integration.connection.audience.spaceEmpty", { ns: "settings" });
-  const one = { named: space.people, total: space.member_count, exact: true, wholeOrg: false };
   return (
-    audienceNames(t, lng, one, 2) ??
+    audienceNames(t, lng, spaceSummary(space), ROW_NAMES) ??
     t("integration.connection.audience.spaceMembers", { ns: "settings", count: space.member_count })
   );
 }

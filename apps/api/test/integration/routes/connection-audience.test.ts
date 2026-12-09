@@ -31,7 +31,7 @@ interface Audience {
   spaces: {
     id: string;
     open: boolean;
-    member_count: number | null;
+    member_count: number;
     people: { id: string; name: string }[];
   }[];
 }
@@ -118,7 +118,7 @@ describe("GET …/connections/{connectionId}/audience", () => {
     return (await res.json()) as Audience;
   }
 
-  it("names everyone to an organization owner, the owner excluded, and counts no open space", async () => {
+  it("names everyone to an organization owner, the owner excluded, an open space included", async () => {
     const audience = await audienceOf(
       await spaceDoor(await seedConnection(ctx.user.id), authHeaders(ctx)),
     );
@@ -127,8 +127,11 @@ describe("GET …/connections/{connectionId}/audience", () => {
     expect(spaceOf(audience, ctx.defaultSpaceId)).toEqual({
       id: ctx.defaultSpaceId,
       open: true,
-      member_count: null,
-      people: [],
+      member_count: 2,
+      people: [
+        { id: alice.id, name: "Alice" },
+        { id: bob.id, name: "Bob" },
+      ],
     });
     expect(spaceOf(audience, financeId)).toEqual({
       id: financeId,
