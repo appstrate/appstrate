@@ -63,7 +63,7 @@ test("a guest activates an offered agent again from the catalogue card", async (
   const invited = await orgOnlyClient.post(`/orgs/${orgId}/members`, {
     email: guest.email,
     role: "guest",
-    space_assignments: [],
+    space_assignments: [{ spaceId: browserCtx.org.defaultSpaceId, preset_role: "operator" }],
   });
   expect(invited.status(), await invited.text()).toBe(201);
   const accepted = await request.post(`/invite/${(await invited.json()).token}/accept`, {
@@ -72,12 +72,12 @@ test("a guest activates an offered agent again from the catalogue card", async (
   expect(accepted.status()).toBe(200);
   const guestSpaceId = await personalSpaceOf(request, guest.cookie, orgId);
   const shared = await apiClient.put(`/packages/${scope}/${name}/access`, {
-    all_personal_spaces: true,
     all_team_spaces: true,
     space_ids: [],
   });
   expect(shared.status(), await shared.text()).toBe(200);
-  // The offer activates the guest's space; the guest deactivates it there, then adds it back below.
+  // The guest runs agents in the default space, so the offer reaches their personal space by
+  // derivation: no activation step. They switch it off there, then add it back below.
   const guestClient = createApiClient(request, {
     cookie: guest.cookie,
     orgId,
@@ -190,7 +190,6 @@ test("a draft-only agent is published from « Accès » itself, then placed", as
     await page.getByTestId("audience-submit").click();
     const refusal = await refused;
     expect(refusal.request().postDataJSON()).toEqual({
-      all_personal_spaces: false,
       all_team_spaces: false,
       space_ids: [destination.id],
     });

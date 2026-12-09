@@ -2,28 +2,24 @@
 
 import type { components } from "../api/client";
 
-/** A package's or an OAuth client's whole access; a connection's has no personal axis. */
+/** The access of a package, an OAuth client or a connection: the team spaces it reaches. */
 export type ReachAccess = components["schemas"]["ReachAccess"];
-export type TeamReachAccess = components["schemas"]["TeamReachAccess"];
-export type SubjectAccess = TeamReachAccess & { all_personal_spaces?: boolean };
 
-/** The two axes of a {@link ReachAccess}, its chosen spaces aside. */
+/** The team axis of a {@link ReachAccess}, its chosen spaces aside. */
 export type ReachAxes = Omit<ReachAccess, "space_ids">;
 
-/** No reach beyond the home: neither axis, no space chosen. */
-export const NO_TEAM_ACCESS: TeamReachAccess = { all_team_spaces: false, space_ids: [] };
-export const NO_ACCESS: ReachAccess = { all_personal_spaces: false, ...NO_TEAM_ACCESS };
+/** No reach beyond the home: no axis, no space chosen. */
+export const NO_ACCESS: ReachAccess = { all_team_spaces: false, space_ids: [] };
 
-/** An axis reaching beyond chosen spaces: for a package, an offer to the organization. */
+/** The axis reaching beyond chosen spaces: for a package, an offer to the organization. */
 export function hasOrgAxis(axes: ReachAxes): boolean {
-  return axes.all_personal_spaces || axes.all_team_spaces;
+  return axes.all_team_spaces;
 }
 
 /** Whether two accesses are the same state: the chosen spaces compared as sets, as a draft lists them in the order they were ticked. */
-export function sameAccess(a: SubjectAccess, b: SubjectAccess): boolean {
+export function sameAccess(a: ReachAccess, b: ReachAccess): boolean {
   const ids = new Set(a.space_ids);
   return (
-    !!a.all_personal_spaces === !!b.all_personal_spaces &&
     a.all_team_spaces === b.all_team_spaces &&
     ids.size === new Set(b.space_ids).size &&
     b.space_ids.every((id) => ids.has(id))
@@ -43,9 +39,9 @@ export function chosenWhenTeamAxisOff(
  * space. Off, it starts from what is STORED: every team space when the stored axis was on, the
  * stored list otherwise.
  */
-export function accessAfterAxis<A extends SubjectAccess>(
+export function accessAfterAxis<A extends ReachAccess>(
   draft: A,
-  stored: SubjectAccess,
+  stored: ReachAccess,
   all: boolean,
   teamSpaceIds: readonly string[],
 ): A {
@@ -56,7 +52,7 @@ export function accessAfterAxis<A extends SubjectAccess>(
 }
 
 /** The draft once one team space is ticked or unticked; none is chosen under the team axis. */
-export function accessAfterToggle<A extends SubjectAccess>(
+export function accessAfterToggle<A extends ReachAccess>(
   draft: A,
   spaceId: string,
   checked: boolean,
@@ -70,7 +66,7 @@ export function accessAfterToggle<A extends SubjectAccess>(
  * A team space's row of a subject that only reaches it, with nothing to switch there: under the
  * team axis it is reached and nothing is left to choose, so ticked and locked.
  */
-export function chosenSpaceRow(access: TeamReachAccess, spaceId: string) {
+export function chosenSpaceRow(access: ReachAccess, spaceId: string) {
   return {
     checked: access.all_team_spaces || access.space_ids.includes(spaceId),
     disabled: access.all_team_spaces,

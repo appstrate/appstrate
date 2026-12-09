@@ -44,7 +44,7 @@ function packageRow(
     home_space_id: null,
     home_writable: false,
     home_shareable: false,
-    access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
+    access: { all_team_spaces: false, space_ids: [] },
     org_offerable: false,
     active_by_default: false,
     home_deletable: false,
@@ -61,7 +61,6 @@ describe("activationGate", () => {
     activation: [
       { spaceId: "spc_a", activate: "allowed", deactivate: "forbidden" },
       { spaceId: "spc_b", activate: "not_shareable", deactivate: "not_shareable" },
-      { spaceId: "spc_p", activate: "not_offered", deactivate: "allowed" },
     ],
   });
 
@@ -72,11 +71,6 @@ describe("activationGate", () => {
 
   it("blames the home's share right when the package is not placed there", () => {
     expect(activationGate(pkg, "spc_b", true)).toEqual({ allowed: false, refusal: "notPlaced" });
-  });
-
-  it("blames the missing organization offer in a personal space", () => {
-    expect(activationGate(pkg, "spc_p", true)).toEqual({ allowed: false, refusal: "notOffered" });
-    expect(activationGate(pkg, "spc_p", false)).toEqual(ALLOWED);
   });
 
   it("words a missing grant by direction", () => {
@@ -144,7 +138,7 @@ describe("catalogueDeeds", () => {
 
   it("offers no removal where an offer reaching every team space would place it again", () => {
     const offered = sharer({
-      access: { all_personal_spaces: false, all_team_spaces: true, space_ids: [] },
+      access: { all_team_spaces: true, space_ids: [] },
     });
     expect(catalogueDeeds(offered, "spc_guest").revokeHere).toBe(false);
   });
@@ -344,7 +338,7 @@ describe("audienceLineShown", () => {
   });
   it("is true for an organization offer", () => {
     const offered = packageRow("agent", [], {
-      access: { all_personal_spaces: true, all_team_spaces: false, space_ids: [] },
+      access: { all_team_spaces: true, space_ids: [] },
     });
     expect(audienceLineShown(offered)).toBe(true);
   });
@@ -371,14 +365,14 @@ describe("catalogueAdd", () => {
   ];
   const running = [placement("spc_home", "home", "active")];
 
-  it("asks the audience of an offerer while no offer is set: on a refusal, or before a first use", () => {
+  it("asks the audience of an offerer while no offer is set, before a first use", () => {
     const offerer = { org_offerable: true };
     expect(
       catalogueAdd(
-        packageRow("agent", running, { ...offerer, activation: verdict("not_offered") }),
+        packageRow("agent", running, { ...offerer, activation: verdict("forbidden") }),
         "spc_new",
       ),
-    ).toBe("audience");
+    ).toBeNull();
     expect(
       catalogueAdd(
         packageRow("agent", [], { ...offerer, activation: verdict("allowed") }),
@@ -398,7 +392,7 @@ describe("catalogueAdd", () => {
       catalogueAdd(
         packageRow("agent", [], {
           org_offerable: true,
-          access: { all_personal_spaces: false, all_team_spaces: true, space_ids: [] },
+          access: { all_team_spaces: true, space_ids: [] },
           activation: verdict("allowed"),
         }),
         "spc_new",
@@ -408,7 +402,7 @@ describe("catalogueAdd", () => {
 
   it("offers nothing to a reader who may neither switch it on nor set the offer", () => {
     expect(
-      catalogueAdd(packageRow("agent", running, { activation: verdict("not_offered") }), "spc_new"),
+      catalogueAdd(packageRow("agent", running, { activation: verdict("forbidden") }), "spc_new"),
     ).toBeNull();
     expect(catalogueAdd(packageRow("agent", running, { activation: [] }), "spc_new")).toBeNull();
   });

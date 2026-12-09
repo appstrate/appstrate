@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// « Accès à « {{name}} »»: the personal spaces the offer reaches and the team spaces, the owner
-// space first in its section.
+// « Accès à « {{name}} »»: the team spaces the offer reaches, the owner space first.
 // A save writes its steps in order (`audiencePlan`): the access in one `PUT …/access`, then one
 // space at a time; a refusal stays here. A save that narrows the reach asks first.
 
@@ -62,7 +61,7 @@ export function PackageAudienceDialog({
   const orgId = useCurrentOrgId();
   const library = useCatalogueLibrary();
   const listing = useSpaces();
-  // Team spaces only: the personal axis covers personal spaces as a whole, orphaned ones included.
+  // Team spaces only: a personal space is never a target.
   const { targets } = useReachSpaceTargets({ teamOnly: true });
   const hereSpaceId = useHereSpaceId();
   // Listed first and marked « ici »: the space an activation opened the dialog for, else the
@@ -222,10 +221,6 @@ export function PackageAudienceDialog({
               disabled={pending}
               offerEditable={loaded.org_offerable}
               hint={declared.length > 0 ? missingIn : undefined}
-              onPersonalChange={(next) => {
-                edit();
-                setChoice({ ...plan.chosen, all_personal_spaces: next });
-              }}
               onAllChange={(all) => {
                 edit();
                 setChoice({ ...plan.chosen, all_team_spaces: all });

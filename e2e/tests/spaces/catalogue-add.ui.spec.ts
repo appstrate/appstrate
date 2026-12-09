@@ -100,7 +100,6 @@ test("« Ajouter » adds to the working space, and in « Tous les espaces » to 
     // Beta, where « Ajouter » placed it, stays chosen; Default joins it.
     const body = response.request().postDataJSON() as { space_ids: string[] };
     expect({ ...body, space_ids: [...body.space_ids].sort() }).toEqual({
-      all_personal_spaces: false,
       all_team_spaces: false,
       space_ids: [beta.id, browserCtx.org.defaultSpaceId].sort(),
     });

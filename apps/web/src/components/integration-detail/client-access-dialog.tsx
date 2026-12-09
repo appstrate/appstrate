@@ -27,10 +27,9 @@ import {
 import { useIntegrationHome, type IntegrationHome } from "./use-integration-home";
 
 /**
- * « Gérer l'accès… » of one OAuth client: the personal spaces (none or all) and the team spaces
- * (every one, ticked and locked, or those chosen) it serves, its integration's owner space first in
- * its section, ticked and locked (none for a platform integration), saved as one `PUT .../access` and
- * confirmed first when it narrows. Both axes of the organization are
+ * « Gérer l'accès… » of one OAuth client: the team spaces (every one, ticked and locked, or those
+ * chosen) it serves, its integration's owner space first, ticked and locked (none for a platform
+ * integration), saved as one `PUT .../access` and confirmed first when it narrows. The team axis is
  * `org-integrations:configure`'s; the chosen team spaces are the integration's governor's alone.
  * The dialog holds the draft and reads the integration's home; the form renders them.
  */
@@ -42,7 +41,7 @@ export function ClientAccessDialog({
 }: Omit<ClientAccessProps, "draft" | "onDraftChange" | "integrationHome">) {
   const { t } = useTranslation("settings");
   const setAccess = useSetIntegrationOAuthClientAccess();
-  const [draft, setDraft] = useState(() => client.access);
+  const [draft, setDraft] = useState<ReachAccess>(() => client.access);
   const integrationHome = useIntegrationHome(packageId);
   return (
     <Modal
@@ -94,9 +93,10 @@ export function ClientAccessForm({
   const { t } = useTranslation("settings");
   const { can } = usePermissions();
   const { home, noHome, team, personal, targets, isLoading } = integrationHome;
+  const homeSpace = team ?? personal;
   const configuresOrg = can("org-integrations:configure");
-  // The home is always served: never in the access, it is the locked row its section opens on.
-  const ownerRow = (space: NonNullable<typeof team | typeof personal>) => ({
+  // The home is always served: never in the access, it is the locked row the list opens on.
+  const ownerRow = (space: NonNullable<typeof homeSpace>) => ({
     space,
     checked: true,
     disabled: true,
@@ -108,9 +108,8 @@ export function ClientAccessForm({
   const current = normalizeClientAccess(stored, home);
   const next = normalizeClientAccess(draft, home);
   const defaultLocked = client.default_in_use && !reachesEverySpace(next);
-  // No home to fall back on: an access with both axes off and no space chosen serves nothing.
-  const reachesNoSpace =
-    noHome && !next.all_personal_spaces && !next.all_team_spaces && next.space_ids.length === 0;
+  // No home to fall back on: an access with the axis off and no space chosen serves nothing.
+  const reachesNoSpace = noHome && !next.all_team_spaces && next.space_ids.length === 0;
 
   const gate = useNarrowingGate(
     current,
@@ -150,24 +149,6 @@ export function ClientAccessForm({
       }}
     >
       <ReachEditor
-        personal={{
-          title: t("reach.personal.title"),
-          value: draft.all_personal_spaces,
-          onChange: configuresOrg
-            ? (all) => onDraftChange({ ...draft, all_personal_spaces: all })
-            : undefined,
-          label: t("reach.personal.label"),
-          help: t("integration.clients.accessDialog.personal.allHelp"),
-          note: !configuresOrg && (
-            <Alert size="sm" role="note">
-              <AlertDescription>
-                {t("integration.clients.accessDialog.orgAxisNote")}
-              </AlertDescription>
-            </Alert>
-          ),
-          testId: "oauth-client-access-personal",
-          owner: personal && ownerRow(personal),
-        }}
         team={{
           title: t("reach.team.title"),
           all: draft.all_team_spaces,
@@ -177,28 +158,39 @@ export function ClientAccessForm({
           allHelp: t("integration.clients.accessDialog.allTeamsSummary"),
           loading: isLoading,
           disabled: setAccess.isPending,
-          note: (defaultLocked || reachesNoSpace) && (
-            <Alert
-              size="sm"
-              variant="destructive"
-              data-testid={
-                defaultLocked
-                  ? `oauth-client-access-default-locked-${client.client_ref}`
-                  : `oauth-client-access-no-space-${client.client_ref}`
-              }
-            >
-              <AlertDescription>
-                {t(
-                  defaultLocked
-                    ? "integration.clients.accessDialog.defaultLocked"
-                    : "integration.clients.accessDialog.reachesNoSpace",
-                )}
-              </AlertDescription>
-            </Alert>
+          note: (
+            <>
+              {!configuresOrg && (
+                <Alert size="sm" role="note">
+                  <AlertDescription>
+                    {t("integration.clients.accessDialog.orgAxisNote")}
+                  </AlertDescription>
+                </Alert>
+              )}
+              {(defaultLocked || reachesNoSpace) && (
+                <Alert
+                  size="sm"
+                  variant="destructive"
+                  data-testid={
+                    defaultLocked
+                      ? `oauth-client-access-default-locked-${client.client_ref}`
+                      : `oauth-client-access-no-space-${client.client_ref}`
+                  }
+                >
+                  <AlertDescription>
+                    {t(
+                      defaultLocked
+                        ? "integration.clients.accessDialog.defaultLocked"
+                        : "integration.clients.accessDialog.reachesNoSpace",
+                    )}
+                  </AlertDescription>
+                </Alert>
+              )}
+            </>
           ),
           testId: `oauth-client-access-team-${client.client_ref}`,
           rows: [
-            ...(team ? [ownerRow(team)] : []),
+            ...(homeSpace ? [ownerRow(homeSpace)] : []),
             ...teamSpaces.map((space) => ({ space, ...chosenSpaceRow(draft, space.id) })),
           ],
           onToggle: (spaceId, checked) => onDraftChange(accessAfterToggle(draft, spaceId, checked)),

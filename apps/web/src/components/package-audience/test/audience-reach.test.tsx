@@ -23,11 +23,11 @@ const space = (id: string, o: Partial<AudienceSpaceRow> = {}): AudienceSpaceRow 
   };
 };
 
-const EVERYONE = { all_personal_spaces: true, all_team_spaces: true };
+const EVERYONE = { all_team_spaces: true };
 
 const ROWS = [
   space("spc_live"),
-  space("spc_locked", { verb: null, refusal: "notOffered" }),
+  space("spc_locked", { verb: null, refusal: "notPlaced" }),
   space("spc_shared", { after: "awaitingMembers", verb: "share", write: "share" }),
   space("spc_running", { after: "active", verb: "deactivate", removable: true }),
   space("spc_off", { after: "off", verb: "activate", removable: true }),
@@ -43,16 +43,14 @@ function props(o: Partial<Props> = {}): Props {
   return {
     plan: {
       rows: ROWS,
-      chosen: { all_personal_spaces: true, all_team_spaces: false },
+      chosen: { all_team_spaces: false },
       switchedOff: 0,
       offerShown: true,
-      offerOnly: false,
       homeRuns: false,
     },
     type: "agent",
     offerEditable: true,
     hint: () => "hint",
-    onPersonalChange: () => {},
     onAllChange: () => {},
     onToggle: () => {},
     onMarkRemoval: () => {},
@@ -89,7 +87,7 @@ describe("AudienceReach", () => {
     const all = html();
     expect(count(all, settingsFr["audience.space.awaitingMembers"])).toBe(1);
     expect(count(all, settingsFr["audience.space.removedOnSave"])).toBe(1);
-    expect(count(all, commonFr["library.notOffered"])).toBe(1);
+    expect(count(all, commonFr["library.cannotShareHere"])).toBe(1);
     expect(count(all, `>${commonFr["library.runtimeBound"]}<`)).toBe(1);
     expect(count(all, ">hint<")).toBe(2);
     expect(html({ type: "integration" })).toContain(
@@ -129,21 +127,16 @@ describe("AudienceReach", () => {
     );
   });
 
-  it("offers one personal checkbox with the package's help, none of it once the offer is not shown, frozen when not editable", () => {
-    const out = html();
-    expect(out).toContain('data-testid="audience-personal"');
-    expect(out).toContain(settingsFr["audience.personal.all.help"]);
-    expect(out).toContain(settingsFr["reach.personal.label"]);
-    expect(controls().get("audience-personal")?.checked).toBe(true);
+  it("shows the axis where it stands, frozen for a reader who may not offer, and none once the offer is not shown", () => {
+    expect(controls().get("audience-space-axis")).toMatchObject({ value: "chosen" });
     expect(html({ plan: { ...props().plan, offerShown: false } })).not.toContain(
-      "audience-personal",
+      "audience-space-axis",
     );
     expect(controls({ offerEditable: false }).get("audience-space-axis")).toBeUndefined();
     const offered = controls({ offerEditable: false, plan: { ...props().plan, chosen: EVERYONE } });
     // A reader who may not offer still sees the axis where it stands.
     expect(offered.get("audience-space-axis")).toMatchObject({ value: "all", disabled: true });
-    expect(controls({ offerEditable: false }).get("audience-personal")?.disabled).toBe(true);
-    expect(controls().get("audience-personal")?.disabled).toBeFalsy();
+    expect(html()).not.toContain("audience-personal");
   });
 
   it("keeps, under every team space, the spaces a reader may switch on or off, for whoever moves the axis or not", () => {
@@ -165,16 +158,6 @@ describe("AudienceReach", () => {
     expect(
       controls({ offerEditable: false, plan: locked }).get("audience-space-spc_locked"),
     ).toMatchObject({ checked: true, disabled: true });
-  });
-
-  it("reports the personal checkbox as a boolean, and holds it, with the reason, when the activation needs the offer", () => {
-    const changes: boolean[] = [];
-    const found = controls({ onPersonalChange: (all) => changes.push(all) });
-    (found.get("audience-personal")?.onCheckedChange as (on: boolean) => void)(false);
-    expect(changes).toEqual([false]);
-    const plan = { ...props().plan, offerOnly: true };
-    expect(controls({ plan }).get("audience-personal")?.disabled).toBe(true);
-    expect(html({ plan })).toContain(settingsFr["audience.personal.activationNeedsOffer"]);
   });
 });
 
@@ -247,7 +230,7 @@ describe("AudienceReach owner row", () => {
     );
   });
 
-  it("draws a personal home under the personal axis, ticked where it runs, locked, its sentence for the reader's own only", () => {
+  it("draws a personal home as the first row of the team list, ticked where it runs, locked, its sentence for the reader's own only", () => {
     const me = listed({ id: "spc_me", personal: true });
     const personal = (o: Partial<Props>) =>
       props({ plan: { ...props().plan, homeRuns: true }, home: me, ...o });
@@ -257,8 +240,11 @@ describe("AudienceReach owner row", () => {
       return null;
     }
     render(<Probe />);
-    expect(items.get("audience-personal-spc_me")).toMatchObject({ checked: true, disabled: true });
+    expect(items.get("audience-space-spc_me")).toMatchObject({ checked: true, disabled: true });
     const own = render(<AudienceReach {...personal({ onManageMembers: () => {} })} />);
+    expect(own.indexOf("audience-space-spc_me")).toBeLessThan(
+      own.indexOf("audience-space-spc_live"),
+    );
     expect(own).toContain(OWNER);
     expect(own).toContain(settingsFr["packages.homePersonal"]);
     expect(own).not.toContain(MEMBERS);

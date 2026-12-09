@@ -2,9 +2,9 @@
 
 /**
  * Offering an agent to the organization names the integrations it declares that the
- * organization does not offer: a personal space cannot switch them on, so the agent would be
+ * organization does not offer: the spaces it reaches cannot switch them on, so the agent would be
  * offered and unable to use them. Offer them too, each reaching at least where the agent does
- * (`closureAccess`: its own access is replaced, so never narrowed on either axis), or later.
+ * (`closureAccess`: its own access is replaced, so never narrowed), or later.
  */
 
 import { PendingButton } from "@/components/app-ui/pending-button";

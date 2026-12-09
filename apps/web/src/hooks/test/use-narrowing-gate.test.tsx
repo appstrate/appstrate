@@ -10,7 +10,7 @@ import type { ReachNarrowingConfirm } from "../../components/reach-narrowing-con
 
 await i18nReady;
 
-const STORED: ReachAccess = { all_personal_spaces: true, all_team_spaces: false, space_ids: ["a"] };
+const STORED: ReachAccess = { all_team_spaces: false, space_ids: ["a"] };
 const TEAMS = [
   { id: "a", name: "Studio" },
   { id: "b", name: "Coffre" },
@@ -42,14 +42,13 @@ function requested(next: ReachAccess, noteOf?: (next: ReachAccess) => string | n
   return {
     saved,
     names: shown?.props.narrowing.teamSpaceIds.map(shown.props.spaceName) ?? null,
-    personal: shown?.props.narrowing.personal ?? null,
   };
 }
 
 describe("useNarrowingGate", () => {
   it("saves a change that takes nothing away at once", () => {
     const wider = { ...STORED, space_ids: ["a", "b"] };
-    expect(requested(wider)).toEqual({ saved: [wider], names: null, personal: null });
+    expect(requested(wider)).toEqual({ saved: [wider], names: null });
   });
 
   it("asks first when only a side effect is named, though no space loses the subject", () => {
@@ -57,7 +56,6 @@ describe("useNarrowingGate", () => {
     expect(requested(same, () => "default drops")).toEqual({
       saved: [],
       names: [],
-      personal: false,
     });
   });
 
@@ -73,15 +71,6 @@ describe("useNarrowingGate", () => {
     expect(requested({ ...STORED, space_ids: [] })).toEqual({
       saved: [],
       names: ["Studio"],
-      personal: false,
-    });
-  });
-
-  it("asks first when the personal spaces lose the subject", () => {
-    expect(requested({ ...STORED, all_personal_spaces: false })).toEqual({
-      saved: [],
-      names: [],
-      personal: true,
     });
   });
 });

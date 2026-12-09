@@ -9,7 +9,6 @@ await i18nReady;
 await i18n.changeLanguage("fr");
 
 const axes = (over: Partial<ReachAxes> = {}): ReachAxes => ({
-  all_personal_spaces: false,
   all_team_spaces: false,
   ...over,
 });
@@ -17,16 +16,6 @@ const text = (a: ReachAxes, space_ids: string[] = []) =>
   reachSummaryText(i18n.t.bind(i18n), { ...a, space_ids }, "nulle part");
 
 describe("reachSummaryText", () => {
-  it("says everywhere, or joins the personal and team parts, one rule for every subject", () => {
-    expect(text(axes({ all_personal_spaces: true, all_team_spaces: true }))).toBe(
-      "Tous les espaces",
-    );
-    expect(text(axes({ all_personal_spaces: true }), ["a", "b"])).toBe(
-      "Tous les espaces personnels · 2 espaces d'équipe",
-    );
-    expect(text(axes(), ["a"])).toBe("1 espace d'équipe");
-  });
-
   it("counts the chosen team spaces, and none when all are reached", () => {
     expect(text(axes(), ["a", "b"])).toBe("2 espaces d'équipe");
     expect(text(axes({ all_team_spaces: true }), ["a"])).toBe("Tous les espaces d'équipe");

@@ -148,7 +148,7 @@ describe("an integration header's « Activer »", () => {
     Object.assign(library.packages.integration[0]!, {
       org_offerable: true,
       active_by_default: false,
-      access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
+      access: { all_team_spaces: false, space_ids: [] },
     });
     const html = button(true, library);
     expect(html).toContain("Activer dans…<");

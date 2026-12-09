@@ -56,9 +56,8 @@ export function useAudienceSave(
               { across: true },
             );
             const warnings = all.filter((warning) => warning.code !== "integration_not_active");
-            const { all_personal_spaces, all_team_spaces } = step.access;
             if (warnings.length > 0) {
-              offered = { offer: { all_personal_spaces, all_team_spaces }, warnings };
+              offered = { offer: { all_team_spaces: step.access.all_team_spaces }, warnings };
               onOffered?.(offered);
             }
           } else if (step.verb === "remove") {

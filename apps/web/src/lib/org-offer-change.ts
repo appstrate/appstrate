@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The organization offer on its two boolean axes: every personal space, every team space.
+// The organization offer: one boolean axis, every team space.
 
 import type { LibraryPackageItem } from "../hooks/use-library";
 import { hasOrgAxis } from "./reach-axes";
@@ -14,7 +14,7 @@ import { hasOrgAxis } from "./reach-axes";
 export function teamReach(
   item: Pick<LibraryPackageItem, "access" | "active_by_default">,
 ): "all" | number {
-  const all = hasOrgAxis(item.access) ? item.access.all_team_spaces : item.active_by_default;
+  const all = hasOrgAxis(item.access) || item.active_by_default;
   return all ? "all" : item.access.space_ids.length;
 }
 

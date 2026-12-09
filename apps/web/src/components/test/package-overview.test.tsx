@@ -24,7 +24,7 @@ const AVAILABILITY = {
   via: "home",
   state: "inactive",
   shared_by: null,
-  access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
+  access: { all_team_spaces: false, space_ids: [] },
   org_offerable: false,
   active_by_default: false,
 } as const;
@@ -166,7 +166,7 @@ describe("package overview", () => {
       // A home builder without the org offer, on chosen team spaces: `mayOpenAudience` holds.
       const entry = libraryEntry({
         home_shareable: true,
-        access: { all_personal_spaces: false, all_team_spaces: false, space_ids: ["spc_b"] },
+        access: { all_team_spaces: false, space_ids: ["spc_b"] },
       });
       const html = render({}, { entry });
       expect(html).toContain(t("audience.label"));

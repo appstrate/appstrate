@@ -16,12 +16,11 @@ const settingsFr = (await import("../../locales/fr/settings.json")).default;
 await i18nModule.i18nReady;
 await i18nModule.default.changeLanguage("fr");
 
-const PERSONAL_ONLY = { all_personal_spaces: true, all_team_spaces: false, space_ids: [] };
-const EVERYONE = { all_personal_spaces: true, all_team_spaces: true, space_ids: [] };
+const NO_TEAMS = { all_team_spaces: false, space_ids: [] };
+const ALL_TEAMS = { all_team_spaces: true, space_ids: [] };
 
 describe("the audience line", () => {
   const EDIT = settingsFr["audience.editAction"];
-  const summary = (...parts: string[]) => parts.join(" · ");
   const teams = (count: number) =>
     settingsFr[`reach.summary.teams_${count === 1 ? "one" : "other"}`].replace(
       "{{count}}",
@@ -30,38 +29,34 @@ describe("the audience line", () => {
   const place = (id: string, via: "home" | "shared", state: "active" | "inactive") =>
     ({ space_id: id, via, state, shared_by: null }) as const;
 
-  it("names both axes and offers « Modifier » to a reader who may change it", () => {
+  it("names where it reaches and offers « Modifier » to a reader who may change it", () => {
     const html = render(<OrgOfferRow item={pkg()} />);
     expect(html).toContain(settingsFr["audience.label"]);
-    // Only its home holds it: nothing beyond it, and no « Personne ».
+    // Only its home holds it: nothing beyond it.
     expect(html).toContain(settingsFr["reach.summary.homeOnly"]);
-    expect(html).not.toContain(settingsFr["reach.summary.personalAll"]);
     expect(html).toContain(EDIT);
   });
 
   it("says an offer reaching only team spaces reaches people, and counts the home out", () => {
-    const offer = { all_personal_spaces: false, all_team_spaces: true, space_ids: [] };
+    const offer = { all_team_spaces: true, space_ids: [] };
     const html = render(<OrgOfferRow item={pkg({ access: offer })} />);
     expect(html).toContain(settingsFr["reach.team.all"]);
-    expect(html).not.toContain(settingsFr["reach.summary.personalAll"]);
     const placed = pkg({
-      access: { ...PERSONAL_ONLY, space_ids: ["spc_b", "spc_c"] },
+      access: { ...NO_TEAMS, space_ids: ["spc_b", "spc_c"] },
       placements: [
         place("spc_a", "home", "active"),
         place("spc_b", "shared", "inactive"),
         place("spc_c", "shared", "active"),
       ],
     });
-    expect(render(<OrgOfferRow item={placed} />)).toContain(
-      summary(settingsFr["reach.summary.personalAll"], teams(2)),
-    );
+    expect(render(<OrgOfferRow item={placed} />)).toContain(teams(2));
   });
 
   it("counts the team spaces the access chooses, not a system package's own switches", () => {
     const system = pkg({
       source: "system",
       home_space_id: null,
-      access: PERSONAL_ONLY,
+      access: NO_TEAMS,
       placements: [
         { space_id: "spc_b", via: "system", state: "active", shared_by: null },
         { space_id: "spc_c", via: "system", state: "active", shared_by: null },
@@ -70,17 +65,8 @@ describe("the audience line", () => {
     });
     const html = render(<OrgOfferRow item={system} />);
     // Counting its placements, active or all, would add « 2 » or « 3 espaces d'équipe ».
-    expect(html).toContain(`>${settingsFr["reach.summary.personalAll"]}<`);
+    expect(html).toContain(`>${settingsFr["reach.summary.homeOnly"]}<`);
     for (const count of [1, 2, 3]) expect(html).not.toContain(teams(count));
-  });
-
-  it("names the personal spaces an offer reaches, or everywhere", () => {
-    expect(render(<OrgOfferRow item={pkg({ access: PERSONAL_ONLY })} />)).toContain(
-      settingsFr["reach.summary.personalAll"],
-    );
-    expect(render(<OrgOfferRow item={pkg({ access: EVERYONE })} />)).toContain(
-      settingsFr["reach.summary.everywhere"],
-    );
   });
 
   it("offers « Modifier » to a reader who is no organization admin, for a space switch alone", () => {
@@ -127,7 +113,7 @@ describe("the audience line", () => {
   it("keeps « Modifier » on an existing offer of such a package, so it can be withdrawn", () => {
     const html = render(
       <OrgOfferRow
-        item={pkg({ access: EVERYONE, org_offerable: true, active_by_default: true })}
+        item={pkg({ access: ALL_TEAMS, org_offerable: true, active_by_default: true })}
       />,
     );
     expect(html).toContain(EDIT);
@@ -141,11 +127,11 @@ describe("the audience line", () => {
           org_offerable: false,
           home_shareable: false,
           home_writable: false,
-          access: EVERYONE,
+          access: ALL_TEAMS,
         })}
       />,
     );
-    expect(html).toContain(settingsFr["reach.summary.everywhere"]);
+    expect(html).toContain(settingsFr["reach.team.all"]);
     expect(html).not.toContain(EDIT);
   });
 });

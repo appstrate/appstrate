@@ -87,7 +87,6 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
   const placement = await placed;
   expect(placement.status()).toBe(200);
   expect(placement.request().postDataJSON()).toEqual({
-    all_personal_spaces: false,
     all_team_spaces: false,
     space_ids: [target.id],
   });

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// « Accès » on the shared reach editor: the offer's personal axis, the team axis and, per team
-// space, the checkbox with the note that says what the tick cannot (waiting for members, removed
+// « Accès » on the shared reach editor: the team axis and, per team space, the checkbox with the note that says what the tick cannot (waiting for members, removed
 // on save, locked, what an agent misses). The home is its section's first row: who edits the
 // package, and the link to the home's members.
 
@@ -39,15 +38,11 @@ export function AudienceReach({
   disabled,
   offerEditable,
   hint,
-  onPersonalChange,
   onAllChange,
   onToggle,
   onMarkRemoval,
 }: {
-  plan: Pick<
-    AudiencePlan,
-    "rows" | "chosen" | "switchedOff" | "offerShown" | "offerOnly" | "homeRuns"
-  >;
+  plan: Pick<AudiencePlan, "rows" | "chosen" | "switchedOff" | "offerShown" | "homeRuns">;
   /** The package's type: its notes agree in gender with it. */
   type: PackageType;
   /** Absent when the listing lacks the home: its row, if any, then says nothing of who edits. */
@@ -59,7 +54,6 @@ export function AudienceReach({
   offerEditable: boolean;
   /** A line under a space the package will run in (what an agent still misses there). */
   hint?: (spaceId: string) => string | null;
-  onPersonalChange: (all: boolean) => void;
   onAllChange: (all: boolean) => void;
   onToggle: (spaceId: string, active: boolean) => void;
   /** Marks (`true`) or unmarks a removable placement for removal at save. */
@@ -95,30 +89,6 @@ export function AudienceReach({
     .join(" ");
   return (
     <ReachEditor
-      personal={
-        plan.offerShown
-          ? {
-              title: t("reach.personal.title"),
-              label: t("reach.personal.label"),
-              value: plan.chosen.all_personal_spaces,
-              onChange: offerEditable && !disabled ? onPersonalChange : undefined,
-              help: t("audience.personal.all.help", { context: type }),
-              blocked: plan.offerOnly
-                ? { reason: t("audience.personal.activationNeedsOffer") }
-                : undefined,
-              testId: "audience-personal",
-              owner: home?.personal
-                ? {
-                    space: home,
-                    checked: plan.homeRuns,
-                    disabled: true,
-                    owner: true,
-                    description: whoEdits,
-                  }
-                : undefined,
-            }
-          : undefined
-      }
       team={{
         title: t("reach.team.title"),
         // Where the axis stands, for a reader who cannot move it too.
@@ -128,47 +98,61 @@ export function AudienceReach({
         disabled,
         onToggle,
         testId: "audience-space",
-        rows: plan.rows.map((row) => {
-          const removing = row.write === "remove";
-          const note = noteOf(row);
-          return {
-            space: row,
-            checked: row.checked,
-            disabled: !row.verb || removing,
-            owner: row.home,
-            marker: row.here && <HereBadge />,
-            description: row.home ? (
-              <>
-                {whoEdits && <span>{whoEdits}</span>}
-                {note && <span>{note}</span>}
-              </>
-            ) : (
-              note
-            ),
-            // The home is never removable (its placement is `home`): its row ends on the members link.
-            action: row.home
-              ? members
-              : row.removable && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="text-muted-foreground h-7 shrink-0 px-2 text-xs"
-                    disabled={disabled}
-                    aria-label={t(
-                      removing ? "audience.space.undoRemoval" : "catalogue.revokeFrom",
-                      {
-                        space: spaceLabel(row, t),
-                      },
-                    )}
-                    data-testid={`audience-remove-${row.id}`}
-                    onClick={() => onMarkRemoval(row.id, !removing)}
-                  >
-                    {t(removing ? "btn.cancel" : "btn.remove", { ns: "common" })}
-                  </Button>
-                ),
-          };
-        }),
+        rows: [
+          // A personal home is no team space: its row leads the list, read-only.
+          ...(home?.personal
+            ? [
+                {
+                  space: home,
+                  checked: plan.homeRuns,
+                  disabled: true,
+                  owner: true,
+                  description: whoEdits,
+                },
+              ]
+            : []),
+          ...plan.rows.map((row) => {
+            const removing = row.write === "remove";
+            const note = noteOf(row);
+            return {
+              space: row,
+              checked: row.checked,
+              disabled: !row.verb || removing,
+              owner: row.home,
+              marker: row.here && <HereBadge />,
+              description: row.home ? (
+                <>
+                  {whoEdits && <span>{whoEdits}</span>}
+                  {note && <span>{note}</span>}
+                </>
+              ) : (
+                note
+              ),
+              // The home is never removable (its placement is `home`): its row ends on the members link.
+              action: row.home
+                ? members
+                : row.removable && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="text-muted-foreground h-7 shrink-0 px-2 text-xs"
+                      disabled={disabled}
+                      aria-label={t(
+                        removing ? "audience.space.undoRemoval" : "catalogue.revokeFrom",
+                        {
+                          space: spaceLabel(row, t),
+                        },
+                      )}
+                      data-testid={`audience-remove-${row.id}`}
+                      onClick={() => onMarkRemoval(row.id, !removing)}
+                    >
+                      {t(removing ? "btn.cancel" : "btn.remove", { ns: "common" })}
+                    </Button>
+                  ),
+            };
+          }),
+        ],
       }}
     />
   );

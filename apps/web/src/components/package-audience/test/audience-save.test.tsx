@@ -22,7 +22,7 @@ await i18nReady;
 const STEPS: SaveStep[] = [
   {
     kind: "access",
-    access: { all_personal_spaces: true, all_team_spaces: false, space_ids: ["spc_2"] },
+    access: { all_team_spaces: false, space_ids: ["spc_2"] },
   },
   { kind: "space", spaceId: "spc_3", verb: "activate" },
   { kind: "space", spaceId: "spc_4", verb: "deactivate" },
@@ -120,9 +120,7 @@ describe("useAudienceSave", () => {
     refuse.add("POST /api/spaces/{id}/packages");
     const { save } = harness({ onOffered: (offered) => heard.push(offered) });
     await expect(save(STEPS)).rejects.toBeInstanceOf(ApiError);
-    expect(heard).toEqual([
-      { offer: { all_personal_spaces: true, all_team_spaces: false }, warnings },
-    ]);
+    expect(heard).toEqual([{ offer: { all_team_spaces: false }, warnings }]);
   });
 
   it("toasts once per integration what the spaces the access switched on lack, naming none, and hands only the offer's closure over", async () => {

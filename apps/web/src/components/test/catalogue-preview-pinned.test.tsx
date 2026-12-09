@@ -35,7 +35,7 @@ const PACKAGE: LibraryPackageItem = {
   home_writable: true,
   home_deletable: true,
   home_shareable: true,
-  access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
+  access: { all_team_spaces: false, space_ids: [] },
   org_offerable: false,
   active_by_default: false,
   activation: [],

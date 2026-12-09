@@ -13,7 +13,7 @@ import { useMyConnections, useRenameMeConnection } from "../../hooks/use-me-conn
 import { useSetConnectionAccess, useConnectionShare } from "../../hooks/use-integrations";
 import { formatDateField } from "../../lib/format-date";
 import { connectionShareTargets } from "../../lib/connection-share-targets";
-import type { TeamReachAccess } from "../../lib/reach-axes";
+import type { ReachAccess } from "../../lib/reach-axes";
 import { EmptyState, EmptyStateAction } from "../../components/page-states";
 import { ItemList } from "../../components/item-list";
 import { PackageIcon } from "../../components/package-icon";
@@ -52,7 +52,7 @@ function ConnectionRow({
   packageId: string;
   onRename: (label: string) => Promise<unknown>;
   onShare: (spaceId: string) => void;
-  onAccessChange: (next: TeamReachAccess) => Promise<unknown>;
+  onAccessChange: (next: ReachAccess) => Promise<unknown>;
   onUnshare: (spaceId: string) => void;
   sharing: boolean;
 }) {

@@ -313,23 +313,16 @@ export function usePackageActivation(
   const spaceId = useCurrentSpaceId();
   const { data: library, isLoading: libraryLoading } = useSpaceLibrary({ enabled });
   const spaceRow = libraryRow(library, packageId);
-  const { data: spaces } = useSpaces();
-  const personal = !!spaces?.find((space) => space.id === spaceId)?.personal;
-  // A team space lacking the package answers from the org-wide verdicts; a personal space's
-  // absence is the refusal. The org-wide row is read only while the audience may be asked.
+  // A space lacking the package answers from the org-wide verdicts, read only while the audience
+  // may be asked.
   const activeHere = !!spaceRow && runsIn(spaceRow, spaceId);
   const audienceOpen = !spaceRow || offerUnset(spaceRow);
   const { data: orgLibrary, isLoading: orgLoading } = useCatalogueLibrary({
     enabled: enabled && !!library && !activeHere && audienceOpen,
   });
   const orgRow = libraryRow(orgLibrary, packageId);
-  const row = spaceRow ?? (personal ? undefined : orgRow);
-  const gate: ActivationGate | null =
-    spaceId && row
-      ? activationGate(row, spaceId, true)
-      : personal && library && !spaceRow
-        ? { allowed: false, refusal: "notOffered" }
-        : null;
+  const row = spaceRow ?? orgRow;
+  const gate: ActivationGate | null = spaceId && row ? activationGate(row, spaceId, true) : null;
   const subject = orgRow ?? spaceRow;
   const audience =
     subject && gate && audienceAsked(subject, gate, orgRow)
@@ -353,13 +346,12 @@ export function usePackageActivation(
 
 /**
  * Replaces the access of `packageId` (`PUT …/access`) and answers the access now in force with
- * the offer's `warnings[]`. Both axes off with no space is no access: the offer is withdrawn.
+ * the offer's `warnings[]`. The team axis off with no space is no access: the offer is withdrawn.
  */
 export async function setPackageAccess(packageId: string, access: ReachAccess) {
   const { data } = await client.PUT("/api/packages/{scope}/{name}/access", {
     params: { path: splitPackageRef(packageId) },
     body: {
-      all_personal_spaces: access.all_personal_spaces,
       all_team_spaces: access.all_team_spaces,
       space_ids: access.space_ids,
     },

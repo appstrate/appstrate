@@ -110,14 +110,13 @@ export function defaultBadges(row: ClientRow, workingSpaceId: string | null): De
 
 /** The access of a client registered for the whole organization. */
 export const WHOLE_ORGANIZATION_ACCESS: ReachAccess = {
-  all_personal_spaces: true,
   all_team_spaces: true,
   space_ids: [],
 };
 
 /** It reaches every space of the organization, present and future: what an org default must. */
 export function reachesEverySpace(access: ReachAxes) {
-  return access.all_personal_spaces && access.all_team_spaces;
+  return access.all_team_spaces;
 }
 
 /**
@@ -130,7 +129,6 @@ export function normalizeClientAccess(
 ): ReachAccess {
   const chosen = access.all_team_spaces ? [] : access.space_ids;
   return {
-    all_personal_spaces: access.all_personal_spaces,
     all_team_spaces: access.all_team_spaces,
     space_ids: [...new Set(chosen)].filter((id) => id !== homeSpaceId),
   };

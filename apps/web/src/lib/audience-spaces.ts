@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The team spaces of « Accès » and the writes of a save, diffed from one library snapshot. The
-// access (axes and the team spaces chosen one by one) is one write, which also places the package
+// access (the team axis and the team spaces chosen one by one) is one write, which also places the package
 // in the spaces it joins; switching an existing placement on or off is a step of its own, and so is
 // a withdrawal by a reader without the home's share (`DELETE …/shares/{spaceId}`).
 
@@ -133,13 +133,7 @@ export function audiencePlan(
 ) {
   const current = row.access;
   const personal = input.activation?.personal ? input.activation.spaceId : null;
-  // The reader's personal space takes a package homed elsewhere through an offer only.
-  const offerOnly = !!personal && row.home_space_id !== personal;
-  // Serving the reader's personal space through the offer reaches every personal space.
-  const chosen: ReachAxes = input.choice ?? {
-    all_personal_spaces: current.all_personal_spaces || offerOnly,
-    all_team_spaces: current.all_team_spaces,
-  };
+  const chosen: ReachAxes = input.choice ?? { all_team_spaces: current.all_team_spaces };
   // A package the deployment activates everywhere takes no offer: only its spaces are edited.
   const offerShown = !(row.active_by_default && !hasOrgAxis(current));
   const { ticks, removals } = input;
@@ -200,20 +194,19 @@ export function audiencePlan(
     if (entry.joins) nextIds.add(entry.id);
   }
   const next: ReachAccess = {
-    all_personal_spaces: chosen.all_personal_spaces,
     all_team_spaces: chosen.all_team_spaces,
     space_ids: chosen.all_team_spaces ? [] : [...nextIds],
   };
   const access = sameAccess(current, next) ? null : next;
-  // The switches of placements that stand, then the personal home.
+  // The switches of placements that stand, then the personal space's own.
   const switches = rows.flatMap((entry) =>
     !entry.joins && (entry.write === "activate" || entry.write === "deactivate")
       ? [{ spaceId: entry.id, verb: entry.write }]
       : [],
   );
-  // A personal space has no row: its home is switched on directly.
+  // A personal space has no row: it is switched on directly.
   const home: SaveStep[] =
-    personal && !offerOnly && !runsIn(row, personal)
+    personal && !runsIn(row, personal)
       ? [{ kind: "space", spaceId: personal, verb: "activate" }]
       : [];
   const working = rows.find((entry) => entry.id === input.activation?.spaceId);
@@ -221,7 +214,6 @@ export function audiencePlan(
   return {
     chosen,
     offerShown,
-    offerOnly,
     rows,
     /** Spaces whose placement stays switched off once saved. */
     switchedOff: rows.filter((entry) => entry.after === "off").length,

@@ -32,10 +32,9 @@ test("a partial refusal outlives the inactive step the activation leaves", async
     },
   });
   expect(created.status(), await created.text()).toBe(201);
-  // No offer (a first publish writes one), switched off here and in another team space: no space
+  // No offer, switched off here and in another team space: no space
   // runs it, so « Accès » is asked first.
   const unset = await apiClient.put(`/packages/${integration}/access`, {
-    all_personal_spaces: false,
     all_team_spaces: false,
     space_ids: [],
   });

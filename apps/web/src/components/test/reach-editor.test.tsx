@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The editor only reports; the caller owns the state. Personal axis as one checkbox, team axis as a radio, the
-// chosen list (tile when listed, name otherwise), its loading state and the owner row of each section.
+// The editor only reports; the caller owns the state. Team axis as a radio, the chosen list (tile
+// when listed, name otherwise), its loading state and the owner row.
 
 import { describe, expect, it } from "bun:test";
 import i18n, { i18nReady } from "../../i18n.ts";
@@ -209,65 +209,5 @@ describe("ReachEditor owner row", () => {
 
   it("is no empty list on its own", () => {
     expect(html(withTeam({ rows: [OWNER] }))).not.toContain(t("reach.team.none"));
-  });
-});
-
-describe("ReachEditor personal axis", () => {
-  const personal: NonNullable<Props["personal"]> = {
-    title: "Espaces perso",
-    label: "Tous les perso",
-    value: false,
-    onChange: () => {},
-    help: "Aide perso",
-    testId: "perso",
-  };
-
-  it("is one labelled checkbox that carries the test id, with the sentence under it", () => {
-    const out = html({ ...base, personal });
-    for (const part of ["Espaces perso", "Tous les perso", "Aide perso", 'type="button"'])
-      if (part !== 'type="button"') expect(out).toContain(part);
-    const found = controls({ ...base, personal }).get("perso");
-    expect(found?.checked).toBe(false);
-    expect(found?.disabled).toBeFalsy();
-    expect(
-      controls({ ...base, personal: { ...personal, value: true } }).get("perso")?.checked,
-    ).toBe(true);
-  });
-
-  it("reports the tick as a boolean", () => {
-    const changes: boolean[] = [];
-    const found = controls({
-      ...base,
-      personal: { ...personal, onChange: (v) => changes.push(v) },
-    });
-    (found.get("perso")?.onCheckedChange as (v: boolean) => void)(true);
-    expect(changes).toEqual([true]);
-  });
-
-  it("is absent for a subject without one", () => {
-    expect(html(base)).not.toContain('data-testid="perso"');
-  });
-
-  it("draws the personal owner row under the checkbox, read-only, whatever the axis", () => {
-    const owner = {
-      space: { id: "spc_me", name: "Moi", personal: true, icon: null, color: null },
-      checked: true,
-      owner: true,
-    };
-    for (const value of [false, true]) {
-      const props = { ...base, personal: { ...personal, value, owner } };
-      expect(html(props)).toContain(t("reach.owner"));
-      expect(controls(props).get("perso-spc_me")).toMatchObject({ checked: true, disabled: true });
-    }
-    expect(html({ ...base, personal })).not.toContain(t("reach.owner"));
-  });
-
-  it("is frozen without a handler, or when blocked, and says why", () => {
-    expect(
-      controls({ ...base, personal: { ...personal, onChange: undefined } }).get("perso")?.disabled,
-    ).toBe(true);
-    const blocked = { ...base, personal: { ...personal, blocked: { reason: "Parce que" } } };
-    expect(html(blocked)).toContain("Parce que");
-    expect(controls(blocked).get("perso")?.disabled).toBe(true);
   });
 });

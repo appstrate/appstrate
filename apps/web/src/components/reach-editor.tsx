@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The one editor of « where does this reach »: the personal-spaces axis (for a subject that has
- * one), one checkbox, the team-spaces axis as « every team space » or « only the chosen ones », and the chosen
- * list. The subject's owner space, when it has one, is a row of its section, first. A package's
+ * The one editor of « where does this reach »: the team-spaces axis as « every team space » or
+ * « only the chosen ones », and the chosen list. The subject's owner space, when it has one, is a
+ * row of its section, first. A package's
  * audience, an OAuth client's access and a connection's sharing each hand it their own data,
  * permissions and sentences; it reports and owns no state of theirs.
  */
@@ -11,7 +11,6 @@
 import { useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@appstrate/ui/cn";
-import { Checkbox } from "@appstrate/ui/components/checkbox";
 import { Input } from "@appstrate/ui/components/input";
 import { RadioGroup, RadioGroupItem } from "@appstrate/ui/components/radio-group";
 import { CheckboxField } from "./app-ui/checkbox-field";
@@ -34,26 +33,6 @@ interface ReachRow {
   description?: ReactNode;
   /** A control at the end of the row. */
   action?: ReactNode;
-}
-
-interface ReachPersonal {
-  title?: string;
-  /** Every personal space is reached. */
-  value: boolean;
-  /** Absent for a reader who may not change the axis: it then only shows where it stands. */
-  onChange?: (all: boolean) => void;
-  /** The checkbox's name. */
-  label: string;
-  /** The sentence about what ticking means. */
-  help?: ReactNode;
-  /** Under the axis (a warning). */
-  note?: ReactNode;
-  /** The checkbox's test id. */
-  testId: string;
-  /** The axis cannot be changed, and why: disabled, with the reason under the label. */
-  blocked?: { reason: string };
-  /** The subject's personal owner space, under the axis whatever it stands at; read-only. */
-  owner?: ReachRow;
 }
 
 interface ReachTeam {
@@ -81,76 +60,8 @@ interface ReachTeam {
 /** From this many rows on, a search field filters them. */
 const SEARCH_FROM = 8;
 
-export function ReachEditor({ personal, team }: { personal?: ReachPersonal; team: ReachTeam }) {
-  return (
-    <>
-      {personal && <PersonalAxis {...personal} />}
-      <TeamAxis {...team} />
-    </>
-  );
-}
-
-function PersonalAxis({
-  title,
-  value,
-  onChange,
-  label,
-  help,
-  note,
-  testId,
-  blocked,
-  owner,
-}: ReachPersonal) {
-  const id = useId();
-  const helpId = useId();
-  const reasonId = useId();
-  const described = [help ? helpId : null, blocked ? reasonId : null].filter(Boolean).join(" ");
-  const disabled = !onChange || !!blocked;
-  return (
-    <>
-      <section className="flex flex-col gap-2">
-        {title && <h3 className="text-sm font-medium">{title}</h3>}
-        <div className="flex items-start gap-2">
-          <Checkbox
-            id={id}
-            className="mt-0.5"
-            checked={value}
-            disabled={disabled}
-            onCheckedChange={(checked) => onChange?.(checked === true)}
-            aria-describedby={described || undefined}
-            data-testid={testId}
-          />
-          <div className="grid gap-1 leading-none">
-            <label
-              htmlFor={id}
-              className={cn(
-                "text-sm font-medium",
-                disabled ? "cursor-not-allowed opacity-70" : "cursor-pointer",
-              )}
-            >
-              {label}
-            </label>
-            {help && (
-              <p id={helpId} className="text-muted-foreground text-xs">
-                {help}
-              </p>
-            )}
-            {blocked && (
-              <p id={reasonId} className="text-muted-foreground text-xs">
-                {blocked.reason}
-              </p>
-            )}
-          </div>
-        </div>
-        {owner && (
-          <ul className="rounded-lg border">
-            <ReachRowItem row={owner} testId={`${testId}-${owner.space.id}`} />
-          </ul>
-        )}
-      </section>
-      {note}
-    </>
-  );
+export function ReachEditor({ team }: { team: ReachTeam }) {
+  return <TeamAxis {...team} />;
 }
 
 /** One row of a list; without `onToggle` its checkbox only shows where it stands. */
