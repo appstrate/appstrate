@@ -15,7 +15,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useLandAfterOrgSwitch, useOpenOverlayAfterOrgSwitch } from "../lib/modal-route";
 import { mayCreateSpaceIn, settingsEntry } from "../lib/switcher-context";
 import { useTranslation } from "react-i18next";
-import { ChevronsUpDown, Globe, Plus, Settings, Star } from "lucide-react";
+import { ChevronsUpDown, Globe, Plus, Settings, ShieldCheck, Star } from "lucide-react";
 import { useOrg } from "../hooks/use-org";
 import { useOrgSpaces, useSpaces } from "../hooks/use-spaces";
 import { spaceRoleLabel } from "../hooks/use-roles";
@@ -33,6 +33,7 @@ import {
 } from "../hooks/use-invitations";
 import { useViewer } from "../hooks/use-viewer";
 import { useOverviewMode } from "../hooks/use-overview-mode";
+import { usePageSpace } from "../hooks/use-page-space";
 import { useContextNames } from "../hooks/use-context-names";
 import { routeOf } from "../lib/route-match";
 import { holdsOverview, isSpaceEnterable, overviewOffered } from "../lib/space-lists";
@@ -54,29 +55,43 @@ function ColumnHeader({ label }: { label: string }) {
   );
 }
 
-/** The last row of a column, under its list: where one more of what it lists is created. */
+/**
+ * A row under a column's list: where one more of what it lists is created, or a page about the
+ * column's context. `onPick` replaces the link's own navigation, for a page of a context that is
+ * entered first; `divider: false` joins the rule of the row above.
+ */
 function AddRow({
   to,
   state,
   label,
   onNavigate,
+  onPick,
+  icon: Icon = Plus,
+  divider = true,
 }: {
   to: string;
   state?: unknown;
   label: string;
   onNavigate: () => void;
+  onPick?: () => void;
+  icon?: typeof Plus;
+  divider?: boolean;
 }) {
   // The rule sits on a wrapper: on the rounded row itself its ends would curve.
   return (
-    <div className="mt-1 border-t pt-1">
+    <div className={cn("mt-1", divider && "border-t pt-1")}>
       <Link
         to={to}
         state={state}
-        onClick={onNavigate}
+        onClick={(event) => {
+          if (!onPick) return onNavigate();
+          event.preventDefault();
+          onPick();
+        }}
         className="text-muted-foreground hover:bg-accent hover:text-foreground flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm"
       >
         <span className="flex size-6 shrink-0 items-center justify-center">
-          <Plus size={15} />
+          <Icon size={15} />
         </span>
         {label}
       </Link>
@@ -249,6 +264,9 @@ export function SwitcherInvitations({
 /** Where a space is created: the organization's spaces settings, its creation dialog open. */
 const NEW_SPACE_ADDRESS = `/org-settings/spaces?${NEW_SPACE_PARAM}=1`;
 
+/** The reader's access in the current space: what the role lets them do, and why. */
+const MY_ACCESS_ADDRESS = "/workspace-settings/my-access";
+
 /** A column's rows: it scrolls past eight of them, under a header that stays. */
 const LIST_BOX = "max-h-80 overflow-y-auto";
 
@@ -271,13 +289,23 @@ export function OrgSwitcher() {
   const { isMobile, setOpenMobile } = useSidebar();
   const canCreateOrg = useCanCreateOrg();
   const overview = useOverviewMode();
+  const pageSpace = usePageSpace().space;
   const invitationCount = usePendingInvitationCount();
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
 
-  const { contextLabel: currentContextLabel, names: contextNames } = useContextNames();
+  const {
+    currentSpace,
+    contextLabel: currentContextLabel,
+    names: contextNames,
+  } = useContextNames();
+  // « Mon accès » speaks of the working space, or in « Tous les espaces » of the one the page is on
+  // (none when it has none). The trigger's role is the working space's alone: beside « Tous les
+  // espaces » it would read as a role over all of them.
+  const accessSpace = currentSpace ?? pageSpace;
+  const accessRole = currentSpace?.role && spaceRoleLabel(currentSpace.role, t);
   const closeSwitcherAndSidebar = () => {
     setOpen(false);
     setOpenMobile(false);
@@ -419,7 +447,16 @@ export function OrgSwitcher() {
             {currentOrg.name}
           </span>
           {spaceName && (
-            <span className="text-muted-foreground flex min-w-0 text-xs">{spaceName}</span>
+            <span className="text-muted-foreground flex min-w-0 text-xs">
+              {spaceName}
+              {/* The reader's role there, after the name: it yields to it, as a row's does. */}
+              {accessRole && (
+                <span className="min-w-0 shrink-[4] truncate" title={accessRole}>
+                  {"\u00a0·\u00a0"}
+                  {accessRole}
+                </span>
+              )}
+            </span>
           )}
         </span>
         <ChevronsUpDown className="text-muted-foreground group-hover/trigger:text-foreground group-data-popup-open/trigger:text-foreground size-3.5 shrink-0 transition-colors" />
@@ -582,8 +619,21 @@ export function OrgSwitcher() {
               )}
               {/* Adding a workspace happens in the current organization's settings. Creating is
                   `spaces:write`, an organization-level permission the org listing carries. */}
+              {accessSpace && (
+                <AddRow
+                  to={MY_ACCESS_ADDRESS}
+                  icon={ShieldCheck}
+                  label={t("switcher.myAccess")}
+                  onNavigate={closeSwitcherAndSidebar}
+                  onPick={settingsPick(MY_ACCESS_ADDRESS, {
+                    orgId: currentOrg.id,
+                    spaceId: accessSpace.id,
+                  })}
+                />
+              )}
               {maySpaceWrite && (
                 <AddRow
+                  divider={!accessSpace}
                   to={NEW_SPACE_ADDRESS}
                   label={t("spaces.create", { ns: "settings" })}
                   onNavigate={closeSwitcherAndSidebar}

@@ -22,6 +22,7 @@
   "switcher.pendingInvitations_one": "{{label}}, {{count}} invitation en attente",
   "switcher.pendingInvitations_other": "{{label}}, {{count}} invitations en attente",
   "switcher.defaultSpace": "Espace par défaut",
+  "switcher.myAccess": "Mon accès",
   "products.ariaLabel": "Changer de produit",
   "products.studio": "Studio",
   "products.chat": "Chat",
