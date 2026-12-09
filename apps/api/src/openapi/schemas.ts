@@ -3685,6 +3685,48 @@ export const schemas = {
     space_ids:
       "The team spaces shared one by one (`spc_…`): unique (a repeat is a 400), empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A share the credential cannot name is not listed in a read, and is kept by a write while the team axis stays off.",
   }),
+  ConnectionAudience: {
+    type: "object",
+    description:
+      "Who a connection reaches, for its owner: per team space the owner may share it into or already shares it into (and, when the owner may turn `all_team_spaces` on, every team space its minting OAuth client reaches), the people who reach that space, the owner excluded. The audience of an access is the union of the people of the spaces it reaches. A person is named exactly when `GET /api/spaces/{id}/members` would show them to the owner in one of those spaces (`space-members:read` there for an explicit member, `members:read` on top for an implicit one); every other person is listed under an opaque id, unique in this answer and the same in every space, so they are counted once and never identified.",
+    required: ["object", "spaces", "people"],
+    properties: {
+      object: { type: "string", enum: ["connection_audience"] },
+      spaces: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["id", "open", "member_ids"],
+          properties: {
+            id: { type: "string", description: "The team space (`spc_…`)." },
+            open: {
+              type: "boolean",
+              description:
+                "Every member of the organization reaches the space (`visibility: open`), present and future.",
+            },
+            member_ids: {
+              type: "array",
+              items: { type: "string" },
+              description:
+                "The people who reach the space: a user id when listed in `people`, else an opaque id (`hidden_…`).",
+            },
+          },
+        },
+      },
+      people: {
+        type: "array",
+        description: "The people the owner may see, by name.",
+        items: {
+          type: "object",
+          required: ["id", "name"],
+          properties: {
+            id: { type: "string", description: "The user id." },
+            name: { type: "string", description: "Display name, else name, else e-mail." },
+          },
+        },
+      },
+    },
+  },
   PackageAccess: (() => {
     const access = reachAccessSchema({
       ...REACH_ACCESS_TEXT,

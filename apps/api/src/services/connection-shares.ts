@@ -57,7 +57,7 @@ import {
 } from "./space-reach.ts";
 import { recordAudit, recordAuditFromContext } from "./audit.ts";
 
-interface EditInput {
+export interface EditInput {
   connectionId: string;
   /** The integration the route names; `null` on the account surface, which names none. */
   integrationId: string | null;
@@ -72,7 +72,7 @@ interface ShareInput extends EditInput {
  * The row as the caller reaches it: from a space, the owner's row reaching it or any row a
  * governor there may edit; from the account surface, its own row inside the credential's binding.
  */
-function visibleTo(input: EditInput): SQL {
+export function visibleTo(input: EditInput): SQL {
   const { caller, connectionId, integrationId } = input;
   const here = caller.spaceId;
   const actor = caller.principal.actor;

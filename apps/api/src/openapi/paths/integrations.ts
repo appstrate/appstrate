@@ -73,6 +73,25 @@ export const connectionAccessOperation = {
   },
 } as const;
 
+export const connectionAudienceOperation = {
+  description:
+    "Owner only. Who the connection reaches: the people of each team space it may be shared into or is shared into, so a share is judged by the people it hands the account to. Read-only; the dashboard unions the spaces an access reaches. The disclosure rule is on the `ConnectionAudience` schema.",
+  responses: {
+    "200": {
+      description: "The connection's audience",
+      headers: STD_RESPONSE_HEADERS,
+      content: {
+        "application/json": { schema: { $ref: "#/components/schemas/ConnectionAudience" } },
+      },
+    },
+    "403": {
+      $ref: "#/components/responses/Forbidden",
+      description: "The caller reaches the connection without owning it.",
+    },
+    "404": { $ref: "#/components/responses/NotFound" },
+  },
+} as const;
+
 /** `GET /connect/start` answers every refusal with a rendered HTML page (`popupHtmlError`). */
 const htmlErrorPage = { "text/html": { schema: { type: "string" } } } as const;
 
@@ -3044,6 +3063,20 @@ export const integrationsPaths = {
       operationId: "setIntegrationConnectionAccess",
       tags: ["Integrations"],
       summary: "Replace a connection's access",
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
+        packageIdParam,
+        connectionIdParam,
+      ],
+    },
+  },
+  "/api/integrations/{packageId}/connections/{connectionId}/audience": {
+    get: {
+      ...connectionAudienceOperation,
+      operationId: "getIntegrationConnectionAudience",
+      tags: ["Integrations"],
+      summary: "Read who a connection reaches",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

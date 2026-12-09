@@ -106,7 +106,7 @@ export async function listSpacesOfMembers(
   return byUser;
 }
 
-async function listMembersOfSpaces(
+export async function listMembersOfSpaces(
   orgId: string,
   targets: readonly { spaceId: string; includeImplicit: boolean }[],
 ): Promise<Array<SpaceMember & { space: { id: string; name: string } }>> {
