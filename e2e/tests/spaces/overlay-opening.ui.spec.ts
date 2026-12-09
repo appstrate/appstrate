@@ -87,9 +87,9 @@ test("a catalogue address naming another space enters it and opens the catalogue
   const dialog = page.getByRole("dialog");
   await expect(dialog.locator("aside nav").first()).toBeVisible();
   await expect(dialog.getByRole("status")).toHaveCount(0);
-  // The space it named is the one now worked in.
+  // The space it named is the one now worked in, followed by the reader's role there.
   await expect(page.getByTestId("org-switcher-button")).toHaveAttribute(
     "aria-label",
-    new RegExp(`${other.name}\\)$`),
+    new RegExp(`, ${other.name} · [^)]+\\)$`),
   );
 });
