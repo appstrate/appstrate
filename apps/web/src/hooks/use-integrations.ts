@@ -11,6 +11,7 @@ import {
   useQuery,
   useQueryClient,
   type QueryClient,
+  type QueryFunction,
 } from "@tanstack/react-query";
 import type {
   ConsumingAgentSummary,
@@ -26,6 +27,7 @@ import { splitPackageRef } from "../lib/package-paths";
 import { connectionChoiceBody } from "../lib/integration-server-sync";
 import { clientListsLoading } from "../lib/integration-client-choice";
 import type { ReachAccess, TeamReachAccess } from "../lib/reach-axes";
+import type { ConnectionAudience } from "../lib/connection-audience";
 
 // Spec-pinned: the generated response shape verbatim (a rename/removal of any non-`manifest`
 // field breaks compilation), narrowing only the freeform AFPS `manifest` to IntegrationManifestView.
@@ -83,7 +85,7 @@ export function invalidateIntegrationQueries(qc: QueryClient): Promise<void> {
       if (query.queryKey[0] === "packages" && path === "integrations") return true;
       return (
         path.startsWith("/api/integrations") ||
-        path === "/api/me/connections" ||
+        path.startsWith("/api/me/connections") ||
         // A request's state is derived from its recipients' connections.
         path.startsWith("/api/connection-requests") ||
         // Lives under /api/agents but is driven entirely by connection state.
@@ -918,6 +920,35 @@ export function useConnectionShare(
       if (op === "unshare") invalidateSchedules(qc);
       return invalidateIntegrationQueries(qc);
     },
+  });
+}
+
+/**
+ * Who a connection reaches, for its owner, through a space's door (`packageId` set, read from
+ * `spaceId`) or the account's (`orgId`, the connection's organization). Read only while `enabled`.
+ */
+export function useConnectionAudience(
+  connectionId: string,
+  door: { packageId?: string; orgId: string | null; spaceId: string | null },
+  enabled: boolean,
+) {
+  const header = scopeHeader(door.orgId, door.spaceId);
+  // Two paths, one shape: the key of each door's own typed query, so a write invalidating either
+  // path reaches it.
+  const { queryKey, queryFn } = door.packageId
+    ? $api.queryOptions(
+        "get",
+        "/api/integrations/{packageId}/connections/{connectionId}/audience",
+        { params: { path: { packageId: door.packageId, connectionId }, header } },
+      )
+    : $api.queryOptions("get", "/api/me/connections/{connectionId}/audience", {
+        params: { path: { connectionId }, header: { "X-Org-Id": header["X-Org-Id"] } },
+      });
+  return useQuery<ConnectionAudience>({
+    queryKey,
+    queryFn: queryFn as QueryFunction<ConnectionAudience>,
+    enabled,
+    staleTime: 60_000,
   });
 }
 
