@@ -540,7 +540,7 @@ export const mePaths = {
       ...connectionAudienceOperation,
       operationId: "getMeConnectionAudience",
       "x-appstrate-space": { kind: "organization" },
-      tags: ["Me"],
+      tags: ["Profile"],
       summary: "Read who an owned connection reaches",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
