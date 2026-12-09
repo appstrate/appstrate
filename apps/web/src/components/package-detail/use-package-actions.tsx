@@ -29,7 +29,8 @@ import { useSpaceAction, useSpacesFor } from "../../hooks/use-space-action";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
-import { homeOpensAudience } from "../../lib/catalogue-gates";
+import { homeOpensAudience, mayOpenAudience } from "../../lib/catalogue-gates";
+import { useAudienceSpaceIds } from "../../hooks/use-reach-space-targets";
 import { catalogueHref } from "../../lib/catalogue-link";
 import { agentCreationWithIntegrationPath } from "../../lib/creation-handoff";
 import { PACKAGE_TYPE_ICON } from "../../lib/package-type-icon";
@@ -199,14 +200,13 @@ export function usePackageActions({
   // not the version's or the source's: neither `isHistoricalVersion` nor `isOwned` gates it.
   const homeOpens =
     !!detail &&
-    homeOpensAudience({
-      org_offerable: detail.availability?.org_offerable === true,
-      home_shareable: detail.home_shareable,
-    });
+    (detail.home_shareable ||
+      homeOpensAudience({ allowed_actions: detail.availability?.allowed_actions ?? [] }));
+  const audienceSpaces = useAudienceSpaceIds();
   const across = usePackageAcrossSpaces(packageId, {
     enabled: !!detail && (overview || !homeOpens),
   });
-  const audienceOpen = homeOpens || across.audience;
+  const audienceOpen = homeOpens || (!!across.row && mayOpenAudience(across.row, audienceSpaces));
   // A catalogue overlaid on this page reads the same parameter for its own package.
   const access = useUrlModalTarget(
     ACCESS_PARAM,

@@ -9,26 +9,22 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
-import type { AuditPayload } from "@appstrate/core/module";
 import type { AppEnv } from "../types/index.ts";
 import { getOrgScope } from "../lib/scope.ts";
-import { forbidden, invalidRequest, notFound } from "../lib/errors.ts";
+import { invalidRequest, notFound } from "../lib/errors.ts";
 import {
   assertPermission,
   permissionDenied,
   requireAnyCeiling,
   requireAnyPermission,
 } from "../middleware/require-permission.ts";
+import { requireOrgWideCredential } from "../middleware/require-org-wide-credential.ts";
 import { packagePermission } from "@appstrate/core/permissions";
-import {
-  callerActsOrgWide,
-  packageAccessSpaces,
-  resolvePackageHome,
-} from "../lib/package-access.ts";
+import { packageAccessSpaces, resolvePackageHome } from "../lib/package-access.ts";
 import { getPackage } from "../services/package-catalog.ts";
 import { storedInputValues } from "../services/input-resolution.ts";
 import { generationForModelPatch } from "../services/org-models.ts";
-import { getOrgProxy } from "../services/org-proxies.ts";
+import { assertProxyChoiceExists } from "../services/org-proxies.ts";
 import { runSizeSchema } from "../services/run-limits.ts";
 import {
   listSettingOverrides,
@@ -40,15 +36,16 @@ import {
   type VisibleSpace,
 } from "../services/org-package-settings.ts";
 import type { OrgPackageSettings } from "../services/package-settings.ts";
-import { auditDiff, recordAuditFromContext, recordAuditsFromContext } from "../services/audit.ts";
+import { recordAuditsFromContext } from "../services/audit.ts";
+import { changedInputFields, recordSettingsChanges } from "../services/package-settings-audit.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import { agentInputSchema } from "./agents.ts";
 
-/** Body of `PATCH /api/org-packages/{scope}/{name}/settings`: the space doors' spellings. */
+/** Body of `PATCH /api/org-packages/{scope}/{name}/settings`: the space doors' spellings (`PATCH /api/spaces/{id}/packages/…`). */
 export const orgPackageSettingsPatchSchema = z
   .object({
     modelId: z.string().min(1).nullable().optional(),
-    generation_config: modelGenerationSettingsSchema.nullable().optional(),
+    generation: modelGenerationSettingsSchema.nullable().optional(),
     proxyId: z.string().min(1).nullable().optional(),
     run_size: runSizeSchema.nullable().optional(),
     values: z.record(z.string(), z.unknown()).optional(),
@@ -60,7 +57,7 @@ type OrgSettingsBody = z.infer<typeof orgPackageSettingsPatchSchema>;
 
 /** The fields each package type has; a field of another type is a 400. */
 const FIELDS_BY_TYPE: Record<"agent" | "integration", readonly (keyof OrgSettingsBody)[]> = {
-  agent: ["modelId", "generation_config", "proxyId", "run_size", "values"],
+  agent: ["modelId", "generation", "proxyId", "run_size", "values"],
   integration: ["block_user_connections"],
 };
 
@@ -94,46 +91,16 @@ export const orgPackageSettingsResetSchema = z
 
 type ResetSetting = z.infer<typeof orgPackageSettingsResetSchema>["setting"];
 
-/** Each setting a reset takes: its package type, its service name and the space door's audit. */
+/** Each setting a reset takes: its package type and its service name. */
 const RESETS: Record<
   ResetSetting,
-  {
-    type: "agent" | "integration";
-    setting: ResetTarget["setting"];
-    action: string;
-    after: (space: { locked: string[] }) => AuditPayload;
-  }
+  { type: "agent" | "integration"; setting: ResetTarget["setting"] }
 > = {
-  model: {
-    type: "agent",
-    setting: "model",
-    action: "agent.model_updated",
-    after: () => ({ modelId: null, generation: null }),
-  },
-  proxy: {
-    type: "agent",
-    setting: "proxy",
-    action: "agent.proxy_updated",
-    after: () => ({ proxyId: null }),
-  },
-  run_size: {
-    type: "agent",
-    setting: "runSize",
-    action: "agent.run_size_updated",
-    after: () => ({ runSize: null }),
-  },
-  value: {
-    type: "agent",
-    setting: "value",
-    action: "agent.input_settings_updated",
-    after: ({ locked }) => ({ locked }),
-  },
-  block_user_connections: {
-    type: "integration",
-    setting: "blockUserConnections",
-    action: "integration.block_user_connections.updated",
-    after: () => ({ blocked: false }),
-  },
+  model: { type: "agent", setting: "model" },
+  proxy: { type: "agent", setting: "proxy" },
+  run_size: { type: "agent", setting: "runSize" },
+  value: { type: "agent", setting: "value" },
+  block_user_connections: { type: "integration", setting: "blockUserConnections" },
 };
 
 /** The overriding spaces of one setting, on the wire (an input value's with its `locked`). */
@@ -150,7 +117,7 @@ async function wire(
   return {
     packageId: pkg.id,
     modelId: settings.modelId,
-    generation_config: settings.generationConfig,
+    generation: settings.generationConfig,
     proxyId: settings.proxyId,
     run_size: settings.runSize,
     values: settings.values,
@@ -205,12 +172,13 @@ async function inputSchemaOf(c: Context<AppEnv>, packageId: string) {
   return agentInputSchema(c, loaded);
 }
 
-/** RFC 7396 over input values, field by field: a field sent replaces its value, `null` removes it. */
+/**
+ * Input values merge at the level of the input field: a field sent replaces its whole value (an
+ * object included, never merged into the stored one), `null` removes it, a field not sent is
+ * unchanged. Not RFC 7396's recursive merge.
+ */
 const mergeFields = (stored: Record<string, unknown>, sent: Record<string, unknown>) =>
   Object.fromEntries(Object.entries({ ...stored, ...sent }).filter(([, value]) => value !== null));
-
-const ORG_WIDE_ONLY =
-  "Writing the organization's settings of a package requires a user credential unconfined to spaces.";
 
 export function createOrgPackagesRouter() {
   const router = new Hono<AppEnv>();
@@ -231,8 +199,8 @@ export function createOrgPackagesRouter() {
     `/${SCOPED_PACKAGE_ROUTE}/settings`,
     // Before any read: a caller who configures no type learns nothing about the package.
     requireAnyPermission(["org-agents:configure", "org-integrations:configure"]),
+    requireOrgWideCredential(),
     async (c) => {
-      if (!callerActsOrgWide(c)) throw forbidden(ORG_WIDE_ONLY);
       const { orgId } = getOrgScope(c);
       const pkg = await loadConfigurable(c, packageIdOf(c));
       const [resource, action] = CONFIGURE[pkg.type];
@@ -250,20 +218,18 @@ export function createOrgPackagesRouter() {
       const { values: sent } = body;
       const schema = sent && (await inputSchemaOf(c, pkg.id));
       const storedModelId =
-        body.modelId === undefined && body.generation_config !== undefined
+        body.modelId === undefined && body.generation !== undefined
           ? (await readOrgPackageSettings(orgId, pkg.id)).modelId
           : null;
-      if (body.proxyId && body.proxyId !== "none" && !(await getOrgProxy(orgId, body.proxyId))) {
-        throw notFound(`Proxy '${body.proxyId}' not found`);
-      }
+      await assertProxyChoiceExists(orgId, body.proxyId);
       const patch: OrgSettingsPatch = {
         modelId: body.modelId,
         generationConfig: await generationForModelPatch(
           orgId,
           pkg.id,
-          { modelId: body.modelId, generation: body.generation_config },
+          { modelId: body.modelId, generation: body.generation },
           { modelId: storedModelId, inheritedModelId: null },
-          "generation_config",
+          "generation",
         ),
         proxyId: body.proxyId,
         runSize: body.run_size,
@@ -272,26 +238,20 @@ export function createOrgPackagesRouter() {
           sent && schema && ((stored) => storedInputValues(schema, mergeFields(stored, sent))),
       };
       const { before, after } = await updateOrgPackageSettings(orgId, pkg.id, patch);
-      const diff = auditDiff({
-        modelId: [before.modelId, after.modelId],
-        generationConfig: [before.generationConfig, after.generationConfig],
-        proxyId: [before.proxyId, after.proxyId],
-        runSize: [before.runSize, after.runSize],
-        blockUserConnections: [before.blockUserConnections, after.blockUserConnections],
-      });
-      // Input values are the agent's data: the trail names the fields that changed, never a value.
-      const values = [...new Set([...Object.keys(before.values), ...Object.keys(after.values)])]
-        .filter((field) => !Bun.deepEquals(before.values[field], after.values[field]))
-        .sort();
-      if (diff || values.length > 0) {
-        await recordAuditFromContext(c, {
-          action: "package.org_settings_updated",
-          resourceType: "package",
-          resourceId: pkg.id,
-          before: diff?.before ?? null,
-          after: { ...diff?.after, ...(values.length > 0 ? { values } : {}) },
-        });
-      }
+      await recordSettingsChanges(c, [
+        {
+          packageId: pkg.id,
+          level: "organization",
+          changes: {
+            modelId: [before.modelId, after.modelId],
+            generation: [before.generationConfig, after.generationConfig],
+            proxyId: [before.proxyId, after.proxyId],
+            runSize: [before.runSize, after.runSize],
+            blockUserConnections: [before.blockUserConnections, after.blockUserConnections],
+          },
+          fields: changedInputFields(before.values, after.values),
+        },
+      ]);
       return c.json(await wire(orgId, pkg, after));
     },
   );
@@ -321,16 +281,30 @@ export function createOrgPackagesRouter() {
           ? { setting: "value", field: body.field! }
           : { setting: reset.setting };
       const written = await resetSpaceSettings(orgId, pkg.id, body.space_ids, target);
-      await recordAuditsFromContext(
-        c,
-        written.map((space) => ({
-          action: reset.action,
-          resourceType: reset.type,
-          resourceId: pkg.id,
-          after: reset.after(space),
-          spaceIdOverride: space.spaceId,
-        })),
-      );
+      // The block is the integration's own trail, written by its door in a space too.
+      if (reset.setting === "blockUserConnections") {
+        await recordAuditsFromContext(
+          c,
+          written.map((space) => ({
+            action: "integration.block_user_connections.updated",
+            resourceType: "integration",
+            resourceId: pkg.id,
+            after: { blocked: false },
+            spaceIdOverride: space.spaceId,
+          })),
+        );
+      } else {
+        await recordSettingsChanges(
+          c,
+          written.map((space) => ({
+            packageId: pkg.id,
+            level: "space" as const,
+            spaceId: space.spaceId,
+            changes: space.changes,
+            fields: target.setting === "value" ? [target.field] : [],
+          })),
+        );
+      }
       return c.json(await wire(orgId, pkg, await readOrgPackageSettings(orgId, pkg.id)));
     },
   );

@@ -6,10 +6,9 @@
  * `routes/runs.ts` states the rule as universal — "the launch body was the last
  * place the rule did not hold" — but only six route files applied `.strict()`;
  * ~45 `z.object()` bodies stripped unknown fields in silence. The concrete cost:
- * `PATCH /api/spaces/{id}/packages/{scope}/{name}` with `generation_config`
- * (the snake spelling a client would reasonably guess, since `schedules.ts`
- * spells the same concept `generation_config_override`) answered 200 and
- * changed nothing.
+ * `PATCH /api/spaces/{id}/packages/{scope}/{name}` with `generationConfig`
+ * (a spelling a client would reasonably guess) answered 200 and changed
+ * nothing.
  *
  * This is the standing guard, not a sample of it: `zod-schema-registry.ts`
  * already names every documented body's Zod schema for `verify-openapi`, so

@@ -67,6 +67,7 @@ describe("the run input form", () => {
         values: {},
         locked_fields: [],
         organization: { values: {} },
+        in_force: { values: {}, sources: {} },
       },
     });
     expect(runInputOpens({ ...open, detail: noInput })).toBe(false);

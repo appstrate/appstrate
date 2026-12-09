@@ -666,20 +666,17 @@ describe("mcp tool round-trip", () => {
   });
 
   it("reports and enforces `listSpaceMembers` in the space its PATH names", async () => {
-    // The endpoint pins ONE space (here the org default, A) but the operation
-    // acts on the space in its path. `requireSpaceFromParam` re-applies the
-    // caller's permissions there, so the requirement the tool reports is the
-    // TARGET space's — and A's set neither grants nor withholds it.
+    // The organization's endpoint pins no space, and the operation acts on the
+    // space in its path. `requireSpaceFromParam` applies the caller's
+    // permissions there, so the requirement the tool reports is the TARGET
+    // space's. (A space URL confines the connection to its own space, so it
+    // would refuse any other one.)
     const owner = await createTestContext();
     const caller = await memberContext(owner, "member", "operator");
     const runs = await seedSpace({ orgId: owner.orgId, name: "Runs", visibility: "closed" });
     await seedSpaceMember({ spaceId: runs.id, userId: caller.user.id, presetRole: "admin" });
     const foreign = await seedSpace({ orgId: owner.orgId, name: "Foreign", visibility: "closed" });
-    // Pinned on A: an unpinned connection would require `space_id` on each call.
-    const headers = inSpace(
-      { Cookie: caller.cookie, "X-Org-Id": owner.orgId },
-      owner.defaultSpaceId,
-    );
+    const headers = { Cookie: caller.cookie, "X-Org-Id": owner.orgId };
 
     const call = async (id: number, name: string, args: Record<string, unknown>) => {
       const { envelope } = await rpc(headers, {
@@ -696,9 +693,9 @@ describe("mcp tool round-trip", () => {
     // space, `space-members:read` is asked in the one the path names.
     expect(described.data.target_space_permissions).toContain("space-members:read");
     expect(described.data.required_permissions).toEqual([]);
-    // `operator` in A holds no `space-members:read` anywhere in A, and the
-    // operation is still offered: the caller-space set is not what decides it.
-    expect(described.data.granted).toBe(true);
+    // `operator` in A holds no `space-members:read` there, and the operation is
+    // still offered where the caller's role grants it: the target space decides.
+    expect(described.data.granted_in).toContain(runs.id);
 
     const inRuns = await call(2, "invoke_operation", {
       operation_id: "listSpaceMembers",
@@ -707,13 +704,13 @@ describe("mcp tool round-trip", () => {
     expect(inRuns.data.status).toBe(200);
 
     // The same call one space over, where this caller has no row at all: the
-    // TARGET space refuses, and the refusal is not a permission the caller
-    // could acquire in A — so the result carries no permission advice.
+    // space is not one the caller reaches, and the refusal is not a permission
+    // the caller could acquire in A — so the result carries no permission advice.
     const inForeign = await call(3, "invoke_operation", {
       operation_id: "listSpaceMembers",
       path_params: { id: foreign.id },
     });
-    expect([403, 404]).toContain(inForeign.data.status as number);
+    expect(inForeign.data.code).toBe("unknown_space");
     expect(inForeign.isError).toBe(true);
     expect(inForeign.data.required_permissions).toBeUndefined();
     expect(inForeign.data.hint).toBeUndefined();

@@ -25,6 +25,7 @@ import { useCurrentOrgId } from "../../hooks/use-org";
 import { useNarrowingGate } from "../../hooks/use-narrowing-gate";
 import { missingIntegrations } from "../../lib/activation-closure";
 import { cataloguePlacement, detailSpace } from "../../lib/catalogue-placement";
+import { mayOffer } from "../../lib/catalogue-gates";
 import { errorMessage } from "../../lib/mutation-error";
 import { isOwnPersonalSpace } from "../../lib/own-personal-space";
 import { grantsRoute } from "../../lib/route-access";
@@ -219,7 +220,7 @@ export function PackageAudienceDialog({
               home={homeListed}
               onManageMembers={manageMembers}
               disabled={pending}
-              offerEditable={loaded.org_offerable}
+              offerEditable={mayOffer(loaded)}
               hint={declared.length > 0 ? missingIn : undefined}
               onPersonalChange={(next) => {
                 edit();

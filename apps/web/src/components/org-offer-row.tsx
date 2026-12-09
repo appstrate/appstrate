@@ -13,13 +13,19 @@ import { ACCESS_PARAM } from "./package-audience/audience-dialog";
 /**
  * « Qui peut l'utiliser · <espaces personnels> · <espaces d'équipe> »: the package's audience, with
  * « Modifier » opening « Accès » (`?access=`, the dialog the page's Actions menu mounts) for a
- * reader who may change it (`mayOpenAudience`); read-only for anyone else. The caller decides
- * whether the line stands (`audienceLineShown`).
+ * reader who may change it (`mayOpenAudience` over the spaces the dialog lists, `audienceSpaces`);
+ * read-only for anyone else. The caller decides whether the line stands (`audienceLineShown`).
  */
-export function OrgOfferRow({ item }: { item: LibraryPackageItem }) {
+export function OrgOfferRow({
+  item,
+  audienceSpaces,
+}: {
+  item: LibraryPackageItem;
+  audienceSpaces: ReadonlySet<string>;
+}) {
   const { t } = useTranslation("settings");
   const access = useUrlModal(ACCESS_PARAM);
-  const editable = mayOpenAudience(item);
+  const editable = mayOpenAudience(item, audienceSpaces);
   const defaultActive = item.active_by_default && !hasOrgAxis(item.access);
   const summary = reachSummaryText(t, item.access, t("reach.summary.homeOnly"));
   return (

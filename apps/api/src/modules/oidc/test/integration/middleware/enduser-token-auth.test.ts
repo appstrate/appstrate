@@ -31,7 +31,7 @@ import { truncateAll } from "../../../../../../test/helpers/db.ts";
 import { createTestUser, createTestOrg } from "../../../../../../test/helpers/auth.ts";
 import { oidcEndUserProfiles } from "@appstrate/db/schema";
 import { localIntegrationManifest } from "../../../../../../test/helpers/integration-manifests.ts";
-import { seedPackage } from "../../../../../../test/helpers/seed.ts";
+import { seedPackage, seedSpacePackage } from "../../../../../../test/helpers/seed.ts";
 import { prefixedId } from "@appstrate/db/ids";
 
 let privateKey: jose.CryptoKey;
@@ -170,6 +170,8 @@ describe("OIDC auth strategy — end-to-end via getTestApp", () => {
         scopesGranted: [],
       })
       .returning({ id: integrationConnections.id });
+    // A token bound to the space lists only what the space runs.
+    await seedSpacePackage(spaceId, packageId);
     const token = await mintToken({
       sub: authUserId,
       actor_type: "end_user",

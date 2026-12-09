@@ -10,8 +10,9 @@
  *   - the AS mints a space's resource only for a space of that org, writing its
  *     `oauth_resources` row the first time it is asked;
  *   - a space-bound token reaches its space and nothing else, capped like a
- *     space API key, while an org-bound token reaches the org endpoint and
- *     every space endpoint with the user's organization authority;
+ *     space API key, while an org-bound token reaches the org endpoint with the
+ *     user's organization authority and every space endpoint under the same cap
+ *     as a space-bound token: the URL confines whatever reaches it;
  *   - a refresh keeps a space resource while the space lives.
  */
 
@@ -341,7 +342,7 @@ describe("space-pinned MCP endpoint as its own protected resource", () => {
       expect(resultPayload(agents.envelope).status).toBe(200);
     });
 
-    it("an org-bound token on the same space endpoint keeps the org-level operation", async () => {
+    it("an org-bound token on a space endpoint is capped like a space-bound token", async () => {
       const { token } = await mint(getMcpOrgResourceUri(ctx.orgId));
       const bearer = String(token.access_token);
 
@@ -350,13 +351,29 @@ describe("space-pinned MCP endpoint as its own protected resource", () => {
         path_params: { orgId: ctx.orgId },
         body: { name: "Renamed through an org token" },
       });
-      expect(isErrorResult(rename.envelope)).toBe(false);
-      expect(resultPayload(rename.envelope).status).toBe(200);
+      expect(isErrorResult(rename.envelope)).toBe(true);
+      expect(resultPayload(rename.envelope)).toMatchObject({ code: "not_granted", status: 403 });
       const [org] = await db
         .select({ name: organizations.name })
         .from(organizations)
         .where(eq(organizations.id, ctx.orgId));
-      expect(org!.name).toBe("Renamed through an org token");
+      expect(org!.name).not.toBe("Renamed through an org token");
+
+      // Another space of the org cannot be named from the space endpoint.
+      const other = await mcpToolCall(spacePath(ctx.orgId, s1), bearer, "invoke_operation", {
+        operation_id: "getSpace",
+        path_params: { id: s2 },
+      });
+      expect(resultPayload(other.envelope).status).toBe(403);
+
+      // On the org endpoint, the same token keeps the organization's authority.
+      const onOrg = await mcpToolCall(orgPath(ctx.orgId), bearer, "invoke_operation", {
+        operation_id: "updateOrganization",
+        path_params: { orgId: ctx.orgId },
+        body: { name: "Renamed through an org token" },
+      });
+      expect(isErrorResult(onOrg.envelope)).toBe(false);
+      expect(resultPayload(onOrg.envelope).status).toBe(200);
     });
 
     it("a token minted for a closed space the user is not in is refused with not_a_space_member", async () => {

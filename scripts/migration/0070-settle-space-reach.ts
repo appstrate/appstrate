@@ -26,8 +26,12 @@
  *    `applyFirstPublishDefaultAccess` writes), audited `package.access_changed`
  *    (`after.reason: upgrade_kept_personal_rows`, `spaceIds: []`) and `package.space_entered` in
  *    each personal space. An existing offer is left as it is.
- * 4. Delete the unflagged rows no offer reaches, with their per-space settings.
- * 5. Flag `placed_by_offer` on the others.
+ * 4. Delete the unflagged rows no offer reaches, with their per-space settings, each audited by the
+ *    `system` actor as `package.space_left` in its space (`before` the row's `blockUserConnections`
+ *    and `oauthClientDefaults`, `after.reason: upgrade_unoffered_personal_row`).
+ * 5. Flag `placed_by_offer` on the others, each audited `package.access_changed` in its space
+ *    (`before.placedByOffer` false, `after.placedByOffer` true, `after.reason:
+ *    upgrade_row_stands_on_offer`).
  * 6. Every OAuth client still in its former space tier (`space_id` X set, `0128` gave it both axes)
  *    reaches X instead, then `space_id` is set NULL: nothing to add when X is its integration's home
  *    (`packages.home_space_id`, reached implicitly), X chosen when it is another team space, every
@@ -206,10 +210,21 @@ export async function runSettleSpaceReach(options: {
       }
 
       result.deleted = toRows<Row>(
-        await tx.execute(sql`DELETE FROM space_packages sp USING packages p, spaces s
-          WHERE p.id = sp.package_id AND s.id = sp.space_id
-            AND ${unflagged} AND NOT sp.enabled AND NOT ${PERSONAL_OFFER}
-          RETURNING sp.space_id, sp.package_id`),
+        await tx.execute(sql`WITH deleted AS (
+            DELETE FROM space_packages sp USING packages p, spaces s
+            WHERE p.id = sp.package_id AND s.id = sp.space_id
+              AND ${unflagged} AND NOT sp.enabled AND NOT ${PERSONAL_OFFER}
+            RETURNING s.org_id, sp.space_id, sp.package_id, sp.block_user_connections,
+              sp.oauth_client_defaults
+          ), audited AS (
+            INSERT INTO audit_events (org_id, space_id, actor_type, action, resource_type, resource_id, before, after)
+            SELECT org_id, space_id, 'system', 'package.space_left', 'package', package_id,
+              jsonb_build_object('blockUserConnections', block_user_connections,
+                'oauthClientDefaults', oauth_client_defaults),
+              jsonb_build_object('reason', 'upgrade_unoffered_personal_row')
+            FROM deleted
+          )
+          SELECT space_id, package_id FROM deleted`),
       ).sort(byPackageThenSpace);
       for (const row of result.deleted) {
         out(
@@ -218,10 +233,19 @@ export async function runSettleSpaceReach(options: {
       }
 
       result.flagged = toRows<Row>(
-        await tx.execute(sql`UPDATE space_packages sp SET placed_by_offer = true
-          FROM packages p, spaces s
-          WHERE p.id = sp.package_id AND s.id = sp.space_id AND ${unflagged} AND ${PERSONAL_OFFER}
-          RETURNING sp.space_id, sp.package_id`),
+        await tx.execute(sql`WITH flagged AS (
+            UPDATE space_packages sp SET placed_by_offer = true
+            FROM packages p, spaces s
+            WHERE p.id = sp.package_id AND s.id = sp.space_id AND ${unflagged} AND ${PERSONAL_OFFER}
+            RETURNING s.org_id, sp.space_id, sp.package_id
+          ), audited AS (
+            INSERT INTO audit_events (org_id, space_id, actor_type, action, resource_type, resource_id, before, after)
+            SELECT org_id, space_id, 'system', 'package.access_changed', 'package', package_id,
+              jsonb_build_object('placedByOffer', false),
+              jsonb_build_object('placedByOffer', true, 'reason', 'upgrade_row_stands_on_offer')
+            FROM flagged
+          )
+          SELECT space_id, package_id FROM flagged`),
       ).sort(byPackageThenSpace);
       for (const row of result.flagged) {
         out(`  ${row.package_id} in ${row.space_id}: placed_by_offer false → true`);

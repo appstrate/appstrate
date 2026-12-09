@@ -26,7 +26,11 @@ test("OAuth signup assignments survive create, edit, and temporary role changes"
   });
   expect(enabled.status()).toBe(200);
   await page.goto("/org-settings/oauth");
-  await page.getByRole("button", { name: /Nouveau client|New client/i }).click();
+  // The page action; the empty list repeats it under the same name.
+  await page
+    .getByRole("button", { name: /Nouveau client|New client/i })
+    .first()
+    .click();
   const dialog = page.getByRole("dialog", {
     name: /Enregistrer un client OAuth|Register an OAuth client/i,
   });

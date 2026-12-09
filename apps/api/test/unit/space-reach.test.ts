@@ -2,7 +2,9 @@
 
 import { describe, expect, it } from "bun:test";
 import {
+  assertAccessSpaceIds,
   keepUnnameable,
+  namedReachDiff,
   normalizeAccess,
   reachAccessFromBody,
   reachDiff,
@@ -103,5 +105,75 @@ describe("reachDiff", () => {
     expect(
       reachDiff({ allTeamSpaces: false, spaceIds: [] }, { allTeamSpaces: true, spaceIds: [] }, all),
     ).toEqual({ left: [], entered: [team.id, otherTeam.id] });
+  });
+});
+
+describe("namedReachDiff", () => {
+  it("sets the personal spaces apart from the team spaces an access change entered and left", () => {
+    const none = { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [] };
+    const personals = { ...none, allPersonalSpaces: true, spaceIds: [team.id] };
+    expect(namedReachDiff(none, personals, all)).toEqual({
+      left: [],
+      entered: [team.id],
+      unnamedLeft: [],
+      unnamedEntered: [personal.id],
+    });
+    expect(namedReachDiff(personals, none, all)).toEqual({
+      left: [team.id],
+      entered: [],
+      unnamedLeft: [personal.id],
+      unnamedEntered: [],
+    });
+  });
+});
+
+describe("assertAccessSpaceIds", () => {
+  const check = (spaceIds: string[], canName = (id: string) => id !== "spc_hidden") =>
+    assertAccessSpaceIds(spaceIds, {
+      spaces: [...all, { id: "spc_hidden", kind: "team" }],
+      homeSpaceId: team.id,
+      canName,
+    });
+
+  it("accepts a team space the caller names, the home excepted", () => {
+    expect(() => check([otherTeam.id])).not.toThrow();
+  });
+
+  it("answers 404 for a space unknown to the organization or one the caller cannot name", () => {
+    for (const id of ["spc_unknown", "spc_hidden"]) {
+      expect(() => check([id])).toThrow(expect.objectContaining({ status: 404 }));
+    }
+    // A stored space the caller cannot name is not asked to be seen again.
+    expect(() =>
+      assertAccessSpaceIds(["spc_hidden"], {
+        spaces: [{ id: "spc_hidden", kind: "team" }],
+        homeSpaceId: null,
+        canName: () => false,
+        stored: ["spc_hidden"],
+      }),
+    ).not.toThrow();
+  });
+
+  it("answers 400 validation_failed with one space_ids[i] problem per personal space or home", () => {
+    let thrown: unknown;
+    try {
+      check([otherTeam.id, personal.id, team.id]);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toMatchObject({
+      status: 400,
+      code: "validation_failed",
+      fieldErrors: [
+        { field: "space_ids[1]", code: "personal_space" },
+        { field: "space_ids[2]", code: "home_space" },
+      ],
+    });
+  });
+
+  it("answers 404 before 400: an unnameable space hides what else the body says", () => {
+    expect(() => check([personal.id, "spc_hidden"])).toThrow(
+      expect.objectContaining({ status: 404 }),
+    );
   });
 });

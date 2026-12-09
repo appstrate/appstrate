@@ -355,13 +355,17 @@ describe("lists spanning spaces through invoke_operation", () => {
     expect(homeOf(orgRows, inside)).toEqual(authority(deux, true));
     expect(homeOf(orgRows, outside)).toEqual(authority(un, true));
 
-    // The same token on Deux's endpoint holds no authority from Un.
+    // The same token on Deux's endpoint holds no authority from Un, and is capped there like a
+    // space API key, whose scopes share nothing.
     const pinnedRows = await invokeRows(
       "listOrgSkills",
       `/api/mcp/o/${owner.orgId}/s/${deux}`,
       token,
     );
-    expect(homeOf(pinnedRows, inside)).toEqual(authority(deux, true));
+    expect(homeOf(pinnedRows, inside)).toEqual({
+      ...authority(deux, true),
+      home_shareable: false,
+    });
     expect(homeOf(pinnedRows, outside)).toEqual(authority(null, false));
   });
 });

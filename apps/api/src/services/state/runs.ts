@@ -41,6 +41,7 @@ import {
   chatSessions,
   type PricingStatus,
   type InferenceRoute,
+  type RunSize,
 } from "@appstrate/db/schema";
 import {
   activeRunStatusValues,
@@ -210,6 +211,7 @@ const enrichedRunColumns = {
   contextSnapshot: runs.contextSnapshot,
   modelCredentialId: runs.modelCredentialId,
   modelConnectionLabel: runs.modelConnectionLabel,
+  runSize: runs.runSize,
   connectionOverrides: runs.connectionOverrides,
   dependencyOverrides: runs.dependencyOverrides,
   resolvedConnections: runs.resolvedConnections,
@@ -421,6 +423,7 @@ function mapEnrichedRun(r: EnrichedRunRow, canReadAgentInput: boolean): Enriched
     api_key_name: r.apiKeyName ?? null,
     schedule_name: r.scheduleName ?? null,
     model_connection_label: r.run.modelConnectionLabel ?? null,
+    run_size: r.run.runSize ?? null,
     connections_used: projectConnectionsUsed(snapshot),
     integrations_unbound: projectIntegrationsUnbound(r.run.integrationsUnbound, r.run.id),
     package_ephemeral: r.packageEphemeral ?? false,
@@ -696,6 +699,8 @@ interface CreateRunParams {
   modelCredentialId?: string | null;
   /** That connection's label at launch (`runs.model_connection_label`). */
   modelConnectionLabel?: string | null;
+  /** The size the run's plan was sized to at launch (`runs.run_size`); NULL = not recorded. */
+  runSize?: RunSize | null;
   /** The member whose own credential pays the run: see `runs.payer_user_id`. */
   payerUserId?: string | null;
 }
@@ -824,6 +829,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       runnerKind: params.runnerKind ?? null,
       modelCredentialId: params.modelCredentialId ?? null,
       modelConnectionLabel: params.modelConnectionLabel ?? null,
+      runSize: params.runSize ?? null,
       payerUserId: params.payerUserId ?? null,
       ...(params.connectionOverrides !== undefined
         ? { connectionOverrides: params.connectionOverrides }

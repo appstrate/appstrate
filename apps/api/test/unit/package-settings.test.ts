@@ -24,7 +24,11 @@ describe("resolvePackageSettings", () => {
     };
     // The block is no setting in force: each level's is read on its own (`userConnectionsBlocked`).
     const { blockUserConnections: _, ...inForce } = space;
-    expect(resolvePackageSettings(space, null)).toEqual(inForce);
+    expect(resolvePackageSettings(space, null)).toEqual({
+      ...inForce,
+      modelIds: ["m-space"],
+      proxyIds: ["p-space"],
+    });
   });
 
   it("inherits every scalar the space does not set", () => {

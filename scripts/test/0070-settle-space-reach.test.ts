@@ -237,6 +237,15 @@ describe("0070 — settle the space reach", () => {
         offered_by: null,
       },
     ]);
+    const flagged = (resourceId: string, spaceId: string) => ({
+      org_id: ORG,
+      space_id: spaceId,
+      actor_type: "system",
+      action: "package.access_changed",
+      resource_id: resourceId,
+      before: { placedByOffer: false },
+      after: { placedByOffer: true, reason: "upgrade_row_stands_on_offer" },
+    });
     // Served where its row is, in every personal space, in no team space the offer does not place it.
     const active = (spaceId: string) => isPackageActiveHere({ orgId: ORG, spaceId }, KEPT);
     expect(await active(MINE)).toBe(true);
@@ -266,6 +275,7 @@ describe("0070 — settle the space reach", () => {
           reason: "upgrade_kept_personal_rows",
         },
       },
+      ...[MINE, THEIRS].map((spaceId) => flagged(KEPT, spaceId)),
       ...[MINE, NONE, THEIRS].map((spaceId) => ({
         org_id: ORG,
         space_id: spaceId,
@@ -275,6 +285,17 @@ describe("0070 — settle the space reach", () => {
         before: null,
         after: { spaceId },
       })),
+      // The switched-off row nothing reaches is deleted; its settings are kept in the event.
+      {
+        org_id: ORG,
+        space_id: THEIRS,
+        actor_type: "system",
+        action: "package.space_left",
+        resource_id: OFF_ONLY,
+        before: { blockUserConnections: false, oauthClientDefaults: {} },
+        after: { reason: "upgrade_unoffered_personal_row" },
+      },
+      flagged(OFFERED, MINE),
       {
         org_id: ORG,
         space_id: DEFAULT,

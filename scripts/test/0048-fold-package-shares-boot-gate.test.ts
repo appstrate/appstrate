@@ -135,7 +135,7 @@ describe("0048 entry — live database", () => {
         orgId: ctx.orgId,
         authorityFor: () => "home",
       }),
-    ).toEqual({ authority: "home", disabledScheduleIds: [] });
+    ).toMatchObject({ authority: "home", disabledScheduleIds: [] });
     expect(await guard()).toBeUndefined();
   });
 

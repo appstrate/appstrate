@@ -53,9 +53,9 @@ describe("unknown request-body fields are refused, not stripped", () => {
     ctx = await createTestContext({ orgSlug: "strictbodies" });
   });
 
-  // The case named in the audit: `generation_config` is the snake spelling a
-  // client would reasonably guess, since `schedules.ts` spells the same concept
-  // `generation_config_override`. It used to answer 200 and change nothing.
+  // The case named in the audit: `generationConfig` is a spelling a client would
+  // reasonably guess. It used to answer 200 and change nothing. The retired
+  // `generation_config` must fail the same way: no alias.
   it("spaces — PATCH /api/spaces/{id}/packages/{scope}/{name}", async () => {
     const packageId = "@strictbodies/pkg";
     await seedPackage({ id: packageId, orgId: ctx.orgId, homeSpaceId: ctx.defaultSpaceId });
@@ -69,10 +69,11 @@ describe("unknown request-body fields are refused, not stripped", () => {
       });
 
     await expectUnknownField(await put({ generationConfig: { temperature: 0.4 } }));
+    await expectUnknownField(await put({ generation_config: null }));
     // `enabled` is not a field of this body either: activation has its own pair
     // of doors, and a retired name must fail rather than be dropped in silence.
     await expectUnknownField(await put({ enabled: false }));
-    expect((await put({ generation_config: null })).status).toBe(200);
+    expect((await put({ generation: null })).status).toBe(200);
   });
 
   it("proxies — POST /api/proxies", async () => {

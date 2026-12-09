@@ -2,7 +2,8 @@
 
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { IntegrationAddConnectionButton } from "../integration-connect/integration-add-connection-button";
+import { AddConnectionAction } from "../integration-connect/add-integration-connection";
+import { useIntegrationAddConnection } from "../integration-connect/use-integration-add-connection";
 import { connectableAuthKeys } from "../integration-connect/connectable-auth-keys";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { RoleLimitNotice } from "../role-limit-notice";
@@ -43,6 +44,15 @@ export function ConnectStep({
   const canConfigure = can("integrations:configure");
   const clientMissing = connectableAuthKeys(detail.manifest, detail.auths).size === 0;
   const { blocker, offerConnect } = connectBlocker(detail.proxy_connection);
+  const addConnection = useIntegrationAddConnection({
+    packageId,
+    detail,
+    enabled: offerConnect,
+    onConfigure: () =>
+      navigate(
+        integrationSettingsHref(packageDetailPath("integration", packageId), "authentication"),
+      ),
+  });
   return (
     <WizardSection
       title={t("integrationWizard.connect.title")}
@@ -58,20 +68,8 @@ export function ConnectStep({
       ) : clientMissing && !canConfigure ? (
         <RoleLimitNotice>{t("integrationWizard.connect.clientMissing")}</RoleLimitNotice>
       ) : null}
-      {offerConnect && (
-        <IntegrationAddConnectionButton
-          packageId={packageId}
-          detail={detail}
-          onConfigure={() =>
-            navigate(
-              integrationSettingsHref(
-                packageDetailPath("integration", packageId),
-                "authentication",
-              ),
-            )
-          }
-        />
-      )}
+      <AddConnectionAction flow={addConnection.flow} appearance="header" />
+      {addConnection.dialogs}
       <p role="status" aria-live="polite" className="text-muted-foreground text-sm">
         {t("integrationWizard.connect.waiting")}
       </p>

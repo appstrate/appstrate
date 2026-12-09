@@ -214,6 +214,13 @@ export type Manifest = z.infer<typeof manifestSchema>;
 export const AGENT_UI_META_KEY = "dev.appstrate/ui";
 
 /**
+ * Every `dev.appstrate/` key of an agent manifest's `_meta` that this version reads. A key of that
+ * namespace outside this list has no effect, which the import warns about. Add a key here when a
+ * reader of agent `_meta` is added, in the same change.
+ */
+export const AGENT_READ_META_KEYS: readonly string[] = [AGENT_UI_META_KEY];
+
+/**
  * An agent's identity tile: the AFPS manifest `icon` (its grammar is
  * `@appstrate/core/appearance`; a picked icon is `lucide:<name>`), and the
  * `color` held under `_meta[AGENT_UI_META_KEY]`. Both are always present:

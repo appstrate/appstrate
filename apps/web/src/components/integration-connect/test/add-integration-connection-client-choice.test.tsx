@@ -15,7 +15,8 @@ import type { MenuAction } from "../../../lib/menu-action.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
-const { AddIntegrationConnection } = await import("../add-integration-connection.tsx");
+const { AddConnectionAction } = await import("../add-integration-connection.tsx");
+const { useAddConnection } = await import("../use-integration-add-connection.tsx");
 const { ConnectionActionsCell } =
   await import("../../integration-detail/integration-connection-cells.tsx");
 const { memberSpaceClient, renderInSpace, testSpace } =
@@ -51,6 +52,19 @@ const DETAIL = {
 const TWO = [integrationClient("icl_a"), integrationClient("icl_b")];
 const RESOLVED = { client_ref: "icl_a", inherited: true };
 
+/** The header's « Ajouter » of a member who may connect. */
+function Add({ canConfigure }: { canConfigure: boolean }) {
+  const { flow } = useAddConnection({
+    enabled: true,
+    packageId: PACKAGE,
+    detail: DETAIL,
+    onConfigure: () => {},
+    canConfigure,
+    canConnect: true,
+  });
+  return <AddConnectionAction flow={flow} appearance="header" />;
+}
+
 function renderAdd(
   permissions: string[],
   {
@@ -70,13 +84,7 @@ function renderAdd(
       { object: "list", hasMore: false, automatic: null, org_default_ref: null, ...list },
     );
   const html = renderInSpace(
-    <AddIntegrationConnection
-      packageId={PACKAGE}
-      detail={DETAIL}
-      onConfigure={() => {}}
-      canConfigure={permissions.includes("integrations:configure")}
-      canConnect
-    />,
+    <Add canConfigure={permissions.includes("integrations:configure")} />,
     { overview: false, queryClient },
   );
   const listRead = queryClient.getQueryCache().findAll({ queryKey: ["get", CLIENTS] }).length > 0;

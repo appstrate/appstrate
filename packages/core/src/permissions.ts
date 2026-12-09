@@ -132,8 +132,9 @@ export interface CoreResources {
     | "connect"
     | "disconnect"
     | "share";
-  // Org-wide integration OAuth clients (+ the org-tier default), inherited by every
-  // space; the org half of `integrations:configure`, session-only for the same reason.
+  // Any access change of an integration OAuth client that has or gets an axis of the
+  // organization, and the organization default client; the org half of
+  // `integrations:configure`, session-only for the same reason.
   "org-integrations": "configure";
   // An agent's settings at the organization level, inherited by every space that sets none of
   // its own (`org_package_settings`); the org half of `agents:configure`, never API-key-grantable.

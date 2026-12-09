@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Plug } from "lucide-react";
 import { DataTable } from "../data-table";
@@ -8,8 +9,7 @@ import { ListToolbar, type FilterSpec } from "../list-toolbar";
 import { SpaceTile } from "../space-name";
 import { isOauthAuthConnectable } from "../integration-connect/connectable-auth-keys";
 import { isConnectionOwnedBy } from "../integration-connect/connection-ownership";
-import { connectionCreationBlocked } from "../../lib/connection-block";
-import { usePermissions, useRowSpaceGrants } from "../../hooks/use-permissions";
+import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { useAuth } from "../../hooks/use-auth";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useSpaces } from "../../hooks/use-spaces";
@@ -37,15 +37,17 @@ export function ConnectionsTable({
   packageId,
   sources,
   spanning,
+  emptyAction,
 }: {
   packageId: string;
   /** One read per space listed; the working space's alone outside « Tous les espaces ». */
   sources: readonly IntegrationDetailIn[];
   spanning: boolean;
+  /** The way out of an empty list (the page's add action); none where nothing can be added. */
+  emptyAction?: ReactNode;
 }) {
   const { t } = useTranslation("settings");
   const grants = useRowSpaceGrants();
-  const { can } = usePermissions();
   const currentSpaceId = useCurrentSpaceId();
   const { data: spaces } = useSpaces();
   const { user } = useAuth();
@@ -90,13 +92,8 @@ export function ConnectionsTable({
     authForConnection: (connection) => {
       const auth = authOf(connection);
       const methodReady = !!auth && (auth.type !== "oauth2" || isOauthAuthConnectable(auth));
-      const rowDetail = detailOf.get(connection.rowSpaceId);
-      const blocked = connectionCreationBlocked({
-        spaceBlocks: !!rowDetail?.block_user_connections,
-        orgBlocks: !!rowDetail?.organization.block_user_connections,
-        configuresSpace: isAdminOf(connection),
-        configuresOrg: can("org-integrations:configure"),
-      });
+      // The row's space answers whether its block binds the caller there.
+      const blocked = !!detailOf.get(connection.rowSpaceId)?.user_connections_blocked;
       return {
         authKey: connection.auth_key,
         methodReady,
@@ -182,7 +179,9 @@ export function ConnectionsTable({
           list.search || owners.length || methods.length || pickedSpaces.length ? (
             <NoMatchState message={t("integration.presentation.noMatch")} onReset={list.reset} />
           ) : (
-            <EmptyState message={t("integration.auth.noConnection")} icon={Plug} compact />
+            <EmptyState message={t("integration.auth.noConnection")} icon={Plug} compact>
+              {emptyAction}
+            </EmptyState>
           )
         }
       />

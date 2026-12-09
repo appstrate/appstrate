@@ -564,7 +564,7 @@ export function createSchedulesRouter() {
       const scheduled = await resolveModelCascade(
         scope.orgId,
         agent.id,
-        data.model_id_override ?? packageSettings.modelId ?? null,
+        [...(data.model_id_override ? [data.model_id_override] : []), ...packageSettings.modelIds],
         null,
       );
       if (scheduled) requireBoundModel(scheduled.model, null);
@@ -808,7 +808,10 @@ export function createSchedulesRouter() {
         ? await resolveModelCascade(
             scope.orgId,
             existing.packageId,
-            effectiveModelOverride ?? packageSettings.modelId ?? null,
+            [
+              ...(effectiveModelOverride ? [effectiveModelOverride] : []),
+              ...packageSettings.modelIds,
+            ],
             null,
           )
         : null;

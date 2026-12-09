@@ -140,6 +140,7 @@ import {
 } from "../services/credential-proxy/access.ts";
 import {
   assertPackageMutationAccess,
+  blockBindsCaller,
   callerBlockLifts,
   configuresOrgIntegrations,
   packageAccessSpaces,
@@ -762,6 +763,8 @@ const oauthClientWriteHandlers = {
         after: { ...change.client.access },
         left: change.left,
         entered: change.entered,
+        unnamedLeft: change.unnamedLeft,
+        unnamedEntered: change.unnamedEntered,
         disabledScheduleIds: change.disabledScheduleIds,
       });
     }
@@ -1030,6 +1033,13 @@ async function integrationDetail(
     ...identity,
     active: availability.state === "active",
     availability,
+    user_connections_blocked: blockBindsCaller(
+      {
+        space: status.block_user_connections,
+        organization: status.organization.block_user_connections,
+      },
+      callerBlockLifts(c),
+    ),
   };
 }
 
@@ -1144,6 +1154,7 @@ export function createIntegrationsRouter() {
     "active",
     "block_user_connections",
     "organization",
+    "user_connections_blocked",
   ] as const;
 
   router.get("/", requirePermission("integrations", "read"), async (c) => {
@@ -1163,6 +1174,7 @@ export function createIntegrationsRouter() {
       summaries.map((s) => s.id),
       scope.spaceId,
     );
+    const lifts = callerBlockLifts(c);
     const enriched = summaries.map((s) => {
       const a = activations.get(s.id)!;
       return {
@@ -1170,6 +1182,10 @@ export function createIntegrationsRouter() {
         active: a.active,
         block_user_connections: a.blockUserConnections,
         organization: { block_user_connections: a.organizationBlocksUserConnections },
+        user_connections_blocked: blockBindsCaller(
+          { space: a.blockUserConnections, organization: a.organizationBlocksUserConnections },
+          lifts,
+        ),
       };
     });
     const { page, total, hasMore } = paginate(enriched, pagination);
@@ -2393,7 +2409,37 @@ export async function applyConnectionAccess(
   });
 }
 
-/** Both share doors; the share is recorded in the space it opens. */
+/**
+ * A one-space change of a connection's access, recorded as the whole-access door records it:
+ * `access_changed` in the connection's space (the organization for an org-scoped row) and
+ * `space_entered` / `space_left` in the space. The item doors refuse while `all_team_spaces` is on,
+ * so the axis stands off on both ends; the shares are read once the change is committed.
+ */
+async function recordConnectionSpaceChange(
+  c: Context<AppEnv>,
+  connection: { id: string; orgId: string; spaceId: string | null },
+  change: { spaceId: string; entered: boolean; disabledScheduleIds: readonly string[] },
+): Promise<void> {
+  const { spaceId, entered, disabledScheduleIds } = change;
+  const current = (await loadConnectionShares(db, [connection.id])).get(connection.id) ?? [];
+  const others = current.filter((id) => id !== spaceId);
+  const withSpace = [...others, spaceId].sort();
+  const [before, after] = entered ? [others, withSpace] : [withSpace, others];
+  await recordReachChange(c, {
+    prefix: "integration.connection",
+    resourceType: "integration_connection",
+    resourceId: connection.id,
+    orgId: connection.orgId,
+    homeSpaceId: connection.spaceId,
+    before: { allTeamSpaces: false, spaceIds: before },
+    after: { allTeamSpaces: false, spaceIds: after },
+    left: entered ? [] : [spaceId],
+    entered: entered ? [spaceId] : [],
+    disabledScheduleIds,
+  });
+}
+
+/** Both share doors; recorded as the whole-access door records a space it enters. */
 export async function applyConnectionShare(
   c: Context<AppEnv>,
   edit: ConnectionEdit,
@@ -2402,17 +2448,14 @@ export async function applyConnectionShare(
 ): Promise<void> {
   const { connection, added } = await shareConnection({ ...edit, connectionId, spaceId });
   if (!added) return;
-  await recordAuditFromContext(c, {
-    action: "integration.connection.share_added",
-    resourceType: "integration_connection",
-    resourceId: connectionId,
-    after: { spaceId },
-    orgIdOverride: connection.orgId,
-    spaceIdOverride: spaceId,
+  await recordConnectionSpaceChange(c, connection, {
+    spaceId,
+    entered: true,
+    disabledScheduleIds: [],
   });
 }
 
-/** Both withdrawal doors: drop disabled schedules' jobs; recorded in the space it closes. */
+/** Both withdrawal doors: drop disabled schedules' jobs; recorded as the whole-access door records a space it leaves. */
 export async function applyConnectionUnshare(
   c: Context<AppEnv>,
   edit: ConnectionEdit,
@@ -2426,15 +2469,9 @@ export async function applyConnectionUnshare(
   });
   await removeScheduleJobs(disabledScheduleIds);
   if (!removed) return;
-  await recordAuditFromContext(c, {
-    action: "integration.connection.share_removed",
-    resourceType: "integration_connection",
-    resourceId: connectionId,
-    after: {
-      spaceId,
-      ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
-    },
-    orgIdOverride: connection.orgId,
-    spaceIdOverride: spaceId,
+  await recordConnectionSpaceChange(c, connection, {
+    spaceId,
+    entered: false,
+    disabledScheduleIds,
   });
 }

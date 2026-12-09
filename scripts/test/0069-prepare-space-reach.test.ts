@@ -418,8 +418,31 @@ describe("0069 — prepare the space reach", () => {
     expect(
       await query(
         dataDir,
+        `SELECT resource_id, space_id, before, after FROM audit_events
+         WHERE action = 'package.access_changed' AND after->>'reason' = 'upgrade_row_stands_on_offer'
+         ORDER BY resource_id, space_id`,
+      ),
+    ).toEqual([
+      // A kept personal row now standing on the offer is audited where it lives.
+      {
+        resource_id: SYS_INT,
+        space_id: MINE_OFF,
+        before: { placedByOffer: false },
+        after: { placedByOffer: true, reason: "upgrade_row_stands_on_offer" },
+      },
+      {
+        resource_id: SYS_PLACED,
+        space_id: MINE,
+        before: { placedByOffer: false },
+        after: { placedByOffer: true, reason: "upgrade_row_stands_on_offer" },
+      },
+    ]);
+    expect(
+      await query(
+        dataDir,
         `SELECT resource_id, before, after FROM audit_events
          WHERE action IN ('package.access_changed', 'integration.connection.access_changed')
+           AND after->>'reason' IS DISTINCT FROM 'upgrade_row_stands_on_offer'
          ORDER BY resource_id`,
       ),
     ).toEqual([

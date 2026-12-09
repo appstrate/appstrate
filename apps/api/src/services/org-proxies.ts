@@ -7,6 +7,7 @@ import { encrypt, decrypt } from "@appstrate/connect";
 import { getEnv } from "@appstrate/env";
 import { getSystemProxies, isSystemProxy } from "./proxy-registry.ts";
 import { logger } from "../lib/logger.ts";
+import { notFound } from "../lib/errors.ts";
 import { decryptForDisplay, decryptStoredCredential } from "../lib/stored-credential.ts";
 import { checkEgressUrl, isBlockedEgressUrl } from "../lib/egress-host-guard.ts";
 import type { OrgProxyInfo, TestResult } from "@appstrate/shared-types";
@@ -113,6 +114,19 @@ export async function getOrgProxy(orgId: string, proxyId: string): Promise<OrgPr
   return proxies.find((p) => p.id === proxyId) ?? null;
 }
 
+/**
+ * 404 for a proxy choice naming no proxy of the organization (or built-in): the one check of every
+ * door storing one — the organization's level and a space's. `none` (no proxy) and `null` (inherit) name none.
+ */
+export async function assertProxyChoiceExists(
+  orgId: string,
+  proxyId: string | null | undefined,
+): Promise<void> {
+  if (proxyId && proxyId !== "none" && !(await getOrgProxy(orgId, proxyId))) {
+    throw notFound(`Proxy '${proxyId}' not found`);
+  }
+}
+
 // --- CRUD (DB proxies only) ---
 
 export async function createOrgProxy(
@@ -189,17 +203,24 @@ export async function setDefaultProxy(orgId: string, proxyId: string | null): Pr
 
 // --- Resolution ---
 
+/**
+ * `candidates`: the proxies the run asks for, in order (a per-run override, the space's, the
+ * organization's: `PackageSettingsInForce.proxyIds`). `none` stops the search without a proxy. One
+ * that is unknown or disabled is skipped to the NEXT candidate, never straight to the instance's
+ * default.
+ */
 export async function resolveProxy(
   orgId: string,
   packageId: string,
-  proxyId: string | null,
+  candidates: readonly string[],
 ): Promise<{ url: string; label: string } | null> {
-  // 1. Explicit override (agent column or per-run)
-  if (proxyId === "none") return null;
-  if (proxyId) {
+  // 1. Explicit candidates (per-run, space, organization for this package)
+  for (const proxyId of candidates) {
+    if (!proxyId) continue;
+    if (proxyId === "none") return null;
     const result = await loadProxy(orgId, proxyId);
     if (result) return result;
-    logger.warn("Agent proxy override not found, falling through to org default", {
+    logger.warn("Proxy not usable, falling through to the next candidate", {
       packageId,
       proxyId,
     });

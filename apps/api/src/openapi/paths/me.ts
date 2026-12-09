@@ -188,9 +188,10 @@ export const mePaths = {
       summary: "List orgs the authenticated caller belongs to",
       description:
         "Returns every org the caller can access. The user's own credential (cookie session, CLI " +
-        "or instance token) sees every org they are a member of. A delegated credential — an API " +
-        "key, a third-party OAuth client — sees only its bound org, as does an OIDC end-user JWT " +
-        "(the org owning its space). " +
+        "or instance token) sees every org they are a member of. A credential bound to one org " +
+        "sees only that org: a delegated credential (an API key, a third-party OAuth client), an " +
+        "MCP token (the org its audience names), the chat's bearer, a request on the space-pinned " +
+        "MCP endpoint and an OIDC end-user JWT (the org owning its space). " +
         "**Does NOT require `X-Org-Id`** — this endpoint is the prerequisite to setting it.",
       parameters: [{ $ref: "#/components/parameters/XViewAs" }],
       responses: {
@@ -458,7 +459,9 @@ export const mePaths = {
         "(cookie session, CLI or instance token) it crosses orgs/spaces by " +
         "design — does NOT require `X-Org-Id`. For a delegated or end-user credential " +
         "the list is scoped to its bound organization, and to its space when it pins one — where a " +
-        "connection's shares, origin space and reuse count show that space only.",
+        "connection's shares, origin space and reuse count show that space only. A credential " +
+        "confined to spaces (a space API key, a space-bound token, the space-pinned MCP endpoint) " +
+        "lists an organization connection only for an integration one of those spaces runs.",
       responses: {
         "200": {
           description: "Connection groups",
@@ -508,9 +511,9 @@ export const mePaths = {
   "/api/me/connections/{connectionId}/access": {
     put: {
       ...connectionAccessOperation,
-      operationId: "setMeConnectionAccess",
+      operationId: "setMyConnectionAccess",
       "x-appstrate-space": { kind: "organization" },
-      tags: ["Me"],
+      tags: ["Profile"],
       summary: "Replace the access of an owned connection",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
@@ -1256,7 +1259,9 @@ export const mePaths = {
                   connections: {
                     type: "array",
                     description:
-                      "Integrations the caller holds a connection usable in this space for, active here or not (`active`).",
+                      "Integrations the caller holds a connection usable in this space for, active here or not (`active`). " +
+                      "A credential confined to spaces (a space API key, a space-bound token, the space-pinned MCP " +
+                      "endpoint) holds an organization connection here only for an integration one of its spaces runs.",
                     items: {
                       type: "object",
                       required: [

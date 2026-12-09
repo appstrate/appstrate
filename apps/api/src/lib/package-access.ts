@@ -49,7 +49,6 @@ import { ApiError, forbidden, notFound, invalidRequest } from "./errors.ts";
 import {
   callerReachableSpaces,
   credentialReachableSpaces,
-  endpointPin,
   unnameableSpace,
   type ReachableSpace,
 } from "./reachable-spaces.ts";
@@ -654,11 +653,11 @@ export async function callerPlacementAuthority(
 }
 
 /**
- * The person acting through a user credential unconfined to spaces, on no space-pinned endpoint:
- * who may write a level governing every space.
+ * The person acting through a user credential unconfined to spaces (the space-pinned endpoint
+ * confines its own): who may write a level governing every space.
  */
 export function callerActsOrgWide(c: Context<AppEnv>): boolean {
-  return isUserPrincipal(c) && !credentialConfinedToSpaces(c) && endpointPin(c) === undefined;
+  return isUserPrincipal(c) && !credentialConfinedToSpaces(c);
 }
 
 /**
@@ -682,6 +681,17 @@ export function callerBlockLifts(c: Context<AppEnv>): BlockLifts {
   };
 }
 
+/**
+ * Whether a level blocks members' own connections and the caller does not lift it: the in-memory
+ * twin of `userConnectionsBlocked`, for a listing that already holds the flags.
+ */
+export function blockBindsCaller(
+  blocks: Readonly<Record<"space" | "organization", boolean>>,
+  lifts: BlockLifts,
+): boolean {
+  return (blocks.space && !lifts.space) || (blocks.organization && !lifts.organization);
+}
+
 /** An organization owner or admin acting org-wide ({@link callerActsOrgWide}): the role half of the offer door. */
 function callerAdministersOrg(c: Context<AppEnv>): boolean {
   return callerActsOrgWide(c) && hasFullAccess(callerOrgRole(c));
@@ -692,7 +702,7 @@ export function callerMayOffer(c: Context<AppEnv>, type: PackageType): boolean {
   return callerAdministersOrg(c) && ceilingAllows(c, packagePermission(type, "share"));
 }
 
-/** Which side's authority withdrew a placement — recorded on `package.unshared`. */
+/** Which side's authority withdrew a placement — recorded on the `package.access_changed` of the withdrawal. */
 export type PlacementRemovalAuthority = "home" | "recipient";
 
 /**

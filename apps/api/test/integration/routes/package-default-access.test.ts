@@ -137,10 +137,11 @@ describe("first publish of a team-space integration", () => {
         spaceIds: [],
         reason: "first_publish_default",
         leftSpaceIds: [],
-        enteredSpaceIds: personalIds,
+        enteredSpaceIds: [],
+        personalSpacesEntered: personalIds.length,
       },
     });
-    // As `PUT …/access` records it: one entry in each personal space the offer entered.
+    // As `PUT …/access` records it: one entry in each personal space the offer entered, none naming them in the home's.
     const entered = await db
       .select()
       .from(auditEvents)
