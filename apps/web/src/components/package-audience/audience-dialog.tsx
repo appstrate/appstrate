@@ -30,6 +30,8 @@ import { NO_ACCESS, type ReachAxes } from "../../lib/reach-axes";
 import { AudienceReach } from "./audience-reach";
 import { useAudienceSave, type OfferedClosure } from "./use-audience-save";
 import { useAgentMissingIn } from "../package-activation/use-agent-missing-in";
+import { PackageActivationDialog } from "../package-activation/activation-dialog";
+import { mayManageActivation } from "../../lib/activation-spaces";
 
 /** The URL parameter that opens the dialog; its value is the package. */
 export const ACCESS_PARAM = "access";
@@ -80,6 +82,7 @@ export function PackageAudienceDialog({
   );
   const [needsVersion, setNeedsVersion] = useState(false);
   const [closure, setClosure] = useState<OfferedClosure | null>(null);
+  const [activationOpen, setActivationOpen] = useState(false);
 
   const listed = new Map((listing.data ?? []).map((entry) => [entry.id, entry]));
   const workingEntry = activation && listed.get(activation.spaceId);
@@ -198,6 +201,11 @@ export function PackageAudienceDialog({
               disabled={pending}
               offerEditable={mayOffer(loaded)}
               hint={missingIn}
+              onManageActivation={
+                mayManageActivation(loaded, listing.data ?? [])
+                  ? () => setActivationOpen(true)
+                  : undefined
+              }
               onModeChange={(mode) => {
                 edit();
                 const axes = { ...plan.chosen, all_team_spaces: mode === "all" };
@@ -244,6 +252,10 @@ export function PackageAudienceDialog({
                   )}
                 </AlertDescription>
               </Alert>
+            )}
+            {/* Inside the frame: a nested dialog, dimming « Accès » under it. */}
+            {activationOpen && (
+              <PackageActivationDialog item={item} onClose={() => setActivationOpen(false)} />
             )}
           </>
         )}

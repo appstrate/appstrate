@@ -17,6 +17,7 @@ import {
   SlidersHorizontal,
   Share2,
   Library,
+  ToggleRight,
 } from "lucide-react";
 import type { PackageType } from "@appstrate/core/validation";
 import type { AgentDetail, OrgPackageItemDetail } from "@appstrate/shared-types";
@@ -26,10 +27,11 @@ import { useAgentRunsInFlightAcross } from "../../hooks/use-paginated-runs";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useSpaceAction, useSpacesFor } from "../../hooks/use-space-action";
-import { useSpaceLabelOf } from "../../hooks/use-spaces";
+import { useSpaceLabelOf, useSpaces } from "../../hooks/use-spaces";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { homeOpensAudience, mayOpenAudience } from "../../lib/catalogue-gates";
+import { mayManageActivation } from "../../lib/activation-spaces";
 import { useAudienceSpaceIds } from "../../hooks/use-reach-space-targets";
 import { catalogueHref } from "../../lib/catalogue-link";
 import { agentCreationWithIntegrationPath } from "../../lib/creation-handoff";
@@ -40,6 +42,7 @@ import { isOwnedSource } from "./owned-source";
 import { MoveHomeSpaceDialog } from "./move-home-space-dialog";
 import { usePackageFork } from "./use-package-fork";
 import { PackageAudienceDialog, ACCESS_PARAM } from "../package-audience/audience-dialog";
+import { PackageActivationDialog } from "../package-activation/activation-dialog";
 import { usePackageActivationFlow } from "../package-audience/use-package-activation-flow";
 import { useCatalogueEntry } from "./catalogue-link";
 import { menuSections, type PackageMenuEntry } from "./package-menu";
@@ -141,6 +144,7 @@ export function usePackageActions({
   const [removing, setRemoving] = useState<string | null>(null);
   const [deactivating, setDeactivating] = useState<string | null>(null);
   const [movingHome, setMovingHome] = useState(false);
+  const [activationOpen, setActivationOpen] = useState(false);
   // Each opening of the move dialog mounts a fresh one; it stays mounted while it fades out.
   const [moveOpenings, setMoveOpenings] = useState(0);
   const spaceId = useCurrentSpaceId();
@@ -194,17 +198,18 @@ export function usePackageActions({
   // The placement deeds act in the working space; in « Tous les espaces », in the space picked.
   const placement = usePackagePlacement(packageId, { enabled: !overview });
   // « Gérer l'accès… »: `mayOpenAudience` on the organization library row, as the availability
-  // card's « Modifier ». The detail carries the facts that open it alone (`homeOpensAudience`):
-  // outside the overview card, the library is read only when they do not. Access is the package's,
-  // not the version's or the source's: neither `isHistoricalVersion` nor `isOwned` gates it.
+  // card's « Modifier », or the facts of the detail that open it alone (`homeOpensAudience`).
+  // « Gérer l'activation… » reads the same row: the spaces holding the package. Both are the
+  // package's, not the version's or the source's: neither `isHistoricalVersion` nor `isOwned`
+  // gates them.
   const homeOpens =
     !!detail &&
     (detail.home_shareable ||
       homeOpensAudience({ allowed_actions: detail.availability?.allowed_actions ?? [] }));
   const audienceSpaces = useAudienceSpaceIds();
-  const across = usePackageAcrossSpaces(packageId, {
-    enabled: !!detail && (overview || !homeOpens),
-  });
+  const across = usePackageAcrossSpaces(packageId, { enabled: !!detail });
+  const { data: listedSpaces } = useSpaces();
+  const activationManageable = !!across.row && mayManageActivation(across.row, listedSpaces ?? []);
   const audienceOpen = homeOpens || (!!across.row && mayOpenAudience(across.row, audienceSpaces));
   // A catalogue overlaid on this page reads the same parameter for its own package.
   const access = useUrlModalTarget(
@@ -360,6 +365,14 @@ export function usePackageActions({
       onSelect: () => access.open(packageId),
     },
     {
+      id: "activation",
+      group: "administration",
+      icon: ToggleRight,
+      label: t("activation.manage", { ns: "settings" }),
+      hidden: !activationManageable,
+      onSelect: () => setActivationOpen(true),
+    },
+    {
       id: "move-home",
       group: "administration",
       icon: ArrowRightLeft,
@@ -394,6 +407,12 @@ export function usePackageActions({
     <>
       {access.target && (
         <PackageAudienceDialog item={{ id: packageId, name: displayName }} onClose={access.close} />
+      )}
+      {activationOpen && (
+        <PackageActivationDialog
+          item={{ id: packageId, name: displayName }}
+          onClose={() => setActivationOpen(false)}
+        />
       )}
       {moveOpenings > 0 && detail && (
         <MoveHomeSpaceDialog

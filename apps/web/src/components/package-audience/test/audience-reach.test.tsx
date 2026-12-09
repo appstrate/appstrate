@@ -94,6 +94,15 @@ describe("AudienceReach", () => {
     expect(count(all, `>${settingsFr["reach.here"]}<`)).toBe(1);
   });
 
+  it("sends activation to its own dialog, offered only to a reader who may flip a switch", () => {
+    const opened: string[] = [];
+    const found = controls({ onManageActivation: () => opened.push("activation") });
+    (found.get("audience-manage-activation")?.onClick as () => void)();
+    expect(opened).toEqual(["activation"]);
+    expect(html({ onManageActivation: () => {} })).toContain(settingsFr["activation.accessNote"]);
+    expect(controls().has("audience-activation-note")).toBe(false);
+  });
+
   it("offers no « Retirer »: unticking a space removes it", () => {
     expect([...controls().keys()].filter((id) => id.startsWith("audience-remove-"))).toEqual([]);
   });

@@ -113,7 +113,7 @@ function ActivationRow({
   const refusal = row.refusal && t(ACTIVATION_REFUSAL_KEY[row.refusal], { ns: "common" });
   const lines = [
     row.home && t("reach.owner"),
-    t(row.active ? "activation.on" : "activation.off", { context: type }),
+    row.active ? t("activation.on", { context: type }) : t("activation.off", { context: type }),
     hint,
     refusal,
   ].filter(Boolean);

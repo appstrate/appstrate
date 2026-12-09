@@ -49,6 +49,7 @@ export function AudienceReach({
   disabled,
   offerEditable,
   hint,
+  onManageActivation,
   onModeChange,
   onToggle,
 }: {
@@ -64,6 +65,8 @@ export function AudienceReach({
   offerEditable: boolean;
   /** A line under a space the package will run in (what an agent still misses there). */
   hint?: (spaceId: string) => string | null;
+  /** Opens « Activation » over the dialog; absent when the reader may flip no space's switch. */
+  onManageActivation?: () => void;
   /** « {home} uniquement », « Toute l'organisation » or « Espaces choisis » picked. */
   onModeChange: (mode: ReachMode) => void;
   onToggle: (spaceId: string, active: boolean) => void;
@@ -106,9 +109,24 @@ export function AudienceReach({
       })}
     </span>
   );
+  // Access is decided here; whether each space runs it, in « Activation ».
+  const activationNote = onManageActivation && (
+    <p className="text-muted-foreground text-xs" data-testid="audience-activation-note">
+      {t("activation.accessNote", { context: type })}{" "}
+      <button
+        type="button"
+        className="text-foreground underline"
+        onClick={onManageActivation}
+        data-testid="audience-manage-activation"
+      >
+        {t("activation.manage")}
+      </button>
+    </p>
+  );
   return (
     <ReachEditor
       team={{
+        note: activationNote,
         // A package the deployment activates everywhere takes no offer: its spaces alone.
         modes: plan.offerShown
           ? {
