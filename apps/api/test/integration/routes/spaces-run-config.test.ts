@@ -11,7 +11,7 @@ import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll, db } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedPackageVersion, seedSpace } from "../../helpers/seed.ts";
-import { spacePackages } from "@appstrate/db/schema";
+import { orgPackageSettings, spacePackages } from "@appstrate/db/schema";
 
 const app = getTestApp();
 
@@ -62,6 +62,7 @@ describe("GET /api/spaces/:id/packages/:scope/:name/run-config", () => {
       input: { values: {}, locked_fields: [] },
       modelId: "claude-sonnet",
       proxyId: null,
+      run_size: "m",
     });
     // `input` carries the per-space layer, and it is NOT a second source
     // of truth. This endpoint feeds `appstrate run @scope/agent`, which fetches
@@ -155,10 +156,42 @@ describe("GET /api/spaces/:id/packages/:scope/:name/run-config", () => {
         generation: null,
         modelId: null,
         proxyId: null,
+        run_size: "m",
         input: { values: {}, locked_fields: [] },
       });
     });
   }
+
+  it("names the level that set the run size: the space over the organization over the default", async () => {
+    await seedPackage({
+      orgId: ctx.orgId,
+      id: "@testorg/agent",
+      type: "agent",
+      homeSpaceId: ctx.defaultSpaceId,
+      draftManifest: { name: "@testorg/agent", version: "1.0.0", type: "agent" },
+    });
+    const sizeOf = async () => {
+      const res = await app.request(
+        `/api/spaces/${ctx.defaultSpaceId}/packages/@testorg/agent/run-config`,
+        { headers: authHeaders(ctx) },
+      );
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { run_size: string }).run_size;
+    };
+    await db.insert(orgPackageSettings).values({
+      orgId: ctx.orgId,
+      packageId: "@testorg/agent",
+      runSize: "s",
+    });
+    expect(await sizeOf()).toBe("s");
+    await db.insert(spacePackages).values({
+      enabled: true,
+      spaceId: ctx.defaultSpaceId,
+      packageId: "@testorg/agent",
+      runSize: "m",
+    });
+    expect(await sizeOf()).toBe("m");
+  });
 
   it("returns 401 without authentication", async () => {
     const res = await app.request(

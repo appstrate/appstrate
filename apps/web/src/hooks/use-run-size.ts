@@ -11,7 +11,7 @@ type RunSizeResponse =
   paths["/api/agents/{scope}/{name}/run-size"]["get"]["responses"][200]["content"]["application/json"];
 
 /** A run size: the memory and CPU a run gets. */
-export type RunSize = RunSizeResponse["effective_size"];
+export type RunSize = RunSizeResponse["in_force"]["value"];
 
 /** `agents:read` alone, like the agent's proxy. */
 export function useAgentRunSize(packageId: string | undefined) {

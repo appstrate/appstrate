@@ -24,9 +24,8 @@ function integration(
     home_space_id: "spc_home",
     home_writable: true,
     home_deletable: true,
-    home_shareable: true,
     access: { all_team_spaces: false, space_ids: [] },
-    org_offerable: false,
+    allowed_actions: ["choose_spaces"],
     active_by_default: false,
     activation: [],
     placements: placements.map((p) => ({

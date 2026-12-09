@@ -475,7 +475,7 @@ test.describe("MCP over a self-service OAuth client (DCR + PKCE)", () => {
       );
       const { data, isError } = toolPayload(result.envelope);
       expect(isError).toBe(false);
-      // A credential's ceiling may change org_offerable, but not the placement.
+      // A credential's ceiling may change `set_axis`, but not the placement.
       const { via, state, access, shared_by } = availability;
       expect(data).toMatchObject({
         status: 200,

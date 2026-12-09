@@ -240,6 +240,8 @@ export type EnrichedRun = RunWireDto & {
    * launch; `null` for a built-in or aliased model, and an unserved one.
    */
   model_connection_label: string | null;
+  /** The size the run's plan was sized to at launch, after the instance's ceiling; `null` for a run launched before it was recorded. */
+  run_size: RunSize | null;
   /** Connections resolved for this run, for the "connexions utilisées" panel. Null when the agent declares no integrations. */
   connections_used: RunConnectionUsed[] | null;
   /** In declaration order; null when the run recorded none (no connection resolution ran). */
@@ -683,7 +685,8 @@ export interface PackageAvailability {
   shared_by: { user_id: string; name: string } | null;
   /** Its whole access as `PUT …/access` takes it: the offer's axes and the chosen team spaces. */
   access: ReachAccessWire;
-  org_offerable: boolean;
+  /** What the caller may change through `PUT …/access`: the offer's axes, the chosen team spaces. */
+  allowed_actions: ("set_axis" | "choose_spaces")[];
   /** A system package the deployment activates in every space: it takes no offer. */
   active_by_default: boolean;
 }
@@ -740,6 +743,11 @@ export interface AgentDetail {
     values: Record<string, unknown>;
     locked_fields: string[];
     organization: { values: Record<string, unknown> };
+    /** The values a launch starts from (space, else organization) and the level of each field. */
+    in_force: {
+      values: Record<string, unknown>;
+      sources: Record<string, "space" | "organization">;
+    };
   };
   output?: SchemaWrapper;
   running_runs: number;
@@ -1505,10 +1513,10 @@ export interface SpaceMember {
  */
 export interface SpacePackage {
   packageId: string;
-  generation_config: ModelGenerationSettings | null;
+  generation: ModelGenerationSettings | null;
   modelId: string | null;
   proxyId: string | null;
-  /** The run size chosen here, or `null` for the instance's default size. */
+  /** The run size chosen here; `null` inherits the organization's level, else the default size. */
   run_size: RunSize | null;
   /** Whether the space RUNS it. The row and its settings survive a `false`. */
   enabled: boolean;
@@ -1548,6 +1556,8 @@ export interface ResolvedRunConfig {
   generation: ModelGenerationSettings | null;
   modelId: string | null;
   proxyId: string | null;
+  /** The run size a launch gets: the one in force, held under the instance's ceiling. */
+  run_size: RunSize;
   /**
    * `space_packages.input_settings` — layer 2 of the input resolution
    * (`apps/api/src/services/input-resolution.ts`), on the wire under the same

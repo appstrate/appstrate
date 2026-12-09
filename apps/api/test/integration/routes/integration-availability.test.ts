@@ -65,7 +65,7 @@ interface Availability {
   state: string;
   shared_by: { user_id: string; name: string } | null;
   access: { all_team_spaces: boolean; space_ids: string[] };
-  org_offerable: boolean;
+  allowed_actions: string[];
   active_by_default: boolean;
 }
 
@@ -84,7 +84,7 @@ async function read(as: TestContext, id: string) {
       integration: {
         id: string;
         access: { all_team_spaces: boolean; space_ids: string[] };
-        org_offerable: boolean;
+        allowed_actions: string[];
         active_by_default: boolean;
         placements: {
           space_id: string;
@@ -102,7 +102,7 @@ async function read(as: TestContext, id: string) {
     state: placement.state,
     shared_by: placement.shared_by,
     access: entry.access,
-    org_offerable: entry.org_offerable,
+    allowed_actions: entry.allowed_actions,
     active_by_default: entry.active_by_default,
   };
 
@@ -182,13 +182,13 @@ describe("GET /api/integrations/{packageId} — availability", () => {
     // An offer already stands, so withdrawing it needs no published version.
     await seedOrgOffer(ctx.orgId, OFFERED);
     const a = await read(ctx, OFFERED);
-    expect(a.org_offerable).toBe(true);
+    expect(a.allowed_actions).toContain("set_axis");
   });
 
   it("refuses the offer switch to a caller holding only the read grants", async () => {
     const reader = await memberHolding(ctx, ["integrations:read", "spaces:read"]);
     const a = await read(reader, HOMED);
-    expect(a.org_offerable).toBe(false);
+    expect(a.allowed_actions).not.toContain("set_axis");
   });
 
   it("allows a configure-only role to change settings while the detail stays read-protected", async () => {
@@ -204,7 +204,7 @@ describe("GET /api/integrations/{packageId} — availability", () => {
     expect(res.status, await res.clone().text()).toBe(200);
     expect(await res.json()).toMatchObject({
       block_user_connections: true,
-      availability: { via: "home", org_offerable: false },
+      availability: { via: "home", allowed_actions: expect.not.arrayContaining(["set_axis"]) },
     });
     const persisted = await app.request(path, { headers: authHeaders(ctx) });
     expect(await persisted.json()).toMatchObject({ block_user_connections: true });

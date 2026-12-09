@@ -3,7 +3,7 @@
 
 /**
  * 0070 — settle the rows drizzle `0128` leaves out of the space reach (#2569, #2578). Run after the
- * release's migrations (through `0130`) have applied and BEFORE the app starts (`pg_dump` first):
+ * release's migrations (through `0131`) have applied and BEFORE the app starts (`pg_dump` first):
  * the release refuses to boot while any step below has work left (the `0070` entry of
  * `PENDING_DATA_SCRIPTS`, `apps/api/src/lib/boot-guards/pending-data-scripts.ts`). Why each step,
  * and rollback: scripts/migration/README.md, "0070".

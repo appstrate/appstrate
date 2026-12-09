@@ -36,6 +36,7 @@ import {
   loadReachSpaces,
   normalizeAccess,
   reachDiff,
+  assertAccessSpaceIds,
   sameAccess,
   spaceKind,
   type ReachAccess,
@@ -121,6 +122,31 @@ async function listExplicitPlacements(
     .sort();
 }
 
+/** The two ends of a one-space access change, as the access door records them. */
+export interface OneSpaceAccessChange {
+  homeSpaceId: string | null;
+  before: ReachAccess;
+  after: ReachAccess;
+}
+
+/** The access a package stands on before a one-space change, and the one the change leaves it on. */
+export async function oneSpaceAccessChange(
+  tx: Tx,
+  orgId: string,
+  pkg: { id: string; source: string | null; homeSpaceId: string | null },
+  spaceId: string,
+  change: "add" | "remove",
+): Promise<OneSpaceAccessChange> {
+  const offered = (await listOfferedPackageIds(orgId, [pkg.id], tx)).has(pkg.id);
+  const explicit = await listExplicitPlacements(tx, orgId, pkg);
+  const before: ReachAccess = { allTeamSpaces: offered, spaceIds: explicit };
+  const spaceIds =
+    change === "add"
+      ? [...new Set([...explicit, spaceId])].sort()
+      : explicit.filter((id) => id !== spaceId);
+  return { homeSpaceId: pkg.homeSpaceId, before, after: { ...before, spaceIds } };
+}
+
 /** Is `row` a placement of the space's own, outside the home? A system package's rows never are. */
 export function isExplicitPlacement(
   pkg: { source: string | null; homeSpaceId: string | null },
@@ -182,8 +208,14 @@ export async function setPackageAccess(params: {
         "space_ids",
       );
     }
-    const unseen = requested.spaceIds.find((id) => !destinations.has(id));
-    if (unseen) throw notFound(`Space '${unseen}' not found`);
+    // Before anything is compared: a space named but unknown or unseen is refused even when it
+    // holds a placement already. A conversion racing this read is refused at the placement.
+    const reachSpaces = await loadReachSpaces(orgId, tx);
+    assertAccessSpaceIds(requested.spaceIds, {
+      spaces: reachSpaces,
+      homeSpaceId: pkg.homeSpaceId,
+      canName: (id) => destinations.has(id),
+    });
     const previous = (await listOfferedPackageIds(orgId, [packageId], tx)).has(packageId);
     const explicit = await listExplicitPlacements(tx, orgId, pkg);
     const canName = (id: string) => destinations.has(id);
@@ -224,9 +256,8 @@ export async function setPackageAccess(params: {
         .delete(orgPackageOffers)
         .where(and(eq(orgPackageOffers.orgId, orgId), eq(orgPackageOffers.packageId, packageId)));
     }
-    // Kinds judged once, not per space: this package row (FOR UPDATE) and the organization row
-    // (NO KEY UPDATE) exclude the conversions that would change them.
-    const reachSpaces = await loadReachSpaces(orgId, tx);
+    // Kinds judged once, not per space (`reachSpaces`, above): this package row (FOR UPDATE) and the
+    // organization row (NO KEY UPDATE) exclude the conversions that would change them.
     const kindOf = new Map(reachSpaces.map((space) => [space.id, space.kind]));
     // An added space is a team space (a personal one is refused by `placePackage`), placed after
     // the offer is rewritten: one the offer reached ran the package without a row, and keeps
@@ -260,7 +291,7 @@ export async function setPackageAccess(params: {
       );
       disabledScheduleIds.push(...retracted.disabledScheduleIds);
     }
-    const { left, entered } = reachDiff(
+    const diff = reachDiff(
       before,
       after,
       reachSpaces.filter((space) => space.id !== pkg.homeSpaceId),
@@ -268,8 +299,7 @@ export async function setPackageAccess(params: {
     return {
       ...base,
       changed: true,
-      left,
-      entered,
+      ...diff,
       activatedSpaceIds,
       disabledScheduleIds,
     };

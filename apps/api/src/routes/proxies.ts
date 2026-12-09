@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { AppEnv } from "../types/index.ts";
 import { listResponse } from "@appstrate/core/list-query";
 import { rateLimit } from "../middleware/rate-limit.ts";
+import { requireOrgWideCredential } from "../middleware/require-org-wide-credential.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
 import { isSystemProxy } from "../services/proxy-registry.ts";
 import {
@@ -85,35 +86,40 @@ export function createProxiesRouter() {
 
   // PUT /api/proxies/default — set the org default proxy
   // MUST be registered before PUT /:id
-  router.put("/default", requirePermission("proxies", "write"), async (c) => {
-    const orgId = c.get("orgId");
-    const data = await readJsonBody(c, setDefaultSchema);
+  router.put(
+    "/default",
+    requirePermission("proxies", "write"),
+    requireOrgWideCredential(),
+    async (c) => {
+      const orgId = c.get("orgId");
+      const data = await readJsonBody(c, setDefaultSchema);
 
-    try {
-      await setDefaultProxy(orgId, data.proxyId);
-      await recordAuditFromContext(c, {
-        action: "proxy.default_set",
-        resourceType: "proxy",
-        resourceId: data.proxyId,
-      });
-      // Return the bare *effective* default proxy resource — recomputed from
-      // the list serializer (DB flag, or the system-default fallback when no
-      // DB row is flagged) — so callers see the resulting state without a
-      // follow-up GET. When no default remains in effect (unset with
-      // no system fallback) there is no resource: 204.
-      const proxies = await listOrgProxies(orgId);
-      const def = proxies.find((p) => p.is_default);
-      return def ? c.json(def) : c.body(null, 204);
-    } catch (err) {
-      // A deliberate client error (e.g. unknown proxy ref → 404) must surface as
-      // itself, not be masked as a 500 by the catch-all.
-      if (err instanceof ApiError) throw err;
-      logger.error("Set default proxy failed", {
-        error: getErrorMessage(err),
-      });
-      throw internalError();
-    }
-  });
+      try {
+        await setDefaultProxy(orgId, data.proxyId);
+        await recordAuditFromContext(c, {
+          action: "proxy.default_set",
+          resourceType: "proxy",
+          resourceId: data.proxyId,
+        });
+        // Return the bare *effective* default proxy resource — recomputed from
+        // the list serializer (DB flag, or the system-default fallback when no
+        // DB row is flagged) — so callers see the resulting state without a
+        // follow-up GET. When no default remains in effect (unset with
+        // no system fallback) there is no resource: 204.
+        const proxies = await listOrgProxies(orgId);
+        const def = proxies.find((p) => p.is_default);
+        return def ? c.json(def) : c.body(null, 204);
+      } catch (err) {
+        // A deliberate client error (e.g. unknown proxy ref → 404) must surface as
+        // itself, not be masked as a 500 by the catch-all.
+        if (err instanceof ApiError) throw err;
+        logger.error("Set default proxy failed", {
+          error: getErrorMessage(err),
+        });
+        throw internalError();
+      }
+    },
+  );
 
   // POST /api/proxies/:id/test — test proxy connection
   router.post("/:id/test", requirePermission("proxies", "read"), rateLimit(5), async (c) => {

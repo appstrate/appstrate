@@ -14,7 +14,14 @@
 import { asc, eq, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { spaces } from "@appstrate/db/schema";
 import type { DbOrTx } from "../lib/db-helpers.ts";
-import { conflict, type ApiError } from "../lib/errors.ts";
+import {
+  conflict,
+  notFound,
+  renderFieldPath,
+  validationFailed,
+  type ApiError,
+  type ValidationFieldError,
+} from "../lib/errors.ts";
 import { teamSpacePermissionSql } from "../lib/space-role.ts";
 import type { ReachAccessWire } from "@appstrate/shared-types";
 
@@ -105,6 +112,49 @@ export function reachDiff(
     left: ids.filter((id) => was.has(id) && !is.has(id)),
     entered: ids.filter((id) => is.has(id) && !was.has(id)),
   };
+}
+
+/**
+ * The one check of the `space_ids` of a `PUT …/access` body, shared by the three doors (a package,
+ * an OAuth client, a connection): a space unknown to the organization, or one the caller cannot
+ * name (`canName`, unless already stored: `stored`), is a 404; a personal space (it derives what
+ * it reaches from its owner's team spaces, never chosen) or the subject's home (always reached) is
+ * a 400 `validation_failed` with one `space_ids[i]` problem per offender, coded `personal_space` or
+ * `home_space`.
+ */
+export function assertAccessSpaceIds(
+  spaceIds: readonly string[],
+  check: {
+    spaces: readonly ReachSpace[];
+    homeSpaceId: string | null;
+    canName: (spaceId: string) => boolean;
+    stored?: readonly string[];
+  },
+): void {
+  const kindOf = new Map(check.spaces.map((space) => [space.id, space.kind]));
+  for (const spaceId of spaceIds) {
+    if (!kindOf.has(spaceId) || !(check.canName(spaceId) || check.stored?.includes(spaceId))) {
+      throw notFound(`Space '${spaceId}' not found`);
+    }
+  }
+  const problems: ValidationFieldError[] = [];
+  spaceIds.forEach((spaceId, index) => {
+    const field = renderFieldPath(["space_ids", index]);
+    if (kindOf.get(spaceId) === "personal") {
+      problems.push({
+        field,
+        code: "personal_space",
+        message: `Space '${spaceId}' is a personal space: it holds what the teams of its owner use, never chosen one by one`,
+      });
+    } else if (spaceId === check.homeSpaceId) {
+      problems.push({
+        field,
+        code: "home_space",
+        message: `Space '${spaceId}' is the home: it is always reached`,
+      });
+    }
+  });
+  if (problems.length > 0) throw validationFailed(problems);
 }
 
 export function spaceCoveredByAxis(spaceId: string, accessDoor: string): ApiError {

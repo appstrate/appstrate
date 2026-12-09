@@ -32,6 +32,7 @@ import {
   seedSpace,
   seedSpaceClientChoice,
   seedSpaceMember,
+  seedSpacePackage,
 } from "../../helpers/seed.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
 
@@ -228,6 +229,8 @@ describe("GET /api/me/connections: where a renewal starts", () => {
     const spaceId = owner.defaultSpaceId;
     const endUser = await seedEndUser({ orgId: owner.orgId, spaceId });
     const id = await seedConnection({ endUserId: endUser.id }, { spaceId, originSpaceId: null });
+    // A credential bound to the space lists only what the space runs.
+    await seedSpacePackage(spaceId, packageId);
     async function endUserHeaders(issuer: TestContext) {
       const key = await seedApiKey({
         orgId: owner.orgId,

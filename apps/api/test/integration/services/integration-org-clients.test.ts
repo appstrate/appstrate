@@ -831,9 +831,9 @@ describe("integration OAuth clients by reach", () => {
         (await listIntegrationClients(org, INTEGRATION, AUTH_KEY, FULL, new Set<string>()))
           .org_default_ref;
       expect(await orgDefault()).toBe(first);
-      await setOrgDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, second);
+      await setOrgDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, second, new Set<string>());
       expect(await orgDefault()).toBe(second);
-      await setOrgDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, adopted);
+      await setOrgDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, adopted, new Set<string>());
       expect(await orgDefault()).toBe(adopted);
       // The org default moved; spaceB (no choice) inherits it.
       expect(
@@ -866,7 +866,7 @@ describe("integration OAuth clients by reach", () => {
         ).rejects.toMatchObject({ status: 400 });
       }
       await expect(
-        setOrgDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, gone),
+        setOrgDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, gone, new Set<string>()),
       ).rejects.toMatchObject({ status: 400 });
       // The org default is untouched by the refused call.
       const flagged = await db
@@ -882,7 +882,7 @@ describe("integration OAuth clients by reach", () => {
       await seedAdoption({ access: WHOLE_ORG_ACCESS });
       for (const ref of [SYSTEM_ID, SYSTEM_ID_2]) {
         await expect(
-          setOrgDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, ref),
+          setOrgDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, ref, new Set<string>()),
         ).rejects.toMatchObject({ status: 400 });
       }
     });
@@ -896,7 +896,7 @@ describe("integration OAuth clients by reach", () => {
       });
       for (const ref of [homeOnly, chosen, "does-not-exist"]) {
         await expect(
-          setOrgDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, ref),
+          setOrgDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, ref, new Set<string>()),
         ).rejects.toMatchObject({ status: 400 });
       }
     });
@@ -1694,7 +1694,7 @@ describe("integration OAuth clients by reach", () => {
       });
       expect(await db.select().from(integrationOauthClients)).toHaveLength(2);
       // Once another one is the default, the former can go; then the last one too.
-      await setOrgDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, other);
+      await setOrgDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, other, new Set<string>());
       await del(orgDefault);
       await del(other);
       expect(await db.select().from(integrationOauthClients)).toHaveLength(0);
@@ -2094,7 +2094,7 @@ describe("integration OAuth clients by reach", () => {
         .select({ enabled: schedules.enabled, reason: schedules.disabledReason })
         .from(schedules)
         .where(eq(schedules.id, schedule.id));
-      expect(row).toEqual({ enabled: false, reason: "connection_unshared" });
+      expect(row).toEqual({ enabled: false, reason: "connection_out_of_client_reach" });
       await set(client, access(false, [spaceB.spaceId, spaceC.spaceId]));
       expect(await defaultIn(spaceB)).toEqual({ client_ref: bystanderClient, inherited: true });
     });
@@ -2325,10 +2325,17 @@ describe("integration OAuth clients by reach", () => {
       await expect(
         setIntegrationOAuthClientAccess(ctx.orgId, REMOTE, client, access(), FULL, seenAll()),
       ).rejects.toMatchObject({ status: 404 });
-      for (const bad of [spaceA, personal, { ...spaceB, spaceId: "spc_missing" }, otherSpace]) {
+      // The home and a personal space: a field problem of `space_ids`; a space this organization
+      // does not hold: a space that does not exist.
+      for (const [bad, status] of [
+        [spaceA, 400],
+        [personal, 400],
+        [{ ...spaceB, spaceId: "spc_missing" }, 404],
+        [otherSpace, 404],
+      ] as const) {
         await expect(
           set(client, access(false, [bad.spaceId]), FULL, new Set([...seenAll(), bad.spaceId])),
-        ).rejects.toMatchObject({ status: 400 });
+        ).rejects.toMatchObject({ status });
       }
       expect(await chosenSpaces(client)).toEqual([]);
     });
@@ -2405,7 +2412,10 @@ describe("integration OAuth clients by reach", () => {
       "an org set-default": async () => {
         await seedOrgClient("org-d", true);
         const other = await seedOrgClient("org-o");
-        return { write: () => setOrgDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, other) };
+        return {
+          write: () =>
+            setOrgDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, other, new Set<string>()),
+        };
       },
       "a space set-default": async () => {
         const orgClient = await seedOrgClient("org-d", true);

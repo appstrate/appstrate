@@ -8,6 +8,7 @@
 import type { LibraryPackageItem, LibraryPlacement } from "../hooks/use-library";
 import {
   activationGate,
+  mayChooseSpaces,
   mayRemoveFromSpace,
   runsIn,
   type ActivationRefusal,
@@ -23,7 +24,7 @@ import {
 
 type AudienceRow = Pick<
   LibraryPackageItem,
-  "access" | "home_space_id" | "home_shareable" | "placements" | "activation"
+  "access" | "home_space_id" | "allowed_actions" | "placements" | "activation"
 >;
 
 /** A team space as the dialog names it; `member`: the reader belongs to it (a share needs it). */
@@ -90,7 +91,7 @@ function spaceVerb(
   if (gate.allowed) return { verb: turnsOn ? "activate" : "deactivate", refusal: null };
   const shareable =
     turnsOn &&
-    row.home_shareable &&
+    mayChooseSpaces(row) &&
     space.member &&
     row.home_space_id !== space.id &&
     (!placement || placement.state === "none");
@@ -187,10 +188,10 @@ export function audiencePlan(
   const nextIds = new Set(chosenWhenTeamAxisOff(current.space_ids, holders));
   // A reader without the home's share withdraws one space at a time, outside the access.
   const withdrawals = rows
-    .filter((entry) => entry.write === "remove" && !row.home_shareable)
+    .filter((entry) => entry.write === "remove" && !mayChooseSpaces(row))
     .map((entry) => entry.id);
   for (const entry of rows) {
-    if (entry.write === "remove" && row.home_shareable) nextIds.delete(entry.id);
+    if (entry.write === "remove" && mayChooseSpaces(row)) nextIds.delete(entry.id);
     if (entry.joins) nextIds.add(entry.id);
   }
   const next: ReachAccess = {

@@ -2,7 +2,7 @@
 
 /**
  * A package the deployment already activates everywhere takes no offer
- * (`active_by_default`, `org_offerable`), and an integration bound to the
+ * (`active_by_default`, `allowed_actions`), and an integration bound to the
  * runtime cannot be deactivated (`runtime_bound` verdict, `400` on the door).
  */
 
@@ -78,7 +78,7 @@ let restoreRegistry: () => void;
 
 interface LibraryEntry {
   id: string;
-  org_offerable: boolean;
+  allowed_actions: string[];
   active_by_default: boolean;
   placements: { space_id: string; via: string }[];
   activation: { spaceId: string; deactivate: string }[];
@@ -147,14 +147,14 @@ describe("a package active by default takes no offer", () => {
     await expectProblem(res, 400, { code: "invalid_request" });
     expect(await db.select().from(orgPackageOffers)).toHaveLength(0);
     expect(await libraryEntry(BOUND)).toMatchObject({
-      org_offerable: false,
+      allowed_actions: expect.not.arrayContaining(["set_axis"]),
       active_by_default: true,
     });
   });
 
   it("keeps a catalogue integration offerable", async () => {
     expect(await libraryEntry(CATALOGUE)).toMatchObject({
-      org_offerable: true,
+      allowed_actions: expect.arrayContaining(["set_axis"]),
       active_by_default: false,
     });
     expect((await offer(CATALOGUE)).status).toBe(200);
@@ -163,7 +163,7 @@ describe("a package active by default takes no offer", () => {
   it("treats an integration named in SYSTEM_INTEGRATIONS as an ordinary catalogue entry: inactive, offerable, offer accepted", async () => {
     // Naming it only offers a platform client an administrator may adopt.
     expect(await libraryEntry(LISTED)).toMatchObject({
-      org_offerable: true,
+      allowed_actions: expect.arrayContaining(["set_axis"]),
       active_by_default: false,
     });
     expect((await offer(LISTED)).status).toBe(200);
@@ -212,7 +212,7 @@ describe("an organization-published integration named in SYSTEM_INTEGRATIONS", (
     expect((await libraryEntry(ORG_LISTED, second.id)).placements).toHaveLength(0);
 
     expect(await libraryEntry(ORG_LISTED)).toMatchObject({
-      org_offerable: true,
+      allowed_actions: expect.arrayContaining(["set_axis"]),
       active_by_default: false,
     });
     expect((await offer(ORG_LISTED)).status).toBe(200);

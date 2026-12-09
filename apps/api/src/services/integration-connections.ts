@@ -728,7 +728,7 @@ const VERDICT_CONCURRENCY = 8;
  * `integrationIds` when given, of every integration otherwise.
  */
 export async function listReachableConnections(
-  context: { spaceId: string; actor: Actor },
+  context: { spaceId: string; actor: Actor; principal?: ConnectionPrincipal },
   reach: ProxyReach,
   integrationIds?: string[],
 ): Promise<SelectableRow[]> {
@@ -740,6 +740,7 @@ export async function listReachableConnections(
         ? undefined
         : inArray(integrationConnections.integrationId, integrationIds),
       inReach(context.spaceId, context.actor),
+      context.principal && meConnectionAuthorityFilter(context.principal),
     ),
   );
 }
@@ -2062,9 +2063,11 @@ export async function listIntegrationConnections(
 ): Promise<IntegrationConnectionSummary[]> {
   await assertSpaceInScope(scope);
   const actor = caller.principal.actor;
-  const rows = await listReachableConnections({ spaceId: scope.spaceId, actor }, "usable", [
-    packageId,
-  ]);
+  const rows = await listReachableConnections(
+    { spaceId: scope.spaceId, actor, principal: caller.principal },
+    "usable",
+    [packageId],
+  );
   if (rows.length === 0) return [];
   const actionsOf = await listedConnectionActions(scope, caller, orgRole, rows);
   const ownerName = await resolveConnectionOwnerNames(rows);
@@ -2143,9 +2146,10 @@ interface UsableConnection {
  */
 export async function listUsableIntegrationsForActor(
   scope: SpaceScope,
-  actor: Actor,
+  principal: ConnectionPrincipal,
 ): Promise<UsableIntegration[]> {
   await assertSpaceInScope(scope);
+  const actor = principal.actor;
   const rows = await db
     .select({
       id: integrationConnections.id,
@@ -2159,7 +2163,7 @@ export async function listUsableIntegrationsForActor(
       needsReconnection: integrationConnections.needsReconnection,
     })
     .from(integrationConnections)
-    .where(usableInSpace(scope.spaceId, actor))
+    .where(and(usableInSpace(scope.spaceId, actor), meConnectionAuthorityFilter(principal)))
     .orderBy(...OLDEST_FIRST);
   if (rows.length === 0) return [];
 

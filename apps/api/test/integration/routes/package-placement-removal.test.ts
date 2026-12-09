@@ -12,7 +12,7 @@
  */
 
 import { afterAll, beforeEach, describe, expect, it } from "bun:test";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { Queue, type ConnectionOptions } from "bullmq";
 import { auditEvents, packages, schedules, spacePackages } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
@@ -124,7 +124,16 @@ const scheduleIn = (spaceId: string, userId = ctx.user.id) =>
 
 const scheduleRow = (id: string) => getDbRow(schedules, eq(schedules.id, id));
 
-const unsharedAudit = () => getDbRow(auditEvents, eq(auditEvents.action, "package.unshared"));
+/** The home side of the last withdrawal: the latest `package.access_changed`, which names the side that withdrew. */
+const unsharedAudit = async () => {
+  const [row] = await db
+    .select()
+    .from(auditEvents)
+    .where(eq(auditEvents.action, "package.access_changed"))
+    .orderBy(desc(auditEvents.id))
+    .limit(1);
+  return row!;
+};
 
 beforeEach(async () => {
   await truncateAll();
@@ -231,10 +240,13 @@ describe("the recipient side may withdraw", () => {
     const res = await withdraw(teamBuilder.headers(teamId), teamId);
     expect(res.status, await res.clone().text()).toBe(204);
     expect(await placedIn(teamId)).toBe(false);
-    expect((await unsharedAudit()).after).toEqual({
-      spaceId: teamId,
+    expect((await unsharedAudit()).after).toMatchObject({
+      leftSpaceIds: [teamId],
       authority: "recipient",
     });
+    expect(
+      (await getDbRow(auditEvents, eq(auditEvents.action, "package.space_left"))).spaceId,
+    ).toBe(teamId);
   });
 
   it("records the home side when the caller holds `share` there", async () => {

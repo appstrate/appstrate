@@ -1636,6 +1636,8 @@ describe("Me API (/api/me)", () => {
         userId: ctx.user.id,
       });
       await seedShares(id, [spaceB.id, ctx.defaultSpaceId]);
+      // A key bound to a space lists only what the space runs.
+      await seedSpacePackage(ctx.defaultSpaceId, "@conn/bound-reach");
       const key = await seedApiKey({
         orgId: ctx.orgId,
         spaceId: ctx.defaultSpaceId,
@@ -1671,6 +1673,8 @@ describe("Me API (/api/me)", () => {
         userId: ctx.user.id,
       });
       await seedShares(id, [spaceB.id, ctx.defaultSpaceId]);
+      // An org-level row reaches a key confined to a space only where its integration runs.
+      await seedSpacePackage(ctx.defaultSpaceId, integrationId);
       const key = await seedApiKey({
         orgId: ctx.orgId,
         spaceId: ctx.defaultSpaceId,
@@ -1807,7 +1811,21 @@ describe("Me API (/api/me)", () => {
       expect(
         (await put({ all_team_spaces: false, space_ids: [spaceB.id, spaceB.id] })).status,
       ).toBe(400);
-      expect((await put({ all_team_spaces: false, space_ids: ["spc_unknown"] })).status).toBe(400);
+      // A space that does not exist, as one the caller cannot name, is a 404; a personal space a
+      // field problem on `space_ids`, the same answers as the package and client doors.
+      expect((await put({ all_team_spaces: false, space_ids: ["spc_unknown"] })).status).toBe(404);
+      const mine = await seedSpace({
+        orgId: ctx.orgId,
+        name: "Mine",
+        ownerUserId: ctx.user.id,
+        visibility: "private",
+      });
+      const personal = await put({ all_team_spaces: false, space_ids: [mine.id] });
+      expect(personal.status).toBe(400);
+      expect(await personal.json()).toMatchObject({
+        code: "validation_failed",
+        errors: [{ field: "space_ids[0]", code: "personal_space" }],
+      });
 
       // The axis and a chosen space never stand together.
       const both = await put({ all_team_spaces: true, space_ids: [spaceB.id] });
@@ -1882,7 +1900,8 @@ describe("Me API (/api/me)", () => {
       }
       expect(await sharesOf(id)).toEqual([ctx.defaultSpaceId, spaceB.id].toSorted());
 
-      // One audit row per target, in the connection's org (a cookie session has no org context).
+      // The pair the access door writes, in the connection's org (a cookie session has no org context):
+      // one `space_entered` per target, and the change in the organization (the row has no home).
       const audits = await db
         .select({
           action: auditEvents.action,
@@ -1892,12 +1911,18 @@ describe("Me API (/api/me)", () => {
         })
         .from(auditEvents)
         .where(eq(auditEvents.resourceId, id));
-      const added = audits.filter((a) => a.action === "integration.connection.share_added");
+      const added = audits.filter((a) => a.action === "integration.connection.space_entered");
       expect(added.map((a) => (a.after as { spaceId: string }).spaceId).toSorted()).toEqual(
         [ctx.defaultSpaceId, spaceB.id].toSorted(),
       );
       // Each recorded in the space it opens.
       for (const a of added) expect(a.spaceId).toBe((a.after as { spaceId: string }).spaceId);
+      expect(
+        audits
+          .filter((a) => a.action === "integration.connection.access_changed")
+          .map((a) => a.spaceId),
+      ).toEqual([null, null]);
+      expect(audits.some((a) => a.action === "integration.connection.share_added")).toBe(false);
       expect(audits.every((a) => a.orgId === ctx.orgId)).toBe(true);
     });
 
@@ -1953,6 +1978,8 @@ describe("Me API (/api/me)", () => {
         integrationId: "@mepatch/inside",
         userId: ctx.user.id,
       });
+      // An org-level row reaches a key confined to a space only where its integration runs.
+      await seedSpacePackage(ctx.defaultSpaceId, "@mepatch/inside");
       const key = (scopes: string[]) =>
         seedApiKey({
           orgId: ctx.orgId,
@@ -1994,6 +2021,8 @@ describe("Me API (/api/me)", () => {
         userId: ctx.user.id,
         sharedWithSpace: true,
       });
+      // An org-level row reaches a key confined to a space only where its integration runs.
+      await seedSpacePackage(ctx.defaultSpaceId, "@mepatch/bound");
       const key = await seedApiKey({
         orgId: ctx.orgId,
         spaceId: ctx.defaultSpaceId,
@@ -2235,6 +2264,8 @@ describe("Me API (/api/me)", () => {
         integrationId: "@crit03/conn-a",
         userId: user.id,
       });
+      // The key below is bound to `spaceA`, and lists only what that space runs.
+      await seedSpacePackage(spaceA, "@crit03/conn-a");
       const connB = await seedConnectionFor({
         orgId: orgB.id,
         spaceId: spaceB,
@@ -2249,7 +2280,7 @@ describe("Me API (/api/me)", () => {
         createdBy: user.id,
         scopes: ["integrations:read", "integrations:disconnect"],
       });
-      return { user, orgA, orgB, connA, connB, bearer: `Bearer ${apiKey.rawKey}` };
+      return { user, orgA, orgB, spaceA, connA, connB, bearer: `Bearer ${apiKey.rawKey}` };
     }
 
     it("cookie session lists connections from BOTH orgs (cross-org dashboard intact)", async () => {
@@ -2287,7 +2318,7 @@ describe("Me API (/api/me)", () => {
     });
 
     it("an API key pinned to a space lists the org-scoped connections reaching it", async () => {
-      const { user, orgA, bearer } = await setupTwoOrgConnections();
+      const { user, orgA, spaceA, bearer } = await setupTwoOrgConnections();
       const elsewhere = await seedSpace({ orgId: orgA.id, name: "Elsewhere" });
       const orgRow = await seedConnectionFor({
         orgId: orgA.id,
@@ -2296,6 +2327,7 @@ describe("Me API (/api/me)", () => {
         integrationId: "@crit03/org-row",
         userId: user.id,
       });
+      await seedSpacePackage(spaceA, "@crit03/org-row");
       const spaceRow = await seedConnectionFor({
         orgId: orgA.id,
         spaceId: elsewhere.id,
@@ -2327,7 +2359,7 @@ describe("Me API (/api/me)", () => {
     });
 
     it("a key pinned to a space cannot delete an org-scoped connection reaching it (403)", async () => {
-      const { user, orgA, bearer } = await setupTwoOrgConnections();
+      const { user, orgA, spaceA, bearer } = await setupTwoOrgConnections();
       const elsewhere = await seedSpace({ orgId: orgA.id, name: "Elsewhere" });
       const orgRow = await seedConnectionFor({
         orgId: orgA.id,
@@ -2336,6 +2368,8 @@ describe("Me API (/api/me)", () => {
         integrationId: "@crit03/org-del",
         userId: user.id,
       });
+      // An org-level row reaches a key confined to a space only where its integration runs.
+      await seedSpacePackage(spaceA, "@crit03/org-del");
 
       const res = await app.request(`/api/me/connections/${orgRow}`, {
         method: "DELETE",
@@ -2373,6 +2407,8 @@ describe("Me API (/api/me)", () => {
         integrationId: "@ceiling/conn",
         userId: ctx.user.id,
       });
+      // The key below is bound to the default space, and lists only what it runs.
+      await seedSpacePackage(ctx.defaultSpaceId, "@ceiling/conn");
       const apiKey = await seedApiKey({
         orgId: ctx.orgId,
         spaceId: ctx.defaultSpaceId,

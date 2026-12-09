@@ -267,6 +267,14 @@ describe("PUT /oauth-clients/{id}/access: the body", () => {
     ] as const) {
       const res = await putAccess(client, { ...HOME_ONLY, space_ids: [spaceId] });
       expect([spaceId, res.status]).toEqual([spaceId, status]);
+      // As the package and connection doors: a field problem on `space_ids`, coded by the defect.
+      if (status === 400) {
+        const code = spaceId === ctx.defaultSpaceId ? "home_space" : "personal_space";
+        expect(await res.json()).toMatchObject({
+          code: "validation_failed",
+          errors: [{ field: "space_ids[0]", code }],
+        });
+      }
     }
     expect(await chosenOf(client)).toEqual([]);
   });
@@ -1201,7 +1209,7 @@ describe("converting a personal space to a team space", () => {
 });
 
 describe("a client the caller cannot see", () => {
-  it("answers 404 to its edit, its access and its delete; a visible client the caller does not govern is 403", async () => {
+  it("answers 404 to its edit, its access and its delete; a visible client the caller does not govern is 403; an organization administrator gets 404 too on a member's personal one", async () => {
     // Homed in a stranger's personal space: a client reaching only that home is hidden.
     await homeIntegrationIn(await seedUnreachableSpace(ctx.orgId));
     const hidden = await seedClient("hidden");
@@ -1223,16 +1231,82 @@ describe("a client the caller cannot see", () => {
       const res = await write();
       expect(res.status, await res.clone().text()).toBe(404);
     }
-    // An organization administrator sees every client, as the organization's list shows them.
+    // An organization administrator holds no authority over a member's personal space (RBAC §3.6):
+    // the clients of an integration homed there are as hidden from them as from anyone else.
     for (const write of writes(hidden, asSpace(ctx.defaultSpaceId))) {
       const res = await write();
-      expect(res.status, await res.clone().text()).toBe(403);
+      expect(res.status, await res.clone().text()).toBe(404);
     }
+    // Homed in a team space again, the client the caller sees but does not govern is a 403.
+    await homeIntegrationIn(ctx.defaultSpaceId);
     for (const write of writes(visible, asSpace(ctx.defaultSpaceId, reader))) {
       const res = await write();
       expect(res.status, await res.clone().text()).toBe(403);
     }
     expect(await clientRow(hidden)).toMatchObject({ redirectUri: null });
+  });
+});
+
+describe("a client of an integration homed in a member's personal space", () => {
+  const orgClients = () => `/api/org-integrations/${INTEGRATION}/auths/google/clients`;
+
+  async function memberWithPersonalIntegration() {
+    const member = await memberContext(ctx, "member");
+    const space = await seedSpace({
+      orgId: ctx.orgId,
+      name: "Personal",
+      ownerUserId: member.user.id,
+      visibility: "private",
+    });
+    await homeIntegrationIn(space.id);
+    return { member, headers: asSpace(space.id, member), spaceId: space.id };
+  }
+
+  it("is closed to an organization administrator: read, access, edit, delete and the organization's list answer 404", async () => {
+    await memberWithPersonalIntegration();
+    const plain = await seedClient("plain");
+    const axis = await seedClient("axis", { access: { allTeamSpaces: true } });
+    for (const clientId of [plain, axis]) {
+      const calls = [
+        putAccess(clientId, HOME_ONLY),
+        app.request(`${BASE}/oauth-clients/${clientId}`, {
+          method: "PATCH",
+          headers: asSpace(ctx.defaultSpaceId),
+          body: JSON.stringify({ redirect_uri: "https://example.com/cb" }),
+        }),
+        app.request(`${BASE}/oauth-clients/${clientId}`, {
+          method: "DELETE",
+          headers: asSpace(ctx.defaultSpaceId),
+        }),
+      ];
+      for (const res of await Promise.all(calls)) {
+        expect(res.status, await res.clone().text()).toBe(404);
+      }
+    }
+    const list = await app.request(orgClients(), { headers: asSpace(ctx.defaultSpaceId) });
+    expect(list.status, await list.clone().text()).toBe(404);
+    expect(await clientRow(axis)).toMatchObject({ allTeamSpaces: true });
+  });
+
+  it("stays its owner's: the owner governs what touches no axis, never an axis (403, the axis needs the organization's authority too)", async () => {
+    const { headers } = await memberWithPersonalIntegration();
+    const plain = await seedClient("plain");
+    const patched = await app.request(`${BASE}/oauth-clients/${plain}`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ redirect_uri: "https://example.com/cb" }),
+    });
+    expect(patched.status, await patched.clone().text()).toBe(200);
+    const widened = await putAccess(plain, { ...WHOLE_ORG }, headers);
+    expect(widened.status, await widened.clone().text()).toBe(403);
+    expect(await clientRow(plain)).toMatchObject({ allTeamSpaces: false });
+  });
+
+  it("is governed by an organization administrator who also governs the home of a team integration", async () => {
+    const client = await seedClient("team");
+    const res = await putAccess(client, { ...WHOLE_ORG });
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(await clientRow(client)).toMatchObject({ allTeamSpaces: true });
   });
 });
 

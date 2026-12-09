@@ -2,17 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * 0071 — prepare the data drizzle `0130` reshapes: a personal space no longer receives an offer, it
+ * 0071 — prepare the data drizzle `0131` reshapes: a personal space no longer receives an offer, it
  * derives its reach from its owner's team spaces, so an offer reaching no team space has nothing
  * left to reach. Run with this release's image (or checkout), app stopped, `pg_dump` taken,
- * against a database at `0129` (or `0128`), BEFORE `0130`: that migration refuses to apply while an
+ * against a database at `0129` (or `0128`), BEFORE `0131`: that migration refuses to apply while an
  * offer reaches no team space. Such rows only exist on databases that ran main between #2573 and
  * this change (staging, dev); none in production. Upgrade order: scripts/migration/README.md,
  * "0071".
  *
  *   set -a && . ./.env && set +a && bun scripts/migration/0071-drop-personal-only-offers.ts [--apply]
  *
- * Dry run by default; a second `--apply`, or a run past `0130`, writes nothing. One transaction:
+ * Dry run by default; a second `--apply`, or a run past `0131`, writes nothing. One transaction:
  * every `org_package_offers` row with `all_team_spaces = false` is deleted, the withdrawal the
  * platform writes for an offer: `package.access_changed` in the package's home (the organization
  * for a system package) by the `system` actor, `after.reason: personal_axis_retired`, plus
@@ -49,7 +49,7 @@ export async function runDropPersonalOnlyOffers(options: {
       await tx.execute("SET LOCAL lock_timeout = '5s'");
       await tx.execute("SET LOCAL statement_timeout = '300s'");
 
-      // `0130` drops `all_personal_spaces`: its absence says `0130` is applied.
+      // `0131` drops `all_personal_spaces`: its absence says `0131` is applied.
       const [schema] = toRows<{ has_axis: boolean }>(
         await tx.execute(sql`SELECT EXISTS (SELECT 1 FROM information_schema.columns
           WHERE table_schema = current_schema() AND table_name = 'org_package_offers'
@@ -106,7 +106,7 @@ export async function runDropPersonalOnlyOffers(options: {
   }
   out(
     noop
-      ? "0071: nothing to do — drizzle 0130 is applied (`org_package_offers.all_personal_spaces` is gone)."
+      ? "0071: nothing to do — drizzle 0131 is applied (`org_package_offers.all_personal_spaces` is gone)."
       : "0071: APPLIED — committed.",
   );
   return { noop, dropped };

@@ -364,7 +364,7 @@ describe("0069 — prepare the space reach", () => {
     );
   }, 60_000);
 
-  it("then drizzle 0126–0130 apply, the boot guard refuses until 0070 has settled the team axis and the former space tier", async () => {
+  it("then drizzle 0126–0131 apply, the boot guard refuses until 0070 has settled the team axis and the former space tier", async () => {
     const dataDir = await floorDatabase(FLOOR, FIXTURE);
     run(dataDir, true);
     await migrateEmbedded(dataDir, RELEASE);
@@ -378,7 +378,7 @@ describe("0069 — prepare the space reach", () => {
       { id: ORG_ADOPTION, space_id: null, all_personal_spaces: true, all_team_spaces: true },
       { id: TEAM_CLIENT, space_id: TEAM, all_personal_spaces: true, all_team_spaces: true },
     ]);
-    // `0130` drops the personal axis; no offer reaches no team space, so it applies.
+    // `0131` drops the personal axis; no offer reaches no team space, so it applies.
     await migrateEmbeddedToHead(dataDir);
     const CLIENTS = `SELECT id, space_id, all_team_spaces FROM integration_oauth_clients ORDER BY id`;
     expect(await query(dataDir, CLIENTS)).toEqual([
@@ -428,6 +428,7 @@ describe("0069 — prepare the space reach", () => {
         dataDir,
         `SELECT resource_id, before, after FROM audit_events
          WHERE action IN ('package.access_changed', 'integration.connection.access_changed')
+           AND after->>'reason' IS DISTINCT FROM 'upgrade_row_stands_on_offer'
          ORDER BY resource_id`,
       ),
     ).toEqual([

@@ -71,6 +71,15 @@ interface ActivationCell {
   deactivate: ActivationVerdict;
 }
 
+type PackageAccessAction = "set_axis" | "choose_spaces";
+
+function accessActions(setAxis: boolean, chooseSpaces: boolean): PackageAccessAction[] {
+  return [
+    ...(setAxis ? (["set_axis"] as const) : []),
+    ...(chooseSpaces ? (["choose_spaces"] as const) : []),
+  ];
+}
+
 interface LibraryPackage {
   id: string;
   type: string;
@@ -80,18 +89,17 @@ interface LibraryPackage {
   home_space_id: string | null;
   home_writable: boolean;
   home_deletable: boolean;
-  home_shareable: boolean;
   /**
    * Its whole access as `PUT …/access` takes it: the offer and the team spaces it is placed in one
    * by one, those that route lets the caller name.
    */
   access: ReachAccessWire;
   /**
-   * Whether THIS caller may change the offer's axes (`PUT …/access`). An axis turned on also needs a
-   * published version for a homed package: with an offer and nothing published, only a narrowing
-   * passes (a widening is `409 package_has_no_version`).
+   * What THIS caller may change through `PUT …/access`: `set_axis` the offer's team axis (turned
+   * on it also needs a published version for a homed package: with an offer and nothing published, only
+   * a narrowing passes, a widening is `409 package_has_no_version`), `choose_spaces` its `space_ids`.
    */
-  org_offerable: boolean;
+  allowed_actions: PackageAccessAction[];
   /** Active in every space by the deployment's default: an offer would change nothing. */
   active_by_default: boolean;
   placements: Placement[];
@@ -343,8 +351,10 @@ async function readPackageLibrary(
       source: row.source,
       // ONE contract for the home group, computed server-side (RBAC spec §6.9,
       // §6.10): the home's id only when this caller reaches that space, and the
-      // write, delete and share verdicts themselves.
-      ...home,
+      // write and delete verdicts; the share verdict is `choose_spaces` below.
+      home_space_id: home.home_space_id,
+      home_writable: home.home_writable,
+      home_deletable: home.home_deletable,
       access: reachAccessWire({
         allTeamSpaces: isOffered,
         spaceIds: [...(rowsBySpace ?? [])]
@@ -359,11 +369,14 @@ async function readPackageLibrary(
       // The axis rule of `PUT …/access`: the role and ceiling (`callerMayOffer`), the home's
       // `share` (`home_shareable`) and, before a homed package's offer reaches a new kind of
       // space, a published version; a system package already active by default takes no new offer.
-      org_offerable:
+      // The spaces need the home's `share` alone.
+      allowed_actions: accessActions(
         callerMayOffer(c, type) &&
-        (row.source === "system"
-          ? isOffered || !activeByDefault
-          : home.home_shareable && (isOffered || published.has(row.id))),
+          (row.source === "system"
+            ? isOffered || !activeByDefault
+            : home.home_shareable && (isOffered || published.has(row.id))),
+        home.home_shareable,
+      ),
       active_by_default: activeByDefault,
       name: typeof m.display_name === "string" ? m.display_name : row.id,
       description: typeof m.description === "string" ? m.description : "",
@@ -416,7 +429,7 @@ export async function packageAvailabilityIn(
   return {
     ...here,
     access: entry.access,
-    org_offerable: entry.org_offerable,
+    allowed_actions: entry.allowed_actions,
     active_by_default: entry.active_by_default,
   };
 }

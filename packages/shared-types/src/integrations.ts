@@ -41,7 +41,13 @@ export interface IntegrationSummary {
   block_user_connections?: boolean;
 }
 
-/** Where a connection is usable: its whole org, or the one space whose OAuth client minted it. */
+/**
+ * Whether a connection row belongs to the organization or to one space, fixed when it is created.
+ * `org`: a member's own connection; it serves its owner in each space its minting OAuth client
+ * reaches, and other members where it is shared, always within that reach. `space`: owned by an
+ * end user or created by a delegated credential (API key, third-party token); it lives in its
+ * `spaceId` alone.
+ */
 export const CONNECTION_SCOPES = ["org", "space"] as const;
 export type ConnectionScope = (typeof CONNECTION_SCOPES)[number];
 

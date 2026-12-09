@@ -21,7 +21,7 @@ import { getTestApp } from "../../helpers/app.ts";
 import { expectProblem } from "../../helpers/assertions.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, createTestOrg, type TestContext } from "../../helpers/auth.ts";
-import { seedPackage, seedSpace } from "../../helpers/seed.ts";
+import { seedPackage, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
 import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
 import { db } from "@appstrate/db/client";
 import {
@@ -357,6 +357,8 @@ describe("module auth strategy pipeline", () => {
       type: "integration",
       source: "local",
     });
+    // Switched on at home: a credential pinned to the space lists only what the space runs.
+    await seedSpacePackage(opts.spaceId, opts.integrationId);
     const [row] = await db
       .insert(integrationConnections)
       .values({

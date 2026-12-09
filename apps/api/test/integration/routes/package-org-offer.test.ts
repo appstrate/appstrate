@@ -191,7 +191,7 @@ async function libraryPlacement(p: Principal, packageId: string, type: string, s
       {
         id: string;
         access: Reach & { space_ids: string[] };
-        org_offerable: boolean;
+        allowed_actions: string[];
         placements: { space_id: string; via: string; state: string; shared_by: null }[];
       }[]
     >;
@@ -258,10 +258,14 @@ describe("PUT /api/packages/{scope}/{name}/access: who may offer", () => {
       headers,
     });
     expect(deleted.status, await deleted.clone().text()).toBe(204);
-    expect((await libraryPlacement(admin, AGENT, "agent", teamId))?.org_offerable).toBe(true);
+    expect((await libraryPlacement(admin, AGENT, "agent", teamId))?.allowed_actions).toContain(
+      "set_axis",
+    );
     expect((await offer(headers, AGENT)).status).toBe(200);
     expect((await withdraw(headers, AGENT)).status).toBe(200);
-    expect((await libraryPlacement(admin, AGENT, "agent", teamId))?.org_offerable).toBe(false);
+    expect((await libraryPlacement(admin, AGENT, "agent", teamId))?.allowed_actions).not.toContain(
+      "set_axis",
+    );
     await expectProblem(await offer(headers, AGENT), 409, { code: "package_has_no_version" });
   });
 
@@ -393,11 +397,12 @@ describe("the offer reach", () => {
   });
 
   it("refuses to place a package into a personal space: the personal space is derived (400 on space_ids)", async () => {
-    await expectProblem(
+    const refused = await expectProblem(
       await offer(admin.headers(teamId), AGENT, NOWHERE, [admin.personalSpaceId]),
       400,
-      { code: "invalid_request", param: "space_ids" },
+      { code: "validation_failed" },
     );
+    expect(refused.errors).toMatchObject([{ field: "space_ids[0]", code: "personal_space" }]);
     expect(await offerRows(AGENT)).toHaveLength(0);
     expect(await db.select().from(spacePackages)).toEqual([]);
   });
@@ -682,19 +687,23 @@ describe("the spaces chosen one by one", () => {
     ]);
   });
 
-  it("answers 404 for a space the caller cannot see, 400 for a personal space, 409 for the home, and writes nothing", async () => {
+  it("answers 404 for a space the caller cannot see, 400 on space_ids for a personal space or the home, and writes nothing", async () => {
     const headers = admin.headers(teamId);
     const hidden = await teamSpace("Hidden", "closed");
     const builder = await sharer("builder", await teamSpace("Seen"));
     await expectProblem(await offer(builder.headers(teamId), AGENT, NOWHERE, [hidden]), 404);
     await expectProblem(await offer(headers, AGENT, NOWHERE, ["spc_missing"]), 404);
-    await expectProblem(await offer(headers, AGENT, NOWHERE, [admin.personalSpaceId]), 400, {
-      code: "invalid_request",
-      param: "space_ids",
+    // A personal space and the home are fields problems of `space_ids`, as on the other two doors.
+    const personal = await expectProblem(
+      await offer(headers, AGENT, NOWHERE, [admin.personalSpaceId]),
+      400,
+      { code: "validation_failed" },
+    );
+    expect(personal.errors).toMatchObject([{ field: "space_ids[0]", code: "personal_space" }]);
+    const home = await expectProblem(await offer(headers, AGENT, NOWHERE, [teamId]), 400, {
+      code: "validation_failed",
     });
-    await expectProblem(await offer(headers, AGENT, NOWHERE, [teamId]), 409, {
-      code: "share_target_is_home",
-    });
+    expect(home.errors).toMatchObject([{ field: "space_ids[0]", code: "home_space" }]);
     expect(await db.select().from(spacePackages).where(eq(spacePackages.packageId, AGENT))).toEqual(
       [],
     );
@@ -853,10 +862,12 @@ describe("an offered package is placed and active where no row says otherwise", 
     const row = await libraryPlacement(member, AGENT, "agent", open);
     expect(row).toMatchObject({
       access: { ...EVERYWHERE, space_ids: [] },
-      org_offerable: false,
+      allowed_actions: expect.not.arrayContaining(["set_axis"]),
       placements: [{ space_id: open, via: "organization", state: "active", shared_by: null }],
     });
-    expect((await libraryPlacement(admin, AGENT, "agent", open))?.org_offerable).toBe(true);
+    expect((await libraryPlacement(admin, AGENT, "agent", open))?.allowed_actions).toContain(
+      "set_axis",
+    );
   });
 
   it("is not visible to another organization's spaces", async () => {
@@ -1133,17 +1144,14 @@ describe("a row created under the offer is a decision about the offer, not a pla
     await configure(optedOut, AGENT);
     await switchOff(optedOut);
 
+    const audited = async () => (await db.select().from(auditEvents)).length;
+    const auditedBefore = await audited();
     for (const spaceId of [optedOut, running]) {
       await expectProblem(await shareTo(spaceId), 409, { code: "space_covered_by_axis" });
     }
     expect(await rowIn(optedOut, AGENT)).toMatchObject({ enabled: false, placedByOffer: true });
     expect(await rowIn(running, AGENT)).toBeUndefined();
-    expect(
-      await db
-        .select()
-        .from(auditEvents)
-        .where(and(eq(auditEvents.action, "package.shared"), eq(auditEvents.resourceId, AGENT))),
-    ).toEqual([]);
+    expect(await audited()).toBe(auditedBefore);
   });
 
   it("does not list an offer row as a share, and reports it via organization", async () => {

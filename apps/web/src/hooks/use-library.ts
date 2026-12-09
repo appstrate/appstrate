@@ -18,9 +18,8 @@ import type { ReachAccess } from "../lib/reach-axes";
 import {
   activationGate,
   audienceAsked,
-  catalogueDeeds,
-  mayOpenAudience,
   offerUnset,
+  revokableHere,
   runsIn,
   type ActivationGate,
 } from "../lib/catalogue-gates";
@@ -255,8 +254,8 @@ export function libraryRow(
 }
 
 /**
- * What `/api/library` says to the reader across spaces: `audience`, « Gérer l'accès… » is theirs
- * (`mayOpenAudience`, the one criterion of the page's menu and its availability card);
+ * What `/api/library` says to the reader across spaces: `row`, the package's library entry (for
+ * `mayOpenAudience`, the one criterion of the page's menu and its availability card);
  * `activatable`, somewhere it does not run they may switch it on; `activatableIn` and
  * `deactivatableIn`, the spaces a switch acts in at once (one where activating asks the audience
  * first is « Accès »'s, {@link audienceAsked}). `enabled: false` reads nothing: all are empty.
@@ -269,7 +268,7 @@ export function usePackageAcrossSpaces(packageId: string, { enabled = true } = {
     row ? (spaces ?? []).filter((space) => switches(row, space.id)) : [];
   return {
     loading: isLoading,
-    audience: !!row && mayOpenAudience(row),
+    row,
     activatable:
       !!row &&
       row.activation.some(
@@ -297,7 +296,7 @@ export function usePackagePlacement(packageId: string, { enabled = true } = {}) 
   const row = enabled ? libraryRow(data, packageId) : undefined;
   return {
     deactivatable: !!row && !!here && runsIn(row, here) && activationGate(row, here, false).allowed,
-    removable: !!row && catalogueDeeds(row, here).revokeHere,
+    removable: !!row && revokableHere(row, here),
     setActive: (spaceId: string, active: boolean, options?: { onSuccess?: () => void }) =>
       setActive.mutate({ spaceId, packageId, active }, options),
     pending: setActive.isPending,

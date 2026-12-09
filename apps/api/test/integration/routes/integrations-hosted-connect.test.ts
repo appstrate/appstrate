@@ -21,7 +21,7 @@ import {
   authHeaders,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedApiKey, seedPackage, seedSpace } from "../../helpers/seed.ts";
+import { seedApiKey, seedPackage, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
@@ -1147,6 +1147,8 @@ describe("me/connections/:id/handoff — the teardown half, derived", () => {
         createdBy: ctx.user.id,
         scopes,
       });
+      // An org-level row reaches a credential confined to a space only where its integration runs.
+      await seedSpacePackage(ctx.defaultSpaceId, SSH_ID);
 
       expect(await handoffAs(connection.id, { Authorization: `Bearer ${foreign.rawKey}` })).toEqual(
         [],

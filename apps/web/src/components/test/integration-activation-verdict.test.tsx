@@ -62,6 +62,7 @@ function cardFor(verdict: "allowed" | "not_shareable" | "forbidden" | null): str
         integration: [
           {
             id: "@acme/gmail",
+            allowed_actions: [],
             placements: [],
             activation: verdict
               ? [{ spaceId: SPACE_ID, activate: verdict, deactivate: verdict }]

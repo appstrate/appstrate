@@ -13,7 +13,8 @@ for the whole instance. An agent package carries no memory or CPU request.
 | `l`  | 4096 MiB | 2 vCPU |
 | `xl` | 8192 MiB | 4 vCPU |
 
-Memory and CPU come as a pair. An agent with no size configured runs at `m`.
+Memory and CPU come as a pair. An agent with no size configured in its space
+runs at the organization's size for that agent, and at `m` when there is none.
 
 ## Choosing a size for an agent
 
@@ -21,7 +22,11 @@ The size is a setting of the agent in a space, stored next to its model and
 proxy overrides. In the web app, open the agent's **Settings** tab and pick a
 value in the **Run size** section. Sizes
 above the instance ceiling are shown but cannot be selected, and **Default**
-clears the choice. It needs the `agents:configure` permission in the space.
+clears the choice, which then follows the organization. It needs the
+`agents:configure` permission in the space. In **Tous les espaces**, the same
+section sets the organization's size, which every space that chooses none
+inherits; it needs `org-agents:configure` (`PATCH
+/api/org-packages/{scope}/{name}/settings`, `run_size`).
 
 The API has a per-agent endpoint, which works the same way as the proxy
 setting. It needs `agents:read` to read and `agents:configure` to write. An API key is bound to
@@ -42,21 +47,25 @@ Both answer with the same body:
 ```json
 {
   "run_size": "l",
-  "effective_size": "l",
+  "in_force": { "value": "l", "source": "space" },
   "default_size": "m",
   "applied": true,
   "sizes": [
-    { "size": "s", "memory_mb": 1024, "cpu": 1, "allowed": true },
-    { "size": "m", "memory_mb": 2048, "cpu": 2, "allowed": true },
-    { "size": "l", "memory_mb": 4096, "cpu": 2, "allowed": true },
-    { "size": "xl", "memory_mb": 8192, "cpu": 4, "allowed": true }
+    { "size": "s", "memory_mb": 1024, "cpu": 1, "allowed": true, "held_size": "s" },
+    { "size": "m", "memory_mb": 2048, "cpu": 2, "allowed": true, "held_size": "m" },
+    { "size": "l", "memory_mb": 4096, "cpu": 2, "allowed": true, "held_size": "l" },
+    { "size": "xl", "memory_mb": 8192, "cpu": 4, "allowed": true, "held_size": "xl" }
   ]
 }
 ```
 
-`run_size` is the stored choice (`null` is the default). `effective_size` is
-the size a run launched now gets: the stored size, or the default, held under
-the ceiling. `default_size` is the size a run gets on this instance when
+`run_size` is the space's stored choice (`null` inherits the organization's
+size, else the default). The organization's own choice is read in the
+`organization` object of the answer. `in_force` is
+the size a run launched now gets and where it comes from (`source`: `space`,
+`organization` or `default`): the stored size, or the default, held under the
+ceiling. A size's `held_size` is what a run configured at it gets (itself, or
+the largest size the ceiling allows). `default_size` is the size a run gets on this instance when
 nothing is stored: `m`, or the ceiling when the ceiling is below `m`.
 `applied` is `false` when the instance's execution backend applies no memory or
 CPU allocation (the `process` backend, see [Backend behavior](#backend-behavior)):
@@ -64,7 +73,7 @@ the size is stored but changes nothing, and the web app says so in the **Run
 size** section. `sizes` lists every size, smallest first, with the memory and CPU a run of that
 size gets on this instance (CPU held under the backend's own maximum), and
 `allowed` tells whether the size is within the ceiling. `PUT` with `{"run_size":null}` clears
-the setting, and a size above the ceiling is refused with a 400 that names
+the space's setting, and a size above the ceiling is refused with a 400 that names
 `run_size`.
 
 `PATCH /api/spaces/{id}/packages/{scope}/{name}` accepts `run_size` too and
@@ -91,13 +100,17 @@ Unknown keys or invalid values fail API boot instead of being ignored.
 - A stored size that ends up above the ceiling (the operator lowered it) keeps
   its value, and its runs get the ceiling's size.
 - A ceiling below `m` also holds agents with no configured size.
+- Upgrading from a release that set `agent_memory_ceiling_mb` or
+  `agent_cpu_ceiling` in `PLATFORM_RUN_LIMITS`: remove them (the instance refuses
+  to boot while they are present) and set `max_run_size`. On a Docker host with
+  one vCPU, set `max_run_size` to `s`.
 
 ## Effective allocation
 
 Appstrate resolves each run once:
 
 ```text
-size   = min(configured size or m, max_run_size)
+size   = min(space size ?? organization size ?? m, max_run_size)
 memory = the size's memory
 CPU    = min(the size's CPU, backend CPU maximum when applicable)
 ```

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `0130_personal_reach_derived.sql` on the chain through `0129`. It refuses (and applies nothing)
+ * `0131_personal_reach_derived.sql` on the chain through `0130`. It refuses (and applies nothing)
  * while an offer reaches no team space, naming script `0071`. Otherwise `org_package_offers` loses
  * both axis columns and its CHECK (presence of the row is the offer), `integration_oauth_clients`
  * loses `all_personal_spaces`, and the default and auto-provisioned CHECKs read `all_team_spaces`
@@ -12,11 +12,11 @@ import { expect, it } from "bun:test";
 import type { PGlite } from "@electric-sql/pglite";
 import { journalPGlite } from "../helpers/journal.ts";
 
-const FLOOR = "0129_org_package_settings";
+const FLOOR = "0130_drop_connection_shared_space_ids";
 const migration = async () =>
   (
     await Bun.file(
-      new URL("../../../../packages/db/drizzle/0130_personal_reach_derived.sql", import.meta.url),
+      new URL("../../../../packages/db/drizzle/0131_personal_reach_derived.sql", import.meta.url),
     ).text()
   ).replaceAll("--> statement-breakpoint", "");
 
@@ -31,10 +31,10 @@ async function refusal(
   }
 }
 
-const org = "01300000-0000-4000-a000-000000000001";
+const org = "01310000-0000-4000-a000-000000000001";
 const FIXTURE = `
   INSERT INTO organizations (id,name,slug) VALUES ('${org}','Fixtures','fixtures');
-  INSERT INTO spaces (id, org_id, name, is_default) VALUES ('spc_0130_home', '${org}', 'Home', true);
+  INSERT INTO spaces (id, org_id, name, is_default) VALUES ('spc_0131_home', '${org}', 'Home', true);
   INSERT INTO packages (id,type) VALUES ('@offer/a','skill'), ('@offer/b','skill'), ('@ioc/gmail','integration');
 `;
 const offer = (pkg: string, personal: boolean, team: boolean) =>

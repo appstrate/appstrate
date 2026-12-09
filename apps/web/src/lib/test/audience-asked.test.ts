@@ -23,7 +23,7 @@ describe("whether an activation asks the audience first", () => {
 
   it("never asks a reader who may not offer, nor for a package with an audience or a default", () => {
     for (const item of [
-      pkg({ org_offerable: false }),
+      pkg({ allowed_actions: [] }),
       pkg({ access: { all_team_spaces: true, space_ids: [] } }),
       pkg({ active_by_default: true }),
     ]) {

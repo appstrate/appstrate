@@ -3,7 +3,7 @@
 /**
  * Script `0071` on a database at drizzle `0129` (main before the personal axis was retired): it
  * deletes the offers reaching no team space, audited as a withdrawal, and leaves the others; until
- * it has run, drizzle `0130` refuses and applies nothing, then applies. A dry run and a second
+ * it has run, drizzle `0131` refuses and applies nothing, then applies. A dry run and a second
  * `--apply` write nothing.
  */
 
@@ -20,7 +20,7 @@ import {
 
 const SCRIPT = new URL("../migration/0071-drop-personal-only-offers.ts", import.meta.url).pathname;
 const FLOOR = "0129_org_package_settings";
-const RELEASE = "0130_personal_reach_derived";
+const RELEASE = "0131_personal_reach_derived";
 
 const ORG = "e0000000-0000-4000-8000-000000000071";
 const OWNER = "usr_0071_owner";
@@ -69,7 +69,7 @@ describe("0071 — drop the offers reaching no team space", () => {
     expect(await query(dataDir, "SELECT 1 FROM audit_events")).toHaveLength(0);
   });
 
-  it("drizzle 0130 refuses until --apply has deleted them, audited; a second --apply writes nothing", async () => {
+  it("drizzle 0131 refuses until --apply has deleted them, audited; a second --apply writes nothing", async () => {
     const dataDir = await prepared();
     const refused = await migrateEmbedded(dataDir, RELEASE).catch((e: unknown) => e);
     expect(refusal(refused)).toContain(
@@ -142,7 +142,7 @@ describe("0071 — drop the offers reaching no team space", () => {
     expect(again).toContain("offers deleted: 0");
     expect(await query(dataDir, "SELECT 1 FROM audit_events")).toHaveLength(4);
 
-    // `0130` now applies: the axis columns are gone, presence of the row is the offer.
+    // `0131` now applies: the axis columns are gone, presence of the row is the offer.
     await migrateEmbeddedToHead(dataDir);
     expect(
       await query(
@@ -158,14 +158,14 @@ describe("0071 — drop the offers reaching no team space", () => {
     expect(await query(dataDir, OFFERS)).toEqual([{ package_id: BOTH }, { package_id: TEAMS }]);
   });
 
-  it("on a database past drizzle 0130 says so and writes nothing", async () => {
+  it("on a database past drizzle 0131 says so and writes nothing", async () => {
     const dataDir = await prepared();
     await migrateEmbedded(dataDir, FLOOR);
     run(dataDir, true);
     await migrateEmbeddedToHead(dataDir);
     const lines = run(dataDir, true);
     expect(lines.at(-1)).toBe(
-      "0071: nothing to do — drizzle 0130 is applied (`org_package_offers.all_personal_spaces` is gone).",
+      "0071: nothing to do — drizzle 0131 is applied (`org_package_offers.all_personal_spaces` is gone).",
     );
   });
 });

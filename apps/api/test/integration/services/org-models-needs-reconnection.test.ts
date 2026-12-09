@@ -200,7 +200,7 @@ describe("org-models — dead OAuth credential is listed, not hidden", () => {
       .where(eq(organizations.id, ctx.orgId));
 
     // The org default must not cascade on to the system default.
-    const err = await resolveModel(ctx.orgId, "@acme/agent", null, null).catch((e: unknown) => e);
+    const err = await resolveModel(ctx.orgId, "@acme/agent", [], null).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).status).toBe(409);
     expect((err as ApiError).code).toBe("model_provider_unregistered");

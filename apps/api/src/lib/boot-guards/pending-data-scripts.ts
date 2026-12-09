@@ -66,55 +66,6 @@ export const SPACE_REACH_ROWS = {
  */
 export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
   {
-    script: "scripts/migration/0011-oauth-clients-self-service-fold.sql",
-    after: "0057",
-    // `pg_input_is_valid` included: a row whose `metadata` text is not JSON is one the fold
-    // deliberately skips.
-    pending: (database) =>
-      count(
-        database,
-        sql`
-      SELECT count(*)::int AS pending
-      FROM oauth_clients
-      WHERE self_service = false
-        AND metadata IS NOT NULL
-        AND pg_input_is_valid(metadata, 'jsonb')
-        AND metadata::jsonb ->> 'selfService' = 'true'
-    `,
-      ),
-    consequence:
-      "Security control off: oauth clients carry the metadata key `selfService` while their " +
-      "`self_service` column is still false (migration 0057 applied, the fold not). Until it runs, " +
-      "/oauth2/token reads those self-registered (DCR/CIMD) clients as operator-provisioned and " +
-      "stops confining their tokens to a single protected resource — each one may bind a token to " +
-      "the whole platform audience and act across the REST API with the connecting user's full " +
-      "authority.",
-    removeWhen:
-      "the PR that records `0011` as run: delete this entry, its test case and the README note.",
-  },
-  {
-    script: "scripts/migration/0044-connection-shares.ts",
-    after: "0089",
-    // EXACTLY the `WHERE` with which `0044` empties the column: a target space it skips (deleted,
-    // or of another organization) is emptied all the same. A fresh install never writes the column.
-    pending: (database) =>
-      count(
-        database,
-        sql`
-      SELECT count(*)::int AS pending
-      FROM integration_connections
-      WHERE cardinality(shared_space_ids) > 0
-    `,
-      ),
-    consequence:
-      "Connection shares not copied: connections still hold space ids in " +
-      "integration_connections.shared_space_ids (migration 0089 applied, `0044` not). Until it " +
-      "runs, every one of those shares is invisible: the spaces they reach lose the connection, " +
-      "and each schedule naming one is disabled at its next fire.",
-    removeWhen:
-      "the release that drops `integration_connections.shared_space_ids`: delete this entry and its test case.",
-  },
-  {
     script: "scripts/migration/0048-fold-package-shares.ts",
     after: "0100",
     pending: (database) =>

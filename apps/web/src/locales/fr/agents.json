@@ -599,6 +599,7 @@
   "schedule.disabledReason.actor_left_org": "Cette planification a été désactivée automatiquement : son acteur a quitté l'organisation.",
   "schedule.disabledReason.connection_deleted": "Cette planification a été désactivée automatiquement : une connexion qu'elle utilisait a été supprimée. Choisissez à nouveau ses connexions avant de la réactiver.",
   "schedule.disabledReason.connection_unshared": "Cette planification a été désactivée automatiquement : une connexion qu'elle utilisait n'est plus partagée. Choisissez à nouveau ses connexions avant de la réactiver.",
+  "schedule.disabledReason.connection_out_of_client_reach": "Cette planification a été désactivée automatiquement : une connexion qu'elle utilisait n'est plus à la portée du client qui l'a créée. Choisissez à nouveau ses connexions avant de la réactiver.",
   "schedule.disabledReason.connection_set_unnamed": "Cette planification a été désactivée automatiquement : le choix de son acteur pour l'agent, l'épinglage admin ou le défaut de l'espace qui désignait ses connexions a été retiré. Choisissez ses connexions avant de la réactiver.",
   "schedule.disabledReason.connection_choice_invalid": "Cette planification a été désactivée automatiquement : lors d'un déclenchement, son choix de connexions a été refusé. Choisissez à nouveau ses connexions avant de la réactiver.",
   "schedule.disabledReason.package_removed": "Cette planification a été désactivée automatiquement : le package a été retiré de cet espace. Réactivez-la une fois l'agent de nouveau disponible ici.",

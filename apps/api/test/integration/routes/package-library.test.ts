@@ -63,7 +63,7 @@ interface LibraryRow {
   id: string;
   home_space_id: string | null;
   home_writable: boolean;
-  home_shareable: boolean;
+  allowed_actions: string[];
   placements: Placement[];
 }
 
@@ -159,7 +159,7 @@ describe("GET /api/library — the organization map", () => {
 
     expect(row.home_space_id).toBe(alphaId);
     expect(row.home_writable).toBe(true);
-    expect(row.home_shareable).toBe(true);
+    expect(row.allowed_actions).toContain("choose_spaces");
   });
 
   it("carries no `shared` section — the offer is on the row", async () => {
@@ -318,7 +318,7 @@ describe("GET /api/spaces/{id}/library — one space's page", () => {
     const row = rowOf(await spaceLibrary(owner(fresh), fresh), "agent", AGENT);
     expect(row).toBeDefined();
     expect(row!.placements).toEqual([]);
-    expect(row!.home_shareable).toBe(true);
+    expect(row!.allowed_actions).toContain("choose_spaces");
   });
 
   it("lists in a PERSONAL destination what its owner's teams run, as reached, never as a candidate", async () => {
@@ -502,7 +502,7 @@ describe("integrations take their state from the activation resolver", () => {
 });
 
 describe("the home trio travels with every row", () => {
-  it("answers `home_writable` and `home_shareable` per caller", async () => {
+  it("answers `home_writable` and the share verdict per caller", async () => {
     const viewer = await createTestUser();
     await addOrgMember(ctx.orgId, viewer.id, "guest");
     await seedSpaceMember({ spaceId: alphaId, userId: viewer.id, presetRole: "viewer" });
@@ -513,7 +513,9 @@ describe("the home trio travels with every row", () => {
     // A viewer reads the home and governs nothing in it — the pair is not one
     // boolean under two names.
     expect(row?.home_writable).toBe(false);
-    expect(row?.home_shareable).toBe(false);
+    expect(row?.allowed_actions).not.toContain("choose_spaces");
+    // The share verdict rides in `allowed_actions` alone.
+    expect(row).not.toHaveProperty("home_shareable");
     // The package still IS placed here, and the page says so.
     expect(placementOf(row, alphaId)).toMatchObject({ via: "home", state: "active" });
   });

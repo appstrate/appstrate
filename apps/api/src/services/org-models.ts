@@ -1326,20 +1326,31 @@ function buildResolvedModel(head: ModelHead, serving: ServingCredentials): Resol
   };
 }
 
-/** A resolved model and whether it is the one asked for (`fromExplicit`) or a cascade fallback. */
-export type ModelCascade = { model: ResolvedModel; fromExplicit: boolean } | null;
+/**
+ * A resolved model and the first candidate skipped as unavailable (`unavailableModelId`, `null`:
+ * the model is one of those asked for).
+ */
+export type ModelCascade = { model: ResolvedModel; unavailableModelId: string | null } | null;
 
+/**
+ * `candidates`: the models asked for, in order (a per-run override, the space's, the
+ * organization's: `PackageSettingsInForce.modelIds`). One that no longer loads is skipped to the
+ * NEXT candidate, then to the organization's default and the instance's.
+ */
 export async function resolveModelCascade(
   orgId: string,
   packageId: string,
-  modelId: string | null,
+  candidates: readonly string[],
   payerUserId: string | null,
 ): Promise<ModelCascade> {
-  // 1. Explicit override (agent column or per-run)
-  if (modelId) {
+  let unavailableModelId: string | null = null;
+  // 1. Explicit candidates (per-run, space, organization for this package)
+  for (const modelId of candidates) {
+    if (!modelId) continue;
     const result = await loadModel(orgId, modelId, payerUserId);
-    if (result) return { model: result, fromExplicit: true };
-    logger.warn("Agent model override not found, falling through to org default", {
+    if (result) return { model: result, unavailableModelId };
+    unavailableModelId ??= modelId;
+    logger.warn("Model not usable, falling through to the next candidate", {
       packageId,
       modelId,
     });
@@ -1351,14 +1362,14 @@ export async function resolveModelCascade(
   const pointer = await defaultModel.getDefaultId(orgId);
   if (pointer) {
     const resolved = await loadModel(orgId, pointer, payerUserId);
-    if (resolved) return { model: resolved, fromExplicit: false };
+    if (resolved) return { model: resolved, unavailableModelId };
   }
 
   // 3. System default.
   for (const [id, def] of getSystemModels()) {
     if (def.isDefault && def.enabled !== false) {
       const model = await loadModel(orgId, id, null);
-      if (model) return { model, fromExplicit: false };
+      if (model) return { model, unavailableModelId };
     }
   }
 
@@ -1369,10 +1380,10 @@ export async function resolveModelCascade(
 export async function resolveModel(
   orgId: string,
   packageId: string,
-  modelId: string | null,
+  candidates: readonly string[],
   payerUserId: string | null,
 ): Promise<ResolvedModel | null> {
-  return (await resolveModelCascade(orgId, packageId, modelId, payerUserId))?.model ?? null;
+  return (await resolveModelCascade(orgId, packageId, candidates, payerUserId))?.model ?? null;
 }
 
 /**
@@ -1689,7 +1700,9 @@ export async function generationForModelPatch(
   // Reject unknown/cross-org ids like run and schedule overrides do; null clears.
   const explicitModel =
     modelId !== undefined ? await assertExplicitModelExists(orgId, modelId) : null;
-  const selectedModel = explicitModel ?? (await resolveModel(orgId, packageId, ownModelId, null));
+  const selectedModel =
+    explicitModel ??
+    (await resolveModel(orgId, packageId, ownModelId == null ? [] : [ownModelId], null));
   const written = sent ? validateGenerationOverride(sent, selectedModel, param) : generation;
   return (stored) =>
     written === undefined && modelId !== undefined && stored

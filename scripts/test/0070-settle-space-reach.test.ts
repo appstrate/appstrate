@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Script `0070` against the test database (the whole chain, through drizzle `0130`): an explicit
+ * Script `0070` against the test database (the whole chain, through drizzle `0131`): an explicit
  * team placement of an offered package becomes an offer row, a team share of a connection whose
  * team axis covers it is deleted, a client's former space tier becomes its reach (a personal former
  * space keeping only its integration's home), and the boot guard clears. The chain from beta.74's

@@ -177,7 +177,6 @@ column integration_connections.refresh_checked_at timestamp with time zone
 column integration_connections.refresh_failure_count integer not null default 0
 column integration_connections.requested_scopes text[] not null default '{}'::text[]
 column integration_connections.scopes_granted text[] not null default '{}'::text[]
-column integration_connections.shared_space_ids text[] not null default '{}'::text[]
 column integration_connections.space_id text
 column integration_connections.updated_at timestamp with time zone not null default now()
 column integration_connections.user_id text
@@ -664,6 +663,7 @@ column runs.resolved_integration_versions jsonb
 column runs.result jsonb
 column runs.run_number integer
 column runs.run_origin run_origin not null default 'platform'::run_origin
+column runs.run_size text
 column runs.runner_kind text
 column runs.runner_name text
 column runs.schedule_id text
@@ -876,7 +876,6 @@ constraint integration_connections integration_connections_all_team_spaces_org_s
 constraint integration_connections integration_connections_auth_key_valid CHECK ((auth_key ~ '^[a-z][a-z0-9_]*$'::text))
 constraint integration_connections integration_connections_end_user_id_end_users_id_fk FOREIGN KEY (end_user_id) REFERENCES end_users(id) ON DELETE CASCADE
 constraint integration_connections integration_connections_end_user_is_space CHECK (((end_user_id IS NULL) OR (space_id IS NOT NULL)))
-constraint integration_connections integration_connections_end_user_not_shared CHECK (((cardinality(shared_space_ids) = 0) OR (user_id IS NOT NULL)))
 constraint integration_connections integration_connections_integration_package_id_packages_id_fk FOREIGN KEY (integration_package_id) REFERENCES packages(id) ON DELETE CASCADE
 constraint integration_connections integration_connections_label_normalized CHECK (((label <> ''::text) AND (label !~ '^[ \u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]|[ \u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]$'::text) AND (label !~ '[\u0001-\u001F\u007F-\u009F\u00AD\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u2028\u2029\u202A-\u202E\u2060-\u206F\u3164\uFEFF\uFFA0\U000E0000-\U000E007F]'::text) AND ((char_length(label) + regexp_count(label, '[\U00010000-\U0010FFFF]'::text)) <= 80)))
 constraint integration_connections integration_connections_needs_reconnection_cause_valid CHECK (((needs_reconnection_cause IS NULL) OR (needs_reconnection_cause = ANY (ARRAY['refresh_token_revoked'::text, 'refresh_token_missing'::text, 'refresh_failures_exhausted'::text, 'unrefreshable'::text, 'credentials_undecryptable'::text]))))
@@ -886,7 +885,6 @@ constraint integration_connections integration_connections_origin_is_org CHECK (
 constraint integration_connections integration_connections_origin_space_org_fk FOREIGN KEY (origin_space_id, org_id) REFERENCES spaces(id, org_id) ON DELETE SET NULL (origin_space_id)
 constraint integration_connections integration_connections_pkey PRIMARY KEY (id)
 constraint integration_connections integration_connections_space_id_spaces_id_fk FOREIGN KEY (space_id) REFERENCES spaces(id) ON DELETE CASCADE
-constraint integration_connections integration_connections_space_shares_own CHECK (((space_id IS NULL) OR (shared_space_ids <@ ARRAY[space_id])))
 constraint integration_connections integration_connections_user_id_user_id_fk FOREIGN KEY (user_id) REFERENCES "user"(id) ON DELETE CASCADE
 constraint integration_oauth_client_spaces integration_oauth_client_spaces_pk PRIMARY KEY (client_id, space_id)
 constraint integration_oauth_client_spaces iocs_client_org_fk FOREIGN KEY (client_id, org_id) REFERENCES integration_oauth_clients(id, org_id) ON DELETE CASCADE
@@ -1111,6 +1109,7 @@ constraint runs runs_payer_iff_user_source CHECK (((NOT ((model_source)::text IS
 constraint runs runs_pkey PRIMARY KEY (id)
 constraint runs runs_proxy_route_has_model CHECK (((inference_route <> 'proxy'::inference_route) OR (model_id IS NOT NULL)))
 constraint runs runs_remote_has_no_platform_model CHECK (((run_origin = 'platform'::run_origin) OR ((model_source IS NULL) AND (model_id IS NULL) AND (inference_route IS NULL))))
+constraint runs runs_run_size_valid CHECK (((run_size IS NULL) OR (run_size = ANY (ARRAY['s'::text, 'm'::text, 'l'::text, 'xl'::text]))))
 constraint runs runs_schedule_id_package_schedules_id_fk FOREIGN KEY (schedule_id) REFERENCES package_schedules(id) ON DELETE SET NULL
 constraint runs runs_space_id_spaces_id_fk FOREIGN KEY (space_id) REFERENCES spaces(id) ON DELETE CASCADE
 constraint runs runs_user_id_user_id_fk FOREIGN KEY (user_id) REFERENCES "user"(id) ON DELETE SET NULL
@@ -1180,7 +1179,7 @@ enum package_source local,system
 enum package_type agent,skill,integration
 enum run_origin platform,remote
 enum run_status pending,running,success,failed,timeout,cancelled
-enum schedule_disabled_reason actor_invalid,actor_left_org,connection_deleted,connection_unshared,connection_set_unnamed,connection_choice_invalid,package_removed
+enum schedule_disabled_reason actor_invalid,actor_left_org,connection_deleted,connection_unshared,connection_set_unnamed,connection_choice_invalid,package_removed,connection_out_of_client_reach
 index CREATE INDEX account_user_id_idx ON public.account USING btree (user_id)
 index CREATE INDEX idx_api_keys_created_by ON public.api_keys USING btree (created_by)
 index CREATE INDEX idx_api_keys_org_id ON public.api_keys USING btree (org_id)
