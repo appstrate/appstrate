@@ -87,7 +87,7 @@ describe("the audience line", () => {
     const html = render(
       <OrgOfferRow
         item={pkg({
-          org_offerable: false,
+          allowed_actions: [],
           home_shareable: false,
           activation: [{ spaceId: "spc_b", activate: "allowed", deactivate: "forbidden" }],
         })}
@@ -101,7 +101,7 @@ describe("the audience line", () => {
     const html = render(
       <OrgOfferRow
         item={pkg({
-          org_offerable: false,
+          allowed_actions: [],
           home_shareable: false,
           home_writable: false,
           active_by_default: true,
@@ -113,7 +113,7 @@ describe("the audience line", () => {
     const switchable = render(
       <OrgOfferRow
         item={pkg({
-          org_offerable: false,
+          allowed_actions: [],
           home_shareable: false,
           active_by_default: true,
           activation: [{ spaceId: "spc_a", activate: "allowed", deactivate: "allowed" }],
@@ -127,7 +127,7 @@ describe("the audience line", () => {
   it("keeps « Modifier » on an existing offer of such a package, so it can be withdrawn", () => {
     const html = render(
       <OrgOfferRow
-        item={pkg({ access: EVERYONE, org_offerable: true, active_by_default: true })}
+        item={pkg({ access: EVERYONE, allowed_actions: ["set_axes"], active_by_default: true })}
       />,
     );
     expect(html).toContain(EDIT);
@@ -138,7 +138,7 @@ describe("the audience line", () => {
     const html = render(
       <OrgOfferRow
         item={pkg({
-          org_offerable: false,
+          allowed_actions: [],
           home_shareable: false,
           home_writable: false,
           access: EVERYONE,

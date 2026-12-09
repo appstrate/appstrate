@@ -44,7 +44,7 @@ const ORGANIZATION_BLOCK = {
 
 export const connectionAccessOperation = {
   description:
-    "Owner only. Replaces the whole access of the connection in one transaction (RFC 9110 PUT: both fields are required, the body is the complete state): `all_team_spaces` or the team spaces shared one by one (`space_ids`, sorted and unique). The two never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on withdraws every share, those the credential cannot name included. With the flag off, a share the credential cannot name, such as one in a space outside its binding, is outside what the body can say and stays. Turning `all_team_spaces` on requires an org-scoped member connection, a user principal, the organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling: it reaches every current team space and every future one (including personal spaces converted to teams). Turning it off narrows the owner's own consent and needs none of these: it leaves only `space_ids`. Each space added to `space_ids` needs what `PUT .../shares/{spaceId}` needs (a team space of the organization the owner reaches and the connection can serve, integrations:connect there, and integrations:configure where the integration blocks user connections). A space the change stops serving is refused with 409 `connection_pinned` while an admin pin or an org default of it names the connection; other actors' enabled schedules of that space naming it are disabled (`disabled_reason: connection_unshared`, jobs removed), and so are the owner's own, with the connection dropped from the owner's member pins there, when the owner's own use no longer reaches it there either. Personal spaces stay isolated. Idempotent: an identical body writes and audits nothing. Audited as `integration.connection.access_changed` in the connection's own space, or in the organization for an org-scoped connection (`after.leftSpaceIds`, `after.enteredSpaceIds`, and `after.disabledScheduleIds` when schedules were disabled), plus one `integration.connection.space_entered` / `space_left` in each space it began or stopped serving. Policy changes serialize on the organization row. Answers the access as stored; `space_ids` names only the spaces the credential can see.",
+    "Owner only. Replaces the whole access of the connection in one transaction (RFC 9110 PUT: both fields are required, the body is the complete state): `all_team_spaces` or the team spaces shared one by one (`space_ids`, sorted and unique). The two never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on withdraws every share, those the credential cannot name included. With the flag off, a share the credential cannot name, such as one in a space outside its binding, is outside what the body can say and stays. Turning `all_team_spaces` on requires an org-scoped member connection, a user principal, the organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling: it reaches every current team space and every future one (including personal spaces converted to teams). Turning it off narrows the owner's own consent and needs none of these: it leaves only `space_ids`. Each space added to `space_ids` needs what `PUT .../shares/{spaceId}` needs (a team space of the organization the owner reaches and the connection can serve, integrations:connect there, and integrations:configure where the integration blocks user connections). A space the change stops serving is refused with 409 `connection_pinned` while an admin pin or an org default of it names the connection; other actors' enabled schedules of that space naming it are disabled (`disabled_reason: connection_unshared`, jobs removed), and so are the owner's own, with the connection dropped from the owner's member pins there, when the owner's own use no longer reaches it there either. Personal spaces stay isolated: a `space_ids` entry that names a space the organization does not hold or the credential cannot name is a 404, one that names a personal space is `400 validation_failed` with a `space_ids[i]` problem coded `personal_space` (the same answers as the package and OAuth client doors). Idempotent: an identical body writes and audits nothing. Audited as `integration.connection.access_changed` in the connection's own space, or in the organization for an org-scoped connection (`after.leftSpaceIds`, `after.enteredSpaceIds`, and `after.disabledScheduleIds` when schedules were disabled), plus one `integration.connection.space_entered` / `space_left` in each space it began or stopped serving. Policy changes serialize on the organization row. Answers the access as stored; `space_ids` names only the spaces the credential can see.",
   requestBody: {
     required: true,
     content: {
@@ -59,9 +59,21 @@ export const connectionAccessOperation = {
         "application/json": { schema: { $ref: "#/components/schemas/TeamReachAccess" } },
       },
     },
-    "400": { $ref: "#/components/responses/ValidationError" },
-    "403": { $ref: "#/components/responses/Forbidden" },
-    "404": { $ref: "#/components/responses/NotFound" },
+    "400": {
+      $ref: "#/components/responses/ValidationError",
+      description:
+        "`validation_failed`: `space_ids` beside `all_team_spaces: true`, a repeated space, or a personal space (`space_ids[i]` coded `personal_space`); `invalid_share_target`: a connection confined to its own space cannot serve another.",
+    },
+    "403": {
+      $ref: "#/components/responses/Forbidden",
+      description:
+        "The caller is not the connection's owner; `integrations:connect` is missing in a space added, or user connections are blocked there at a level the caller does not lift; turning `all_team_spaces` on without the organization owner/admin role.",
+    },
+    "404": {
+      $ref: "#/components/responses/NotFound",
+      description:
+        "No connection with this id visible to the caller, or a `space_ids` entry that is not a space of the organization or that the credential cannot name.",
+    },
     "409": {
       description:
         "`connection_pinned`: an admin pin or an org default of a space the change stops serving names the connection; `end_user_connection_not_shareable`; `connection_owner_without_access`: the owner no longer reaches a space added; `client_reach_too_narrow`: the OAuth client that minted the connection does not reach a space of `space_ids` (`space_ids` of the problem lists them); `connection_modified_concurrently`: a reconnect replaced the connection's OAuth client while the change was judged (nothing written: reload and retry)",
@@ -1478,9 +1490,21 @@ export const connectionShareEndpoints = {
 
 /** The refusals of `PUT …/oauth-clients/{clientId}/access`. */
 const clientAccessErrors = {
-  "400": { $ref: "#/components/responses/ValidationError" },
-  "403": { $ref: "#/components/responses/Forbidden" },
-  "404": { $ref: "#/components/responses/NotFound" },
+  "400": {
+    $ref: "#/components/responses/ValidationError",
+    description:
+      "`validation_failed`: `space_ids` beside `all_team_spaces: true`, a repeated space, or a space chosen that is the integration's home (`space_ids[i]` coded `home_space`) or a personal space (`personal_space`); an access reaching no space for a platform integration (`access`, `reaches_no_space`); an auto-provisioned client.",
+  },
+  "403": {
+    $ref: "#/components/responses/Forbidden",
+    description:
+      "The caller does not govern the client: an organization axis on either side needs `org-integrations:configure` and the integration's governor; otherwise `integrations:configure` in the integration's home.",
+  },
+  "404": {
+    $ref: "#/components/responses/NotFound",
+    description:
+      "No client with this id that the caller sees: one reaching no space the caller sees (except for an organization administrator), one of an integration homed in another member's personal space (to an organization administrator too), or a `space_ids` entry that is not a space of the organization or that the caller cannot see.",
+  },
   "409": {
     description:
       "`default_client_in_use`: the client is the organization default and another client reaches every space. `connection_pinned`: a connection it minted is named by an admin pin or an org default of a space it would stop reaching.",
@@ -2354,20 +2378,21 @@ export const integrationsPaths = {
         "spaces chosen one by one (`space_ids`, sorted and unique). A space added there must be one the " +
         "caller sees: any other answers 404, as one that does not exist, before anything else is said " +
         "of it, as a package's `space_ids` does; a seen space is neither the integration's home, always " +
-        "reached, nor a personal space (400, field `spaceId`). A client of a platform integration has " +
+        "reached (400 `validation_failed`, `space_ids[i]` coded `home_space`), nor a personal space (the same, coded `personal_space`), as on the package and connection access doors. A client of a platform integration has " +
         "no home: an access reaching no space is refused (400 `validation_failed` on `access`). The team axis and the chosen spaces never stand " +
         "together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` " +
         "on `space_ids`), and turning the flag on clears every chosen space, those the caller cannot " +
         "see included. With the flag off, chosen spaces the caller cannot see are outside what the " +
         "body can say: they stay. " +
         "Permissions: an axis of the organization on either side (`all_personal_spaces` or " +
-        "`all_team_spaces`, set or removed) requires `org-integrations:configure`; otherwise " +
+        "`all_team_spaces`, set or removed) requires `org-integrations:configure` AND the integration's governance " +
+        "below (`integrations:configure` in its home; `org-integrations:configure` alone for a platform integration); otherwise " +
         "the integration's governance alone, chosen spaces included (no permission is asked in a " +
         "space added, only that the caller sees it): `integrations:configure` in the integration's home space, " +
         "`org-integrations:configure` for a platform integration. Narrowing withdraws: in each space " +
         "the client stops reaching, the connections it minted stop serving, their shares there are " +
         "withdrawn, every enabled schedule there naming one of them is disabled, its owner's " +
-        "included (`disabled_reason: connection_unshared`, overrides kept), and they leave their " +
+        "included (`disabled_reason: connection_out_of_client_reach`, overrides kept), and they leave their " +
         "owner's member pins there (an emptied pin is dropped); refused with 409 " +
         "`connection_pinned` while an admin pin or an org default of such a space names one of " +
         "them, and a space's choice naming the client is deleted there: widening it back restores none. Reaching every " +
@@ -2384,7 +2409,8 @@ export const integrationsPaths = {
         "reaching no space the caller sees answers 404, as one that does not exist, except to an " +
         "organization administrator (`org-integrations:configure`), who sees every client of the " +
         "organization: a client of a platform integration left reaching no space stays theirs to " +
-        "fix or delete.",
+        "fix or delete. A client of an integration homed in another member's personal space answers 404 " +
+        "to everyone but its owner, an organization administrator included.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

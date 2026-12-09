@@ -1808,7 +1808,21 @@ describe("Me API (/api/me)", () => {
       expect(
         (await put({ all_team_spaces: false, space_ids: [spaceB.id, spaceB.id] })).status,
       ).toBe(400);
-      expect((await put({ all_team_spaces: false, space_ids: ["spc_unknown"] })).status).toBe(400);
+      // A space that does not exist, as one the caller cannot name, is a 404; a personal space a
+      // field problem on `space_ids`, the same answers as the package and client doors.
+      expect((await put({ all_team_spaces: false, space_ids: ["spc_unknown"] })).status).toBe(404);
+      const mine = await seedSpace({
+        orgId: ctx.orgId,
+        name: "Mine",
+        ownerUserId: ctx.user.id,
+        visibility: "private",
+      });
+      const personal = await put({ all_team_spaces: false, space_ids: [mine.id] });
+      expect(personal.status).toBe(400);
+      expect(await personal.json()).toMatchObject({
+        code: "validation_failed",
+        errors: [{ field: "space_ids[0]", code: "personal_space" }],
+      });
 
       // The axis and a chosen space never stand together.
       const both = await put({ all_team_spaces: true, space_ids: [spaceB.id] });
@@ -1883,7 +1897,8 @@ describe("Me API (/api/me)", () => {
       }
       expect(await sharesOf(id)).toEqual([ctx.defaultSpaceId, spaceB.id].toSorted());
 
-      // One audit row per target, in the connection's org (a cookie session has no org context).
+      // The pair the access door writes, in the connection's org (a cookie session has no org context):
+      // one `space_entered` per target, and the change in the organization (the row has no home).
       const audits = await db
         .select({
           action: auditEvents.action,
@@ -1893,12 +1908,18 @@ describe("Me API (/api/me)", () => {
         })
         .from(auditEvents)
         .where(eq(auditEvents.resourceId, id));
-      const added = audits.filter((a) => a.action === "integration.connection.share_added");
+      const added = audits.filter((a) => a.action === "integration.connection.space_entered");
       expect(added.map((a) => (a.after as { spaceId: string }).spaceId).toSorted()).toEqual(
         [ctx.defaultSpaceId, spaceB.id].toSorted(),
       );
       // Each recorded in the space it opens.
       for (const a of added) expect(a.spaceId).toBe((a.after as { spaceId: string }).spaceId);
+      expect(
+        audits
+          .filter((a) => a.action === "integration.connection.access_changed")
+          .map((a) => a.spaceId),
+      ).toEqual([null, null]);
+      expect(audits.some((a) => a.action === "integration.connection.share_added")).toBe(false);
       expect(audits.every((a) => a.orgId === ctx.orgId)).toBe(true);
     });
 

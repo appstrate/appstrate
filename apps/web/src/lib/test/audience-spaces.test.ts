@@ -269,7 +269,7 @@ describe("what the library row says", () => {
   });
 
   it("projects the team spaces of an offer the reader may not change, and writes no access", () => {
-    const plan = planOf(pkg({ access: stands(TEAMS), org_offerable: false }), { choice: null });
+    const plan = planOf(pkg({ access: stands(TEAMS), allowed_actions: [] }), { choice: null });
     expect(plan.rows.map((entry) => entry.after)).toEqual(["viaOffer", "viaOffer", "viaOffer"]);
     expect(plan.steps).toEqual([]);
   });
@@ -353,7 +353,7 @@ describe("under « Tous les espaces d'équipe »", () => {
   it("offers no share for a team space a standing axis covers, to a reader who may not move it", () => {
     const covered = pkg({
       access: stands(TEAMS),
-      org_offerable: false,
+      allowed_actions: [],
       placements: [at(ON, "organization", "active"), at(OFF, "organization", "inactive")],
       activation: [],
     });
@@ -369,7 +369,7 @@ describe("under « Tous les espaces d'équipe »", () => {
   it("switches a space that turned the offer off back on, never naming it in the access", () => {
     const covered = pkg({
       access: stands(TEAMS),
-      org_offerable: false,
+      allowed_actions: [],
       placements: [at(OFF, "organization", "inactive")],
       activation: [may(OFF, "allowed", "allowed")],
     });

@@ -15,7 +15,7 @@ export function libraryItem(overrides: Partial<LibraryPackageItem> = {}): Librar
     home_deletable: true,
     home_shareable: true,
     access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
-    org_offerable: true,
+    allowed_actions: ["set_axes"],
     active_by_default: false,
     activation: [],
     placements: [{ space_id: "spc_a", via: "home", state: "active", shared_by: null }],

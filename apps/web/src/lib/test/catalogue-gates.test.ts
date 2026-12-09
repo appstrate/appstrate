@@ -45,7 +45,7 @@ function packageRow(
     home_writable: false,
     home_shareable: false,
     access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
-    org_offerable: false,
+    allowed_actions: [],
     active_by_default: false,
     home_deletable: false,
     placements,
@@ -292,7 +292,7 @@ describe("mayOpenAudience", () => {
 
   it("opens for a sharer or a reader who may set the offer, whatever the placement verdicts", () => {
     expect(mayOpenAudience(row({ home_shareable: true }))).toBe(true);
-    expect(mayOpenAudience(row({ org_offerable: true }))).toBe(true);
+    expect(mayOpenAudience(row({ allowed_actions: ["set_axes"] }))).toBe(true);
   });
 
   it("stays closed for a reader who may only edit the package: moving its home is no access deed", () => {
@@ -352,13 +352,17 @@ describe("audienceLineShown", () => {
     expect(audienceLineShown(packageRow("agent", [], { active_by_default: true }))).toBe(true);
   });
   it("is true where the reader may open « Accès »", () => {
-    expect(audienceLineShown(packageRow("agent", [], { org_offerable: true }))).toBe(true);
+    expect(audienceLineShown(packageRow("agent", [], { allowed_actions: ["set_axes"] }))).toBe(
+      true,
+    );
   });
 });
 
 describe("homeOpensAudience", () => {
   it("opens for each home verdict alone, and for none without one", () => {
-    expect(homeOpensAudience(packageRow("agent", [], { org_offerable: true }))).toBe(true);
+    expect(homeOpensAudience(packageRow("agent", [], { allowed_actions: ["set_axes"] }))).toBe(
+      true,
+    );
     expect(homeOpensAudience(packageRow("agent", [], { home_shareable: true }))).toBe(true);
     expect(homeOpensAudience(packageRow("agent", [], { home_writable: true }))).toBe(false);
     expect(homeOpensAudience(packageRow("agent", []))).toBe(false);
@@ -372,7 +376,7 @@ describe("catalogueAdd", () => {
   const running = [placement("spc_home", "home", "active")];
 
   it("asks the audience of an offerer while no offer is set: on a refusal, or before a first use", () => {
-    const offerer = { org_offerable: true };
+    const offerer = { allowed_actions: ["set_axes" as const] };
     expect(
       catalogueAdd(
         packageRow("agent", running, { ...offerer, activation: verdict("not_offered") }),
@@ -390,14 +394,17 @@ describe("catalogueAdd", () => {
   it("activates where the switch is allowed and the audience is settled or already in use", () => {
     expect(
       catalogueAdd(
-        packageRow("agent", running, { org_offerable: true, activation: verdict("allowed") }),
+        packageRow("agent", running, {
+          allowed_actions: ["set_axes"],
+          activation: verdict("allowed"),
+        }),
         "spc_new",
       ),
     ).toBe("activate");
     expect(
       catalogueAdd(
         packageRow("agent", [], {
-          org_offerable: true,
+          allowed_actions: ["set_axes"],
           access: { all_personal_spaces: false, all_team_spaces: true, space_ids: [] },
           activation: verdict("allowed"),
         }),

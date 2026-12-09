@@ -200,7 +200,7 @@ export function usePackageActions({
   const homeOpens =
     !!detail &&
     homeOpensAudience({
-      org_offerable: detail.availability?.org_offerable === true,
+      allowed_actions: detail.availability?.allowed_actions ?? [],
       home_shareable: detail.home_shareable,
     });
   const across = usePackageAcrossSpaces(packageId, {

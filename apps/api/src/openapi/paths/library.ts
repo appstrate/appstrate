@@ -61,7 +61,7 @@ const PACKAGES_EXAMPLE = {
       home_deletable: true,
       home_shareable: true,
       access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
-      org_offerable: true,
+      allowed_actions: ["set_axes", "choose_spaces"],
       active_by_default: false,
       placements: [
         {
@@ -104,7 +104,7 @@ const PACKAGES_EXAMPLE = {
       home_deletable: false,
       home_shareable: false,
       access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
-      org_offerable: false,
+      allowed_actions: [],
       active_by_default: true,
       placements: [
         {

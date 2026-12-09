@@ -57,20 +57,24 @@ export function runsIn(
   );
 }
 
+/** The reader may change the package's offer axes (`PUT …/access`, `set_axes`). */
+export const mayOffer = (pkg: { allowed_actions: readonly string[] }) =>
+  pkg.allowed_actions.includes("set_axes");
+
 /**
  * The reader may offer the package and nothing sets its audience yet: no offer, no deployment
  * default.
  */
 export const offerUnset = (
-  pkg: Pick<LibraryPackageItem, "access" | "org_offerable" | "active_by_default">,
-) => pkg.org_offerable && !hasOrgAxis(pkg.access) && !pkg.active_by_default;
+  pkg: Pick<LibraryPackageItem, "access" | "allowed_actions" | "active_by_default">,
+) => mayOffer(pkg) && !hasOrgAxis(pkg.access) && !pkg.active_by_default;
 
 /**
  * Whether activating `pkg` asks its audience first: the reader may offer it, no offer stands, and
  * the working space cannot take it alone or no space runs it yet.
  */
 export function audienceAsked(
-  pkg: Pick<LibraryPackageItem, "access" | "org_offerable" | "active_by_default">,
+  pkg: Pick<LibraryPackageItem, "access" | "allowed_actions" | "active_by_default">,
   gate: ActivationGate,
   orgRow: Pick<LibraryPackageItem, "placements"> | undefined,
 ): boolean {
@@ -103,7 +107,7 @@ export function mayRemoveFromSpace(
 
 type AudienceFacts = Pick<
   LibraryPackageItem,
-  "access" | "org_offerable" | "home_shareable" | "placements" | "activation"
+  "access" | "allowed_actions" | "home_shareable" | "placements" | "activation"
 >;
 
 /**
@@ -111,9 +115,9 @@ type AudienceFacts = Pick<
  * the organization offer or share the package.
  */
 export function homeOpensAudience(
-  pkg: Pick<LibraryPackageItem, "org_offerable" | "home_shareable">,
+  pkg: Pick<LibraryPackageItem, "allowed_actions" | "home_shareable">,
 ): boolean {
-  return pkg.org_offerable || pkg.home_shareable;
+  return mayOffer(pkg) || pkg.home_shareable;
 }
 
 /**
@@ -169,7 +173,7 @@ export function catalogueDeeds(
 export function catalogueAdd(
   pkg: Pick<
     LibraryPackageItem,
-    "access" | "org_offerable" | "active_by_default" | "activation" | "placements"
+    "access" | "allowed_actions" | "active_by_default" | "activation" | "placements"
   >,
   spaceId: string,
 ): "activate" | "audience" | null {

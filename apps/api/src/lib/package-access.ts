@@ -692,7 +692,7 @@ export function callerMayOffer(c: Context<AppEnv>, type: PackageType): boolean {
   return callerAdministersOrg(c) && ceilingAllows(c, packagePermission(type, "share"));
 }
 
-/** Which side's authority withdrew a placement — recorded on `package.unshared`. */
+/** Which side's authority withdrew a placement — recorded on the `package.access_changed` of the withdrawal. */
 export type PlacementRemovalAuthority = "home" | "recipient";
 
 /**

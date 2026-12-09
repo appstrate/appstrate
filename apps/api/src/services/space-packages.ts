@@ -53,6 +53,7 @@ import {
   placementReadFilter,
   placementRowJoin,
 } from "./package-placement.ts";
+import { oneSpaceAccessChange, type OneSpaceAccessChange } from "./package-org-offers.ts";
 import { getLatestVersionId } from "./package-versions.ts";
 import { assertRunSizeAllowed, describeRunSizes } from "./run-limits.ts";
 import {
@@ -305,6 +306,8 @@ export interface PackageActivation {
   created: boolean;
   /** Whether THIS call placed the package here through {@link placePackage}. */
   shared: boolean;
+  /** When {@link shared}: the package's access before and after this placement, for its audit. */
+  access?: OneSpaceAccessChange;
   /** Whether the package was ALREADY active here when the call arrived. */
   wasActive: boolean;
 }
@@ -395,9 +398,16 @@ export async function activatePackageWithin(
   }
 
   if (!opts?.placeAs) throw notFound(`Package '${packageId}' not found in this organization`);
+  const access = await oneSpaceAccessChange(tx, scope.orgId, pkg, scope.spaceId, "add");
   const placed = await placePackage(tx, pkg, scope.spaceId, { ...opts.placeAs, enabled: true });
   if (placed) {
-    return { placement: spacePackageWire(placed, pkg), created: true, shared: true, wasActive };
+    return {
+      placement: spacePackageWire(placed, pkg),
+      created: true,
+      shared: true,
+      wasActive,
+      access,
+    };
   }
   // A concurrent call placed it first: switch that row on, like any other.
   return switchOn(false, false);

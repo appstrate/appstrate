@@ -33,7 +33,7 @@ const AVAILABILITY = {
   state: "active",
   shared_by: { user_id: "u_2", name: "Ada" },
   access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
-  org_offerable: false,
+  allowed_actions: [],
   active_by_default: false,
 };
 
@@ -91,7 +91,7 @@ function renderOverview(
     spaceIds?: string[];
     detail?: IntegrationDetailWire;
     /** Offer overrides of the library entry the audience row reads; the availability repeats them. */
-    entry?: Partial<Pick<LibraryPackageItem, "access" | "org_offerable" | "active_by_default">>;
+    entry?: Partial<Pick<LibraryPackageItem, "access" | "allowed_actions" | "active_by_default">>;
   } = {},
 ): string {
   const queryClient = memberSpaceClient([
@@ -114,7 +114,7 @@ function renderOverview(
             home_space_id: "spc_b",
             home_writable: false,
             home_shareable: false,
-            org_offerable: false,
+            allowed_actions: [],
             placements: [],
             ...entry,
           }),
@@ -222,7 +222,7 @@ describe("the integration overview", () => {
       const none = renderOverview([]);
       expect(none).not.toContain(t("audience.label"));
       for (const patch of [
-        { org_offerable: true },
+        { allowed_actions: ["set_axes" as const] },
         { access: { all_personal_spaces: true, all_team_spaces: true, space_ids: [] } },
       ]) {
         const html = renderOverview([], { entry: patch });

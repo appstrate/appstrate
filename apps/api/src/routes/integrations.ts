@@ -178,7 +178,13 @@ import {
   updateIntegrationOAuthClient,
 } from "../services/oauth-clients.ts";
 import { reachAccessSchema, teamReachAccessSchema } from "../lib/reach-axes.ts";
-import { reachAccessFromBody, reachAccessWire } from "../services/space-reach.ts";
+import {
+  loadReachSpaces,
+  reachAccessFromBody,
+  reachAccessWire,
+  reachDiff,
+  type ReachAccess,
+} from "../services/space-reach.ts";
 import { resolveStrategy } from "../services/connect/registry.ts";
 import type {
   ConnectCompleteInput,
@@ -673,6 +679,36 @@ export function oauthClientListHandlers(
  * against the caller ({@link clientCaller}) by its integration's governance, and recorded under its
  * integration's home (the organization for a system integration), whatever space the request named.
  */
+/**
+ * The `space_entered` (a client created) or `space_left` (a client deleted) of each space its access
+ * reaches outside its home: the pair the whole-access door writes for the same transition.
+ */
+async function recordOAuthClientReach(
+  c: Context<AppEnv>,
+  client: { access: ReachAccess; integrationHomeSpaceId: string | null },
+  resourceId: string,
+  transition: "space_entered" | "space_left",
+): Promise<void> {
+  const none: ReachAccess = { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [] };
+  const reachable = (await loadReachSpaces(c.get("orgId"), db)).filter(
+    (space) => space.id !== client.integrationHomeSpaceId,
+  );
+  const [from, to] = transition === "space_entered" ? [none, client.access] : [client.access, none];
+  const diff = reachDiff(from, to, reachable);
+  const spaceIds = transition === "space_entered" ? diff.entered : diff.left;
+  if (spaceIds.length === 0) return;
+  await recordAuditsFromContext(
+    c,
+    spaceIds.map((spaceId) => ({
+      action: `integration.oauth_client.${transition}`,
+      resourceType: "integration",
+      resourceId,
+      after: { spaceId },
+      spaceIdOverride: spaceId,
+    })),
+  );
+}
+
 const oauthClientWriteHandlers = {
   async create(c: Context<AppEnv>) {
     const packageId = c.req.param("packageId")!;
@@ -707,6 +743,12 @@ const oauthClientWriteHandlers = {
       after: { ...auditedClient(client), ...client.access },
       spaceIdOverride: client.integrationHomeSpaceId,
     });
+    await recordOAuthClientReach(
+      c,
+      client,
+      `${packageId}#${authKey}#${client.id}`,
+      "space_entered",
+    );
     return c.json(await publicClient(c.get("orgId"), client, governor, seen), 201);
   },
 
@@ -761,6 +803,8 @@ const oauthClientWriteHandlers = {
         after: { ...change.client.access },
         left: change.left,
         entered: change.entered,
+        unnamedLeft: change.unnamedLeft,
+        unnamedEntered: change.unnamedEntered,
         disabledScheduleIds: change.disabledScheduleIds,
       });
     }
@@ -790,6 +834,12 @@ const oauthClientWriteHandlers = {
       after: { deletedConnections, disabledScheduleIds },
       spaceIdOverride: client.integrationHomeSpaceId,
     });
+    await recordOAuthClientReach(
+      c,
+      client,
+      `${packageId}#${client.auth_key}#${clientId}`,
+      "space_left",
+    );
     return c.body(null, 204);
   },
 };
@@ -2385,7 +2435,37 @@ export async function applyConnectionAccess(
   });
 }
 
-/** Both share doors; the share is recorded in the space it opens. */
+/**
+ * A one-space change of a connection's access, recorded as the whole-access door records it:
+ * `access_changed` in the connection's space (the organization for an org-scoped row) and
+ * `space_entered` / `space_left` in the space. The item doors refuse while `all_team_spaces` is on,
+ * so the axis stands off on both ends; the shares are read once the change is committed.
+ */
+async function recordConnectionSpaceChange(
+  c: Context<AppEnv>,
+  connection: { id: string; orgId: string; spaceId: string | null },
+  change: { spaceId: string; entered: boolean; disabledScheduleIds: readonly string[] },
+): Promise<void> {
+  const { spaceId, entered, disabledScheduleIds } = change;
+  const current = (await loadConnectionShares(db, [connection.id])).get(connection.id) ?? [];
+  const others = current.filter((id) => id !== spaceId);
+  const withSpace = [...others, spaceId].sort();
+  const [before, after] = entered ? [others, withSpace] : [withSpace, others];
+  await recordReachChange(c, {
+    prefix: "integration.connection",
+    resourceType: "integration_connection",
+    resourceId: connection.id,
+    orgId: connection.orgId,
+    homeSpaceId: connection.spaceId,
+    before: { allTeamSpaces: false, spaceIds: before },
+    after: { allTeamSpaces: false, spaceIds: after },
+    left: entered ? [] : [spaceId],
+    entered: entered ? [spaceId] : [],
+    disabledScheduleIds,
+  });
+}
+
+/** Both share doors; recorded as the whole-access door records a space it enters. */
 export async function applyConnectionShare(
   c: Context<AppEnv>,
   edit: ConnectionEdit,
@@ -2394,17 +2474,14 @@ export async function applyConnectionShare(
 ): Promise<void> {
   const { connection, added } = await shareConnection({ ...edit, connectionId, spaceId });
   if (!added) return;
-  await recordAuditFromContext(c, {
-    action: "integration.connection.share_added",
-    resourceType: "integration_connection",
-    resourceId: connectionId,
-    after: { spaceId },
-    orgIdOverride: connection.orgId,
-    spaceIdOverride: spaceId,
+  await recordConnectionSpaceChange(c, connection, {
+    spaceId,
+    entered: true,
+    disabledScheduleIds: [],
   });
 }
 
-/** Both withdrawal doors: drop disabled schedules' jobs; recorded in the space it closes. */
+/** Both withdrawal doors: drop disabled schedules' jobs; recorded as the whole-access door records a space it leaves. */
 export async function applyConnectionUnshare(
   c: Context<AppEnv>,
   edit: ConnectionEdit,
@@ -2418,15 +2495,9 @@ export async function applyConnectionUnshare(
   });
   await removeScheduleJobs(disabledScheduleIds);
   if (!removed) return;
-  await recordAuditFromContext(c, {
-    action: "integration.connection.share_removed",
-    resourceType: "integration_connection",
-    resourceId: connectionId,
-    after: {
-      spaceId,
-      ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
-    },
-    orgIdOverride: connection.orgId,
-    spaceIdOverride: spaceId,
+  await recordConnectionSpaceChange(c, connection, {
+    spaceId,
+    entered: false,
+    disabledScheduleIds,
   });
 }

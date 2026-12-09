@@ -90,7 +90,7 @@ import {
 import { spaceRoleReferenceSchema } from "@appstrate/core/permissions";
 import type { PackageType } from "@appstrate/core/validation";
 import type { SpaceSweepResult } from "@appstrate/shared-types";
-import { auditDiff, recordAuditFromContext } from "../services/audit.ts";
+import { auditDiff, recordAuditFromContext, recordReachChange } from "../services/audit.ts";
 import { runSizeSchema } from "../services/run-limits.ts";
 import { recordSharesRemoved } from "../services/connection-shares.ts";
 import { recordConvertedSpaceWithdrawal } from "../services/oauth-clients.ts";
@@ -849,12 +849,19 @@ export function createSpacesRouter() {
     // True only if this call turned the package on (a default-on package was already active).
     const turnedOn = !activation.wasActive;
     // Audited off what the transaction wrote, not the earlier read (a concurrent call may have placed it).
-    if (activation.shared) {
-      await recordAuditFromContext(c, {
-        action: "package.shared",
+    // The same pair as the access door and `POST …/shares`: `access_changed` in the home,
+    // `space_entered` here.
+    if (activation.access) {
+      await recordReachChange(c, {
+        prefix: "package",
         resourceType: "package",
         resourceId: data.packageId,
-        after: { spaceId },
+        homeSpaceId: activation.access.homeSpaceId,
+        before: { ...activation.access.before },
+        after: { ...activation.access.after },
+        left: [],
+        entered: [spaceId],
+        disabledScheduleIds: [],
       });
     }
     // A repeat is not audited.

@@ -75,6 +75,15 @@ interface ActivationCell {
   deactivate: ActivationVerdict;
 }
 
+type PackageAccessAction = "set_axes" | "choose_spaces";
+
+function accessActions(setAxes: boolean, chooseSpaces: boolean): PackageAccessAction[] {
+  return [
+    ...(setAxes ? (["set_axes"] as const) : []),
+    ...(chooseSpaces ? (["choose_spaces"] as const) : []),
+  ];
+}
+
 interface LibraryPackage {
   id: string;
   type: string;
@@ -91,11 +100,11 @@ interface LibraryPackage {
    */
   access: ReachAccessWire;
   /**
-   * Whether THIS caller may change the offer's axes (`PUT …/access`). An axis turned on also needs a
-   * published version for a homed package: with an offer and nothing published, only a narrowing
-   * passes (a widening is `409 package_has_no_version`).
+   * What THIS caller may change through `PUT …/access`: `set_axes` the offer's axes (an axis turned
+   * on also needs a published version for a homed package: with an offer and nothing published, only
+   * a narrowing passes, a widening is `409 package_has_no_version`), `choose_spaces` its `space_ids`.
    */
-  org_offerable: boolean;
+  allowed_actions: PackageAccessAction[];
   /** Active in every space by the deployment's default: an offer would change nothing. */
   active_by_default: boolean;
   placements: Placement[];
@@ -363,11 +372,14 @@ async function readPackageLibrary(
       // The axis rule of `PUT …/access`: the role and ceiling (`callerMayOffer`), the home's
       // `share` (`home_shareable`) and, before a homed package's offer reaches a new kind of
       // space, a published version; a system package already active by default takes no new offer.
-      org_offerable:
+      // The spaces need the home's `share` alone.
+      allowed_actions: accessActions(
         callerMayOffer(c, type) &&
-        (row.source === "system"
-          ? orgOffer !== null || !activeByDefault
-          : home.home_shareable && (orgOffer !== null || published.has(row.id))),
+          (row.source === "system"
+            ? orgOffer !== null || !activeByDefault
+            : home.home_shareable && (orgOffer !== null || published.has(row.id))),
+        home.home_shareable,
+      ),
       active_by_default: activeByDefault,
       name: typeof m.display_name === "string" ? m.display_name : row.id,
       description: typeof m.description === "string" ? m.description : "",
@@ -420,7 +432,7 @@ export async function packageAvailabilityIn(
   return {
     ...here,
     access: entry.access,
-    org_offerable: entry.org_offerable,
+    allowed_actions: entry.allowed_actions,
     active_by_default: entry.active_by_default,
   };
 }

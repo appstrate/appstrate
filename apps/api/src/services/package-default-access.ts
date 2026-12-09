@@ -102,7 +102,9 @@ export async function auditFirstPublishDefaultAccess(packageId: string, written:
     before: { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: written.spaceIds },
     after: { ...DEFAULT_OFFER, spaceIds: written.spaceIds, reason: "first_publish_default" },
     left: [],
-    entered: written.entered,
+    entered: [],
+    // The default enters the personal spaces only, never named by id in the home's audit (RBAC §3.6).
+    unnamedEntered: written.entered,
     disabledScheduleIds: [],
   });
 }

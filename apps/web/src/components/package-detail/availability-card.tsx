@@ -11,7 +11,7 @@ import { availabilityLabel } from "../../lib/package-availability";
 import { DetailSectionCard } from "../detail-section-card";
 import { OperationalStat } from "../operational-stat";
 import { OrgOfferRow, OrgOfferRowSkeleton } from "../org-offer-row";
-import { audienceLineShown } from "../../lib/catalogue-gates";
+import { audienceLineShown, mayOffer } from "../../lib/catalogue-gates";
 import { hasOrgAxis } from "../../lib/reach-axes";
 import { SkeletonLine } from "../skeleton-line";
 import { useCatalogueEntry } from "./catalogue-link";
@@ -45,9 +45,7 @@ export function AvailabilityCard({
   // loaded or not.
   const audienceLoading =
     library.isLoading &&
-    (hasOrgAxis(availability.access) ||
-      availability.org_offerable ||
-      availability.active_by_default);
+    (hasOrgAxis(availability.access) || mayOffer(availability) || availability.active_by_default);
   return (
     <DetailSectionCard title={t("packages.availability.title")} icon={Share2} bodyClassName="p-0">
       <dl className="divide-y">

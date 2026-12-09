@@ -128,12 +128,13 @@ import {
   spacesClientsReach,
 } from "./oauth-client-reach.ts";
 import {
+  assertAccessSpaceIds,
   hasAnyAxis,
   keepUnnameable,
   loadReachSpaces,
   normalizeAccess,
   reachAccessWire,
-  reachDiff,
+  namedReachDiff,
   reachesKind,
   sameAccess,
   spaceKind,
@@ -245,7 +246,10 @@ export function homeMoveRefusal(
 /**
  * The one governance rule of a client's reach: why `governor` may not move a client of the
  * integration homed in `homeSpaceId` from `before` (`null`: a new client) to `after`, `null` when
- * it may. An organization axis on either side needs `org-integrations:configure`; otherwise the
+ * it may. An organization axis on either side needs `org-integrations:configure` AND the
+ * integration's governor (as a package's axis needs `<type>:share` in its home and the admin
+ * role): an organization administrator holds no authority over a member's personal space (RBAC
+ * §3.6). A system integration has no home: `org-integrations:configure` alone. Otherwise the
  * integration's governor decides, chosen spaces included: as a package's `space_ids`, a chosen
  * space asks no permission there, only to be one the caller sees ({@link checkedAccess}).
  */
@@ -256,9 +260,12 @@ function accessChangeRefusal(
   after: ReachAccess,
 ): string | null {
   if (hasAnyAxis(after) || (before !== null && hasAnyAxis(before))) {
-    return governor.configuresOrg
+    if (!governor.configuresOrg) {
+      return "Only an organization administrator (org-integrations:configure) can make an OAuth client reach every personal or team space, or narrow one that does";
+    }
+    return governsIntegration(governor, homeSpaceId)
       ? null
-      : "Only an organization administrator (org-integrations:configure) can make an OAuth client reach every personal or team space, or narrow one that does";
+      : "An organization axis on an OAuth client also needs a governor of the integration's home space (integrations:configure there)";
   }
   if (governsIntegration(governor, homeSpaceId)) return null;
   return homeSpaceId === null
@@ -1319,9 +1326,8 @@ async function writeChosenSpaces(
 }
 
 /**
- * `access` as stored, sorted and unique. A chosen space added (not in `before`) the caller does not
- * see is answered as one that does not exist, as a package's `space_ids`, before
- * {@link assertChosenSpace} says anything of it. A client of a system integration has no home to
+ * `access` as stored, sorted and unique, its chosen spaces checked as a package's `space_ids` are
+ * ({@link assertAccessSpaceIds}); the ones already stored (`before`) are not asked to be seen. A client of a system integration has no home to
  * reach: it must reach some space.
  */
 function checkedAccess(
@@ -1330,9 +1336,12 @@ function checkedAccess(
   all: readonly ReachSpace[],
   { seen, before }: { seen: ReadonlySet<string>; before: readonly string[] },
 ): ReachAccess {
-  const unseen = access.spaceIds.find((id) => !seen.has(id) && !before.includes(id));
-  if (unseen !== undefined) throw notFound(`Space '${unseen}' not found`);
-  for (const spaceId of access.spaceIds) assertChosenSpace(spaceId, homeSpaceId, all);
+  assertAccessSpaceIds(access.spaceIds, {
+    spaces: all,
+    homeSpaceId,
+    canName: (id) => seen.has(id),
+    stored: before,
+  });
   if (homeSpaceId === null && !hasAnyAxis(access) && access.spaceIds.length === 0) {
     throw validationFailed([
       {
@@ -1344,30 +1353,6 @@ function checkedAccess(
     ]);
   }
   return normalizeAccess(access);
-}
-
-/** A space chosen one by one is a team space of the organization, never the integration's home. */
-function assertChosenSpace(
-  spaceId: string,
-  homeSpaceId: string | null,
-  all: readonly ReachSpace[],
-): void {
-  const space = all.find((s) => s.id === spaceId);
-  if (!space) {
-    throw invalidRequest(`Space '${spaceId}' is not a space of this organization`, "spaceId");
-  }
-  if (space.kind !== "team") {
-    throw invalidRequest(
-      `Space '${spaceId}' is a personal space: a client enters personal spaces only through all_personal_spaces`,
-      "spaceId",
-    );
-  }
-  if (spaceId === homeSpaceId) {
-    throw invalidRequest(
-      `Space '${spaceId}' is the integration's home: its clients always reach it`,
-      "spaceId",
-    );
-  }
 }
 
 /** Refuse (403) a reach change {@link accessChangeRefusal} refuses. */
@@ -1431,10 +1416,30 @@ export async function adoptSystemIntegrationClient(
 const ADOPTION_INDEX = "idx_ioc_one_adoption";
 
 /**
+ * Is the home of integration `packageId` a personal space the caller does not see (`seen`)? Its
+ * clients are closed to `org-integrations:configure` (RBAC §3.6): an organization administrator
+ * has no authority over a member's personal space. A system integration has no home.
+ */
+async function homeIsUnseenPersonalSpace(
+  orgId: string,
+  packageId: string,
+  seen: ReadonlySet<string>,
+): Promise<boolean> {
+  const [home] = await db
+    .select({ id: spaces.id })
+    .from(packages)
+    .innerJoin(spaces, eq(spaces.id, packages.homeSpaceId))
+    .where(and(eq(packages.id, packageId), eq(spaces.orgId, orgId), isNotNull(spaces.ownerUserId)))
+    .limit(1);
+  return home !== undefined && !seen.has(home.id);
+}
+
+/**
  * {@link loadClientRow}, 404 as well when the client reaches none of the spaces the caller sees
  * (`seen`): a client the caller cannot see is answered as one that does not exist, never a 403.
  * An organization administrator sees every client, as the organization's list shows them, one
- * reaching no space included.
+ * reaching no space included. A client of an integration homed in the personal space of another
+ * member is no one's but its owner's to write, whatever it reaches (RBAC §3.6).
  */
 async function loadVisibleClientRow(
   orgId: string,
@@ -1445,8 +1450,9 @@ async function loadVisibleClientRow(
 ): Promise<IntegrationOAuthClientRow> {
   const row = await loadClientRow(orgId, packageId, clientId, db);
   const visible =
-    governor.configuresOrg ||
-    (seen.size > 0 && (await spacesClientsReach(db, [row.id], [...seen])).has(row.id));
+    !(await homeIsUnseenPersonalSpace(orgId, packageId, seen)) &&
+    (governor.configuresOrg ||
+      (seen.size > 0 && (await spacesClientsReach(db, [row.id], [...seen])).has(row.id)));
   if (!visible) throw notFound(`OAuth client '${clientId}' not found`);
   return row;
 }
@@ -1565,6 +1571,9 @@ interface ClientAccessChange {
   changed: boolean;
   left: string[];
   entered: string[];
+  /** The personal spaces it left and entered: their own audit, never named in the home's. */
+  unnamedLeft: string[];
+  unnamedEntered: string[];
   /** Schedules disabled in the spaces it left. */
   disabledScheduleIds: string[];
 }
@@ -1612,10 +1621,12 @@ export async function setIntegrationOAuthClientAccess(
         changed: false,
         left: [],
         entered: [],
+        unnamedLeft: [],
+        unnamedEntered: [],
         disabledScheduleIds: [],
       };
     }
-    const { left, entered } = reachDiff(
+    const { left, entered, unnamedLeft, unnamedEntered } = namedReachDiff(
       before,
       after,
       all.filter((space) => space.id !== home),
@@ -1626,7 +1637,7 @@ export async function setIntegrationOAuthClientAccess(
       tx,
       orgId,
       [row],
-      left.map((spaceId) => ({ spaceId, integrationId: row.integrationId })),
+      [...left, ...unnamedLeft].map((spaceId) => ({ spaceId, integrationId: row.integrationId })),
     );
 
     let isDefault = row.isDefault;
@@ -1654,7 +1665,11 @@ export async function setIntegrationOAuthClientAccess(
       changed: true,
       left,
       entered,
-      disabledScheduleIds: (await leaveSpaces(tx, orgId, [row], left)).disabledScheduleIds,
+      unnamedLeft,
+      unnamedEntered,
+      // Every space it leaves, a personal one included: the connections it minted stop serving there.
+      disabledScheduleIds: (await leaveSpaces(tx, orgId, [row], [...left, ...unnamedLeft]))
+        .disabledScheduleIds,
     };
   });
 }
@@ -1756,7 +1771,8 @@ async function leaveSpaces(
     disabledScheduleIds: [],
     rewritten: [],
   };
-  if (pinned === "drop") dropped = await dropFromAdminLayers(tx, leaving, "connection_unshared");
+  if (pinned === "drop")
+    dropped = await dropFromAdminLayers(tx, leaving, "connection_out_of_client_reach");
   else {
     await assertUnpinnedWhereLeaving(
       tx,
@@ -1780,7 +1796,7 @@ async function leaveSpaces(
     disabledScheduleIds: [
       ...new Set([
         ...dropped.disabledScheduleIds,
-        ...(await forgetConnectionsInSpaces(tx, leaving, "connection_unshared", "lost")),
+        ...(await forgetConnectionsInSpaces(tx, leaving, "connection_out_of_client_reach", "lost")),
       ]),
     ],
     rewritten: dropped.rewritten,
@@ -2176,6 +2192,12 @@ export async function listIntegrationClients(
   reaching?: readonly string[],
 ): Promise<IntegrationClientList> {
   await assertListScope(scope, packageId, authKey);
+  if (
+    !isSpaceScope(scope) &&
+    (await homeIsUnseenPersonalSpace(scope.orgId, packageId, spacesSeen))
+  ) {
+    throw notFound(`Integration '${packageId}' not found`);
+  }
   const all = await loadScopeClients(scope, packageId, authKey, "all", db);
   const listed = reaching ? await clientsReachingEvery(all, reaching) : all;
   const manual = all.filter((c) => !c.autoProvisioned);

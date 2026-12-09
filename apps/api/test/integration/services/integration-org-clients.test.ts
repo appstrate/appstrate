@@ -2063,7 +2063,7 @@ describe("integration OAuth clients by reach", () => {
         .select({ enabled: schedules.enabled, reason: schedules.disabledReason })
         .from(schedules)
         .where(eq(schedules.id, schedule.id));
-      expect(row).toEqual({ enabled: false, reason: "connection_unshared" });
+      expect(row).toEqual({ enabled: false, reason: "connection_out_of_client_reach" });
       await set(client, access(false, false, [spaceB.spaceId, spaceC.spaceId]));
       expect(await defaultIn(spaceB)).toEqual({ client_ref: bystanderClient, inherited: true });
     });
@@ -2225,7 +2225,9 @@ describe("integration OAuth clients by reach", () => {
       });
       const result = await set(client, access(false, false, [spaceB.spaceId]));
       // The personal spaces and C left; B is named, so it stays.
-      expect(result.left).toContain(personal.spaceId);
+      // A personal space is left, never named by id in the home's audit: it is the unnamed side.
+      expect(result.unnamedLeft).toContain(personal.spaceId);
+      expect(result.left).not.toContain(personal.spaceId);
       expect(result.left).toContain(spaceC.spaceId);
       expect(result.left).not.toContain(spaceB.spaceId);
       expect(result.left).not.toContain(spaceA.spaceId);
@@ -2367,7 +2369,14 @@ describe("integration OAuth clients by reach", () => {
       await expect(
         setIntegrationOAuthClientAccess(ctx.orgId, REMOTE, client, access(), FULL, seenAll()),
       ).rejects.toMatchObject({ status: 404 });
-      for (const bad of [spaceA, personal, { ...spaceB, spaceId: "spc_missing" }, otherSpace]) {
+      // The home and a personal space: a field problem of `space_ids`; a space this organization
+      // does not hold: a space that does not exist.
+      for (const [bad, status] of [
+        [spaceA, 400],
+        [personal, 400],
+        [{ ...spaceB, spaceId: "spc_missing" }, 404],
+        [otherSpace, 404],
+      ] as const) {
         await expect(
           set(
             client,
@@ -2375,7 +2384,7 @@ describe("integration OAuth clients by reach", () => {
             FULL,
             new Set([...seenAll(), bad.spaceId]),
           ),
-        ).rejects.toMatchObject({ status: 400 });
+        ).rejects.toMatchObject({ status });
       }
       expect(await chosenSpaces(client)).toEqual([]);
     });
