@@ -16,7 +16,7 @@ import { Plus, KeyRound } from "lucide-react";
 import { DataTable } from "@/components/data-table";
 import { SettingsPageActions } from "@/components/settings/settings-page-actions";
 import type { MenuAction } from "@/lib/menu-action";
-import { EmptyState } from "@/components/page-states";
+import { EmptyState, EmptyStateAction } from "@/components/page-states";
 import { usePermissions } from "@/hooks/use-permissions";
 import { useUrlModalTarget } from "@/hooks/use-url-modal";
 import { useOAuthClients } from "../hooks/use-oauth-clients";
@@ -76,7 +76,11 @@ export function OAuthClientsTab({ level }: OAuthClientsTabProps) {
         }
         isLoading={isLoading}
         failure={error}
-        empty={<EmptyState message={t("settings:oauthClients.empty")} icon={KeyRound} compact />}
+        empty={
+          <EmptyState message={t("settings:oauthClients.empty")} icon={KeyRound} compact>
+            <EmptyStateAction action={create} />
+          </EmptyState>
+        }
       />
 
       {canWrite && (creating || selectedClient !== null) && (

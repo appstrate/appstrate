@@ -7,7 +7,7 @@ import { Button } from "@appstrate/ui/components/button";
 import { ConfirmModal } from "../confirm-modal";
 import { DataTable } from "../data-table";
 import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
-import { EmptyState } from "../page-states";
+import { EmptyState, EmptyStateAction } from "../page-states";
 import {
   CONNECTION_REQUESTS_LIMIT,
   useCancelConnectionRequest,
@@ -18,6 +18,7 @@ import type { IntegrationDetailWire } from "../../hooks/use-integrations";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useScopeSetsByAuth } from "../../hooks/use-scope-sets";
 import { authMethodLabel } from "../../lib/integration-presentation";
+import type { MenuAction } from "../../lib/menu-action";
 import { errorMessage } from "../../lib/mutation-error";
 import { TOOLBAR_ACTION } from "../../lib/toolbar-button";
 import { scopeChoiceFor } from "./connect-scope-choice";
@@ -94,22 +95,34 @@ function ConnectionRequestsTable({
             : "integration.connectionRequests.noSetHint",
         );
 
+  // One deed, drawn in the section's header and in its empty list.
+  const request: MenuAction = {
+    id: "new-connection-request",
+    label: t("integration.connectionRequests.new"),
+    icon: Plus,
+    onSelect: () => setRequesting(true),
+    disabled: sets.isLoading || offered.length === 0,
+    reason,
+    hidden: !canWrite,
+    testId: "connection-request-new",
+  };
+
   return (
     <div className="mt-8" data-testid="connection-requests-list">
       <div className="mb-2 flex items-center justify-between gap-2">
         <h4 className="text-sm font-medium">{t("integration.connectionRequests.title")}</h4>
-        {canWrite && (
-          <DisabledReasonTooltip reason={reason}>
+        {!request.hidden && (
+          <DisabledReasonTooltip reason={request.reason}>
             <Button
               type="button"
               variant="outline"
               className={TOOLBAR_ACTION}
-              disabled={sets.isLoading || offered.length === 0}
-              data-testid="connection-request-new"
-              onClick={() => setRequesting(true)}
+              disabled={request.disabled}
+              data-testid={request.testId}
+              onClick={request.onSelect}
             >
               <Plus />
-              {t("integration.connectionRequests.new")}
+              {request.label}
             </Button>
           </DisabledReasonTooltip>
         )}
@@ -131,7 +144,9 @@ function ConnectionRequestsTable({
         isLoading={list.isLoading}
         failure={list.error}
         empty={
-          <EmptyState message={t("integration.connectionRequests.empty")} icon={Send} compact />
+          <EmptyState message={t("integration.connectionRequests.empty")} icon={Send} compact>
+            <EmptyStateAction action={request} />
+          </EmptyState>
         }
       />
       {list.data?.hasMore && (

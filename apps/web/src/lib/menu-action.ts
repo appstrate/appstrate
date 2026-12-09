@@ -37,6 +37,14 @@ export interface MenuAction {
   inSpaces?: SpaceChoiceMenu;
 }
 
+/**
+ * The test id of an empty state's copy of a page action: the page's own entry keeps the bare id,
+ * so a lookup by id keeps one match.
+ */
+export function emptyStateTestId(testId: string): string {
+  return `${testId}-empty`;
+}
+
 /** A link's `onClick` when `onSelect` replaces its navigation; none without `onSelect`. */
 export function replacingNavigation(
   onSelect: (() => void) | undefined,
