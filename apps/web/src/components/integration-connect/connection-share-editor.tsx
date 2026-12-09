@@ -12,6 +12,17 @@ import { ReachEditor } from "../reach-editor";
 import type { TeamSpace } from "../../lib/team-space";
 import { reachSummaryText } from "../../lib/reach-summary";
 import { useNarrowingGate } from "../../hooks/use-narrowing-gate";
+import { useConnectionAudience } from "../../hooks/use-integrations";
+import {
+  audienceCountText,
+  audienceLeaving,
+  audienceLeavingText,
+  reachedAudience,
+  spaceAudience,
+  spaceAudienceText,
+  type ConnectionAudience,
+} from "../../lib/connection-audience";
+import { AudienceLine, AudienceStack } from "./connection-audience";
 import {
   accessAfterAxis,
   accessAfterToggle,
@@ -23,7 +34,9 @@ import {
 /**
  * The spaces a connection is shared into. Which controls show is decided by the caller from the
  * row's `allowed_actions`; the editor only renders them and reports the space to share or withdraw,
- * or, from the owner's popover, the whole access to save (confirmed first when it narrows).
+ * or, from the owner's popover, the whole access to save (confirmed first when it narrows). The
+ * owner sees the people the access hands the connection to (`GET …/audience`, read through
+ * `audienceDoor` once the popover opens or while the connection is shared anywhere).
  */
 export function ConnectionShareEditor({
   connectionId,
@@ -44,6 +57,7 @@ export function ConnectionShareEditor({
   onAccessChange,
   onUnshare,
   spaceNameOf,
+  audienceDoor,
 }: {
   connectionId: string;
   scope: ConnectionScope;
@@ -74,8 +88,10 @@ export function ConnectionShareEditor({
   onUnshare: (spaceId: string) => void;
   /** In « Tous les espaces », where « cet espace » is no space on screen: the spaces are named. */
   spaceNameOf?: (spaceId: string | null) => string | undefined;
+  /** Where the owner reads the audience from: a space's door (`packageId` set) or the account's. */
+  audienceDoor: { packageId?: string; orgId: string | null; spaceId: string | null };
 }) {
-  const { t } = useTranslation("settings");
+  const { t, i18n } = useTranslation("settings");
   const named = (plain: string, naming: string, spaceId: string | null) => {
     const space = spaceNameOf?.(spaceId);
     return space ? t(naming, { space }) : t(plain);
@@ -83,6 +99,14 @@ export function ConnectionShareEditor({
   const [open, setOpen] = useState(false);
   // `null`: the popover shows what is stored. Reset each time it opens.
   const [draft, setDraft] = useState<TeamReachAccess | null>(null);
+  const ownerPopover = canShare && scope !== "space";
+  const sharedAnywhere = access.all_team_spaces || access.space_ids.length > 0;
+  const { data: audience } = useConnectionAudience(
+    connectionId,
+    audienceDoor,
+    ownerPopover && (open || sharedAnywhere),
+  );
+  const lng = i18n.resolvedLanguage ?? i18n.language;
   const gate = useNarrowingGate(
     access,
     targets,
@@ -91,7 +115,13 @@ export function ConnectionShareEditor({
       await onAccessChange(next);
       setOpen(false);
     },
-    { consequence: t("integration.connection.share.narrowing"), draft: draft ?? access },
+    {
+      consequence: t("integration.connection.share.narrowing"),
+      // Who loses it, not only where: a person still reached through another space keeps it.
+      noteOf: (next) =>
+        audience ? audienceLeavingText(t, lng, audienceLeaving(audience, access, next)) : null,
+      draft: draft ?? access,
+    },
   );
 
   if (canShare && scope === "space") {
@@ -131,6 +161,7 @@ export function ConnectionShareEditor({
 
   if (canShare) {
     const names = targets.filter((s) => sharedSpaceIds.includes(s.id)).map((s) => s.name);
+    const stored = audience ? reachedAudience(audience, access) : null;
     return (
       <>
         <Popover
@@ -154,8 +185,11 @@ export function ConnectionShareEditor({
               />
             }
           >
+            {stored && <AudienceStack summary={stored} testId={`share-audience-${connectionId}`} />}
             <span className="truncate">
-              {reachSummaryText(t, access, t("integration.connection.share.none"))}
+              {stored
+                ? audienceCountText(t, stored, t("integration.connection.share.none"))
+                : reachSummaryText(t, access, t("integration.connection.share.none"))}
             </span>
             <ChevronsUpDown className="shrink-0 opacity-50" />
           </PopoverTrigger>
@@ -171,6 +205,7 @@ export function ConnectionShareEditor({
               pending={pending}
               error={gate.error}
               onSave={gate.request}
+              audience={audience}
             />
           </PopoverContent>
         </Popover>
@@ -240,6 +275,7 @@ export function ConnectionAccessForm({
   pending,
   error,
   onSave,
+  audience,
 }: {
   connectionId: string;
   stored: TeamReachAccess;
@@ -252,6 +288,8 @@ export function ConnectionAccessForm({
   /** The server's refusal of the last save, shown beneath the picker. */
   error?: string | null;
   onSave: (next: TeamReachAccess) => void;
+  /** The people each space holds; absent while it is read, when the form says nothing of them. */
+  audience?: ConnectionAudience;
 }) {
   const { t } = useTranslation(["settings", "common"]);
   // A stored share stays editable: withdrawing it, or keeping it, adds nothing.
@@ -269,21 +307,34 @@ export function ConnectionAccessForm({
               ? (all) => onDraftChange(accessAfterAxis(draft, stored, all, shareableSpaceIds))
               : undefined,
           allHelp: t("integration.connection.share.allSummary"),
-          rows: targets.map((space) => ({
-            space,
-            ...chosenSpaceRow(draft, space.id),
+          rows: targets.map((space) => {
             // Under the axis the connection is shared there whatever the owner may add.
-            ...(!draft.all_team_spaces &&
-              refusedOf(space.id) && {
-                disabled: true,
-                description: t("integration.connection.share.notShareable"),
+            const refused = !draft.all_team_spaces && refusedOf(space.id);
+            const people = audience && spaceAudience(audience, space.id);
+            const lines = [
+              people && spaceAudienceText(t, people),
+              refused && t("integration.connection.share.notShareable"),
+            ].filter((line): line is string => !!line);
+            return {
+              space,
+              ...chosenSpaceRow(draft, space.id),
+              ...(refused && { disabled: true }),
+              ...(lines.length > 0 && {
+                description: lines.map((line) => <span key={line}>{line}</span>),
               }),
-          })),
+            };
+          }),
           onToggle: (spaceId, checked) => onDraftChange(accessAfterToggle(draft, spaceId, checked)),
           disabled: pending,
           testId: `share-target-${connectionId}`,
         }}
       />
+      {audience && (
+        <AudienceLine
+          summary={reachedAudience(audience, draft)}
+          testId={`share-audience-line-${connectionId}`}
+        />
+      )}
       {error && (
         <p
           className="text-destructive text-xs"

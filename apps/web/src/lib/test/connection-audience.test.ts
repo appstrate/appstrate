@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
+import i18n, { i18nReady } from "../../i18n.ts";
 import {
+  audienceCountText,
+  audienceLeavingText,
+  audienceNames,
   audienceLeaving,
   reachedAudience,
   spaceAudience,
   type ConnectionAudience,
 } from "../connection-audience.ts";
+
+await i18nReady;
+await i18n.changeLanguage("fr");
+const t = i18n.t.bind(i18n);
 
 const audience: ConnectionAudience = {
   object: "connection_audience",
@@ -75,5 +83,40 @@ describe("spaceAudience", () => {
   it("counts one space's people, and is null for a space the audience does not hold", () => {
     expect(spaceAudience(audience, "spc_general")).toEqual({ count: 3, open: true });
     expect(spaceAudience(audience, "spc_unknown")).toBeNull();
+  });
+});
+
+describe("the words", () => {
+  it("names the first people then counts the others, in the reader's language", () => {
+    const summary = reachedAudience(audience, all);
+    expect(audienceNames(t, "fr", summary)).toBe("Alice, Bob et 2 autres");
+    expect(audienceNames(t, "fr", summary, 1)).toBe("Alice et 3 autres");
+    expect(audienceNames(t, "fr", reachedAudience(audience, chosen("spc_ops")))).toBeNull();
+  });
+
+  it("says the trigger's count, the whole organization, or the caller's empty words", () => {
+    expect(audienceCountText(t, reachedAudience(audience, chosen("spc_finance")), "x")).toBe(
+      "2 personnes",
+    );
+    expect(audienceCountText(t, reachedAudience(audience, all), "x")).toBe("Toute l'organisation");
+    expect(audienceCountText(t, reachedAudience(audience, chosen()), "Vous uniquement")).toBe(
+      "Vous uniquement",
+    );
+  });
+
+  it("says who loses access, by name when they may be named, and nothing when nobody does", () => {
+    expect(
+      audienceLeavingText(t, "fr", audienceLeaving(audience, chosen("spc_finance"), chosen())),
+    ).toBe("2 personnes perdront l'accès : Alice et 1 autre.");
+    expect(
+      audienceLeavingText(t, "fr", audienceLeaving(audience, chosen("spc_ops"), chosen())),
+    ).toBe("1 personne perdra l'accès.");
+    expect(
+      audienceLeavingText(
+        t,
+        "fr",
+        audienceLeaving(audience, chosen("spc_general", "spc_ops"), chosen("spc_general")),
+      ),
+    ).toBeNull();
   });
 });

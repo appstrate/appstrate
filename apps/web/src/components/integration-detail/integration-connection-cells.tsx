@@ -183,6 +183,7 @@ export function SharingCell({
   isAdmin: boolean;
 }) {
   const { spaceId, canShare, canUnshareHere, lockKey } = useRowGrants(connection, isAdmin);
+  const orgId = useCurrentOrgId();
   const shareConnection = useConnectionShare("share", packageId, spaceId);
   const setAccess = useSetConnectionAccess(packageId, spaceId);
   const unshareConnection = useConnectionShare("unshare", packageId, spaceId);
@@ -232,6 +233,7 @@ export function SharingCell({
           unshareConnection.mutate({ connectionId: connection.id, spaceId: targetSpaceId })
         }
         spaceNameOf={on ? labelOf : undefined}
+        audienceDoor={{ packageId, orgId, spaceId }}
       />
     </div>
   );

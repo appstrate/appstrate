@@ -29,5 +29,6 @@ test("an owner shares a connection with every team space from their connections 
   const response = await shared;
   expect(response.status()).toBe(200);
   expect(response.request().postDataJSON()).toEqual({ all_team_spaces: true, space_ids: [] });
-  await expect(editor).toHaveText("Tous les espaces d'équipe");
+  // The default space is open: every member of the organization, present and future, reaches it.
+  await expect(editor).toHaveText("Toute l'organisation");
 });

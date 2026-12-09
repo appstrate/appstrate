@@ -6,6 +6,7 @@
  * the draft before it is saved.
  */
 
+import type { TFunction } from "i18next";
 import type { components } from "../api/schema";
 import type { TeamReachAccess } from "./reach-axes";
 
@@ -72,4 +73,59 @@ export function spaceAudience(
 ): { count: number; open: boolean } | null {
   const space = audience.spaces.find((entry) => entry.id === spaceId);
   return space ? { count: space.member_ids.length, open: space.open } : null;
+}
+
+/** The trigger's words: the whole organization, a number of people, or `whenEmpty`. */
+export function audienceCountText(
+  t: TFunction,
+  summary: AudienceSummary,
+  whenEmpty: string,
+): string {
+  if (summary.wholeOrg) return t("integration.connection.audience.wholeOrg", { ns: "settings" });
+  if (summary.total === 0) return whenEmpty;
+  return t("integration.connection.audience.people", { ns: "settings", count: summary.total });
+}
+
+/**
+ * The first `max` names, then how many others, as one list in `lng` (« Alice, Bob et 12 autres »);
+ * `null` when no one is named.
+ */
+export function audienceNames(
+  t: TFunction,
+  lng: string,
+  summary: AudienceSummary,
+  max = 3,
+): string | null {
+  if (summary.named.length === 0) return null;
+  const shown = summary.named.slice(0, max).map((person) => person.name);
+  const others = summary.total - shown.length;
+  const items =
+    others > 0
+      ? [...shown, t("integration.connection.audience.others", { ns: "settings", count: others })]
+      : shown;
+  return new Intl.ListFormat(lng, { style: "long", type: "conjunction" }).format(items);
+}
+
+/** One row's line in the picker: the whole organization, or how many others reach the space. */
+export function spaceAudienceText(t: TFunction, space: { count: number; open: boolean }): string {
+  if (space.open) return t("integration.connection.audience.spaceOpen", { ns: "settings" });
+  if (space.count === 0) return t("integration.connection.audience.spaceEmpty", { ns: "settings" });
+  return t("integration.connection.audience.spaceMembers", { ns: "settings", count: space.count });
+}
+
+/** What a narrowing confirmation adds: who loses the connection, named when they may be. */
+export function audienceLeavingText(
+  t: TFunction,
+  lng: string,
+  leaving: AudienceSummary,
+): string | null {
+  if (leaving.total === 0) return null;
+  const names = audienceNames(t, lng, leaving);
+  return names
+    ? t("integration.connection.audience.leavingNamed", {
+        ns: "settings",
+        count: leaving.total,
+        names,
+      })
+    : t("integration.connection.audience.leaving", { ns: "settings", count: leaving.total });
 }

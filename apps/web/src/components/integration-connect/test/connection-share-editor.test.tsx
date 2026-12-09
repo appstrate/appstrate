@@ -30,6 +30,7 @@ type Props = Parameters<typeof ConnectionShareEditor>[0];
 
 const base: Props = {
   connectionId: CONN,
+  audienceDoor: { packageId: "@acme/gmail", orgId: "org_1", spaceId: HERE },
   scope: "org",
   rowSpaceId: null,
   hereSpaceId: HERE,
@@ -291,6 +292,62 @@ describe("ConnectionAccessForm — the owner's draft", () => {
     const { tree, saved } = form({ draft: wider });
     (tree.get(`share-save-${CONN}`)?.onClick as () => void)();
     expect(saved).toEqual([wider]);
+  });
+});
+
+describe("ConnectionAccessForm — the people the draft reaches", () => {
+  const AUDIENCE = {
+    object: "connection_audience" as const,
+    spaces: [
+      { id: HERE, open: true, member_ids: ["u_alice", "hidden_1"] },
+      { id: "spc_other", open: false, member_ids: ["u_alice", "u_bob", "hidden_2"] },
+    ],
+    people: [
+      { id: "u_alice", name: "Alice" },
+      { id: "u_bob", name: "Bob" },
+    ],
+  };
+  const html = (draft: TeamReachAccess, audience?: typeof AUDIENCE) =>
+    render(
+      <ConnectionAccessForm
+        connectionId={CONN}
+        stored={{ all_team_spaces: false, space_ids: [] }}
+        draft={draft}
+        onDraftChange={() => {}}
+        targets={base.targets}
+        shareableSpaceIds={base.shareableSpaceIds}
+        canShareAllTeamSpaces
+        pending={false}
+        onSave={() => {}}
+        audience={audience}
+      />,
+    );
+
+  it("says who each space holds, the whole organization for an open one", () => {
+    const out = html({ all_team_spaces: false, space_ids: [] }, AUDIENCE);
+    expect(out).toContain("Tous les membres de l'organisation");
+    expect(out).toContain("3 membres");
+  });
+
+  it("counts the draft's people once and names those the owner may see", () => {
+    const out = html({ all_team_spaces: false, space_ids: ["spc_other"] }, AUDIENCE);
+    expect(out).toContain("Accessible à 3 personnes en plus de vous");
+    expect(out).toContain("Alice, Bob et 1 autre");
+  });
+
+  it("says the whole organization once an open space is ticked, and nobody with none", () => {
+    expect(html({ all_team_spaces: false, space_ids: [HERE] }, AUDIENCE)).toContain(
+      "Accessible à toute l'organisation",
+    );
+    expect(html({ all_team_spaces: false, space_ids: [] }, AUDIENCE)).toContain(
+      "Vous seul y avez accès",
+    );
+  });
+
+  it("says nothing of people while the audience is read", () => {
+    const out = html({ all_team_spaces: false, space_ids: ["spc_other"] }, undefined);
+    expect(out).not.toContain("Accessible à");
+    expect(out).not.toContain("3 membres");
   });
 });
 

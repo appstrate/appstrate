@@ -182,6 +182,7 @@ function ConnectionRow({
             access={conn.access}
             onAccessChange={onAccessChange}
             onUnshare={onUnshare}
+            audienceDoor={{ orgId: conn.org.id, spaceId: null }}
           />
           {lockHint && <span className="text-muted-foreground text-[0.65rem]">{lockHint}</span>}
         </div>
