@@ -81,19 +81,3 @@ export function usePageSpaceReason(
     ? roleRefusalText(t, "common:pageSpace.roleRefused", facts)
     : page.unavailable;
 }
-
-/**
- * Whether the reader's role in a package's home refuses `permission`: the home is one of their
- * spaces and their role there lacks it. False for a home out of their reach (a system package, a
- * colleague's personal space, a space they are not a member of), where no role of theirs refuses.
- */
-export function useHomeRoleRefuses(
-  homeSpaceId: string | null | undefined,
-  permission: string,
-): boolean {
-  const { data: spaces } = useSpaces();
-  const home = homeSpaceId
-    ? spaces?.find((space) => space.id === homeSpaceId && space.role !== null)
-    : undefined;
-  return !!home && !home.permissions.includes(permission);
-}

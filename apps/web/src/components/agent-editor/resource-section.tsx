@@ -100,7 +100,7 @@ export function ResourceSection({
   const write = packagePermission(type, "write");
   const writers = useSpacesFor({ permission: write });
   const [importSpaceId, setImportSpaceId] = useState<string | null>(null);
-  const importDeed = usePageSpaceDeed(writers.targets, setImportSpaceId, write);
+  const importDeed = usePageSpaceDeed(writers.targets, setImportSpaceId, [write]);
   const [picking, setPicking] = useState(false);
   const [toolsId, setToolsId] = useState<string | null>(null);
   const toolsEntry = selectedEntries.find((entry) => entry.id === toolsId);

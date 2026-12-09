@@ -804,6 +804,15 @@ export function MyAccessSkeleton() {
   );
 }
 
+/** « Mon accès »'s matrix card alone, as `MyAccessSkeleton` draws it, while its vocabulary loads. */
+export function PermissionMatrixSkeleton() {
+  return (
+    <Waiting>
+      <TableBlocks framed />
+    </Waiting>
+  );
+}
+
 /**
  * The editor's own box, drawn as text lines: the same block waits for the data
  * and for the lazy chunk, so the editor replaces it in place.

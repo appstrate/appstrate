@@ -22,7 +22,7 @@ import { RunResultsContent } from "../run-results-view.tsx";
 // The working space, where the reader is a Lecteur: the refusal names that role.
 const ATELIER = { ...testSpace("spc_a", []), role: { preset_role: "viewer", name: "viewer" } };
 const FILES_REFUSED =
-  "Votre rôle (Lecteur) ne donne pas accès aux fichiers de cet espace. Demandez à un administrateur de l'espace.";
+  "Votre rôle (Lecteur) ne donne pas accès aux fichiers. Demandez à un administrateur de l'espace.";
 
 await i18nReady;
 await i18n.changeLanguage("fr");

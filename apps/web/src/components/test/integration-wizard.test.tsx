@@ -359,7 +359,7 @@ describe("the inactive step, when the integration cannot be switched on", () => 
   it("blames the role when the server's verdict is the activation grant", () => {
     const html = inactive({ refusal: "activate" });
     expect(html).toContain(
-      "Votre rôle (Opérateur) ne permet pas d’activer cette intégration dans cet espace. Demandez à un administrateur de l'espace.",
+      "Votre rôle (Opérateur) ne permet pas d'activer cette intégration. Demandez à un administrateur de l'espace.",
     );
   });
 
@@ -387,10 +387,10 @@ describe("the connect step, when the role refuses", () => {
       auths: [],
       proxy_connection: { status, imposed: false },
     }) as unknown as Parameters<typeof ConnectStep>[0]["detail"];
-  const connect = (status: string) =>
+  const connect = (status: string, space: object = OPERATOR_HERE) =>
     renderInSpace(<ConnectStep packageId="@org/acme" detail={detail(status)} />, {
       overview: false,
-      queryClient: memberSpaceClient([OPERATOR_HERE]),
+      queryClient: memberSpaceClient([space]),
     });
 
   it("links « Mon accès » beside a blocker that is the role's", () => {
@@ -410,5 +410,22 @@ describe("the connect step, when the role refuses", () => {
     expect(html).toContain(
       "Votre rôle (Opérateur) ne permet pas de connecter un compte. Demandez à un administrateur de l'espace. Un membre qui le peut pourra connecter le sien et terminer cet ajout.",
     );
+  });
+
+  it("keeps the blocker's own sentence where the role is not blamed: it holds the permission", () => {
+    const holding = {
+      ...OPERATOR_HERE,
+      permissions: ["integrations:read", "credential-proxy:call-own"],
+    };
+    const html = connect("not_permitted", holding);
+    expect(html).toContain(agentsFr["integrationWizard.connect.blocker.notPermittedGeneric"]);
+    expect(html).not.toContain("Indisponible");
+    expect(html).not.toContain('href="/workspace-settings/my-access"');
+  });
+
+  it("keeps its own sentence, with no dangling last one, where no role is known", () => {
+    const html = connect("ok", { ...OPERATOR_HERE, role: null });
+    expect(html).toContain(agentsFr["integrationWizard.connect.noPermissionGeneric"]);
+    expect(html).not.toContain("Indisponible");
   });
 });

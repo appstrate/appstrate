@@ -205,7 +205,7 @@ describe("an action in the page's space", () => {
 describe("a deed on the page's space without entering it (`usePageSpaceDeed`)", () => {
   const act = () => {};
   const deed = (spaces: readonly (typeof SPACES)[number][], picked: string, permission?: string) =>
-    inPageSpace(() => usePageSpaceDeed(spaces, act, permission), picked);
+    inPageSpace(() => usePageSpaceDeed(spaces, act, permission ? [permission] : undefined), picked);
 
   it("blames the role where the page's space lacks the permission the spaces were drawn on", () => {
     expect(deed([STUDIO, COFFRE], "spc_a", "agents:run")).toMatchObject({

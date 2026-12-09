@@ -334,7 +334,9 @@ describe("the settings rail in « Tous les espaces »", () => {
   });
 
   it("names no role in a space where the reader holds none", () => {
-    expect(settings(false, "model", SPACES)).not.toContain("Votre rôle");
+    const html = settings(false, "model", SPACES);
+    expect(html).not.toContain("Votre rôle");
+    expect(html).toContain("Indisponible dans Atelier.");
   });
 
   it("CONTROL: is a role limit out of the mode, the working space's verdict, unnamed", () => {

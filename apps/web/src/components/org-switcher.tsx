@@ -15,7 +15,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useLandAfterOrgSwitch, useOpenOverlayAfterOrgSwitch } from "../lib/modal-route";
 import { mayCreateSpaceIn, settingsEntry } from "../lib/switcher-context";
 import { useTranslation } from "react-i18next";
-import { ChevronsUpDown, Globe, Plus, Settings, ShieldCheck, Star } from "lucide-react";
+import { ChevronsUpDown, Globe, IdCard, Plus, Settings, Star } from "lucide-react";
 import { useOrg } from "../hooks/use-org";
 import { useOrgSpaces, useSpaces } from "../hooks/use-spaces";
 import { spaceRoleLabel } from "../hooks/use-roles";
@@ -61,7 +61,7 @@ function ColumnHeader({ label }: { label: string }) {
  * column's context. `onPick` replaces the link's own navigation, for a page of a context that is
  * entered first; `divider: false` joins the rule of the row above.
  */
-function AddRow({
+function FooterRow({
   to,
   state,
   label,
@@ -524,7 +524,7 @@ export function OrgSwitcher() {
               {/* Whether this user may create one is the server's rule, not a flag. Without
                   the state the create step forwards a user who already has an org. */}
               {canCreateOrg && (
-                <AddRow
+                <FooterRow
                   to="/onboarding/create"
                   state={{ fromSwitcher: true }}
                   label={t("switcher.newOrg")}
@@ -619,9 +619,9 @@ export function OrgSwitcher() {
                 </div>
               )}
               {accessSpace && (
-                <AddRow
+                <FooterRow
                   to={MY_ACCESS_PATH}
-                  icon={ShieldCheck}
+                  icon={IdCard}
                   label={t("switcher.myAccess")}
                   onNavigate={closeSwitcherAndSidebar}
                   onPick={settingsPick(MY_ACCESS_PATH, {
@@ -633,7 +633,7 @@ export function OrgSwitcher() {
               {/* Adding a workspace happens in the current organization's settings. Creating is
                   `spaces:write`, an organization-level permission the org listing carries. */}
               {maySpaceWrite && (
-                <AddRow
+                <FooterRow
                   divider={!accessSpace}
                   to={NEW_SPACE_ADDRESS}
                   label={t("spaces.create", { ns: "settings" })}

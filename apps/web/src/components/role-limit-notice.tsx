@@ -25,7 +25,7 @@ interface RoleRefusalAsk {
   needs: readonly string[];
   /** The space whose role refuses; the working space's by default. */
   spaceId?: string | null;
-  /** A key whose sentence closes the refusal, whatever refuses. */
+  /** A key whose sentence closes a refusal of the role. */
   then?: string;
 }
 
@@ -42,7 +42,8 @@ export function MyAccessLink() {
 /**
  * `refusal` says it in the one form of a role refusal (`roleRefusalText`), with a link to « Mon
  * accès » when the space is the working one; `children` says a limit that names no role, and
- * stands in for `refusal` when the role is unknown or holds the permission (another cause).
+ * stands in for `refusal` (its `then` too) when the role is unknown or holds the permission
+ * (another cause).
  */
 export function RoleLimitNotice({
   refusal,

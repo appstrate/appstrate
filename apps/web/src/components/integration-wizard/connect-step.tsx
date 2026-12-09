@@ -11,30 +11,44 @@ import { connectBlocker, type ConnectBlocker } from "../../lib/integration-wizar
 import { usePermissions } from "../../hooks/use-permissions";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
-import { INTEGRATIONS_CONNECT, pointsToMyAccess, roleRefusalText } from "../../lib/role-refusal";
+import {
+  blamesRole,
+  INTEGRATIONS_CONNECT,
+  pointsToMyAccess,
+  roleRefusalText,
+} from "../../lib/role-refusal";
 import type { IntegrationDetailWire } from "../../hooks/use-integrations";
 import { packageDetailPath } from "../../lib/package-paths";
 import { integrationSettingsHref } from "../../lib/settings-section-href";
 import { WizardSection } from "./wizard-section";
 
 const BLOCKER_KEY: Record<Exclude<ConnectBlocker, "none">, string> = {
-  reconnect: "integrationWizard.connect.blocker.reconnect",
-  reconnectImposed: "integrationWizard.connect.blocker.reconnectImposed",
-  notPermitted: "integrationWizard.connect.blocker.notPermitted",
-  notPermittedImposed: "integrationWizard.connect.blocker.notPermittedImposed",
-  defaultUnavailable: "integrationWizard.connect.blocker.defaultUnavailable",
-  unusable: "integrationWizard.connect.blocker.unusable",
-  unusableImposed: "integrationWizard.connect.blocker.unusableImposed",
-  proxyClosed: "integrationWizard.connect.blocker.proxyClosed",
+  reconnect: "agents:integrationWizard.connect.blocker.reconnect",
+  reconnectImposed: "agents:integrationWizard.connect.blocker.reconnectImposed",
+  notPermitted: "agents:integrationWizard.connect.blocker.notPermitted",
+  notPermittedImposed: "agents:integrationWizard.connect.blocker.notPermittedImposed",
+  defaultUnavailable: "agents:integrationWizard.connect.blocker.defaultUnavailable",
+  unusable: "agents:integrationWizard.connect.blocker.unusable",
+  unusableImposed: "agents:integrationWizard.connect.blocker.unusableImposed",
+  proxyClosed: "agents:integrationWizard.connect.blocker.proxyClosed",
 };
 
 /**
- * The blockers that are the role's in this space, and the permissions any of which lifts them
- * (`credential-proxy:call` implies `credential-proxy:call-own`).
+ * The blockers that are the role's in this space: the permissions any of which lifts them
+ * (`credential-proxy:call` implies `credential-proxy:call-own`), and what is said when the role is
+ * not blamed (unknown, or holding one of them).
  */
-const ROLE_BLOCKER_NEEDS: Partial<Record<ConnectBlocker, readonly string[]>> = {
-  notPermitted: ["credential-proxy:call-own", "credential-proxy:call"],
-  notPermittedImposed: ["credential-proxy:call"],
+const ROLE_BLOCKERS: Partial<
+  Record<ConnectBlocker, { needs: readonly string[]; generic: string }>
+> = {
+  notPermitted: {
+    needs: ["credential-proxy:call-own", "credential-proxy:call"],
+    generic: "agents:integrationWizard.connect.blocker.notPermittedGeneric",
+  },
+  notPermittedImposed: {
+    needs: ["credential-proxy:call"],
+    generic: "agents:integrationWizard.connect.blocker.notPermittedImposedGeneric",
+  },
 };
 
 /**
@@ -56,8 +70,9 @@ export function ConnectStep({
   const canConfigure = can("integrations:configure");
   const clientMissing = connectableAuthKeys(detail.manifest, detail.auths).size === 0;
   const { blocker, offerConnect } = connectBlocker(detail.proxy_connection);
-  const blockerNeeds = ROLE_BLOCKER_NEEDS[blocker];
-  const blockerFacts = useRoleRefusal(useCurrentSpaceId(), blockerNeeds ?? [], !!blockerNeeds);
+  const roleBlocker = ROLE_BLOCKERS[blocker];
+  const blockerFacts = useRoleRefusal(useCurrentSpaceId(), roleBlocker?.needs ?? [], !!roleBlocker);
+  const blockerBlamesRole = !!roleBlocker && blamesRole(blockerFacts);
   const addConnection = useIntegrationAddConnection({
     packageId,
     detail,
@@ -76,12 +91,12 @@ export function ConnectStep({
         <Alert
           variant="warning"
           data-testid="integration-wizard-connect-blocker"
-          action={!!blockerNeeds && pointsToMyAccess(blockerFacts) && <MyAccessLink />}
+          action={blockerBlamesRole && pointsToMyAccess(blockerFacts) && <MyAccessLink />}
         >
           <AlertDescription>
-            {blockerNeeds
+            {blockerBlamesRole
               ? roleRefusalText(t, BLOCKER_KEY[blocker], blockerFacts)
-              : t(BLOCKER_KEY[blocker])}
+              : t(roleBlocker?.generic ?? BLOCKER_KEY[blocker])}
           </AlertDescription>
         </Alert>
       )}
@@ -92,7 +107,9 @@ export function ConnectStep({
             needs: INTEGRATIONS_CONNECT,
             then: "agents:integrationWizard.connect.someoneElse",
           }}
-        />
+        >
+          {t("integrationWizard.connect.noPermissionGeneric")}
+        </RoleLimitNotice>
       ) : clientMissing && !canConfigure ? (
         <RoleLimitNotice>{t("integrationWizard.connect.clientMissing")}</RoleLimitNotice>
       ) : null}

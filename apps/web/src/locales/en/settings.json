@@ -1843,6 +1843,7 @@
   "myAccess.roleTitle": "Your role in {{space}}",
   "myAccess.askSpaceAdmin": "To get more, ask an administrator of the space.",
   "myAccess.personalRoleSetByOrg": "This role is set by the organization: ask an administrator of the organization.",
+  "myAccess.personalAdminRoleSetByOrg": "This role is set by the organization.",
   "myAccess.fromOrgRole": "This role comes from your role in the organization.",
   "myAccess.orgRoleTitle": "Your role in the organization",
   "myAccess.orgRoleAdds.owner": "Manages the whole organization, its name and deletion included, and administers each of its team spaces.",

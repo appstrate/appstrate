@@ -24,7 +24,6 @@ import { usePermissions } from "../../hooks/use-permissions";
 import { useAdmittingSpaces, useOverviewMode } from "../../hooks/use-overview-mode";
 import { useSpacesFor } from "../../hooks/use-space-action";
 import { usePageSpace } from "../../hooks/use-page-space";
-import { useHomeRoleRefuses } from "../../hooks/use-role-refusal";
 import { useConfiguresPackage } from "../../hooks/use-org-package-settings";
 import {
   AGENT_DEFINITION_SECTIONS,
@@ -120,10 +119,6 @@ export function AgentSettingsView({
   // Write authority is the package's HOME space (`home_writable`), never the
   // space being browsed; nobody writes a system agent or a pinned version.
   const canEditDefinition = !!detail.home_writable && !isHistorical;
-  // Refused by the role only where the home is one of the reader's spaces and the role there does
-  // not write agents; a pinned version, a system agent or a home out of reach is not a role's.
-  const homeRefuses = useHomeRoleRefuses(detail.home_space_id, "agents:write");
-  const definitionRefusedByRole = !isHistorical && homeRefuses;
   // In « Tous les espaces » a refused section names the page's space; its role is blamed only where
   // it lacks the section's permission (`RoleLimitNotice`): a read-only placement refuses a setting
   // its role may hold, since settings open among the agent's active spaces. Out of the mode, the
@@ -179,16 +174,23 @@ export function AgentSettingsView({
                   spaceId: !inHiddenSpace && pageSpace.on ? pageSpace.spaceId : undefined,
                 }}
               />
-            ) : definitionRefusedByRole ? (
-              <RoleLimitNotice
-                refusal={{
-                  refusal: "agents:detail.roleLimit.editDefinition",
-                  needs: AGENT_WRITE,
-                  spaceId: detail.home_space_id,
-                }}
-              />
             ) : (
-              <RoleLimitNotice>{t("detail.definitionReadOnly")}</RoleLimitNotice>
+              // The home's role is blamed only where the home is one of the reader's spaces and the
+              // role there does not write agents; a pinned version, a system agent or a home out of
+              // reach is not a role's.
+              <RoleLimitNotice
+                refusal={
+                  isHistorical
+                    ? undefined
+                    : {
+                        refusal: "agents:detail.roleLimit.editDefinition",
+                        needs: AGENT_WRITE,
+                        spaceId: detail.home_space_id,
+                      }
+                }
+              >
+                {t("detail.definitionReadOnly")}
+              </RoleLimitNotice>
             )}
           </div>
         ) : isPackageCommonSection(active) ? (

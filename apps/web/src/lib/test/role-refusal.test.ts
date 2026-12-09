@@ -104,7 +104,7 @@ describe("roleRefusalText", () => {
     ).toBe("Indisponible dans Default");
   });
 
-  it("closes with the caller's last sentence, whatever refuses", () => {
+  it("closes a refusal of the role with the caller's last sentence, and only it", () => {
     const then = "agents:integrationWizard.connect.someoneElse";
     expect(
       roleRefusalText(t, "agents:integrationWizard.connect.noPermission", facts({}), then),
@@ -118,9 +118,7 @@ describe("roleRefusalText", () => {
         facts({ held: true }),
         then,
       ),
-    ).toBe(
-      "Indisponible dans Default. Un membre qui le peut pourra connecter le sien et terminer cet ajout.",
-    );
+    ).toBe("Indisponible dans Default.");
   });
 
   it("reads the same in English", async () => {

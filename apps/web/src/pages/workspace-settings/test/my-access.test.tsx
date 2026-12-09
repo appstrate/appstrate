@@ -147,10 +147,9 @@ describe("« Mon accès »", () => {
     expect(html).toContain("Opérateur");
     expect(html).toContain(i18n.t("settings:roles.presetDesc.operator"));
     expect(html).toContain("Pour obtenir davantage, demandez à un administrateur de l'espace.");
-    // The matrix's own words and groups.
-    expect(html).toContain(i18n.t("settings:permissions.resource.agents"));
-    expect(html).toContain(i18n.t("settings:permissions.label.agents.run"));
-    expect(html).not.toContain(i18n.t("settings:permissions.label.members.read"));
+    // The vocabulary is readable and not read yet: the matrix waits, drawing no row of the held set.
+    expect(html).toContain('aria-busy="true"');
+    expect(html).not.toContain(i18n.t("settings:permissions.label.agents.run"));
     // The org role and what it adds.
     expect(html).toContain("Membre");
     expect(html).toContain(i18n.t("settings:myAccess.orgRoleAdds.member"));
@@ -199,6 +198,20 @@ describe("« Mon accès »", () => {
     expect(html).not.toContain("demandez à un administrateur de l'espace");
   });
 
+  it("says only that the organization sets a personal space's admin role: there is nothing more to ask", () => {
+    const personal = spaceFixture({
+      id: "spc_mine",
+      name: "Mon espace",
+      personal: true,
+      visibility: "private",
+      role: { preset_role: "admin", name: "admin" },
+    });
+    const html = renderPage(orgFixture("member", MEMBER_ORG_PERMISSIONS), personal, [personal]);
+    expect(html).toContain("Administrateur de l'espace");
+    expect(html).toContain("Ce rôle est fixé par l'organisation.");
+    expect(html).not.toContain("demandez à un administrateur");
+  });
+
   it("draws a guest's custom role without the catalogue it may not read", () => {
     const custom = spaceFixture({
       id: "spc_review",
@@ -217,8 +230,11 @@ describe("« Mon accès »", () => {
     expect(html).not.toContain("Relit les runs de l'équipe.");
     expect(html).toContain("Invité");
     expect(html).toContain(i18n.t("settings:myAccess.orgRoleAdds.guest"));
+    // The held set, in the matrix's own words and groups, less the org half the org listing names.
+    expect(html).toContain(i18n.t("settings:permissions.resource.runs"));
     expect(html).toContain(i18n.t("settings:permissions.label.runs.read-all"));
     expect(html).not.toContain(i18n.t("settings:permissions.label.spaces.read"));
+    expect(html).not.toContain('aria-busy="true"');
   });
 
   it("says an org owner or admin holds the space's admin role by their organization role", () => {

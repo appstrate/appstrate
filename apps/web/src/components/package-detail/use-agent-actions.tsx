@@ -35,6 +35,9 @@ const CONFIRM_TEXT: Record<Confirmation, { title: string; description: string }>
 };
 
 const NO_SPACES: readonly string[] = [];
+/** What « Supprimer les runs » asks of a space, all of it. */
+const CLEAR_RUNS = ["runs:delete", "runs:read-all"] as const;
+const CLEAR_MEMORIES = ["persistence:delete"] as const;
 
 export interface AgentActionsProps {
   packageId: string;
@@ -101,12 +104,12 @@ export function useAgentActions({
     overview ? inFlightAcross.busyIn(spaceId) : (detail?.running_runs ?? 0) > 0;
   const freeRunSpaces = runSpaces.filter((space) => !busy(space.id));
   const askClearRuns = (spaceId: string) => setConfirming({ kind: "clearRuns", spaceId });
-  // A page's space lacking `runs:delete` is refused by the role; any other exclusion (no
-  // placement read there, `runs:read-all` missing, a run in flight) keeps « Indisponible dans … ».
+  // A page's space lacking either permission is refused by the role; any other exclusion (no
+  // placement read there, a run in flight) keeps « Indisponible dans … ».
   const clearRunsDeed = usePageSpaceDeed(
     freeRunSpaces.length ? freeRunSpaces : runSpaces,
     askClearRuns,
-    "runs:delete",
+    CLEAR_RUNS,
   );
   const clearRuns: SpaceDeed = {
     ...clearRunsDeed,
@@ -123,7 +126,7 @@ export function useAgentActions({
   const clearMemories = usePageSpaceDeed(
     memorySpaces,
     (spaceId) => setConfirming({ kind: "clearMemories", spaceId }),
-    "persistence:delete",
+    CLEAR_MEMORIES,
   );
 
   // « Télécharger le bundle »: the export answers in a space where the agent is active, the same

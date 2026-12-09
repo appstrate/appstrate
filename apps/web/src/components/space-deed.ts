@@ -45,16 +45,18 @@ export function deedOfAction(
 
 /**
  * A deed acting on a named space without entering it, among `spaces`: the page's, in the mode.
- * `permission`, the one `spaces` were drawn on: a page's space lacking it is refused by the role,
- * and its reason says so; any other cause keeps « Indisponible dans … ».
+ * `permissions`, all of which `spaces` were drawn on: a page's space lacking one is refused by the
+ * role, and its reason names the first missing; any other cause keeps « Indisponible dans … ».
  */
 export function usePageSpaceDeed(
   spaces: readonly ChoiceSpace[],
   act: (spaceId: string) => void,
-  permission?: string,
+  permissions: readonly string[] = [],
 ): SpaceDeed {
   const page = usePageSpace();
   const target = spaces.find((space) => space.id === page.spaceId);
+  const permission =
+    permissions.find((needed) => !page.space?.permissions.includes(needed)) ?? permissions[0];
   const reason = usePageSpaceReason(
     page,
     page.on && spaces.length > 0 && !target,

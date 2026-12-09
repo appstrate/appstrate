@@ -9,11 +9,10 @@
  */
 import { useTranslation } from "react-i18next";
 import { AppWindow } from "lucide-react";
-import { ORG_LEVEL_PERMISSIONS } from "@appstrate/core/permissions";
 import type { OrgRole } from "@appstrate/shared-types";
 import type { components } from "../../api/client";
 import { DataTable, type DataColumn } from "../../components/data-table";
-import { MyAccessSkeleton } from "../../components/loading-skeletons";
+import { MyAccessSkeleton, PermissionMatrixSkeleton } from "../../components/loading-skeletons";
 import { EmptyState, ErrorState } from "../../components/page-states";
 import { usePermissionMatrixGroups } from "../../components/permission-matrix-groups";
 import { PermissionMatrix } from "../../components/permission-matrix";
@@ -32,6 +31,7 @@ import {
 } from "../../hooks/use-roles";
 import { useSpaces } from "../../hooks/use-spaces";
 import { hasFullOrgAccess } from "../../lib/org-role";
+import { isSpaceEnterable } from "../../lib/space-lists";
 import { spaceLabel } from "../../lib/space-label";
 
 type Space = components["schemas"]["SpaceObject"];
@@ -44,8 +44,6 @@ const ORG_ROLE_ADDS: Record<OrgRole, string> = {
   member: "myAccess.orgRoleAdds.member",
   guest: "myAccess.orgRoleAdds.guest",
 };
-
-const ORG_LEVEL: ReadonlySet<string> = ORG_LEVEL_PERMISSIONS;
 
 export function WorkspaceSettingsMyAccessPage() {
   const { t } = useTranslation(["settings", "common"]);
@@ -65,9 +63,8 @@ export function WorkspaceSettingsMyAccessPage() {
   const catalogueReadable = currentOrg?.permissions.includes("roles:read") ?? false;
   const roleLabel = spaceRoleLabel(space.role, t) ?? t("spaceMembers.noRole");
   // Spaces listed without being entered (a closed space not joined) carry no role: left out.
-  const otherSpaces = spaces.filter(
-    (row) => row.id !== space.id && row.access === "member" && row.role !== null,
-  );
+  const otherSpaces = spaces.filter((row) => row.id !== space.id && isSpaceEnterable(row));
+  const matrix = { space, roleLabel, orgPermissions: currentOrg?.permissions ?? [] };
 
   return (
     <>
@@ -87,9 +84,9 @@ export function WorkspaceSettingsMyAccessPage() {
       {otherSpaces.length > 0 && <OtherSpaces spaces={otherSpaces} />}
       <SettingsGroup title={t("myAccess.permissionsTitle")}>
         {catalogueReadable ? (
-          <PermissionsWithVocabulary space={space} roleLabel={roleLabel} />
+          <PermissionsWithVocabulary {...matrix} />
         ) : (
-          <SpacePermissions space={space} roleLabel={roleLabel} />
+          <SpacePermissions {...matrix} />
         )}
       </SettingsGroup>
     </>
@@ -124,7 +121,8 @@ function RoleDescription({
  * Who to ask for more. An org owner or admin holds `admin` in every team space and in their own
  * personal space by that org role alone (`resolveSpaceRole`, apps/api/src/lib/space-role.ts): the
  * role comes from there. Otherwise a personal space's role is the organization's setting (its
- * default or a per-member override), never the owner's; a space administrator holds every grant.
+ * default or a per-member override), never the owner's; a space administrator holds every grant,
+ * so there is nothing more to ask.
  */
 function GetMore({ space, orgRole }: { space: Space; orgRole: OrgRole | null }) {
   const { t } = useTranslation("settings");
@@ -134,7 +132,9 @@ function GetMore({ space, orgRole }: { space: Space; orgRole: OrgRole | null }) 
     spaceAdmin && hasFullOrgAccess(orgRole)
       ? "myAccess.fromOrgRole"
       : space.personal
-        ? "myAccess.personalRoleSetByOrg"
+        ? spaceAdmin
+          ? "myAccess.personalAdminRoleSetByOrg"
+          : "myAccess.personalRoleSetByOrg"
         : spaceAdmin
           ? null
           : "myAccess.askSpaceAdmin";
@@ -175,31 +175,40 @@ function OtherSpaces({ spaces }: { spaces: Space[] }) {
   );
 }
 
-/** Mounted only where the org role reads the vocabulary, so a guest fires no request it would be refused. */
-function PermissionsWithVocabulary(props: { space: Space; roleLabel: string }) {
-  const { data: vocabulary } = useRoleVocabulary();
+interface MatrixProps {
+  space: Space;
+  roleLabel: string;
+  /** The org half of the reader's permissions (the org listing's), module grants included. */
+  orgPermissions: readonly string[];
+}
+
+/**
+ * Mounted only where the org role reads the vocabulary, so a guest fires no request it would be
+ * refused. The matrix waits for it rather than drawing the held rows first.
+ */
+function PermissionsWithVocabulary(props: MatrixProps) {
+  const { data: vocabulary, isPending } = useRoleVocabulary();
+  if (isPending) return <PermissionMatrixSkeleton />;
   return <SpacePermissions {...props} vocabulary={vocabulary} />;
 }
 
 /**
  * The reader's column of the role matrix (`RoleMatrix`), in its words and groups: every space-level
  * permission of the vocabulary when it is readable, else the ones held. The space's set carries the
- * org half too (the server unions it into every row): only the space-level ones are the role's.
+ * org half too (the server unions it into every row, module grants included): without the
+ * vocabulary, the org listing's set (`orgPermissions`) is taken out, leaving the role's.
  */
 function SpacePermissions({
   space,
   roleLabel,
+  orgPermissions,
   vocabulary,
-}: {
-  space: Space;
-  roleLabel: string;
-  vocabulary?: Vocabulary;
-}) {
+}: MatrixProps & { vocabulary?: Vocabulary }) {
   const { t } = useTranslation(["settings", "common"]);
   const held = new Set(space.permissions);
   const permissions = vocabulary
     ? vocabulary.flatMap((group) => group.permissions.map((entry) => entry.permission))
-    : space.permissions.filter((permission) => !ORG_LEVEL.has(permission)).sort();
+    : space.permissions.filter((permission) => !orgPermissions.includes(permission)).sort();
   const groups = usePermissionMatrixGroups<"self">(
     permissions,
     (permission) => held.has(permission),

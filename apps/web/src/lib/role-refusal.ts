@@ -67,7 +67,7 @@ export function roleRefusedClause(t: TFunction, refusal: string, facts: RoleRefu
 
 /**
  * The refusal sentence (`roleRefusedClause`), closed by the needed-role clause or the plain stop,
- * then whom to ask; `then`, a key, adds a last sentence.
+ * then whom to ask; `then`, a key, adds a last sentence to a refusal of the role.
  */
 export function roleRefusalText(
   t: TFunction,
@@ -76,8 +76,7 @@ export function roleRefusalText(
   then?: string,
 ): string {
   const refused = roleRefusedClause(t, refusal, facts);
-  const after = then ? ` ${t(then)}` : "";
-  if (!blamesRole(facts)) return `${t("common:roleRefusal.plain", { refused })}${after}`;
+  if (!blamesRole(facts)) return t("common:roleRefusal.plain", { refused });
   const sentence = facts.needed
     ? t("common:roleRefusal.needs", { refused, role: facts.needed })
     : t("common:roleRefusal.plain", { refused });
@@ -88,7 +87,7 @@ export function roleRefusalText(
     : facts.personal
       ? t("common:roleRefusal.askOrgAdmin")
       : t("common:roleRefusal.askSpaceAdmin");
-  return `${sentence} ${ask}${after}`;
+  return then ? `${sentence} ${ask} ${t(then)}` : `${sentence} ${ask}`;
 }
 
 /** What an action needs of a space: a permission, or a route that opens there. */
