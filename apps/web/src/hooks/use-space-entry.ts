@@ -62,6 +62,3 @@ export function useSpaceEntry(
   });
   return { ...action, entering };
 }
-
-/** What a page hands the space line (`ConfigurationSpace`) and its deeds: {@link useSpaceEntry}'s result. */
-export type SpaceEntry = ReturnType<typeof useSpaceEntry>;

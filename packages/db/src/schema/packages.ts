@@ -22,6 +22,39 @@ import { spaces } from "./spaces.ts";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 
 /**
+ * The settings a package runs with, held at two levels: per space
+ * (`space_packages`) and per organization (`org_package_settings`). Declared
+ * once and spread into both tables so the two levels cannot drift. Fresh
+ * builders on every call: a column builder belongs to one table.
+ */
+function packageSettingsColumns() {
+  return {
+    modelId: text("model_id"),
+    generationConfig: jsonb("generation_config").$type<ModelGenerationSettings>(),
+    proxyId: text("proxy_id"),
+    // NULL runs the default size.
+    runSize: text("run_size", { enum: RUN_SIZES }),
+    // Admin lock, only meaningful for an integration package: true refuses
+    // user/end-user attempts to create their own connection on this
+    // integration (POST /api/integration-connections returns 403), and keeps
+    // an actor's own connection from binding unless it is shared with the
+    // space. The intended workflow: admin enables this → connects → shares the
+    // connection with the space → makes it the org default
+    // (integration_org_defaults), since the resolver's fallback never binds a
+    // shared connection.
+    blockUserConnections: boolean("block_user_connections").notNull().default(false),
+  };
+}
+
+/** The `run_size` check both settings tables carry. */
+function runSizeValid(tableName: string) {
+  return check(
+    `${tableName}_run_size_valid`,
+    sql`run_size IS NULL OR run_size IN (${sql.raw(RUN_SIZES.map((v) => `'${v}'`).join(", "))})`,
+  );
+}
+
+/**
  * Package PLACEMENT, per space — one row per (space, package) saying the
  * package is placed in that space, with `enabled` as its state there, plus
  * everything the space chose about how it runs: the model, the proxy, the
@@ -75,23 +108,7 @@ export const spacePackages = pgTable(
       .$type<{ values: Record<string, unknown>; locked: string[] }>()
       .notNull()
       .default({ values: {}, locked: [] }),
-    modelId: text("model_id"),
-    generationConfig: jsonb("generation_config").$type<ModelGenerationSettings>(),
-    proxyId: text("proxy_id"),
-    // The run size this space chose for the agent; NULL runs the default size.
-    runSize: text("run_size", { enum: RUN_SIZES }),
-    // Per-(space, integration) admin lock. Only meaningful for
-    // integration packages — set true to refuse user/end-user attempts
-    // to create their own connection on this integration in this space
-    // (POST /api/integration-connections returns 403), and to keep an
-    // actor's own connection from binding here unless it is shared with
-    // this space. The intended workflow: admin enables this → connects →
-    // shares the connection with the space → makes it the org default
-    // (integration_org_defaults), since the resolver's fallback never
-    // binds a shared connection. Stored on space_packages
-    // because the gate is per-(space, integration) and spacePackages
-    // already keys on those (when type=integration).
-    blockUserConnections: boolean("block_user_connections").notNull().default(false),
+    ...packageSettingsColumns(),
     // The space's choice of default OAuth client per auth of an integration
     // package: auth key → `integration_oauth_clients.id` (its own client or its
     // org's). An absent key means the space inherits the org default. No
@@ -124,10 +141,7 @@ export const spacePackages = pgTable(
       "space_packages_oauth_client_defaults_shape",
       sql`jsonb_typeof(${table.oauthClientDefaults}) = 'object' AND NOT jsonb_path_exists(${table.oauthClientDefaults}, '$.* ? (@.type() <> "string")')`,
     ),
-    check(
-      "space_packages_run_size_valid",
-      sql`run_size IS NULL OR run_size IN (${sql.raw(RUN_SIZES.map((v) => `'${v}'`).join(", "))})`,
-    ),
+    runSizeValid("space_packages"),
   ],
 );
 
@@ -166,6 +180,34 @@ export const orgPackageOffers = pgTable(
     index("idx_org_package_offers_package_id").on(table.packageId),
     // Referencing-side index for the `user` SET NULL action.
     index("idx_org_package_offers_offered_by").on(table.offeredBy),
+  ],
+);
+
+/**
+ * A package's settings at the ORGANIZATION level, the level every space
+ * inherits: a space uses its own value (`space_packages`), else this row's.
+ * One row per (organization, package), independent of the offer row
+ * (`org_package_offers`): settings do not place a package anywhere.
+ * The organization holds default input values only, never locks: locking an
+ * input stays a space's decision (`space_packages.input_settings.locked`).
+ */
+export const orgPackageSettings = pgTable(
+  "org_package_settings",
+  {
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    packageId: text("package_id")
+      .notNull()
+      .references(() => packages.id, { onDelete: "cascade" }),
+    ...packageSettingsColumns(),
+    inputValues: jsonb("input_values").$type<Record<string, unknown>>().notNull().default({}),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.orgId, table.packageId] }),
+    index("idx_org_package_settings_package_id").on(table.packageId),
+    runSizeValid("org_package_settings"),
   ],
 );
 

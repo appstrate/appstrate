@@ -13,7 +13,12 @@ import { usePermissions } from "./use-permissions";
 import { packageSightPermissions } from "@appstrate/core/permissions";
 import type { ModelCost, ModelInputModality } from "@appstrate/core/module";
 import { invalidateCredentialsAndModels } from "./use-model-provider-credentials";
-import { invalidatePaths, MODEL_CACHE_PATHS, packageKeys } from "../lib/query-keys";
+import {
+  invalidateOrgPackageSettings,
+  invalidatePaths,
+  MODEL_CACHE_PATHS,
+  packageKeys,
+} from "../lib/query-keys";
 import { useInvalidatePaths } from "./use-invalidate-paths";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 
@@ -129,6 +134,7 @@ export function useSetAgentModel(packageId: string) {
     },
     onSuccess: () => {
       void invalidatePaths(qc, ["/api/agents/{scope}/{name}/model"]);
+      void invalidateOrgPackageSettings(qc);
       qc.invalidateQueries({ queryKey: packageKeys.family("agents") });
     },
   });

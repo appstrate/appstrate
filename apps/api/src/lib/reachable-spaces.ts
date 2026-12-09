@@ -90,7 +90,7 @@ function requestPin(c: Context<AppEnv>): string | undefined {
 }
 
 /** The space the endpoint confines this request to, the request itself or its dispatch. */
-function endpointPin(c: Context<AppEnv>): string | undefined {
+export function endpointPin(c: Context<AppEnv>): string | undefined {
   const dispatch = dispatchPin(c);
   return c.get("endpointSpaceId") ?? (dispatch?.endpoint ? dispatch.spaceId : undefined);
 }

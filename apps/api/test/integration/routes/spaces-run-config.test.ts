@@ -10,7 +10,7 @@ import { eq, and } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll, db } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
-import { seedPackage, seedPackageVersion } from "../../helpers/seed.ts";
+import { seedPackage, seedPackageVersion, seedSpace } from "../../helpers/seed.ts";
 import { spacePackages } from "@appstrate/db/schema";
 
 const app = getTestApp();
@@ -96,12 +96,12 @@ describe("GET /api/spaces/:id/packages/:scope/:name/run-config", () => {
     expect(body.input).toEqual({ values: { folder: "archive" }, locked_fields: ["folder"] });
   });
 
-  it("returns 404 when the package is not installed in the space", async () => {
+  it("returns 404 when the package is not placed in the space", async () => {
     await seedPackage({
       orgId: ctx.orgId,
       id: "@testorg/agent",
       type: "agent",
-      homeSpaceId: ctx.defaultSpaceId,
+      homeSpaceId: (await seedSpace({ orgId: ctx.orgId, name: "Elsewhere" })).id,
     });
     const res = await app.request(
       `/api/spaces/${ctx.defaultSpaceId}/packages/@testorg/agent/run-config`,
@@ -112,32 +112,53 @@ describe("GET /api/spaces/:id/packages/:scope/:name/run-config", () => {
     expect(body.code).toBe("package_not_placed");
   });
 
-  it("emits the empty shape for a row with nothing stored", async () => {
-    await seedPackage({
-      orgId: ctx.orgId,
-      id: "@testorg/agent",
-      type: "agent",
-      homeSpaceId: ctx.defaultSpaceId,
-    });
-    await db.insert(spacePackages).values({
-      enabled: true,
-      spaceId: ctx.defaultSpaceId,
-      packageId: "@testorg/agent",
-    });
-    const res = await app.request(
-      `/api/spaces/${ctx.defaultSpaceId}/packages/@testorg/agent/run-config`,
-      { headers: authHeaders(ctx) },
-    );
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as Record<string, unknown>;
-    expect(body).not.toHaveProperty("version_pin");
-    expect(body.modelId).toBeNull();
-    expect(body.proxyId).toBeNull();
-    // A row with nothing stored still emits both members — the CLI reads them
-    // unguarded, so "empty" is the empty shape, never an absent key.
-    expect(body.generation).toBeNull();
-    expect(body.input).toEqual({ values: {}, locked_fields: [] });
+  it("returns 404 for a placed package that is not an agent", async () => {
+    for (const type of ["integration", "skill"] as const) {
+      await seedPackage({
+        orgId: ctx.orgId,
+        id: `@testorg/${type}`,
+        type,
+        homeSpaceId: ctx.defaultSpaceId,
+      });
+      const res = await app.request(
+        `/api/spaces/${ctx.defaultSpaceId}/packages/@testorg/${type}/run-config`,
+        { headers: authHeaders(ctx) },
+      );
+      expect(res.status).toBe(404);
+      expect(((await res.json()) as { code: string }).code).toBe("package_not_placed");
+    }
   });
+
+  // A row or none, nothing stored: both members are still emitted — the CLI reads them unguarded,
+  // so "empty" is the empty shape, never an absent key.
+  for (const placement of ["placed at home, with no row", "a row with nothing stored"] as const) {
+    it(`emits the empty shape for a package ${placement}`, async () => {
+      await seedPackage({
+        orgId: ctx.orgId,
+        id: "@testorg/agent",
+        type: "agent",
+        homeSpaceId: ctx.defaultSpaceId,
+      });
+      if (placement === "a row with nothing stored") {
+        await db.insert(spacePackages).values({
+          enabled: true,
+          spaceId: ctx.defaultSpaceId,
+          packageId: "@testorg/agent",
+        });
+      }
+      const res = await app.request(
+        `/api/spaces/${ctx.defaultSpaceId}/packages/@testorg/agent/run-config`,
+        { headers: authHeaders(ctx) },
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        generation: null,
+        modelId: null,
+        proxyId: null,
+        input: { values: {}, locked_fields: [] },
+      });
+    });
+  }
 
   it("returns 401 without authentication", async () => {
     const res = await app.request(

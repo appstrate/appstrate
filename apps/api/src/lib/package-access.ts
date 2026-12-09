@@ -18,6 +18,7 @@ import {
   type PlacementAuthority,
 } from "../services/space-packages.ts";
 import { activeHereSql } from "../services/package-activation.ts";
+import type { BlockLifts } from "../services/package-settings.ts";
 import { parsePackageIdentity, type Bundle } from "@appstrate/afps-runtime/bundle";
 import {
   makePermissionGuard,
@@ -48,6 +49,7 @@ import { ApiError, forbidden, notFound, invalidRequest } from "./errors.ts";
 import {
   callerReachableSpaces,
   credentialReachableSpaces,
+  endpointPin,
   unnameableSpace,
   type ReachableSpace,
 } from "./reachable-spaces.ts";
@@ -651,9 +653,38 @@ export async function callerPlacementAuthority(
   };
 }
 
-/** An organization owner or admin acting through a user credential unconfined to spaces: the role half of the offer door. */
+/**
+ * The person acting through a user credential unconfined to spaces, on no space-pinned endpoint:
+ * who may write a level governing every space.
+ */
+export function callerActsOrgWide(c: Context<AppEnv>): boolean {
+  return isUserPrincipal(c) && !credentialConfinedToSpaces(c) && endpointPin(c) === undefined;
+}
+
+/**
+ * `org-integrations:configure` among `permissions` (the caller's in some space of an organization,
+ * its org half included), held org-wide ({@link callerActsOrgWide}): the organization's
+ * integration axis.
+ */
+export function configuresOrgIntegrations(
+  c: Context<AppEnv>,
+  permissions: ReadonlySet<string>,
+): boolean {
+  return callerActsOrgWide(c) && permissions.has("org-integrations:configure");
+}
+
+/** The levels whose block on members' own connections the caller lifts. */
+export function callerBlockLifts(c: Context<AppEnv>): BlockLifts {
+  const permissions = callerPermissions(c);
+  return {
+    space: permissions.has("integrations:configure"),
+    organization: configuresOrgIntegrations(c, permissions),
+  };
+}
+
+/** An organization owner or admin acting org-wide ({@link callerActsOrgWide}): the role half of the offer door. */
 function callerAdministersOrg(c: Context<AppEnv>): boolean {
-  return isUserPrincipal(c) && !credentialConfinedToSpaces(c) && hasFullAccess(callerOrgRole(c));
+  return callerActsOrgWide(c) && hasFullAccess(callerOrgRole(c));
 }
 
 /** {@link callerAdministersOrg}, and the credential's scope ceiling leaves `<type>:share` in reach (RBAC spec §7.1). */

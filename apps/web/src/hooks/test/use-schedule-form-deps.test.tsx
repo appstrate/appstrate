@@ -49,6 +49,7 @@ const AGENT_DETAIL = {
     },
     values: { folder: "archive" },
     locked_fields: ["folder"],
+    organization: { values: {} },
   },
 } as unknown as AgentDetail;
 

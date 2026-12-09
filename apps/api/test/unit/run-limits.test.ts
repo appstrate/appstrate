@@ -245,7 +245,6 @@ describe("assertRunSizeAllowed", () => {
 describe("describeRunSizes", () => {
   it("lists every size, smallest first, with its allocation and the ceiling's verdict", () => {
     expect(describeRunSizes(null, undefined, { max_run_size: "m" })).toEqual({
-      run_size: null,
       effective_size: "m",
       default_size: DEFAULT_RUN_SIZE,
       applied: false,
@@ -258,15 +257,17 @@ describe("describeRunSizes", () => {
     });
   });
 
-  it("reports the stored size as the effective one when the ceiling allows it", () => {
-    const described = describeRunSizes("xl", undefined, { max_run_size: "xl" });
-    expect(described.run_size).toBe("xl");
+  it("reports the size in force as the effective one when the ceiling allows it", () => {
+    const described = describeRunSizes("xl", undefined, {
+      max_run_size: "xl",
+    });
     expect(described.effective_size).toBe("xl");
   });
 
-  it("keeps a stored size above the ceiling and reports the ceiling as effective", () => {
-    const described = describeRunSizes("xl", undefined, { max_run_size: "l" });
-    expect(described.run_size).toBe("xl");
+  it("reports the ceiling as effective for a size in force above it", () => {
+    const described = describeRunSizes("xl", undefined, {
+      max_run_size: "l",
+    });
     expect(described.effective_size).toBe("l");
   });
 
@@ -295,7 +296,9 @@ describe("describeRunSizes", () => {
   it("agrees with resolveAgentResources on the effective size", () => {
     for (const max of RUN_SIZES) {
       for (const configured of [null, ...RUN_SIZES]) {
-        const described = describeRunSizes(configured, undefined, { max_run_size: max });
+        const described = describeRunSizes(configured, undefined, {
+          max_run_size: max,
+        });
         const entry = described.sizes.find((s) => s.size === described.effective_size);
         expect({ memoryMb: entry?.memory_mb, cpu: entry?.cpu }).toEqual(
           resolveAgentResources(configured, { max_run_size: max }).effective,

@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * An agent's settings sections: the rail's order, which are a space's, which one opens. Read by
- * the settings view and by its skeleton (`loading-skeletons.tsx`), which must not load the view
- * to draw it.
- */
+/** An agent's settings sections: the rail's order, which one opens. */
 
 import { AGENT_DEFINITION_SECTIONS, type AgentSettingsSection } from "./settings-section-href";
 
@@ -106,17 +102,6 @@ export const SECTION_PERMISSION: Partial<Record<AgentSettingsSection, string>> =
   files: "agents:read",
   versions: "agents:read",
 };
-
-const SPACE_SETTINGS: ReadonlySet<string> = new Set<AgentSettingsSection>([
-  "model",
-  "proxy",
-  "size",
-  "inputs",
-  "connections",
-]);
-
-/** The sections set in one space (`space_packages`). */
-export const isSpaceSetting = (section: string) => SPACE_SETTINGS.has(section);
 
 /** Whether the agent page's Connexions section shows for the working space's grants. */
 export function agentConnectionsTabVisible(can: (permission: string) => boolean): boolean {

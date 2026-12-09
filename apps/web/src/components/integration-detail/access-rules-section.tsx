@@ -2,9 +2,17 @@
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { OptionSelect } from "@/components/app-ui/option-select";
 import { SaveFeedback } from "../settings/save-feedback";
+import { SelectOrText } from "../settings/select-or-text";
+import { levelNote } from "../settings/organization-value-note";
+import { SettingsSkeleton } from "../loading-skeletons";
+import { ErrorState } from "../page-states";
 import { useUpdateIntegrationSettings } from "../../hooks/use-integrations";
+import {
+  useOrgPackageSettings,
+  useSettingLevel,
+  useUpdateOrgPackageSettings,
+} from "../../hooks/use-org-package-settings";
 import { OrgDefaultSection } from "./org-default-section";
 import { PinManagementSection } from "./pin-management-section";
 
@@ -13,74 +21,181 @@ import { PinManagementSection } from "./pin-management-section";
  * when one is created (`scopeSets`), the space's default and the per-agent exceptions. Set by a
  * configurer.
  *
- * `existingOnly` (no authentication method left): the default and the exceptions show only what
- * is stored, so a configurer can still remove it.
+ * In « Tous les espaces » who may create a connection is the organization's (it holds in every
+ * space, which cannot lift it), and the default and the exceptions, each space's own, are only
+ * said to be set there. `existingOnly` (no authentication method left): the default and the
+ * exceptions show only what is stored, so a configurer can still remove it.
  */
 export function AccessRulesSection({
   packageId,
-  blockUserConnections,
+  blocked,
+  blockedByOrganization,
   existingOnly = false,
   scopeSets,
 }: {
   packageId: string;
-  blockUserConnections: boolean;
+  /** The working space's own block of members' own connections. */
+  blocked: boolean;
+  /** The organization's, which the space cannot lift. */
+  blockedByOrganization: boolean;
   existingOnly?: boolean;
   scopeSets?: ReactNode;
 }) {
+  const { t } = useTranslation("settings");
+  const { level, canWrite } = useSettingLevel("integration");
+  const atOrg = level === "organization";
   return (
     <div className="flex flex-col gap-8" data-testid="access-rules-section">
-      <BlockUserConnectionsToggle packageId={packageId} initialBlocked={blockUserConnections} />
+      {atOrg ? (
+        <OrgBlockToggle packageId={packageId} canWrite={canWrite} />
+      ) : (
+        <SpaceBlockToggle packageId={packageId} blocked={blocked} imposed={blockedByOrganization} />
+      )}
       {scopeSets}
-      <OrgDefaultSection packageId={packageId} existingOnly={existingOnly} />
-      <PinManagementSection packageId={packageId} existingOnly={existingOnly} />
+      {atOrg ? (
+        <p className="text-muted-foreground text-sm" data-testid="connection-rules-per-space">
+          {t("integration.config.connectionRulesPerSpace")}
+        </p>
+      ) : (
+        <>
+          <OrgDefaultSection packageId={packageId} existingOnly={existingOnly} />
+          <PinManagementSection packageId={packageId} existingOnly={existingOnly} />
+        </>
+      )}
     </div>
   );
 }
 
-function BlockUserConnectionsToggle({
+/** The working space's own block, or the organization's it cannot lift. */
+function SpaceBlockToggle({
   packageId,
-  initialBlocked,
+  blocked,
+  imposed,
 }: {
   packageId: string;
-  initialBlocked: boolean;
+  blocked: boolean;
+  imposed: boolean;
+}) {
+  const update = useUpdateIntegrationSettings();
+  // A pending write reads the about-to-be-applied value, idle the latest fetched one.
+  const shown =
+    update.isPending && update.variables?.params.path.packageId === packageId
+      ? update.variables.body.block_user_connections
+      : blocked;
+  return (
+    <BlockUserConnectionsField
+      blocked={shown}
+      imposed={imposed}
+      canWrite
+      mutation={update}
+      onChange={(next) =>
+        update.mutate({
+          params: { path: { packageId } },
+          body: { block_user_connections: next },
+        })
+      }
+    />
+  );
+}
+
+/**
+ * The organization's block, read as text without `org-integrations:configure`. While it does not
+ * block, the overrides pill holds the spaces blocking on their own.
+ */
+function OrgBlockToggle({ packageId, canWrite }: { packageId: string; canWrite: boolean }) {
+  const { t } = useTranslation("settings");
+  const update = useUpdateOrgPackageSettings(packageId, "integration");
+  const settings = useOrgPackageSettings(packageId);
+  if (settings.isLoading) return <SettingsSkeleton rows={1} />;
+  if (settings.error) return <ErrorState error={settings.error} compact />;
+  if (!settings.data) return null;
+  const stored = settings.data.block_user_connections;
+  const shown = update.isPending
+    ? (update.variables?.body.block_user_connections ?? stored)
+    : stored;
+  return (
+    <BlockUserConnectionsField
+      blocked={shown}
+      imposed={false}
+      canWrite={canWrite}
+      mutation={update}
+      note={levelNote(t, "organization", {
+        packageId,
+        type: "integration",
+        target: { setting: "block_user_connections" },
+        // Once the organization blocks, theirs no longer counts.
+        overrides: shown ? [] : settings.data.overrides.block_user_connections,
+        value: shown,
+        inherited: false,
+        format: (value) =>
+          t(value ? "integration.admin.creation.admins" : "integration.admin.creation.members"),
+        summaryKey: "levelOverrides.blockedIn",
+      })}
+      onChange={(next) => update.set({ block_user_connections: next })}
+    />
+  );
+}
+
+function BlockUserConnectionsField({
+  blocked,
+  imposed,
+  canWrite,
+  mutation,
+  note,
+  onChange,
+}: {
+  blocked: boolean;
+  /** The organization blocks them: the space's own choice no longer counts. */
+  imposed: boolean;
+  canWrite: boolean;
+  /** At the organization's level, the spaces blocking on their own (`levelNote`). */
+  note?: ReactNode;
+  mutation: { isPending: boolean; isSuccess: boolean; isError: boolean };
+  onChange: (blocked: boolean) => void;
 }) {
   const { t } = useTranslation("settings");
-  const updateSettings = useUpdateIntegrationSettings();
-  // Drives the control from server state. A pending mutation reads the
-  // about-to-be-applied value, idle reads the latest fetched value.
-  const blocked =
-    updateSettings.isPending && updateSettings.variables?.params.path.packageId === packageId
-      ? updateSettings.variables.body.block_user_connections
-      : initialBlocked;
+  const options = imposed
+    ? [{ value: "organization", label: t("integration.admin.creation.organization") }]
+    : (["admins", "members"] as const).map((value) => ({
+        value,
+        label: t(`integration.admin.creation.${value}`),
+      }));
+  const value = imposed ? "organization" : blocked ? "admins" : "members";
   return (
     <div className="grid gap-6 md:grid-cols-2" data-testid="block-user-connections-section">
       <div className="min-w-0">
         <p id="account-creation-label" className="mb-3 text-sm font-medium">
           {t("integration.admin.creation.title")}
         </p>
-        <OptionSelect
-          value={blocked ? "admins" : "members"}
-          disabled={updateSettings.isPending}
-          onValueChange={(value) =>
-            updateSettings.mutate({
-              params: { path: { packageId } },
-              body: { block_user_connections: value === "admins" },
-            })
-          }
+        <SelectOrText
+          canWrite={canWrite}
+          value={value}
+          disabled={imposed || mutation.isPending}
+          onValueChange={(next) => onChange(next === "admins")}
           aria-labelledby="account-creation-label"
+          aria-describedby={imposed ? "account-creation-imposed" : undefined}
           data-testid="block-user-connections-toggle"
-          options={(["admins", "members"] as const).map((value) => ({
-            value,
-            label: t(`integration.admin.creation.${value}`),
-          }))}
+          options={options}
         />
-        <div className="mt-1.5">
-          <SaveFeedback
-            pending={updateSettings.isPending}
-            success={updateSettings.isSuccess}
-            error={updateSettings.isError}
-          />
-        </div>
+        {imposed && (
+          <p id="account-creation-imposed" className="text-muted-foreground mt-1.5 text-xs">
+            {t("integration.admin.creation.organizationHint")}
+          </p>
+        )}
+        {note && (
+          <div className="mt-1.5" data-testid="block-user-connections-note">
+            {note}
+          </div>
+        )}
+        {canWrite && (
+          <div className="mt-1.5">
+            <SaveFeedback
+              pending={mutation.isPending}
+              success={mutation.isSuccess}
+              error={mutation.isError}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

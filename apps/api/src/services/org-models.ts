@@ -56,13 +56,15 @@ import {
   mergeSystemAndDb,
   buildUpdateSet,
   scopedWhere,
-  createDefaultPointer,
   isInvalidTextRepresentation,
   isUniqueViolation,
   inTransaction,
   type DbOrTx,
   type Tx,
 } from "../lib/db-helpers.ts";
+import { createDefaultPointer } from "./org-default-pointer.ts";
+import { readSettingLevels, type SpacePackageSettings } from "./package-settings.ts";
+import type { SpaceScope } from "../lib/scope.ts";
 import { mapFetchErrorToTestResult } from "../lib/network-error.ts";
 import { getModelProvider, isOAuthModelProvider } from "./model-providers/registry.ts";
 import { listedModelIds } from "./model-providers/model-listing.ts";
@@ -70,6 +72,7 @@ import { resolveOAuthTokenForSidecar } from "./model-providers/token-resolver.ts
 import {
   MODEL_REASONING_LEVELS,
   ModelGenerationError,
+  reconcileModelGenerationSettings,
   resolveModelGenerationSettings,
   type ModelGenerationCapabilities,
   type ModelGenerationSettings,
@@ -1648,6 +1651,74 @@ export function validateGenerationOverride(
     }
     throw error;
   }
+}
+
+/**
+ * How a merge-patch of a stored model setting writes its generation settings: a function of the
+ * stored ones, so a caller holding the row's lock applies it to the row it locked; `undefined`
+ * leaves them. One rule for every door storing a model choice (an agent's in a space, its
+ * placement, the organization's level): settings sent are validated against the model they will
+ * run on; settings not sent are re-clamped to it only when the patch names the model, since only
+ * then may the model have changed; `null` clears them.
+ *
+ * A level naming no model under a level that names one (`inheritedModelId`) takes its generation
+ * settings from that level: settings sent there are refused, and its stored ones are cleared.
+ */
+export async function generationForModelPatch(
+  orgId: string,
+  packageId: string,
+  patch: { modelId?: string | null; generation?: ModelGenerationSettings | null },
+  level: { modelId: string | null; inheritedModelId: string | null },
+  param: string,
+): Promise<
+  | ((stored: ModelGenerationSettings | null) => ModelGenerationSettings | null | undefined)
+  | undefined
+> {
+  const { modelId, generation } = patch;
+  if (modelId === undefined && generation === undefined) return undefined;
+  const ownModelId = modelId !== undefined ? modelId : level.modelId;
+  const sent = generation && Object.keys(generation).length > 0 ? generation : null;
+  const inherits = ownModelId == null && level.inheritedModelId != null;
+  if (sent && inherits) {
+    throw invalidRequest(
+      "Generation settings come from the level that names the model: this space names none while the organization does. Name a model here, or set them at the organization's level",
+      param,
+    );
+  }
+  if (inherits) return () => null;
+  // Reject unknown/cross-org ids like run and schedule overrides do; null clears.
+  const explicitModel =
+    modelId !== undefined ? await assertExplicitModelExists(orgId, modelId) : null;
+  const selectedModel = explicitModel ?? (await resolveModel(orgId, packageId, ownModelId, null));
+  const written = sent ? validateGenerationOverride(sent, selectedModel, param) : generation;
+  return (stored) =>
+    written === undefined && modelId !== undefined && stored
+      ? reconcileModelGenerationSettings(stored, selectedModel?.generation)
+      : written;
+}
+
+/**
+ * {@link generationForModelPatch} of a space's own model setting, applied to its stored generation
+ * settings; with the space's level as read before the write.
+ */
+export async function spaceGenerationForModelPatch(
+  scope: SpaceScope,
+  packageId: string,
+  patch: { modelId?: string | null; generation?: ModelGenerationSettings | null },
+  param: string,
+): Promise<{
+  space: SpacePackageSettings;
+  generation: ModelGenerationSettings | null | undefined;
+}> {
+  const { space, organization } = await readSettingLevels(scope, packageId);
+  const write = await generationForModelPatch(
+    scope.orgId,
+    packageId,
+    patch,
+    { modelId: space.modelId, inheritedModelId: organization.modelId },
+    param,
+  );
+  return { space, generation: write?.(space.generationConfig) };
 }
 
 /**

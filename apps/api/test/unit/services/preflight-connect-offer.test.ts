@@ -31,11 +31,16 @@ import type { ResolutionFieldError } from "../../../src/lib/errors.ts";
 import type { ConnectOfferPolicy } from "../../../src/lib/connect-offer-policy.ts";
 import type { Actor } from "../../../src/lib/actor.ts";
 import type { IntegrationManifest } from "@appstrate/core/integration";
+import { NO_BLOCK_LIFTS } from "../../../src/services/package-settings.ts";
 
 const INTEGRATION = "@offers/svc";
 const ACTOR: Actor = { type: "user", id: "user-1" };
 const SCOPE = { orgId: "org-1", spaceId: "spc_1" };
-const CONNECT: ConnectOfferPolicy = { canConnect: true, canConfigure: false, delegated: false };
+const CONNECT: ConnectOfferPolicy = {
+  canConnect: true,
+  lifts: NO_BLOCK_LIFTS,
+  delegated: false,
+};
 
 function authManifest(type: string): IntegrationManifest {
   return {
@@ -207,7 +212,7 @@ describe("attachConnectOffers", () => {
       errors,
       scope: SCOPE,
       actor: ACTOR,
-      policy: { canConnect: false, canConfigure: false, delegated: false },
+      policy: { canConnect: false, lifts: NO_BLOCK_LIFTS, delegated: false },
       manifestCache: cache,
     });
     expect(out).toEqual(errors);

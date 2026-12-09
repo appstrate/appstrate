@@ -3,7 +3,7 @@
 import { spaceListCaller } from "./integrations.ts";
 import { Hono } from "hono";
 import type { Context } from "hono";
-import type { AppEnv } from "../types/index.ts";
+import type { AppEnv, LoadedPackage } from "../types/index.ts";
 import { listResponse } from "@appstrate/core/list-query";
 import { closedSet, parseStrictQuery } from "../lib/list-query.ts";
 import { listAgentIndex } from "../services/package-index.ts";
@@ -17,11 +17,16 @@ import {
   scopeFromActor,
   type PersistenceScope,
 } from "../services/state/package-persistence.ts";
-import { validateAgainstSchema } from "../services/schema.ts";
-import { assertLockedFieldsSatisfiable } from "../services/input-resolution.ts";
+import { assertLockedFieldsSatisfiable, storedInputValues } from "../services/input-resolution.ts";
 import { dropLockedFieldsFromSchedules } from "../services/scheduler.ts";
 import { db } from "@appstrate/db/client";
-import { updateSpacePackage, getSpacePackageSettings } from "../services/space-packages.ts";
+import { updateSpacePackage } from "../services/space-packages.ts";
+import {
+  readSettingLevels,
+  resolvePackageSettings,
+  type OrgPackageSettings,
+  type SpacePackageSettings,
+} from "../services/package-settings.ts";
 import { resolveAgentRunVersion } from "../services/agent-version-resolver.ts";
 import { asRecord } from "@appstrate/core/safe-json";
 import { launchSpacesLookup } from "../lib/launch-spaces.ts";
@@ -31,20 +36,16 @@ import { getActor } from "../lib/actor.ts";
 import { parseScopedName } from "@appstrate/core/naming";
 import { computeIntegrity } from "@appstrate/core/integrity";
 import { z } from "zod";
-import { ApiError, forbidden, invalidRequest, notFound, validationFailed } from "../lib/errors.ts";
+import { ApiError, forbidden, invalidRequest, notFound } from "../lib/errors.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
-import { asJSONSchemaObject } from "@appstrate/core/form";
+import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form";
 import { getSpaceScope } from "../lib/scope.ts";
 import { serializeStringListOfLists } from "@appstrate/core/structured-fields";
 import { selectedApprovedTools } from "../services/integration-tool-policy.ts";
 import { callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
 import { loadSchedule } from "../services/scheduler.ts";
 import { resolveAgentConnectionReadiness } from "../services/integration-pins-service.ts";
-import {
-  assertExplicitModelExists,
-  resolveModel,
-  validateGenerationOverride,
-} from "../services/org-models.ts";
+import { spaceGenerationForModelPatch } from "../services/org-models.ts";
 import {
   buildBundleForAgentExport,
   buildBundleFromAgentDraft,
@@ -70,10 +71,7 @@ import { describeRunSizes, runSizeSchema } from "../services/run-limits.ts";
 import { getExecutionMode } from "../infra/mode.ts";
 import { orchestratorAgentResources } from "../services/orchestrator/registry.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
-import {
-  modelGenerationSettingsSchema,
-  reconcileModelGenerationSettings,
-} from "@appstrate/core/model-generation";
+import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
 export const proxyIdSchema = z.object({ proxyId: z.string().nullable() }).strict();
 export const agentRunSizeSchema = z.object({ run_size: runSizeSchema.nullable() }).strict();
 export const modelIdSchema = z
@@ -298,6 +296,53 @@ export async function respondAgentIndex(
   );
 }
 
+/**
+ * The input schema an agent's stored values are held to: the DRAFT's for an author who can write
+ * the agent — they are editing it — else the latest published version's. The selector the detail
+ * page rendered and the readiness badge judged (`defaultDefinitionSelector`), so the editor never
+ * validates against a definition the form did not show.
+ */
+export async function agentInputSchema(
+  c: Context<AppEnv>,
+  loaded: LoadedPackage,
+): Promise<JSONSchemaObject> {
+  const { selector } = await defaultDefinitionSelector(c, loaded);
+  const { agent } = await resolveAgentRunVersion(loaded, selector);
+  return asJSONSchemaObject(agent.manifest.input?.schema ?? { type: "object", properties: {} });
+}
+
+type SettingLevels = { space: SpacePackageSettings; organization: OrgPackageSettings };
+
+/** The proxy resource: the space's own choice (`null` inherits) beside its organization's. */
+function proxySetting({ space, organization }: SettingLevels) {
+  return {
+    proxyId: space.proxyId,
+    resolved: resolvePackageSettings(space, organization).proxyId !== "none",
+    organization: { proxyId: organization.proxyId },
+  };
+}
+
+/** The model resource: the space's own choice (`null` inherits) beside its organization's. */
+function modelSetting({ space, organization }: SettingLevels) {
+  return {
+    modelId: space.modelId,
+    generation: space.generationConfig,
+    organization: { modelId: organization.modelId, generation: organization.generationConfig },
+  };
+}
+
+/** The run-size resource of the agent in the space. */
+function runSizeSetting({ space, organization }: SettingLevels) {
+  return {
+    run_size: space.runSize,
+    organization: { run_size: organization.runSize },
+    ...describeRunSizes(
+      resolvePackageSettings(space, organization).runSize,
+      orchestratorAgentResources(getExecutionMode()),
+    ),
+  };
+}
+
 export function createAgentsRouter() {
   const router = new Hono<AppEnv>();
 
@@ -315,56 +360,11 @@ export function createAgentsRouter() {
     requireAgent(),
     async (c) => {
       const scope = getSpaceScope(c);
-      const loaded = c.get("package");
-      // The manifest whose input schema these values must satisfy: the DRAFT
-      // for an author who can write this agent — they are editing it — and the
-      // latest published version for anybody else configuring an agent they
-      // merely operate. The same selector the detail page rendered and the
-      // readiness badge judged (`defaultDefinitionSelector`), so the editor
-      // never validates against a definition the form did not show.
-      const { selector: version } = await defaultDefinitionSelector(c, loaded);
-      const { agent } = await resolveAgentRunVersion(loaded, version);
+      const agent = c.get("package");
+      const schema = await agentInputSchema(c, agent);
       const body = await readJsonBody(c, agentInputSettingsSchema);
-      const schema = asJSONSchemaObject(
-        agent.manifest.input?.schema ?? { type: "object" as const, properties: {} },
-      );
 
-      // `values` is the WHOLE stored document, and the editor form that owns it
-      // only ever renders the properties `input.schema` declares. A key naming
-      // no declared property is therefore invisible in the UI and un-removable:
-      // the settings form re-submits what it was handed, and the launch form
-      // seeds it as caller input on every run. Prune it to the declared keys.
-      //
-      // This is NOT the "silent drop of a caller value"
-      // `@appstrate/core/input-resolution`'s `assertFieldsUnlocked` refuses: that
-      // rule protects a value a CALLER sent for a field that
-      // exists. Here the editor is replacing the entire stored document, and a
-      // key that matches no declared property has nothing to resolve into —
-      // keeping it only poisons every launch.
-      //
-      // Pruning BEFORE validation is also what keeps an
-      // `additionalProperties: false` schema saveable: an orphan key left in
-      // place would 400 here forever, locking the editor out of its own row.
-      const declaredProperties = new Set(Object.keys(schema.properties ?? {}));
-      const values = Object.fromEntries(
-        Object.entries(body.values).filter(([key]) => declaredProperties.has(key)),
-      );
-
-      // Stored values are a partial layer: a required field the editor leaves
-      // empty is legitimately asked at launch. Validate types/formats against
-      // the input schema with `required` dropped, so a wrong-typed default is
-      // still rejected here rather than at every run.
-      const validation = validateAgainstSchema(values, { ...schema, required: [] });
-      if (!validation.valid) {
-        throw validationFailed(
-          validation.errors.map((e) => ({
-            field: e.field ? `values.${e.field}` : "values",
-            code: "invalid_input",
-            title: "Invalid Input",
-            message: e.message,
-          })),
-        );
-      }
+      const values = storedInputValues(schema, body.values);
 
       // A required field locked with no value behind it is invisible at launch
       // AND unsatisfiable — every run would fail and nobody could see why.
@@ -410,9 +410,7 @@ export function createAgentsRouter() {
     requireAgent(),
     async (c) => {
       const agent = c.get("package");
-      const { proxyId } = await getSpacePackageSettings(getSpaceScope(c), agent.id);
-
-      return c.json({ proxyId, resolved: proxyId !== "none" });
+      return c.json(proxySetting(await readSettingLevels(getSpaceScope(c), agent.id)));
     },
   );
 
@@ -483,10 +481,8 @@ export function createAgentsRouter() {
         after: { proxyId: data.proxyId },
       });
 
-      // Return the bare proxy-setting resource — same shape and read path
-      // (`getSpacePackageSettings`) as GET /agents/:scope/:name/proxy.
-      const { proxyId } = await getSpacePackageSettings(scope, agent.id);
-      return c.json({ proxyId, resolved: proxyId !== "none" });
+      // The bare proxy-setting resource, as GET /agents/:scope/:name/proxy answers it.
+      return c.json(proxySetting(await readSettingLevels(scope, agent.id)));
     },
   );
 
@@ -498,8 +494,7 @@ export function createAgentsRouter() {
     requireAgent(),
     async (c) => {
       const agent = c.get("package");
-      const { runSize } = await getSpacePackageSettings(getSpaceScope(c), agent.id);
-      return c.json(describeRunSizes(runSize, orchestratorAgentResources(getExecutionMode())));
+      return c.json(runSizeSetting(await readSettingLevels(getSpaceScope(c), agent.id)));
     },
   );
 
@@ -522,8 +517,7 @@ export function createAgentsRouter() {
         after: { runSize: data.run_size },
       });
 
-      const { runSize } = await getSpacePackageSettings(scope, agent.id);
-      return c.json(describeRunSizes(runSize, orchestratorAgentResources(getExecutionMode())));
+      return c.json(runSizeSetting(await readSettingLevels(scope, agent.id)));
     },
   );
 
@@ -532,9 +526,7 @@ export function createAgentsRouter() {
   // run will resolve to, and the body carries no manifest and no prompt.
   router.get(`/${SCOPED_PACKAGE_ROUTE}/model`, requireAgentRead, requireAgent(), async (c) => {
     const agent = c.get("package");
-    const { modelId, generationConfig } = await getSpacePackageSettings(getSpaceScope(c), agent.id);
-
-    return c.json({ modelId, generation: generationConfig });
+    return c.json(modelSetting(await readSettingLevels(getSpaceScope(c), agent.id)));
   });
 
   // PATCH /api/agents/:scope/:name/model — merge-update the agent model override (admin-only)
@@ -547,23 +539,12 @@ export function createAgentsRouter() {
       const scope = getSpaceScope(c);
       const data = await readJsonBody(c, modelIdSchema);
 
-      // Reject unknown/cross-org ids like run and schedule overrides do; null clears.
-      const current = await getSpacePackageSettings(scope, agent.id);
-      const explicitModel = await assertExplicitModelExists(scope.orgId, data.modelId);
-      const selectedModel =
-        explicitModel ?? (await resolveModel(scope.orgId, agent.id, data.modelId, null));
-      let generation = data.generation;
-      if (generation && Object.keys(generation).length > 0) {
-        generation = validateGenerationOverride(generation, selectedModel, "generation");
-      } else if (generation === undefined && current.generationConfig) {
-        // `modelId` is REQUIRED on this body, so "the model may have changed"
-        // — the precondition the other two routes spell out as
-        // `modelId !== undefined` — always holds here. See `spaces.ts`.
-        generation = reconcileModelGenerationSettings(
-          current.generationConfig,
-          selectedModel?.generation,
-        );
-      }
+      const { generation } = await spaceGenerationForModelPatch(
+        scope,
+        agent.id,
+        { modelId: data.modelId, generation: data.generation },
+        "generation",
+      );
 
       await updateSpacePackage(scope, agent.id, {
         modelId: data.modelId,
@@ -577,10 +558,8 @@ export function createAgentsRouter() {
         after: { modelId: data.modelId, generation },
       });
 
-      // Return the bare model-setting resource — same shape and read path
-      // (`getSpacePackageSettings`) as GET /agents/:scope/:name/model.
-      const { modelId, generationConfig } = await getSpacePackageSettings(scope, agent.id);
-      return c.json({ modelId, generation: generationConfig });
+      // The bare model-setting resource, as GET /agents/:scope/:name/model answers it.
+      return c.json(modelSetting(await readSettingLevels(scope, agent.id)));
     },
   );
 

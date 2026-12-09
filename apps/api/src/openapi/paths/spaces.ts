@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { packageTypeValues, RUN_SIZES } from "@appstrate/db/schema";
+import { packageTypeValues } from "@appstrate/db/schema";
 import { SPACE_ROLE_PRESETS, SPACE_VISIBILITIES } from "@appstrate/core/permissions";
 import { APPEARANCE_COLORS, ICON_MAX_LENGTH } from "@appstrate/core/appearance";
 import { STD_RESPONSE_HEADERS, REQUEST_ID_ONLY_HEADERS } from "../headers.ts";
 import {
   CREDENTIAL_PROXY_OPEN_DESCRIPTION,
   EMOJI_ICON_WRITE_RULE,
+  NULLABLE_GENERATION,
+  NULLABLE_RUN_SIZE,
   SPACE_ROLE_ID_PATTERN,
   SPACE_ROLE_REFERENCE_ONE_OF,
 } from "../schemas.ts";
@@ -579,7 +581,7 @@ export const spacesPaths = {
       tags: ["Space Packages"],
       summary: "Configure how this space runs a placed package",
       description:
-        "Update the model/proxy overrides and generation settings of a package PLACED in this space. Merge semantics (RFC 7396): an absent field is left unchanged, `null` clears a nullable one. Requires the package type's `configure` grant, personal space included: selecting a model spends the organization's budget. " +
+        "Update the model/proxy overrides and generation settings of a package PLACED in this space. Merge semantics (RFC 7396): an absent field is left unchanged, `null` clears a nullable one. Requires the package type's `configure` grant, personal space included: selecting a model spends the organization's budget. While the organization's level names a model and this space names none, generation settings come from the organization's level: sent here they are a 400 on `generation_config`, and a write of `modelId` or `generation_config` leaving this space naming no model clears the ones it stored. Until such a write, those this space stored before the organization named a model stay stored, ignored while it names one, and are in force again if it clears it. " +
         "There is no `enabled` field: activating and deactivating are their own acts, on `POST /api/spaces/{id}/packages` and `DELETE /api/spaces/{id}/packages/{scope}/{name}`, where the placement rule and the placement that may have to be created with it are stated once. Sending it is a `400`. " +
         "There is no version field either: a placement carries no version — outside its home space a package runs its latest published version, and its draft runs for whoever can write it. The agent's stored input values are NOT settable here — use `PUT /api/agents/{scope}/{name}/input-settings`, which validates them against the manifest input schema.",
       parameters: [
@@ -594,17 +596,11 @@ export const spacesPaths = {
             schema: {
               type: "object",
               properties: {
-                generation_config: {
-                  oneOf: [
-                    { $ref: "#/components/schemas/ModelGenerationSettings" },
-                    { type: "null" },
-                  ],
-                },
+                generation_config: NULLABLE_GENERATION,
                 modelId: { type: ["string", "null"] },
                 proxyId: { type: ["string", "null"] },
                 run_size: {
-                  type: ["string", "null"],
-                  enum: [...RUN_SIZES, null],
+                  ...NULLABLE_RUN_SIZE,
                   description:
                     "Run size of the agent in this space. `null` clears it. A size above the instance's largest allowed one (`PLATFORM_RUN_LIMITS.max_run_size`) is a 400.",
                 },
@@ -664,7 +660,7 @@ export const spacesPaths = {
       tags: ["Space Packages"],
       summary: "Get the resolved per-space run configuration",
       description:
-        "Returns the configuration applied when this space runs the given package: model override, generation settings, proxy override, and the stored input layer (editor values plus locked fields). It carries no version — which bytes run is decided per launch by the `version` selector, defaulting to the latest published version. Used by the CLI to reproduce a UI run without stitching together three separate calls; the UI uses the same source for its run-from-space flow.",
+        "Returns the configuration applied when this space runs the given agent: model override, generation settings, proxy override, and the stored input layer (editor values plus locked fields). It carries no version — which bytes run is decided per launch by the `version` selector, defaulting to the latest published version. Used by the CLI to reproduce a UI run without stitching together three separate calls; the UI uses the same source for its run-from-space flow. 404 `package_not_placed` for a package that is not an agent placed in the space.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
@@ -681,12 +677,7 @@ export const spacesPaths = {
                 type: "object",
                 required: ["generation", "modelId", "proxyId", "input"],
                 properties: {
-                  generation: {
-                    oneOf: [
-                      { $ref: "#/components/schemas/ModelGenerationSettings" },
-                      { type: "null" },
-                    ],
-                  },
+                  generation: NULLABLE_GENERATION,
                   modelId: { type: ["string", "null"] },
                   proxyId: { type: ["string", "null"] },
                   input: {

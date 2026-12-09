@@ -11,7 +11,12 @@ export function reporter(over: Partial<AgentDetail> = {}): AgentDetail {
     source: "local",
     display_name: "Rapporteur",
     dependencies: { skills: [], integrations: [] },
-    input: { schema: { type: "object", properties: {} }, values: {}, locked_fields: [] },
+    input: {
+      schema: { type: "object", properties: {} },
+      values: {},
+      locked_fields: [],
+      organization: { values: {} },
+    },
     running_runs: 0,
     last_run: null,
     prompt: "Rapporte.",

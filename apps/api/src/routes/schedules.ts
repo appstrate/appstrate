@@ -50,7 +50,10 @@ import {
   resolveModelCascade,
   validateGenerationOverride,
 } from "../services/org-models.ts";
-import { getSpacePackageSettings, type SpacePackageSettings } from "../services/space-packages.ts";
+import {
+  getPackageSettingsInForce,
+  type PackageSettingsInForce,
+} from "../services/package-settings.ts";
 import { resolveAndValidateScheduleInput } from "../services/input-resolution.ts";
 import { getPackage } from "../services/package-catalog.ts";
 import { resolveAgentRunVersion } from "../services/agent-version-resolver.ts";
@@ -75,7 +78,7 @@ import { auditDiff, recordAuditFromContext } from "../services/audit.ts";
 import { respondScopedRunList } from "./runs.ts";
 import { listResponse } from "@appstrate/core/list-query";
 import { packageIdFilter, parseStrictQuery } from "../lib/list-query.ts";
-import { scheduleInputSchema } from "../lib/jsonb-schemas.ts";
+import { inputValuesSchema } from "../lib/jsonb-schemas.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 
 // Both maps are the shared launch rules (`lib/launch-schemas.ts`). A schedule
@@ -229,7 +232,7 @@ function movedDependencyOverrides(
 function assertScheduleTargetValid(args: {
   /** The agent at the version every fire replays ({@link scheduledDefinition}). */
   definition: LoadedPackage;
-  packageSettings: SpacePackageSettings;
+  packageSettings: PackageSettingsInForce;
   input: Record<string, unknown> | undefined;
 }): void {
   const inputSchema = args.definition.manifest.input?.schema;
@@ -403,7 +406,7 @@ export const createScheduleSchema = z
     name: z.string().optional(),
     cron_expression: z.string().min(1, "cron_expression is required"),
     timezone: z.string().default("UTC"),
-    input: scheduleInputSchema.default({}),
+    input: inputValuesSchema.default({}),
     model_id_override: z.string().optional(),
     generation_config_override: modelGenerationSettingsSchema.optional(),
     proxy_id_override: z.string().optional(),
@@ -441,7 +444,7 @@ export const updateScheduleSchema = z
     name: z.string().optional(),
     cron_expression: z.string().optional(),
     timezone: z.string().optional(),
-    input: scheduleInputSchema.optional(),
+    input: inputValuesSchema.optional(),
     enabled: z.boolean().optional(),
     // `null` clears the override; omitted leaves it untouched.
     model_id_override: z.string().nullable().optional(),
@@ -526,7 +529,7 @@ export function createSchedulesRouter() {
 
       const scope = getSpaceScope(c);
 
-      const packageSettings = await getSpacePackageSettings(scope, agent.id);
+      const packageSettings = await getPackageSettingsInForce(scope, agent.id);
       // A creation names every selector it carries, so every one of them is an
       // act: `version_override: "draft"` here IS the request to freeze the
       // author's working copy onto a row that replays it forever.
@@ -679,10 +682,10 @@ export function createSchedulesRouter() {
       );
     }
 
-    // The agent's per-space settings — read once and shared by the
+    // The agent's settings in force — read once and shared by the
     // locked-field refusal and the generation-config reconciliation below,
     // which can both run on the same request.
-    const packageSettings = await getSpacePackageSettings(scope, existing.packageId);
+    const packageSettings = await getPackageSettingsInForce(scope, existing.packageId);
 
     // The selector this row will replay after the patch: `null` clears the
     // override, i.e. back to the unified default; omitted leaves whatever the

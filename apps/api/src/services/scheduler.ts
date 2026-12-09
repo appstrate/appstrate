@@ -29,7 +29,8 @@ import {
   extractRunAgentDenorm,
 } from "./run-pipeline.ts";
 import { getPackageDisplayName, orgOrSystemFilter } from "../lib/package-helpers.ts";
-import { assertScheduleAgentActive, getSpacePackageSettings } from "./space-packages.ts";
+import { assertScheduleAgentActive } from "./space-packages.ts";
+import { getPackageSettingsInForce } from "./package-settings.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
 import { resolveAndValidateScheduleInput } from "./input-resolution.ts";
 import { withoutLockedFields } from "@appstrate/core/input-resolution";
@@ -583,9 +584,9 @@ export async function triggerScheduledRun(
       return row;
     }
 
-    // Per-space settings: editor defaults + locked fields for the input
+    // The settings in force: editor defaults + locked fields for the input
     // resolution below, and the model/proxy this fire launches with.
-    const packageSettings = await getSpacePackageSettings({ orgId, spaceId }, packageId);
+    const packageSettings = await getPackageSettingsInForce({ orgId, spaceId }, packageId);
 
     // Shared preflight: validate readiness
     try {

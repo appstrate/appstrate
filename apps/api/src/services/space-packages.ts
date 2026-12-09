@@ -61,7 +61,11 @@ import {
 } from "./integration-service.ts";
 import { isAuthConnectable, readOAuthClientRegistrations } from "./reconnect-methods.ts";
 import { loadEffectiveToolCatalog } from "./integration-tool-catalog.ts";
-import { userConnectionsBlocked } from "./connection-reach.ts";
+import {
+  getPackageSettingsInForce,
+  userConnectionsBlocked,
+  type BlockLifts,
+} from "./package-settings.ts";
 import type { AfpsManifestAuth } from "./integration-manifest-helpers.ts";
 import {
   inactiveAmong,
@@ -977,72 +981,6 @@ export async function isPackageActiveHere(scope: SpaceScope, packageId: string):
 }
 
 // ---------------------------------------------------------------------------
-// Space-package settings (per-space) — single source of truth for everything
-// the `space_packages` row carries about one package: the agent's stored
-// input values, their locks, and the model/proxy overrides.
-// ---------------------------------------------------------------------------
-
-/** Per-space settings for one package — the whole row, projected. */
-export interface SpacePackageSettings {
-  /**
-   * Editor-set default values for the agent's input fields — layer 2 of the
-   * input resolution (`services/input-resolution.ts`).
-   */
-  values: Record<string, unknown>;
-  /** Input fields no caller may set at launch. */
-  locked: string[];
-  modelId: string | null;
-  generationConfig: import("@appstrate/core/model-generation").ModelGenerationSettings | null;
-  proxyId: string | null;
-  /** The run size chosen here, or `null` for the default size. */
-  runSize: RunSize | null;
-}
-
-/**
- * The `space_packages` row of `(space, package)` as settings, or defaults when
- * none exists. The org boundary is in the query, so another organization's row
- * yields defaults rather than its model and proxy override.
- */
-export async function getSpacePackageSettings(
-  scope: SpaceScope,
-  packageId: string,
-): Promise<SpacePackageSettings> {
-  const [row] = await db
-    .select({
-      inputSettings: spacePackages.inputSettings,
-      generationConfig: spacePackages.generationConfig,
-      modelId: spacePackages.modelId,
-      proxyId: spacePackages.proxyId,
-      runSize: spacePackages.runSize,
-    })
-    .from(spacePackages)
-    .innerJoin(packages, eq(packages.id, spacePackages.packageId))
-    .where(
-      and(
-        eq(spacePackages.spaceId, scope.spaceId),
-        eq(spacePackages.packageId, packageId),
-        orgOrSystemFilter(scope.orgId),
-      ),
-    )
-    .limit(1);
-  // JSONB read: narrow both members rather than trusting the column's
-  // declared `$type`.
-  const stored = row?.inputSettings;
-  return {
-    values: asRecord(stored?.values),
-    locked: Array.isArray(stored?.locked) ? stored.locked : [],
-    modelId: row?.modelId ?? null,
-    generationConfig: row?.generationConfig ?? null,
-    proxyId: row?.proxyId ?? null,
-    runSize: row?.runSize ?? null,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Updates
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Resolved run-config — single source of truth for both the UI's per-space
 // agent run and the CLI's `appstrate run @scope/agent` invocation. The
 // CLI reads this endpoint after profile resolution to reproduce the UI
@@ -1055,16 +993,12 @@ export async function getSpacePackageSettings(
 // ---------------------------------------------------------------------------
 
 /**
- * Resolve the per-space run configuration for `(spaceId,
- * packageId)`. Returns `null` when the space holds no `space_packages` row it
- * may act on for the pair — the caller (route or CLI) decides whether that is
- * a 404 or a "no inheritance, fall back to flags + defaults" signal.
+ * The run configuration of the agent `packageId` in the space: the settings it runs with there
+ * ({@link getPackageSettingsInForce}), empty when neither level stores any. `null` when it is not
+ * an agent placed in the space — the caller (route or CLI) decides whether that is a 404 or a "no
+ * inheritance, fall back to flags + defaults" signal.
  *
- * The org filter lands in the SQL WHERE (`orgOrSystemFilter`) so a stray
- * association row pointing at another org's package id resolves to `null`
- * instead of leaking its model/proxy override.
- *
- * `input` republishes the row's stored input values and locks — layer 2 of
+ * `input` republishes the effective stored input values and the space's locks — layer 2 of
  * `services/input-resolution.ts`. The CLI needs them because `appstrate run
  * @scope/agent --local` executes the bundle on the caller's machine, where no
  * server-side resolution runs.
@@ -1073,39 +1007,26 @@ export async function getResolvedRunConfig(
   scope: SpaceScope,
   packageId: string,
 ): Promise<ResolvedRunConfig | null> {
-  const [row] = await db
-    .select({
-      inputSettings: spacePackages.inputSettings,
-      generationConfig: spacePackages.generationConfig,
-      modelId: spacePackages.modelId,
-      proxyId: spacePackages.proxyId,
-      draftManifest: packages.draftManifest,
-    })
-    .from(spacePackages)
-    .innerJoin(packages, eq(packages.id, spacePackages.packageId))
+  const [placed] = await db
+    .select({ id: packages.id })
+    .from(packages)
+    .leftJoin(spacePackages, placementRowJoin(packages.id, scope.spaceId))
     .where(
       and(
-        eq(spacePackages.spaceId, scope.spaceId),
-        eq(spacePackages.packageId, packageId),
+        eq(packages.id, packageId),
+        eq(packages.type, "agent"),
         orgOrSystemFilter(scope.orgId),
+        placementReadFilter(scope.spaceId),
       ),
     )
     .limit(1);
-
-  if (!row) return null;
-
-  // JSONB read: narrow both members rather than trusting the column's
-  // declared `$type` (same narrowing as `getSpacePackageSettings`).
-  const stored = row.inputSettings;
-
+  if (!placed) return null;
+  const settings = await getPackageSettingsInForce(scope, packageId);
   return {
-    generation: row.generationConfig ?? null,
-    modelId: row.modelId ?? null,
-    proxyId: row.proxyId ?? null,
-    input: {
-      values: asRecord(stored?.values),
-      locked_fields: Array.isArray(stored?.locked) ? stored.locked : [],
-    },
+    generation: settings.generationConfig,
+    modelId: settings.modelId,
+    proxyId: settings.proxyId,
+    input: { values: settings.values, locked_fields: settings.locked },
   };
 }
 
@@ -1303,14 +1224,14 @@ function wholeOrWithheld<T>(entries: T[]): { data: T[]; truncated: boolean; tota
  * The integrations active here, outside the runtime-bound ones, that `connected` does not name,
  * in two lists sorted by id, each whole or withheld. `connectable`: those for which a connect flow
  * can start ({@link isAuthConnectable} on at least one auth), empty unless the caller `canConnect`;
- * one whose members' connections the space blocks is left out unless the caller `canConfigure`, as
- * connection creation refuses it. `unauthenticated`: those declaring no auths (AFPS §7.2), which
+ * one blocking members' own connections at a level the caller does not lift (`lifts`) is left out,
+ * as connection creation refuses it. `unauthenticated`: those declaring no auths (AFPS §7.2), which
  * bind no connection and so appear in neither `connected` nor `connectable`.
  */
 export async function listUnconnectedIntegrations(
   scope: SpaceScope,
   connected: ReadonlySet<string>,
-  opts: { canConnect: boolean; canConfigure: boolean },
+  opts: { canConnect: boolean; lifts: BlockLifts },
 ): Promise<{
   connectable: { data: string[]; truncated: boolean; total: number };
   unauthenticated: { data: UnauthenticatedIntegration[]; truncated: boolean; total: number };
@@ -1357,7 +1278,7 @@ export async function listUnconnectedIntegrations(
     : [];
   const authenticatedIds = authenticated.map(({ row }) => row.id);
   const [blocked, registrations] = await Promise.all([
-    opts.canConfigure || authenticatedIds.length === 0
+    authenticatedIds.length === 0
       ? []
       : db
           .select({ id: packages.id })
@@ -1365,7 +1286,7 @@ export async function listUnconnectedIntegrations(
           .where(
             and(
               inArray(packages.id, authenticatedIds),
-              userConnectionsBlocked(scope.spaceId, packages.id),
+              userConnectionsBlocked(scope.spaceId, packages.id, opts.lifts),
             ),
           ),
     authenticatedIds.length === 0

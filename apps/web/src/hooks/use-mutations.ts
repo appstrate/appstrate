@@ -26,6 +26,7 @@ import {
   invalidatePackageCaches,
   invalidateVersionInfo,
   invalidatePaths,
+  invalidateOrgPackageSettings,
 } from "../lib/query-keys";
 import {
   launchFlight,
@@ -52,6 +53,7 @@ export function useSaveInputSettings(packageId: string) {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: packageKeys.family("agents") });
+      void invalidateOrgPackageSettings(qc);
     },
   });
 }

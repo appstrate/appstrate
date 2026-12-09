@@ -150,7 +150,12 @@ function section(
   try {
     return render(
       retiredAuth ? (
-        <AccessRulesSection packageId={INTEGRATION} blockUserConnections={false} existingOnly />
+        <AccessRulesSection
+          packageId={INTEGRATION}
+          blocked={false}
+          blockedByOrganization={false}
+          existingOnly
+        />
       ) : (
         <OrgDefaultSection packageId={INTEGRATION} />
       ),

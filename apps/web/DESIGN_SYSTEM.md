@@ -256,11 +256,16 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    `SpaceTileStack`; the integrations an agent connects to, on its card, its row or a run's line in the chat, with
    `IntegrationLogoStack` (`@appstrate/ui/components/integration-logo-stack`). Both are `TileStack`
    (`@appstrate/ui/components/tile-stack`), the one overlapping
-   stack: a new kind of stacked tile renders through it, never a stack of its own. A per-space
-   section or tab shown in the mode opens with the space it is read in (`ConfigurationSpace`,
-   `components/configuration-space.tsx`: the working space when the header names it,
-   « Configurer dans {space} » for the one other, the menu of several), entered through the
-   page's `useSpaceEntry`.
+   stack: a new kind of stacked tile renders through it, never a stack of its own. A package's
+   settings never ask for a space: the switcher decides the level (`useSettingLevel`,
+   `hooks/use-org-package-settings.ts`). In « Tous les espaces » a settings section edits the
+   ORGANIZATION's value, which every space inherits (read as text without the org permission);
+   with a space selected, the space's own. What is only ever a space's (an agent's connections,
+   an integration's default connection and exceptions) is one plain sentence in the mode, saying
+   it is set in each space: no picker, no button (`setInEachSpace`, `lib/settings-section-href.ts`;
+   the skeleton draws an agent's connections as their heading alone). So are an integration's
+   OAuth clients for a reader without `org-integrations:configure`. An integration's tool review in the mode is the
+   organization's own policy, not a space's decisions.
 3. **The band** between the header and the tabs, for a **present state that
    blocks and asks for an act** only: a model missing, an agent switched off
    here (`AgentInactiveAlert`), a schedule the platform disabled. An `Alert`
@@ -370,7 +375,29 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   deletion). A control that stays visible but dead is for a right the person lacks, with its
   reason (section 11), not for a setting the object cannot have.
 - "Inherit" is always an explicit option and names what it inherits
-  (« Hériter (Mistral Medium) »).
+  (« Hériter (Mistral Medium) »). A space's model, proxy and run size name the level above them,
+  « Hériter de l’organisation (X) », X being the organization's choice for the package, else its
+  default (`inheritOptionLabel`, `lib/setting-level.ts`, the one source of the wording); a space's
+  empty input reads the organization's value as its placeholder, and a block the organization
+  set reads « Imposé par l’organisation », disabled. Overriding is acted on where it shows, under
+  the setting. In « Tous les espaces », a pill (`OverridesPill`,
+  `components/settings/overrides-pill.tsx`, the one component every section uses, placed by
+  `levelNote`, `components/settings/organization-value-note.tsx`): the overriding spaces' tiles and « Réécrit dans N espaces » (« Réservé aux
+  administrateurs dans N espaces » for the connection block, only while the organization does
+  not block). It opens a `Popover`: « Organisation : X », then each space with
+  its own value named as the setting names values (« Même valeur que l’organisation » when equal)
+  and « Rétablir », applied at once (the reader's click on that one space), or a quiet « Lecture
+  seule » with its reason where the reader cannot configure the type (§ 11); « Rétablir partout »
+  resets every space the reader may configure, after a `ConfirmModal` naming them and counting the
+  read-only ones. In a space setting its own: « Organisation : X · Rétablir », « (même valeur) »
+  when equal (it still does not follow the organization), nothing while it inherits or, for an
+  input, when the organization holds no value (`organizationValueNote`, `lib/setting-level.ts`).
+  « Rétablir » is picking the inherit option under the section's own rule: the model's draft,
+  the proxy and run size at once, an input emptied in the draft. A locked input has none: a lock
+  keeps the space's own value, so the field is unlocked before it is reset; in the pill its space
+  reads « Verrouillé dans cet espace » and « Rétablir partout » leaves it out. The connection block
+  has no such note in a space: the organization's block shows as « Imposé par l’organisation ».
+  Under an input either shares the line with the author's default, cascade order.
 - **An auth's default OAuth client** (`DefaultClientField`,
   `integration-detail/default-client-field.tsx`): two select fields above the clients table,
   applied at once with `SaveFeedback`. The space's (« Client par défaut de cet espace »: its own

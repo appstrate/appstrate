@@ -49,6 +49,7 @@ export function SettingRow({
   label,
   description,
   children,
+  note,
   status,
   details,
   className,
@@ -60,6 +61,8 @@ export function SettingRow({
   details?: ReactNode;
   /** A function receives the label's id, for controls the label does not name (select `aria-labelledby`). */
   children: ReactNode | ((labelId: string) => ReactNode);
+  /** Field variant: a quiet line under the control, where its value stands against the other level. */
+  note?: ReactNode;
   /** What the write says about itself: a `SaveFeedback`, under a field, beside a toggle or an action. */
   status?: ReactNode;
   className?: string;
@@ -91,6 +94,7 @@ export function SettingRow({
       >
         {copy}
         <div className="mt-3 flex w-full items-center gap-2">{control}</div>
+        {note && <div className="text-muted-foreground mt-1.5 text-xs">{note}</div>}
         {status && <div className="mt-1.5">{status}</div>}
       </div>
     );

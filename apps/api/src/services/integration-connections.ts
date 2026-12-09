@@ -37,6 +37,7 @@ import {
   integrationOauthClients,
   integrationOrgDefaults,
   integrationPins,
+  orgPackageSettings,
   packages,
   schedules,
   spaces,
@@ -54,6 +55,12 @@ import {
   placementReadFilter,
   placementRowJoin,
 } from "./package-placement.ts";
+import {
+  orgSettingsJoin,
+  readPackageSettingLayers,
+  userConnectionsBlockedBy,
+  type BlockLifts,
+} from "./package-settings.ts";
 import { isUuid, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import { inIds } from "../lib/sql-lists.ts";
 import { clientInOrg, spacesClientsReach } from "./oauth-client-reach.ts";
@@ -151,7 +158,6 @@ import { codeUnitOrder, lockIntegrationGovernances } from "./integration-pins-se
 import {
   actorIdentityOf,
   candidateOf,
-  isUserConnectionCreationBlocked,
   proxyRequirement,
   resolveConnections,
   toLaunchOverrides,
@@ -258,11 +264,11 @@ export interface ReconnectTarget {
 /**
  * Authorize a credential write before the interactive, direct or run-offered connect flow starts.
  * An existing connection must be the caller's own in the requested scope. Only a creation is
- * subject to the space's block, which an integration governor may override.
+ * subject to the block of each level the writer does not lift.
  */
 export async function connectTarget(
   input: { spaceId: string; integrationId: string; authKey: string; connectionId?: string },
-  writer: { actor: Actor; delegated: boolean; canConfigure: boolean },
+  writer: { actor: Actor; delegated: boolean; lifts: BlockLifts },
 ): Promise<ReconnectTarget | null> {
   if (input.connectionId) {
     const target = await readReconnectTarget({
@@ -274,15 +280,17 @@ export async function connectTarget(
     assertDelegatedReconnect(writer.delegated, target.spaceId, input.spaceId);
     return target;
   }
-  if (
-    !writer.canConfigure &&
-    (await isUserConnectionCreationBlocked(input.spaceId, input.integrationId))
-  ) {
+  const blockedBy = await userConnectionsBlockedBy(
+    input.spaceId,
+    input.integrationId,
+    writer.lifts,
+  );
+  if (blockedBy) {
     throw new ApiError({
       status: 403,
       code: "connection_blocked_by_admin",
       title: "Connection Blocked by Admin",
-      detail: `Creation of personal connections to '${input.integrationId}' is disabled by an admin of this space. Use the shared connection instead.`,
+      detail: `Creation of personal connections to '${input.integrationId}' is disabled ${blockedBy === "space" ? "by an admin of this space" : "by the organization, in every space"}. Use the shared connection instead.`,
     });
   }
   return null;
@@ -829,12 +837,15 @@ function resolutionConflict(error: ConnectionResolutionError): ApiError {
   });
 }
 
-/** An integration's activation in a space; `blockUserConnections` is `false` without a row. */
+/** An integration's activation in a space. */
 interface IntegrationActivation {
   active: boolean;
   /** Why the integration is placed in the space (`placementVia`); `null`: it is not placed there. */
   via: PlacementVia | null;
+  /** The space's own block of members' own connections. */
   blockUserConnections: boolean;
+  /** The organization's block, which holds in every space. */
+  organizationBlocksUserConnections: boolean;
 }
 
 /**
@@ -862,9 +873,12 @@ export async function resolveIntegrationActivations(
       enabled: spacePackages.enabled,
       placedByOffer: spacePackages.placedByOffer,
       blockUserConnections: spacePackages.blockUserConnections,
+      organizationBlocks: orgPackageSettings.blockUserConnections,
     })
     .from(packages)
+    .innerJoin(spaces, eq(spaces.id, spaceId))
     .leftJoin(spacePackages, placementRowJoin(packages.id, spaceId))
+    .leftJoin(orgPackageSettings, orgSettingsJoin(packages.id, spaces.orgId))
     .where(inArray(packages.id, packageIds as string[]));
   const byId = new Map(rows.map((r) => [r.id, r]));
   const offered = await listOffersReachingSpace(spaceId, packageIds);
@@ -884,6 +898,7 @@ export async function resolveIntegrationActivations(
       active: isActiveHere(pkg, row),
       via: placementVia(pkg, spaceId, row),
       blockUserConnections: found?.blockUserConnections === true,
+      organizationBlocksUserConnections: found?.organizationBlocks === true,
     });
   }
   return result;
@@ -3156,8 +3171,10 @@ export async function getIntegrationAuthStatuses(
   default_tools: readonly string[] | "*" | undefined;
   /** AFPS §7.8, verbatim: gates the editor's "include all upstream tools" toggle. */
   allow_undeclared_tools: boolean;
-  /** Only org admins may create personal connections here (`false` when not active). */
+  /** The space's own block of members' own connections. */
   block_user_connections: boolean;
+  /** The organization's own settings that the space inherits and cannot lift. */
+  organization: { block_user_connections: boolean };
   /**
    * The platform's own OAuth callback, from the helper connect uses. Not always the effective
    * redirect: a registered client's `redirect_uri` wins, so a consumer naming the URI to register
@@ -3177,10 +3194,7 @@ export async function getIntegrationAuthStatuses(
     [scope.spaceId],
   );
   const allConnections = await listIntegrationConnections(scope, packageId, caller, orgRole);
-  const [settings] = await db
-    .select({ blocked: spacePackages.blockUserConnections })
-    .from(spacePackages)
-    .where(and(eq(spacePackages.packageId, packageId), eq(spacePackages.spaceId, scope.spaceId)));
+  const levels = await readPackageSettingLayers(scope, packageId);
   const { catalog: toolCatalog, snapshots } = await loadEffectiveToolCatalog({
     orgId: scope.orgId,
     spaceId: scope.spaceId,
@@ -3215,7 +3229,8 @@ export async function getIntegrationAuthStatuses(
     tool_snapshot: summariseToolSnapshot(snapshots, toolCatalog),
     default_tools: readDefaultTools(manifest),
     allow_undeclared_tools: allowsUndeclaredTools(manifest),
-    block_user_connections: settings?.blocked === true,
+    block_user_connections: levels.space?.blockUserConnections ?? false,
+    organization: { block_user_connections: levels.organization?.blockUserConnections ?? false },
     platform_redirect_uri: integrationCallbackUrl(),
     proxy_connection: await proxyConnectionVerdict(
       packageId,

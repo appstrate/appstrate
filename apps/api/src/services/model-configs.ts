@@ -27,12 +27,14 @@ import {
   modelProviderCredentials,
   organizations,
   orgModels,
+  orgPackageSettings,
   packages,
   schedules,
   spacePackages,
   spaces,
   type ModelConfigProvidedBy,
 } from "@appstrate/db/schema";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { ModelConfigConnectionState, ModelConfigInfo } from "@appstrate/shared-types";
 import { ApiError, conflict, invalidRequest, notFound } from "../lib/errors.ts";
 import type { ModelCredentialCaller } from "./model-providers/credentials.ts";
@@ -49,6 +51,7 @@ import { clearResolvedModelCache } from "./resolved-model-cache.ts";
 import { defaultModel } from "./org-models.ts";
 import { activeHereSql } from "./package-activation.ts";
 import { placementRowJoin } from "./package-placement.ts";
+import { modelInForceSql, orgSettingsJoin } from "./package-settings.ts";
 
 export type ModelConfigRow = typeof modelConfigs.$inferSelect;
 
@@ -552,33 +555,38 @@ function acceptedProviders(configProviderId: string): ModelConfigInfo["accepts"]
 type DescribeOptions = Pick<ModelCredentialCaller, "readsOrg" | "userId">;
 
 /**
- * The agents (distinct packages) a switched-on space placement pins on a model of these
- * configurations, and the enabled schedules of an agent active in their space whose effective
- * model is one: its override, else its placement's pin, else the organization default (the
- * scheduler's rule). A pin is the text
- * `org_models.id::text`, as the default model's.
+ * The agents (distinct packages) pinned on a model of these configurations, by a switched-on
+ * space placement or by the organization's level of their settings, and the enabled schedules of
+ * an agent active in their space whose effective model is one: its override, else the agent's
+ * settings there (`modelInForceSql`), else the organization default (the scheduler's rule).
+ * A pin is the text `org_models.id::text`, as the default model's.
  */
-function pinnedCounts(orgId: string, ids: string[]) {
-  return Promise.all([
+async function pinnedCounts(orgId: string, ids: string[]) {
+  const pinnedBy = (modelId: AnyPgColumn) =>
+    and(
+      eq(sql`${orgModels.id}::text`, modelId),
+      eq(orgModels.orgId, orgId),
+      inArray(orgModels.configId, ids),
+    );
+  const [placementPins, orgPins, schedulePins] = await Promise.all([
     db
-      .select({ configId: orgModels.configId, n: countDistinct(spacePackages.packageId) })
+      .selectDistinct({ configId: orgModels.configId, packageId: spacePackages.packageId })
       .from(spacePackages)
       .innerJoin(spaces, and(eq(spaces.id, spacePackages.spaceId), eq(spaces.orgId, orgId)))
-      .innerJoin(orgModels, eq(sql`${orgModels.id}::text`, spacePackages.modelId))
-      .where(
-        and(
-          eq(spacePackages.enabled, true),
-          eq(orgModels.orgId, orgId),
-          inArray(orgModels.configId, ids),
-        ),
-      )
-      .groupBy(orgModels.configId),
+      .innerJoin(orgModels, pinnedBy(spacePackages.modelId))
+      .where(eq(spacePackages.enabled, true)),
+    db
+      .selectDistinct({ configId: orgModels.configId, packageId: orgPackageSettings.packageId })
+      .from(orgPackageSettings)
+      .innerJoin(orgModels, pinnedBy(orgPackageSettings.modelId))
+      .where(eq(orgPackageSettings.orgId, orgId)),
     db
       .select({ configId: orgModels.configId, n: count(schedules.id) })
       .from(schedules)
       .innerJoin(packages, eq(packages.id, schedules.packageId))
       // Required by `activeHereSql`: without it every package falls back to the default.
       .leftJoin(spacePackages, placementRowJoin(schedules.packageId, schedules.spaceId))
+      .leftJoin(orgPackageSettings, orgSettingsJoin(schedules.packageId, schedules.orgId))
       .innerJoin(organizations, eq(organizations.id, schedules.orgId))
       // The effective model, as the scheduler resolves it: the schedule's own, else the agent's
       // in its space, else the organization default.
@@ -586,7 +594,7 @@ function pinnedCounts(orgId: string, ids: string[]) {
         orgModels,
         eq(
           sql`${orgModels.id}::text`,
-          sql`COALESCE(${schedules.modelIdOverride}, ${spacePackages.modelId}, ${organizations.defaultModelId})`,
+          sql`COALESCE(${schedules.modelIdOverride}, ${modelInForceSql}, ${organizations.defaultModelId})`,
         ),
       )
       .where(
@@ -601,6 +609,13 @@ function pinnedCounts(orgId: string, ids: string[]) {
       )
       .groupBy(orgModels.configId),
   ]);
+  const agents = new Map<string, Set<string>>();
+  for (const { configId, packageId } of [...placementPins, ...orgPins]) {
+    if (configId === null) continue;
+    agents.set(configId, (agents.get(configId) ?? new Set()).add(packageId));
+  }
+  const agentPins = [...agents].map(([configId, pkgs]) => ({ configId, n: pkgs.size }));
+  return [agentPins, schedulePins] as const;
 }
 
 /**

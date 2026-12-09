@@ -20,7 +20,7 @@ import type {
   IntegrationPin,
 } from "@appstrate/shared-types";
 import { $api, client, type paths } from "../api/client";
-import { invalidatePaths } from "../lib/query-keys";
+import { invalidateOrgPackageSettings, invalidatePaths } from "../lib/query-keys";
 import { scopeHeader, spaceHeader } from "../lib/scoping-headers";
 import { splitPackageRef } from "../lib/package-paths";
 import { connectionChoiceBody } from "../lib/integration-server-sync";
@@ -275,33 +275,53 @@ export function useIntegrationConnections(packageId: string | undefined) {
   );
 }
 
-/** What the working space decided about the integration's tools (`integrations:configure` reads it to review). */
-export function useIntegrationToolPolicy(packageId: string | undefined, enabled: boolean) {
-  const scope = useOrgScope();
-  return $api.useQuery(
+/** Where a tool-policy decision lands: the working space, or every space of the organization. */
+export type ToolPolicyLevel = "space" | "organization";
+
+/**
+ * What was decided about the integration's tools at `level`: the working space's read (carrying
+ * the organization's rows too), or the organization's alone (`org-integrations:configure`).
+ */
+export function useIntegrationToolPolicy(
+  packageId: string | undefined,
+  enabled: boolean,
+  level: ToolPolicyLevel,
+) {
+  const spaceScope = useOrgScope();
+  const orgScope = useOrgOnlyScope();
+  const ready = enabled && !!packageId;
+  const space = $api.useQuery(
     "get",
     "/api/integrations/{packageId}/tool-policy",
-    { params: { path: { packageId: packageId ?? "" }, header: scope.header } },
-    { enabled: enabled && scope.enabled && !!packageId },
+    { params: { path: { packageId: packageId ?? "" }, header: spaceScope.header } },
+    { enabled: ready && level === "space" && spaceScope.enabled },
   );
+  const organization = $api.useQuery(
+    "get",
+    "/api/org-integrations/{scope}/{name}/tool-policy",
+    { params: { path: splitPackageRef(packageId ?? ""), header: orgScope.header } },
+    { enabled: ready && level === "organization" && orgScope.enabled },
+  );
+  return level === "space" ? space : organization;
 }
 
 export type ToolPolicyAction = "approve" | "revoke" | "block" | "unblock";
-
-/** Where a tool-policy write lands: the working space, or every space of the organization. */
-export type ToolPolicyLevel = "space" | "organization";
 
 type ApprovedTools =
   paths["/api/integrations/{packageId}/tool-policy/approvals"]["post"]["requestBody"]["content"]["application/json"]["tools"];
 
 /**
  * The tool policy's four writes at one level (the organization's need `org-integrations:configure`).
- * Each refreshes every integrations read: the detail's `tool_catalog` statuses move with the
- * policy. A refusal is toasted by the mutation cache.
+ * Each refreshes every integrations read and the organization's policy: the detail's
+ * `tool_catalog` statuses move with the policy. A refusal is toasted by the mutation cache.
  */
 export function useIntegrationToolPolicyActions(packageId: string, level: ToolPolicyLevel) {
   const qc = useQueryClient();
-  const onSuccess = () => invalidateIntegrationQueries(qc);
+  const onSuccess = () =>
+    Promise.all([
+      invalidateIntegrationQueries(qc),
+      invalidatePaths(qc, ["/api/org-integrations/{scope}/{name}/tool-policy"]),
+    ]);
   const org = level === "organization";
   const space = { packageId };
   const tool = (toolName: string) => ({ ...splitPackageRef(packageId), toolName });
@@ -789,6 +809,7 @@ export function useUpdateIntegrationSettings() {
   return $api.useMutation("patch", "/api/integrations/{packageId}/settings", {
     onSuccess: () => {
       void invalidatePaths(qc, ["/api/integrations/{packageId}"]);
+      void invalidateOrgPackageSettings(qc);
     },
   });
 }

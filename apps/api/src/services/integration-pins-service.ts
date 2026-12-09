@@ -63,7 +63,6 @@ import {
   additionsOpen,
   resolveConnectionsForRun,
   translateResolutionError,
-  isUserConnectionCreationBlocked,
   requirementOf,
   rankByLeastPrivilege,
   servingCandidates,
@@ -79,6 +78,7 @@ import type {
 } from "@appstrate/core/integration";
 import type { IntegrationManifestCache } from "./integration-service.ts";
 import { placementRowJoin } from "./package-placement.ts";
+import { userConnectionsBlockedBy } from "./package-settings.ts";
 import { pinLayer, removeNamingLayer, withinFloor } from "./schedules-named-by-layer.ts";
 
 // Canonical wire shapes live in @appstrate/shared-types so the frontend
@@ -872,7 +872,10 @@ async function resolveAgentIntegrationPick(args: {
   const [candidatesRaw, adminPins, blocked, orgDefault] = await Promise.all([
     listAccessibleConnections(scope, integrationId, caller, orgRole),
     listIntegrationPins(scope, integrationId),
-    isUserConnectionCreationBlocked(scope.spaceId, integrationId),
+    userConnectionsBlockedBy(scope.spaceId, integrationId, {
+      space: caller.governs,
+      organization: caller.liftsOrgBlock(),
+    }),
     getOrgDefault(scope, integrationId),
   ]);
 
@@ -930,7 +933,7 @@ async function resolveAgentIntegrationPick(args: {
       adminPin?.allow_additional_connections ?? false,
       orgDefault?.enforce ?? false,
     ),
-    can_add_connection: caller.canConnect && (caller.governs || !blocked),
+    can_add_connection: caller.canConnect && blocked === null,
     candidates,
   };
 }

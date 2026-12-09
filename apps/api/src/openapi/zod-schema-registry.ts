@@ -149,6 +149,10 @@ import {
   discoverIntegrationSchema,
   connectionIdBodySchema,
 } from "../routes/integrations.ts";
+import {
+  orgPackageSettingsPatchSchema,
+  orgPackageSettingsResetSchema,
+} from "../routes/org-packages.ts";
 import { scopeSetCreateSchema, scopeSetUpdateSchema } from "../routes/org-integrations.ts";
 import { connectionRequestCreateSchema } from "../routes/connection-requests.ts";
 
@@ -780,6 +784,18 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     path: "/api/org-integrations/{scope}/{name}/scope-sets/{scopeSetId}",
     jsonSchema: toJsonSchema(scopeSetUpdateSchema),
     description: "Update a scope set",
+  },
+  {
+    method: "PATCH",
+    path: "/api/org-packages/{scope}/{name}/settings",
+    jsonSchema: toJsonSchema(orgPackageSettingsPatchSchema),
+    description: "Update the organization's settings of an agent or integration",
+  },
+  {
+    method: "POST",
+    path: "/api/org-packages/{scope}/{name}/settings/reset",
+    jsonSchema: toJsonSchema(orgPackageSettingsResetSchema),
+    description: "Return spaces to the organization's value of a package setting",
   },
   {
     method: "POST",

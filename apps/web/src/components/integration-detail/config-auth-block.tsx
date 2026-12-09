@@ -12,13 +12,27 @@ import {
   type IntegrationManifestAuth,
 } from "../../hooks/use-integrations";
 import { defaultClient } from "../../lib/integration-clients";
+import { setInEachSpace } from "../../lib/settings-section-href";
+import { useOverviewMode } from "../../hooks/use-overview-mode";
+import { usePermissions } from "../../hooks/use-permissions";
 import { ClientsTable } from "./clients-table";
 
-/** The redirect URI an admin registers at the provider, once per auth. */
-function AuthTechnicalSettings({ packageId, authKey }: { packageId: string; authKey: string }) {
+/**
+ * The redirect URI an admin registers at the provider, once per auth: the default client's of the
+ * working space, or of the organization in « Tous les espaces ».
+ */
+function AuthTechnicalSettings({
+  packageId,
+  authKey,
+  overview,
+}: {
+  packageId: string;
+  authKey: string;
+  overview: boolean;
+}) {
   const { t } = useTranslation("settings");
   const { data: list, isLoading: clientsLoading } = useIntegrationClients(
-    "space",
+    overview ? "org" : "space",
     packageId,
     authKey,
   );
@@ -46,7 +60,12 @@ function AuthTechnicalSettings({ packageId, authKey }: { packageId: string; auth
   );
 }
 
-/** Per-auth admin configuration: manifest pins, the OAuth clients table and the redirect URI to register. */
+/**
+ * Per-auth admin configuration: manifest pins, the OAuth clients table and the redirect URI to
+ * register. In « Tous les espaces » the clients are the organization's: without
+ * `org-integrations:configure`, one sentence says they are set in each space, and no space's list
+ * is read.
+ */
 export function ConfigAuthBlock({
   packageId,
   status,
@@ -57,7 +76,13 @@ export function ConfigAuthBlock({
   authDecl: IntegrationManifestAuth;
 }) {
   const { t } = useTranslation("settings");
+  const { on: overview } = useOverviewMode();
+  const { can } = usePermissions();
   const isOAuth = status.type === "oauth2";
+  const clientsPerSpace =
+    isOAuth &&
+    overview &&
+    setInEachSpace("integration", "authentication", can("org-integrations:configure"));
   const authorizedUris = authDecl.authorized_uris ?? [];
 
   return (
@@ -87,7 +112,12 @@ export function ConfigAuthBlock({
           )}
         </dl>
       )}
-      {isOAuth && (
+      {clientsPerSpace && (
+        <p className="text-muted-foreground text-sm" data-testid="oauth-clients-per-space">
+          {t("integration.config.clientsPerSpace")}
+        </p>
+      )}
+      {isOAuth && !clientsPerSpace && (
         <ClientsTable
           packageId={packageId}
           authKey={status.auth_key}
@@ -97,8 +127,12 @@ export function ConfigAuthBlock({
         />
       )}
       {/* A token acquired by connect.login is never redirected: no redirect URI to register. */}
-      {isOAuth && !acquiresByConnectLogin(authDecl) && (
-        <AuthTechnicalSettings packageId={packageId} authKey={status.auth_key} />
+      {isOAuth && !clientsPerSpace && !acquiresByConnectLogin(authDecl) && (
+        <AuthTechnicalSettings
+          packageId={packageId}
+          authKey={status.auth_key}
+          overview={overview}
+        />
       )}
     </section>
   );

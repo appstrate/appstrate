@@ -173,9 +173,9 @@ interface RunPipelineParams {
  * Validate agent readiness against the PINNED integration manifests.
  * Shared by the POST /run route and the scheduler's triggerScheduledRun.
  *
- * Returns the launch response's `warnings`. The per-space run settings
+ * Returns the launch response's `warnings`. The run settings
  * (model, generation config, proxy) are read by each origin from the
- * `SpacePackageSettings` row it already loaded to resolve the input
+ * settings in force (`getPackageSettingsInForce`) it already loaded to resolve the input
  * layers — projecting them back through here only duplicated that read.
  *
  * Connection overrides are forwarded to readiness so a caller that

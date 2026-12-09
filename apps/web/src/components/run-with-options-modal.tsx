@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { FormModal } from "./form-modal";
 import type { SchemaWrapper } from "@appstrate/core/form";
 import { AgentInputForm, type AgentInputFormHandle } from "./agent-input-form";
-import { storedInputValues } from "../lib/agent-input";
+import { launchInput, storedInputValues } from "../lib/agent-input";
 import { RunOverridesPanel } from "./run-overrides-panel";
 import { withConnectionOverride } from "../lib/connection-set";
 import type { RunOverridesValue } from "../lib/schedule-payload";
@@ -64,13 +64,14 @@ function RunWithOptionsForm({
 }: Omit<RunWithOptionsModalProps, "open">) {
   const { t } = useTranslation(["agents"]);
   const inputRef = useRef<AgentInputFormHandle>(null);
-  // Seeded from the STORED values only — they are per-space and do not
+  // Seeded from the STORED values only (the space's, else the organization's) — they do not
   // move with the version pick. Author `default`s deliberately stay out: they
   // belong to the selected version's schema, and seeding the draft's here would
   // send them as caller input (the top precedence layer) for whatever version
   // the user later selects. The version-pinned wrapper supplies its own.
+  const stored = launchInput(agent.input);
   const [inputData, setInputData] = useState<Record<string, unknown>>(() =>
-    storedInputValues(agent.input),
+    storedInputValues(stored),
   );
   // Draft is the author's working copy and the server refuses it to anyone who
   // cannot WRITE the package in its home (403 `draft_not_writable`), so the
@@ -88,7 +89,7 @@ function RunWithOptionsForm({
 
   // Version-pinned input wrapper / skills (fall back to the draft the parent
   // passed while the version-aware detail is still loading).
-  const inputWrapper: SchemaWrapper = deps?.inputWrapper ?? agent.input;
+  const inputWrapper: SchemaWrapper = deps?.inputWrapper ?? stored;
   // The fallback is the WIRE shape, so `home_writable` is renamed here rather
   // than left absent — an absent one silently hides the draft option for the
   // one render before the version-aware detail lands.
@@ -125,7 +126,7 @@ function RunWithOptionsForm({
       <AgentInputForm
         ref={inputRef}
         wrapper={inputWrapper}
-        settings={agent.input}
+        settings={stored}
         value={inputData}
         onChange={setInputData}
       />

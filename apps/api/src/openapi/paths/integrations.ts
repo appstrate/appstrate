@@ -18,6 +18,22 @@ import {
   OAUTH_CLIENT_ACTIONS,
 } from "@appstrate/shared-types";
 
+const ORG_WIDE_LIFT = "`org-integrations:configure` on a user credential unconfined to spaces";
+
+/** A space's own block, as every integration resource answers it. */
+const SPACE_BLOCK = {
+  type: "boolean",
+  description: `This space's own block of members' own connections (\`PATCH /api/integrations/{packageId}/settings\`); the organization's is \`organization.block_user_connections\`, and the block in force is either. Holders of \`integrations:configure\` here lift the space's, holders of ${ORG_WIDE_LIFT} the organization's.`,
+} as const;
+
+/** The organization's level of an integration's settings, which every space inherits. */
+const ORGANIZATION_BLOCK = {
+  type: "object",
+  required: ["block_user_connections"],
+  description: `The organization's settings for this integration (\`PATCH /api/org-packages/{scope}/{name}/settings\`). Its block holds in every space, which cannot lift it; only holders of ${ORG_WIDE_LIFT} are exempt.`,
+  properties: { block_user_connections: { type: "boolean" } },
+} as const;
+
 /**
  * OpenAPI paths for the AFPS integration marketplace.
  *
@@ -277,7 +293,8 @@ const integrationSummarySchema = {
     orgId: { type: ["string", "null"] },
     source: { type: "string", enum: [...packageSourceValues] },
     active: { type: "boolean" },
-    block_user_connections: { type: "boolean" },
+    block_user_connections: SPACE_BLOCK,
+    organization: ORGANIZATION_BLOCK,
   },
 } as const;
 
@@ -967,6 +984,7 @@ const integrationDetailSchema = {
     "allow_undeclared_tools",
     "active",
     "block_user_connections",
+    "organization",
     "platform_redirect_uri",
     "proxy_connection",
     "availability",
@@ -1041,9 +1059,8 @@ const integrationDetailSchema = {
     // with the list endpoint, returned by every detail-shaped response
     // (GET detail, PATCH settings).
     active: { type: "boolean" },
-    // Admin gate (`block_user_connections`): when `true`, only org admins
-    // may create personal connections. `false` when not activated.
-    block_user_connections: { type: "boolean" },
+    block_user_connections: SPACE_BLOCK,
+    organization: ORGANIZATION_BLOCK,
     // The platform's own OAuth callback — what connect sends when the resolved
     // client declares no `redirect_uri` override of its own. Same helper the
     // connect strategy uses, so this value cannot drift from the sent one; a
@@ -1493,7 +1510,7 @@ export const integrationsPaths = {
           name: "fields",
           in: "query",
           description:
-            "Comma-separated allowlist of fields to return per item (`id` is always included). Allowed: id, manifest, orgId, source, active, block_user_connections. An unknown field is a 400.",
+            "Comma-separated allowlist of fields to return per item (`id` is always included). Allowed: id, manifest, orgId, source, active, block_user_connections, organization. An unknown field is a 400.",
           schema: { type: "string" },
         },
         {
@@ -2949,7 +2966,7 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "List the connections the caller can use for an integration",
       description:
-        "Returns the connections the caller can use from this space — the same set the runtime resolver picks from: the caller's own that reach the space (space-scoped ones of this space, and every org-scoped one), unless the space blocks member connections for this integration (`block_user_connections`), in which case only those shared into it; **plus** every connection another member shares into the space. Oldest first. Rows the caller does not own carry `owner_name` and have `identity_claims` redacted to `null`. Every row carries `spaceId` and `shared_here`, and the owner's own rows also carry `shared_space_ids`, `origin_space_id` and `shareable_spaces`. Rows on this list carry `allowed_actions`.",
+        "Returns the connections the caller can use from this space — the same set the runtime resolver picks from: the caller's own that reach the space (space-scoped ones of this space, and every org-scoped one), unless the space or its organization blocks member connections for this integration (`block_user_connections` at either level, which no permission lifts here), in which case only those shared into it; **plus** every connection another member shares into the space. Oldest first. Rows the caller does not own carry `owner_name` and have `identity_claims` redacted to `null`. Every row carries `spaceId` and `shared_here`, and the owner's own rows also carry `shared_space_ids`, `origin_space_id` and `shareable_spaces`. Rows on this list carry `allowed_actions`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -3059,8 +3076,7 @@ export const integrationsPaths = {
         },
         "403": {
           $ref: "#/components/responses/Forbidden",
-          description:
-            "The caller is not the owner of the connection; a credential bound to another space than the target; `integrations:connect` missing in the target space; or the target blocks user connections for the integration and the caller lacks `integrations:configure` there (`connection_blocked_by_admin`).",
+          description: `The caller is not the owner of the connection; a credential bound to another space than the target; \`integrations:connect\` missing in the target space; or user connections to the integration are blocked there at a level the caller does not lift: the target space's block without \`integrations:configure\` there, the organization's without ${ORG_WIDE_LIFT} (\`connection_blocked_by_admin\`, whose \`detail\` names the level).`,
         },
         "404": {
           $ref: "#/components/responses/NotFound",
@@ -3110,6 +3126,8 @@ export const integrationsPaths = {
       operationId: "updateIntegrationSettings",
       tags: ["Integrations"],
       summary: "Toggle the per-(space, integration) block_user_connections gate (admin)",
+      description:
+        "Sets this space's own block of members' own connections to the integration. The response's `block_user_connections` is the value stored for this space; the organization's block (`organization.block_user_connections`) is not changed here and still holds.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -3135,8 +3153,7 @@ export const integrationsPaths = {
           content: {
             "application/json": {
               // Bare integration resource — same serializer as
-              // GET /integrations/:packageId; the toggled gate is the
-              // resource's `block_user_connections` field.
+              // GET /integrations/:packageId.
               schema: integrationDetailSchema,
             },
           },

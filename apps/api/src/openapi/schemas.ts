@@ -263,6 +263,14 @@ export const ORG_SETTINGS_PROPERTIES = {
   },
 };
 
+/** Generation settings stored for an agent at one level; `null`: none. */
+export const NULLABLE_GENERATION = {
+  oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
+} as const;
+
+/** A run size stored at one level; `null`: none. */
+export const NULLABLE_RUN_SIZE = { type: ["string", "null"], enum: [...RUN_SIZES, null] } as const;
+
 /**
  * The two members of the per-space input layer, shared by the
  * `AgentInputSettings` component (below), by `AgentDetail.input`, and by the
@@ -926,14 +934,11 @@ export const schemas = {
     properties: {
       object: { type: "string", enum: ["space_package"] },
       packageId: { type: "string", description: "Package ID from org catalog" },
-      generation_config: {
-        oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
-      },
+      generation_config: NULLABLE_GENERATION,
       modelId: { type: ["string", "null"], description: "Model override for this space" },
       proxyId: { type: ["string", "null"], description: "Proxy override for this space" },
       run_size: {
-        type: ["string", "null"],
-        enum: [...RUN_SIZES, null],
+        ...NULLABLE_RUN_SIZE,
         description:
           "Run size chosen for the agent in this space: the memory and CPU its runs get. `null` runs the instance's default size.",
       },
@@ -1378,9 +1383,23 @@ export const schemas = {
             // The detail serializer always emits `schema` (falls back to an
             // empty object schema when the manifest declares no input wrapper),
             // on top of the two per-space layers the launch form needs.
-            required: ["schema"],
+            required: ["schema", "organization"],
             properties: {
               schema: { type: "object", description: "Pure JSON Schema 2020-12 object" },
+              organization: {
+                type: "object",
+                required: ["values"],
+                description:
+                  "The organization's level of this agent's settings, which the space inherits field by field (`PATCH /api/org-packages/{scope}/{name}/settings`).",
+                properties: {
+                  values: {
+                    type: "object",
+                    additionalProperties: true,
+                    description:
+                      "Values the organization stores; a field absent from `values` above runs with this one. A summary read omits the fields the space locked, as it does from `values`.",
+                  },
+                },
+              },
               file_constraints: { $ref: "#/components/schemas/FileConstraintsMap" },
               ui_hints: { $ref: "#/components/schemas/UIHintsMap" },
               property_order: {
@@ -1392,7 +1411,7 @@ export const schemas = {
           },
         ],
         description:
-          "AFPS schema wrapper for the agent's parameters, plus the per-space stored values and field locks. Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of.",
+          "AFPS schema wrapper for the agent's parameters, plus the per-space stored values and field locks. Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`, else `organization.values`, per field) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of.",
       },
       output: {
         type: "object",
@@ -1884,11 +1903,11 @@ export const schemas = {
         additionalProperties: true,
       },
       generation: {
-        oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
+        ...NULLABLE_GENERATION,
         description: "Effective generation controls resolved and frozen when the run was created.",
       },
       generation_override: {
-        oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
+        ...NULLABLE_GENERATION,
         description: "Raw per-invocation generation layer, before agent defaults are applied.",
       },
       user_name: {
@@ -2138,9 +2157,7 @@ export const schemas = {
       cron_expression: { type: "string" },
       timezone: { type: "string" },
       input: { type: ["object", "null"], additionalProperties: true },
-      generation_config_override: {
-        oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
-      },
+      generation_config_override: NULLABLE_GENERATION,
       model_id_override: { type: ["string", "null"] },
       proxy_id_override: { type: ["string", "null"] },
       version_override: { type: ["string", "null"] },
@@ -2836,7 +2853,7 @@ export const schemas = {
       can_add_connection: {
         type: "boolean",
         description:
-          "Whether the caller may create a connection for this integration: holds `integrations:connect`, and either holds `integrations:configure` or the space does not block member connections.",
+          "Whether the caller may create a connection for this integration: holds `integrations:connect`, and member connections are blocked at no level the caller does not lift (`integrations:configure` lifts the space's block, `org-integrations:configure` on a user credential unconfined to spaces the organization's).",
       },
       candidates: {
         type: "array",

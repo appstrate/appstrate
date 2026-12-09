@@ -27,6 +27,10 @@
  *      or membership writer takes it after 2), then space rows;
  *   6. connections;
  *   7. the `space_packages` choices.
+ * An organization-level settings write (`updateOrgPackageSettings`) takes 1 FOR SHARE, then its
+ * `org_package_settings` row, and nothing else.
+ * A reset of spaces' settings to the organization's (`resetSpaceSettings`) takes 1 FOR SHARE, then
+ * the spaces' `space_packages` rows (7) in space id order, and nothing else.
  * A write naming a space and a client locks the client first (`lockMintingClientThenSpaces`). An
  * integration's home move takes 3 and 4 for its clients ({@link lockClientsFollowingHome}) before
  * its home write key-shares the new home's space row; a conversion takes 1 to 4 for the clients it
