@@ -12,6 +12,8 @@ export interface SpaceChoiceMenu {
   label: string;
   spaces: readonly Parameters<typeof spaceTile>[0][];
   onPick: (spaceId: string) => void;
+  /** The space already chosen, marked in the menu (the page's space; « Activer dans… » has none). */
+  selectedId?: string;
 }
 
 /**

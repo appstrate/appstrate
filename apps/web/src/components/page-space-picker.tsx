@@ -24,7 +24,12 @@ function usePageSpaceChoice() {
   return {
     page,
     t,
-    choice: { label: t("pageSpace.menuTitle"), spaces: page.spaces, onPick: page.pick },
+    choice: {
+      label: t("pageSpace.menuTitle"),
+      spaces: page.spaces,
+      onPick: page.pick,
+      selectedId: page.space?.id,
+    },
     name: page.space ? spaceLabel(page.space, t) : undefined,
   };
 }

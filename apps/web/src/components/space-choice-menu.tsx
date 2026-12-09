@@ -7,6 +7,7 @@
  * of the sheet on a phone). One click on a space picks it; nothing else is asked.
  */
 import type { ReactElement, ReactNode } from "react";
+import { Check } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,8 +25,13 @@ function SpaceChoiceItems({ choice }: { choice: SpaceChoiceMenu }) {
   return (
     <>
       {choice.spaces.map((space) => (
-        <DropdownMenuItem key={space.id} onClick={() => choice.onPick(space.id)}>
+        <DropdownMenuItem
+          key={space.id}
+          aria-current={space.id === choice.selectedId ? "true" : undefined}
+          onClick={() => choice.onPick(space.id)}
+        >
           <SpaceName space={space} size="md" className="flex-1" />
+          {space.id === choice.selectedId && <Check className="size-4" aria-hidden />}
         </DropdownMenuItem>
       ))}
     </>
