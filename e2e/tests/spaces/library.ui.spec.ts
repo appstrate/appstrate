@@ -168,7 +168,8 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
   await page.goto(`/agents/${scope}/${name}`);
   await page.getByRole("button", { name: /^(Activer|Activate)$/ }).click();
   const access = page.getByRole("dialog", { name: /Accès à|Access to/ });
-  await expect(access.getByTestId(`audience-space-${browserCtx.org.defaultSpaceId}`)).toBeChecked();
+  // Its home alone: « Accès » lists no row, the save switches the home on.
+  await expect(access.getByTestId("audience-space-own")).toBeChecked();
   await access.getByTestId("audience-submit").click();
   // 201 says THIS call turned it on — the status reports the state change, not
   // whether a row was created; the row never went away.
@@ -309,8 +310,8 @@ test("a switched-off agent leaves the index, stays in the library, and is switch
   expect((await modelWrite).status(), "PATCH …/model on a switched-off agent").toBe(200);
 
   // ── Switched back on from the banner itself ──
-  // Nobody uses it now, so the owner's « Activer » asks the audience first: « Accès » opens with
-  // this space ticked, and saving it is the activation.
+  // Nobody uses it now, so the owner's « Activer » asks the audience first: saving it is the
+  // activation.
   const activated = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
@@ -318,7 +319,8 @@ test("a switched-off agent leaves the index, stays in the library, and is switch
   );
   await page.getByRole("button", { name: /^(Activer|Activate)$/ }).click();
   const access = page.getByRole("dialog", { name: /Accès à|Access to/ });
-  await expect(access.getByTestId(`audience-space-${browserCtx.org.defaultSpaceId}`)).toBeChecked();
+  // Its home alone: « Accès » lists no row, the save switches the home on.
+  await expect(access.getByTestId("audience-space-own")).toBeChecked();
   await access.getByTestId("audience-submit").click();
   // 201: this call is what turned it on.
   expect((await activated).status()).toBe(201);

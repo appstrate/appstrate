@@ -3,8 +3,8 @@
 /**
  * The one editor of « where does this reach »: the team spaces in three modes, the way a drive
  * shares a file: its own (« Vous uniquement », « Studio uniquement »), « Toute l'organisation »
- * (the team axis) or « Espaces choisis », whose list shows under that mode alone. The subject's
- * owner space, when it has one, is a row of its section, first, whatever the mode. A package's
+ * (the team axis) or « Espaces choisis », whose list shows under that mode alone, the subject's
+ * owner space first when it has one. A package's
  * audience, an OAuth client's access and a connection's sharing each hand it their own data,
  * permissions and sentences; it reports and owns no state of theirs.
  */
@@ -49,6 +49,8 @@ interface ReachModes {
   own?: { label: string; help?: string; blocked?: string };
   /** What « Toute l'organisation » means for this subject, one sentence. */
   allHelp: string;
+  /** Under « Toute l'organisation » once it stands: what it leaves aside (spaces switched off). */
+  allDetail?: ReactNode;
   /** The reader may not turn « Toute l'organisation » on or off: it stays where it stands. */
   allLocked?: boolean;
 }
@@ -135,12 +137,13 @@ export function ReachEditor({
   const mode = modes && (modes.value === "own" && (picked || !modes.own) ? "chosen" : modes.value);
   const listed = !mode || mode === "chosen";
   const needle = listed ? query.trim().toLocaleLowerCase() : "";
-  // The owner row stays whatever the mode or the query: the subject always reaches it.
-  const shown = rows.filter(
-    (row) =>
-      row.owner ||
-      (listed && (!needle || spaceLabel(row.space, t).toLocaleLowerCase().includes(needle))),
-  );
+  // Listed, the owner row stays whatever the query: the subject always reaches it.
+  const shown = listed
+    ? rows.filter(
+        (row) =>
+          row.owner || !needle || spaceLabel(row.space, t).toLocaleLowerCase().includes(needle),
+      )
+    : [];
   const empty = listed && (needle ? shown.every((row) => row.owner) : shown.length === 0);
   const list = shown.length > 0 && (
     <ul
@@ -226,8 +229,14 @@ function ModeChoice({
 }) {
   const { t } = useTranslation("settings");
   const idPrefix = useId();
-  const { own, allHelp, allLocked = false, value } = modes;
-  const options: { mode: ReachMode; label: string; help?: string; off: boolean }[] = [
+  const { own, allHelp, allDetail, allLocked = false, value } = modes;
+  const options: {
+    mode: ReachMode;
+    label: string;
+    help?: string;
+    detail?: ReactNode;
+    off: boolean;
+  }[] = [
     ...(own
       ? [
           {
@@ -239,7 +248,13 @@ function ModeChoice({
           },
         ]
       : []),
-    { mode: "all", label: t("reach.mode.all"), help: allHelp, off: allLocked && value !== "all" },
+    {
+      mode: "all",
+      label: t("reach.mode.all"),
+      help: allHelp,
+      detail: mode === "all" ? allDetail : undefined,
+      off: allLocked && value !== "all",
+    },
     { mode: "chosen", label: t("reach.mode.chosen"), off: allLocked && value === "all" },
   ];
   const locked = disabled || !modes.onChange;
@@ -272,6 +287,7 @@ function ModeChoice({
             >
               <span className="text-sm font-medium">{option.label}</span>
               {option.help && <span className="text-muted-foreground text-xs">{option.help}</span>}
+              {option.detail}
             </label>
           </div>
         );

@@ -230,9 +230,9 @@ describe("ClientAccessForm", () => {
     expect(rows(chosen).get(ROW(HOME))).toMatchObject({ checked: true, disabled: true });
   });
 
-  it("stands on « {home} uniquement » with no team space chosen: the home's row alone", () => {
+  it("stands on « {home} uniquement » with no team space chosen, listing no row", () => {
     const html = page(client());
-    expect(html).toContain(ROW(HOME));
+    expect(html).not.toContain(ROW(HOME));
     expect(html).not.toContain(ROW("spc_b"));
     expect(rows(client()).get("oauth-client-access-team-icl_1-axis")?.value).toBe("own");
     expect(html).toContain(" uniquement");
@@ -266,13 +266,12 @@ describe("ClientAccessForm", () => {
     expect(drafts).toEqual([access(["spc_b", "spc_c"])]);
   });
 
-  it("keeps the home's row alone under « Toute l'organisation »", () => {
+  it("lists no row under « Toute l'organisation », the home's neither", () => {
     const html = page(client({ all_team_spaces: true }));
-    expect(html).toContain(OWNER);
+    expect(html).not.toContain(OWNER);
     const found = rows(client({ all_team_spaces: true }));
     expect(found.get("oauth-client-access-team-icl_1-axis")?.value).toBe("all");
-    expect(found.get(ROW(HOME))).toMatchObject({ checked: true, disabled: true });
-    for (const id of ["spc_b", "spc_c", "spc_hidden"]) expect(found.has(ROW(id))).toBe(false);
+    for (const id of [HOME, "spc_b", "spc_c", "spc_hidden"]) expect(found.has(ROW(id))).toBe(false);
   });
 
   it("leaves every team space to the integration's governor, with no grant asked there", () => {

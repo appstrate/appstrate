@@ -99,12 +99,18 @@ describe("AudienceReach", () => {
   });
 
   it("says what every team space means for the package, in its gender, with the spaces that switched it off", () => {
-    const switchedOff = [space("spc_off", { after: "off" }), space("spc_support")];
+    const support = { personal: false, icon: null, color: null };
+    const switchedOff = [space("spc_off", { after: "off" }), space("spc_support", support)];
     const plan = { ...props().plan, chosen: EVERYONE, switchedOff };
     const agent = html({ plan });
     expect(agent).toContain(settingsFr["audience.teams.allSummary"]);
     expect(agent).toContain(
       settingsFr["audience.teams.switchedOffIn"].replace("{{spaces}}", "spc_off, spc_support"),
+    );
+    // Their tiles stand under the mode, which shows them only while it stands.
+    expect(agent).toContain('data-testid="space-tile-stack"');
+    expect(html({ plan: { ...plan, chosen: { all_team_spaces: false } } })).not.toContain(
+      "audience-switched-off",
     );
     expect(html({ plan, type: "integration" })).toContain(
       settingsFr["audience.teams.allSummary_integration"],
@@ -183,17 +189,15 @@ describe("AudienceReach owner row", () => {
     expect(out.indexOf(settingsFr["packages.homeTeam"])).toBeLessThan(out.indexOf(">hint<"));
   });
 
-  it("keeps the home row alone, with who edits and the members link, under every team space", () => {
-    const locked = space("spc_home", { after: "viaOffer", verb: null, home: true });
+  it("lists no row under every team space, the home's neither: « Espaces choisis » lists it", () => {
+    const locked = space("spc_home", { after: "off", verb: null, home: true });
     const rows = [locked, space("spc_other", { after: "viaOffer", verb: null })];
     const out = render(
       <AudienceReach {...withHome({ plan: { ...plan, rows, chosen: EVERYONE } })} />,
     );
-    expect(out).toContain('data-testid="audience-space-spc_home"');
-    expect(out).toContain(OWNER);
-    expect(out).toContain(settingsFr["packages.homeTeam"]);
-    expect(count(out, MEMBERS)).toBe(1);
-    expect(out).not.toContain("audience-space-spc_other");
+    expect(out).not.toContain("audience-space-spc_");
+    expect(out).not.toContain(OWNER);
+    expect(count(out, MEMBERS)).toBe(0);
   });
 
   it("draws a personal home as the first row of the team list, ticked, locked, its sentence for the reader's own only", () => {

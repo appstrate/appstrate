@@ -3,21 +3,22 @@
 // « Accès » on the shared reach editor: the team spaces in three modes (its home alone, the whole
 // organization, the chosen ones). Under the chosen ones a team space's checkbox is its access,
 // with the note that says what the tick cannot (switched off there, waiting for members, removed on
-// save, locked, what an agent misses); the whole organization lists none, naming the spaces that
-// switched it off. The home is its section's first row: who edits the package, and the link to the
-// home's members.
+// save, locked, what an agent misses), the home first: who edits the package, and the link to the
+// home's members. The whole organization lists none: its tiles show the spaces that switched it off.
 
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { PackageType } from "@appstrate/core/validation";
 import { HereBadge } from "../here-badge";
+import { SpaceTileStack } from "../space-name";
 import { ReachEditor } from "../reach-editor";
 import type { SpaceListed } from "../space-name";
 import { spaceLabel } from "../../lib/space-label";
 import { homeOnlyText } from "../../lib/reach-summary";
 import { homeOwnerKind } from "../../lib/package-owner";
 import { isOwnPersonalSpace } from "../../lib/own-personal-space";
+import { isListedSpace } from "../../lib/team-space";
 import { ACTIVATION_REFUSAL_KEY } from "../../lib/catalogue-gates";
 import {
   homeOnlyBlocked,
@@ -92,16 +93,19 @@ export function AudienceReach({
   };
   // A space the reader may not untick keeps the package beyond its home.
   const stuck = !plan.chosen.all_team_spaces && homeOnlyBlocked(plan.rows);
-  const allHelp = [
-    t("audience.teams.allSummary", { context: type }),
-    plan.switchedOff.length > 0 &&
-      t("audience.teams.switchedOffIn", {
-        spaces: plan.switchedOff.map((row) => spaceLabel(row, t)).join(", "),
+  const switchedOff = plan.switchedOff;
+  const allDetail = switchedOff.length > 0 && (
+    <span
+      className="text-muted-foreground flex items-center gap-2 text-xs"
+      data-testid="audience-switched-off"
+    >
+      <SpaceTileStack spaces={switchedOff.filter(isListedSpace)} max={4} />
+      {t("audience.teams.switchedOffIn", {
+        spaces: switchedOff.map((row) => spaceLabel(row, t)).join(", "),
         context: type,
-      }),
-  ]
-    .filter(Boolean)
-    .join(" ");
+      })}
+    </span>
+  );
   return (
     <ReachEditor
       team={{
@@ -114,7 +118,8 @@ export function AudienceReach({
                 label: homeOnlyText(t, home ?? null),
                 blocked: stuck ? t("reach.mode.ownBlocked") : undefined,
               },
-              allHelp,
+              allHelp: t("audience.teams.allSummary", { context: type }),
+              allDetail,
               allLocked: !offerEditable,
             }
           : undefined,

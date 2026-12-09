@@ -242,10 +242,10 @@ describe("ReachEditor owner row", () => {
     expect(none.has("pick-empty")).toBe(true);
   });
 
-  it("stays under « Toute l'organisation » and its own reach, the list hidden", () => {
+  it("is listed under « Espaces choisis » alone, not under « Toute l'organisation » nor its own reach", () => {
     for (const value of ["all", "own"] as const) {
       const keys = [...controls(withModes({ value }, { rows: many })).keys()];
-      expect(keys.filter((key) => /^pick-s\d|^pick-spc/.test(key))).toEqual(["pick-spc_home"]);
+      expect(keys.filter((key) => /^pick-s\d|^pick-spc/.test(key))).toEqual([]);
       expect(keys).not.toContain("pick-search");
       expect(keys).not.toContain("pick-empty");
     }
