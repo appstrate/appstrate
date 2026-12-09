@@ -6,9 +6,9 @@
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import type { PackageType } from "@appstrate/core/validation";
-import { Button } from "@appstrate/ui/components/button";
 import { Switch } from "@appstrate/ui/components/switch";
 import { Modal } from "../modal";
+import { DismissButton } from "../form-modal";
 import { HereBadge } from "../here-badge";
 import { SpaceName, type SpaceListed } from "../space-name";
 import { TextSkeleton } from "../loading-skeletons";
@@ -36,11 +36,7 @@ export function PackageActivationDialog({ item, onClose }: PackageActivationDial
       title={t("activation.title", { name: item.name || item.id })}
       description={t("activation.description", { context: type })}
       className="sm:max-w-xl"
-      actions={
-        <Button type="button" variant="outline" onClick={onClose}>
-          {t("btn.close", { ns: "common" })}
-        </Button>
-      }
+      actions={<DismissButton label="close" onClick={onClose} />}
     >
       <PackageActivationList packageId={item.id} />
     </Modal>
