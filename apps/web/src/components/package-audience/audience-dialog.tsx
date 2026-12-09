@@ -29,7 +29,7 @@ import { errorMessage } from "../../lib/mutation-error";
 import { isOwnPersonalSpace } from "../../lib/own-personal-space";
 import { grantsRoute } from "../../lib/route-access";
 import { isSpaceEnterable } from "../../lib/space-lists";
-import { audiencePlan } from "../../lib/audience-spaces";
+import { audiencePlan, homeOnlyEdits, type AudienceInput } from "../../lib/audience-spaces";
 import { NO_ACCESS, type ReachAxes } from "../../lib/reach-axes";
 import { AudienceReach } from "./audience-reach";
 import { useAudienceSave, type OfferedClosure } from "./use-audience-save";
@@ -96,18 +96,17 @@ export function PackageAudienceDialog({
 
   const listed = new Map((listing.data ?? []).map((entry) => [entry.id, entry]));
   const workingEntry = activation && listed.get(activation.spaceId);
-  const plan =
+  const planOf = (input: Pick<AudienceInput, "choice" | "ticks" | "removals">) =>
     loaded &&
     audiencePlan(loaded, targets, {
-      choice,
-      ticks,
-      removals,
+      ...input,
       workingSpaceId,
       activation: activation && {
         spaceId: activation.spaceId,
         personal: !!workingEntry && isOwnPersonalSpace(workingEntry),
       },
     });
+  const plan = planOf({ choice, ticks, removals });
 
   const draft = useMemo(() => ({ choice, ticks, removals }), [choice, ticks, removals]);
   const submit = async () => {
@@ -222,9 +221,20 @@ export function PackageAudienceDialog({
               disabled={pending}
               offerEditable={mayOffer(loaded)}
               hint={declared.length > 0 ? missingIn : undefined}
-              onAllChange={(all) => {
+              onModeChange={(mode) => {
                 edit();
-                setChoice({ ...plan.chosen, all_team_spaces: all });
+                const axes = { ...plan.chosen, all_team_spaces: mode === "all" };
+                setChoice(axes);
+                if (mode !== "own") return;
+                // Judged once the axis is off: what it held through the offer stays until removed.
+                const left = planOf({ choice: axes, ticks, removals });
+                if (!left) return;
+                const edits = homeOnlyEdits(left.rows);
+                setRemovals((prev) => new Set([...prev, ...edits.removals]));
+                setTicks((prev) => ({
+                  ...prev,
+                  ...Object.fromEntries(edits.offs.map((spaceId) => [spaceId, false])),
+                }));
               }}
               onToggle={(spaceId, active) => {
                 edit();

@@ -39,6 +39,8 @@ async function openAccess(page: Page, row: Locator, displayName: string) {
 /** Flips one space's tick in « Accès » and saves; the dialog closes once saved. */
 async function toggleSpace(page: Page, row: Locator, displayName: string, spaceId: string) {
   await openAccess(page, row, displayName);
+  // The spaces are listed under « Espaces choisis », whichever mode the package stands in.
+  await page.getByTestId("audience-space-chosen").click();
   await page.getByTestId(`audience-space-${spaceId}`).click();
   await page.getByTestId("audience-submit").click();
   await expect(page.getByTestId("audience-submit")).toHaveCount(0);

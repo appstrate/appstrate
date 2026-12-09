@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * « Accès », choosing « Seulement ceux choisis » over « Tous les espaces d'équipe »: spaces the offer reached stay as they stand,
+ * « Accès », choosing « Espaces choisis » over « Toute l'organisation »: spaces the offer reached stay as they stand,
  * « Retirer » drops the switched-off one, and one `PUT …/access` writes it all after the narrowing
  * confirmation.
  */

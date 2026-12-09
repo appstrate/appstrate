@@ -37,6 +37,7 @@ import {
 import { isSpaceVisibleTo, listSpacesForPrincipal } from "../services/space-lookup.ts";
 import {
   listSpaceMembers,
+  memberRowsShown,
   removeSpaceMember,
   resolveOrgMemberEmail,
   saveSpaceMember,
@@ -683,13 +684,11 @@ export function createSpacesRouter() {
     },
   );
 
-  // GET /api/spaces/:id/members — who actually has access, not who was added.
-  // `space-members:read` opens the list; the IMPLICIT half of it is the org
-  // directory seen through a space, so it needs `members:read` on top (RBAC
-  // spec §6.4). A guest holding preset `admin` here manages the roles this
-  // space granted and enumerates nothing else.
+  // GET /api/spaces/:id/members — who actually has access, not who was added
+  // (`memberRowsShown`). A guest holding preset `admin` here manages the roles
+  // this space granted and enumerates nothing else.
   router.get("/:id/members", requirePermission("space-members", "read"), async (c) => {
-    const includeImplicit = c.get("permissions")?.has("members:read") ?? false;
+    const includeImplicit = memberRowsShown(c.get("permissions")) === "all";
     return c.json(
       listResponse(await listSpaceMembers(c.get("orgId"), c.get("space")!.id, includeImplicit)),
     );

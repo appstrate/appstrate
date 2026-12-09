@@ -11,6 +11,7 @@ import {
   agentPackageIdParam,
   connectionActionsSchema,
   connectionAccessOperation,
+  connectionAudienceOperation,
   connectionIdSetJsonSchema,
   connectionScopeSchema,
   connectionAccessPropSchema,
@@ -529,6 +530,33 @@ export const mePaths = {
         "400": {
           $ref: "#/components/responses/ViewAsRefused",
           description: "Invalid access request, or a refused persona switch.",
+        },
+        "401": { $ref: "#/components/responses/Unauthorized" },
+      },
+    },
+  },
+  "/api/me/connections/{connectionId}/audience": {
+    get: {
+      ...connectionAudienceOperation,
+      operationId: "getMeConnectionAudience",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Profile"],
+      summary: "Read who an owned connection reaches",
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XViewAs" },
+        {
+          name: "connectionId",
+          in: "path",
+          required: true,
+          schema: { type: "string", format: "uuid" },
+        },
+      ],
+      responses: {
+        ...connectionAudienceOperation.responses,
+        "400": {
+          $ref: "#/components/responses/ViewAsRefused",
+          description: "A refused persona switch.",
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
       },

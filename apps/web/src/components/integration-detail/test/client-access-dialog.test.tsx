@@ -220,20 +220,30 @@ const personalHome = () =>
   });
 
 describe("ClientAccessForm", () => {
-  it("lists every team space the org's map names, members or not, the integration's home first, ticked and locked", () => {
-    const html = page(client());
+  it("lists every team space the org's map names under « Espaces choisis », members or not, the integration's home first, ticked and locked", () => {
+    const chosen = client({ space_ids: ["spc_b"] });
+    const html = page(chosen);
     for (const id of ["spc_b", "spc_c", "spc_hidden"]) expect(html).toContain(ROW(id));
     expect(html.indexOf(ROW(HOME))).toBeLessThan(html.indexOf(ROW("spc_b")));
     expect(html.indexOf(ROW(HOME))).toBeLessThan(html.indexOf(OWNER));
     expect(html.split(OWNER).length - 1).toBe(1);
-    expect(rows(client()).get(ROW(HOME))).toMatchObject({ checked: true, disabled: true });
+    expect(rows(chosen).get(ROW(HOME))).toMatchObject({ checked: true, disabled: true });
+  });
+
+  it("stands on « {home} uniquement » with no team space chosen: the home's row alone", () => {
+    const html = page(client());
+    expect(html).toContain(ROW(HOME));
+    expect(html).not.toContain(ROW("spc_b"));
+    expect(rows(client()).get("oauth-client-access-team-icl_1-axis")?.value).toBe("own");
+    expect(html).toContain(" uniquement");
   });
 
   it("draws a personal home as the first, locked row of the team list", () => {
-    const html = page(client(), personalHome());
+    const chosen = client({ space_ids: ["spc_b"] });
+    const html = page(chosen, personalHome());
     expect(html).toContain(OWNER);
     expect(html.indexOf(ROW("spc_me"))).toBeLessThan(html.indexOf(ROW("spc_b")));
-    expect(rows(client(), personalHome()).get(ROW("spc_me"))).toMatchObject({
+    expect(rows(chosen, personalHome()).get(ROW("spc_me"))).toMatchObject({
       checked: true,
       disabled: true,
     });
@@ -243,7 +253,11 @@ describe("ClientAccessForm", () => {
     const html = page(client(), cache({ system: true }));
     expect(html).toContain(ROW(HOME));
     expect(html).not.toContain(OWNER);
-    expect(rows(client(), cache({ system: true })).get(ROW(HOME))?.disabled).toBeFalsy();
+    const found = rows(client(), cache({ system: true }));
+    expect(found.get(ROW(HOME))?.disabled).toBeFalsy();
+    // No home to stand on: « Espaces choisis », nothing of its own to pick.
+    expect(found.get("oauth-client-access-team-icl_1-axis")?.value).toBe("chosen");
+    expect(found.has("oauth-client-access-team-icl_1-own")).toBe(false);
   });
 
   it("keeps the home out of the access when another team space is ticked", () => {
@@ -252,13 +266,13 @@ describe("ClientAccessForm", () => {
     expect(drafts).toEqual([access(["spc_b", "spc_c"])]);
   });
 
-  it("ticks and locks every team space under « Tous les espaces d'équipe », the home first", () => {
+  it("keeps the home's row alone under « Toute l'organisation »", () => {
     const html = page(client({ all_team_spaces: true }));
     expect(html).toContain(OWNER);
-    expect(html.indexOf(ROW(HOME))).toBeLessThan(html.indexOf(ROW("spc_b")));
     const found = rows(client({ all_team_spaces: true }));
-    for (const id of [HOME, "spc_b", "spc_c", "spc_hidden"])
-      expect(found.get(ROW(id))).toMatchObject({ checked: true, disabled: true });
+    expect(found.get("oauth-client-access-team-icl_1-axis")?.value).toBe("all");
+    expect(found.get(ROW(HOME))).toMatchObject({ checked: true, disabled: true });
+    for (const id of ["spc_b", "spc_c", "spc_hidden"]) expect(found.has(ROW(id))).toBe(false);
   });
 
   it("leaves every team space to the integration's governor, with no grant asked there", () => {
@@ -283,10 +297,9 @@ describe("ClientAccessForm", () => {
   it("leaves the axis to the org's integration administrators, and says so", () => {
     const html = page(client(), cache({ orgOwner: false }));
     expect(html).toContain(settingsFr["integration.clients.accessDialog.orgAxisNote"]);
-    expect(html).toContain(ROW("spc_b"));
     const found = rows(client(), cache({ orgOwner: false }));
-    expect(found.get("oauth-client-access-team-icl_1-axis")).toBeUndefined();
-    expect(rows(client()).get("oauth-client-access-team-icl_1-axis")).toBeDefined();
+    expect(found.get("oauth-client-access-team-icl_1-all")?.disabled).toBe(true);
+    expect(found.get("oauth-client-access-team-icl_1-chosen")?.disabled).toBeFalsy();
   });
 
   it("offers nothing to save until something changes", () => {
@@ -313,7 +326,7 @@ describe("ClientAccessForm", () => {
     expect(confirm?.props.consequence).toMatch(/planifications.*épinglées.*par défaut/);
   });
 
-  it("asks before an org default leaves « Tous les espaces d'équipe », though every team space stays ticked", async () => {
+  it("asks before an org default leaves « Toute l'organisation », though every team space stays chosen", async () => {
     const everywhere = client({ all_team_spaces: true });
     const confirm = submittedConfirm(everywhere, {
       orgDefault: true,

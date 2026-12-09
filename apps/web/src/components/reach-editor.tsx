@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The one editor of « where does this reach »: the team-spaces axis as « every team space » or
- * « only the chosen ones », and the chosen list. The subject's owner space, when it has one, is a
- * row of its section, first. A package's
- * audience, an OAuth client's access and a connection's sharing each hand it their own data,
- * permissions and sentences; it reports and owns no state of theirs.
+ * The one editor of « where does this reach »: the team spaces in three modes, the way a drive
+ * shares a file: its own (« Vous uniquement », « Studio uniquement »), « Toute l'organisation »
+ * (the team axis) or « Espaces choisis », whose list shows under that mode alone. The subject's owner space, when it
+ * has one, is a row of its section, first, whatever the mode. A package's audience, an OAuth
+ * client's access and a connection's sharing each hand it their own data, permissions and
+ * sentences; it reports and owns no state of theirs.
  */
 
 import { useId, useState, type ReactNode } from "react";
@@ -18,6 +19,7 @@ import { TextSkeleton } from "./loading-skeletons";
 import { SpaceName } from "./space-name";
 import { spaceLabel } from "../lib/space-label";
 import { isListedSpace, type TeamSpace } from "../lib/team-space";
+import type { ReachMode } from "../lib/reach-axes";
 
 /** One space of a list. */
 interface ReachRow {
@@ -35,24 +37,39 @@ interface ReachRow {
   action?: ReactNode;
 }
 
+interface ReachModes {
+  /** Where the access stands; « Espaces choisis » with nothing ticked yet stands as `own`. */
+  value: ReachMode;
+  /** Absent for a reader who may change none of them: they only show where the access stands. */
+  onChange?: (mode: ReachMode) => void;
+  /**
+   * The subject's own reach (« Vous uniquement », « Studio uniquement »); absent when it must reach
+   * a team space beyond its own. `blocked`: the reader cannot take it there, and why.
+   */
+  own?: { label: string; help?: string; blocked?: string };
+  /** What « Toute l'organisation » means for this subject, one sentence. */
+  allHelp: string;
+  /** The reader may not turn « Toute l'organisation » on or off: it stays where it stands. */
+  allLocked?: boolean;
+  /** The list stays under « Toute l'organisation »: each space there keeps a switch of its own. */
+  rowsUnderAll?: boolean;
+}
+
 interface ReachTeam {
   title?: string;
-  all: boolean;
-  /** Absent for a reader who may not change the axis: it then only shows where it stands. */
-  onAllChange?: (all: boolean) => void;
-  /** What « every team space » means for this subject, one sentence. */
-  allHelp: string;
-  /** Shown whatever the axis: under « every team space » the caller ticks and locks what it covers. */
+  /** Absent: the list alone, a subject whose access the editor does not choose. */
+  modes?: ReachModes;
+  /** Under « Toute l'organisation » the caller ticks and locks what it covers. */
   rows: readonly ReachRow[];
   onToggle: (spaceId: string, checked: boolean) => void;
   /** The spaces are still being read: the list is a skeleton, never an empty text. */
   loading?: boolean;
   disabled?: boolean;
-  /** Under the axis (a warning). */
+  /** Under the modes (a warning). */
   note?: ReactNode;
   /**
-   * Prefixes the rows' test ids (`<testId>-<spaceId>`), the axis' (`<testId>-all`, `-chosen`), the
-   * search field's (`-search`) and the empty sentence's (`-empty`).
+   * Prefixes the rows' test ids (`<testId>-<spaceId>`), the modes' (`<testId>-axis`, `-own`,
+   * `-all`, `-chosen`), the search field's (`-search`) and the empty sentence's (`-empty`).
    */
   testId: string;
 }
@@ -114,9 +131,7 @@ function ReachRowItem({
 
 function TeamAxis({
   title,
-  all,
-  onAllChange,
-  allHelp,
+  modes,
   rows,
   onToggle,
   loading = false,
@@ -125,20 +140,24 @@ function TeamAxis({
   testId,
 }: ReachTeam) {
   const { t } = useTranslation(["settings", "common"]);
-  const idPrefix = useId();
   const titleId = useId();
   const [query, setQuery] = useState("");
-  const needle = query.trim().toLocaleLowerCase();
-  // The owner row stays whatever the query: the subject always reaches it.
-  const shown = needle
-    ? rows.filter(
-        (row) => row.owner || spaceLabel(row.space, t).toLocaleLowerCase().includes(needle),
-      )
-    : rows;
-  const empty = needle ? shown.every((row) => row.owner) : shown.length === 0;
+  // « Espaces choisis » picked with nothing ticked yet, or after the last tick went: the access
+  // still stands as `own`, the list stays open. A subject with no reach of its own is never there.
+  const [picked, setPicked] = useState(modes?.value === "chosen");
+  const mode = modes && (modes.value === "own" && (picked || !modes.own) ? "chosen" : modes.value);
+  const listed = !mode || mode === "chosen" || (mode === "all" && !!modes?.rowsUnderAll);
+  const needle = listed ? query.trim().toLocaleLowerCase() : "";
+  // The owner row stays whatever the mode or the query: the subject always reaches it.
+  const shown = rows.filter(
+    (row) =>
+      row.owner ||
+      (listed && (!needle || spaceLabel(row.space, t).toLocaleLowerCase().includes(needle))),
+  );
+  const empty = listed && (needle ? shown.every((row) => row.owner) : shown.length === 0);
   const list = shown.length > 0 && (
     <ul
-      aria-label={t("reach.team.chosen")}
+      aria-label={t("reach.mode.chosen")}
       className="divide-border max-h-[min(15rem,30svh)] divide-y overflow-y-auto rounded-lg border"
     >
       {shown.map((row) => (
@@ -147,14 +166,14 @@ function TeamAxis({
           row={row}
           testId={`${testId}-${row.space.id}`}
           disabled={disabled}
-          onToggle={(checked) => onToggle(row.space.id, checked)}
+          onToggle={(checked) => {
+            setPicked(true);
+            onToggle(row.space.id, checked);
+          }}
         />
       ))}
     </ul>
   );
-  // The axis shows where it stands even for a reader who cannot move it, but not an empty choice.
-  const axisShown = !!onAllChange || all;
-  const axisLocked = disabled || !onAllChange;
 
   return (
     <>
@@ -165,41 +184,21 @@ function TeamAxis({
           </h3>
         )}
         <div className="flex flex-col gap-3">
-          {axisShown && (
-            <RadioGroup
-              aria-labelledby={title ? titleId : undefined}
-              aria-label={title ? undefined : t("reach.team.title")}
-              className="flex flex-col gap-2"
-              value={all ? "all" : "chosen"}
-              onValueChange={(next) => onAllChange?.(next === "all")}
-              disabled={axisLocked}
-              data-testid={`${testId}-axis`}
-            >
-              {(["all", "chosen"] as const).map((axis) => (
-                <div key={axis} className="flex items-start gap-2">
-                  <RadioGroupItem
-                    id={`${idPrefix}-${axis}`}
-                    value={axis}
-                    className="mt-0.5"
-                    data-testid={`${testId}-${axis}`}
-                  />
-                  <label
-                    htmlFor={`${idPrefix}-${axis}`}
-                    className={cn("grid gap-1 leading-none", !axisLocked && "cursor-pointer")}
-                  >
-                    <span className="text-sm font-medium">
-                      {axis === "all" ? t("reach.team.all") : t("reach.team.chosen")}
-                    </span>
-                    {axis === "all" && (
-                      <span className="text-muted-foreground text-xs">{allHelp}</span>
-                    )}
-                  </label>
-                </div>
-              ))}
-            </RadioGroup>
+          {modes && mode && (
+            <ModeChoice
+              modes={modes}
+              mode={mode}
+              disabled={disabled}
+              labelledBy={title ? titleId : undefined}
+              testId={testId}
+              onPick={(next) => {
+                setPicked(next === "chosen");
+                if (next !== mode) modes.onChange?.(next);
+              }}
+            />
           )}
           <div className="flex flex-col gap-2">
-            {rows.length >= SEARCH_FROM && (
+            {listed && rows.length >= SEARCH_FROM && (
               <Input
                 type="search"
                 className="h-8"
@@ -227,5 +226,78 @@ function TeamAxis({
       </section>
       {note}
     </>
+  );
+}
+
+/** The three modes as one radio; each option says what it means under its name. */
+function ModeChoice({
+  modes,
+  mode,
+  disabled,
+  labelledBy,
+  testId,
+  onPick,
+}: {
+  modes: ReachModes;
+  mode: ReachMode;
+  disabled: boolean;
+  labelledBy?: string;
+  testId: string;
+  onPick: (mode: ReachMode) => void;
+}) {
+  const { t } = useTranslation("settings");
+  const idPrefix = useId();
+  const { own, allHelp, allLocked = false, value } = modes;
+  const options: { mode: ReachMode; label: string; help?: string; off: boolean }[] = [
+    ...(own
+      ? [
+          {
+            mode: "own" as const,
+            label: own.label,
+            help: own.blocked ?? own.help,
+            // Leaving « Toute l'organisation » takes the right to move it.
+            off: !!own.blocked || (allLocked && value === "all"),
+          },
+        ]
+      : []),
+    { mode: "all", label: t("reach.mode.all"), help: allHelp, off: allLocked && value !== "all" },
+    { mode: "chosen", label: t("reach.mode.chosen"), off: allLocked && value === "all" },
+  ];
+  const locked = disabled || !modes.onChange;
+  return (
+    <RadioGroup
+      aria-labelledby={labelledBy}
+      aria-label={labelledBy ? undefined : t("reach.team.title")}
+      className="flex flex-col gap-2"
+      value={mode}
+      onValueChange={(next) => onPick(next as ReachMode)}
+      disabled={locked}
+      data-testid={`${testId}-axis`}
+    >
+      {options.map((option) => {
+        const off = locked || option.off;
+        return (
+          <div key={option.mode} className="flex items-start gap-2">
+            <RadioGroupItem
+              id={`${idPrefix}-${option.mode}`}
+              value={option.mode}
+              disabled={option.off}
+              className="mt-0.5"
+              data-testid={`${testId}-${option.mode}`}
+            />
+            <label
+              htmlFor={`${idPrefix}-${option.mode}`}
+              className={cn(
+                "grid gap-1 leading-none",
+                off ? "cursor-not-allowed opacity-70" : "cursor-pointer",
+              )}
+            >
+              <span className="text-sm font-medium">{option.label}</span>
+              {option.help && <span className="text-muted-foreground text-xs">{option.help}</span>}
+            </label>
+          </div>
+        );
+      })}
+    </RadioGroup>
   );
 }

@@ -166,6 +166,7 @@ function ConnectionRow({
         <div className="flex flex-wrap items-center gap-2">
           <ConnectionShareEditor
             connectionId={conn.connection_id}
+            name={conn.label}
             scope={conn.scope}
             rowSpaceId={conn.space?.id ?? null}
             hereSpaceId={null}
@@ -182,6 +183,7 @@ function ConnectionRow({
             access={conn.access}
             onAccessChange={onAccessChange}
             onUnshare={onUnshare}
+            audienceDoor={{ orgId: conn.org.id, spaceId: null }}
           />
           {lockHint && <span className="text-muted-foreground text-[0.65rem]">{lockHint}</span>}
         </div>

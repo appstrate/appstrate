@@ -18,19 +18,21 @@ import {
   reachesEverySpace,
 } from "../../lib/integration-clients";
 import {
-  accessAfterAxis,
+  accessAfterMode,
   accessAfterToggle,
   chosenSpaceRow,
+  reachMode,
   sameAccess,
   type ReachAccess,
 } from "../../lib/reach-axes";
+import { homeOnlyText } from "../../lib/reach-summary";
 import { useIntegrationHome, type IntegrationHome } from "./use-integration-home";
 
 /**
- * « Gérer l'accès… » of one OAuth client: the team spaces (every one, ticked and locked, or those
- * chosen) it serves, its integration's owner space first, ticked and locked (none for a platform
- * integration), saved as one `PUT .../access` and confirmed first when it narrows. The team axis is
- * `org-integrations:configure`'s; the chosen team spaces are the integration's governor's alone.
+ * « Gérer l'accès… » of one OAuth client: the team spaces (its integration's home alone, the whole
+ * organization, or those chosen) it serves, its integration's owner space first, ticked and locked
+ * (none for a platform integration), saved as one `PUT .../access` and confirmed first when it
+ * narrows. The team axis is `org-integrations:configure`'s; the chosen team spaces are the integration's governor's alone.
  * The dialog holds the draft and reads the integration's home; the form renders them.
  */
 export function ClientAccessDialog({
@@ -93,8 +95,8 @@ export function ClientAccessForm({
   const { t } = useTranslation("settings");
   const { can } = usePermissions();
   const { home, noHome, team, personal, targets, isLoading } = integrationHome;
-  const homeSpace = team ?? personal;
   const configuresOrg = can("org-integrations:configure");
+  const homeSpace = team ?? personal;
   // The home is always served: never in the access, it is the locked row the list opens on.
   const ownerRow = (space: NonNullable<typeof homeSpace>) => ({
     space,
@@ -151,11 +153,15 @@ export function ClientAccessForm({
       <ReachEditor
         team={{
           title: t("reach.team.title"),
-          all: draft.all_team_spaces,
-          onAllChange: configuresOrg
-            ? (all) => onDraftChange(accessAfterAxis(draft, stored, all, teamSpaceIds))
-            : undefined,
-          allHelp: t("integration.clients.accessDialog.allTeamsSummary"),
+          modes: {
+            value: reachMode(draft),
+            onChange: (mode) => onDraftChange(accessAfterMode(draft, stored, mode, teamSpaceIds)),
+            // No home to fall back on: the client serves no space of its own.
+            own: noHome ? undefined : { label: homeOnlyText(t, homeSpace ?? null) },
+            allHelp: t("integration.clients.accessDialog.allTeamsSummary"),
+            // The axis is the organization's.
+            allLocked: !configuresOrg,
+          },
           loading: isLoading,
           disabled: setAccess.isPending,
           note: (

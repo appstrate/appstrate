@@ -174,6 +174,8 @@ test("a draft-only agent is published from « Accès » itself, then placed", as
     await page.goto(`/agents/${scope}/${name}`);
     await page.getByRole("button", { name: "Actions", exact: true }).click();
     await page.getByRole("menuitem", { name: /Gérer l'accès…|Manage access…/ }).click();
+    // Its home alone: the spaces are listed under « Espaces choisis ».
+    await page.getByTestId("audience-space-chosen").click();
     await page.getByTestId(`audience-space-${destination.id}`).click();
 
     // The tick names the space in the one access write, which places the agent; it is refused

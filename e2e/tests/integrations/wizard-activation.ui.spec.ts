@@ -61,6 +61,8 @@ test("a partial refusal outlives the inactive step the activation leaves", async
 
   await page.goto(`/integrations/new/mcp?package=${encodeURIComponent(integration)}`);
   await page.getByTestId("integration-wizard-activate").click();
+  // Its home alone: the spaces are listed under « Espaces choisis ».
+  await page.getByTestId("audience-space-chosen").click();
   await page.getByTestId(`audience-space-${other.id}`).click();
   await page.getByTestId("audience-submit").click();
 

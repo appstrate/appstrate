@@ -83,7 +83,7 @@ export function invalidateIntegrationQueries(qc: QueryClient): Promise<void> {
       if (query.queryKey[0] === "packages" && path === "integrations") return true;
       return (
         path.startsWith("/api/integrations") ||
-        path === "/api/me/connections" ||
+        path.startsWith("/api/me/connections") ||
         // A request's state is derived from its recipients' connections.
         path.startsWith("/api/connection-requests") ||
         // Lives under /api/agents but is driven entirely by connection state.
@@ -919,6 +919,32 @@ export function useConnectionShare(
       return invalidateIntegrationQueries(qc);
     },
   });
+}
+
+/**
+ * Who a connection reaches, for its owner, through a space's door (`packageId` set, read from
+ * `spaceId`) or the account's (`orgId`, the connection's organization). Read only while `enabled`.
+ */
+export function useConnectionAudience(
+  connectionId: string,
+  door: { packageId?: string; orgId: string | null; spaceId: string | null },
+  enabled: boolean,
+) {
+  const header = scopeHeader(door.orgId, door.spaceId);
+  // One query per door: literal paths keep the client typed.
+  const viaSpace = $api.useQuery(
+    "get",
+    "/api/integrations/{packageId}/connections/{connectionId}/audience",
+    { params: { path: { packageId: door.packageId ?? "", connectionId }, header } },
+    { enabled: enabled && !!door.packageId, staleTime: 60_000 },
+  );
+  const viaAccount = $api.useQuery(
+    "get",
+    "/api/me/connections/{connectionId}/audience",
+    { params: { path: { connectionId }, header: { "X-Org-Id": header["X-Org-Id"] } } },
+    { enabled: enabled && !door.packageId, staleTime: 60_000 },
+  );
+  return door.packageId ? viaSpace : viaAccount;
 }
 
 /** Replaces a connection's whole access through a space's door (`packageId` set) or the account's. */

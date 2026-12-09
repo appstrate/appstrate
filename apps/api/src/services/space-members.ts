@@ -67,6 +67,18 @@ export async function resolveOrgMemberEmail(orgId: string, email: string): Promi
 }
 
 /**
+ * Which rows `GET /api/spaces/{id}/members` lists to a holder of `permissions` in that space
+ * (RBAC spec §6.4): none without `space-members:read`, its explicit rows with it, and with
+ * `members:read` on top its implicit rows too, the org directory seen through the space.
+ */
+export function memberRowsShown(
+  permissions: ReadonlySet<string> | undefined,
+): "none" | "explicit" | "all" {
+  if (!permissions?.has("space-members:read")) return "none";
+  return permissions.has("members:read") ? "all" : "explicit";
+}
+
+/**
  * Who reaches `spaceId`, not just who was added — otherwise "who has access"
  * reads as a much shorter list than it is.
  *
@@ -106,7 +118,7 @@ export async function listSpacesOfMembers(
   return byUser;
 }
 
-async function listMembersOfSpaces(
+export async function listMembersOfSpaces(
   orgId: string,
   targets: readonly { spaceId: string; includeImplicit: boolean }[],
 ): Promise<Array<SpaceMember & { space: { id: string; name: string } }>> {
