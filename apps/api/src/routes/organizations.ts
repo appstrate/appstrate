@@ -63,7 +63,7 @@ import { effectiveOrgStorageLimit } from "../services/files.ts";
 import { getEnv } from "@appstrate/env";
 import { mayCreateOrganization } from "@appstrate/db/auth-policy";
 import { createDefaultSpace } from "../services/spaces.ts";
-import { listSpacesOfMembers } from "../services/space-members.ts";
+import { listSpacesOfMembers, memberRowsShown } from "../services/space-members.ts";
 import { emitEvent } from "../lib/modules/module-loader.ts";
 import { logger } from "../lib/logger.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
@@ -228,21 +228,18 @@ router.post("/", async (c) => {
 
 /**
  * The spaces each org member reaches, among those whose member list the caller
- * may read: `GET /api/spaces/{id}/members`'s own guard, applied per space —
- * `space-members:read` there opens the explicit rows, `members:read` on top the
- * implicit ones — over the spaces the caller reaches, the one a pinned
- * credential is bound to only. So the member payload discloses no more than the
- * per-space reads it replaces.
+ * may read (`memberRowsShown`, applied per space) over the spaces the caller
+ * reaches, the one a pinned credential is bound to only. So the member payload
+ * discloses no more than the per-space reads it replaces.
  */
 async function memberSpacesForCaller(
   c: Context<AppEnv>,
   orgId: string,
 ): Promise<Map<string, OrganizationMemberSpace[]>> {
-  const readable = (await callerReachableSpaces(c, orgId)).flatMap(({ id, permissions }) =>
-    permissions.has("space-members:read")
-      ? [{ spaceId: id, includeImplicit: permissions.has("members:read") }]
-      : [],
-  );
+  const readable = (await callerReachableSpaces(c, orgId)).flatMap(({ id, permissions }) => {
+    const shown = memberRowsShown(permissions);
+    return shown === "none" ? [] : [{ spaceId: id, includeImplicit: shown === "all" }];
+  });
   return listSpacesOfMembers(orgId, readable);
 }
 
