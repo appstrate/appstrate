@@ -2,8 +2,9 @@
 
 /**
  * « Mon accès »: the reader's own standing, open to every member, in three blocks: the
- * organization role, one table of the role held in every space the reader can enter (the current
- * one marked), then the rights the current space grants. Read off what every member already holds:
+ * organization role, one table of the role held in every space the reader can enter (the working
+ * one marked « ici », except in « Tous les espaces »), then the rights the working space grants:
+ * the one the settings' workspace selector shows. Read off what every member already holds:
  * the space listing (role and effective permissions in each space) and the organization listing
  * (org role). The role catalogue and its vocabulary are read only where the org role grants
  * `roles:read` (an org guest does not): a custom role's description and the matrix's full set of
@@ -23,6 +24,7 @@ import { SettingsGroup } from "../../components/settings/setting-row";
 import { SkeletonLine } from "../../components/skeleton-line";
 import { SpaceName } from "../../components/space-name";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { useHereSpaceId } from "../../hooks/use-overview-mode";
 import { useOrg } from "../../hooks/use-org";
 import { roleI18nKey, usePermissions } from "../../hooks/use-permissions";
 import {
@@ -53,6 +55,7 @@ export function WorkspaceSettingsMyAccessPage() {
   // The route asks no permission, so its gate does not wait for a space: the page does.
   const { ready } = usePermissions();
   const spaceId = useCurrentSpaceId();
+  const hereSpaceId = useHereSpaceId();
   const { data: spaces, error } = useSpaces();
   const { currentOrg } = useOrg();
   const space = spaces?.find((row) => row.id === spaceId);
@@ -81,7 +84,7 @@ export function WorkspaceSettingsMyAccessPage() {
       )}
       <SpacesTable
         spaces={enterable}
-        currentSpaceId={space.id}
+        hereSpaceId={hereSpaceId}
         catalogueReadable={catalogueReadable}
       />
       <SettingsGroup title={t("myAccess.permissionsTitle", { space: spaceLabel(space, t) })}>
@@ -150,14 +153,18 @@ function GetMore({ space, orgRole }: { space: Space; orgRole: OrgRole | null }) 
   );
 }
 
-/** The role held in every space the reader can enter, the current one included and marked. */
+/**
+ * The role held in every space the reader can enter, the working one included and marked « ici »
+ * unless « Tous les espaces » hides it.
+ */
 function SpacesTable({
   spaces,
-  currentSpaceId,
+  hereSpaceId,
   catalogueReadable,
 }: {
   spaces: Space[];
-  currentSpaceId: string;
+  /** The space « ici » names: none in « Tous les espaces » (`useHereSpaceId`). */
+  hereSpaceId: string | null;
   catalogueReadable: boolean;
 }) {
   const { t } = useTranslation(["settings", "common"]);
@@ -170,7 +177,7 @@ function SpacesTable({
       cell: (row) => (
         <span className="flex min-w-0 items-center gap-1.5">
           <SpaceName space={row} />
-          {row.id === currentSpaceId && <HereBadge />}
+          {row.id === hereSpaceId && <HereBadge />}
         </span>
       ),
     },

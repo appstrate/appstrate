@@ -4,6 +4,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { $api, type components } from "../../../api/client.ts";
 import { WorkspaceSettingsMyAccessPage } from "../my-access.tsx";
+import { authStore } from "../../../stores/auth-store.ts";
 import { orgStore } from "../../../stores/org-store.ts";
 import { spaceStore } from "../../../stores/space-store.ts";
 import { render } from "../../../test/render.tsx";
@@ -160,6 +161,27 @@ describe("« Mon accès »", () => {
     expect(html).toContain("Studio");
     expect(html).toContain("Créateur");
     expect(html).not.toContain("Coffre");
+  });
+
+  it("marks no space « ici » in « Tous les espaces », still naming the working space's rights", () => {
+    // A signed-in reader with no choice kept opens on the overview, offered by two listing spaces.
+    const listing = { ...studio, permissions: ["agents:read"] };
+    // The server render reads each store's initial state.
+    const authSnapshot = spyOn(authStore, "getInitialState").mockReturnValue({
+      ...authStore.getInitialState(),
+      user: { id: "usr_access" } as never,
+    });
+    try {
+      const html = renderPage(orgFixture("member", MEMBER_ORG_PERMISSIONS), defaultSpace, [
+        defaultSpace,
+        listing,
+      ]);
+      expect(html).toContain(i18n.t("settings:myAccess.spacesTitle"));
+      expect(html).not.toContain(`>${i18n.t("settings:reach.here")}<`);
+      expect(html).toContain("Vos droits dans Default");
+    } finally {
+      authSnapshot.mockRestore();
+    }
   });
 
   it("names a custom role and gives its catalogue description", () => {
