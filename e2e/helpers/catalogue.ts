@@ -10,8 +10,11 @@ export async function openCatalogueSheet(page: Page, kind: CatalogueKind, packag
   await page.goto(`/catalogue/${kind}?${new URLSearchParams({ package: packageId })}`);
 }
 
-/** Picks `name` in the open sheet's « Actions » menu: the sheet stands over everything else. */
+/**
+ * Picks `name` in the open sheet's « Actions » menu. Scoped to the catalogue dialog: opened from a
+ * package page, the page's own « Actions » stays in the DOM under the overlay.
+ */
 export async function sheetAction(page: Page, name: string | RegExp) {
-  await page.getByRole("button", { name: "Actions", exact: true }).last().click();
+  await page.getByRole("dialog").getByRole("button", { name: "Actions", exact: true }).click();
   await menuItem(page, name).click();
 }
