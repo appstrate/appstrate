@@ -45,6 +45,7 @@ function props(o: Partial<Props> = {}): Props {
       chosen: { all_team_spaces: false },
       switchedOff: [],
       offerShown: true,
+      ownShown: true,
     },
     type: "agent",
     offerEditable: true,
@@ -254,6 +255,17 @@ describe("AudienceReach modes", () => {
     expect(
       controls({ plan: { ...props().plan, chosen: EVERYONE } }).get("audience-space-axis")?.value,
     ).toBe("all");
+  });
+
+  it("offers no home alone to a package that has none, and stands on the chosen spaces instead", () => {
+    // A system package: no row is its home, nothing runs yet.
+    const homeless = { ...props().plan, rows: [space("spc_live")], ownShown: false };
+    const modes = controls({ plan: homeless });
+    expect(modes.get("audience-space-own")).toBeUndefined();
+    expect(modes.get("audience-space-axis")?.value).toBe("chosen");
+    expect(html({ plan: homeless, home: undefined })).not.toContain(
+      settingsFr["reach.summary.homeOnly"],
+    );
   });
 
   it("says why it cannot come back to its home alone when a space stays on whatever the reader does", () => {

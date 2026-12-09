@@ -244,6 +244,8 @@ export function audiencePlan(
   return {
     chosen,
     offerShown,
+    /** « {home} uniquement » is a mode: a system package has no home, each space switches it. */
+    ownShown: choosable,
     rows,
     /** Spaces whose placement stays switched off once saved. */
     switchedOff: rows.filter((entry) => entry.after === "off"),

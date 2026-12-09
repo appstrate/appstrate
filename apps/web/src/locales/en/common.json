@@ -27,8 +27,6 @@
   "products.studio": "Studio",
   "products.chat": "Chat",
   "overview.title": "All spaces",
-  "spaceChoice.activate": "Activate in…",
-  "spaceChoice.activateIn": "Activate in {{space}}",
   "pageSpace.choose": "Choose a space",
   "pageSpace.pick": "Space: {{space}}",
   "pageSpace.unavailable": "Unavailable in {{space}}: pick another space",

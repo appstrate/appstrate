@@ -3,12 +3,10 @@
 /**
  * A deed that acts in one space (an Actions menu entry, a page button). With a space selected it
  * acts there. In « Tous les espaces » it acts in the page's space (`usePageSpace`), greyed with its
- * reason until the reader has one. « Activer dans… » alone names its spaces (`activateInSpaces`).
+ * reason until the reader has one.
  */
 
-import type { TFunction } from "i18next";
 import type { MenuAction, SpaceChoiceMenu } from "../lib/menu-action";
-import { spaceLabel } from "../lib/space-label";
 import { usePageSpace } from "../hooks/use-page-space";
 import { usePageSpaceReason } from "../hooks/use-role-refusal";
 import type { useSpaceAction } from "../hooks/use-space-action";
@@ -73,22 +71,6 @@ export function usePageSpaceDeed(
     reason,
     onSelect: target ? () => act(target.id) : undefined,
   };
-}
-
-/** « Activer » across `spaces`: one click naming the only space, or the menu of them. */
-export function activateInSpaces(
-  t: TFunction,
-  spaces: readonly ChoiceSpace[],
-  act: (spaceId: string) => void,
-): SpaceDeed {
-  const [only] = spaces;
-  if (!only) return { offered: false };
-  if (spaces.length === 1) {
-    const label = t("spaceChoice.activateIn", { ns: "common", space: spaceLabel(only, t) });
-    return { offered: true, label, onSelect: () => act(only.id) };
-  }
-  const label = t("spaceChoice.activate", { ns: "common" });
-  return { offered: true, label, inSpaces: { label, spaces, onPick: act } };
 }
 
 /** The fields of a menu entry its deed decides; `label` only when the deed names or asks its space. */

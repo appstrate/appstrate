@@ -145,34 +145,16 @@ export function audienceLineShown(
   return hasOrgAxis(pkg.access) || pkg.active_by_default || mayOpenAudience(pkg, audienceSpaces);
 }
 
-export interface CatalogueDeeds {
-  /** « Gérer l'accès… »: {@link mayOpenAudience}. */
-  audience: boolean;
-  /**
-   * « Retirer » out of the current space: {@link mayRemoveFromSpace}, unless an offer reaches every
-   * team space. Never in « Tous les espaces »: « Accès » removes there.
-   */
-  revokeHere: boolean;
-}
-
-/** {@link CatalogueDeeds.revokeHere}. */
+/**
+ * « Retirer » out of the current space: {@link mayRemoveFromSpace}, unless an offer reaches every
+ * team space. Never in « Tous les espaces »: « Accès » removes there.
+ */
 export function revokableHere(
   pkg: AudienceFacts,
   currentSpaceId: string | null | undefined,
 ): boolean {
   // An offer reaching every team space places the package again where it is removed.
   return !pkg.access.all_team_spaces && mayRemoveFromSpace(pkg, currentSpaceId);
-}
-
-export function catalogueDeeds(
-  pkg: AudienceFacts,
-  currentSpaceId: string | null | undefined,
-  audienceSpaces: ReadonlySet<string>,
-): CatalogueDeeds {
-  return {
-    audience: mayOpenAudience(pkg, audienceSpaces),
-    revokeHere: revokableHere(pkg, currentSpaceId),
-  };
 }
 
 /**

@@ -4,7 +4,6 @@ import { toast } from "sonner";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { integrationIdOfField } from "../lib/connection-choice";
-import { useSpaces } from "./use-spaces";
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { parseScopedName } from "@appstrate/core/naming";
 import { $api, client, type paths } from "../api/client";
@@ -19,7 +18,6 @@ import {
   activationGate,
   audienceAsked,
   offerUnset,
-  revokableHere,
   runsIn,
   type ActivationGate,
 } from "../lib/catalogue-gates";
@@ -251,52 +249,6 @@ export function libraryRow(
         .flat()
         .find((pkg) => pkg.id === packageId)
     : undefined;
-}
-
-/**
- * What `/api/library` says to the reader across spaces: `row`, the package's library entry (for
- * `mayOpenAudience`, the one criterion of the page's menu and its availability card);
- * `activatable`, somewhere it does not run they may switch it on; `activatableIn`, the spaces
- * switching it on acts in at once (one where activating asks the audience first is « Accès »'s,
- * {@link audienceAsked}). `enabled: false` reads nothing: all are empty.
- */
-export function usePackageAcrossSpaces(packageId: string, { enabled = true } = {}) {
-  const { data, isLoading } = useCatalogueLibrary({ enabled });
-  const { data: spaces } = useSpaces();
-  const row = enabled ? libraryRow(data, packageId) : undefined;
-  const spacesWhere = (switches: (row: LibraryPackageItem, spaceId: string) => boolean) =>
-    row ? (spaces ?? []).filter((space) => switches(row, space.id)) : [];
-  return {
-    loading: isLoading,
-    row,
-    activatable:
-      !!row &&
-      row.activation.some(
-        ({ spaceId }) => !runsIn(row, spaceId) && activationGate(row, spaceId, true).allowed,
-      ),
-    activatableIn: spacesWhere((pkg, spaceId) => {
-      const gate = activationGate(pkg, spaceId, true);
-      return !runsIn(pkg, spaceId) && gate.allowed && !audienceAsked(pkg, gate, pkg);
-    }),
-  };
-}
-
-/**
- * The working space's deeds on one package, from its library: `removable` (the catalogue's
- * « Retirer »: a share the reader may take out, unless an offer would place it again). `setActive`
- * performs a switch.
- */
-export function usePackagePlacement(packageId: string, { enabled = true } = {}) {
-  const setActive = useSetPackageActive();
-  const here = useCurrentSpaceId();
-  const { data } = useSpaceLibrary({ enabled });
-  const row = enabled ? libraryRow(data, packageId) : undefined;
-  return {
-    removable: !!row && revokableHere(row, here),
-    setActive: (spaceId: string, active: boolean, options?: { onSuccess?: () => void }) =>
-      setActive.mutate({ spaceId, packageId, active }, options),
-    pending: setActive.isPending,
-  };
 }
 
 /** The working space's « Activer »: whether its library row lets the reader switch it on, and the act. */

@@ -5,9 +5,9 @@ import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";
 import { Checkbox } from "@appstrate/ui/components/checkbox";
 import { placementIn, type CataloguePlacement } from "../lib/catalogue-placement";
-import type { CatalogueDeeds } from "../lib/catalogue-gates";
+import { NO_CATALOGUE_DEEDS, type CatalogueDeeds } from "../lib/catalogue-deeds";
 import type { DataColumn } from "./data-table";
-import { CatalogueRowMenu } from "./catalogue-row";
+import { CatalogueRowMenu, type CatalogueActs } from "./catalogue-row";
 import { HereBadge } from "./here-badge";
 import { rowActionsColumn } from "./row-actions-column";
 import { CellEmpty, CellText } from "./table-cells";
@@ -90,32 +90,27 @@ export function useCatalogueOriginColumn<
   };
 }
 
-const NO_DEEDS: CatalogueDeeds = { audience: false, revokeHere: false };
-
 /** The row's deeds, behind the table's standard "…" menu. */
 export function useCatalogueActionsColumn({
   isPending,
   deedsOf,
   onOpen,
-  onAccess,
-  onRevoke,
+  acts,
 }: {
   isPending: boolean;
   /** `undefined` for a row the library does not carry: its menu only opens it. */
   deedsOf: (item: CardItem) => CatalogueDeeds | undefined;
   onOpen: (item: CardItem) => void;
-  onAccess: (item: CardItem) => void;
-  onRevoke: (item: CardItem) => void;
+  acts: CatalogueActs;
 }): DataColumn<CardItem> {
   return rowActionsColumn((item) => (
     <CatalogueRowMenu
       item={item}
       // A row the library does not hold offers no deed.
-      deeds={deedsOf(item) ?? NO_DEEDS}
+      deeds={deedsOf(item) ?? NO_CATALOGUE_DEEDS}
       isPending={isPending}
       onOpen={onOpen}
-      onAccess={onAccess}
-      onRevoke={onRevoke}
+      acts={acts}
     />
   ));
 }
