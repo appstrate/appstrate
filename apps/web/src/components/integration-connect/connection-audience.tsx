@@ -74,9 +74,9 @@ export function AudienceLine({ summary, testId }: { summary: AudienceSummary; te
     ? t("integration.connection.audience.reachesWholeOrg")
     : summary.total === 0
       ? t("integration.connection.audience.reachesNobody")
-      : t(`integration.connection.audience.${summary.exact ? "reaches" : "reachesUpTo"}`, {
-          count: summary.total,
-        });
+      : summary.exact
+        ? t("integration.connection.audience.reaches", { count: summary.total })
+        : t("integration.connection.audience.reachesUpTo", { count: summary.total });
   const names =
     audienceNames(t, i18n.resolvedLanguage ?? i18n.language, summary) ??
     (summary.total > 0 ? t("integration.connection.audience.namesHidden") : null);

@@ -82,8 +82,10 @@ export function audienceCountText(
 ): string {
   if (summary.wholeOrg) return t("integration.connection.audience.wholeOrg", { ns: "settings" });
   if (summary.total === 0) return whenEmpty;
-  const key = summary.exact ? "people" : "peopleUpTo";
-  return t(`integration.connection.audience.${key}`, { ns: "settings", count: summary.total });
+  const count = summary.total;
+  return summary.exact
+    ? t("integration.connection.audience.people", { ns: "settings", count })
+    : t("integration.connection.audience.peopleUpTo", { ns: "settings", count });
 }
 
 /**
@@ -99,11 +101,10 @@ export function audienceNames(
   if (summary.named.length === 0) return null;
   const shown = summary.named.slice(0, max).map((person) => person.name);
   const others = summary.total - shown.length;
-  const key = summary.exact ? "others" : "othersUpTo";
-  const items =
-    others > 0
-      ? [...shown, t(`integration.connection.audience.${key}`, { ns: "settings", count: others })]
-      : shown;
+  const rest = summary.exact
+    ? t("integration.connection.audience.others", { ns: "settings", count: others })
+    : t("integration.connection.audience.othersUpTo", { ns: "settings", count: others });
+  const items = others > 0 ? [...shown, rest] : shown;
   return new Intl.ListFormat(lng, { style: "long", type: "conjunction" }).format(items);
 }
 
