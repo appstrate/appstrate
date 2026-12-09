@@ -785,12 +785,6 @@ export function MyAccessSkeleton() {
         {heading}
         {name}
         {sentence}
-        <SkeletonLine className="mt-3 w-96 max-w-full text-sm leading-relaxed" />
-      </div>
-      <div className="mb-8">
-        {heading}
-        {name}
-        {sentence}
       </div>
       <div className="mb-8">
         {heading}
@@ -798,6 +792,7 @@ export function MyAccessSkeleton() {
       </div>
       <div className="mb-8">
         {heading}
+        <SkeletonLine className="mb-4 w-96 max-w-full text-sm leading-relaxed" />
         <TableBlocks framed />
       </div>
     </Waiting>

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * « Mon accès »: the reader's own standing in the space at hand, open to every member. Read off
- * what every member already holds: the space listing (role and effective permissions in each
- * space) and the organization listing (org role). The role catalogue and its vocabulary are read
- * only where the org role grants `roles:read` (an org guest does not): a custom role's
- * description and the matrix's full set of rows come from there.
+ * « Mon accès »: the reader's own standing, open to every member, in three blocks: the
+ * organization role, one table of the role held in every space the reader can enter (the current
+ * one marked), then the rights the current space grants. Read off what every member already holds:
+ * the space listing (role and effective permissions in each space) and the organization listing
+ * (org role). The role catalogue and its vocabulary are read only where the org role grants
+ * `roles:read` (an org guest does not): a custom role's description and the matrix's full set of
+ * rows come from there.
  */
 import { useTranslation } from "react-i18next";
 import { AppWindow } from "lucide-react";
@@ -14,6 +16,7 @@ import type { components } from "../../api/client";
 import { DataTable, type DataColumn } from "../../components/data-table";
 import { MyAccessSkeleton, PermissionMatrixSkeleton } from "../../components/loading-skeletons";
 import { EmptyState, ErrorState } from "../../components/page-states";
+import { HereBadge } from "../../components/here-badge";
 import { usePermissionMatrixGroups } from "../../components/permission-matrix-groups";
 import { PermissionMatrix } from "../../components/permission-matrix";
 import { SettingsGroup } from "../../components/settings/setting-row";
@@ -63,16 +66,11 @@ export function WorkspaceSettingsMyAccessPage() {
   const catalogueReadable = currentOrg?.permissions.includes("roles:read") ?? false;
   const roleLabel = spaceRoleLabel(space.role, t) ?? t("spaceMembers.noRole");
   // Spaces listed without being entered (a closed space not joined) carry no role: left out.
-  const otherSpaces = spaces.filter((row) => row.id !== space.id && isSpaceEnterable(row));
+  const enterable = spaces.filter(isSpaceEnterable);
   const matrix = { space, roleLabel, orgPermissions: currentOrg?.permissions ?? [] };
 
   return (
     <>
-      <SettingsGroup title={t("myAccess.roleTitle", { space: spaceLabel(space, t) })}>
-        <p className="text-sm font-medium">{roleLabel}</p>
-        <RoleDescription role={space.role} catalogueReadable={catalogueReadable} />
-        <GetMore space={space} orgRole={currentOrg?.role ?? null} />
-      </SettingsGroup>
       {currentOrg && (
         <SettingsGroup title={t("myAccess.orgRoleTitle")}>
           <p className="text-sm font-medium">{t(roleI18nKey(currentOrg.role))}</p>
@@ -81,8 +79,13 @@ export function WorkspaceSettingsMyAccessPage() {
           </p>
         </SettingsGroup>
       )}
-      {otherSpaces.length > 0 && <OtherSpaces spaces={otherSpaces} />}
-      <SettingsGroup title={t("myAccess.permissionsTitle")}>
+      <SpacesTable
+        spaces={enterable}
+        currentSpaceId={space.id}
+        catalogueReadable={catalogueReadable}
+      />
+      <SettingsGroup title={t("myAccess.permissionsTitle", { space: spaceLabel(space, t) })}>
+        <GetMore space={space} orgRole={currentOrg?.role ?? null} />
         {catalogueReadable ? (
           <PermissionsWithVocabulary {...matrix} />
         ) : (
@@ -93,7 +96,10 @@ export function WorkspaceSettingsMyAccessPage() {
   );
 }
 
-/** A preset's sentence; a custom role's own description, from the catalogue when it is readable. */
+/**
+ * A preset's sentence; a custom role's own description, from the catalogue when it is readable.
+ * Drawn under the role's name in a table cell.
+ */
 function RoleDescription({
   role,
   catalogueReadable,
@@ -104,7 +110,7 @@ function RoleDescription({
   const { t } = useTranslation(["settings", "common"]);
   const customId = role && "custom_role_id" in role ? role.custom_role_id : null;
   const { data: catalogue, isLoading } = useRoles(catalogueReadable && customId !== null);
-  const className = "text-muted-foreground mt-1 max-w-2xl text-sm leading-relaxed";
+  const className = "text-muted-foreground text-sm leading-relaxed";
 
   if (!role) return null;
   if ("preset_role" in role)
@@ -140,26 +146,47 @@ function GetMore({ space, orgRole }: { space: Space; orgRole: OrgRole | null }) 
           : "myAccess.askSpaceAdmin";
   if (!sentence) return null;
   return (
-    <p className="text-muted-foreground mt-3 max-w-2xl text-sm leading-relaxed">{t(sentence)}</p>
+    <p className="text-muted-foreground mb-4 max-w-2xl text-sm leading-relaxed">{t(sentence)}</p>
   );
 }
 
-function OtherSpaces({ spaces }: { spaces: Space[] }) {
+/** The role held in every space the reader can enter, the current one included and marked. */
+function SpacesTable({
+  spaces,
+  currentSpaceId,
+  catalogueReadable,
+}: {
+  spaces: Space[];
+  currentSpaceId: string;
+  catalogueReadable: boolean;
+}) {
   const { t } = useTranslation(["settings", "common"]);
-  const title = t("myAccess.otherSpacesTitle");
+  const title = t("myAccess.spacesTitle");
   const columns: DataColumn<Space>[] = [
     {
       id: "space",
       header: t("table.column.space", { ns: "common" }),
-      width: 160,
-      elastic: true,
-      cell: (row) => <SpaceName space={row} />,
+      width: 220,
+      cell: (row) => (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <SpaceName space={row} />
+          {row.id === currentSpaceId && <HereBadge />}
+        </span>
+      ),
     },
     {
       id: "role",
       header: t("spaceMembers.colRole"),
-      width: 200,
-      cell: (row) => spaceRoleLabel(row.role, t),
+      width: 320,
+      elastic: true,
+      cell: (row) => (
+        <div className="min-w-0 py-1">
+          <p className="text-sm font-medium">
+            {spaceRoleLabel(row.role, t) ?? t("spaceMembers.noRole")}
+          </p>
+          <RoleDescription role={row.role} catalogueReadable={catalogueReadable} />
+        </div>
+      ),
     },
   ];
   return (

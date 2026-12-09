@@ -143,7 +143,8 @@ describe("« Mon accès »", () => {
       studio,
       closed,
     ]);
-    expect(html).toContain("Votre rôle dans Default");
+    expect(html).toContain(i18n.t("settings:myAccess.spacesTitle"));
+    expect(html).toContain("Vos droits dans Default");
     expect(html).toContain("Opérateur");
     expect(html).toContain(i18n.t("settings:roles.presetDesc.operator"));
     expect(html).toContain("Pour obtenir davantage, demandez à un administrateur de l'espace.");
@@ -153,7 +154,9 @@ describe("« Mon accès »", () => {
     // The org role and what it adds.
     expect(html).toContain("Membre");
     expect(html).toContain(i18n.t("settings:myAccess.orgRoleAdds.member"));
-    // The other spaces the reader is a member of, with their role; a closed one not joined is left out.
+    // Every space the reader can enter, the current one marked; a closed one not joined is left out.
+    expect(html).toContain("Default");
+    expect(html.split(`>${i18n.t("settings:reach.here")}<`).length - 1).toBe(1);
     expect(html).toContain("Studio");
     expect(html).toContain("Créateur");
     expect(html).not.toContain("Coffre");
@@ -174,8 +177,9 @@ describe("« Mon accès »", () => {
     );
     expect(html).toContain("Relecteur");
     expect(html).toContain("Relit les runs de l'équipe.");
-    // No other space: no table of them.
-    expect(html).not.toContain(i18n.t("settings:myAccess.otherSpacesTitle"));
+    // The role's description sits in the table row, and the only space is marked current.
+    expect(html).toContain(i18n.t("settings:myAccess.spacesTitle"));
+    expect(html.split(`>${i18n.t("settings:reach.here")}<`).length - 1).toBe(1);
   });
 
   it("says the personal space's role is the organization's to set, never claims admin", () => {
@@ -190,7 +194,7 @@ describe("« Mon accès »", () => {
       personal,
       defaultSpace,
     ]);
-    expect(html).toContain("Votre rôle dans Mon espace");
+    expect(html).toContain("Vos droits dans Mon espace");
     expect(html).toContain("Créateur");
     expect(html).toContain(
       "Ce rôle est fixé par l'organisation : demandez à un administrateur de l'organisation.",

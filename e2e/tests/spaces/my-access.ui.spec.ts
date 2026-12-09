@@ -49,10 +49,11 @@ test("a member sees their role on the switcher, on « Mon accès » and in a ref
     await sidebar.dropdownMenu.getByRole("link", { name: "Mon accès" }).click();
     await expect(page).toHaveURL(/\/workspace-settings\/my-access$/);
     const access = page.getByRole("dialog");
-    await expect(access.getByText("Votre rôle dans Default")).toBeVisible();
+    await expect(access.getByText("Vos rôles dans les espaces")).toBeVisible();
+    await expect(access.getByText("Ici", { exact: true })).toBeVisible();
     await expect(access.getByText("Exécutant").first()).toBeVisible();
     await expect(access.getByText(/Lance ce qui est construit/)).toBeVisible();
-    await expect(access.getByText("Ce que ce rôle permet")).toBeVisible();
+    await expect(access.getByText("Vos droits dans Default")).toBeVisible();
     await expect(
       access.getByText("Pour obtenir davantage, demandez à un administrateur de l'espace."),
     ).toBeVisible();
@@ -65,7 +66,7 @@ test("a member sees their role on the switcher, on « Mon accès » and in a ref
     await expect(notice).toContainText("Demandez-le à un administrateur de l'espace.");
     await notice.getByRole("link", { name: "Voir mon accès" }).click();
     await expect(page).toHaveURL(/\/workspace-settings\/my-access$/);
-    await expect(page.getByRole("dialog").getByText("Votre rôle dans Default")).toBeVisible();
+    await expect(page.getByRole("dialog").getByText("Vos droits dans Default")).toBeVisible();
   } finally {
     await context.close();
   }
