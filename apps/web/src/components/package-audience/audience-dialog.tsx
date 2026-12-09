@@ -5,7 +5,6 @@
 // space at a time; a refusal stays here. A save that narrows the reach asks first.
 
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
@@ -15,15 +14,12 @@ import { FormModal } from "../form-modal";
 import { TextSkeleton } from "../loading-skeletons";
 import { OrgOfferClosureDialog } from "../org-offer-closure-dialog";
 import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
-import { packageDetailQueryOptions, useCreateVersion } from "../../hooks/use-packages";
+import { useCreateVersion } from "../../hooks/use-packages";
 import { useSpaces } from "../../hooks/use-spaces";
 import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
 import { useSpaceSwitcher } from "../../hooks/use-current-space";
 import { useHereSpaceId } from "../../hooks/use-overview-mode";
-import { useCurrentOrgId } from "../../hooks/use-org";
 import { useNarrowingGate } from "../../hooks/use-narrowing-gate";
-import { missingIntegrations } from "../../lib/activation-closure";
-import { cataloguePlacement, detailSpace } from "../../lib/catalogue-placement";
 import { mayOffer } from "../../lib/catalogue-gates";
 import { errorMessage } from "../../lib/mutation-error";
 import { isOwnPersonalSpace } from "../../lib/own-personal-space";
@@ -33,6 +29,7 @@ import { audiencePlan, homeOnlyUnticks, type AudienceInput } from "../../lib/aud
 import { NO_ACCESS, type ReachAxes } from "../../lib/reach-axes";
 import { AudienceReach } from "./audience-reach";
 import { useAudienceSave, type OfferedClosure } from "./use-audience-save";
+import { useAgentMissingIn } from "../package-activation/use-agent-missing-in";
 
 /** The URL parameter that opens the dialog; its value is the package. */
 export const ACCESS_PARAM = "access";
@@ -59,7 +56,6 @@ export function PackageAudienceDialog({
   onClose,
 }: PackageAudienceDialogProps) {
   const { t } = useTranslation(["settings", "common"]);
-  const orgId = useCurrentOrgId();
   const library = useCatalogueLibrary();
   const listing = useSpaces();
   // Team spaces only: a personal space is never a target.
@@ -77,14 +73,7 @@ export function PackageAudienceDialog({
   const publish = useCreateVersion(loaded?.type ?? "agent", item.id);
   const homeListed = listing.data?.find((space) => space.id === loaded?.home_space_id);
   // An agent names, under each space it will run in, the integrations still off there.
-  const from = loaded
-    ? detailSpace(cataloguePlacement(loaded, hereSpaceId), library.data?.spaces ?? [], hereSpaceId)
-    : undefined;
-  const { data: agent } = useQuery({
-    ...packageDetailQueryOptions("agent", { orgId, spaceId: from ?? null }, item.id),
-    enabled: !!orgId && !!from && loaded?.type === "agent",
-    retry: false,
-  });
+  const missingIn = useAgentMissingIn(item.id);
   const [choice, setChoice] = useState<ReachAxes | null>(null);
   const [ticks, setTicks] = useState<Record<string, boolean>>(() =>
     activation ? { [activation.spaceId]: true } : {},
@@ -169,16 +158,6 @@ export function PackageAudienceDialog({
     )
       ? () => switchSpace(homeSpaceId)
       : undefined;
-  const declared = agent?.dependencies.integrations ?? [];
-  const missingIn = (spaceId: string) => {
-    const names = missingIntegrations(
-      declared,
-      library.data?.packages.integration ?? [],
-      spaceId,
-      () => true,
-    ).map((entry) => entry.name);
-    return names.length > 0 ? t("catalogue.sheet.missing", { names: names.join(", ") }) : null;
-  };
 
   return (
     <>
@@ -218,7 +197,7 @@ export function PackageAudienceDialog({
               onManageMembers={manageMembers}
               disabled={pending}
               offerEditable={mayOffer(loaded)}
-              hint={declared.length > 0 ? missingIn : undefined}
+              hint={missingIn}
               onModeChange={(mode) => {
                 edit();
                 const axes = { ...plan.chosen, all_team_spaces: mode === "all" };
