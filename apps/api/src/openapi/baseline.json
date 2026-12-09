@@ -1074,7 +1074,7 @@
         "operationId": "saveAgentInputSettings",
         "tags": ["Agents"],
         "summary": "Save agent input settings",
-        "description": "Save the agent's stored input values and field locks for this space. `values` are validated against the manifest `input.schema` of the definition this space RUNS — the draft for a caller who may write the agent, the latest published version for everybody else — so the editor never validates against a definition the page did not show (`defaultDefinitionSelector` — the same answer the detail projection and the readiness badge use, which falls back to the draft when nothing is published rather than refusing a readable agent). `values` are checked with `required` dropped (a required field left empty is asked at launch). Locking a required field that has no value — no author `default` and no entry in `values` — is refused with 400 `locked_required_field_empty`.",
+        "description": "Save the agent's stored input values and field locks for this space. `values` are validated against the manifest `input.schema` of the definition this space RUNS — the draft for a caller who may write the agent, the latest published version for everybody else — so the editor never validates against a definition the page did not show (`defaultDefinitionSelector` — the same answer the detail projection and the readiness badge use, which falls back to the draft when nothing is published rather than refusing a readable agent). `values` are checked with `required` dropped (a required field left empty is asked at launch). Locking a required field that has no value — no entry in `values`, no organization value (`PATCH /api/org-packages/{scope}/{name}/settings`) and no author `default` — is refused with 400 `locked_required_field_empty`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -1109,7 +1109,7 @@
                       "type": "string",
                       "minLength": 1
                     },
-                    "description": "Input fields no caller may set at launch. A run or schedule that sets one is refused with 400 `locked_input_field`. A required field may not be locked unless it has a value (author `default` or an entry in `values`) — otherwise the write is refused with 400 `locked_required_field_empty`."
+                    "description": "Input fields no caller may set at launch. A run or schedule that sets one is refused with 400 `locked_input_field`. A required field may not be locked unless a run resolves a value for it (an entry in `values`, else the organization's value, else the author `default`) — otherwise the write is refused with 400 `locked_required_field_empty`."
                   }
                 },
                 "additionalProperties": false
@@ -15400,19 +15400,26 @@
                         "values"
                       ],
                       "additionalProperties": false,
-                      "description": "Per setting, the spaces that set their own value, ordered by name: for model, proxy, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space.",
+                      "description": "Per setting, the spaces that set their own value, with that value, ordered by name: for model, proxy, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space.",
                       "properties": {
                         "model": {
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "required": ["id", "name"],
+                            "required": ["id", "name", "value", "can_reset"],
                             "properties": {
                               "id": {
                                 "type": "string"
                               },
                               "name": {
                                 "type": "string"
+                              },
+                              "value": {
+                                "description": "The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                              },
+                              "can_reset": {
+                                "type": "boolean",
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space."
                               }
                             }
                           }
@@ -15421,13 +15428,20 @@
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "required": ["id", "name"],
+                            "required": ["id", "name", "value", "can_reset"],
                             "properties": {
                               "id": {
                                 "type": "string"
                               },
                               "name": {
                                 "type": "string"
+                              },
+                              "value": {
+                                "description": "The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                              },
+                              "can_reset": {
+                                "type": "boolean",
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space."
                               }
                             }
                           }
@@ -15436,13 +15450,20 @@
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "required": ["id", "name"],
+                            "required": ["id", "name", "value", "can_reset"],
                             "properties": {
                               "id": {
                                 "type": "string"
                               },
                               "name": {
                                 "type": "string"
+                              },
+                              "value": {
+                                "description": "The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                              },
+                              "can_reset": {
+                                "type": "boolean",
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space."
                               }
                             }
                           }
@@ -15451,13 +15472,20 @@
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "required": ["id", "name"],
+                            "required": ["id", "name", "value", "can_reset"],
                             "properties": {
                               "id": {
                                 "type": "string"
                               },
                               "name": {
                                 "type": "string"
+                              },
+                              "value": {
+                                "description": "The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                              },
+                              "can_reset": {
+                                "type": "boolean",
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space."
                               }
                             }
                           }
@@ -15468,13 +15496,20 @@
                             "type": "array",
                             "items": {
                               "type": "object",
-                              "required": ["id", "name"],
+                              "required": ["id", "name", "value", "can_reset"],
                               "properties": {
                                 "id": {
                                   "type": "string"
                                 },
                                 "name": {
                                   "type": "string"
+                                },
+                                "value": {
+                                  "description": "The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                                },
+                                "can_reset": {
+                                  "type": "boolean",
+                                  "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space."
                                 }
                               }
                             }
@@ -15505,7 +15540,7 @@
         },
         "tags": ["Packages"],
         "summary": "Update the organization's settings of an agent or integration",
-        "description": "Merge semantics: an absent field is unchanged, null clears a nullable one; `values` is the one exception to RFC 7396, replaced whole rather than merged key by key. An agent takes `modelId`, `generation_config`, `proxyId`, `run_size` and `values`; an integration takes `block_user_connections`; a field of the other type is a 400 naming it. `modelId` must name a model of the organization or a system preset (404 otherwise); an absent `generation_config` keeps the stored one, reconciled against the model. `values` is held to the agent's input schema; the audit event names the input fields that changed, never their values. A body that changes nothing writes and audits nothing; one that leaves no setting stored deletes the row. No space's own settings change. Requires `org-agents:configure` for an agent, `org-integrations:configure` for an integration, neither ever granted to an API key, and a user credential unconfined to spaces (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` the organization's. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.",
+        "description": "Merge semantics: an absent field is unchanged, null clears a nullable one; `values` is the one exception to RFC 7396, replaced whole rather than merged key by key. An agent takes `modelId`, `generation_config`, `proxyId`, `run_size` and `values`; an integration takes `block_user_connections`; a field of the other type is a 400 naming it. `modelId` must name a model of the organization or a system preset (404 otherwise); an absent `generation_config` keeps the stored one, reconciled against the model. `values` is held to the agent's input schema; the audit event names the input fields that changed, never their values. New `values` leaving a required field locked in any space of the organization with no value there, here or as the author `default` are refused, 400 `locked_required_field_empty` on `values.<field>`, nothing written and no space named. A body that changes nothing writes and audits nothing; one that leaves no setting stored deletes the row. No space's own settings change. Requires `org-agents:configure` for an agent, `org-integrations:configure` for an integration, neither ever granted to an API key, and a user credential unconfined to spaces (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` the organization's. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -15631,19 +15666,26 @@
                         "values"
                       ],
                       "additionalProperties": false,
-                      "description": "Per setting, the spaces that set their own value, ordered by name: for model, proxy, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space.",
+                      "description": "Per setting, the spaces that set their own value, with that value, ordered by name: for model, proxy, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space.",
                       "properties": {
                         "model": {
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "required": ["id", "name"],
+                            "required": ["id", "name", "value", "can_reset"],
                             "properties": {
                               "id": {
                                 "type": "string"
                               },
                               "name": {
                                 "type": "string"
+                              },
+                              "value": {
+                                "description": "The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                              },
+                              "can_reset": {
+                                "type": "boolean",
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space."
                               }
                             }
                           }
@@ -15652,13 +15694,20 @@
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "required": ["id", "name"],
+                            "required": ["id", "name", "value", "can_reset"],
                             "properties": {
                               "id": {
                                 "type": "string"
                               },
                               "name": {
                                 "type": "string"
+                              },
+                              "value": {
+                                "description": "The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                              },
+                              "can_reset": {
+                                "type": "boolean",
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space."
                               }
                             }
                           }
@@ -15667,13 +15716,20 @@
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "required": ["id", "name"],
+                            "required": ["id", "name", "value", "can_reset"],
                             "properties": {
                               "id": {
                                 "type": "string"
                               },
                               "name": {
                                 "type": "string"
+                              },
+                              "value": {
+                                "description": "The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                              },
+                              "can_reset": {
+                                "type": "boolean",
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space."
                               }
                             }
                           }
@@ -15682,13 +15738,20 @@
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "required": ["id", "name"],
+                            "required": ["id", "name", "value", "can_reset"],
                             "properties": {
                               "id": {
                                 "type": "string"
                               },
                               "name": {
                                 "type": "string"
+                              },
+                              "value": {
+                                "description": "The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                              },
+                              "can_reset": {
+                                "type": "boolean",
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space."
                               }
                             }
                           }
@@ -15699,13 +15762,281 @@
                             "type": "array",
                             "items": {
                               "type": "object",
-                              "required": ["id", "name"],
+                              "required": ["id", "name", "value", "can_reset"],
                               "properties": {
                                 "id": {
                                   "type": "string"
                                 },
                                 "name": {
                                   "type": "string"
+                                },
+                                "value": {
+                                  "description": "The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                                },
+                                "can_reset": {
+                                  "type": "boolean",
+                                  "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space."
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/org-packages/{scope}/{name}/settings/reset": {
+      "post": {
+        "operationId": "resetOrgPackageSpaceSettings",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Packages"],
+        "summary": "Return spaces to the organization's value of an agent or integration setting",
+        "description": "In each space of `space_ids`, one transaction for all: `model` clears the space's model and its generation settings, `proxy` and `run_size` clear its own, `block_user_connections` lifts its own block, `value` removes the input field `field` from its stored values (its locks kept). Each space then inherits the organization's level, and each space written is audited as its own door audits it. A space keeping no value of its own is left as is. An agent takes `model`, `proxy`, `run_size` and `value`, an integration `block_user_connections`; another setting is a 400 naming it. `field` is required with `value` and refused otherwise. Removing the value of a locked required field that neither the organization's value nor an author `default` fills is refused as `PUT /api/agents/{scope}/{name}/input-settings` refuses it, 400 `locked_required_field_empty`, nothing written. The whole request is refused, nothing written, when one space is not one the caller sees the package in (404, as an unknown space) or one where the caller lacks `agents:configure` (`integrations:configure` for the block) (403): the `can_reset` of `overrides`. Requires a user credential unconfined to spaces (403 for an API key, a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/PackageScope"
+          },
+          {
+            "$ref": "#/components/parameters/PackageName"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["setting", "space_ids"],
+                "properties": {
+                  "setting": {
+                    "type": "string",
+                    "enum": ["model", "proxy", "run_size", "block_user_connections", "value"]
+                  },
+                  "field": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The input field, with `setting: value` only."
+                  },
+                  "space_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1,
+                    "uniqueItems": true
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The organization's settings of the package, with the overrides left",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "packageId",
+                    "modelId",
+                    "generation_config",
+                    "proxyId",
+                    "run_size",
+                    "values",
+                    "block_user_connections",
+                    "overrides"
+                  ],
+                  "properties": {
+                    "packageId": {
+                      "type": "string"
+                    },
+                    "modelId": {
+                      "type": ["string", "null"],
+                      "description": "Agent only; null = none."
+                    },
+                    "generation_config": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/ModelGenerationSettings"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Agent only; null = none."
+                    },
+                    "proxyId": {
+                      "type": ["string", "null"],
+                      "description": "Agent only; `none` disables the proxy, null = none stored."
+                    },
+                    "run_size": {
+                      "type": ["string", "null"],
+                      "enum": ["s", "m", "l", "xl", null],
+                      "description": "Agent only; null = none."
+                    },
+                    "values": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "Agent only: input values every space inherits field by field."
+                    },
+                    "block_user_connections": {
+                      "type": "boolean",
+                      "description": "Integration only: refuses members' own connections in every space."
+                    },
+                    "overrides": {
+                      "type": "object",
+                      "required": [
+                        "model",
+                        "proxy",
+                        "run_size",
+                        "block_user_connections",
+                        "values"
+                      ],
+                      "additionalProperties": false,
+                      "description": "Per setting, the spaces that set their own value, with that value, ordered by name: for model, proxy, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space.",
+                      "properties": {
+                        "model": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": ["id", "name", "value", "can_reset"],
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "description": "The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                              },
+                              "can_reset": {
+                                "type": "boolean",
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space."
+                              }
+                            }
+                          }
+                        },
+                        "proxy": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": ["id", "name", "value", "can_reset"],
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "description": "The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                              },
+                              "can_reset": {
+                                "type": "boolean",
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space."
+                              }
+                            }
+                          }
+                        },
+                        "run_size": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": ["id", "name", "value", "can_reset"],
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "description": "The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                              },
+                              "can_reset": {
+                                "type": "boolean",
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space."
+                              }
+                            }
+                          }
+                        },
+                        "block_user_connections": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": ["id", "name", "value", "can_reset"],
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "description": "The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                              },
+                              "can_reset": {
+                                "type": "boolean",
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space."
+                              }
+                            }
+                          }
+                        },
+                        "values": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": ["id", "name", "value", "can_reset"],
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "value": {
+                                  "description": "The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                                },
+                                "can_reset": {
+                                  "type": "boolean",
+                                  "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space."
                                 }
                               }
                             }
@@ -43269,7 +43600,7 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "Input fields no caller may set at launch. A run or schedule that sets one is refused with 400 `locked_input_field`. A required field may not be locked unless it has a value (author `default` or an entry in `values`) — otherwise the write is refused with 400 `locked_required_field_empty`."
+            "description": "Input fields no caller may set at launch. A run or schedule that sets one is refused with 400 `locked_input_field`. A required field may not be locked unless a run resolves a value for it (an entry in `values`, else the organization's value, else the author `default`) — otherwise the write is refused with 400 `locked_required_field_empty`."
           }
         }
       },

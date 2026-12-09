@@ -21,6 +21,7 @@ import { assertLockedFieldsSatisfiable, storedInputValues } from "../services/in
 import { dropLockedFieldsFromSchedules } from "../services/scheduler.ts";
 import { db } from "@appstrate/db/client";
 import { updateSpacePackage } from "../services/space-packages.ts";
+import { readOrgPackageSettings } from "../services/org-package-settings.ts";
 import {
   readSettingLevels,
   type OrgPackageSettings,
@@ -358,7 +359,8 @@ export function createAgentsRouter() {
 
       // A required field locked with no value behind it is invisible at launch
       // AND unsatisfiable — every run would fail and nobody could see why.
-      assertLockedFieldsSatisfiable(schema, body.locked_fields, values);
+      const organization = await readOrgPackageSettings(scope.orgId, agent.id);
+      assertLockedFieldsSatisfiable(schema, body.locked_fields, values, organization.values);
 
       // Reconcile the schedules the new lock set just invalidated, in the same
       // transaction: a schedule that froze a now-locked field would otherwise

@@ -13,7 +13,7 @@
 import { describe, it, expect, beforeEach, beforeAll, afterAll } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { runs } from "@appstrate/db/schema";
+import { orgPackageSettings, runs } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
@@ -271,6 +271,21 @@ describe("run input resolution — author / editor / schedule / caller layers", 
     const run = await triggerRun({ input: {} });
     expect(run.status).toBe(201);
     expect((await persistedInput(run)).subject).toBe("fixed");
+    await waitForRunPipelineSettled();
+  });
+
+  it("allows locking a required field the organization's value fills, as a run resolves it", async () => {
+    await seedRunnableAgent();
+    await db
+      .insert(orgPackageSettings)
+      .values({ orgId: ctx.orgId, packageId: AGENT_ID, inputValues: { subject: "org" } });
+
+    const res = await putInputSettings({ values: {}, locked_fields: ["subject"] });
+    expect(res.status).toBe(200);
+
+    const run = await triggerRun({ input: {} });
+    expect(run.status).toBe(201);
+    expect((await persistedInput(run)).subject).toBe("org");
     await waitForRunPipelineSettled();
   });
 
