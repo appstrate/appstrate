@@ -7,7 +7,7 @@
  *   - ticking a package ON in a space it never reached names it in the one access write, which
  *     places it there switched on;
  *   - unticking it in « Accès », once saved, revokes the share and the cell falls back to « — »;
- *   - switching a package off at home (its page's « Désactiver ») keeps the row and everything on it;
+ *   - switching a package off at home (its page's « Gérer l'activation… ») keeps the row and everything on it;
  *   - moving the home moves the Provenance column and leaves the source space reading it.
  */
 
@@ -142,10 +142,10 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
   );
   await page.goto(`/agents/${scope}/${name}`);
   await page.getByRole("button", { name: "Actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Désactiver", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Gérer l'activation…", exact: true }).click();
   await page
-    .getByRole("alertdialog")
-    .getByRole("button", { name: "Désactiver", exact: true })
+    .getByRole("dialog")
+    .getByTestId(`activation-switch-${browserCtx.org.defaultSpaceId}`)
     .click();
   expect((await deactivated).status()).toBe(204);
   // The row is still on the map, its cell now reads « Inactif ».

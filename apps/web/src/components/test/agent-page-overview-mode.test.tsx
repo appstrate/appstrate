@@ -175,20 +175,15 @@ const disabledEntry = (html: string, id: string) =>
 
 const AUDIENCE = "access|Gérer l'accès…|";
 const MOVE_HOME = "move-home|Changer de propriétaire…|";
+const ACTIVATION = "activation|Gérer l'activation…|";
 
 describe("the Actions menu in the mode", () => {
-  it("switches the agent on in a space it names, off in the page's, beside « Gérer l'accès… »", () => {
+  it("switches the agent on or off only in « Gérer l'activation… », beside « Gérer l'accès… »", () => {
     const html = renderIn(true, <MenuProbe isActiveHere={false} />);
-    // Off in Atelier, running in Studio, not placed in Coffre: on asks among the two spaces
-    // whose verdict allows it, off acts in the page's space where it runs.
-    expect(entry(html, "activate")).toBe("Activer dans…|spc_a,spc_c");
-    expect(entry(html, "deactivate")).toBe("Désactiver|");
-    expect(disabledEntry(html, "deactivate")).toBe(false);
-    // Another page space, where it does not run: shown, greyed.
-    const elsewhere = renderIn(true, <MenuProbe isActiveHere={false} />, undefined, {
-      picked: "spc_c",
-    });
-    expect(disabledEntry(elsewhere, "deactivate")).toBe(true);
+    // Off in Atelier, running in Studio: no switch of its own in the menu, one dialog for all.
+    expect(entry(html, "activate")).toBeNull();
+    expect(entry(html, "deactivate")).toBeNull();
+    expect(html).toContain(`<li>${ACTIVATION}</li>`);
     expect(entry(html, "remove-here")).toBeNull();
     // The reader does not share it (`home_shareable: false`), yet holds placement deeds.
     expect(html).toContain(`<li>${AUDIENCE}</li>`);
@@ -217,8 +212,7 @@ describe("the Actions menu in the mode", () => {
 
   it("offers none of them where no space allows it", () => {
     const html = renderIn(true, <MenuProbe />, noDeeds);
-    expect(entry(html, "activate")).toBeNull();
-    expect(entry(html, "deactivate")).toBeNull();
+    expect(entry(html, "activation")).toBeNull();
     expect(entry(html, "remove-here")).toBeNull();
     expect(entry(html, "access")).toBeNull();
   });
@@ -264,9 +258,8 @@ describe("the Actions menu in the mode", () => {
   });
 
   it("CONTROL: acts in the working space out of the mode", () => {
-    // « Activer » is the page's activation flow: the organization library's verdict for the
-    // working space, where the agent is off, under its plain label. The space library, seeded
-    // empty, offers no other switch.
+    // The agent is off in the working space: its banner switches it on there, the menu only
+    // opens « Activation ». The space library is seeded empty.
     const html = renderIn(false, <MenuProbe isActiveHere={false} />, (qc) =>
       qc.setQueryData(
         [
@@ -277,8 +270,8 @@ describe("the Actions menu in the mode", () => {
         { ...LIBRARY, packages: { agent: [], skill: [], integration: [] } },
       ),
     );
-    expect(entry(html, "activate")).toBe("Activer|");
-    expect(entry(html, "deactivate")).toBeNull();
+    expect(entry(html, "activate")).toBeNull();
+    expect(html).toContain(`<li>${ACTIVATION}</li>`);
     // « Gérer l'accès… » reads the organization library row in both modes: it holds placement deeds.
     expect(html).toContain(`<li>${AUDIENCE}</li>`);
     // Atelier does not grant `agents:write`: no fork.
@@ -314,11 +307,9 @@ describe("the placement deeds with a space selected", () => {
       },
     );
 
-  it("read their plain label in the menu, naming no space, beside « Gérer l'accès… »", () => {
-    const off = renderIn(false, <MenuProbe isActiveHere={false} />, seedSpaceLibrary("inactive"));
-    expect(entry(off, "activate")).toBe("Activer|");
+  it("keep « Retirer » in the menu, the switch in « Activation », beside « Gérer l'accès… »", () => {
     const on = renderIn(false, <MenuProbe isActiveHere />, seedSpaceLibrary("active"));
-    expect(entry(on, "deactivate")).toBe("Désactiver|");
+    expect(entry(on, "deactivate")).toBeNull();
     expect(entry(on, "remove-here")).toBe("Retirer|");
     // A placement holder opens the dialog too, sharer or not.
     expect(on).toContain(`<li>${AUDIENCE}</li>`);

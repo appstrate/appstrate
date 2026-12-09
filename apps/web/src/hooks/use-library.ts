@@ -256,9 +256,9 @@ export function libraryRow(
 /**
  * What `/api/library` says to the reader across spaces: `row`, the package's library entry (for
  * `mayOpenAudience`, the one criterion of the page's menu and its availability card);
- * `activatable`, somewhere it does not run they may switch it on; `activatableIn` and
- * `deactivatableIn`, the spaces a switch acts in at once (one where activating asks the audience
- * first is « Accès »'s, {@link audienceAsked}). `enabled: false` reads nothing: all are empty.
+ * `activatable`, somewhere it does not run they may switch it on; `activatableIn`, the spaces
+ * switching it on acts in at once (one where activating asks the audience first is « Accès »'s,
+ * {@link audienceAsked}). `enabled: false` reads nothing: all are empty.
  */
 export function usePackageAcrossSpaces(packageId: string, { enabled = true } = {}) {
   const { data, isLoading } = useCatalogueLibrary({ enabled });
@@ -278,16 +278,13 @@ export function usePackageAcrossSpaces(packageId: string, { enabled = true } = {
       const gate = activationGate(pkg, spaceId, true);
       return !runsIn(pkg, spaceId) && gate.allowed && !audienceAsked(pkg, gate, pkg);
     }),
-    deactivatableIn: spacesWhere(
-      (pkg, spaceId) => runsIn(pkg, spaceId) && activationGate(pkg, spaceId, false).allowed,
-    ),
   };
 }
 
 /**
- * The working space's deeds on one package, from its library: `deactivatable` (runs here and may
- * be switched off) and `removable` (the catalogue's « Retirer »: a share the reader may take out,
- * unless an offer would place it again). `setActive` performs a switch.
+ * The working space's deeds on one package, from its library: `removable` (the catalogue's
+ * « Retirer »: a share the reader may take out, unless an offer would place it again). `setActive`
+ * performs a switch.
  */
 export function usePackagePlacement(packageId: string, { enabled = true } = {}) {
   const setActive = useSetPackageActive();
@@ -295,7 +292,6 @@ export function usePackagePlacement(packageId: string, { enabled = true } = {}) 
   const { data } = useSpaceLibrary({ enabled });
   const row = enabled ? libraryRow(data, packageId) : undefined;
   return {
-    deactivatable: !!row && !!here && runsIn(row, here) && activationGate(row, here, false).allowed,
     removable: !!row && revokableHere(row, here),
     setActive: (spaceId: string, active: boolean, options?: { onSuccess?: () => void }) =>
       setActive.mutate({ spaceId, packageId, active }, options),

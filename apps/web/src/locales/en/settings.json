@@ -1416,7 +1416,6 @@
   "viewAs.enterFailed": "Could not start the preview. Try again.",
   "orgSettings.restrictCopyTitle": "Restrict package copying",
   "orgSettings.restrictCopyDesc": "Forking and downloading a published version then require the share permission in the package owner's space. Skills stay exempt (the CLI's code sync is a local copy by design) and runs are unaffected.",
-  "packages.deactivateConfirm": "Deactivate “{{name}}” in {{space}}? Its settings are kept and you can switch it back on whenever you like.",
   "packages.deleted": "Package deleted.",
   "packages.owner.org": "Belongs to the organization",
   "packages.owner.team": "Belongs to the {{space}} team",

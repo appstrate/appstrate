@@ -45,7 +45,7 @@ function catalogueCard(page: Page, displayName: string): Locator {
 // (`catalogueKinds`) reads the same verdict as every activation control, so its entry is there and
 // an offered agent the guest deactivated can be added back from its Découvrir card. A personal
 // space is not a column of the read-only « Par espace » map: the card's « Ajouter » is the
-// activation door, and the package's own page (Actions › « Désactiver ») the deactivation door.
+// activation door, and the package's own page (Actions › « Gérer l'activation… ») the deactivation door.
 // The index visited BEFORE the add shows the agent AFTER it in the same SPA session: the add
 // invalidates the list it was absent from.
 test("a guest activates an offered agent again from the catalogue card", async ({
@@ -115,7 +115,7 @@ test("a guest activates an offered agent again from the catalogue card", async (
     await page.locator('a[href="/agents"]').first().click();
     await expect(page.getByText(displayName, { exact: true }).first()).toBeVisible();
 
-    // Off again from the package's own page (Actions › « Désactiver », confirmed), and back on
+    // Off again from the package's own page (Actions › « Gérer l'activation… »), and back on
     // from the card. Deactivating keeps the placement: the card offers « Ajouter » again, and
     // adding it back is another 201.
     await page.goto(`/agents/${scope}/${name}`);
@@ -125,11 +125,8 @@ test("a guest activates an offered agent again from the catalogue card", async (
         response.url().includes(`/spaces/${guestSpaceId}/packages/${scope}/${name}`),
     );
     await page.getByRole("button", { name: "Actions", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Désactiver", exact: true }).click();
-    await page
-      .getByRole("alertdialog")
-      .getByRole("button", { name: "Désactiver", exact: true })
-      .click();
+    await page.getByRole("menuitem", { name: "Gérer l'activation…", exact: true }).click();
+    await page.getByRole("dialog").getByTestId(`activation-switch-${guestSpaceId}`).click();
     expect((await deactivated).status()).toBe(204);
 
     await page.goto("/catalogue/agent");
@@ -278,7 +275,7 @@ test("a non-admin builder deactivates and reactivates a team placement from the 
     await expect(row()).toBeVisible();
     await expect(cell()).toContainText("Actif");
 
-    // The builder deactivates from the package's own page (Actions › « Désactiver », confirmed):
+    // The builder deactivates from the package's own page (Actions › « Gérer l'activation… »):
     // « Accès » may not be theirs to open, and the map carries no control.
     await page.goto(`/agents/${scope}/${name}`);
     const deactivated = page.waitForResponse(
@@ -287,11 +284,8 @@ test("a non-admin builder deactivates and reactivates a team placement from the 
         response.url().includes(`/spaces/${spaceId}/packages/${scope}/${name}`),
     );
     await page.getByRole("button", { name: "Actions", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Désactiver", exact: true }).click();
-    await page
-      .getByRole("alertdialog")
-      .getByRole("button", { name: "Désactiver", exact: true })
-      .click();
+    await page.getByRole("menuitem", { name: "Gérer l'activation…", exact: true }).click();
+    await page.getByRole("dialog").getByTestId(`activation-switch-${spaceId}`).click();
     expect((await deactivated).status()).toBe(204);
 
     // The row survives — deactivating is not a removal — and its cell reads « Inactif ».
