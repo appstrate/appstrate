@@ -23,11 +23,13 @@ export interface AudienceSummary {
   /** How many people in all: exact, or an upper bound when `exact` is false. */
   total: number;
   exact: boolean;
-  /** A space open to the whole organization is reached: every member, present and future. */
+  /** « Toute l'organisation »: the team axis, every team space present and future. */
   wholeOrg: boolean;
+  /** A space open to every member is reached: the organization's future members too. */
+  open: boolean;
 }
 
-const NOBODY: AudienceSummary = { named: [], total: 0, exact: true, wholeOrg: false };
+const NOBODY: AudienceSummary = { named: [], total: 0, exact: true, wholeOrg: false, open: false };
 
 const reaches = (access: TeamReachAccess, spaceId: string) =>
   access.all_team_spaces || access.space_ids.includes(spaceId);
@@ -37,14 +39,26 @@ export function reachedAudience(
   audience: ConnectionAudience,
   access: TeamReachAccess,
 ): AudienceSummary {
+  if (access.all_team_spaces) return { ...NOBODY, wholeOrg: true };
   const reached = audience.spaces.filter((space) => reaches(access, space.id));
-  if (reached.some((space) => space.open)) return { ...NOBODY, wholeOrg: true };
   const named = [
     ...new Map(reached.flatMap((space) => space.people).map((p) => [p.id, p])).values(),
   ].sort((a, b) => a.name.localeCompare(b.name));
+  // An open space holds every member: its headcount is everyone, whatever else is reached.
+  const open = reached.filter((space) => space.open);
+  if (open.length > 0) {
+    const everyone = Math.max(...open.map((space) => space.member_count));
+    return {
+      named,
+      total: Math.max(everyone, named.length),
+      exact: true,
+      wholeOrg: false,
+      open: true,
+    };
+  }
   const hidden = reached.reduce((sum, space) => sum + space.member_count - space.people.length, 0);
   const exact = hidden === 0 || reached.length === 1;
-  return { named, total: named.length + hidden, exact, wholeOrg: false };
+  return { named, total: named.length + hidden, exact, wholeOrg: false, open: false };
 }
 
 /**
@@ -58,7 +72,8 @@ export function audienceLeaving(
 ): AudienceSummary {
   const had = reachedAudience(audience, before);
   const keeps = reachedAudience(audience, after);
-  if (keeps.wholeOrg) return NOBODY;
+  // Everyone stays where the axis or an open space keeps it.
+  if (keeps.wholeOrg || keeps.open) return NOBODY;
   if (had.wholeOrg) return had;
   if (keeps.total === 0) return had;
   const kept = new Set(keeps.named.map((person) => person.id));
@@ -71,6 +86,7 @@ export function audienceLeaving(
     total,
     exact: total === 0 || (hadHidden === 0 && allKeptNamed),
     wholeOrg: false,
+    open: false,
   };
 }
 
@@ -113,7 +129,13 @@ export const ROW_NAMES = 2;
 
 /** Whom one space holds besides the owner: exact, since nobody is counted twice in one space. */
 export function spaceSummary(space: AudienceSpace): AudienceSummary {
-  return { named: space.people, total: space.member_count, exact: true, wholeOrg: false };
+  return {
+    named: space.people,
+    total: space.member_count,
+    exact: true,
+    wholeOrg: false,
+    open: space.open,
+  };
 }
 
 /**

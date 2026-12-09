@@ -40,6 +40,7 @@ describe("reachedAudience", () => {
       total: 0,
       exact: true,
       wholeOrg: false,
+      open: false,
     });
   });
 
@@ -49,6 +50,7 @@ describe("reachedAudience", () => {
       total: 3,
       exact: true,
       wholeOrg: false,
+      open: false,
     });
   });
 
@@ -63,11 +65,26 @@ describe("reachedAudience", () => {
     expect(summary).toMatchObject({ total: 3, exact: false });
   });
 
-  it("reaches every space under the axis, and says the whole organization for an open space", () => {
-    expect(reachedAudience(audience, { all_team_spaces: true, space_ids: [] }).wholeOrg).toBe(true);
+  it("says the whole organization under the axis alone", () => {
+    expect(reachedAudience(audience, all).wholeOrg).toBe(true);
     const noOpen = { ...audience, spaces: audience.spaces.filter((s) => !s.open) };
-    expect(reachedAudience(noOpen, all)).toMatchObject({ total: 2 + 1 + 3, exact: false });
-    expect(reachedAudience(audience, chosen("spc_general")).wholeOrg).toBe(true);
+    expect(reachedAudience(noOpen, all).wholeOrg).toBe(true);
+    expect(reachedAudience(audience, chosen("spc_general")).wholeOrg).toBe(false);
+  });
+
+  it("counts an open space's people, everyone, exactly, whatever else is reached", () => {
+    expect(reachedAudience(audience, chosen("spc_general"))).toEqual({
+      named: [alice, bob],
+      total: 3,
+      exact: true,
+      wholeOrg: false,
+      open: true,
+    });
+    expect(reachedAudience(audience, chosen("spc_general", "spc_ops"))).toMatchObject({
+      total: 3,
+      exact: true,
+      open: true,
+    });
   });
 });
 
@@ -97,11 +114,16 @@ describe("audienceLeaving", () => {
         chosen("spc_design"),
         chosen("spc_finance"),
       ),
-    ).toEqual({ named: [bob], total: 1, exact: true, wholeOrg: false });
+    ).toEqual({ named: [bob], total: 1, exact: true, wholeOrg: false, open: false });
   });
 
-  it("says when the whole organization stops reaching it, and nothing while an open space keeps it", () => {
-    expect(audienceLeaving(audience, chosen("spc_general"), chosen("spc_ops")).wholeOrg).toBe(true);
+  it("says when the axis stops reaching it; counts who an open space no longer holds; nothing while one keeps it", () => {
+    expect(audienceLeaving(audience, all, chosen("spc_ops")).wholeOrg).toBe(true);
+    expect(audienceLeaving(audience, chosen("spc_general"), chosen("spc_ops"))).toMatchObject({
+      wholeOrg: false,
+      total: 3,
+      exact: false,
+    });
     expect(
       audienceLeaving(audience, chosen("spc_general", "spc_ops"), chosen("spc_general")),
     ).toMatchObject({
@@ -162,9 +184,12 @@ describe("the words", () => {
         audienceLeaving(audience, chosen("spc_design", "spc_finance"), chosen("spc_design")),
       ),
     ).toBe("Jusqu'à 1 personne perdra l'accès.");
+    expect(audienceLeavingText(t, "fr", audienceLeaving(audience, all, chosen()))).toBe(
+      "Elle ne sera plus accessible à toute l'organisation.",
+    );
     expect(
       audienceLeavingText(t, "fr", audienceLeaving(audience, chosen("spc_general"), chosen())),
-    ).toBe("Elle ne sera plus accessible à toute l'organisation.");
+    ).toBe("3 personnes perdront l'accès : Alice, Bob et 1 autre.");
     expect(
       audienceLeavingText(
         t,

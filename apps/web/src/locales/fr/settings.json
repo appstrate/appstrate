@@ -948,6 +948,7 @@
   "integration.connection.audience.reaches_other": "Accessible à {{count}} personnes en plus de vous",
   "integration.connection.audience.reachesWholeOrg": "Accessible à toute l'organisation, y compris à ses futurs membres",
   "integration.connection.audience.reachesNobody": "Accessible à vous uniquement",
+  "integration.connection.audience.reachesOpen": "Un espace ouvert à tous est coché : les futurs membres de l'organisation y auront aussi accès.",
   "integration.connection.audience.namesHidden": "Vous ne voyez pas le nom des membres de ces espaces.",
   "integration.connection.audience.leaving_one": "{{count}} personne perdra l'accès.",
   "integration.connection.audience.leaving_other": "{{count}} personnes perdront l'accès.",

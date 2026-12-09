@@ -351,10 +351,14 @@ describe("ConnectionAccessForm — the people the draft reaches", () => {
     expect(out).toContain("Alice, Bob et 1 autre");
   });
 
-  it("says the whole organization once an open space is ticked, and nobody with none", () => {
-    expect(html({ all_team_spaces: false, space_ids: [HERE] }, AUDIENCE)).toContain(
+  it("says the whole organization under the axis alone; an open space counts everyone and says the future members", () => {
+    expect(html({ all_team_spaces: true, space_ids: [] }, AUDIENCE)).toContain(
       "Accessible à toute l'organisation",
     );
+    const open = html({ all_team_spaces: false, space_ids: [HERE] }, AUDIENCE);
+    expect(open).not.toContain("Accessible à toute l'organisation");
+    expect(open).toContain("Accessible à 4 personnes en plus de vous");
+    expect(open).toContain(i18n.t("settings:integration.connection.audience.reachesOpen"));
     expect(html({ all_team_spaces: false, space_ids: [] }, AUDIENCE)).toContain(
       "Accessible à vous uniquement",
     );

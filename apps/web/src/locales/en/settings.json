@@ -947,6 +947,7 @@
   "integration.connection.audience.reaches_other": "Available to {{count}} people besides you",
   "integration.connection.audience.reachesWholeOrg": "Available to the whole organization, future members included",
   "integration.connection.audience.reachesNobody": "Only you have access",
+  "integration.connection.audience.reachesOpen": "A space open to everyone is ticked: the organization's future members will have access too.",
   "integration.connection.audience.namesHidden": "You cannot see the names of these spaces' members.",
   "integration.connection.audience.leaving_one": "{{count}} person will lose access.",
   "integration.connection.audience.leaving_other": "{{count}} people will lose access.",

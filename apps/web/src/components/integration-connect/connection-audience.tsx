@@ -86,6 +86,11 @@ export function AudienceLine({ summary, testId }: { summary: AudienceSummary; te
       <div className="grid min-w-0 gap-0.5">
         <p className="text-xs font-medium">{lead}</p>
         {names && <p className="text-muted-foreground text-xs">{names}</p>}
+        {summary.open && (
+          <p className="text-muted-foreground text-xs">
+            {t("integration.connection.audience.reachesOpen")}
+          </p>
+        )}
       </div>
     </div>
   );

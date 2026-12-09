@@ -486,12 +486,14 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   (`GET …/connections/{connectionId}/audience`, `lib/connection-audience.ts`): their stacked
   avatars (`AudienceStack`, a `TileStack` of round `IdentityTile`s, two at most, an anonymous tile
   for each person the owner may not see by name) and « N personnes », or « Toute l'organisation »
-  alone, with no faces, when an open space is reached, « Vous uniquement » when it reaches nobody;
-  `reachSummaryText` (« Tous les espaces d'équipe », « N espaces d'équipe ») stands in while the
-  audience is read. Each space gives its headcount and names, in that space alone, the people its
-  member list would show the owner: nothing ties a person of one space to a person of another, so
-  a total over several spaces is exact only when everyone is named or one space is reached, and
-  otherwise an upper bound, « Jusqu'à N personnes ». In the popover each space, open ones
+  alone, with no faces, under that mode only (the words of a mode are never a summary of another),
+  « Vous uniquement » when it reaches nobody; `reachSummaryText` (« Tous les espaces d'équipe »,
+  « N espaces d'équipe ») stands in while the audience is read. Each space gives its headcount and
+  names, in that space alone, the people its member list would show the owner: nothing ties a
+  person of one space to a person of another, so a total over several spaces is exact only when
+  everyone is named or one space is reached, and otherwise an upper bound, « Jusqu'à N
+  personnes ». An open space holds every member: once one is reached the total is its headcount,
+  exact, and `AudienceLine` adds that the organization's future members will have access too. In the popover each space, open ones
   included, says whom it holds besides the owner today: an `AudienceStack` and its names as far as
   the owner may see them (« Alice, Bob et 2 autres »), else its count (« N autres membres »); and
   `AudienceLine`, under the list, says whom the DRAFT reaches and names the first of them; the
