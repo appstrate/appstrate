@@ -11,6 +11,7 @@ import { test, expect, createAuthedContext } from "../../fixtures/browser.fixtur
 import { createAgent, createSpace, registerUser } from "../../helpers/seed.ts";
 import { createApiClient } from "../../helpers/api-client.ts";
 import { E2E_BASE_URL } from "../../helpers/base-url.ts";
+import { openCatalogueSheet, sheetAction } from "../../helpers/catalogue.ts";
 
 /** The caller's own personal space id, from the listing that also repairs it. */
 async function personalSpaceOf(
@@ -45,7 +46,7 @@ function catalogueCard(page: Page, displayName: string): Locator {
 // (`catalogueKinds`) reads the same verdict as every activation control, so its entry is there and
 // an offered agent the guest deactivated can be added back from its Découvrir card. A personal
 // space is not a column of the read-only « Par espace » map: the card's « Ajouter » is the
-// activation door, and the package's own page (Actions › « Gérer l'activation… ») the deactivation door.
+// activation door, and the catalogue sheet (Actions › « Gérer l'activation… ») the deactivation door.
 // The index visited BEFORE the add shows the agent AFTER it in the same SPA session: the add
 // invalidates the list it was absent from.
 test("a guest activates an offered agent again from the catalogue card", async ({
@@ -115,17 +116,16 @@ test("a guest activates an offered agent again from the catalogue card", async (
     await page.locator('a[href="/agents"]').first().click();
     await expect(page.getByText(displayName, { exact: true }).first()).toBeVisible();
 
-    // Off again from the package's own page (Actions › « Gérer l'activation… »), and back on
+    // Off again from the catalogue sheet (Actions › « Gérer l'activation… »), and back on
     // from the card. Deactivating keeps the placement: the card offers « Ajouter » again, and
     // adding it back is another 201.
-    await page.goto(`/agents/${scope}/${name}`);
+    await openCatalogueSheet(page, "agent", `${scope}/${name}`);
     const deactivated = page.waitForResponse(
       (response) =>
         response.request().method() === "DELETE" &&
         response.url().includes(`/spaces/${guestSpaceId}/packages/${scope}/${name}`),
     );
-    await page.getByRole("button", { name: "Actions", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Gérer l'activation…", exact: true }).click();
+    await sheetAction(page, "Gérer l'activation…");
     await page.getByRole("dialog").getByTestId(`activation-switch-${guestSpaceId}`).click();
     expect((await deactivated).status()).toBe(204);
 
@@ -168,9 +168,8 @@ test("a draft-only agent is published from « Accès » itself, then placed", as
     await createAuthedContext(browser, browserCtx.auth, orgId, browserCtx.org.defaultSpaceId)
   ).newPage();
   try {
-    await page.goto(`/agents/${scope}/${name}`);
-    await page.getByRole("button", { name: "Actions", exact: true }).click();
-    await page.getByRole("menuitem", { name: /Gérer l'accès…|Manage access…/ }).click();
+    await openCatalogueSheet(page, "agent", `${scope}/${name}`);
+    await sheetAction(page, /Gérer l'accès…|Manage access…/);
     // Its home alone: the spaces are listed under « Espaces choisis ».
     await page.getByTestId("audience-space-chosen").click();
     await page.getByTestId(`audience-space-${destination.id}`).click();
@@ -275,16 +274,15 @@ test("a non-admin builder deactivates and reactivates a team placement from the 
     await expect(row()).toBeVisible();
     await expect(cell()).toContainText("Actif");
 
-    // The builder deactivates from the package's own page (Actions › « Gérer l'activation… »):
+    // The builder deactivates from the catalogue sheet (Actions › « Gérer l'activation… »):
     // « Accès » may not be theirs to open, and the map carries no control.
-    await page.goto(`/agents/${scope}/${name}`);
+    await openCatalogueSheet(page, "agent", `${scope}/${name}`);
     const deactivated = page.waitForResponse(
       (response) =>
         response.request().method() === "DELETE" &&
         response.url().includes(`/spaces/${spaceId}/packages/${scope}/${name}`),
     );
-    await page.getByRole("button", { name: "Actions", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Gérer l'activation…", exact: true }).click();
+    await sheetAction(page, "Gérer l'activation…");
     await page.getByRole("dialog").getByTestId(`activation-switch-${spaceId}`).click();
     expect((await deactivated).status()).toBe(204);
 

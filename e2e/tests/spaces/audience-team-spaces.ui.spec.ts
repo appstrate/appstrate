@@ -8,6 +8,7 @@
 
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import { createAgent, createSpace } from "../../helpers/seed.ts";
+import { openCatalogueSheet, sheetAction } from "../../helpers/catalogue.ts";
 
 test("leaving the team axis keeps the spaces the offer reached, and one is removed at save", async ({
   browser,
@@ -37,9 +38,8 @@ test("leaving the team axis keeps the spaces the offer reached, and one is remov
     browserCtx.org.defaultSpaceId,
   );
   const page = await context.newPage();
-  await page.goto(`/agents/${scope}/${name}`);
-  await page.getByRole("button", { name: "Actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: /Gérer l'accès…|Manage access…/ }).click();
+  await openCatalogueSheet(page, "agent", `${scope}/${name}`);
+  await sheetAction(page, /Gérer l'accès…|Manage access…/);
   // Chosen only: every space the offer reached keeps it, running or switched off.
   await page.getByTestId("audience-space-chosen").click();
   await expect(page.getByTestId(`audience-space-${running.id}`)).toBeChecked();

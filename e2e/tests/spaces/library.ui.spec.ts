@@ -7,7 +7,7 @@
  *   - ticking a package ON in a space it never reached names it in the one access write, which
  *     places it there switched on;
  *   - unticking it in « Accès », once saved, revokes the share and the cell falls back to « — »;
- *   - switching a package off at home (its page's « Gérer l'activation… ») keeps the row and everything on it;
+ *   - switching a package off at home (the catalogue's « Gérer l'activation… ») keeps the row and everything on it;
  *   - moving the home moves the Provenance column and leaves the source space reading it.
  */
 
@@ -15,6 +15,7 @@ import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { createAgent, createSpace } from "../../helpers/seed.ts";
 import { seedModel } from "../../helpers/models.ts";
+import { openCatalogueSheet, sheetAction } from "../../helpers/catalogue.ts";
 
 /** The catalogue row for one package, whatever its provenance. */
 function rowFor(page: Page, displayName: string) {
@@ -125,7 +126,7 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
 
   // ── Deactivating at home keeps the row and its settings ──
   // A model chosen for the home space is what proves it: switch the package off
-  // from its page, on again, and the choice is still there. Taking the
+  // from the catalogue, on again, and the choice is still there. Taking the
   // placement away would have taken the choice with it. « Accès » ticks the home
   // whatever its switch: a tick there is the access, not the activation.
   const { id: modelId } = await seedModel(apiClient);
@@ -140,9 +141,8 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
       response.request().method() === "DELETE" &&
       response.url().includes(`/spaces/${browserCtx.org.defaultSpaceId}/packages/${scope}/${name}`),
   );
-  await page.goto(`/agents/${scope}/${name}`);
-  await page.getByRole("button", { name: "Actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Gérer l'activation…", exact: true }).click();
+  await openCatalogueSheet(page, "agent", `${scope}/${name}`);
+  await sheetAction(page, "Gérer l'activation…");
   await page
     .getByRole("dialog")
     .getByTestId(`activation-switch-${browserCtx.org.defaultSpaceId}`)
