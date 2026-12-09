@@ -1837,5 +1837,6 @@
   "reach.team.none": "Aucun espace",
   "reach.summary.teams_one": "{{count}} espace d'équipe",
   "reach.summary.teams_other": "{{count}} espaces d'équipe",
+  "reach.summary.eachSpace": "Chaque espace l'active",
   "reach.summary.homeOnly": "Son espace seulement"
 }

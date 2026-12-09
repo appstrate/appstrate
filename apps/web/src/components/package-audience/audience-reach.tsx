@@ -53,7 +53,7 @@ export function AudienceReach({
   onModeChange,
   onToggle,
 }: {
-  plan: Pick<AudiencePlan, "rows" | "chosen" | "switchedOff" | "offerShown">;
+  plan: Pick<AudiencePlan, "rows" | "chosen" | "switchedOff" | "offerShown" | "ownShown">;
   /** The package's type: its notes agree in gender with it. */
   type: PackageType;
   /** Absent when the listing lacks the home: its row, if any, then says nothing of who edits. */
@@ -119,7 +119,7 @@ export function AudienceReach({
           {" "}
           <button
             type="button"
-            className="text-foreground underline"
+            className="text-foreground text-xs underline"
             onClick={onManageActivation}
             data-testid="audience-manage-activation"
           >
@@ -138,10 +138,12 @@ export function AudienceReach({
           ? {
               value: packageMode(plan),
               onChange: onModeChange,
-              own: {
-                label: homeOnlyText(t, home ?? null),
-                blocked: stuck ? t("reach.mode.ownBlocked") : undefined,
-              },
+              own: plan.ownShown
+                ? {
+                    label: homeOnlyText(t, home ?? null),
+                    blocked: stuck ? t("reach.mode.ownBlocked") : undefined,
+                  }
+                : undefined,
               allHelp: t("audience.teams.allSummary", { context: type }),
               allDetail,
               allLocked: !offerEditable,
