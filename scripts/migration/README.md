@@ -1669,6 +1669,7 @@ Rollback: restore the `pg_dump`; merged models are deleted.
 | 0068 | not yet             | `connection_request_recipients.fulfilled_at` stored for the recipients a connection already covered before the column existed, through `settleRecipients` (`apps/api/src/services/connection-requests.ts`) for every organization with connection requests — **display and scope-set deletion only, not a boot guard**: run AFTER the release, the platform may keep running; until it has run, covered recipients read `pending` and their scope set cannot be deleted; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                       | dry run prints the organizations and the recipients without `fulfilled_at`; `--apply` prints how many were settled and how many remain (not covered); a second run settles none. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | 0069 | not yet             | Prepares the space reach (#2569, #2578) — **run with the release's image, app stopped, before drizzle `0128`, which refuses to apply until it has**; `.ts`, dry run by default, `--apply` to write; "Detail — prepare the space reach" below                                                                                                                                                                                                                                                                                                                                                                                                                                                 | printed per step (same Detail). Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | 0070 | not yet             | Settles the space reach (#2569) — **run after drizzle `0128`, before the app starts** (boot guard); `.ts`, dry run by default, `--apply` to write; "Detail — settle the space reach" below                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | printed per step (same Detail). Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| 0071 | not yet             | Drops the offers reaching no team space (#2606) — **run with the release's image, app stopped, before drizzle `0130`, which refuses to apply until it has**; only databases that ran main between #2573 and this release hold such rows (staging, dev; none in production); `.ts`, dry run by default, `--apply` to write; "Detail — drop the offers reaching no team space" below                                                                                                                                                                                                                                                                                                           | prints each offer deleted; a second `--apply` writes nothing. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 ## Detail — `default_scopes` becomes `required_scopes` (script `0063`)
 
@@ -1846,12 +1847,12 @@ restore the dump.
 
 ## Detail — settle the space reach (script `0070`, drizzle `0128`)
 
-**Run after drizzle `0128` has applied, before the platform serves: the release refuses to boot
+**Run after the release's migrations (through `0130`) have applied, before the platform serves: the release refuses to boot
 while any of the rows below is left (the `0070` entry of `PENDING_DATA_SCRIPTS`). Sequence:
 migrate, boot refused by the guard, run the script, restart.** Staging applies it unattended.
 
 `0128` gives every offer and every `share_all_spaces` connection the team axis (`all_team_spaces`),
-which leaves no team space chosen one by one, and every OAuth client both axes, keeping a
+which leaves no team space chosen one by one, and every OAuth client every space, keeping a
 space-tier client's `space_id`, which the release does not read: until this script runs, a client
 that served one space reaches every space. In one transaction:
 
@@ -1870,38 +1871,16 @@ that served one space reaches every space. In one transaction:
   longer chosen, `after.leftSpaceIds` and `after.enteredSpaceIds` empty,
   `after.reason: upgrade_axis_covers_team_spaces`.
 
-The release reads a personal-space row of a system integration that is not active by default as an
-offer row: a personal space holds the integration only through an offer of its organization.
-Beta.74 wrote every system-package row with `placed_by_offer = false` and kept a personal-space row
-when an offer was withdrawn, so a row a member switched on cannot be told apart from a leftover. In
-the same transaction:
-
-- for each organization and integration with such a row switched on and no offer, it writes the
-  offer `{ all_personal_spaces: true, all_team_spaces: false }`, so nobody loses the integration
-  and every other personal space of the organization gets it, audited by the `system` actor as the
-  release audits that default offer: `package.access_changed` in the organization with
-  `after.reason: upgrade_kept_personal_rows`, `spaceIds: []` in `before` and `after` (a system
-  package names no space; the API refuses one) and `after.enteredSpaceIds` every personal space,
-  plus `package.space_entered` in each. An existing offer is left as it is (`0128` mapped every
-  offer to reach every personal space);
-- it deletes the switched-off rows no offer reaches: the integration is off there either way. The
-  row's per-space settings go with it: its client choice (`oauth_client_defaults`, which `0065` may
-  have written; the space's default is resolved when read, once the integration is switched on
-  there again) and `block_user_connections`;
-- it flags `placed_by_offer` on the others, keeping their settings.
-
 And for each OAuth client whose `space_id` names a space X (its former tier), still in the same
-transaction, it clears both axes, sets `space_id` NULL, and keeps X reached: nothing to add when X is
-its integration's home (`packages.home_space_id`, reached implicitly); X a chosen space when it is
-another team space; every personal space (`all_personal_spaces`) when it is another personal space,
-since a chosen space is never a personal one: the client widens to its organization's personal
-spaces rather than leave the one it served. Settled, the client reaches X, its integration's home
-(none for a system integration) and, with `all_personal_spaces`, every personal space: X a team space
-outside the home adds that home, which the former tier did not serve. Audited by the `system` actor
-in the integration's home (the organization's for a system integration) as
+transaction, it clears `all_team_spaces`, sets `space_id` NULL, and keeps X reached: nothing to add
+when X is its integration's home (`packages.home_space_id`, reached implicitly); X a chosen space when
+it is another team space; nothing when X is a personal space, a personal space deriving its reach from
+its owner's team spaces. Settled, the client reaches its integration's home (none for a system
+integration), which the former tier did not serve when X is another space. Audited by the `system`
+actor in the integration's home (the organization's for a system integration) as
 `integration.oauth_client.access_changed`, `before.spaceId` X (a personal X is named by its owner,
-`before: { spaceId: null, spaceOwnerUserId }`), `after.reason: upgrade_former_space_tier`, `after.enteredSpaceIds` every space it serves besides X (the home, and
-each personal space the axis adds), and as `integration.oauth_client.space_entered` in each of them.
+`before: { spaceId: null, spaceOwnerUserId }`), `after.reason: upgrade_former_space_tier`,
+`after.enteredSpaceIds` the home when it is not X, and as `integration.oauth_client.space_entered` in it.
 The release after this one drops `integration_oauth_clients.space_id`, with the `0070` entry.
 
 Every space keeps the default client it connects through (its own choice, else the organization
@@ -1910,12 +1889,7 @@ single client reaching it.
 
 Governance follows: a former space-tier client is governed afterwards by its integration's
 governor, `integrations:configure` in the integration's home (`org-integrations:configure` for a
-system integration), not by whoever governed its former space. A client settled with
-`all_personal_spaces` (it served one personal space that is not its integration's home) serves
-every member's personal space, and only an organization administrator (`org-integrations:configure`)
-governs it, since an axis of the organization is on. The dry run lists those clients (id,
-integration, auth, former space) under `clients settled with all_personal_spaces`; an operator who
-wants otherwise narrows or deletes each one after `0070` (`PUT …/access`, or `DELETE`).
+system integration), not by whoever governed its former space.
 
 `set -a && . ./.env && set +a && bun scripts/migration/0070-settle-space-reach.ts [--apply]`;
 under PGlite, the database named and the app stopped (`lib/database-target.ts`). It prints what each
@@ -1924,3 +1898,26 @@ step wrote; `--apply` exits 1 unless the boot guard's count (the `0070` entry of
 
 Rollback: restore the `pg_dump` taken before the migrations. `0128` is one-way: beta.74 cannot read
 the schema it leaves, whether this script has run or not.
+
+## Detail — drop the offers reaching no team space (script `0071`, drizzle `0130`)
+
+A personal space no longer receives an offer: it derives what it reaches from its owner's team
+spaces, and `org_package_offers` loses `all_personal_spaces` and `all_team_spaces`, the presence of
+the row meaning "offered to every team space" (#2606). Drizzle `0130` refuses to apply, applying
+nothing, while an offer reaches no team space (`NOT all_team_spaces`): only a database that ran main
+between #2573 and this release holds one (staging, dev); none in production, where `0128` has not
+run. **Run it with the release's image or checkout, app stopped, `pg_dump` taken, against a database
+before `0130`.**
+
+`set -a && . ./.env && set +a && bun scripts/migration/0071-drop-personal-only-offers.ts [--apply]`
+is the dry run by default; `--apply` commits, a second `--apply` writes nothing, and on a database
+past `0130` it says so and writes nothing. In one transaction it deletes each such offer, audited by
+the `system` actor as the withdrawal the platform writes: `package.access_changed` in the package's
+home (the organization's for a system package), `before.allPersonalSpaces` as it stood,
+`after.reason: personal_axis_retired`, plus `package.space_left` in each personal space of the
+organization when the personal axis was on. A personal-space row the offer placed
+(`placed_by_offer = true`) is left as it is. A deployment running data scripts unattended
+(`MIGRATIONS_DATA_SCRIPTS=apply-disposable-data`) cannot run this one: that service starts after the
+migrations, which fail first; run it by hand, then migrate again.
+
+Rollback: restore the `pg_dump`, or re-create the offer from its audit event.

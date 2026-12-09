@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Script `0070` against the test database (drizzle `0128` applied): an explicit team placement the
- * offer's team axis covers becomes an offer row, a team share of a connection whose axis covers it
- * is deleted, a system integration switched on in a personal space with no offer is offered to
- * every personal space and kept, a switched-off one nothing reaches is deleted, the other unflagged
- * rows are flagged, a client's former space tier becomes its reach, and the boot guard clears. The chain from beta.74's schema is
- * `0069-prepare-space-reach.test.ts`.
+ * Script `0070` against the test database (the whole chain, through drizzle `0130`): an explicit
+ * team placement of an offered package becomes an offer row, a team share of a connection whose
+ * team axis covers it is deleted, a client's former space tier becomes its reach (a personal former
+ * space keeping only its integration's home), and the boot guard clears. The chain from beta.74's
+ * schema is `0069-prepare-space-reach.test.ts`.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
@@ -17,32 +16,29 @@ import {
   assertNoPendingDataScripts,
   PENDING_DATA_SCRIPTS,
 } from "../../apps/api/src/lib/boot-guards/pending-data-scripts.ts";
-import { isPackageActiveHere } from "../../apps/api/src/services/space-packages.ts";
 import { truncateAll } from "../../apps/api/test/helpers/db.ts";
 
 const ENTRY = PENDING_DATA_SCRIPTS.find((e) => e.after === "0128")!;
 const ORG = "e0000000-0000-4000-8000-000000000070";
 const OWNER = "usr_0070_owner";
 const MEMBER = "usr_0070_member";
-const GUEST = "usr_0070_guest";
 const DEFAULT = "spc_0070_default";
 const TEAM = "spc_0070_team";
 const TEAM_BARE = "spc_0070_team_bare";
 const MINE = "spc_0070_mine";
 const THEIRS = "spc_0070_theirs";
-const NONE = "spc_0070_none"; // a personal space holding no row
-// Never offered, switched on in MINE with settings, off in THEIRS, placed in TEAM by a share.
+// System rows, never offered: left as they are.
 const KEPT = "@mig0070/kept";
-const OFFERED = "@mig0070/offered"; // already offered (as `0128` maps every offer)
-const OFF_ONLY = "@mig0070/off-only"; // never offered, only switched off in a personal space
-const RUNTIME = "@mig0070/runtime"; // bound to the runtime: active by default, not an offer row
+const OFFERED = "@mig0070/offered"; // already offered
+const OFF_ONLY = "@mig0070/off-only"; // switched off in a personal space
+const RUNTIME = "@mig0070/runtime"; // bound to the runtime
 // Organization packages homed in DEFAULT, each placed explicitly in TEAM:
 const TEAM_AXIS = "@mig0070/team-axis"; // offered to every team space only
-const PERSONAL_AXIS = "@mig0070/personal-axis"; // offered to every personal space only
+const PERSONAL_AXIS = "@mig0070/personal-axis"; // not offered
 const GMAIL = "@mig0070/gmail";
 const OWN_INT = "@mig0070/own-int"; // an organization integration homed in TEAM_BARE
 const THEIR_INT = "@mig0070/their-int"; // an organization integration homed in THEIRS
-// Clients of a former space tier (`0128` gave them both axes), and one of the organization's tier.
+// Clients of a former space tier (`0128` gave them every space), and one of the organization's tier.
 const C_TEAM = "e0000000-0000-4000-8000-0000000000a1";
 const C_MINE = "e0000000-0000-4000-8000-0000000000a2";
 const C_HOME = "e0000000-0000-4000-8000-0000000000a3";
@@ -51,7 +47,7 @@ const C_ORG = "e0000000-0000-4000-8000-0000000000a4";
 const C_OWN_TEAM = "e0000000-0000-4000-8000-0000000000a5";
 const C_OWN_MINE = "e0000000-0000-4000-8000-0000000000a6";
 const C_THEIR_MINE = "e0000000-0000-4000-8000-0000000000a7"; // its home is a personal space
-const CLIENTS = `SELECT id, space_id, all_personal_spaces, all_team_spaces
+const CLIENTS = `SELECT id, space_id, all_team_spaces
   FROM integration_oauth_clients ORDER BY id`;
 const ALL_TEAMS = "e0000000-0000-4000-8000-0000000000c1"; // all_team_spaces, a copied share in TEAM
 const PICKED = "e0000000-0000-4000-8000-0000000000c2"; // shared with TEAM one by one
@@ -83,14 +79,13 @@ describe("0070 — settle the space reach", () => {
     lines.length = 0;
     const fixture = `
       INSERT INTO "user" (id, name, email) VALUES ('${OWNER}', 'O', 'o-0070@test.com'),
-        ('${MEMBER}', 'M', 'm-0070@test.com'), ('${GUEST}', 'G', 'g-0070@test.com');
+        ('${MEMBER}', 'M', 'm-0070@test.com');
       INSERT INTO organizations (id, name, slug) VALUES ('${ORG}', 'Mig 0070', 'mig0070');
       INSERT INTO spaces (id, org_id, name, is_default) VALUES ('${DEFAULT}', '${ORG}', 'Default', true),
         ('${TEAM}', '${ORG}', 'Team', false), ('${TEAM_BARE}', '${ORG}', 'Bare', false);
       INSERT INTO spaces (id, org_id, name, owner_user_id, visibility) VALUES
         ('${MINE}', '${ORG}', 'Mine', '${OWNER}', 'private'),
-        ('${THEIRS}', '${ORG}', 'Theirs', '${MEMBER}', 'private'),
-        ('${NONE}', '${ORG}', 'None', '${GUEST}', 'private');
+        ('${THEIRS}', '${ORG}', 'Theirs', '${MEMBER}', 'private');
       INSERT INTO packages (id, type, source, draft_manifest) VALUES
         ('${KEPT}', 'integration', 'system', '{"name": "${KEPT}", "_meta": {}}'),
         ('${OFFERED}', 'integration', 'system', '{"name": "${OFFERED}", "_meta": {}}'),
@@ -102,15 +97,15 @@ describe("0070 — settle the space reach", () => {
       INSERT INTO packages (id, org_id, type, home_space_id) VALUES ('${OWN_INT}', '${ORG}', 'integration', '${TEAM_BARE}'),
         ('${THEIR_INT}', '${ORG}', 'integration', '${THEIRS}');
       INSERT INTO integration_oauth_clients
-        (id, org_id, space_id, all_personal_spaces, all_team_spaces, integration_package_id, auth_key,
+        (id, org_id, space_id, all_team_spaces, integration_package_id, auth_key,
          client_id, client_secret_encrypted)
-      VALUES ('${C_TEAM}', '${ORG}', '${TEAM}', true, true, '${GMAIL}', 'primary', 'team-app', 'x'),
-        ('${C_MINE}', '${ORG}', '${MINE}', true, true, '${GMAIL}', 'primary', 'mine-app', 'x'),
-        ('${C_HOME}', '${ORG}', '${TEAM_BARE}', true, true, '${OWN_INT}', 'primary', 'home-app', 'x'),
-        ('${C_ORG}', '${ORG}', NULL, true, true, '${GMAIL}', 'primary', 'org-app', 'x'),
-        ('${C_OWN_TEAM}', '${ORG}', '${TEAM}', true, true, '${OWN_INT}', 'primary', 'own-team-app', 'x'),
-        ('${C_OWN_MINE}', '${ORG}', '${MINE}', true, true, '${OWN_INT}', 'primary', 'own-mine-app', 'x'),
-        ('${C_THEIR_MINE}', '${ORG}', '${MINE}', true, true, '${THEIR_INT}', 'primary', 'their-mine-app', 'x');
+      VALUES ('${C_TEAM}', '${ORG}', '${TEAM}', true, '${GMAIL}', 'primary', 'team-app', 'x'),
+        ('${C_MINE}', '${ORG}', '${MINE}', true, '${GMAIL}', 'primary', 'mine-app', 'x'),
+        ('${C_HOME}', '${ORG}', '${TEAM_BARE}', true, '${OWN_INT}', 'primary', 'home-app', 'x'),
+        ('${C_ORG}', '${ORG}', NULL, true, '${GMAIL}', 'primary', 'org-app', 'x'),
+        ('${C_OWN_TEAM}', '${ORG}', '${TEAM}', true, '${OWN_INT}', 'primary', 'own-team-app', 'x'),
+        ('${C_OWN_MINE}', '${ORG}', '${MINE}', true, '${OWN_INT}', 'primary', 'own-mine-app', 'x'),
+        ('${C_THEIR_MINE}', '${ORG}', '${MINE}', true, '${THEIR_INT}', 'primary', 'their-mine-app', 'x');
       INSERT INTO space_packages (space_id, package_id, enabled, placed_by_offer, shared_by) VALUES
         ('${TEAM}', '${TEAM_AXIS}', false, false, '${OWNER}'), ('${TEAM}', '${PERSONAL_AXIS}', true, false, '${OWNER}');
       INSERT INTO integration_connections
@@ -127,18 +122,16 @@ describe("0070 — settle the space reach", () => {
         ('${THEIRS}', '${KEPT}', false, false), ('${TEAM}', '${KEPT}', true, false),
         ('${MINE}', '${OFFERED}', true, false), ('${THEIRS}', '${OFF_ONLY}', false, false),
         ('${MINE}', '${RUNTIME}', true, false);
-      INSERT INTO org_package_offers (org_id, package_id, all_personal_spaces, all_team_spaces)
-        VALUES ('${ORG}', '${OFFERED}', true, true), ('${ORG}', '${TEAM_AXIS}', false, true),
-          ('${ORG}', '${PERSONAL_AXIS}', true, false)`;
+      INSERT INTO org_package_offers (org_id, package_id)
+        VALUES ('${ORG}', '${OFFERED}'), ('${ORG}', '${TEAM_AXIS}')`;
     for (const statement of fixture.split(";")) await db.execute(sql.raw(statement));
   });
 
   it("a dry run writes nothing", async () => {
-    expect(await pending()).toBe(12);
+    expect(await pending()).toBe(8);
     const before = await query(SPACE_PACKAGES);
     const dry = await run(false);
     expect(lines.at(-1)).toContain("DRY RUN");
-    expect(dry.offered).toEqual([{ orgId: ORG, packageId: KEPT }]);
     expect(dry.placements).toEqual([{ orgId: ORG, subjectId: TEAM_AXIS, spaceIds: [TEAM] }]);
     expect(dry.shares).toEqual([{ orgId: ORG, subjectId: ALL_TEAMS, spaceIds: [TEAM] }]);
     const client = (
@@ -155,20 +148,6 @@ describe("0070 — settle the space reach", () => {
       client(C_OWN_MINE, OWN_INT, MINE, "personal"),
       client(C_THEIR_MINE, THEIR_INT, MINE, "personal"),
     ]);
-    // The operator sees, before --apply, every client that will serve every personal space.
-    const listed = lines.indexOf(
-      "clients settled with all_personal_spaces (every member's personal space; only an organization administrator governs them):",
-    );
-    expect(lines.slice(listed + 1, listed + 4)).toEqual(
-      [
-        [C_MINE, GMAIL],
-        [C_OWN_MINE, OWN_INT],
-        [C_THEIR_MINE, THEIR_INT],
-      ].map(
-        ([id, integration]) =>
-          `  client ${id} in ${ORG}: integration ${integration}, auth primary, former space ${MINE}`,
-      ),
-    );
     expect((await query<{ space_id: string | null }>(CLIENTS)).map((c) => c.space_id)).toEqual([
       TEAM,
       MINE,
@@ -180,25 +159,26 @@ describe("0070 — settle the space reach", () => {
     ]);
     expect(await query(SPACE_PACKAGES)).toEqual(before);
     expect(await query(SHARES)).toHaveLength(3);
-    expect(await query("SELECT 1 FROM org_package_offers")).toHaveLength(3);
-    expect(await pending()).toBe(12);
+    expect(await query("SELECT 1 FROM org_package_offers")).toHaveLength(2);
+    expect(await pending()).toBe(8);
   });
 
-  it("--apply settles the team axis, keeps and serves the never-offered row, deletes the switched-off one nothing reaches, flags the rest", async () => {
+  it("--apply settles the team axis and the former space tiers, and leaves the other rows as they are", async () => {
     await run(true);
     expect(lines).toContain(
-      "team placements made offer rows: 1, connection shares deleted: 1, offers written: 1, rows deleted: 1, rows flagged: 3, former space-tier clients settled: 6",
+      "team placements made offer rows: 1, connection shares deleted: 1, former space-tier clients settled: 6",
     );
     expect(lines.at(-1)).toBe("0070: APPLIED — committed.");
     expect(await query(SPACE_PACKAGES)).toEqual([
-      sp(KEPT, MINE, true, true),
+      sp(KEPT, MINE, true, false),
       sp(KEPT, TEAM, true, false),
-      sp(KEPT, THEIRS, false, true),
-      sp(OFFERED, MINE, true, true),
-      // The personal axis covers no team space: still chosen one by one.
+      sp(KEPT, THEIRS, false, false),
+      sp(OFF_ONLY, THEIRS, false, false),
+      sp(OFFERED, MINE, true, false),
+      // No offer covers it: still chosen one by one.
       sp(PERSONAL_AXIS, TEAM, true, false),
       sp(RUNTIME, MINE, true, false),
-      // The team axis covers TEAM: an offer row, switched off as it was.
+      // The offer covers TEAM: an offer row, switched off as it was.
       sp(TEAM_AXIS, TEAM, false, true),
     ]);
     expect(
@@ -217,33 +197,12 @@ describe("0070 — settle the space reach", () => {
         `SELECT oauth_client_defaults FROM space_packages WHERE space_id = '${MINE}' AND package_id = '${KEPT}'`,
       ),
     ).toEqual([{ oauth_client_defaults: { primary: "e0000000-0000-4000-8000-0000000000a1" } }]);
-    expect(
-      await query(
-        "SELECT package_id, all_personal_spaces, all_team_spaces, offered_by FROM org_package_offers ORDER BY 1",
-      ),
-    ).toEqual([
-      { package_id: KEPT, all_personal_spaces: true, all_team_spaces: false, offered_by: null },
-      { package_id: OFFERED, all_personal_spaces: true, all_team_spaces: true, offered_by: null },
-      {
-        package_id: PERSONAL_AXIS,
-        all_personal_spaces: true,
-        all_team_spaces: false,
-        offered_by: null,
-      },
-      {
-        package_id: TEAM_AXIS,
-        all_personal_spaces: false,
-        all_team_spaces: true,
-        offered_by: null,
-      },
-    ]);
-    // Served where its row is, in every personal space, in no team space the offer does not place it.
-    const active = (spaceId: string) => isPackageActiveHere({ orgId: ORG, spaceId }, KEPT);
-    expect(await active(MINE)).toBe(true);
-    expect(await active(NONE)).toBe(true);
-    expect(await active(THEIRS)).toBe(false);
-    expect(await active(TEAM)).toBe(true);
-    expect(await active(TEAM_BARE)).toBe(false);
+    expect(await query("SELECT package_id, offered_by FROM org_package_offers ORDER BY 1")).toEqual(
+      [
+        { package_id: OFFERED, offered_by: null },
+        { package_id: TEAM_AXIS, offered_by: null },
+      ],
+    );
     expect(
       await query(
         "SELECT org_id, space_id, actor_type, action, resource_id, before, after FROM audit_events WHERE action NOT LIKE 'integration.oauth_client.%' ORDER BY resource_id, action, space_id NULLS FIRST",
@@ -251,39 +210,12 @@ describe("0070 — settle the space reach", () => {
     ).toEqual([
       {
         org_id: ORG,
-        space_id: null,
-        actor_type: "system",
-        action: "package.access_changed",
-        resource_id: KEPT,
-        // A system package names no space, whatever team space places it.
-        before: { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [] },
-        after: {
-          allPersonalSpaces: true,
-          allTeamSpaces: false,
-          spaceIds: [],
-          leftSpaceIds: [],
-          enteredSpaceIds: [MINE, NONE, THEIRS],
-          reason: "upgrade_kept_personal_rows",
-        },
-      },
-      ...[MINE, NONE, THEIRS].map((spaceId) => ({
-        org_id: ORG,
-        space_id: spaceId,
-        actor_type: "system",
-        action: "package.space_entered",
-        resource_id: KEPT,
-        before: null,
-        after: { spaceId },
-      })),
-      {
-        org_id: ORG,
         space_id: DEFAULT,
         actor_type: "system",
         action: "package.access_changed",
         resource_id: TEAM_AXIS,
-        before: { allPersonalSpaces: false, allTeamSpaces: true, spaceIds: [TEAM] },
+        before: { allTeamSpaces: true, spaceIds: [TEAM] },
         after: {
-          allPersonalSpaces: false,
           allTeamSpaces: true,
           spaceIds: [],
           leftSpaceIds: [],
@@ -308,16 +240,16 @@ describe("0070 — settle the space reach", () => {
       },
     ]);
 
-    // A client of a team space chooses it, of a personal space reaches every personal space, of
-    // its integration's home reaches it implicitly; the organization's is left as it is.
+    // A client of a team space chooses it, of a personal space keeps only its integration's home,
+    // of its integration's home reaches it implicitly; the organization's is left as it is.
     expect(await query(CLIENTS)).toEqual([
-      { id: C_TEAM, space_id: null, all_personal_spaces: false, all_team_spaces: false },
-      { id: C_MINE, space_id: null, all_personal_spaces: true, all_team_spaces: false },
-      { id: C_HOME, space_id: null, all_personal_spaces: false, all_team_spaces: false },
-      { id: C_ORG, space_id: null, all_personal_spaces: true, all_team_spaces: true },
-      { id: C_OWN_TEAM, space_id: null, all_personal_spaces: false, all_team_spaces: false },
-      { id: C_OWN_MINE, space_id: null, all_personal_spaces: true, all_team_spaces: false },
-      { id: C_THEIR_MINE, space_id: null, all_personal_spaces: true, all_team_spaces: false },
+      { id: C_TEAM, space_id: null, all_team_spaces: false },
+      { id: C_MINE, space_id: null, all_team_spaces: false },
+      { id: C_HOME, space_id: null, all_team_spaces: false },
+      { id: C_ORG, space_id: null, all_team_spaces: true },
+      { id: C_OWN_TEAM, space_id: null, all_team_spaces: false },
+      { id: C_OWN_MINE, space_id: null, all_team_spaces: false },
+      { id: C_THEIR_MINE, space_id: null, all_team_spaces: false },
     ]);
     expect(
       await query(
@@ -327,8 +259,7 @@ describe("0070 — settle the space reach", () => {
       { client_id: C_TEAM, space_id: TEAM },
       { client_id: C_OWN_TEAM, space_id: TEAM },
     ]);
-    const settled = (spaceIds: string[], personal: boolean, entered: string[]) => ({
-      allPersonalSpaces: personal,
+    const settled = (spaceIds: string[], entered: string[]) => ({
       allTeamSpaces: false,
       spaceIds,
       leftSpaceIds: [],
@@ -346,7 +277,7 @@ describe("0070 — settle the space reach", () => {
         action: "integration.oauth_client.access_changed",
         resource_id: `${GMAIL}#primary#${C_TEAM}`,
         before: { spaceId: TEAM },
-        after: settled([TEAM], false, []),
+        after: settled([TEAM], []),
       },
       {
         space_id: null,
@@ -355,7 +286,7 @@ describe("0070 — settle the space reach", () => {
         resource_id: `${GMAIL}#primary#${C_MINE}`,
         // A personal former space is named by its owner.
         before: { spaceId: null, spaceOwnerUserId: OWNER },
-        after: settled([], true, [NONE, THEIRS]),
+        after: settled([], []),
       },
       {
         // In its integration's home.
@@ -364,7 +295,7 @@ describe("0070 — settle the space reach", () => {
         action: "integration.oauth_client.access_changed",
         resource_id: `${OWN_INT}#primary#${C_HOME}`,
         before: { spaceId: TEAM_BARE },
-        after: settled([], false, []),
+        after: settled([], []),
       },
       // Settled outside its integration's home, a client enters that home too.
       {
@@ -373,7 +304,7 @@ describe("0070 — settle the space reach", () => {
         action: "integration.oauth_client.access_changed",
         resource_id: `${OWN_INT}#primary#${C_OWN_TEAM}`,
         before: { spaceId: TEAM },
-        after: settled([TEAM], false, [TEAM_BARE]),
+        after: settled([TEAM], [TEAM_BARE]),
       },
       {
         space_id: TEAM_BARE,
@@ -381,34 +312,31 @@ describe("0070 — settle the space reach", () => {
         action: "integration.oauth_client.access_changed",
         resource_id: `${OWN_INT}#primary#${C_OWN_MINE}`,
         before: { spaceId: null, spaceOwnerUserId: OWNER },
-        after: settled([], true, [NONE, TEAM_BARE, THEIRS]),
+        after: settled([], [TEAM_BARE]),
       },
       {
-        // A personal home is one of the personal spaces the axis enters, named once.
+        // A personal home is entered, whatever the former space.
         space_id: THEIRS,
         actor_type: "system",
         action: "integration.oauth_client.access_changed",
         resource_id: `${THEIR_INT}#primary#${C_THEIR_MINE}`,
         before: { spaceId: null, spaceOwnerUserId: OWNER },
-        after: settled([], true, [NONE, THEIRS]),
+        after: settled([], [THEIRS]),
       },
       ...(
         [
-          [`${GMAIL}#primary#${C_MINE}`, [NONE, THEIRS]],
-          [`${OWN_INT}#primary#${C_OWN_TEAM}`, [TEAM_BARE]],
-          [`${OWN_INT}#primary#${C_OWN_MINE}`, [NONE, TEAM_BARE, THEIRS]],
-          [`${THEIR_INT}#primary#${C_THEIR_MINE}`, [NONE, THEIRS]],
+          [`${OWN_INT}#primary#${C_OWN_TEAM}`, TEAM_BARE],
+          [`${OWN_INT}#primary#${C_OWN_MINE}`, TEAM_BARE],
+          [`${THEIR_INT}#primary#${C_THEIR_MINE}`, THEIRS],
         ] as const
-      ).flatMap(([resourceId, spaceIds]) =>
-        spaceIds.map((spaceId) => ({
-          space_id: spaceId,
-          actor_type: "system",
-          action: "integration.oauth_client.space_entered",
-          resource_id: resourceId,
-          before: null,
-          after: { spaceId },
-        })),
-      ),
+      ).map(([resourceId, spaceId]) => ({
+        space_id: spaceId,
+        actor_type: "system",
+        action: "integration.oauth_client.space_entered",
+        resource_id: resourceId,
+        before: null,
+        after: { spaceId },
+      })),
     ]);
     expect(await pending()).toBe(0);
   });
@@ -416,14 +344,7 @@ describe("0070 — settle the space reach", () => {
   it("a second --apply writes nothing", async () => {
     await run(true);
     const again = await run(true);
-    expect(again).toEqual({
-      placements: [],
-      shares: [],
-      offered: [],
-      deleted: [],
-      flagged: [],
-      clients: [],
-    });
+    expect(again).toEqual({ placements: [], shares: [], clients: [] });
     expect(await pending()).toBe(0);
   });
 });

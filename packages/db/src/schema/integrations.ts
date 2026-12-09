@@ -313,8 +313,8 @@ export const integrationConnectionShares = pgTable(
 /**
  * OAuth2 clients of integration auths. A client has no home of its own: it REACHES its
  * integration's home (`packages.home_space_id`, none for a system integration) and the spaces of
- * its org on two axes: `all_personal_spaces` and the team spaces,
- * every one (`all_team_spaces`) or those chosen in `integration_oauth_client_spaces`.
+ * its org's team spaces, every one (`all_team_spaces`) or those chosen in
+ * `integration_oauth_client_spaces`; a personal space derives its reach from its owner's team spaces.
  * The one reach rule is `clientReachesSpaceSql` (apps/api `services/oauth-client-reach.ts`).
  * A row either holds its own credentials (BYO-app) or ADOPTS a client the deployment
  * ships (`system_client_ref`), in which case it holds none. `is_default` flags the
@@ -333,8 +333,6 @@ export const integrationOauthClients = pgTable(
      * code. Script `0070` turns it into reach and sets it NULL; the next release drops it.
      */
     spaceId: text("space_id").references(() => spaces.id, { onDelete: "cascade" }),
-    /** Every personal space of the org, current and future. */
-    allPersonalSpaces: boolean("all_personal_spaces").notNull(),
     /** Every team space of the org, current and future; otherwise the chosen ones only. */
     allTeamSpaces: boolean("all_team_spaces").notNull(),
     integrationId: text("integration_package_id")
@@ -421,15 +419,9 @@ export const integrationOauthClients = pgTable(
       .on(table.orgId, table.integrationId, table.authKey, sql`coalesce(${table.issuer}, '')`)
       .where(sql`${table.autoProvisioned}`),
     // The default every space inherits reaches every space.
-    check(
-      "ioc_default_reaches_all",
-      sql`NOT ${table.isDefault} OR (${table.allPersonalSpaces} AND ${table.allTeamSpaces})`,
-    ),
+    check("ioc_default_reaches_all", sql`NOT ${table.isDefault} OR ${table.allTeamSpaces}`),
     // A machine client serves the whole organization; its reach is not edited.
-    check(
-      "ioc_auto_reaches_all",
-      sql`NOT ${table.autoProvisioned} OR (${table.allPersonalSpaces} AND ${table.allTeamSpaces})`,
-    ),
+    check("ioc_auto_reaches_all", sql`NOT ${table.autoProvisioned} OR ${table.allTeamSpaces}`),
     // The refresh error and its date are written and cleared together.
     check(
       "ioc_refresh_error_dated",
