@@ -7,6 +7,7 @@ import {
   Building,
   CreditCard,
   Globe,
+  IdCard,
   KeyRound,
   Laptop,
   LayoutGrid,
@@ -101,6 +102,9 @@ export function visibleSettingsSections(
         // The people who sign in to the space's applications without being members of the
         // organization: their accounts, OAuth clients and sign-in methods, one tab each.
         tabbed("/workspace-settings/end-users", UserRound, "endUsers.title"),
+        // Every member's own role and rights here: last, so a scope's index still opens on
+        // the first page the caller administers.
+        entry("/workspace-settings/my-access", IdCard, "myAccess.tabTitle"),
       ],
     },
     {

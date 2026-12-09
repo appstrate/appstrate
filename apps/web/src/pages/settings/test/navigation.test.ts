@@ -146,6 +146,30 @@ describe("unified settings navigation", () => {
   });
 });
 
+describe("my access entry", () => {
+  /** A team-space operator and viewer: no workspace screen of their own to administer. */
+  const OPERATOR = ["agents:read", "agents:run", "runs:read", "files:read", "schedules:read"];
+  const VIEWER = ["agents:read", "runs:read", "files:read", "schedules:read"];
+
+  it("is listed to every member, whatever their role, in a team or a personal space", () => {
+    for (const granted of [[], OPERATOR, VIEWER, SPACE_ADMIN]) {
+      expect(destinations(NO_FEATURES, granted)).toContain("/workspace-settings/my-access");
+      expect(destinations(NO_FEATURES, granted, true)).toContain("/workspace-settings/my-access");
+    }
+  });
+
+  it("is the workspace scope's only entry for an operator or a viewer", () => {
+    for (const granted of [OPERATOR, VIEWER]) {
+      const workspace = sectionsFor(ALL_FEATURES, granted).find(
+        (section) => section.scope === "workspace",
+      );
+      expect(workspace?.items.map((item): string => item.to)).toEqual([
+        "/workspace-settings/my-access",
+      ]);
+    }
+  });
+});
+
 describe("end users entry", () => {
   const SIGN_IN = "/workspace-settings/end-users/sign-in-methods";
   const endUsers = (granted: string[], inPersonalSpace = false) =>
@@ -163,6 +187,7 @@ describe("end users entry", () => {
       "orgSettings.tabApiKeys",
       "webhooks.pageTitle",
       "endUsers.title",
+      "myAccess.tabTitle",
     ]);
     expect(endUsers(SPACE_ADMIN)).toMatchObject({
       to: "/workspace-settings/end-users",
@@ -229,9 +254,13 @@ describe("settings index", () => {
     expect(firstSettingsPath(reader, "workspace")).toBe("/workspace-settings/api-keys");
   });
 
-  it("stays in its scope when the scope lists nothing: its General page says why", () => {
+  it("opens a member who administers nothing in the space on their own access", () => {
     const guest = sectionsFor(ALL_FEATURES, GUEST);
-    expect(firstSettingsPath(guest, "workspace")).toBe("/workspace-settings/general");
+    expect(firstSettingsPath(guest, "workspace")).toBe("/workspace-settings/my-access");
+  });
+
+  it("stays in its scope when the scope lists nothing: its General page says why", () => {
+    expect(firstSettingsPath([], "workspace")).toBe("/workspace-settings/general");
     expect(firstSettingsPath([], "organization")).toBe("/org-settings/general");
   });
 });

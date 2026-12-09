@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { describe, expect, it, spyOn } from "bun:test";
+import { QueryClient } from "@tanstack/react-query";
+import { $api, type components } from "../../../api/client.ts";
+import { WorkspaceSettingsMyAccessPage } from "../my-access.tsx";
+import { orgStore } from "../../../stores/org-store.ts";
+import { spaceStore } from "../../../stores/space-store.ts";
+import { render } from "../../../test/render.tsx";
+import i18n, { i18nReady } from "../../../i18n.ts";
+import { installFakeStorage } from "../../../test/fake-storage.ts";
+
+installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
+
+await i18nReady;
+await i18n.changeLanguage("fr");
+
+type Space = components["schemas"]["SpaceObject"];
+type Org = components["schemas"]["Organization"];
+type Role = components["schemas"]["RoleObject"];
+
+const MEMBER_ORG_PERMISSIONS = ["org:read", "members:read", "spaces:read", "roles:read"];
+const GUEST_ORG_PERMISSIONS = ["org:read", "spaces:read"];
+
+function orgFixture(role: Org["role"], permissions: string[]): Org {
+  return {
+    id: "org_access",
+    name: "Access",
+    slug: "access",
+    icon: null,
+    color: null,
+    role,
+    deleting_at: null,
+    permissions,
+    createdAt: "2026-12-01T00:00:00Z",
+  };
+}
+
+function spaceFixture(overrides: Partial<Space> & Pick<Space, "id" | "name">): Space {
+  return {
+    object: "space",
+    orgId: "org_access",
+    icon: null,
+    color: null,
+    isDefault: false,
+    settings: {},
+    visibility: "open",
+    default_role: "operator",
+    credential_proxy_open: true,
+    personal: false,
+    access: "member",
+    role: { preset_role: "operator", name: "operator" },
+    permissions: [],
+    shows_studio: true,
+    created_by: null,
+    createdAt: "2026-12-01T00:00:00Z",
+    updatedAt: "2026-12-01T00:00:00Z",
+    ...overrides,
+  };
+}
+
+const CUSTOM_ROLE: Role = {
+  object: "role",
+  kind: "custom",
+  id: "srl_reviewer",
+  key: "reviewer",
+  name: "Relecteur",
+  description: "Relit les runs de l'équipe.",
+  permissions: ["runs:read-all"],
+  shows_studio: true,
+  unavailable_permissions: [],
+  createdAt: "2026-12-01T00:00:00Z",
+  updatedAt: "2026-12-01T00:00:00Z",
+};
+
+/** The page with `current` as the working space of `org`, the listing holding `spaces`. */
+function renderPage(org: Org, current: Space, spaces: Space[], catalogue?: Role[]): string {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
+  const orgSnapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
+    ...orgStore.getInitialState(),
+    id: org.id,
+  });
+  const spaceSnapshot = spyOn(spaceStore, "getInitialState").mockReturnValue({
+    ...spaceStore.getInitialState(),
+    id: current.id,
+  });
+  const header = { "X-Org-Id": org.id };
+  queryClient.setQueryData(["orgs"], [org]);
+  queryClient.setQueryData(
+    $api.queryOptions("get", "/api/spaces", { params: { header } }).queryKey,
+    { object: "list", data: spaces, hasMore: false },
+  );
+  if (catalogue) {
+    queryClient.setQueryData(
+      $api.queryOptions("get", "/api/roles", { params: { header } }).queryKey,
+      { object: "list", data: catalogue, hasMore: false },
+    );
+  }
+  try {
+    return render(<WorkspaceSettingsMyAccessPage />, { queryClient });
+  } finally {
+    orgSnapshot.mockRestore();
+    spaceSnapshot.mockRestore();
+  }
+}
+
+describe("« Mon accès »", () => {
+  const defaultSpace = spaceFixture({
+    id: "spc_default",
+    name: "Default",
+    isDefault: true,
+    // The org half rides on the space's set: it is not the role's to show.
+    permissions: ["agents:read", "agents:run", "runs:read", ...MEMBER_ORG_PERMISSIONS],
+  });
+  const studio = spaceFixture({
+    id: "spc_studio",
+    name: "Studio",
+    role: { preset_role: "builder", name: "builder" },
+  });
+  const closed = spaceFixture({
+    id: "spc_closed",
+    name: "Coffre",
+    visibility: "closed",
+    access: "none",
+    role: null,
+  });
+
+  it("names a preset role, says what it is, what it allows and whom to ask", () => {
+    const html = renderPage(orgFixture("member", MEMBER_ORG_PERMISSIONS), defaultSpace, [
+      defaultSpace,
+      studio,
+      closed,
+    ]);
+    expect(html).toContain("Votre rôle dans Default");
+    expect(html).toContain("Opérateur");
+    expect(html).toContain(i18n.t("settings:roles.presetDesc.operator"));
+    expect(html).toContain("Pour obtenir davantage, demandez à un administrateur de l'espace.");
+    // The matrix's own words and groups.
+    expect(html).toContain(i18n.t("settings:permissions.resource.agents"));
+    expect(html).toContain(i18n.t("settings:permissions.label.agents.run"));
+    expect(html).not.toContain(i18n.t("settings:permissions.label.members.read"));
+    // The org role and what it adds.
+    expect(html).toContain("Membre");
+    expect(html).toContain(i18n.t("settings:myAccess.orgRoleAdds.member"));
+    // The other spaces the reader is a member of, with their role; a closed one not joined is left out.
+    expect(html).toContain("Studio");
+    expect(html).toContain("Créateur");
+    expect(html).not.toContain("Coffre");
+  });
+
+  it("names a custom role and gives its catalogue description", () => {
+    const custom = spaceFixture({
+      id: "spc_review",
+      name: "Revue",
+      role: { custom_role_id: CUSTOM_ROLE.id!, name: CUSTOM_ROLE.name },
+      permissions: ["runs:read-all"],
+    });
+    const html = renderPage(
+      orgFixture("member", MEMBER_ORG_PERMISSIONS),
+      custom,
+      [custom],
+      [CUSTOM_ROLE],
+    );
+    expect(html).toContain("Relecteur");
+    expect(html).toContain("Relit les runs de l'équipe.");
+    // No other space: no table of them.
+    expect(html).not.toContain(i18n.t("settings:myAccess.otherSpacesTitle"));
+  });
+
+  it("says the personal space's role is the organization's to set, never claims admin", () => {
+    const personal = spaceFixture({
+      id: "spc_mine",
+      name: "Mon espace",
+      personal: true,
+      visibility: "private",
+      role: { preset_role: "builder", name: "builder" },
+    });
+    const html = renderPage(orgFixture("member", MEMBER_ORG_PERMISSIONS), personal, [
+      personal,
+      defaultSpace,
+    ]);
+    expect(html).toContain("Votre rôle dans Mon espace");
+    expect(html).toContain("Créateur");
+    expect(html).toContain(
+      "Ce rôle est fixé par l'organisation : demandez à un administrateur de l'organisation.",
+    );
+    expect(html).not.toContain("demandez à un administrateur de l'espace");
+  });
+
+  it("draws a guest's custom role without the catalogue it may not read", () => {
+    const custom = spaceFixture({
+      id: "spc_review",
+      name: "Revue",
+      role: { custom_role_id: CUSTOM_ROLE.id!, name: CUSTOM_ROLE.name },
+      permissions: ["runs:read-all", ...GUEST_ORG_PERMISSIONS],
+    });
+    // The catalogue is cached, as if some other page had read it: the guest's page must not use it.
+    const html = renderPage(
+      orgFixture("guest", GUEST_ORG_PERMISSIONS),
+      custom,
+      [custom],
+      [CUSTOM_ROLE],
+    );
+    expect(html).toContain("Relecteur");
+    expect(html).not.toContain("Relit les runs de l'équipe.");
+    expect(html).toContain("Invité");
+    expect(html).toContain(i18n.t("settings:myAccess.orgRoleAdds.guest"));
+    expect(html).toContain(i18n.t("settings:permissions.label.runs.read-all"));
+    expect(html).not.toContain(i18n.t("settings:permissions.label.spaces.read"));
+  });
+
+  it("says an org owner or admin holds the space's admin role by their organization role", () => {
+    // The server resolves `admin` for them in every team space and in their own personal space,
+    // whatever row or setting (`resolveSpaceRole`, apps/api/src/lib/space-role.ts).
+    const team = spaceFixture({
+      id: "spc_team",
+      name: "Equipe",
+      role: { preset_role: "admin", name: "admin" },
+    });
+    const personal = spaceFixture({
+      id: "spc_mine",
+      name: "Mon espace",
+      personal: true,
+      visibility: "private",
+      role: { preset_role: "admin", name: "admin" },
+    });
+    for (const orgRole of ["owner", "admin"] as const) {
+      for (const space of [team, personal]) {
+        const html = renderPage(orgFixture(orgRole, MEMBER_ORG_PERMISSIONS), space, [space]);
+        expect(html).toContain("Administrateur de l'espace");
+        expect(html).toContain("Ce rôle vous vient de votre rôle dans l'organisation.");
+        expect(html).not.toContain("demandez à un administrateur");
+      }
+    }
+  });
+
+  it("asks nothing more of a space administrator", () => {
+    const admin = spaceFixture({
+      id: "spc_admin",
+      name: "Equipe",
+      role: { preset_role: "admin", name: "admin" },
+    });
+    const html = renderPage(orgFixture("member", MEMBER_ORG_PERMISSIONS), admin, [admin]);
+    expect(html).toContain("Administrateur de l'espace");
+    expect(html).not.toContain("Pour obtenir davantage");
+  });
+});

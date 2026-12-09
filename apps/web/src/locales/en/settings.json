@@ -1838,5 +1838,18 @@
   "reach.team.none": "No space",
   "reach.summary.teams_one": "{{count}} team space",
   "reach.summary.teams_other": "{{count}} team spaces",
-  "reach.summary.homeOnly": "Its space only"
+  "reach.summary.homeOnly": "Its space only",
+  "myAccess.tabTitle": "My access",
+  "myAccess.roleTitle": "Your role in {{space}}",
+  "myAccess.askSpaceAdmin": "To get more, ask an administrator of the space.",
+  "myAccess.personalRoleSetByOrg": "This role is set by the organization: ask an administrator of the organization.",
+  "myAccess.fromOrgRole": "This role comes from your role in the organization.",
+  "myAccess.orgRoleTitle": "Your role in the organization",
+  "myAccess.orgRoleAdds.owner": "Manages the whole organization, its name and deletion included, and administers each of its team spaces.",
+  "myAccess.orgRoleAdds.admin": "Manages the organization (users, roles, spaces, models, proxies, settings) and administers each of its team spaces; its name and deletion stay with the owner.",
+  "myAccess.orgRoleAdds.member": "Sees the organization, its users, roles, spaces, models and proxies, and enters its open spaces and those assigned to them.",
+  "myAccess.orgRoleAdds.guest": "Sees the organization, its spaces, models and proxies, but neither its users nor its roles; enters only their personal space and the spaces assigned to them.",
+  "myAccess.otherSpacesTitle": "Your roles in your other spaces",
+  "myAccess.permissionsTitle": "What this role allows",
+  "myAccess.permissionsLabel": "Your permissions in this space"
 }

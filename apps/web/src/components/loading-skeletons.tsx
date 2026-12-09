@@ -772,6 +772,39 @@ export function SettingsTableSkeleton({
 }
 
 /**
+ * Settings › Mon accès: the role in the space (name, description, who to ask), the organization
+ * role, the other spaces' table, then the permission matrix in its card.
+ */
+export function MyAccessSkeleton() {
+  const heading = <SkeletonLine className="mb-4 w-48 text-base font-semibold" />;
+  const name = <SkeletonLine className="w-32 text-sm" />;
+  const sentence = <SkeletonLine className="mt-1 w-full max-w-2xl text-sm leading-relaxed" />;
+  return (
+    <Waiting>
+      <div className="mb-8">
+        {heading}
+        {name}
+        {sentence}
+        <SkeletonLine className="mt-3 w-96 max-w-full text-sm leading-relaxed" />
+      </div>
+      <div className="mb-8">
+        {heading}
+        {name}
+        {sentence}
+      </div>
+      <div className="mb-8">
+        {heading}
+        <TableBlocks framed={false} />
+      </div>
+      <div className="mb-8">
+        {heading}
+        <TableBlocks framed />
+      </div>
+    </Waiting>
+  );
+}
+
+/**
  * The editor's own box, drawn as text lines: the same block waits for the data
  * and for the lazy chunk, so the editor replaces it in place.
  */

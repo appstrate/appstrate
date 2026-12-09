@@ -181,6 +181,10 @@ export const ROUTE_ACCESS = {
     anyOf: WEBHOOKS_READ,
     operations: ["getWebhook"],
   },
+  // Read off the space listing every member already holds, personal space included.
+  "/workspace-settings/my-access": {
+    open: "the caller's own role and permissions in the current space; no org or space permission",
+  },
 } satisfies Record<string, RouteAccess>;
 
 export type RoutePath = keyof typeof ROUTE_ACCESS;

@@ -39,7 +39,7 @@ export const SCOPE_LABEL_KEYS: Record<SettingsScope, string> = {
 export const SETTINGS_RAIL_PLACEHOLDER: { scope: SettingsScope; labelKey: string; rows: number }[] =
   [
     { scope: "organization", labelKey: SCOPE_LABEL_KEYS.organization, rows: 6 },
-    { scope: "workspace", labelKey: SCOPE_LABEL_KEYS.workspace, rows: 5 },
+    { scope: "workspace", labelKey: SCOPE_LABEL_KEYS.workspace, rows: 6 },
     { scope: "account", labelKey: SCOPE_LABEL_KEYS.account, rows: 5 },
   ];
 

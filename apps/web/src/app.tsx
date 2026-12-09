@@ -41,6 +41,7 @@ import {
   PackageDetailSkeleton,
   RunDetailSkeleton,
   ModelsPageSkeleton,
+  MyAccessSkeleton,
   ScheduleDetailSkeleton,
   SettingsSkeleton,
   SettingsTableSkeleton,
@@ -203,6 +204,10 @@ const WorkspaceSettingsAuthPage = lazyPage(
   () => import("./pages/workspace-settings/auth"),
   "WorkspaceSettingsAuthPage",
 );
+const WorkspaceSettingsMyAccessPage = lazyPage(
+  () => import("./pages/workspace-settings/my-access"),
+  "WorkspaceSettingsMyAccessPage",
+);
 const WorkspaceSettingsOAuthPage = lazyPage(
   () => import("./pages/workspace-settings/oauth"),
   "WorkspaceSettingsOAuthPage",
@@ -330,6 +335,7 @@ const PAGES: Record<RoutePath, ReactNode> = {
   "/workspace-settings/end-users/sign-in-methods": <WorkspaceSettingsAuthPage />,
   "/workspace-settings/webhooks": <WebhooksPage />,
   "/workspace-settings/webhooks/:id": <WebhookDetailPage />,
+  "/workspace-settings/my-access": <WorkspaceSettingsMyAccessPage />,
 };
 
 const PATHS = Object.keys(PAGES) as RoutePath[];
@@ -400,6 +406,7 @@ function skeletonOf(path: RoutePath): ReactNode {
   if (path === "/dashboard") return <DashboardSkeleton />;
   if (path === "/org-settings/models") return <ModelsPageSkeleton />;
   if (path === "/preferences/models") return <ModelsPageSkeleton withDefault={false} />;
+  if (path === "/workspace-settings/my-access") return <MyAccessSkeleton />;
   if (inLayout(path)) return <SettingsSkeleton />;
   if (isOverlayPath(path)) return <OverlayPanelSkeleton list />;
   if (path === "/chat/:conversationId") return <ChatConversationSkeleton />;
