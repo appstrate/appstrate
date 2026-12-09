@@ -24,7 +24,7 @@ test("an owner shares a connection with every team space from their connections 
       new URL(r.url()).pathname === `/api/me/connections/${connectionId}/access`,
   );
   await page.getByTestId(`share-target-${connectionId}-all`).click();
-  // The popover edits a draft: nothing is written until « Enregistrer ».
+  // The dialog edits a draft: nothing is written until « Enregistrer ».
   await page.getByTestId(`share-save-${connectionId}`).click();
   const response = await shared;
   expect(response.status()).toBe(200);

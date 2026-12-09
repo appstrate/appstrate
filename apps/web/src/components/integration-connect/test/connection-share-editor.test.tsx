@@ -30,6 +30,7 @@ type Props = Parameters<typeof ConnectionShareEditor>[0];
 
 const base: Props = {
   connectionId: CONN,
+  name: "Compte de Léa",
   audienceDoor: { packageId: "@acme/gmail", orgId: "org_1", spaceId: HERE },
   scope: "org",
   rowSpaceId: null,
@@ -52,7 +53,7 @@ const base: Props = {
   onUnshare: () => {},
 };
 
-/** The editor's controls by test id: the popover's items live in its children, which a static render drops. */
+/** The editor's controls by test id: the dialog's items live in its children, which a static render drops. */
 function controls(props: Props): Map<string, TestIdProps> {
   let items = new Map<string, TestIdProps>();
   function Probe() {
@@ -180,6 +181,7 @@ describe("ConnectionAccessForm — the owner's draft", () => {
           canShareAllTeamSpaces: true,
           pending: false,
           onSave: (next) => saved.push(next),
+          onCancel: () => {},
           ...over,
         }),
       );
@@ -200,6 +202,7 @@ describe("ConnectionAccessForm — the owner's draft", () => {
         canShareAllTeamSpaces
         pending={false}
         onSave={() => {}}
+        onCancel={() => {}}
         {...over}
       />,
     );
@@ -285,17 +288,15 @@ describe("ConnectionAccessForm — the owner's draft", () => {
     );
     expect(refused).toBe(i18n.t("error.connectionPinned", { ns: "agents" }));
     const wider = { all_team_spaces: false, space_ids: [HERE, "spc_other"] };
-    const { tree } = form({ draft: wider, error: refused });
-    expect(tree.get(`share-error-${CONN}`)?.children).toBe(refused);
+    expect(formHtml({ draft: wider, error: refused })).toContain(refused!);
     expect(await refusalOf(async () => {}, wider)).toBeNull();
   });
 
   it("keeps the draft and shows the server's refusal beneath it", () => {
     const wider = { all_team_spaces: false, space_ids: [HERE, "spc_other"] };
-    const { tree } = form({ draft: wider, error: "Connexion épinglée" });
-    expect(tree.get(`share-error-${CONN}`)?.children).toBe("Connexion épinglée");
-    expect(tree.get(`${PICKER}-spc_other`)?.checked).toBe(true);
-    expect(form({ draft: wider }).tree.has(`share-error-${CONN}`)).toBe(false);
+    expect(formHtml({ draft: wider, error: "Connexion épinglée" })).toContain("Connexion épinglée");
+    expect(form({ draft: wider, error: "x" }).tree.get(`${PICKER}-spc_other`)?.checked).toBe(true);
+    expect(formHtml({ draft: wider })).not.toContain("Connexion épinglée");
   });
 
   it("saves the draft, held while it states what is stored", () => {
@@ -305,7 +306,9 @@ describe("ConnectionAccessForm — the owner's draft", () => {
     const reordered = form({ stored: both, draft: wider });
     expect(reordered.tree.get(`share-save-${CONN}`)?.disabled).toBe(true);
     const { tree, saved } = form({ draft: wider });
-    (tree.get(`share-save-${CONN}`)?.onClick as () => void)();
+    (tree.get(`share-form-${CONN}`)?.onSubmit as (e: { preventDefault: () => void }) => void)({
+      preventDefault() {},
+    });
     expect(saved).toEqual([wider]);
   });
 });
@@ -332,6 +335,7 @@ describe("ConnectionAccessForm — the people the draft reaches", () => {
         canShareAllTeamSpaces
         pending={false}
         onSave={() => {}}
+        onCancel={() => {}}
         audience={audience}
       />,
     );

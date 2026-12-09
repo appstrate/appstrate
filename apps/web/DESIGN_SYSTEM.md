@@ -470,8 +470,10 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
 - **Connection use and sharing** occupy separate table columns: Use is a read-only scope badge
   naming multi-space or single-space use by the owner; Sharing holds the access picker. The
   sharing control stays visible on narrow tables; the usage column waits for room. The
-  member-access explanation is visible in the popover. The popover edits a draft of the share
-  with `ReachEditor` (team axis only: a connection never reaches personal spaces by share): the
+  member-access explanation is the description of the sharing dialog (« Partage de « {name} » »,
+  a `Modal` over a `FormBody`, like the package and OAuth client access dialogs: never a popover,
+  whose width cannot hold the modes, the rows' people and the draft's summary). The dialog edits a
+  draft of the share with `ReachEditor` (team axis only: a connection never reaches personal spaces by share): the
   radio « Vous uniquement » (the default), « Toute l'organisation » (every team space, the current
   and the future ones) or « Espaces choisis », which alone reveals the list of spaces to tick.
   « Enregistrer » writes the whole state in one `PUT …/access`, and stays disabled while the draft
@@ -481,8 +483,8 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   ticked yet stays open and saves as « Vous uniquement ». A save that takes the connection
   away from a space is confirmed first (`useNarrowingGate`: `ReachNarrowingConfirm` names the
   spaces, and a sentence says that the schedules using it there are disabled). A refused save
-  (`connection_pinned`) keeps the popover and its draft open and shows the refusal beneath the
-  picker. The trigger summarises the reach in people once the owner's audience is read
+  (`connection_pinned`) keeps the dialog and its draft open and shows the refusal beneath the
+  form. The trigger, a button in the Sharing cell, summarises the reach in people once the owner's audience is read
   (`GET …/connections/{connectionId}/audience`, `lib/connection-audience.ts`): their stacked
   avatars (`AudienceStack`, a `TileStack` of round `IdentityTile`s, two at most, an anonymous tile
   for each person the owner may not see by name) and « N personnes », or « Toute l'organisation »
@@ -498,7 +500,7 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   the owner may see them (« Alice, Bob et 2 autres »), else its count (« N autres membres »); and
   `AudienceLine`, under the list, says whom the DRAFT reaches and names the first of them; the
   narrowing confirmation adds who loses it (`audienceLeaving`), naming them only when that is
-  certain. The audience is read when the popover opens, or at once for a connection shared
+  certain. The audience is read when the dialog opens, or at once for a connection shared
   anywhere, never for one that reaches nobody. Packages and OAuth clients keep
   their reach in spaces: neither hands anyone something of the owner's. Only an
   organization administrator owning an org-scoped connection may choose the axis: anyone else sees

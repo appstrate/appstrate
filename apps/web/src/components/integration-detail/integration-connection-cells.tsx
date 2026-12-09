@@ -210,6 +210,7 @@ export function SharingCell({
     <div className="flex min-w-0 flex-col items-start gap-1.5">
       <ConnectionShareEditor
         connectionId={connection.id}
+        name={connection.label}
         scope={connection.scope}
         rowSpaceId={connection.spaceId}
         hereSpaceId={spaceId}

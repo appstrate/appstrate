@@ -166,6 +166,7 @@ function ConnectionRow({
         <div className="flex flex-wrap items-center gap-2">
           <ConnectionShareEditor
             connectionId={conn.connection_id}
+            name={conn.label}
             scope={conn.scope}
             rowSpaceId={conn.space?.id ?? null}
             hereSpaceId={null}

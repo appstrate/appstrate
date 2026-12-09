@@ -920,6 +920,7 @@
   "integration.connection.scope.orgHelp": "Usable in your spaces of this organization where the integration is active.",
   "integration.connection.scope.spaceHelp": "Usable only in its home space: it comes from that space’s OAuth client.",
   "integration.connection.share.none": "Only you",
+  "integration.connection.share.title": "Sharing « {{name}} »",
   "integration.connection.share.help": "Sharing gives other members of the checked spaces access to this connection for their runs. Their admins and builders can also use it directly, outside a run.",
   "integration.connection.share.allSummary": "Shared with every team space. Personal spaces stay private.",
   "integration.connection.share.allReserved": "Administrators only, for an organization connection.",

@@ -921,6 +921,7 @@
   "integration.connection.scope.orgHelp": "Utilisable dans vos espaces de cette organisation où l’intégration est activée.",
   "integration.connection.scope.spaceHelp": "Utilisable seulement dans son espace d’origine : elle vient du client OAuth de cet espace.",
   "integration.connection.share.none": "Vous uniquement",
+  "integration.connection.share.title": "Partage de « {{name}} »",
   "integration.connection.share.help": "Partager donne aux autres membres des espaces cochés accès à cette connexion pour leurs runs. Leurs administrateurs et créateurs peuvent aussi l'utiliser directement, hors run.",
   "integration.connection.share.allSummary": "Partagée avec chaque espace d'équipe. Les espaces personnels restent privés.",
   "integration.connection.share.allReserved": "Réservé aux administrateurs, pour une connexion de l'organisation.",
