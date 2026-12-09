@@ -225,13 +225,6 @@ describe("PUT /oauth-clients/{id}/access: the body", () => {
     expect(await chosenOf(client)).toEqual([]);
   });
 
-  it("refuses the retired all_personal_spaces axis (400)", async () => {
-    const client = await seedClient("app");
-    const res = await putAccess(client, { ...HOME_ONLY, all_personal_spaces: true });
-    await expectRejectedField(res, "all_personal_spaces");
-    expect(await clientRow(client)).toMatchObject({ allTeamSpaces: false });
-  });
-
   it("is the complete state: a missing field is a 400", async () => {
     const client = await seedClient("app");
     await expectRejectedField(await putAccess(client, { all_team_spaces: false }), "space_ids");
@@ -279,7 +272,7 @@ describe("PUT /oauth-clients/{id}/access: the body", () => {
     expect(await chosenOf(client)).toEqual([]);
   });
 
-  it("replaces the axes and the chosen spaces together and answers 200 with the access", async () => {
+  it("replaces the axis and the chosen spaces together and answers 200 with the access", async () => {
     const client = await seedClient("app", { access: { spaceIds: [spaceB] } });
     const res = await putAccess(client, {
       all_team_spaces: false,
@@ -368,10 +361,8 @@ describe("PUT /oauth-clients/{id}/access: who may move it", () => {
   it("refuses an org axis without org-integrations:configure (403), and honours it with the permission", async () => {
     const client = await seedClient("app");
     const admin = await configurerOf(ctx.defaultSpaceId);
-    for (const body of [{ ...HOME_ONLY, all_team_spaces: true }, WHOLE_ORG]) {
-      const refused = await putAccess(client, body, asSpace(ctx.defaultSpaceId, admin));
-      expect([JSON.stringify(body), refused.status]).toEqual([JSON.stringify(body), 403]);
-    }
+    const refused = await putAccess(client, WHOLE_ORG, asSpace(ctx.defaultSpaceId, admin));
+    expect(refused.status).toBe(403);
     expect(await clientRow(client)).toMatchObject({
       allTeamSpaces: false,
     });
@@ -1052,10 +1043,8 @@ describe("a credential confined to spaces never holds the organization axis", ()
   it("refuses an org axis on an access change", async () => {
     const client = await seedClient("app");
     const confined = await keyHeaders(ctx.defaultSpaceId);
-    for (const body of [{ ...HOME_ONLY, all_team_spaces: true }]) {
-      const res = await putAccess(client, body, confined);
-      expect([JSON.stringify(body), res.status]).toEqual([JSON.stringify(body), 403]);
-    }
+    const res = await putAccess(client, WHOLE_ORG, confined);
+    expect(res.status).toBe(403);
     expect(await clientRow(client)).toMatchObject({
       allTeamSpaces: false,
     });

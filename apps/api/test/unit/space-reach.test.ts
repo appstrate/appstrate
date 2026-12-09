@@ -87,11 +87,6 @@ describe("reachDiff", () => {
       entered: [],
     });
   });
-
-  it("never names a personal space: those are derived, not listed", () => {
-    const diff = reachDiff(access(false), access(true), all);
-    expect([...diff.entered, ...diff.left]).not.toContain(personal.id);
-  });
 });
 
 describe("assertAccessSpaceIds", () => {

@@ -247,7 +247,6 @@ export async function seedOAuthClient(opts: {
   const clientId = adopts ? null : (opts.clientId ?? `client-${crypto.randomUUID()}`);
   const secret = opts.clientSecret === undefined ? `${clientId}-secret` : opts.clientSecret;
   const allTeamSpaces = opts.access?.allTeamSpaces ?? false;
-  const everywhere = allTeamSpaces;
   const [row] = await db
     .insert(integrationOauthClients)
     .values({
@@ -260,7 +259,7 @@ export async function seedOAuthClient(opts: {
         opts.clientSecretEncrypted ??
         (adopts || secret === null ? "" : encryptCredentials({ client_secret: secret })),
       ...(adopts ? { systemClientRef: opts.systemClientRef } : {}),
-      isDefault: everywhere && (opts.isDefault ?? false),
+      isDefault: allTeamSpaces && (opts.isDefault ?? false),
       autoProvisioned: opts.autoProvisioned ?? false,
       ...(opts.tokenEndpointAuthMethod !== undefined
         ? { tokenEndpointAuthMethod: opts.tokenEndpointAuthMethod }
@@ -275,7 +274,7 @@ export async function seedOAuthClient(opts: {
       .insert(integrationOauthClientSpaces)
       .values(spaceIds.map((spaceId) => ({ clientId: row!.id, spaceId, orgId: opts.orgId })));
   }
-  if (!everywhere && opts.isDefault) {
+  if (!allTeamSpaces && opts.isDefault) {
     const [pkg] = await db
       .select({ homeSpaceId: packages.homeSpaceId })
       .from(packages)
@@ -448,6 +447,19 @@ export async function seedSpace(overrides: SpaceInsert): Promise<InferSelectMode
   return space!;
 }
 
+/** A bare `user` row (no session, no organization membership). Returns its id. */
+export async function seedBareUser(): Promise<string> {
+  const id = crypto.randomUUID();
+  await db.insert(userTable).values({
+    id,
+    name: `Bare ${id.slice(0, 8)}`,
+    email: `bare-${id}@test.com`,
+    emailVerified: false,
+    realm: "platform",
+  });
+  return id;
+}
+
 /**
  * A space of `orgId` that NOBODY else in the organization reaches: a stranger's
  * PERSONAL space (RBAC spec §3.6). Returns its id.
@@ -462,14 +474,7 @@ export async function seedSpace(overrides: SpaceInsert): Promise<InferSelectMode
  * authenticates as them, and a session would only slow the fixture down.
  */
 export async function seedUnreachableSpace(orgId: string, name = "Out of reach"): Promise<string> {
-  const ownerUserId = crypto.randomUUID();
-  await db.insert(userTable).values({
-    id: ownerUserId,
-    name: `Stranger ${ownerUserId.slice(0, 8)}`,
-    email: `stranger-${ownerUserId}@test.com`,
-    emailVerified: false,
-    realm: "platform",
-  });
+  const ownerUserId = await seedBareUser();
   const space = await seedSpace({ orgId, name, ownerUserId, visibility: "private" });
   return space.id;
 }

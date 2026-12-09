@@ -872,8 +872,20 @@ describe("an offer a space switched off is not activated there", () => {
     expect((await takeUpOffer(recipient.headers(), AGENT)).status).toBe(201);
     const withdrawn = await withdrawOffer(AGENT);
     expect(withdrawn.status, await withdrawn.clone().text()).toBe(200);
-    // The personal space reached nothing through a team any more: its row, if any, is inert.
+    // The personal space reached nothing through a team any more: its row is the owner's
+    // decision, kept inert.
     expect(await activeByRule(recipient.personalSpaceId, AGENT)).toBe(false);
+    expect(
+      await db
+        .select()
+        .from(spacePackages)
+        .where(
+          and(
+            eq(spacePackages.spaceId, recipient.personalSpaceId),
+            eq(spacePackages.packageId, AGENT),
+          ),
+        ),
+    ).toHaveLength(1);
     // …and the recipient is back to not being able to run it.
     await expectProblem(await runAsRecipient(recipient), 404);
   });

@@ -12,22 +12,13 @@ import { orgPackageOffers, spacePackages } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { expectProblem } from "../../helpers/assertions.ts";
-import {
-  authHeaders,
-  createTestContext,
-  memberContext,
-  type TestContext,
-} from "../../helpers/auth.ts";
+import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import {
   seedPackage,
   seedPublishedVersion,
   seedSpace,
   seedSpacePackage,
 } from "../../helpers/seed.ts";
-import {
-  httpHeaderDelivery,
-  localIntegrationManifest,
-} from "../../helpers/integration-manifests.ts";
 import {
   initSystemIntegrations,
   __resetSystemIntegrationsForTest,
@@ -220,45 +211,5 @@ describe("an organization-published integration named in SYSTEM_INTEGRATIONS", (
 
     const seen = await libraryEntry(ORG_LISTED, second.id);
     expect(seen.placements).toMatchObject([{ space_id: second.id, via: "organization" }]);
-  });
-  it("withdrawing the offer takes the integration out of a personal space it derived there, its decision row kept inert", async () => {
-    await seedPackage({
-      id: ORG_LISTED,
-      orgId: ctx.orgId,
-      type: "integration",
-      source: "local",
-      draftManifest: localIntegrationManifest({
-        name: ORG_LISTED,
-        displayName: "Probe",
-        auths: {
-          primary: {
-            type: "api_key",
-            authorizedUris: ["https://example.test/**"],
-            delivery: httpHeaderDelivery({ name: "Authorization", field: "api_key" }),
-          },
-        },
-      }) as unknown as Record<string, unknown>,
-    });
-    await seedPublishedVersion(ORG_LISTED, "1.0.0");
-    const member = await memberContext(ctx, "member");
-    const personal = await seedSpace({
-      orgId: ctx.orgId,
-      name: "Personal",
-      ownerUserId: member.user.id,
-      visibility: "private",
-    });
-    const inPersonal = authHeaders({ ...member, defaultSpaceId: personal.id });
-    expect((await offer(ORG_LISTED)).status).toBe(200);
-    await seedSpacePackage(personal.id, ORG_LISTED, { enabled: true, placedByOffer: true });
-    const detail = () => app.request(`/api/integrations/${ORG_LISTED}`, { headers: inPersonal });
-    const before = await detail();
-    expect(before.status, await before.text()).toBe(200);
-
-    const res = await setAccess(ORG_LISTED, false);
-    expect(res.status, await res.clone().text()).toBe(200);
-
-    // The row is the owner's decision, not a placement: it stays, and places nothing.
-    expect((await rowsOf(ORG_LISTED)).filter((row) => row.spaceId === personal.id)).toHaveLength(1);
-    expect((await detail()).status).toBe(404);
   });
 });

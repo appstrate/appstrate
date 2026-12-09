@@ -12,12 +12,11 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { sql } from "drizzle-orm";
-import { user as userTable } from "@appstrate/db/schema";
 import type { OrgRole, SpaceRolePreset, SpaceVisibility } from "@appstrate/core/permissions";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { addOrgMember, createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { seedSpace, seedSpaceMember, seedSpaceRole } from "../../helpers/seed.ts";
+import { seedBareUser, seedSpace, seedSpaceMember, seedSpaceRole } from "../../helpers/seed.ts";
 import { presetPermissions, type Permission } from "../../../src/lib/permissions.ts";
 import {
   resolveSpaceRole,
@@ -63,14 +62,7 @@ describe("teamSpacePermissionSql and spacePermissions(resolveSpaceRole(...)) agr
       for (const visibility of VISIBILITIES) {
         for (const row of ROWS) {
           for (const { label, role: defaultRole } of DEFAULTS) {
-            const userId = crypto.randomUUID();
-            await db.insert(userTable).values({
-              id: userId,
-              name: "Parity",
-              email: `parity-${userId}@test.com`,
-              emailVerified: false,
-              realm: "platform",
-            });
+            const userId = await seedBareUser();
             await addOrgMember(ctx.orgId, userId, orgRole);
             const space = await seedSpace({
               orgId: ctx.orgId,

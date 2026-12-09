@@ -111,12 +111,12 @@ beforeEach(async () => {
 describe("the SQL mirror and the in-memory twin answer the same, cell for cell", () => {
   for (const type of TYPES) {
     for (const source of ["local", "system"] as const) {
-      for (const { label: offerLabel, offer } of OFFERS) {
+      for (const { label: offerLabel, offered } of OFFERS) {
         for (const { label, row } of ROWS) {
           it(`${type} / ${source} / ${offerLabel} / ${label}`, async () => {
             // The default space is a team space: only the team axis reaches it.
             const spaceId = ctx.defaultSpaceId;
-            const offerReachesHere = offer !== null;
+            const offerReachesHere = offered;
             const id = `@parity/${type}-${source}`;
             await seedPackage({
               id,
@@ -129,7 +129,7 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
             // Naming the integration in SYSTEM_INTEGRATIONS (it OFFERS a client) must
             // change nothing: both twins ignore it, so seed it in every integration cell.
             if (type === "integration") seedSystemClient(id);
-            if (offer) await seedOrgOffer(ctx.orgId, id);
+            if (offered) await seedOrgOffer(ctx.orgId, id);
             if (row) await seedSpacePackage(spaceId, id, { enabled: row.enabled });
 
             const homeSpaceId = source === "system" ? null : elsewhere;
@@ -157,7 +157,7 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
 
   it("every reach answers the same in each kind of space, in SQL and in memory", async () => {
     const spaces = { ...(await seedSpaceKinds(ctx)), home: elsewhere };
-    for (const [index, { label, offer }] of OFFERS.entries()) {
+    for (const [index, { label, offered }] of OFFERS.entries()) {
       const id = `@parity/kinds-${index}`;
       await seedPackage({
         id,
@@ -166,11 +166,11 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
         homeSpaceId: elsewhere,
         draftManifest: { name: id, version: "0.1.0", type: "skill" },
       });
-      if (offer) await seedOrgOffer(ctx.orgId, id);
+      if (offered) await seedOrgOffer(ctx.orgId, id);
       for (const [space, spaceId] of Object.entries(spaces)) {
         // A team space is reached by the offer, a personal one derives it through the default
         // team space, where its owner may run.
-        const reaches = offer !== null;
+        const reaches = offered;
         const pkg = {
           id,
           type: "skill",

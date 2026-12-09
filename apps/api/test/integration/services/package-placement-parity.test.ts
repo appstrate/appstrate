@@ -38,7 +38,7 @@ import { beforeEach, describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { eq, sql } from "drizzle-orm";
-import { orgPackageOffers, packages, spacePackages } from "@appstrate/db/schema";
+import { packages } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { grepFiles, REPO_ROOT } from "../../helpers/source-grep.ts";
@@ -100,7 +100,7 @@ describe("the four statements of PLACED answer the same, cell for cell", () => {
   for (const source of SOURCES) {
     for (const { label: homeLabel, here } of HOMES) {
       for (const { label: rowLabel, row } of ROWS) {
-        for (const { label: offerLabel, offer } of OFFERS) {
+        for (const { label: offerLabel, offered } of OFFERS) {
           it(`${source} / ${homeLabel} / ${rowLabel} / ${offerLabel}`, async () => {
             const id = `@placement/${source}`;
             const system = source === "system";
@@ -114,13 +114,12 @@ describe("the four statements of PLACED answer the same, cell for cell", () => {
               draftManifest: { name: id, version: "0.1.0", type: "agent" },
             });
             if (row) await seedPackageShare(ctx.defaultSpaceId, id);
-            if (offer) await seedOrgOffer(ctx.orgId, id);
+            if (offered) await seedOrgOffer(ctx.orgId, id);
 
             // The rule itself, spelled out once here so the four forms are
             // compared against the RULE and not merely against each other —
             // four statements agreeing on the same wrong answer is the failure
             // a parity test between them cannot see.
-            const offered = offer !== null;
             const expected = system || (here && !system) || row || offered;
 
             const fromSql = await sqlSaysPlaced(ctx.defaultSpaceId, id);
@@ -160,33 +159,18 @@ describe("the four statements of PLACED answer the same, cell for cell", () => {
     });
     const spaceOf = await seedSpaceKinds(ctx);
 
-    for (const { label, offer } of OFFERS) {
-      if (offer === null) continue;
-      // A fresh cell: the door below leaves rows behind it.
-      await db.delete(spacePackages).where(eq(spacePackages.packageId, id));
-      await db.delete(orgPackageOffers).where(eq(orgPackageOffers.packageId, id));
-      await seedOrgOffer(ctx.orgId, id);
-      const placed = await placedSpaceIds(ctx.orgId, id);
-      for (const [kind, spaceId] of Object.entries(spaceOf) as [SpaceKind, string][]) {
-        // A team space by the offer; a personal one through the default team space, where its
-        // owner may run and the package is active.
-        const placedHere = true;
-        expect({
-          label,
-          kind,
-          fromSql: await sqlSaysPlaced(spaceId, id),
-          fromQuery: await isPackageReadableInSpace(spaceId, id),
-          fromMemory: placementGrantsRead({ homeSpaceId: elsewhere }, placed, new Set([spaceId])),
-          fromDoor: await doorSaysPlaced(spaceId, id),
-        }).toEqual({
-          label,
-          kind,
-          fromSql: placedHere,
-          fromQuery: placedHere,
-          fromMemory: placedHere,
-          fromDoor: placedHere,
-        });
-      }
+    await seedOrgOffer(ctx.orgId, id);
+    const placed = await placedSpaceIds(ctx.orgId, id);
+    for (const [kind, spaceId] of Object.entries(spaceOf) as [SpaceKind, string][]) {
+      // A team space by the offer; a personal one through the default team space, where its
+      // owner may run and the package is active.
+      expect({
+        kind,
+        fromSql: await sqlSaysPlaced(spaceId, id),
+        fromQuery: await isPackageReadableInSpace(spaceId, id),
+        fromMemory: placementGrantsRead({ homeSpaceId: elsewhere }, placed, new Set([spaceId])),
+        fromDoor: await doorSaysPlaced(spaceId, id),
+      }).toEqual({ kind, fromSql: true, fromQuery: true, fromMemory: true, fromDoor: true });
     }
   });
 

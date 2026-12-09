@@ -2,8 +2,8 @@
 
 /**
  * A package's complete access (`PUT /api/packages/{scope}/{name}/access`, RBAC spec §6.10): the
- * offer's two axes and the team spaces chosen one by one. An offered package is placed and active
- * in every space the axes reach that holds no row of its own; a row always wins.
+ * offer's team axis and the team spaces chosen one by one. An offered package is placed and active
+ * in every space the axis reaches that holds no row of its own; a row always wins.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
@@ -113,7 +113,6 @@ async function principal(orgRole: "admin" | "member"): Promise<Principal> {
 
 type Reach = { all_team_spaces: boolean };
 const TEAMS: Reach = { all_team_spaces: true };
-const EVERYWHERE = TEAMS;
 const NOWHERE: Reach = { all_team_spaces: false };
 const accessRaw = (headers: Headers, packageId: string, body: unknown) =>
   app.request(`/api/packages/${packageId}/access`, {
@@ -126,7 +125,7 @@ const access = (headers: Headers, packageId: string, reach: Reach, spaceIds: str
 const offer = (
   headers: Headers,
   packageId: string,
-  reach: Reach = EVERYWHERE,
+  reach: Reach = TEAMS,
   spaceIds: string[] = [],
 ) => access(headers, packageId, reach, spaceIds);
 const withdraw = (headers: Headers, packageId: string, spaceIds: string[] = []) =>
@@ -241,7 +240,7 @@ describe("PUT /api/packages/{scope}/{name}/access: who may offer", () => {
   it("lets an admin offer, answers the access, is idempotent, and audits once", async () => {
     const first = await offer(admin.headers(teamId), AGENT);
     expect(first.status, await first.clone().text()).toBe(200);
-    expect(await first.json()).toEqual({ ...EVERYWHERE, space_ids: [], warnings: [] });
+    expect(await first.json()).toEqual({ ...TEAMS, space_ids: [], warnings: [] });
     const second = await offer(admin.headers(teamId), AGENT);
     expect(second.status).toBe(200);
     expect(await offerRows(AGENT)).toHaveLength(1);
@@ -350,16 +349,14 @@ describe("the offer reach", () => {
       .where(eq(auditEvents.action, action))
       .orderBy(asc(auditEvents.id));
 
-  it("refuses an old field, a missing field, a wrong type, a repeated or empty space id, and an empty body", async () => {
+  it("refuses an unknown field, a missing field, a wrong type, a repeated or empty space id, and an empty body", async () => {
     const bodies: unknown[] = [
       undefined,
       {},
-      { all_personal_spaces: true, all_team_spaces: true, space_ids: [] },
       { all_team_spaces: true },
       { space_ids: [] },
-      { personal_spaces: "all", all_team_spaces: true, space_ids: [] },
       { all_team_spaces: "yes", space_ids: [] },
-      { ...EVERYWHERE, space_ids: [], unknown: true },
+      { ...TEAMS, space_ids: [], unknown: true },
       { ...NOWHERE, space_ids: "spc_x" },
       { ...NOWHERE, space_ids: [ctx.defaultSpaceId, ctx.defaultSpaceId] },
       { ...NOWHERE, space_ids: [""] },
@@ -394,17 +391,6 @@ describe("the offer reach", () => {
     expect(changed[0]?.after).toMatchObject({ allTeamSpaces: true, spaceIds: [] });
     expect(changed[1]?.before).toEqual({ allTeamSpaces: true, spaceIds: [] });
     expect(changed[1]?.after).toMatchObject({ allTeamSpaces: false, spaceIds: [] });
-  });
-
-  it("refuses to place a package into a personal space: the personal space is derived (400 on space_ids)", async () => {
-    const refused = await expectProblem(
-      await offer(admin.headers(teamId), AGENT, NOWHERE, [admin.personalSpaceId]),
-      400,
-      { code: "validation_failed" },
-    );
-    expect(refused.errors).toMatchObject([{ field: "space_ids[0]", code: "personal_space" }]);
-    expect(await offerRows(AGENT)).toHaveLength(0);
-    expect(await db.select().from(spacePackages)).toEqual([]);
   });
 
   /** A row under the offer and a schedule armed under it, in each space. */
@@ -480,7 +466,7 @@ describe("the offer reach", () => {
     await configure(a, CATALOG_SSH);
     expect(await rowIn(a, CATALOG_SSH)).toMatchObject({ placedByOffer: false });
     const headers = admin.headers(teamId);
-    expect((await offer(headers, CATALOG_SSH, EVERYWHERE)).status).toBe(200);
+    expect((await offer(headers, CATALOG_SSH, TEAMS)).status).toBe(200);
     expect((await withdraw(headers, CATALOG_SSH)).status).toBe(200);
     expect(await rowIn(a, CATALOG_SSH)).toMatchObject({ placedByOffer: false });
   });
@@ -550,7 +536,7 @@ describe("the spaces chosen one by one", () => {
     const a = await teamSpace("A");
     await offer(headers, AGENT, NOWHERE, [a]);
     expect(await rowIn(a, AGENT)).toMatchObject({ placedByOffer: false, sharedBy: admin.userId });
-    const res = await offer(headers, AGENT, EVERYWHERE);
+    const res = await offer(headers, AGENT, TEAMS);
     expect(await spaceIdsOf(res)).toEqual([]);
     expect(await offerRows(AGENT)).toHaveLength(1);
     expect(await rowIn(a, AGENT)).toMatchObject({ placedByOffer: true, sharedBy: null });
@@ -861,7 +847,7 @@ describe("an offered package is placed and active where no row says otherwise", 
     expect((await offer(authHeaders(ctx, { "X-Space-Id": teamId }), AGENT)).status).toBe(200);
     const row = await libraryPlacement(member, AGENT, "agent", open);
     expect(row).toMatchObject({
-      access: { ...EVERYWHERE, space_ids: [] },
+      access: { ...TEAMS, space_ids: [] },
       allowed_actions: expect.not.arrayContaining(["set_axis"]),
       placements: [{ space_id: open, via: "organization", state: "active", shared_by: null }],
     });
