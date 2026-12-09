@@ -1817,7 +1817,7 @@
   "reach.narrowing.schedules": "Les planifications qui en dépendent dans ces espaces seront désactivées.",
   "reach.narrowing.teams_one": "L'accès sera retiré de {{count}} espace d'équipe.",
   "reach.narrowing.teams_other": "L'accès sera retiré de {{count}} espaces d'équipe.",
-  "reach.team.title": "Dans les espaces d'équipe",
+  "reach.team.label": "Dans les espaces d'équipe",
   "reach.mode.all": "Toute l'organisation",
   "reach.mode.chosen": "Espaces choisis",
   "reach.mode.ownSpace": "{{space}} uniquement",

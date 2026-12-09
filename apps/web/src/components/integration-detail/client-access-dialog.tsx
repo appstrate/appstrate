@@ -152,7 +152,6 @@ export function ClientAccessForm({
     >
       <ReachEditor
         team={{
-          title: t("reach.team.title"),
           modes: {
             value: reachMode(draft),
             onChange: (mode) => onDraftChange(accessAfterMode(draft, stored, mode, teamSpaceIds)),

@@ -104,7 +104,6 @@ export function AudienceReach({
   return (
     <ReachEditor
       team={{
-        title: t("reach.team.title"),
         // A package the deployment activates everywhere takes no offer: its spaces alone.
         modes: plan.offerShown
           ? {

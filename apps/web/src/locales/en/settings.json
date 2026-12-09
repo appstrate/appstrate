@@ -1817,7 +1817,7 @@
   "reach.narrowing.schedules": "Schedules that depend on it in those spaces will be disabled.",
   "reach.narrowing.teams_one": "Access will be removed from {{count}} team space.",
   "reach.narrowing.teams_other": "Access will be removed from {{count}} team spaces.",
-  "reach.team.title": "In team spaces",
+  "reach.team.label": "In team spaces",
   "reach.mode.all": "The whole organization",
   "reach.mode.chosen": "Chosen spaces",
   "reach.mode.ownSpace": "{{space}} only",

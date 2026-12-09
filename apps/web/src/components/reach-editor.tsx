@@ -56,7 +56,6 @@ interface ReachModes {
 }
 
 interface ReachTeam {
-  title?: string;
   /** Absent: the list alone, a subject whose access the editor does not choose. */
   modes?: ReachModes;
   /** Under « Toute l'organisation » the caller ticks and locks what it covers. */
@@ -130,7 +129,6 @@ function ReachRowItem({
 }
 
 function TeamAxis({
-  title,
   modes,
   rows,
   onToggle,
@@ -140,7 +138,6 @@ function TeamAxis({
   testId,
 }: ReachTeam) {
   const { t } = useTranslation(["settings", "common"]);
-  const titleId = useId();
   const [query, setQuery] = useState("");
   // « Espaces choisis » picked with nothing ticked yet, or after the last tick went: the access
   // still stands as `own`, the list stays open. A subject with no reach of its own is never there.
@@ -178,18 +175,12 @@ function TeamAxis({
   return (
     <>
       <section className="flex flex-col gap-2">
-        {title && (
-          <h3 id={titleId} className="text-sm font-medium">
-            {title}
-          </h3>
-        )}
         <div className="flex flex-col gap-3">
           {modes && mode && (
             <ModeChoice
               modes={modes}
               mode={mode}
               disabled={disabled}
-              labelledBy={title ? titleId : undefined}
               testId={testId}
               onPick={(next) => {
                 setPicked(next === "chosen");
@@ -234,14 +225,12 @@ function ModeChoice({
   modes,
   mode,
   disabled,
-  labelledBy,
   testId,
   onPick,
 }: {
   modes: ReachModes;
   mode: ReachMode;
   disabled: boolean;
-  labelledBy?: string;
   testId: string;
   onPick: (mode: ReachMode) => void;
 }) {
@@ -266,8 +255,7 @@ function ModeChoice({
   const locked = disabled || !modes.onChange;
   return (
     <RadioGroup
-      aria-labelledby={labelledBy}
-      aria-label={labelledBy ? undefined : t("reach.team.title")}
+      aria-label={t("reach.team.label")}
       className="flex flex-col gap-2"
       value={mode}
       onValueChange={(next) => onPick(next as ReachMode)}

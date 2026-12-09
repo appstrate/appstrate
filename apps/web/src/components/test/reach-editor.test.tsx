@@ -142,10 +142,10 @@ describe("ReachEditor team modes", () => {
     expect(controls(frozen).get("pick-axis")?.disabled).toBe(true);
   });
 
-  it("names the chosen list and, without a title, the modes", () => {
+  it("names the chosen list and the modes", () => {
     const out = html(base);
     expect(out).toContain(`aria-label="${t("reach.mode.chosen")}"`);
-    expect(out).toContain(`aria-label="${t("reach.team.title")}"`);
+    expect(out).toContain(`aria-label="${t("reach.team.label")}"`);
   });
 
   it("is the list alone for a caller without modes", () => {
