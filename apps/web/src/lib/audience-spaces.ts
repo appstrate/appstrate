@@ -19,6 +19,7 @@ import {
   sameAccess,
   type ReachAccess,
   type ReachAxes,
+  type ReachMode,
 } from "./reach-axes";
 
 type AudienceRow = Pick<
@@ -259,3 +260,30 @@ export function audiencePlan(
 }
 
 export type AudiencePlan = ReturnType<typeof audiencePlan>;
+
+/**
+ * Where the team spaces stand: the offer, else the spaces beyond the home the package runs or waits
+ * in, else its home alone.
+ */
+export function packageMode(plan: Pick<AudiencePlan, "chosen" | "rows">): ReachMode {
+  if (plan.chosen.all_team_spaces) return "all";
+  return plan.rows.some((row) => !row.home && row.checked) ? "chosen" : "own";
+}
+
+/**
+ * The edits « {home} uniquement » makes once the team axis is off: each team space beyond the home
+ * that holds the package, switched on or off, loses it where the reader may remove it; one still
+ * running it is switched off otherwise.
+ */
+export function homeOnlyEdits(rows: readonly AudienceSpaceRow[]): {
+  removals: string[];
+  offs: string[];
+} {
+  const beyond = rows.filter((row) => !row.home);
+  return {
+    removals: beyond
+      .filter((row) => row.removable && (row.checked || row.after === "off"))
+      .map((row) => row.id),
+    offs: beyond.filter((row) => row.checked && !row.removable && row.verb).map((row) => row.id),
+  };
+}

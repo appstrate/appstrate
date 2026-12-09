@@ -18,17 +18,19 @@ import {
   reachesEverySpace,
 } from "../../lib/integration-clients";
 import {
-  accessAfterAxis,
+  accessAfterMode,
   accessAfterToggle,
   chosenSpaceRow,
+  reachMode,
   sameAccess,
   type ReachAccess,
 } from "../../lib/reach-axes";
+import { spaceLabel } from "../../lib/space-label";
 import { useIntegrationHome, type IntegrationHome } from "./use-integration-home";
 
 /**
  * « Gérer l'accès… » of one OAuth client: the personal spaces (none or all) and the team spaces
- * (every one, ticked and locked, or those chosen) it serves, its integration's owner space first in
+ * (its integration's home alone, the whole organization, or those chosen) it serves, its integration's owner space first in
  * its section, ticked and locked (none for a platform integration), saved as one `PUT .../access` and
  * confirmed first when it narrows. Both axes of the organization are
  * `org-integrations:configure`'s; the chosen team spaces are the integration's governor's alone.
@@ -102,6 +104,10 @@ export function ClientAccessForm({
     disabled: true,
     owner: true,
   });
+  const homeSpace = team ?? personal;
+  const ownLabel = homeSpace
+    ? t("reach.mode.ownSpace", { space: spaceLabel(homeSpace, t) })
+    : t("reach.summary.homeOnly");
   const teamSpaces = targets.filter((space) => space.id !== home);
   const teamSpaceIds = teamSpaces.map((space) => space.id);
   const stored = client.access;
@@ -170,11 +176,15 @@ export function ClientAccessForm({
         }}
         team={{
           title: t("reach.team.title"),
-          all: draft.all_team_spaces,
-          onAllChange: configuresOrg
-            ? (all) => onDraftChange(accessAfterAxis(draft, stored, all, teamSpaceIds))
-            : undefined,
-          allHelp: t("integration.clients.accessDialog.allTeamsSummary"),
+          modes: {
+            value: reachMode(draft),
+            onChange: (mode) => onDraftChange(accessAfterMode(draft, stored, mode, teamSpaceIds)),
+            // No home to fall back on: the client serves no space of its own.
+            own: noHome ? undefined : { label: ownLabel },
+            allHelp: t("integration.clients.accessDialog.allTeamsSummary"),
+            // Both axes are the organization's.
+            allLocked: !configuresOrg,
+          },
           loading: isLoading,
           disabled: setAccess.isPending,
           note: (defaultLocked || reachesNoSpace) && (

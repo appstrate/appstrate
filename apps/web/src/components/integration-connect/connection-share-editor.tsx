@@ -25,9 +25,10 @@ import {
 } from "../../lib/connection-audience";
 import { AudienceLine, AudienceStack } from "./connection-audience";
 import {
-  accessAfterAxis,
+  accessAfterMode,
   accessAfterToggle,
   chosenSpaceRow,
+  reachMode,
   sameAccess,
   type TeamReachAccess,
 } from "../../lib/reach-axes";
@@ -264,10 +265,11 @@ export function ConnectionShareEditor({
 
 /**
  * The owner's popover body: the draft on the reach editor, then « Enregistrer », which hands the
- * whole access to `onSave`. Under « Tous les espaces d'équipe » every team space is ticked and
- * locked; leaving it ticks the stored choices and the team spaces the owner may share into, and a
- * space it may not share into and does not hold stays unticked and disabled. The caller holds the
- * draft.
+ * whole access to `onSave`: « Vous uniquement », « Toute l'organisation » (every team space, the
+ * axis only an organization administrator turns on for an org-scoped connection) or « Espaces
+ * choisis ». Leaving the axis for the chosen spaces ticks the stored choices and the team spaces the
+ * owner may share into; a space it may not share into and does not hold stays unticked and
+ * disabled. The caller holds the draft.
  */
 export function ConnectionAccessForm({
   connectionId,
@@ -298,6 +300,8 @@ export function ConnectionAccessForm({
 }) {
   const { t, i18n } = useTranslation(["settings", "common"]);
   const lng = i18n.resolvedLanguage ?? i18n.language;
+  // Leaving a stored axis takes no right: coming back to it restores what is stored.
+  const allLocked = !canShareAllTeamSpaces && !stored.all_team_spaces;
   // A stored share stays editable: withdrawing it, or keeping it, adds nothing.
   const refusedOf = (spaceId: string) =>
     !shareableSpaceIds.includes(spaceId) && !stored.space_ids.includes(spaceId);
@@ -306,13 +310,18 @@ export function ConnectionAccessForm({
       <p className="text-muted-foreground text-xs">{t("integration.connection.share.help")}</p>
       <ReachEditor
         team={{
-          all: draft.all_team_spaces,
-          // Leaving a stored axis takes no right: coming back to it restores what is stored.
-          onAllChange:
-            canShareAllTeamSpaces || stored.all_team_spaces
-              ? (all) => onDraftChange(accessAfterAxis(draft, stored, all, shareableSpaceIds))
-              : undefined,
-          allHelp: t("integration.connection.share.allSummary"),
+          modes: {
+            value: reachMode(draft),
+            onChange: (mode) =>
+              onDraftChange(accessAfterMode(draft, stored, mode, shareableSpaceIds)),
+            own: { label: t("integration.connection.share.none") },
+            allHelp: t(
+              allLocked
+                ? "integration.connection.share.allReserved"
+                : "integration.connection.share.allSummary",
+            ),
+            allLocked,
+          },
           rows: targets.map((space) => {
             // Under the axis the connection is shared there whatever the owner may add.
             const refused = !draft.all_team_spaces && refusedOf(space.id);

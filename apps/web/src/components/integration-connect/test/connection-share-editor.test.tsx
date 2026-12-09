@@ -105,8 +105,10 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
     expect([...found.keys()].filter((id) => id.startsWith(`${PICKER}-s`))).toHaveLength(2);
   });
 
-  it("only offers organization consent when the server allows it", () => {
-    expect(controls({ ...base, canShareAllTeamSpaces: false }).has(`${PICKER}-all`)).toBe(false);
+  it("only offers « Toute l'organisation » when the server allows it, and says who may", () => {
+    const refused = { ...base, canShareAllTeamSpaces: false };
+    expect(controls(refused).get(`${PICKER}-all`)?.disabled).toBe(true);
+    expect(controls(base).get(`${PICKER}-all`)?.disabled).toBeFalsy();
     expect(controls({ ...base, pending: true }).get(`${PICKER}-axis`)?.disabled).toBe(true);
   });
 
@@ -127,15 +129,14 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
     );
   });
 
-  it("ticks and locks every space while the stored team axis covers them all", () => {
+  it("stands on « Toute l'organisation » while the stored team axis covers every space, the list hidden", () => {
     const found = controls({
       ...base,
       access: { all_team_spaces: true, space_ids: [] },
       sharedSpaceIds: [HERE, "spc_other"],
     });
     expect(found.get(`${PICKER}-axis`)?.value).toBe("all");
-    for (const id of [HERE, "spc_other"])
-      expect(found.get(`${PICKER}-${id}`)).toMatchObject({ checked: true, disabled: true });
+    for (const id of [HERE, "spc_other"]) expect(found.has(`${PICKER}-${id}`)).toBe(false);
   });
 
   it("leaves removing a space enabled under a lock: the owner's edits ignore it", () => {
@@ -206,20 +207,30 @@ describe("ConnectionAccessForm — the owner's draft", () => {
   const choose = (tree: Map<string, TestIdProps>, axis: string) =>
     (tree.get(`${PICKER}-axis`)?.onValueChange as (value: string) => void)(axis);
 
-  it("empties the chosen list under « Tous les espaces d'équipe »", () => {
+  it("empties the chosen list under « Toute l'organisation », and under « Vous uniquement »", () => {
     const { tree, drafts } = form();
     choose(tree, "all");
-    expect(drafts).toEqual([{ all_team_spaces: true, space_ids: [] }]);
+    choose(tree, "own");
+    expect(drafts).toEqual([
+      { all_team_spaces: true, space_ids: [] },
+      { all_team_spaces: false, space_ids: [] },
+    ]);
   });
 
-  it("ticks and locks every space under the axis, with no refusal and nothing a tick can write", () => {
+  it("stands on « Vous uniquement » with nothing shared, its list hidden; « Espaces choisis » leaves the draft as it stands", () => {
+    const none = { all_team_spaces: false, space_ids: [] };
+    const { tree, drafts } = form({ stored: none, draft: none });
+    expect(tree.get(`${PICKER}-axis`)?.value).toBe("own");
+    expect(tree.has(`${PICKER}-${HERE}`)).toBe(false);
+    choose(tree, "chosen");
+    expect(drafts).toEqual([none]);
+  });
+
+  it("hides the spaces under the axis, with no refusal", () => {
     const axis = { all_team_spaces: true, space_ids: [] };
-    const { tree, drafts } = form({ stored: STORED, draft: axis, shareableSpaceIds: [HERE] });
-    for (const id of [HERE, "spc_other"])
-      expect(tree.get(`${PICKER}-${id}`)).toMatchObject({ checked: true, disabled: true });
+    const { tree } = form({ stored: STORED, draft: axis, shareableSpaceIds: [HERE] });
+    for (const id of [HERE, "spc_other"]) expect(tree.has(`${PICKER}-${id}`)).toBe(false);
     expect(formHtml({ draft: axis, shareableSpaceIds: [HERE] })).not.toContain(REASON);
-    (tree.get(`${PICKER}-spc_other`)?.onCheckedChange as (v: boolean) => void)(false);
-    expect(drafts.every((draft) => draft.space_ids.length === 0)).toBe(true);
   });
 
   it("leaving a stored axis ticks every team space it reached", () => {
@@ -254,7 +265,11 @@ describe("ConnectionAccessForm — the owner's draft", () => {
     expect(stuck.tree.get(`${PICKER}-axis`)?.disabled).toBeFalsy();
     choose(stuck.tree, "chosen");
     expect(stuck.drafts).toEqual([{ all_team_spaces: false, space_ids: [HERE, "spc_other"] }]);
-    expect(form({ canShareAllTeamSpaces: false }).tree.get(`${PICKER}-axis`)).toBeUndefined();
+    const refused = form({ canShareAllTeamSpaces: false }).tree;
+    expect(refused.get(`${PICKER}-all`)?.disabled).toBe(true);
+    expect(formHtml({ canShareAllTeamSpaces: false })).toContain(
+      i18n.t("settings:integration.connection.share.allReserved"),
+    );
   });
 
   it("states the draft with a space ticked", () => {
@@ -322,12 +337,12 @@ describe("ConnectionAccessForm — the people the draft reaches", () => {
     );
 
   it("names and stacks who each space holds, an open one counted like any other", () => {
-    const out = html({ all_team_spaces: false, space_ids: [] }, AUDIENCE);
+    const out = html({ all_team_spaces: false, space_ids: ["spc_other"] }, AUDIENCE);
     expect(out).toContain("Alice, Bob et 2 autres");
     expect(out).toContain("Alice, Bob et 1 autre");
     expect(out).not.toContain("Tous les membres de l'organisation");
-    // One stack per space row, Alice first in each; nothing under the list for an empty draft.
-    expect(out.match(/font-semibold">A<\/span>/g)?.length).toBe(2);
+    // One stack per space row, Alice first in each, and the draft's own under the list.
+    expect(out.match(/font-semibold">A<\/span>/g)?.length).toBe(3);
   });
 
   it("counts the draft's people once and names those the owner may see", () => {

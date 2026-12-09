@@ -3,12 +3,15 @@
 import { describe, expect, it } from "bun:test";
 import {
   accessAfterAxis,
+  accessAfterMode,
+  reachMode,
   accessAfterToggle,
   chosenSpaceRow,
   chosenWhenTeamAxisOff,
   sameAccess,
   type ReachAccess,
   type SubjectAccess,
+  type TeamReachAccess,
 } from "../reach-axes.ts";
 
 describe("sameAccess", () => {
@@ -120,5 +123,36 @@ describe("chosenSpaceRow", () => {
     expect(chosenSpaceRow(chosen, "b")).toEqual({ checked: false, disabled: false });
     const all: SubjectAccess = { all_team_spaces: true, space_ids: [] };
     expect(chosenSpaceRow(all, "b")).toEqual({ checked: true, disabled: true });
+  });
+});
+
+describe("reachMode / accessAfterMode", () => {
+  const OWN: TeamReachAccess = { all_team_spaces: false, space_ids: [] };
+  const AXIS: TeamReachAccess = { all_team_spaces: true, space_ids: [] };
+  const CHOSEN: TeamReachAccess = { all_team_spaces: false, space_ids: ["spc_a"] };
+  const TEAMS = ["spc_a", "spc_b"];
+
+  it("reads the axis, else the chosen spaces, else none beyond its own", () => {
+    expect(reachMode(AXIS)).toBe("all");
+    expect(reachMode(CHOSEN)).toBe("chosen");
+    expect(reachMode(OWN)).toBe("own");
+  });
+
+  it("its own reach drops the axis and every chosen space", () => {
+    expect(accessAfterMode(CHOSEN, CHOSEN, "own", TEAMS)).toEqual(OWN);
+    expect(accessAfterMode(AXIS, AXIS, "own", TEAMS)).toEqual(OWN);
+  });
+
+  it("« Toute l'organisation » is the axis, nothing chosen", () => {
+    expect(accessAfterMode(CHOSEN, CHOSEN, "all", TEAMS)).toEqual(AXIS);
+  });
+
+  it("« Espaces choisis » leaves the axis for what is stored, and changes nothing from its own", () => {
+    expect(accessAfterMode(AXIS, AXIS, "chosen", TEAMS)).toEqual({
+      all_team_spaces: false,
+      space_ids: TEAMS,
+    });
+    expect(accessAfterMode(AXIS, CHOSEN, "chosen", TEAMS)).toEqual(CHOSEN);
+    expect(accessAfterMode(OWN, CHOSEN, "chosen", TEAMS)).toEqual(OWN);
   });
 });
