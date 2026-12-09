@@ -454,8 +454,8 @@ export const packageHomeSpaceSchema = z
 
 /**
  * Body of `POST /api/packages/{scope}/{name}/shares` (RBAC spec §6.10): a
- * team space the sharer reaches. A personal space takes no share
- * (`personal_space_takes_offers_only`).
+ * team space the sharer reaches. A personal space takes no share (400 on `space_ids`): it derives
+ * what its owner's teams use.
  */
 export const sharePackageSchema = z
   .object({
@@ -2237,9 +2237,10 @@ export function createPackagesRouter() {
 
   // --- A package's complete access (RBAC spec §6.10) ---
   //
-  // The body is the whole state (RFC 9110 PUT): the offer's two axes and the team spaces chosen one
-  // by one. Changing an axis takes an owner/admin session (`callerMayOffer`) plus `<type>:share` in
-  // the home of a homed package; changing the chosen spaces takes `<type>:share` in the home.
+  // The body is the whole state (RFC 9110 PUT): the offer to every team space and the team spaces
+  // chosen one by one. Changing the offer takes an owner/admin session (`callerMayOffer`) plus
+  // `<type>:share` in the home of a homed package; changing the chosen spaces takes `<type>:share`
+  // in the home.
   // Idempotent.
 
   router.put(`/${SCOPED_PACKAGE_ROUTE}/access`, async (c) => {

@@ -125,7 +125,6 @@ function registerPlatformClients(): void {
 
 interface Descriptor {
   client_ref: string;
-  all_personal_spaces: boolean;
   all_team_spaces: boolean;
   client_id: string;
   system_client_ref: string | null;
@@ -168,9 +167,7 @@ describe("platform OAuth client adoption", () => {
       headers: spaceJson,
       body: JSON.stringify({
         ...(typeof ref === "string" ? { system_client_ref: ref } : (ref as object)),
-        ...(reach === "everywhere"
-          ? { access: { all_personal_spaces: true, all_team_spaces: true, space_ids: [] } }
-          : {}),
+        ...(reach === "everywhere" ? { access: { all_team_spaces: true, space_ids: [] } } : {}),
       }),
     });
 
@@ -223,7 +220,6 @@ describe("platform OAuth client adoption", () => {
         const row = await rowOf(body.id);
         expect(row).toMatchObject({
           orgId: ctx.orgId,
-          allPersonalSpaces: everywhere,
           allTeamSpaces: everywhere,
           integrationId: GMAIL,
           authKey: "google",
@@ -424,12 +420,11 @@ describe("platform OAuth client adoption", () => {
       const otherSpace = await seedSpace({ orgId: ctx.orgId, name: "Elsewhere" });
       const otherOrg = await createTestContext({ orgSlug: "otherorg" });
       const owner = {
-        "home-only": { orgId: ctx.orgId, allPersonalSpaces: false, allTeamSpaces: false },
-        "whole-org": { orgId: ctx.orgId, allPersonalSpaces: true, allTeamSpaces: true },
-        "chosen-elsewhere": { orgId: ctx.orgId, allPersonalSpaces: false, allTeamSpaces: false },
+        "home-only": { orgId: ctx.orgId, allTeamSpaces: false },
+        "whole-org": { orgId: ctx.orgId, allTeamSpaces: true },
+        "chosen-elsewhere": { orgId: ctx.orgId, allTeamSpaces: false },
         "other-org": {
           orgId: otherOrg.orgId,
-          allPersonalSpaces: true,
           allTeamSpaces: true,
         },
       }[where];

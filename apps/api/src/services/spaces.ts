@@ -24,15 +24,10 @@ import { runWorkspaceDeletionJobs } from "./run-workspace-storage.ts";
 import { packageStorageDeletionJobs } from "./package-storage-deletion.ts";
 import {
   clientsFollowingSweptHome,
-  lockClientsLeavingConvertedSpace,
   recordClientsSweptHome,
-  withdrawClientsFromConvertedSpace,
   type ClientSweptHome,
-  type ConvertedSpaceWithdrawal,
 } from "./oauth-clients.ts";
 import { isPlacedElsewhere, normalizeHomeRow } from "./package-placement.ts";
-import { retractOffersFromSpaces } from "./package-org-offers.ts";
-import { removeScheduleJobs } from "./scheduler.ts";
 import { countInProgressRuns } from "./state/runs.ts";
 import {
   nothingUnshared,
@@ -523,13 +518,8 @@ export async function ensurePersonalSpaceFor(orgId: string, userId: string): Pro
  * administrative takeover of an active member's private workspace, which §3.6
  * exists to refuse.
  *
- * A team space is outside the reach of an offer that takes no team space
- * (`all_team_spaces = false`, RBAC spec §6.10), so the space loses what stood on
- * such an offer, in the same transaction (`retractOffersFromSpaces`);
- * a real share and a system package's own row stay. A client reaching it
- * through `all_personal_spaces` alone stops reaching it, and the admin pins and
- * org defaults there drop the connections it minted, as its deletion would drop
- * them: nothing is refused on their account.
+ * An orphaned personal space derives nothing, so converting it only widens what reaches it:
+ * offers and clients that reach every team space now reach it, and nothing is withdrawn.
  *
  * The 404-vs-409 decision belongs to {@link assertSpaceAdminAct}, which the
  * route applies first; the refusals here are the in-transaction backstop, taken
@@ -541,17 +531,10 @@ export async function ensurePersonalSpaceFor(orgId: string, userId: string): Pro
 export async function convertPersonalSpaceToTeam(
   orgId: string,
   spaceId: string,
-): Promise<{
-  space: SpaceRow;
-  retractedPackageIds: string[];
-  disabledScheduleIds: string[];
-  withdrawal: ConvertedSpaceWithdrawal;
-}> {
-  const result = await db.transaction(async (tx) => {
-    // The header order of `oauth-clients.ts`: the clients it withdraws and their governance, then
-    // the space row, "no key update": it excludes every reader and writer of the owner and the
+): Promise<{ space: SpaceRow }> {
+  return db.transaction(async (tx) => {
+    // The space row, "no key update": it excludes every reader and writer of the owner and the
     // orphan stamp (they take "share" or stronger), not a foreign key's insert.
-    const withdrawing = await lockClientsLeavingConvertedSpace(tx, orgId, spaceId);
     const [current] = await tx
       .select({
         id: spaces.id,
@@ -578,18 +561,8 @@ export async function convertPersonalSpaceToTeam(
       .set({ ownerUserId: null, orphanedAt: null, updatedAt: new Date() })
       .where(eq(spaces.id, spaceId))
       .returning();
-    // The connections, then the `space_packages` rows: the header's last two steps.
-    const withdrawal = await withdrawClientsFromConvertedSpace(tx, orgId, spaceId, withdrawing);
-    const retracted = await retractOffersFromSpaces(tx, orgId, eq(spaces.id, spaceId));
-    return {
-      space: space!,
-      retractedPackageIds: retracted.packageIds,
-      disabledScheduleIds: [...retracted.disabledScheduleIds, ...withdrawal.disabledScheduleIds],
-      withdrawal,
-    };
+    return { space: space! };
   });
-  await removeScheduleJobs(result.disabledScheduleIds);
-  return result;
 }
 
 /** How long an orphaned personal space is kept before the sweeper empties it. */

@@ -1,56 +1,75 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** PLACEMENT (RBAC spec §6.9, §6.10): homed here, a row here, the deployment's, or an offer's. */
+/** PLACEMENT (RBAC spec §6.9, §6.10): the deployment's, homed here, reached, or a row of the space's own. */
 
-import { and, asc, eq, exists, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { orgPackageOffers, packages, schedules, spacePackages, spaces } from "@appstrate/db/schema";
 import { lockOrganizationRow, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import { disableSchedules } from "./schedules-naming-connection.ts";
-import { reachesKind, reachesSpaceSql, SPACE_KINDS, type ReachAxes } from "./space-reach.ts";
+import { activeInTeamSql } from "./package-activation.ts";
+import { reachesSpaceSql } from "./space-reach.ts";
 
-/** Does `a` reach a kind of space `b` does not? Offers are compared kind by kind. */
-export function offerReachesBeyond(a: ReachAxes | null, b: ReachAxes | null): boolean {
-  return SPACE_KINDS.some(
-    (kind) => a !== null && reachesKind(a, kind) && !(b !== null && reachesKind(b, kind)),
-  );
-}
+/** A space id: a value, a column, or SQL of the outer query. */
+export type SpaceRef = string | AnyPgColumn | SQL;
 
-/** Does an offer of `packageId` (default: the outer row) reach `spaceId`? A correlated EXISTS. */
-export function offerReachesSpaceSql(
-  spaceId: string | AnyPgColumn,
-  packageId: string | AnyPgColumn = packages.id,
-) {
+const offerSpace = alias(spaces, "offer_space");
+
+/** Is the outer package offered to the organization of the space `spaceId`? Correlated. */
+function offeredToSql(spaceId: SpaceRef) {
   return exists(
     db
       .select({ one: sql`1` })
       .from(orgPackageOffers)
-      .where(
-        and(
-          eq(orgPackageOffers.packageId, packageId),
-          reachesSpaceSql(spaceId, {
-            org: orgPackageOffers.orgId,
-            personal: orgPackageOffers.allPersonalSpaces,
-            team: orgPackageOffers.allTeamSpaces,
-          }),
-        ),
-      ),
+      .innerJoin(offerSpace, eq(offerSpace.orgId, orgPackageOffers.orgId))
+      .where(and(eq(orgPackageOffers.packageId, packages.id), eq(offerSpace.id, spaceId))),
   );
 }
 
-export async function listOrgOffers(
+/**
+ * Does the outer package reach the space `spaceId`? A team space: the offer to its organization
+ * exists. A personal space: the package is active in a team space of its owner who may run there
+ * (`derived`, off inside that step so the rule does not recurse). Correlated; needs the outer
+ * `packages`.
+ */
+export function packageReachesSpaceSql(spaceId: SpaceRef, { derived = true } = {}) {
+  return reachesSpaceSql(spaceId, {
+    org: sql`(SELECT reach_org.org_id FROM ${spaces} reach_org WHERE reach_org.id = ${spaceId})`,
+    team: offeredToSql(spaceId),
+    ...(derived ? { personalVia: activeInTeamSql } : {}),
+  });
+}
+
+/**
+ * THE definition of "placed in the space": shipped with the deployment, homed there, reached, or a
+ * row of the space's own that is not a decision (`placed_by_offer`). Correlated; needs the outer
+ * `packages`; no join of `space_packages` is required.
+ */
+export function placedSql(spaceId: SpaceRef, { derived = true } = {}) {
+  return or(
+    eq(packages.source, "system"),
+    eq(packages.homeSpaceId, spaceId),
+    packageReachesSpaceSql(spaceId, { derived }),
+    exists(
+      db
+        .select({ one: sql`1` })
+        .from(spacePackages)
+        .where(and(placementRowJoin(packages.id, spaceId), eq(spacePackages.placedByOffer, false))),
+    ),
+  )!;
+}
+
+/** The packages offered to `orgId`, among `packageIds` when given. */
+export async function listOfferedPackageIds(
   orgId: string,
   packageIds?: readonly string[],
   executor: DbOrTx = db,
-): Promise<Map<string, ReachAxes>> {
-  if (packageIds?.length === 0) return new Map();
+): Promise<Set<string>> {
+  if (packageIds?.length === 0) return new Set();
   const rows = await executor
-    .select({
-      packageId: orgPackageOffers.packageId,
-      allPersonalSpaces: orgPackageOffers.allPersonalSpaces,
-      allTeamSpaces: orgPackageOffers.allTeamSpaces,
-    })
+    .select({ packageId: orgPackageOffers.packageId })
     .from(orgPackageOffers)
     .where(
       and(
@@ -58,23 +77,34 @@ export async function listOrgOffers(
         packageIds ? inArray(orgPackageOffers.packageId, [...packageIds]) : undefined,
       ),
     );
-  return new Map<string, ReachAxes>(rows.map(({ packageId, ...offer }) => [packageId, offer]));
+  return new Set(rows.map((row) => row.packageId));
 }
 
-export async function listOffersReachingSpace(
-  spaceId: string,
+/**
+ * Of `packageIds`, those that reach each space of `spaceIds`, in one query: the one loader behind
+ * every in-memory `offerReachesHere`. A space reaching none of them is absent.
+ */
+export async function reachesHereFor(
   packageIds: readonly string[],
+  spaceIds: readonly string[],
   executor: DbOrTx = db,
-): Promise<Set<string>> {
-  if (packageIds.length === 0) return new Set();
+): Promise<Map<string, Set<string>>> {
+  const reached = new Map<string, Set<string>>();
+  if (packageIds.length === 0 || spaceIds.length === 0) return reached;
   const rows = await executor
-    .select({ id: packages.id })
+    .select({ packageId: packages.id, spaceId: spaces.id })
     .from(packages)
-    .where(and(inArray(packages.id, [...packageIds]), offerReachesSpaceSql(spaceId)));
-  return new Set(rows.map((row) => row.id));
+    .innerJoin(spaces, inArray(spaces.id, [...spaceIds]))
+    .where(and(inArray(packages.id, [...packageIds]), packageReachesSpaceSql(spaces.id)));
+  for (const row of rows) {
+    const set = reached.get(row.spaceId) ?? new Set<string>();
+    set.add(row.packageId);
+    reached.set(row.spaceId, set);
+  }
+  return reached;
 }
 
-/** The spaces of `orgId` the package is placed in beyond its home and the deployment. */
+/** The spaces of `orgId` the package is placed in (the home and the deployment's included). */
 export async function placedSpaceIds(
   orgId: string,
   packageId: string,
@@ -83,45 +113,20 @@ export async function placedSpaceIds(
   const rows = await executor
     .select({ id: spaces.id })
     .from(spaces)
-    .where(
-      and(
-        eq(spaces.orgId, orgId),
-        or(
-          offerReachesSpaceSql(spaces.id, packageId),
-          exists(
-            executor
-              .select({ one: sql`1` })
-              .from(spacePackages)
-              .where(placementRowJoin(packageId, spaces.id)),
-          ),
-        ),
-      ),
-    );
+    .innerJoin(packages, eq(packages.id, packageId))
+    .where(and(eq(spaces.orgId, orgId), placedSql(spaces.id)));
   return rows.map((row) => row.id);
-}
-
-/**
- * Is the package placed in `spaceId`? Needs a LEFT JOIN of `spacePackages` on
- * {@link placementRowJoin}; org and shadow filters are the caller's.
- */
-export function placementReadFilter(spaceId: string | AnyPgColumn) {
-  return or(
-    eq(packages.source, "system"),
-    isNotNull(spacePackages.packageId),
-    eq(packages.homeSpaceId, spaceId),
-    offerReachesSpaceSql(spaceId),
-  );
 }
 
 /**
  * The ON clause of every placement-aware join: `(this package, THIS space)`; without the space it
  * means "placed anywhere" (`package-placement-parity.test.ts`). `spaceId` may be a column.
  */
-export function placementRowJoin(packageId: string | AnyPgColumn, spaceId: string | AnyPgColumn) {
+export function placementRowJoin(packageId: string | AnyPgColumn, spaceId: SpaceRef) {
   return and(eq(spacePackages.packageId, packageId), eq(spacePackages.spaceId, spaceId));
 }
 
-/** Placed in a space other than `exceptSpaceId`, or offered? Then the sweeper re-homes it. */
+/** Placed (a row that is not a decision) in a space other than `exceptSpaceId`, or offered? Then the sweeper re-homes it. */
 export async function isPlacedElsewhere(
   tx: DbOrTx,
   params: { orgId: string; packageId: string; exceptSpaceId: string },
@@ -130,10 +135,16 @@ export async function isPlacedElsewhere(
   const [row] = await tx
     .select({ spaceId: spacePackages.spaceId })
     .from(spacePackages)
-    .where(and(eq(spacePackages.packageId, packageId), ne(spacePackages.spaceId, exceptSpaceId)))
+    .where(
+      and(
+        eq(spacePackages.packageId, packageId),
+        ne(spacePackages.spaceId, exceptSpaceId),
+        eq(spacePackages.placedByOffer, false),
+      ),
+    )
     .limit(1);
   if (row) return true;
-  return (await listOrgOffers(orgId, [packageId], tx)).has(packageId);
+  return (await listOfferedPackageIds(orgId, [packageId], tx)).has(packageId);
 }
 
 /**
@@ -177,9 +188,8 @@ export async function normalizeHomeRow(tx: Tx, packageId: string, homeSpaceId: s
 
 /**
  * Withdraw `packageId` from `spaceIds`, the reach read under the organization row lock (shared):
- * where an offer still reaches a space its row becomes an offer row (state kept, schedules armed);
- * with `keepUnreached`, a team space's own row the offer does not reach stays (a personal space
- * takes the offer only); elsewhere {@link withdrawPlacementPairs}.
+ * where the package is still reached a row becomes an offer row (state kept, schedules armed);
+ * with `keepUnreached`, a team space's own row stays; elsewhere {@link withdrawPlacementPairs}.
  */
 export async function withdrawPlacement(
   tx: Tx,
@@ -202,10 +212,11 @@ export async function withdrawPlacement(
   const targets = await tx
     .select({
       id: spaces.id,
-      reached: sql<boolean>`${offerReachesSpaceSql(spaces.id, packageId)}`,
+      reached: sql<boolean>`${packageReachesSpaceSql(spaces.id)}`,
       keepable,
     })
     .from(spaces)
+    .innerJoin(packages, eq(packages.id, packageId))
     .where(inArray(spaces.id, [...spaceIds]));
   const offerSpaceIds = targets.filter((space) => space.reached).map((space) => space.id);
   const keptSpaceIds = targets

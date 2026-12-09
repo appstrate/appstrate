@@ -20,18 +20,7 @@ function teamAxisAlone<T extends z.ZodType<{ all_team_spaces: boolean; space_ids
   });
 }
 
-/** A package's or an OAuth client's whole access, the complete `PUT …/access` body. */
+/** The whole access of a package, an OAuth client or a connection: the complete `PUT …/access` body. */
 export const reachAccessSchema = teamAxisAlone(
-  z
-    .object({
-      all_personal_spaces: z.boolean(),
-      all_team_spaces: z.boolean(),
-      space_ids: spaceIdsSchema,
-    })
-    .strict(),
-);
-
-/** The whole access of a connection: the team axis or the spaces chosen one by one. */
-export const teamReachAccessSchema = teamAxisAlone(
   z.object({ all_team_spaces: z.boolean(), space_ids: spaceIdsSchema }).strict(),
 );

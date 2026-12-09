@@ -53,7 +53,7 @@ import {
   reachDiff,
   sameAccess,
   spaceCoveredByAxis,
-  type TeamReachAccess,
+  type ReachAccess,
 } from "./space-reach.ts";
 import { recordAudit, recordAuditFromContext } from "./audit.ts";
 
@@ -356,8 +356,8 @@ export interface ConnectionAccessChange {
   orgId: string;
   /** The connection's own space, `null` for an org-scoped row: where the change is recorded. */
   homeSpaceId: string | null;
-  before: TeamReachAccess;
-  after: TeamReachAccess;
+  before: ReachAccess;
+  after: ReachAccess;
   /** False when the access was already as asked: nothing was written. */
   changed: boolean;
   /** Spaces the connection stopped serving, and those it began to serve. */
@@ -381,7 +381,7 @@ function difference(a: readonly string[], b: readonly string[]): string[] {
  * ({@link forgetConnectionsInSpaces}). With the flag off, a share the credential cannot name stays.
  */
 export async function setConnectionAccess(
-  input: EditInput & { access: TeamReachAccess },
+  input: EditInput & { access: ReachAccess },
 ): Promise<ConnectionAccessChange> {
   const { caller, connectionId } = input;
   const requested = normalizeAccess(input.access);

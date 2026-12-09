@@ -64,7 +64,7 @@ interface Availability {
   via: string;
   state: string;
   shared_by: { user_id: string; name: string } | null;
-  access: { all_personal_spaces: boolean; all_team_spaces: boolean; space_ids: string[] };
+  access: { all_team_spaces: boolean; space_ids: string[] };
   org_offerable: boolean;
   active_by_default: boolean;
 }
@@ -83,7 +83,7 @@ async function read(as: TestContext, id: string) {
     packages: {
       integration: {
         id: string;
-        access: { all_personal_spaces: boolean; all_team_spaces: boolean; space_ids: string[] };
+        access: { all_team_spaces: boolean; space_ids: string[] };
         org_offerable: boolean;
         active_by_default: boolean;
         placements: {
@@ -136,7 +136,7 @@ describe("GET /api/integrations/{packageId} — availability", () => {
     expect(a).toMatchObject({
       via: "home",
       shared_by: null,
-      access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
+      access: { all_team_spaces: false, space_ids: [] },
     });
   });
 
@@ -156,7 +156,7 @@ describe("GET /api/integrations/{packageId} — availability", () => {
     expect(a).toMatchObject({
       via: "organization",
       state: "active",
-      access: { all_personal_spaces: true, all_team_spaces: true, space_ids: [] },
+      access: { all_team_spaces: true, space_ids: [] },
     });
   });
 
@@ -166,15 +166,11 @@ describe("GET /api/integrations/{packageId} — availability", () => {
     expect(a).toMatchObject({ via: "home", state: "inactive" });
   });
 
-  it("reads `shared` for a row an offer no longer explains, as the detail route's own placement rule does", async () => {
+  it("answers 404 for a row an offer no longer explains: it places nothing", async () => {
     // `placed_by_offer` row left behind after the offer was withdrawn.
     await seedSpacePackage(ctx.defaultSpaceId, OFFERED, { enabled: true, placedByOffer: true });
-    const a = await read(ctx, OFFERED);
-    expect(a).toMatchObject({
-      via: "shared",
-      state: "active",
-      access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
-    });
+    const res = await app.request(`/api/integrations/${OFFERED}`, { headers: authHeaders(ctx) });
+    expect(res.status).toBe(404);
   });
 
   it("404s on an integration homed in another space and placed nowhere else", async () => {

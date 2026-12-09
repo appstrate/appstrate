@@ -6,17 +6,10 @@ import type { ReachAxes, SpaceKind } from "../../src/services/space-reach.ts";
 import { memberContext, type TestContext } from "./auth.ts";
 import { seedSpace } from "./seed.ts";
 
-/** No offer, then every reach the two axes allow (both off is no offer at all). */
+/** No offer, then the offer (every team space; a personal space derives from it). */
 export const OFFERS: { label: string; offer: ReachAxes | null }[] = [
   { label: "not offered", offer: null },
-  ...[false, true].flatMap((allPersonalSpaces) =>
-    [false, true]
-      .filter((allTeamSpaces) => allPersonalSpaces || allTeamSpaces)
-      .map((allTeamSpaces) => ({
-        label: `offered personal=${allPersonalSpaces} teams=${allTeamSpaces}`,
-        offer: { allPersonalSpaces, allTeamSpaces },
-      })),
-  ),
+  { label: "offered to every team space", offer: { allTeamSpaces: true } },
 ];
 
 /** One space of each kind: the default (team) space and a member's personal space. */

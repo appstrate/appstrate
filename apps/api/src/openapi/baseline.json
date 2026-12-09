@@ -9334,7 +9334,7 @@
                                   "description": "Owner only: every space whose members may use the connection by an explicit pick, the team axis included — every one, or to a credential bound to a space, that space at most. Absent for anyone else."
                                 },
                                 "access": {
-                                  "$ref": "#/components/schemas/TeamReachAccess",
+                                  "$ref": "#/components/schemas/ReachAccess",
                                   "description": "Owner only: the connection's whole access, as `PUT …/connections/{connectionId}/access` takes it. `space_ids` is empty while `all_team_spaces` is true, and names only the spaces the credential can see. Absent for anyone else."
                                 },
                                 "origin_space_id": {
@@ -9635,7 +9635,7 @@
         "operationId": "createIntegrationOAuthClient",
         "tags": ["Integrations"],
         "summary": "Register a custom OAuth client for an integration auth",
-        "description": "Registers a NEW client for this auth — with its own credentials (BYO-app), or by adopting a client the platform provides (`system_client_ref`, from the auth's `system_clients`), in which case it holds none; the organization adopts a platform client once per auth. A client has no home of its own: it always reaches its integration's home space, and without `access` serves it alone; a platform integration has no home, so its client reaches every space by default, and an `access` reaching no space is refused (400 `validation_failed` on `access`). A chosen space (`access.space_ids`) must be one the caller sees (404 otherwise, as one that does not exist), and is neither the integration's home nor a personal space (400). Repeatable — N clients per auth (model-provider pattern). Reaching every space with no organization default, it becomes the organization default. No space choice is written: a space it reaches resolves its default when read (see the client list's `default`). Rejected for auto-provisioned (client metadata document or DCR) auths. Governed by the integration's governance, whatever space the request names: `integrations:configure` in the integration's home space, or `org-integrations:configure` for a platform integration and for any axis of the organization in `access` (neither is ever granted to an API key). Audited as `integration.oauth_client.created` in the integration's home (the organization for a platform integration).",
+        "description": "Registers a NEW client for this auth — with its own credentials (BYO-app), or by adopting a client the platform provides (`system_client_ref`, from the auth's `system_clients`), in which case it holds none; the organization adopts a platform client once per auth. A client has no home of its own: it always reaches its integration's home space, and without `access` serves it alone; a platform integration has no home, so its client reaches every space by default, and an `access` reaching no space is refused (400 `validation_failed` on `access`). A chosen space (`access.space_ids`) must be one the caller sees (404 otherwise, as one that does not exist), and is neither the integration's home nor a personal space (400 `validation_failed`). Repeatable — N clients per auth (model-provider pattern). Reaching every space with no organization default, it becomes the organization default. No space choice is written: a space it reaches resolves its default when read (see the client list's `default`). Rejected for auto-provisioned (client metadata document or DCR) auths. Governed by the integration's governance, whatever space the request names: `integrations:configure` in the integration's home space, or `org-integrations:configure` for a platform integration and for any axis of the organization in `access` (neither is ever granted to an API key). Audited as `integration.oauth_client.created` in the integration's home (the organization for a platform integration).",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -10112,7 +10112,7 @@
         "operationId": "setIntegrationOAuthClientAccess",
         "tags": ["Integrations"],
         "summary": "Replace an OAuth client's access",
-        "description": "Replaces the whole access of a client, by id, in one transaction (RFC 9110 PUT: every field is required, the body is the complete state): which personal spaces it reaches (`all_personal_spaces`), whether it reaches every team space (`all_team_spaces`) and the team spaces chosen one by one (`space_ids`, sorted and unique). A space added there must be one the caller sees: any other answers 404, as one that does not exist, before anything else is said of it, as a package's `space_ids` does; a seen space is neither the integration's home, always reached, nor a personal space (400, field `spaceId`). A client of a platform integration has no home: an access reaching no space is refused (400 `validation_failed` on `access`). The team axis and the chosen spaces never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on clears every chosen space, those the caller cannot see included. With the flag off, chosen spaces the caller cannot see are outside what the body can say: they stay. Permissions: an axis of the organization on either side (`all_personal_spaces` or `all_team_spaces`, set or removed) requires `org-integrations:configure`; otherwise the integration's governance alone, chosen spaces included (no permission is asked in a space added, only that the caller sees it): `integrations:configure` in the integration's home space, `org-integrations:configure` for a platform integration. Narrowing withdraws: in each space the client stops reaching, the connections it minted stop serving, their shares there are withdrawn, every enabled schedule there naming one of them is disabled, its owner's included (`disabled_reason: connection_unshared`, overrides kept), and they leave their owner's member pins there (an emptied pin is dropped); refused with 409 `connection_pinned` while an admin pin or an org default of such a space names one of them, and a space's choice naming the client is deleted there: widening it back restores none. Reaching every space with no organization default makes it the default; the organization default narrowed is refused with 409 `default_client_in_use` while another client reaches every space, and otherwise stops being the default. No space choice is written: a space's default is resolved when read (see the client list's `default`). Its connections serve only where it reaches. Auto-provisioned (DCR) clients reach every space and are rejected with 400. Idempotent: an identical body writes and audits nothing. Audited as `integration.oauth_client.access_changed` in the integration's home, the organization for a platform integration (`after.leftSpaceIds`, `after.enteredSpaceIds`, `after.disabledScheduleIds` when schedules were disabled), and as `integration.oauth_client.space_entered` / `space_left` in each space it enters or leaves. Answers the access as stored; `space_ids` names only the spaces the caller can see. A client reaching no space the caller sees answers 404, as one that does not exist, except to an organization administrator (`org-integrations:configure`), who sees every client of the organization: a client of a platform integration left reaching no space stays theirs to fix or delete.",
+        "description": "Replaces the whole access of a client, by id, in one transaction (RFC 9110 PUT: every field is required, the body is the complete state): whether it reaches every team space (`all_team_spaces`) and the team spaces chosen one by one (`space_ids`, sorted and unique). A space added there must be one the caller sees: any other answers 404, as one that does not exist, before anything else is said of it, as a package's `space_ids` does; a seen space is neither the integration's home, always reached, nor a personal space (400, field `spaceId`). A client of a platform integration has no home: an access reaching no space is refused (400 `validation_failed` on `access`). The team axis and the chosen spaces never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on clears every chosen space, those the caller cannot see included. With the flag off, chosen spaces the caller cannot see are outside what the body can say: they stay. A personal space is never listed: it is derived, reached when a team space where its owner may run agents is reached. Permissions: the team axis of the organization on either side (`all_team_spaces`, set or removed) requires `org-integrations:configure`; otherwise the integration's governance alone, chosen spaces included (no permission is asked in a space added, only that the caller sees it): `integrations:configure` in the integration's home space, `org-integrations:configure` for a platform integration. Narrowing withdraws: in each space the client stops reaching, the connections it minted stop serving, their shares there are withdrawn, every enabled schedule there naming one of them is disabled, its owner's included (`disabled_reason: connection_unshared`, overrides kept), and they leave their owner's member pins there (an emptied pin is dropped); refused with 409 `connection_pinned` while an admin pin or an org default of such a space names one of them, and a space's choice naming the client is deleted there: widening it back restores none. Reaching every space with no organization default makes it the default; the organization default narrowed is refused with 409 `default_client_in_use` while another client reaches every space, and otherwise stops being the default. No space choice is written: a space's default is resolved when read (see the client list's `default`). Its connections serve only where it reaches. Auto-provisioned (DCR) clients reach every space and are rejected with 400. Idempotent: an identical body writes and audits nothing. Audited as `integration.oauth_client.access_changed` in the integration's home, the organization for a platform integration (`after.leftSpaceIds`, `after.enteredSpaceIds`, `after.disabledScheduleIds` when schedules were disabled), and as `integration.oauth_client.space_entered` / `space_left` in each space it enters or leaves. Answers the access as stored; `space_ids` names only the spaces the caller can see. A client reaching no space the caller sees answers 404, as one that does not exist, except to an organization administrator (`org-integrations:configure`), who sees every client of the organization: a client of a platform integration left reaching no space stays theirs to fix or delete.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -10732,7 +10732,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "`system_client_unavailable`: the client adopts a platform client this deployment no longer provides. `personal_space_takes_offers_only`: the integration is a deployment catalog entry that no offer of the organization brings to this personal space (never for `client_ref: null`).",
+            "description": "`system_client_unavailable`: the client adopts a platform client this deployment no longer provides.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -10954,7 +10954,7 @@
                       "description": "Owner only: every space whose members may use the connection by an explicit pick, the team axis included — every one, or to a credential bound to a space, that space at most. Absent for anyone else."
                     },
                     "access": {
-                      "$ref": "#/components/schemas/TeamReachAccess",
+                      "$ref": "#/components/schemas/ReachAccess",
                       "description": "Owner only: the connection's whole access, as `PUT …/connections/{connectionId}/access` takes it. `space_ids` is empty while `all_team_spaces` is true, and names only the spaces the credential can see. Absent for anyone else."
                     },
                     "origin_space_id": {
@@ -11756,7 +11756,7 @@
                           "description": "Owner only: every space whose members may use the connection by an explicit pick, the team axis included — every one, or to a credential bound to a space, that space at most. Absent for anyone else."
                         },
                         "access": {
-                          "$ref": "#/components/schemas/TeamReachAccess",
+                          "$ref": "#/components/schemas/ReachAccess",
                           "description": "Owner only: the connection's whole access, as `PUT …/connections/{connectionId}/access` takes it. `space_ids` is empty while `all_team_spaces` is true, and names only the spaces the credential can see. Absent for anyone else."
                         },
                         "origin_space_id": {
@@ -12128,7 +12128,7 @@
                             "description": "Owner only: every space whose members may use the connection by an explicit pick, the team axis included — every one, or to a credential bound to a space, that space at most. Absent for anyone else."
                           },
                           "access": {
-                            "$ref": "#/components/schemas/TeamReachAccess",
+                            "$ref": "#/components/schemas/ReachAccess",
                             "description": "Owner only: the connection's whole access, as `PUT …/connections/{connectionId}/access` takes it. `space_ids` is empty while `all_team_spaces` is true, and names only the spaces the credential can see. Absent for anyone else."
                           },
                           "origin_space_id": {
@@ -12388,7 +12388,7 @@
                       "description": "Owner only: every space whose members may use the connection by an explicit pick, the team axis included — every one, or to a credential bound to a space, that space at most. Absent for anyone else."
                     },
                     "access": {
-                      "$ref": "#/components/schemas/TeamReachAccess",
+                      "$ref": "#/components/schemas/ReachAccess",
                       "description": "Owner only: the connection's whole access, as `PUT …/connections/{connectionId}/access` takes it. `space_ids` is empty while `all_team_spaces` is true, and names only the spaces the credential can see. Absent for anyone else."
                     },
                     "origin_space_id": {
@@ -12484,13 +12484,13 @@
     },
     "/api/integrations/{packageId}/connections/{connectionId}/access": {
       "put": {
-        "description": "Owner only. Replaces the whole access of the connection in one transaction (RFC 9110 PUT: both fields are required, the body is the complete state): `all_team_spaces` or the team spaces shared one by one (`space_ids`, sorted and unique). The two never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on withdraws every share, those the credential cannot name included. With the flag off, a share the credential cannot name, such as one in a space outside its binding, is outside what the body can say and stays. Turning `all_team_spaces` on requires an org-scoped member connection, a user principal, the organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling: it reaches every current team space and every future one (including personal spaces converted to teams). Turning it off narrows the owner's own consent and needs none of these: it leaves only `space_ids`. Each space added to `space_ids` needs what `PUT .../shares/{spaceId}` needs (a team space of the organization the owner reaches and the connection can serve, integrations:connect there, and integrations:configure where the integration blocks user connections). A space the change stops serving is refused with 409 `connection_pinned` while an admin pin or an org default of it names the connection; other actors' enabled schedules of that space naming it are disabled (`disabled_reason: connection_unshared`, jobs removed), and so are the owner's own, with the connection dropped from the owner's member pins there, when the owner's own use no longer reaches it there either. Personal spaces stay isolated. Idempotent: an identical body writes and audits nothing. Audited as `integration.connection.access_changed` in the connection's own space, or in the organization for an org-scoped connection (`after.leftSpaceIds`, `after.enteredSpaceIds`, and `after.disabledScheduleIds` when schedules were disabled), plus one `integration.connection.space_entered` / `space_left` in each space it began or stopped serving. Policy changes serialize on the organization row. Answers the access as stored; `space_ids` names only the spaces the credential can see.",
+        "description": "Owner only. Replaces the whole access of the connection in one transaction (RFC 9110 PUT: both fields are required, the body is the complete state): `all_team_spaces` or the team spaces shared one by one (`space_ids`, sorted and unique). The two never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on withdraws every share, those the credential cannot name included. With the flag off, a share the credential cannot name, such as one in a space outside its binding, is outside what the body can say and stays. Turning `all_team_spaces` on requires an org-scoped member connection, a user principal, the organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling: it reaches every current team space and every future one (including personal spaces converted to teams). Turning it off narrows the owner's own consent and needs none of these: it leaves only `space_ids`. Each space added to `space_ids` needs what `PUT .../shares/{spaceId}` needs (a team space of the organization the owner reaches and the connection can serve, integrations:connect there, and integrations:configure where the integration blocks user connections). A space the change stops serving is refused with 409 `connection_pinned` while an admin pin or an org default of it names the connection; other actors' enabled schedules of that space naming it are disabled (`disabled_reason: connection_unshared`, jobs removed), and so are the owner's own, with the connection dropped from the owner's member pins there, when the owner's own use no longer reaches it there either. A connection never reaches a personal space through a team it is shared with: personal spaces stay isolated. Idempotent: an identical body writes and audits nothing. Audited as `integration.connection.access_changed` in the connection's own space, or in the organization for an org-scoped connection (`after.leftSpaceIds`, `after.enteredSpaceIds`, and `after.disabledScheduleIds` when schedules were disabled), plus one `integration.connection.space_entered` / `space_left` in each space it began or stopped serving. Policy changes serialize on the organization row. Answers the access as stored; `space_ids` names only the spaces the credential can see.",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TeamReachAccess"
+                "$ref": "#/components/schemas/ReachAccess"
               }
             }
           }
@@ -12509,7 +12509,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TeamReachAccess"
+                  "$ref": "#/components/schemas/ReachAccess"
                 }
               }
             }
@@ -13000,7 +13000,7 @@
                                   "description": "Owner only: every space whose members may use the connection by an explicit pick, the team axis included — every one, or to a credential bound to a space, that space at most. Absent for anyone else."
                                 },
                                 "access": {
-                                  "$ref": "#/components/schemas/TeamReachAccess",
+                                  "$ref": "#/components/schemas/ReachAccess",
                                   "description": "Owner only: the connection's whole access, as `PUT …/connections/{connectionId}/access` takes it. `space_ids` is empty while `all_team_spaces` is true, and names only the spaces the credential can see. Absent for anyone else."
                                 },
                                 "origin_space_id": {
@@ -14117,7 +14117,7 @@
         },
         "tags": ["Integrations"],
         "summary": "Set the organization default OAuth client of an integration auth",
-        "description": "Flags a manual client reaching every space (`access.all_personal_spaces` and `access.all_team_spaces` true) the organization default, which every space that has not chosen its own default inherits. The default cannot be cleared. Any other `client_ref` is a 400. Returns the refreshed client list. Requires `org-integrations:configure`, which is never granted to an API key.",
+        "description": "Flags a manual client reaching every space (`access.all_team_spaces` true) the organization default, which every space that has not chosen its own default inherits. The default cannot be cleared. Any other `client_ref` is a 400. Returns the refreshed client list. Requires `org-integrations:configure`, which is never granted to an API key.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -20458,7 +20458,7 @@
         },
         "tags": ["Organizations"],
         "summary": "Change member role",
-        "description": "Change a member's role. Owners can manage every other member, owners included, and are the only ones who may assign `owner` or change an owner's role; admins can manage guests and members and assign `guest`, `member` or `admin`. Nobody changes their own role. The caller is judged on their current role in the organization. Granting `owner` or changing an owner's role requires a dashboard session — any token (API key, OAuth/MCP client, CLI) is refused with 403 even when its user is an owner. The member's own role in their personal space (`setMemberPersonalSpaceRole`) is dropped by a promotion to owner or admin (audited as `personalSpaceRoleCleared`) and kept otherwise. Packages offered to personal spaces (`all_personal_spaces`) are unaffected: an offer's reach does not depend on a member's role.",
+        "description": "Change a member's role. Owners can manage every other member, owners included, and are the only ones who may assign `owner` or change an owner's role; admins can manage guests and members and assign `guest`, `member` or `admin`. Nobody changes their own role. The caller is judged on their current role in the organization. Granting `owner` or changing an owner's role requires a dashboard session — any token (API key, OAuth/MCP client, CLI) is refused with 403 even when its user is an owner. The member's own role in their personal space (`setMemberPersonalSpaceRole`) is dropped by a promotion to owner or admin (audited as `personalSpaceRoleCleared`) and kept otherwise. What the member's personal space derives from the teams follows their space roles, never their organization role alone, except that an owner or admin holds every team space.",
         "parameters": [
           {
             "name": "orgId",
@@ -22248,7 +22248,7 @@
                                   "description": "Whether the row belongs to the organization or to one space, fixed when it is created. `org`: a member's own connection; it serves its owner in each space its minting OAuth client reaches, and other members where it is shared (`all_team_spaces` or one share per space), always within that reach. `space`: owned by an end user or created by a delegated credential (API key, third-party token): it lives in `spaceId` alone."
                                 },
                                 "access": {
-                                  "$ref": "#/components/schemas/TeamReachAccess",
+                                  "$ref": "#/components/schemas/ReachAccess",
                                   "description": "Owner only: the connection's whole access, as `PUT …/connections/{connectionId}/access` takes it. `space_ids` is empty while `all_team_spaces` is true, and names only the spaces the credential can see. Absent for anyone else."
                                 },
                                 "shared_spaces": {
@@ -22380,13 +22380,13 @@
     },
     "/api/me/connections/{connectionId}/access": {
       "put": {
-        "description": "Owner only. Replaces the whole access of the connection in one transaction (RFC 9110 PUT: both fields are required, the body is the complete state): `all_team_spaces` or the team spaces shared one by one (`space_ids`, sorted and unique). The two never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on withdraws every share, those the credential cannot name included. With the flag off, a share the credential cannot name, such as one in a space outside its binding, is outside what the body can say and stays. Turning `all_team_spaces` on requires an org-scoped member connection, a user principal, the organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling: it reaches every current team space and every future one (including personal spaces converted to teams). Turning it off narrows the owner's own consent and needs none of these: it leaves only `space_ids`. Each space added to `space_ids` needs what `PUT .../shares/{spaceId}` needs (a team space of the organization the owner reaches and the connection can serve, integrations:connect there, and integrations:configure where the integration blocks user connections). A space the change stops serving is refused with 409 `connection_pinned` while an admin pin or an org default of it names the connection; other actors' enabled schedules of that space naming it are disabled (`disabled_reason: connection_unshared`, jobs removed), and so are the owner's own, with the connection dropped from the owner's member pins there, when the owner's own use no longer reaches it there either. Personal spaces stay isolated. Idempotent: an identical body writes and audits nothing. Audited as `integration.connection.access_changed` in the connection's own space, or in the organization for an org-scoped connection (`after.leftSpaceIds`, `after.enteredSpaceIds`, and `after.disabledScheduleIds` when schedules were disabled), plus one `integration.connection.space_entered` / `space_left` in each space it began or stopped serving. Policy changes serialize on the organization row. Answers the access as stored; `space_ids` names only the spaces the credential can see.",
+        "description": "Owner only. Replaces the whole access of the connection in one transaction (RFC 9110 PUT: both fields are required, the body is the complete state): `all_team_spaces` or the team spaces shared one by one (`space_ids`, sorted and unique). The two never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on withdraws every share, those the credential cannot name included. With the flag off, a share the credential cannot name, such as one in a space outside its binding, is outside what the body can say and stays. Turning `all_team_spaces` on requires an org-scoped member connection, a user principal, the organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling: it reaches every current team space and every future one (including personal spaces converted to teams). Turning it off narrows the owner's own consent and needs none of these: it leaves only `space_ids`. Each space added to `space_ids` needs what `PUT .../shares/{spaceId}` needs (a team space of the organization the owner reaches and the connection can serve, integrations:connect there, and integrations:configure where the integration blocks user connections). A space the change stops serving is refused with 409 `connection_pinned` while an admin pin or an org default of it names the connection; other actors' enabled schedules of that space naming it are disabled (`disabled_reason: connection_unshared`, jobs removed), and so are the owner's own, with the connection dropped from the owner's member pins there, when the owner's own use no longer reaches it there either. A connection never reaches a personal space through a team it is shared with: personal spaces stay isolated. Idempotent: an identical body writes and audits nothing. Audited as `integration.connection.access_changed` in the connection's own space, or in the organization for an org-scoped connection (`after.leftSpaceIds`, `after.enteredSpaceIds`, and `after.disabledScheduleIds` when schedules were disabled), plus one `integration.connection.space_entered` / `space_left` in each space it began or stopped serving. Policy changes serialize on the organization row. Answers the access as stored; `space_ids` names only the spaces the credential can see.",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TeamReachAccess"
+                "$ref": "#/components/schemas/ReachAccess"
               }
             }
           }
@@ -22405,7 +22405,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TeamReachAccess"
+                  "$ref": "#/components/schemas/ReachAccess"
                 }
               }
             }
@@ -23175,7 +23175,7 @@
                       "description": "Owner only: every space whose members may use the connection by an explicit pick, the team axis included — every one, or to a credential bound to a space, that space at most. Absent for anyone else."
                     },
                     "access": {
-                      "$ref": "#/components/schemas/TeamReachAccess",
+                      "$ref": "#/components/schemas/ReachAccess",
                       "description": "Owner only: the connection's whole access, as `PUT …/connections/{connectionId}/access` takes it. `space_ids` is empty while `all_team_spaces` is true, and names only the spaces the credential can see. Absent for anyone else."
                     },
                     "origin_space_id": {
@@ -30892,7 +30892,7 @@
         "operationId": "sharePackage",
         "tags": ["Packages"],
         "summary": "Share a package with a team space",
-        "description": "Place the package in a space outside its home — one `space_packages` row, the same placement `POST /api/spaces/{id}/packages` creates when it activates a package that is not there yet. The row lands switched ON when the caller holds the type's activation grant in the target and OFF otherwise: the package runs with the target's credentials, so its members switch it on themselves through `POST /api/spaces/{id}/packages`. Requires the package type's `share` permission in the package's home space; `share` is carried by the `admin` and `builder` presets and by no API key. The target is a team space the caller can reach (`spaceId`). A PERSONAL space is never a target: `409 personal_space_takes_offers_only` (a personal space receives packages only through the organization offer, `PUT …/access`; another member's personal space still answers 404). Sharing a package with the space it already lives in is `409 share_target_is_home`. While the offer has `all_team_spaces`, every team space is reached by the axis and none is added alone: `409 space_covered_by_axis` (turn the axis off with `PUT …/access` to choose spaces one by one). EVERY target requires the package to have a published version (`409 package_has_no_version`): outside its home a package runs its latest published version, so a placement with nothing published places nothing runnable. A share landing ON is an activation: the row it creates is audited `package.activated` as the activation door audits one. Idempotent: sharing the same pair twice answers 201 with the same entry and leaves an existing row's state as it stands. `warnings[]` follows `ActivationWarnings`: an AGENT whose row is ON in the target, when the caller may activate there (the row's state alone is not enough: a recipient may have switched it on themselves), carries, in `warnings[]`, each integration it declares that is not active there (`code: integration_not_active`, `required` saying whether a launch there is refused until it is activated, or starts without it): the share activates nothing else — the remedy is `POST /api/spaces/{id}/packages` with the integration's `packageId`.",
+        "description": "Place the package in a space outside its home — one `space_packages` row, the same placement `POST /api/spaces/{id}/packages` creates when it activates a package that is not there yet. The row lands switched ON when the caller holds the type's activation grant in the target and OFF otherwise: the package runs with the target's credentials, so its members switch it on themselves through `POST /api/spaces/{id}/packages`. Requires the package type's `share` permission in the package's home space; `share` is carried by the `admin` and `builder` presets and by no API key. The target is a team space the caller can reach (`spaceId`). A PERSONAL space is never a target: `400 validation_failed` on `spaceId` (a personal space has what its owner's teams use; another member's personal space still answers 404). Sharing a package with the space it already lives in is `409 share_target_is_home`. While the offer has `all_team_spaces`, every team space is reached by the axis and none is added alone: `409 space_covered_by_axis` (turn the axis off with `PUT …/access` to choose spaces one by one). EVERY target requires the package to have a published version (`409 package_has_no_version`): outside its home a package runs its latest published version, so a placement with nothing published places nothing runnable. A share landing ON is an activation: the row it creates is audited `package.activated` as the activation door audits one. Idempotent: sharing the same pair twice answers 201 with the same entry and leaves an existing row's state as it stands. `warnings[]` follows `ActivationWarnings`: an AGENT whose row is ON in the target, when the caller may activate there (the row's state alone is not enough: a recipient may have switched it on themselves), carries, in `warnings[]`, each integration it declares that is not active there (`code: integration_not_active`, `required` saying whether a launch there is refused until it is activated, or starts without it): the share activates nothing else — the remedy is `POST /api/spaces/{id}/packages` with the integration's `packageId`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -30917,7 +30917,7 @@
                 "properties": {
                   "spaceId": {
                     "type": "string",
-                    "description": "Team space id (`spc_…`) the caller can reach. A personal space is `409 personal_space_takes_offers_only`: it receives packages through the organization offer (`PUT …/access`) only."
+                    "description": "Team space id (`spc_…`) the caller can reach. A personal space is `400 validation_failed`: it has what its owner's teams use."
                   }
                 },
                 "additionalProperties": false
@@ -30964,7 +30964,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "The target space is the package's own home (`share_target_is_home`), the target is a personal space (`personal_space_takes_offers_only`), the package has no published version to place (`package_has_no_version` — publish one, then share), or the offer's team axis already reaches every team space (`space_covered_by_axis`). RFC 9457 problem+json.",
+            "description": "The target space is the package's own home (`share_target_is_home`), the package has no published version to place (`package_has_no_version` — publish one, then share), or the offer's team axis already reaches every team space (`space_covered_by_axis`). RFC 9457 problem+json.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -31036,7 +31036,7 @@
         "operationId": "setPackageAccess",
         "tags": ["Packages"],
         "summary": "Set a package's complete access",
-        "description": "Replace the package's whole access in one transaction (RFC 9110 PUT: every field is required, the body is the complete state). Three parts: `all_personal_spaces` and `all_team_spaces`, the two axes of the offer to the organization (every personal space, every team space, present and future), and `space_ids`, the team spaces chosen one by one (unique, in any order, never the home; the answer lists them by id). The team axis and the chosen spaces never stand together: `space_ids` must be empty while `all_team_spaces` is true (`400 validation_failed` on `space_ids` otherwise). An offer places and activates the package in every space it reaches that holds no `space_packages` row of its own; a space's own row always wins, so a space keeps the package off with an `enabled = false` row. With both axes `false` there is no offer. The explicit placements outside the home (rows not placed by the offer) become exactly `space_ids`: a space added is placed as `POST …/shares` places it (ON where the caller may activate there or where the `all_team_spaces` this body turns off ran the package without a row, OFF otherwise; a personal space is `409 personal_space_takes_offers_only`, the home `409 share_target_is_home`, no published version `409 package_has_no_version`), a space removed loses its row (settings with it, its armed schedules disabled with `package_removed`). Turning `all_team_spaces` on makes every explicit placement outside the home an offer row (`placed_by_offer`), its `enabled`, settings and schedules kept, including those in spaces the caller cannot see. Turning an axis off retracts what stood on the offer: the package leaves every space the offer no longer reaches and that holds no placement of its own (rows the offer placed deleted, armed schedules disabled with `package_removed`), while a space listed in `space_ids` keeps it, and a package active by the deployment's default stays where it is, rows and schedules untouched. Every call on a package homed in a space requires the type's `share` permission in that home, checked before the body is read (`403` otherwise, whatever the body); a system package has no home, so every call on it requires the offer rule below. Changing an axis ALSO requires an owner or admin user credential of the organization whose scope ceiling leaves the type's `share`, never a credential confined to spaces; a body that keeps both axes as they stand needs no more than the home's `share`. A package already active by the deployment's default (`active_by_default`) takes no wider offer: `400` when the body would reach a kind of space its offer does not reach; narrowing or removing an existing offer is accepted. Idempotent: a body identical to the current access writes and audits nothing. While the team axis stays off, a placement in a team space the caller cannot see is outside what the body can say: it is kept. `space_ids` of the answer lists only the spaces the caller sees. Answers `200` with the access now in force (`all_personal_spaces`, `all_team_spaces`, `space_ids`) and `warnings[]` (`ActivationWarnings`): for an AGENT, one item per integration it declares whose own offer does not reach every space the agent's offer reaches and that is not active by default (`code: integration_not_offered`), and, for each space added where the row lands ON, the caller may activate and the package did not run before the call (no `all_team_spaces` this body turns off reached it), one item per integration it declares that is not active there (`code: integration_not_active`), as `POST …/shares` answers; `[]` for any other type. Audited as `package.access_changed` in the home space (`before` and `after`: `allPersonalSpaces`, `allTeamSpaces`, `spaceIds`, spaces the caller cannot see included; `after.leftSpaceIds` and `after.enteredSpaceIds`; `after.disabledScheduleIds` when schedules were disabled), plus one `package.space_entered` / `package.space_left` in each space the package began or stopped reaching. A single space is added or withdrawn by `POST …/shares` and `DELETE …/shares/{spaceId}`, both `409 space_covered_by_axis` while `all_team_spaces` is true. An integration homed in a team space also receives `{ all_personal_spaces: true, all_team_spaces: false }` when it gains a `latest` version it did not have (its first stable version, or the first after every stable version was deleted) with no offer and the organization's default personal-space role for members grants `integrations:write` (audited as the platform's act like a body would be, with `after.reason: first_publish_default`, plus `package.space_entered` in each personal space); an offer already set is never overwritten, and a body that removes it sticks as long as a stable version remains.",
+        "description": "Replace the package's whole access in one transaction (RFC 9110 PUT: every field is required, the body is the complete state). Two parts: `all_team_spaces`, the offer to the organization (every team space, present and future), and `space_ids`, the team spaces chosen one by one (unique, in any order, never the home; the answer lists them by id). The team axis and the chosen spaces never stand together: `space_ids` must be empty while `all_team_spaces` is true (`400 validation_failed` on `space_ids` otherwise). An offer places and activates the package in every space it reaches that holds no `space_packages` row of its own; a space's own row always wins, so a space keeps the package off with an `enabled = false` row. With `all_team_spaces` `false` there is no offer. The explicit placements outside the home (rows not placed by the offer) become exactly `space_ids`: a space added is placed as `POST …/shares` places it (ON where the caller may activate there or where the `all_team_spaces` this body turns off ran the package without a row, OFF otherwise; a personal space is `400 validation_failed` on `space_ids`, the home `409 share_target_is_home`, no published version `409 package_has_no_version`), a space removed loses its row (settings with it, its armed schedules disabled with `package_removed`). Turning `all_team_spaces` on makes every explicit placement outside the home an offer row (`placed_by_offer`), its `enabled`, settings and schedules kept, including those in spaces the caller cannot see. Turning the axis off retracts what stood on the offer: the package leaves every space the offer no longer reaches and that holds no placement of its own (rows the offer placed deleted, armed schedules disabled with `package_removed`), while a space listed in `space_ids` keeps it, and a package active by the deployment's default stays where it is, rows and schedules untouched. Every call on a package homed in a space requires the type's `share` permission in that home, checked before the body is read (`403` otherwise, whatever the body); a system package has no home, so every call on it requires the offer rule below. Changing the axis ALSO requires an owner or admin user credential of the organization whose scope ceiling leaves the type's `share`, never a credential confined to spaces; a body that keeps the axis as it stands needs no more than the home's `share`. A package already active by the deployment's default (`active_by_default`) takes no wider offer: `400` when the body would reach a space its offer does not reach; narrowing or removing an existing offer is accepted. Idempotent: a body identical to the current access writes and audits nothing. While the team axis stays off, a placement in a team space the caller cannot see is outside what the body can say: it is kept. `space_ids` of the answer lists only the spaces the caller sees. Answers `200` with the access now in force (`all_team_spaces`, `space_ids`) and `warnings[]` (`ActivationWarnings`): for an AGENT, one item per integration it declares whose own offer does not reach every space the agent's offer reaches and that is not active by default (`code: integration_not_offered`), and, for each space added where the row lands ON, the caller may activate and the package did not run before the call (no `all_team_spaces` this body turns off reached it), one item per integration it declares that is not active there (`code: integration_not_active`), as `POST …/shares` answers; `[]` for any other type. Audited as `package.access_changed` in the home space (`before` and `after`: `allTeamSpaces`, `spaceIds`, spaces the caller cannot see included; `after.leftSpaceIds` and `after.enteredSpaceIds`; `after.disabledScheduleIds` when schedules were disabled), plus one `package.space_entered` / `package.space_left` in each space the package began or stopped reaching. A single space is added or withdrawn by `POST …/shares` and `DELETE …/shares/{spaceId}`, both `409 space_covered_by_axis` while `all_team_spaces` is true.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -31093,7 +31093,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "A space of `space_ids` is the package's home (`share_target_is_home`) or a personal space (`personal_space_takes_offers_only`), or the package has no published version to offer or place (`package_has_no_version` — publish one, then retry). RFC 9457 problem+json.",
+            "description": "A space of `space_ids` is the package's home (`share_target_is_home`), or the package has no published version to offer or place (`package_has_no_version` — publish one, then retry). RFC 9457 problem+json.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -32681,7 +32681,7 @@
         "operationId": "activatePackage",
         "tags": ["Space Packages"],
         "summary": "Activate a package in this space",
-        "description": "Activate a package here — the ONE activation door, for every package type, for a personal space as for a team one. Idempotent: a package that is already active answers `200` with the same body, and one that was switched off comes back with the per-space model, proxy and input settings it kept. Where the package is PLACED here — homed in this space, holding a row here (`POST /api/packages/{scope}/{name}/shares` creates one), or a system package, placed everywhere — the row is switched on. Where it is not, this call places it, but only for a caller holding the package type's `share` permission in the package's HOME space and only when the package has a published version (`409 package_has_no_version`) — `403` without the permission, `404` when the package id is not reachable at all. Without that permission the call only switches on a row that exists, so a placement withdrawn while the call is in flight is refused with `404` rather than recreated. An API key never carries `share`, so it activates only what is already placed. In the caller's OWN personal space the type's activation grant is not required: ownership is the authorization, which is how the owner switches back on a package they switched off there, an offered one included (an offer that reaches the space already activates the package). A PERSONAL space takes only what is homed there, what an offer of the organization reaches there (`PUT /api/packages/{scope}/{name}/access`: every personal space for `all_personal_spaces: true`) and what the platform activates by default: any other package answers `409 personal_space_takes_offers_only`, and the call never places one there. The placement carries no version: the package runs its latest published version, and its draft runs for whoever can write it. Activating an AGENT activates nothing else: each integration it declares that is not active here is a `warnings[]` item of the response (`code: integration_not_active`, `required` saying whether a launch here is refused until it is activated, or starts without it) — activate it with this same call and its `packageId`, or leave the agent on without it.",
+        "description": "Activate a package here — the ONE activation door, for every package type, for a personal space as for a team one. Idempotent: a package that is already active answers `200` with the same body, and one that was switched off comes back with the per-space model, proxy and input settings it kept. Where the package is PLACED here — homed in this space, holding a row here (`POST /api/packages/{scope}/{name}/shares` creates one), or a system package, placed everywhere — the row is switched on. Where it is not, this call places it, but only for a caller holding the package type's `share` permission in the package's HOME space and only when the package has a published version (`409 package_has_no_version`) — `403` without the permission, `404` when the package id is not reachable at all. Without that permission the call only switches on a row that exists, so a placement withdrawn while the call is in flight is refused with `404` rather than recreated. An API key never carries `share`, so it activates only what is already placed. In the caller's OWN personal space the type's activation grant is not required: ownership is the authorization, which is how the owner switches back on a package they switched off there, an offered one included (an offer that reaches the space already activates the package). A PERSONAL space has what is homed there, what the platform activates by default and what its owner's teams use (a package active in a team space where the owner may run agents); it is placed nowhere, so the same refusals as a team space apply to a package it does not have. The placement carries no version: the package runs its latest published version, and its draft runs for whoever can write it. Activating an AGENT activates nothing else: each integration it declares that is not active here is a `warnings[]` item of the response (`code: integration_not_active`, `required` saying whether a launch here is refused until it is activated, or starts without it) — activate it with this same call and its `packageId`, or leave the agent on without it.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -32773,7 +32773,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "The space is a personal space and the package is neither homed there, reached by an offer of the organization nor active by default (`personal_space_takes_offers_only`), or the package has no published version to place (`package_has_no_version`). RFC 9457 problem+json.",
+            "description": "The package has no published version to place (`package_has_no_version`). RFC 9457 problem+json.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -41597,7 +41597,6 @@
                         "home_deletable": true,
                         "home_shareable": true,
                         "access": {
-                          "all_personal_spaces": false,
                           "all_team_spaces": false,
                           "space_ids": []
                         },
@@ -41647,7 +41646,6 @@
                         "home_deletable": false,
                         "home_shareable": false,
                         "access": {
-                          "all_personal_spaces": false,
                           "all_team_spaces": false,
                           "space_ids": []
                         },
@@ -41800,7 +41798,6 @@
                         "home_deletable": true,
                         "home_shareable": true,
                         "access": {
-                          "all_personal_spaces": false,
                           "all_team_spaces": false,
                           "space_ids": []
                         },
@@ -41850,7 +41847,6 @@
                         "home_deletable": false,
                         "home_shareable": false,
                         "access": {
-                          "all_personal_spaces": false,
                           "all_team_spaces": false,
                           "space_ids": []
                         },
@@ -45934,7 +45930,7 @@
                   "description": "Owner only: every space whose members may use the connection by an explicit pick, the team axis included — every one, or to a credential bound to a space, that space at most. Absent for anyone else."
                 },
                 "access": {
-                  "$ref": "#/components/schemas/TeamReachAccess",
+                  "$ref": "#/components/schemas/ReachAccess",
                   "description": "Owner only: the connection's whole access, as `PUT …/connections/{connectionId}/access` takes it. `space_ids` is empty while `all_team_spaces` is true, and names only the spaces the credential can see. Absent for anyone else."
                 },
                 "origin_space_id": {
@@ -46919,7 +46915,7 @@
             },
             "access": {
               "$ref": "#/components/schemas/ReachAccess",
-              "description": "The package's whole access, as `PUT /api/packages/{scope}/{name}/access` takes it. Its two axes are the offer to the organization (both false: no offer); an offer PLACES and ACTIVATES the package in every space it reaches that holds no `space_packages` row of its own (a row always wins; `enabled = false` keeps it off). `space_ids` are the team spaces it is placed in one by one outside its home, those that route lets the caller name (a credential bound to a set of spaces names its whole set); always empty for a system package."
+              "description": "The package's whole access, as `PUT /api/packages/{scope}/{name}/access` takes it. Its team axis is the offer to the organization (`all_team_spaces` false: no offer); an offer PLACES and ACTIVATES the package in every team space it reaches that holds no `space_packages` row of its own (a row always wins; `enabled = false` keeps it off). `space_ids` are the team spaces it is placed in one by one outside its home, those that route lets the caller name (a credential bound to a set of spaces names its whole set); always empty for a system package."
             },
             "org_offerable": {
               "type": "boolean",
@@ -46931,7 +46927,7 @@
             },
             "activation": {
               "type": "array",
-              "description": "What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_offered` — `activate` only, in a personal space: the package is not the space's own, is not offered to the organization and is not on by the deployment's default, so a personal space cannot switch it on (an organization owner or admin can offer it); `not_shareable` — it is not placed there and its home grants the caller no `<type>:share`, which the activation needs to create the placement; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance.",
+              "description": "What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_shareable` — it is not placed there and its home grants the caller no `<type>:share`, which the activation needs to create the placement; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance.",
               "items": {
                 "type": "object",
                 "required": ["spaceId", "activate", "deactivate"],
@@ -46941,7 +46937,7 @@
                   },
                   "activate": {
                     "type": "string",
-                    "enum": ["allowed", "not_offered", "not_shareable", "forbidden"]
+                    "enum": ["allowed", "not_shareable", "forbidden"]
                   },
                   "deactivate": {
                     "type": "string",
@@ -47080,13 +47076,9 @@
       "ReachAccess": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["all_personal_spaces", "all_team_spaces", "space_ids"],
-        "description": "The complete access of a package or an OAuth client: the two axes of its reach and the team spaces chosen one by one. `PUT …/access` takes and answers exactly this; every field is required. `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids` otherwise): the axis covers every team space.",
+        "required": ["all_team_spaces", "space_ids"],
+        "description": "The complete access of a package, an OAuth client or a connection: the team axis and the team spaces chosen one by one. A personal space is never listed: it is derived at read time from the teams of its owner (a package or an OAuth client reaches it when a team space where the owner may run agents is reached; a connection never does). `PUT …/access` takes and answers exactly this; every field is required, and an unknown field is a 400. `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids` otherwise): the axis covers every team space.",
         "properties": {
-          "all_personal_spaces": {
-            "type": "boolean",
-            "description": "Whether every member's personal space is reached."
-          },
           "all_team_spaces": {
             "type": "boolean",
             "description": "Whether every team space is reached, present and future."
@@ -47102,37 +47094,12 @@
           }
         }
       },
-      "TeamReachAccess": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["all_team_spaces", "space_ids"],
-        "description": "The complete access of a connection: the team axis and the team spaces it is shared with one by one. A connection has no personal axis. `PUT …/access` takes and answers exactly this; every field is required. `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids` otherwise).",
-        "properties": {
-          "all_team_spaces": {
-            "type": "boolean",
-            "description": "Whether the connection is shared with every team space, present and future."
-          },
-          "space_ids": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1
-            },
-            "uniqueItems": true,
-            "description": "The team spaces shared one by one (`spc_…`): unique (a repeat is a 400), empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A share the credential cannot name is not listed in a read, and is kept by a write while the team axis stays off."
-          }
-        }
-      },
       "PackageAccess": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["all_personal_spaces", "all_team_spaces", "space_ids", "warnings"],
+        "required": ["all_team_spaces", "space_ids", "warnings"],
         "description": "The access of a package to its organization as it stands after `PUT …/access`: the `ReachAccess` fields and the activation `warnings`.",
         "properties": {
-          "all_personal_spaces": {
-            "type": "boolean",
-            "description": "Whether every member's personal space is reached."
-          },
           "all_team_spaces": {
             "type": "boolean",
             "description": "Whether every team space is reached, present and future."

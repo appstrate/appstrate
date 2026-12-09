@@ -53,11 +53,7 @@ import {
   unnameableSpace,
   type ReachableSpace,
 } from "./reachable-spaces.ts";
-import {
-  placedSpaceIds,
-  placementReadFilter,
-  placementRowJoin,
-} from "../services/package-placement.ts";
+import { placedSpaceIds, placedSql, placementRowJoin } from "../services/package-placement.ts";
 
 /**
  * The read guard of the three agent routes `agents:run` also opens: the list,
@@ -172,7 +168,7 @@ export function placementAccessSpaces(c: Context<AppEnv>): Promise<PackageAccess
 
 /**
  * Does the package's placement grant read from these spaces? The in-memory form
- * of `placementReadFilter` (RBAC spec §6.9, §6.10): homed there or placed there
+ * of `placedSql` (RBAC spec §6.9, §6.10): homed there or placed there
  * (`placedIn`: a row, or an offer to the organization). `<type>:read` stays with each reader. Read only: running also needs
  * activity ({@link agentExecutionBlock}).
  */
@@ -195,7 +191,7 @@ export async function isPackageReadableInSpace(
     .select({ id: packages.id })
     .from(packages)
     .leftJoin(spacePackages, placementRowJoin(packages.id, spaceId))
-    .where(and(eq(packages.id, packageId), notEphemeralFilter(), placementReadFilter(spaceId)))
+    .where(and(eq(packages.id, packageId), notEphemeralFilter(), placedSql(spaceId)))
     .limit(1);
   return !!row;
 }

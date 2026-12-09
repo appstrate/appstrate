@@ -13,7 +13,7 @@ import {
 import { MODEL_CREDENTIAL_OWNERS, MODEL_PAYERS } from "@appstrate/core/model-payer";
 import { runStatusValues } from "@appstrate/core/run-status";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "./needs-reconnection-record.ts";
-import { reachAccessSchema, teamReachAccessSchema } from "./reach-axes.ts";
+import { reachAccessSchema } from "./reach-axes.ts";
 import {
   RUN_AND_WAIT_RESUME_INSTRUCTION,
   RUN_RESULT_INLINE_MAX_BYTES,
@@ -71,8 +71,7 @@ const MODEL_CONFIG_CONNECTION_STATES = [
 
 const REACH_ACCESS_TEXT = {
   description:
-    "The complete access of a package or an OAuth client: the two axes of its reach and the team spaces chosen one by one. `PUT …/access` takes and answers exactly this; every field is required. `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids` otherwise): the axis covers every team space.",
-  all_personal_spaces: "Whether every member's personal space is reached.",
+    "The complete access of a package, an OAuth client or a connection: the team axis and the team spaces chosen one by one. A personal space is never listed: it is derived at read time from the teams of its owner (a package or an OAuth client reaches it when a team space where the owner may run agents is reached; a connection never does). `PUT …/access` takes and answers exactly this; every field is required, and an unknown field is a 400. `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids` otherwise): the axis covers every team space.",
   all_team_spaces: "Whether every team space is reached, present and future.",
   space_ids:
     "The team spaces chosen one by one (`spc_…`): unique (a repeat is a 400), never the home, empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A space the caller cannot see is not listed in a read, and is kept by a write while the team axis stays off.",
@@ -3564,7 +3563,7 @@ export const schemas = {
         access: {
           $ref: "#/components/schemas/ReachAccess",
           description:
-            "The package's whole access, as `PUT /api/packages/{scope}/{name}/access` takes it. Its two axes are the offer to the organization (both false: no offer); an offer PLACES and ACTIVATES the package in every space it reaches that holds no `space_packages` row of its own (a row always wins; `enabled = false` keeps it off). `space_ids` are the team spaces it is placed in one by one outside its home, those that route lets the caller name (a credential bound to a set of spaces names its whole set); always empty for a system package.",
+            "The package's whole access, as `PUT /api/packages/{scope}/{name}/access` takes it. Its team axis is the offer to the organization (`all_team_spaces` false: no offer); an offer PLACES and ACTIVATES the package in every team space it reaches that holds no `space_packages` row of its own (a row always wins; `enabled = false` keeps it off). `space_ids` are the team spaces it is placed in one by one outside its home, those that route lets the caller name (a credential bound to a set of spaces names its whole set); always empty for a system package.",
         },
         org_offerable: {
           type: "boolean",
@@ -3579,7 +3578,7 @@ export const schemas = {
         activation: {
           type: "array",
           description:
-            "What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_offered` — `activate` only, in a personal space: the package is not the space's own, is not offered to the organization and is not on by the deployment's default, so a personal space cannot switch it on (an organization owner or admin can offer it); `not_shareable` — it is not placed there and its home grants the caller no `<type>:share`, which the activation needs to create the placement; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance.",
+            "What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_shareable` — it is not placed there and its home grants the caller no `<type>:share`, which the activation needs to create the placement; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance.",
           items: {
             type: "object",
             required: ["spaceId", "activate", "deactivate"],
@@ -3587,7 +3586,7 @@ export const schemas = {
               spaceId: { type: "string" },
               activate: {
                 type: "string",
-                enum: ["allowed", "not_offered", "not_shareable", "forbidden"],
+                enum: ["allowed", "not_shareable", "forbidden"],
               },
               deactivate: {
                 type: "string",
@@ -3678,13 +3677,6 @@ export const schemas = {
     },
   },
   ReachAccess: reachAccessSchema(REACH_ACCESS_TEXT),
-  TeamReachAccess: teamReachAccessSchema({
-    description:
-      "The complete access of a connection: the team axis and the team spaces it is shared with one by one. A connection has no personal axis. `PUT …/access` takes and answers exactly this; every field is required. `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids` otherwise).",
-    all_team_spaces: "Whether the connection is shared with every team space, present and future.",
-    space_ids:
-      "The team spaces shared one by one (`spc_…`): unique (a repeat is a 400), empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A share the credential cannot name is not listed in a read, and is kept by a write while the team axis stays off.",
-  }),
   PackageAccess: (() => {
     const access = reachAccessSchema({
       ...REACH_ACCESS_TEXT,

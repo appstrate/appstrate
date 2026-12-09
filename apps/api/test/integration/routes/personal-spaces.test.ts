@@ -247,7 +247,7 @@ describe("personal spaces — nobody else reaches one", () => {
     await seedSpacePackage(personalId, SECRET);
   });
 
-  it("does not offer a personal-space install for an unshared team package", async () => {
+  it("lists a team package active in a team the member runs agents in, derived and not placed", async () => {
     const teamPackage = "@private/team-only";
     await seedPackage({
       id: teamPackage,
@@ -280,7 +280,7 @@ describe("personal spaces — nobody else reaches one", () => {
       expect.objectContaining({ space_id: personalId, state: "none" }),
     ]);
     expect(body.packages.skill.map((pkg) => pkg.id)).toContain(SECRET);
-    expect(body.packages.skill.map((pkg) => pkg.id)).not.toContain(teamPackage);
+    expect(body.packages.skill.map((pkg) => pkg.id)).toContain(teamPackage);
   });
 
   it("lists it to its owner and to nobody else", async () => {
@@ -1332,9 +1332,8 @@ describe("personal spaces — offboarding", () => {
     expect(changed.get(resourceId)).toMatchObject({
       spaceId: owner.defaultSpaceId,
       actorType: "system",
-      before: { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [] },
+      before: { allTeamSpaces: false, spaceIds: [] },
       after: {
-        allPersonalSpaces: false,
         allTeamSpaces: false,
         spaceIds: [],
         integrationHomeSpaceId: owner.defaultSpaceId,

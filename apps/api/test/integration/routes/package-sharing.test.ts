@@ -161,10 +161,7 @@ async function principal(opts: {
 /** `PUT …/access` by the organization owner, choosing no space: how a package reaches a personal space. */
 const offerToOrg = (
   packageId: string,
-  reach: { all_personal_spaces: boolean; all_team_spaces: boolean } = {
-    all_personal_spaces: true,
-    all_team_spaces: true,
-  },
+  reach: { all_team_spaces: boolean } = { all_team_spaces: true },
 ) =>
   app.request(`/api/packages/${packageId}/access`, {
     method: "PUT",
@@ -173,8 +170,7 @@ const offerToOrg = (
   });
 
 /** `PUT …/access` reaching no space and choosing none, by the organization owner. */
-const withdrawOffer = (packageId: string) =>
-  offerToOrg(packageId, { all_personal_spaces: false, all_team_spaces: false });
+const withdrawOffer = (packageId: string) => offerToOrg(packageId, { all_team_spaces: false });
 
 /** `POST …/shares` into a space. */
 const shareWithSpace = (headers: Headers, packageId: string, spaceId: string) =>
@@ -343,6 +339,10 @@ beforeEach(async () => {
   guest = await principal({ orgRole: "guest" });
   admin = await principal({ orgRole: "admin" });
   teamMember = await principal({ orgRole: "member", space: { id: teamId, preset: "operator" } });
+  // A personal space reaches what a team space its owner may run agents in has active.
+  for (const who of [viewer, recipient, guest]) {
+    await seedSpaceMember({ spaceId: openId, userId: who.userId, presetRole: "runner" });
+  }
 });
 
 describe("authority — `<type>:share` in the home space", () => {
@@ -443,12 +443,12 @@ describe("authority — `<type>:share` in the home space", () => {
     expect(await placementsOutside(AGENT, homeId)).toEqual([]);
   });
 
-  it("refuses a personal space id as a target with 409, and writes nothing", async () => {
+  it("refuses a personal space id as a target with 400, and writes nothing", async () => {
     // The sharer's own personal space is reachable by id; a share never lands there.
     await expectProblem(
       await shareWithSpace(author.headers(homeId), AGENT, author.personalSpaceId),
-      409,
-      { code: "personal_space_takes_offers_only" },
+      400,
+      { code: "invalid_request", param: "space_ids" },
     );
     expect(await placementsOutside(AGENT, homeId)).toEqual([]);
   });
@@ -845,21 +845,12 @@ describe("an offer a space switched off is not activated there", () => {
     ]);
   });
 
-  it("withdrawing the offer removes the personal spaces' placements, settings and all", async () => {
+  it("withdrawing the offer leaves the personal spaces inactive", async () => {
     expect((await takeUpOffer(recipient.headers(), AGENT)).status).toBe(201);
     const withdrawn = await withdrawOffer(AGENT);
     expect(withdrawn.status, await withdrawn.clone().text()).toBe(200);
-    const personal = [recipient, guest, viewer].map((who) => who.personalSpaceId);
-    for (const row of await placementsOutside(AGENT, homeId)) {
-      expect(personal).not.toContain(row.spaceId);
-    }
-    await assertDbMissing(
-      spacePackages,
-      and(
-        eq(spacePackages.packageId, AGENT),
-        eq(spacePackages.spaceId, recipient.personalSpaceId),
-      )!,
-    );
+    // The personal space reached nothing through a team any more: its row, if any, is inert.
+    expect(await activeByRule(recipient.personalSpaceId, AGENT)).toBe(false);
     // …and the recipient is back to not being able to run it.
     await expectProblem(await runAsRecipient(recipient), 404);
   });
@@ -977,13 +968,7 @@ describe("an offer a space switched off is not activated there", () => {
     expect((await withdrawOffer(AGENT)).status).toBe(200);
     // Nothing reaches the recipient any more: the package is not even readable to them.
     await expectProblem(await takeUpOffer(recipient.headers(), AGENT), 404);
-    await assertDbMissing(
-      spacePackages,
-      and(
-        eq(spacePackages.packageId, AGENT),
-        eq(spacePackages.spaceId, recipient.personalSpaceId),
-      )!,
-    );
+    expect(await activeByRule(recipient.personalSpaceId, AGENT)).toBe(false);
   });
 });
 
@@ -996,17 +981,19 @@ describe("a personal space takes only the offer", () => {
     await seedPackage({ id: CATALOGUE, orgId: null, type: "integration", source: "system" });
   });
 
-  it("refuses a catalogue integration nobody offered, and writes no row", async () => {
-    await expectProblem(await takeUpOffer(recipient.headers(), CATALOGUE), 409, {
-      code: "personal_space_takes_offers_only",
-    });
-    await assertDbMissing(
-      spacePackages,
-      and(
-        eq(spacePackages.spaceId, recipient.personalSpaceId),
-        eq(spacePackages.packageId, CATALOGUE),
-      )!,
-    );
+  it("takes a catalogue integration in a personal space as a decision, never a share", async () => {
+    const res = await takeUpOffer(recipient.headers(), CATALOGUE);
+    expect(res.status, await res.clone().text()).toBe(201);
+    const [row] = await db
+      .select()
+      .from(spacePackages)
+      .where(
+        and(
+          eq(spacePackages.spaceId, recipient.personalSpaceId),
+          eq(spacePackages.packageId, CATALOGUE),
+        ),
+      );
+    expect(row).toMatchObject({ placedByOffer: true, sharedBy: null });
   });
 
   it("takes the same integration in a team space from its admin", async () => {
@@ -1022,22 +1009,12 @@ describe("a personal space takes only the offer", () => {
     expect((await takeUpOffer(recipient.headers(), CATALOGUE)).status).toBe(200);
   });
 
-  it("offered to the team spaces alone, it is active in no personal space and refused in a member's", async () => {
-    expect(
-      (await offerToOrg(CATALOGUE, { all_personal_spaces: false, all_team_spaces: true })).status,
-    ).toBe(200);
-    expect(await activeByRule(admin.personalSpaceId, CATALOGUE)).toBe(false);
-    expect(await activeByRule(recipient.personalSpaceId, CATALOGUE)).toBe(false);
-    await expectProblem(await takeUpOffer(recipient.headers(), CATALOGUE), 409, {
-      code: "personal_space_takes_offers_only",
-    });
-    await assertDbMissing(
-      spacePackages,
-      and(
-        eq(spacePackages.packageId, CATALOGUE),
-        eq(spacePackages.spaceId, recipient.personalSpaceId),
-      )!,
-    );
+  it("is active in the personal space of a member who may run agents in a team space, and in no other", async () => {
+    expect((await offerToOrg(CATALOGUE)).status).toBe(200);
+    expect(await activeByRule(recipient.personalSpaceId, CATALOGUE)).toBe(true);
+    // A guest holds no role in any team space but the ones it is given.
+    const outsider = await principal({ orgRole: "guest" });
+    expect(await activeByRule(outsider.personalSpaceId, CATALOGUE)).toBe(false);
   });
 
   it("takes a package homed in the personal space itself", async () => {
@@ -1054,15 +1031,15 @@ describe("a personal space takes only the offer", () => {
     expect(res.status, await res.clone().text()).toBe(201);
   });
 
-  it("gives a sharer holding `share` the 409, not a placement, in their own personal space", async () => {
-    // `author` may place AGENT anywhere it reads: activating it in their own
-    // personal space is still no placement.
-    await expectProblem(await takeUpOffer(author.headers(), AGENT), 409, {
-      code: "personal_space_takes_offers_only",
-    });
+  it("reaches the package of a sharer's team space in their own personal space as a decision, never a share", async () => {
+    const res = await takeUpOffer(author.headers(), AGENT);
+    expect(res.status, await res.clone().text()).toBe(200);
     await assertDbMissing(
       spacePackages,
-      and(eq(spacePackages.spaceId, author.personalSpaceId), eq(spacePackages.packageId, AGENT))!,
+      and(
+        eq(spacePackages.spaceId, author.personalSpaceId),
+        eq(spacePackages.sharedBy, author.userId),
+      )!,
     );
   });
 
@@ -1112,7 +1089,7 @@ describe("a personal space takes only the offer", () => {
     expect(placed.status, await placed.clone().text()).toBe(201);
   });
 
-  it("shows the library verdict `not_offered` for the un-offered integration only", async () => {
+  it("shows the library verdict `allowed` for an integration the organization offers", async () => {
     type Lib = Awaited<ReturnType<typeof library>>;
     const cell = (lib: Lib, id: string) =>
       (
@@ -1121,8 +1098,6 @@ describe("a personal space takes only the offer", () => {
       )
         ?.find((row) => row.id === id)
         ?.activation.find((entry) => entry.spaceId === recipient.personalSpaceId)?.activate;
-    expect(cell(await library(recipient.headers()), CATALOGUE)).toBe("not_offered");
-
     expect((await offerToOrg(CATALOGUE)).status).toBe(200);
     expect(cell(await library(recipient.headers()), CATALOGUE)).toBe("allowed");
   });

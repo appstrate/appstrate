@@ -278,21 +278,15 @@ describe("GET /api/model-configs", () => {
     const schedule = (orgId: string, spaceId: string, packageId: string, userId: string) =>
       seedSchedule({ orgId, spaceId, packageId, userId, modelIdOverride: modelA.id });
     // No placement row: the activation rule decides, not "has a row".
-    const offeredToAdmins = await seedPackage({ orgId: owner.orgId, id: "@configs/admins" });
     const offeredEverywhere = await seedPackage({ orgId: owner.orgId, id: "@configs/everywhere" });
     const system = await seedPackage({
       id: "@appstrate/system-agent",
       orgId: null,
       source: "system",
     });
-    // Offered to the personal spaces only: it reaches none of the team spaces.
-    await seedOrgOffer(owner.orgId, offeredToAdmins.id, {
-      allPersonalSpaces: true,
-      allTeamSpaces: false,
-    });
     await seedOrgOffer(owner.orgId, offeredEverywhere.id);
     const unplaced = await seedPackage({ orgId: owner.orgId, id: "@configs/unplaced" });
-    for (const pkg of [offeredToAdmins, offeredEverywhere, system, unplaced])
+    for (const pkg of [offeredEverywhere, system, unplaced])
       await schedule(owner.orgId, owner.defaultSpaceId, pkg.id, owner.user.id);
 
     // Another organization pointing at A's model id, by override and by pin: not A's.

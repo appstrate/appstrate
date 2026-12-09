@@ -7,17 +7,18 @@
  * rows. Where a placement comes FROM ({@link placementVia}) is stated here too,
  * once.
  *
- *   activeHere = the placement row's `enabled`, when there IS a row
- *              = the deployment's default OR an offer to the space's
- *                organization that reaches it (`offerReachesSpaceSql`), when there is none
+ *   activeHere = placed here
+ *              AND (the placement row's `enabled`, when there IS a row
+ *                   | the deployment's default OR the package reaches the space, when there is none)
  *
- * The ROW ALWAYS WINS. That is why a system package can be switched off per
- * space like any other: an explicit `false` is an operator decision the
- * platform must not overrule, and the row survives every run, so the opt-out
- * is sticky. The one exception is a runtime-bound system integration: it
- * serves the run's own tools, so `deactivatePackage` refuses it. A row is a placement of its own (`placementReadFilter`,
- * `services/package-placement.ts`), so no placement conjunct is needed: a
- * package placed outside its home with `enabled = false` is placed and off.
+ * "Placed" and "reaches" are `placedSql` / `packageReachesSpaceSql` (`services/package-placement.ts`):
+ * a team space is reached by the organization's offer, a personal space by a package active in a
+ * team space of its owner. The ROW WINS over the default and the reach. That is why a system
+ * package can be switched off per space like any other: an explicit `false` is a decision the
+ * platform must not overrule, and the row survives every run, so the opt-out is sticky. A row in a
+ * space that does not place the package (a personal space's decision whose owner left the team) is
+ * inert. The one exception is a runtime-bound system integration: it serves the run's own tools,
+ * so `deactivatePackage` refuses it.
  *
  * The default WITHOUT a row only ever switches on packages the deployment
  * ships, which are placed everywhere by construction. It is
@@ -29,18 +30,23 @@
  * serve the run's own tools.
  *
  * The two forms are twins, not two rules: a table-driven test
- * (`package-activation-parity.test.ts`) walks every (type × source × row) cell
+ * (`package-activation-parity.test.ts`) walks every (type × source × row × reach) cell
  * and asserts they answer the same. Everything else PROJECTS one of them — the
  * library's `state` (`package-library.ts`) calls {@link isActiveHere} — so
  * there is no third copy to drift.
  */
 
-import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
-import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { and, eq, exists, inArray, ne, not, or, sql, type SQL } from "drizzle-orm";
+import { db } from "@appstrate/db/client";
 import { packages, spacePackages } from "@appstrate/db/schema";
 import type { PackageType } from "@appstrate/core/validation";
 import { listRuntimeBoundSystemIntegrationIds } from "./system-packages.ts";
-import { offerReachesSpaceSql } from "./package-placement.ts";
+import {
+  packageReachesSpaceSql,
+  placedSql,
+  placementRowJoin,
+  type SpaceRef,
+} from "./package-placement.ts";
 
 /** The catalog columns the rule reads — every caller already has them. */
 export interface PackageDefaults {
@@ -50,9 +56,12 @@ export interface PackageDefaults {
 }
 
 export interface ActivatablePackage extends PackageDefaults {
-  /** Does an offer to the organization reach the space asked about? */
+  /** Does the package reach the space asked about (`reachesHereFor`, `services/package-placement.ts`)? */
   offerReachesHere: boolean;
 }
+
+/** An activatable package with the home that decides where it is placed. */
+export type PlacedPackage = ActivatablePackage & { homeSpaceId: string | null };
 
 /** The integration ids active without a row: the runtime-bound ones, which serve the run's own tools. */
 function activeWithoutRowIntegrationIds(): ReadonlySet<string> {
@@ -91,10 +100,21 @@ export function isActiveWithoutRow(pkg: ActivatablePackage): boolean {
  * the space has none.
  */
 export function isActiveHere(
-  pkg: ActivatablePackage,
-  row: { enabled: boolean } | null | undefined,
+  pkg: PlacedPackage,
+  spaceId: string,
+  row: { enabled: boolean; placedByOffer: boolean } | null | undefined,
 ): boolean {
+  if (!isPlacedHere(pkg, spaceId, row)) return false;
   return row ? row.enabled : isActiveWithoutRow(pkg);
+}
+
+/** `placedSql` in memory: does something place the package in the space? */
+export function isPlacedHere(
+  pkg: PlacedPackage,
+  spaceId: string,
+  row: { placedByOffer: boolean } | null | undefined,
+): boolean {
+  return placementVia(pkg, spaceId, row) !== null;
 }
 
 /**
@@ -107,13 +127,13 @@ export type PlacementVia = "home" | "shared" | "system" | "organization";
 
 /**
  * Where a package's presence in a space comes from, or `null` when it is not
- * placed there. `row` is the space's placement row, or `undefined` when it has
- * none. A row an offer no longer explains (withdrawn) is a row outside the
- * home: `shared`, as `placementReadFilter` reads it. A system package reports `system` unless the
- * offer is what activates it and the space holds no row, or only an offer row.
+ * placed there (`placedSql` in memory). `row` is the space's placement row, or
+ * `undefined` when it has none; a row that is only a decision (`placedByOffer`) places nothing
+ * the space is not reached by. A system package reports `system` unless the
+ * reach is what activates it and the space holds no row, or only a decision row.
  */
 export function placementVia(
-  pkg: ActivatablePackage & { homeSpaceId: string | null },
+  pkg: PlacedPackage,
   spaceId: string,
   row: { placedByOffer: boolean } | null | undefined,
 ): PlacementVia | null {
@@ -121,7 +141,7 @@ export function placementVia(
   const offerDecides = activatedByOffer && (!row || row.placedByOffer);
   if (pkg.source === "system" && !offerDecides) return "system";
   if (pkg.homeSpaceId === spaceId) return "home";
-  if (row && (!row.placedByOffer || !pkg.offerReachesHere)) return "shared";
+  if (row && !row.placedByOffer) return "shared";
   return pkg.offerReachesHere ? "organization" : null;
 }
 
@@ -143,15 +163,29 @@ export function activeByDefaultSql() {
 }
 
 /**
- * The rule, in SQL. Expects a LEFT JOIN of `spacePackages` on (package, the
- * space asked about) — `placementRowJoin` (`services/package-placement.ts`) —
- * and takes that same space as `spaceId` (a value, or a column of the outer
- * query), against which the organization's offer is read. A query that omits it loses the row half silently rather than loudly: every
- * package falls back to the deployment default, which is not the same question.
+ * The rule, in SQL, correlated to the outer `packages`; `spaceId` is the space asked about (a
+ * value, or a column of the outer query). It reads the space's placement row itself, so no join is
+ * needed. `derived: false` is the team-space form a personal space derives through
+ * ({@link activeInTeamSql}).
  */
-export function activeHereSql(spaceId: string | AnyPgColumn) {
-  return or(
-    and(isNotNull(spacePackages.packageId), eq(spacePackages.enabled, true)),
-    and(isNull(spacePackages.packageId), or(activeByDefaultSql(), offerReachesSpaceSql(spaceId))),
-  );
+export function activeHereSql(spaceId: SpaceRef, { derived = true } = {}): SQL {
+  const rowHere = (...conditions: (SQL | undefined)[]) =>
+    exists(
+      db
+        .select({ one: sql`1` })
+        .from(spacePackages)
+        .where(and(placementRowJoin(packages.id, spaceId), ...conditions)),
+    );
+  return and(
+    placedSql(spaceId, { derived }),
+    or(
+      rowHere(eq(spacePackages.enabled, true)),
+      and(not(rowHere()), or(activeByDefaultSql(), packageReachesSpaceSql(spaceId, { derived }))),
+    ),
+  )!;
+}
+
+/** The rule in the team space `team` (a column of the outer query): what a personal space derives through. */
+export function activeInTeamSql(team: SQL): SQL {
+  return activeHereSql(team, { derived: false });
 }

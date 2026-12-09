@@ -23,7 +23,7 @@ import {
 } from "@appstrate/runner-pi";
 
 // --- End-User schemas (routes/end-users.ts) ---
-import { reachAccessSchema, teamReachAccessSchema } from "../lib/reach-axes.ts";
+import { reachAccessSchema } from "../lib/reach-axes.ts";
 import { createEndUserSchema, updateEndUserSchema } from "../routes/end-users.ts";
 
 // --- Model schemas (routes/models.ts) ---
@@ -722,13 +722,13 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   {
     method: "PUT",
     path: "/api/integrations/{packageId}/connections/{connectionId}/access",
-    jsonSchema: toJsonSchema(teamReachAccessSchema),
+    jsonSchema: toJsonSchema(reachAccessSchema),
     description: "Set the complete access of a connection",
   },
   {
     method: "PUT",
     path: "/api/me/connections/{connectionId}/access",
-    jsonSchema: toJsonSchema(teamReachAccessSchema),
+    jsonSchema: toJsonSchema(reachAccessSchema),
     description: "Set the complete access of an owned connection",
   },
   {

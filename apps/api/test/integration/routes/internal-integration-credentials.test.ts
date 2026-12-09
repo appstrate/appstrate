@@ -1021,7 +1021,6 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
         .insert(integrationOauthClients)
         .values({
           orgId: ctx.orgId,
-          allPersonalSpaces: false,
           allTeamSpaces: false,
           integrationId: INTEGRATION,
           authKey: "primary",

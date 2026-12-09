@@ -200,7 +200,6 @@ describe("resolveLiveIntegrationCredentials", () => {
       .insert(integrationOauthClients)
       .values({
         orgId: ctx.orgId,
-        allPersonalSpaces: false,
         allTeamSpaces: false,
         integrationId: INTEGRATION_ID,
         authKey: "primary",

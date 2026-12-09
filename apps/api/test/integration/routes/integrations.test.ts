@@ -1156,7 +1156,7 @@ describe("OAuth client CRUD", () => {
     // The answer carries the access as the PUT takes it, and the caller's actions.
     const rotated = (await rotate.json()) as Record<string, unknown>;
     expect(rotated).toMatchObject({
-      access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
+      access: { all_team_spaces: false, space_ids: [] },
       allowed_actions: ["edit", "delete", "manage_access"],
     });
     expect(rotated).not.toHaveProperty("all_team_spaces");
@@ -1284,7 +1284,6 @@ describe("OAuth client CRUD", () => {
       .insert(integrationOauthClients)
       .values({
         orgId: otherCtx.orgId,
-        allPersonalSpaces: false,
         allTeamSpaces: false,
         integrationId: "@myorg/gmail",
         authKey: "google",
@@ -1501,7 +1500,6 @@ describe("OAuth client CRUD", () => {
     };
     // Create and delete also record the client's reach: its integration's home alone by default.
     const access = {
-      allPersonalSpaces: false,
       allTeamSpaces: false,
       spaceIds: [],
     };

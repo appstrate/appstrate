@@ -34,7 +34,7 @@ interface Availability {
   via: string;
   state: string;
   shared_by: { user_id: string; name: string } | null;
-  access: { all_personal_spaces: boolean; all_team_spaces: boolean; space_ids: string[] };
+  access: { all_team_spaces: boolean; space_ids: string[] };
   org_offerable: boolean;
   active_by_default: boolean;
 }
@@ -68,7 +68,7 @@ async function read(as: TestContext, type: Kind, id: string) {
       Kind,
       {
         id: string;
-        access: { all_personal_spaces: boolean; all_team_spaces: boolean; space_ids: string[] };
+        access: { all_team_spaces: boolean; space_ids: string[] };
         org_offerable: boolean;
         active_by_default: boolean;
         placements: {
@@ -131,7 +131,7 @@ for (const type of ["agent", "skill"] as const) {
       expect(a).toMatchObject({
         via: "home",
         shared_by: null,
-        access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
+        access: { all_team_spaces: false, space_ids: [] },
         active_by_default: false,
       });
     });
@@ -152,7 +152,7 @@ for (const type of ["agent", "skill"] as const) {
       expect(a).toMatchObject({
         via: "organization",
         state: "active",
-        access: { all_personal_spaces: true, all_team_spaces: true, space_ids: [] },
+        access: { all_team_spaces: true, space_ids: [] },
       });
     });
 
@@ -173,7 +173,7 @@ for (const type of ["agent", "skill"] as const) {
       const a = await read(reader, type, offered);
       expect(a).toMatchObject({
         via: "organization",
-        access: { all_personal_spaces: true, all_team_spaces: true, space_ids: [] },
+        access: { all_team_spaces: true, space_ids: [] },
         org_offerable: false,
       });
     });

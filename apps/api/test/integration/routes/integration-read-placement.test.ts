@@ -25,7 +25,7 @@
  * with `active: false`. That is the whole point of the Integrations page
  * carrying the flag rather than the filter.
  *
- * NEGATIVE CONTROL for the whole file: make `placementReadFilter`
+ * NEGATIVE CONTROL for the whole file: make `placedSql`
  * (`services/package-placement.ts`) return `sql\`true\`` unconditionally.
  * Every `it` that asserts absence or 404 goes red, which is what proves they
  * read the placement conjunct and not some other refusal (the org boundary,

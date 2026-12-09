@@ -49,11 +49,6 @@ import type { DbOrTx } from "../lib/db-helpers.ts";
 import { enqueueStorageDeletion } from "./storage-deletion.ts";
 import { AGENT_PACKAGES_BUCKET, versionZipKey } from "./package-storage-keys.ts";
 import { lockPackageVersions, withPackageDraftLock } from "./package-locks.ts";
-import {
-  applyFirstPublishDefaultAccess,
-  auditFirstPublishDefaultAccess,
-  type DefaultAccess,
-} from "./package-default-access.ts";
 import { lockIdleAgent } from "./state/runs.ts";
 import { toBundleApiError } from "./run-launcher/bundle-error-mapping.ts";
 
@@ -102,14 +97,11 @@ async function planVersionCreation(executor: DbOrTx, packageId: string, version:
     .where(and(eq(packageDistTags.packageId, packageId), eq(packageDistTags.tag, "latest")))
     .limit(1);
 
-  return {
-    ...planCreateVersionOutcome(
-      version,
-      allExisting.map((v) => v.version),
-      currentLatest?.version ?? null,
-    ),
-    hadLatest: currentLatest !== undefined,
-  };
+  return planCreateVersionOutcome(
+    version,
+    allExisting.map((v) => v.version),
+    currentLatest?.version ?? null,
+  );
 }
 
 /**
@@ -144,11 +136,6 @@ interface PublishedVersion {
   outcome: "created" | "exists";
 }
 
-interface CreatedVersion extends PublishedVersion {
-  /** The access the platform gave the package with its first `latest`, audited once committed. */
-  defaultAccess: DefaultAccess | null;
-}
-
 /**
  * Create a new version with semver, integrity, manifest snapshot. Auto-manages
  * "latest" dist-tag.
@@ -162,7 +149,7 @@ interface CreatedVersion extends PublishedVersion {
  */
 export async function createPackageVersion(
   params: CreateVersionParams,
-): Promise<CreatedVersion | null> {
+): Promise<PublishedVersion | null> {
   const { packageId, version, integrity, artifactSize, manifest, createdBy, deps, uploadZip } =
     params;
 
@@ -186,9 +173,7 @@ export async function createPackageVersion(
         .from(packageVersions)
         .where(and(eq(packageVersions.packageId, packageId), eq(packageVersions.version, version)))
         .limit(1);
-      return existingRow
-        ? { ...existingRow, outcome: "exists" as const, defaultAccess: null }
-        : null;
+      return existingRow ? { ...existingRow, outcome: "exists" as const } : null;
     }
     if (outcome.action === "rejected") {
       logger.warn("Version rejected", {
@@ -231,13 +216,7 @@ export async function createPackageVersion(
       await uploadZip();
     }
 
-    // After the upload, so the package row it locks is not held through it.
-    const defaultAccess =
-      outcome.shouldUpdateLatest && !outcome.hadLatest
-        ? await applyFirstPublishDefaultAccess(tx, packageId)
-        : null;
-
-    return { id: row!.id, version: row!.version, outcome: "created" as const, defaultAccess };
+    return { id: row!.id, version: row!.version, outcome: "created" as const };
   });
 }
 
@@ -1171,7 +1150,7 @@ export async function createVersionAndUpload(params: {
   const deps = extractDependencies(manifest);
   await assertNoCycle(packageId, deps);
 
-  let created: CreatedVersion | null;
+  let created: PublishedVersion | null;
   try {
     // The version row + its derived dependency index commit atomically inside
     // createPackageVersion's transaction; the artifact upload runs in there
@@ -1196,7 +1175,5 @@ export async function createVersionAndUpload(params: {
     throw err;
   }
   if (!created) return null;
-  const { defaultAccess, ...published } = created;
-  if (defaultAccess) await auditFirstPublishDefaultAccess(packageId, defaultAccess);
-  return published;
+  return created;
 }

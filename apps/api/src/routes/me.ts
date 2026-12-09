@@ -84,7 +84,7 @@ import {
   pinAudit,
   pinAuditResourceId,
 } from "../services/integration-pins-service.ts";
-import { teamReachAccessSchema } from "../lib/reach-axes.ts";
+import { reachAccessSchema } from "../lib/reach-axes.ts";
 import {
   deleteOwnConnection,
   getIntegrationConnectionCredentialFields,
@@ -406,7 +406,7 @@ router.put(
     // No org context here, so a role preview names its org with X-Org-Id, as on the listing.
     if (c.req.header(VIEW_AS_HEADER) !== undefined)
       await resolveListingViewAs(c, await getUserOrganizations(c.get("user").id));
-    const body = await readJsonBody(c, teamReachAccessSchema);
+    const body = await readJsonBody(c, reachAccessSchema);
     return c.json(await applyConnectionAccess(c, meEdit(c), readConnectionId(c), body));
   },
 );

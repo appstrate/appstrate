@@ -209,15 +209,14 @@ export async function spaceClientChoice(
   return row?.choices[authKey];
 }
 
-/** A seeded client's reach: the two axes and the chosen team spaces. */
+/** A seeded client's reach: the team axis and the chosen team spaces. */
 export interface SeedClientAccess {
-  allPersonalSpaces?: boolean;
   allTeamSpaces?: boolean;
   spaceIds?: string[];
 }
 
-/** Every space of the organization, present and future: what an org default and a machine client reach. */
-export const WHOLE_ORG_ACCESS = { allPersonalSpaces: true, allTeamSpaces: true } as const;
+/** Every team space of the organization, present and future (and so the personal spaces they feed): what an org default and a machine client reach. */
+export const WHOLE_ORG_ACCESS = { allTeamSpaces: true } as const;
 
 /**
  * Insert an integration OAuth client row directly; returns its id. It reaches its integration's
@@ -247,14 +246,12 @@ export async function seedOAuthClient(opts: {
   const adopts = opts.systemClientRef !== undefined;
   const clientId = adopts ? null : (opts.clientId ?? `client-${crypto.randomUUID()}`);
   const secret = opts.clientSecret === undefined ? `${clientId}-secret` : opts.clientSecret;
-  const allPersonalSpaces = opts.access?.allPersonalSpaces ?? false;
   const allTeamSpaces = opts.access?.allTeamSpaces ?? false;
-  const everywhere = allPersonalSpaces && allTeamSpaces;
+  const everywhere = allTeamSpaces;
   const [row] = await db
     .insert(integrationOauthClients)
     .values({
       orgId: opts.orgId,
-      allPersonalSpaces,
       allTeamSpaces,
       integrationId: opts.integrationId,
       authKey: opts.authKey,
@@ -291,21 +288,11 @@ export async function seedOAuthClient(opts: {
 }
 
 /**
- * Offer a package to its organization (`org_package_offers`), bypassing the door. `reach`
- * defaults to everywhere (every personal space, every team space).
+ * Offer a package to its organization (`org_package_offers`), bypassing the door: every team
+ * space, and the personal spaces they feed.
  */
-export async function seedOrgOffer(
-  orgId: string,
-  packageId: string,
-  reach: { allPersonalSpaces: boolean; allTeamSpaces: boolean } = {
-    allPersonalSpaces: true,
-    allTeamSpaces: true,
-  },
-): Promise<void> {
-  await db
-    .insert(orgPackageOffers)
-    .values({ orgId, packageId, ...reach })
-    .onConflictDoNothing();
+export async function seedOrgOffer(orgId: string, packageId: string): Promise<void> {
+  await db.insert(orgPackageOffers).values({ orgId, packageId }).onConflictDoNothing();
 }
 
 /**

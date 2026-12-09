@@ -172,7 +172,6 @@ describe("oauth2 acquired by connect.login — connect routes", () => {
       .insert(integrationOauthClients)
       .values({
         orgId: ctx.orgId,
-        allPersonalSpaces: true,
         allTeamSpaces: true,
         integrationId: INTEGRATION_ID,
         authKey: "account",

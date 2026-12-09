@@ -586,7 +586,7 @@ describe("integration multi-client", () => {
       expect(clients).toHaveLength(1);
       expect(clients[0]).toMatchObject({
         client_ref: adoptionId,
-        access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
+        access: { all_team_spaces: false, space_ids: [] },
         system_client_ref: SYSTEM_ID,
         available: true,
         has_client_secret: true,
@@ -612,7 +612,7 @@ describe("integration multi-client", () => {
       expect(listed.clients).toHaveLength(1);
       expect(listed.clients[0]).toMatchObject({
         client_ref: adoptionId,
-        access: { all_personal_spaces: true, all_team_spaces: true, space_ids: [] },
+        access: { all_team_spaces: true, space_ids: [] },
         system_client_ref: SYSTEM_ID,
       });
       expect(listed.clients[0]).not.toHaveProperty("default_in_space_ids");
@@ -769,7 +769,7 @@ describe("integration multi-client", () => {
       return {
         id,
         integrationHomeSpaceId: homeSpaceId,
-        access: { allPersonalSpaces: wholeOrg, allTeamSpaces: wholeOrg, spaceIds: [] as string[] },
+        access: { allTeamSpaces: wholeOrg, spaceIds: [] as string[] },
         integration_package_id: INTEGRATION,
         auth_key: AUTH_KEY,
         client_id: clientId,
@@ -1006,7 +1006,7 @@ describe("integration multi-client", () => {
         ctx.orgId,
         INTEGRATION,
         narrowed,
-        { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [] },
+        { allTeamSpaces: false, spaceIds: [] },
         GOVERNOR,
         new Set([ctx.defaultSpaceId, team.id]),
       );

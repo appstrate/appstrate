@@ -10,7 +10,7 @@ import { asRecord } from "@appstrate/core/safe-json";
 import { orgOrSystemFilter, notEphemeralFilter } from "../lib/package-helpers.ts";
 import { extractSkillIdsFromManifest, parseDraftManifest } from "../lib/manifest-utils.ts";
 import { isPackageReadableInSpace } from "../lib/package-access.ts";
-import { placementReadFilter, placementRowJoin } from "./package-placement.ts";
+import { placedSql, placementRowJoin } from "./package-placement.ts";
 import type { DbOrTx } from "../lib/db-helpers.ts";
 
 interface DbPackageRow {
@@ -50,7 +50,7 @@ interface DeclaredSkill {
  * skills T placed beside it.
  *
  * The fallback covers the two rows that carry no home: a SYSTEM agent, whose
- * skills pass `placementReadFilter` on `source` alone, and an inline run's
+ * skills pass `placedSql` on `source` alone, and an inline run's
  * `ephemeral` shadow, whose references
  * `assertPackageDependenciesAccessible` has already judged against the
  * caller's own reach.
@@ -91,7 +91,7 @@ function dbRowToLoadedPackage(row: DbPackageRow): LoadedPackage {
  * declared skill, in manifest order.
  *
  * PLACEMENT is part of the question, not a gate applied afterwards (RBAC spec
- * §6.9): `placementReadFilter` is conjoined here. Resolving on `org_id` alone
+ * §6.9): `placedSql` is conjoined here. Resolving on `org_id` alone
  * would make this the one reader answering for a package no route will show — a
  * skill homed in somebody's PERSONAL space — and the answer is not inert:
  * `RunPackageCatalog` carries no placement predicate of its own, so that skill's
@@ -124,9 +124,7 @@ export async function resolveDeclaredSkills(
     })
     .from(packages)
     .leftJoin(spacePackages, placementRowJoin(packages.id, anchor))
-    .where(
-      and(inArray(packages.id, skillIds), orgOrSystemFilter(orgId), placementReadFilter(anchor)),
-    );
+    .where(and(inArray(packages.id, skillIds), orgOrSystemFilter(orgId), placedSql(anchor)));
 
   // A row of the wrong type is not a skill dependency, resolved or otherwise.
   const bySkillId = new Map(rows.filter((r) => r.type === "skill").map((r) => [r.id, r]));

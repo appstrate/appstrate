@@ -8,7 +8,7 @@
  * in a different dialect for a different caller, and nothing but reading all
  * four keeps them honest:
  *
- *   - `placementReadFilter(spaceId)` — the SQL filter (`package-placement.ts`),
+ *   - `placedSql(spaceId)` — the SQL filter (`package-placement.ts`),
  *     conjoined into every listing;
  *   - `placementGrantsRead(pkg, placedIn, readable)` — the in-memory form
  *     (`lib/package-access.ts`), for callers holding rows and a set of spaces;
@@ -21,8 +21,8 @@
  *
  * The table is every cell of the rule: two provenances × the home here or
  * elsewhere × a `space_packages` row present or absent × every reach of an
- * offer to the organization (personal spaces × all team spaces), or none.
- * The reach across kinds of space is asked once more below. One cell sits outside
+ * offer to the organization, or none. The reach across kinds of space (a personal space derives
+ * it from its owner's teams) is asked once more below. One cell sits outside
  * it because it needs a SECOND space to state — a row in another space — and
  * it is the negative the rule is most easily widened into.
  *
@@ -45,12 +45,8 @@ import { grepFiles, REPO_ROOT } from "../../helpers/source-grep.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { OFFERS, seedSpaceKinds } from "../../helpers/offer-reach-fixtures.ts";
 import { seedOrgOffer, seedPackage, seedPackageShare, seedSpace } from "../../helpers/seed.ts";
-import {
-  placedSpaceIds,
-  placementReadFilter,
-  placementRowJoin,
-} from "../../../src/services/package-placement.ts";
-import { reachesKind, type SpaceKind } from "../../../src/services/space-reach.ts";
+import { placedSpaceIds, placedSql } from "../../../src/services/package-placement.ts";
+import type { SpaceKind } from "../../../src/services/space-reach.ts";
 import { isPackageReadableInSpace, placementGrantsRead } from "../../../src/lib/package-access.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 
@@ -69,15 +65,11 @@ const ROWS = [
   { label: "a row here", row: true },
   { label: "no row", row: false },
 ] as const;
-/**
- * The SQL form, asked about ONE package in ONE space — with the
- * `spacePackages` LEFT JOIN the filter documents.
- */
+/** The SQL form, asked about ONE package in ONE space. */
 async function sqlSaysPlaced(spaceId: string, packageId: string): Promise<boolean> {
   const [hit] = await db
-    .select({ placed: sql<boolean>`${placementReadFilter(spaceId)}` })
+    .select({ placed: sql<boolean>`${placedSql(spaceId)}` })
     .from(packages)
-    .leftJoin(spacePackages, placementRowJoin(packages.id, spaceId))
     .where(eq(packages.id, packageId))
     .limit(1);
   return hit!.placed;
@@ -121,14 +113,13 @@ describe("the four statements of PLACED answer the same, cell for cell", () => {
               draftManifest: { name: id, version: "0.1.0", type: "agent" },
             });
             if (row) await seedPackageShare(ctx.defaultSpaceId, id);
-            if (offer) await seedOrgOffer(ctx.orgId, id, offer);
+            if (offer) await seedOrgOffer(ctx.orgId, id);
 
             // The rule itself, spelled out once here so the four forms are
             // compared against the RULE and not merely against each other —
             // four statements agreeing on the same wrong answer is the failure
             // a parity test between them cannot see.
-            // The space under test is a team space: only the team axis reaches it.
-            const offered = offer?.allTeamSpaces === true;
+            const offered = offer !== null;
             const expected = system || (here && !system) || row || offered;
 
             const fromSql = await sqlSaysPlaced(ctx.defaultSpaceId, id);
@@ -173,10 +164,12 @@ describe("the four statements of PLACED answer the same, cell for cell", () => {
       // A fresh cell: the door below leaves rows behind it.
       await db.delete(spacePackages).where(eq(spacePackages.packageId, id));
       await db.delete(orgPackageOffers).where(eq(orgPackageOffers.packageId, id));
-      await seedOrgOffer(ctx.orgId, id, offer);
+      await seedOrgOffer(ctx.orgId, id);
       const placed = await placedSpaceIds(ctx.orgId, id);
       for (const [kind, spaceId] of Object.entries(spaceOf) as [SpaceKind, string][]) {
-        const placedHere = reachesKind(offer, kind);
+        // A team space by the offer; a personal one through the default team space, where its
+        // owner may run and the package is active.
+        const placedHere = true;
         expect({
           label,
           kind,

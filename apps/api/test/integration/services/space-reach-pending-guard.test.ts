@@ -99,7 +99,6 @@ const writers: Record<string, (spaceId: string, packageId: string) => Promise<un
           packageId,
           actor: ctx.user.id,
           next: {
-            allPersonalSpaces: true,
             allTeamSpaces,
             spaceIds: allTeamSpaces || packageId === SYSTEM ? [] : [spaceId],
           },
@@ -256,12 +255,10 @@ describe("no reach writer leaves a row the 0070 guard counts", () => {
     }
   }
 
-  it("refuses a client choice for a system integration in a personal space no offer reaches", async () => {
-    let refusal: unknown;
+  it("leaves no row the guard counts after a client choice for a system integration in a personal space", async () => {
     await setSpaceDefaultIntegrationClient(scopeOf(personalId), SYSTEM, "primary", clientId).catch(
-      (err: unknown) => (refusal = err),
+      refusalOnly,
     );
-    expect(refusal).toBeInstanceOf(ApiError);
-    expect(refusal).toMatchObject({ status: 409, code: "personal_space_takes_offers_only" });
+    expect(await guard.pending(db)).toBe(0);
   });
 });

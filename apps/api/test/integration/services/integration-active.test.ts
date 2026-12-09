@@ -104,14 +104,6 @@ describe("integration activation precedence", () => {
     expect(await isIntegrationActive(DCR_INTEGRATION, ctx.defaultSpaceId)).toBe(false);
   });
 
-  it("an offer to the admins' personal spaces only does not reach a team space", async () => {
-    await seedOrgOffer(ctx.orgId, SYSTEM_INTEGRATION, {
-      allPersonalSpaces: true,
-      allTeamSpaces: false,
-    });
-    expect(await isIntegrationActive(SYSTEM_INTEGRATION, ctx.defaultSpaceId)).toBe(false);
-  });
-
   it("activates after an explicit enabled row, and the row wins over an offer when disabled", async () => {
     await installRow(SYSTEM_INTEGRATION, true);
     expect(await isIntegrationActive(SYSTEM_INTEGRATION, ctx.defaultSpaceId)).toBe(true);

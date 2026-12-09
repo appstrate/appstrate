@@ -181,7 +181,6 @@ describe("refreshConnectionCredential — the refresh and its write-back", () =>
       .insert(integrationOauthClients)
       .values({
         orgId: ctx.orgId,
-        allPersonalSpaces: true,
         allTeamSpaces: true,
         integrationId: GMAIL_PACKAGE_ID,
         authKey: "primary",
@@ -217,7 +216,6 @@ describe("refreshConnectionCredential — the refresh and its write-back", () =>
       .insert(integrationOauthClients)
       .values({
         orgId: otherOrg.orgId,
-        allPersonalSpaces: false,
         allTeamSpaces: false,
         integrationId: GMAIL_PACKAGE_ID,
         authKey: "primary",

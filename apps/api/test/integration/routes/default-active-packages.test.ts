@@ -96,17 +96,13 @@ async function libraryEntry(
   return body.packages.integration.find((entry) => entry.id === id)!;
 }
 
-const setAccess = (id: string, allPersonalSpaces: boolean, allTeamSpaces: boolean) =>
+const setAccess = (id: string, allTeamSpaces: boolean) =>
   app.request(`/api/packages/${id}/access`, {
     method: "PUT",
     headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-    body: JSON.stringify({
-      all_personal_spaces: allPersonalSpaces,
-      all_team_spaces: allTeamSpaces,
-      space_ids: [],
-    }),
+    body: JSON.stringify({ all_team_spaces: allTeamSpaces, space_ids: [] }),
   });
-const offer = (id: string, allTeamSpaces = true) => setAccess(id, true, allTeamSpaces);
+const offer = (id: string) => setAccess(id, true);
 const deactivate = (id: string) =>
   app.request(`/api/spaces/${ctx.defaultSpaceId}/packages/${id}`, {
     method: "DELETE",
@@ -225,7 +221,7 @@ describe("an organization-published integration named in SYSTEM_INTEGRATIONS", (
     const seen = await libraryEntry(ORG_LISTED, second.id);
     expect(seen.placements).toMatchObject([{ space_id: second.id, via: "organization" }]);
   });
-  it("withdrawing the offer removes the rows it placed, and the integration leaves that space", async () => {
+  it("withdrawing the offer takes the integration out of a personal space it derived there, its decision row kept inert", async () => {
     await seedPackage({
       id: ORG_LISTED,
       orgId: ctx.orgId,
@@ -252,16 +248,17 @@ describe("an organization-published integration named in SYSTEM_INTEGRATIONS", (
       visibility: "private",
     });
     const inPersonal = authHeaders({ ...member, defaultSpaceId: personal.id });
-    expect((await offer(ORG_LISTED, false)).status).toBe(200);
+    expect((await offer(ORG_LISTED)).status).toBe(200);
     await seedSpacePackage(personal.id, ORG_LISTED, { enabled: true, placedByOffer: true });
     const detail = () => app.request(`/api/integrations/${ORG_LISTED}`, { headers: inPersonal });
     const before = await detail();
     expect(before.status, await before.text()).toBe(200);
 
-    const res = await setAccess(ORG_LISTED, false, false);
+    const res = await setAccess(ORG_LISTED, false);
     expect(res.status, await res.clone().text()).toBe(200);
 
-    expect((await rowsOf(ORG_LISTED)).filter((row) => row.spaceId === personal.id)).toHaveLength(0);
+    // The row is the owner's decision, not a placement: it stays, and places nothing.
+    expect((await rowsOf(ORG_LISTED)).filter((row) => row.spaceId === personal.id)).toHaveLength(1);
     expect((await detail()).status).toBe(404);
   });
 });

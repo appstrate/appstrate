@@ -321,10 +321,7 @@ describe("GET /api/spaces/{id}/library — one space's page", () => {
     expect(row!.home_shareable).toBe(true);
   });
 
-  it("proposes nothing extra to a PERSONAL destination — an offer is somebody else's act", async () => {
-    // The negative control on the candidate rule above: the same package, the
-    // same caller, a personal space. Nobody offers a package into their own
-    // space on their own behalf, so it is not listed there at all.
+  it("lists in a PERSONAL destination what its owner's teams run, as reached, never as a candidate", async () => {
     // `GET /api/spaces` says `personal: true` and never whose (§3.6), and the
     // listing only ever carries the caller's OWN — which is what makes the
     // flag enough to find it. The lazy repair provisions it on that same call.
@@ -334,7 +331,7 @@ describe("GET /api/spaces/{id}/library — one space's page", () => {
     const own = mine.find((space) => space.personal);
     expect(own).toBeDefined();
     const row = rowOf(await spaceLibrary(owner(own!.id), own!.id), "agent", AGENT);
-    expect(row).toBeUndefined();
+    expect(placementOf(row, own!.id)).toMatchObject({ via: "organization", state: "active" });
   });
 
   it("withholds a placement in a space the caller cannot read", async () => {

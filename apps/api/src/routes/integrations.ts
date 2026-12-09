@@ -177,7 +177,7 @@ import {
   publicClient,
   updateIntegrationOAuthClient,
 } from "../services/oauth-clients.ts";
-import { reachAccessSchema, teamReachAccessSchema } from "../lib/reach-axes.ts";
+import { reachAccessSchema } from "../lib/reach-axes.ts";
 import { reachAccessFromBody, reachAccessWire } from "../services/space-reach.ts";
 import { resolveStrategy } from "../services/connect/registry.ts";
 import type {
@@ -2203,7 +2203,7 @@ export function createIntegrationsRouter() {
     "/:packageId{@[^/]+/[^/]+}/connections/:connectionId/access",
     requirePermission("integrations", "connect"),
     async (c) => {
-      const body = await readJsonBody(c, teamReachAccessSchema);
+      const body = await readJsonBody(c, reachAccessSchema);
       return c.json(await applyConnectionAccess(c, spaceEdit(c), readConnectionId(c), body));
     },
   );
@@ -2356,7 +2356,7 @@ export async function applyConnectionAccess(
   c: Context<AppEnv>,
   edit: ConnectionEdit,
   connectionId: string,
-  body: z.infer<typeof teamReachAccessSchema>,
+  body: z.infer<typeof reachAccessSchema>,
 ) {
   const change = await setConnectionAccess({
     ...edit,
