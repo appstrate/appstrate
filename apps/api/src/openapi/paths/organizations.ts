@@ -40,8 +40,9 @@ export const organizationsPaths = {
       summary: "List user organizations",
       description:
         "List organizations the current user is a member of, oldest membership first. A " +
-        "credential bound to one organization (an API key, an MCP token, a third-party OAuth " +
-        "client) lists that organization alone.",
+        "credential bound to one organization (an API key, an MCP token, the chat's bearer, a " +
+        "request on the space-pinned MCP endpoint, a third-party OAuth client) lists that " +
+        "organization alone.",
       parameters: [{ $ref: "#/components/parameters/XViewAs" }],
       responses: {
         "200": {

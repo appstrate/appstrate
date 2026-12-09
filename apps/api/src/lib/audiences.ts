@@ -98,29 +98,20 @@ export function mcpBindingFromAudiences(
 }
 
 /**
- * The org and space the space-pinned endpoint `/api/mcp/o/<org>/s/<spc>` (with one trailing `/`
- * or none) names; `undefined` for any other path, the org endpoint included.
+ * The binding a request path addresses: `/api/mcp/o/<org>` or `/api/mcp/o/<org>/s/<spc>` (either
+ * with one trailing `/`); any other path addresses none.
  */
-export function mcpSpaceEndpointOf(path: string): Required<McpResourceBinding> | undefined {
-  const prefix = `${MCP_RESOURCE_PREFIX}/`;
-  if (!path.startsWith(prefix)) return undefined;
-  const binding = parseBinding(path.slice(prefix.length).replace(/\/$/, ""));
-  return binding?.spaceId === undefined
-    ? undefined
-    : { orgId: binding.orgId, spaceId: binding.spaceId };
-}
-
-/**
- * The resource a request path addresses: `/api/mcp/o/<org>` is the org URI,
- * `/api/mcp/o/<org>/s/<spc>` the space URI (either with one trailing `/`), and
- * any other path under the prefix addresses no resource.
- */
-export function deriveMcpResourceUri(path: string): string | undefined {
+export function mcpBindingOfPath(path: string): McpResourceBinding | undefined {
   const prefix = `${MCP_RESOURCE_PREFIX}/`;
   if (!path.startsWith(prefix)) return undefined;
   let rest = path.slice(prefix.length);
   if (rest.endsWith("/")) rest = rest.slice(0, -1);
-  const binding = parseBinding(rest);
+  return parseBinding(rest);
+}
+
+/** The resource URI a request path addresses ({@link mcpBindingOfPath}). */
+export function deriveMcpResourceUri(path: string): string | undefined {
+  const binding = mcpBindingOfPath(path);
   if (!binding) return undefined;
   return binding.spaceId === undefined
     ? getMcpOrgResourceUri(binding.orgId)

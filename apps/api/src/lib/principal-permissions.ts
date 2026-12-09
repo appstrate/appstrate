@@ -34,11 +34,8 @@ export async function principalGrants(
  * One answer for `GET /api/orgs` and `GET /api/me/orgs`: the persona validated
  * by `resolveListingViewAs` applies to its own org only, every other row is the
  * caller's real standing.
- *
- * A credential bound to one organization lists that one alone: a delegate, and a user principal
- * whose credential carries its organization (an MCP token's audience, the chat's bearer). Neither
- * route enters org context, so `orgId` is set here only by the credential itself; the person's
- * own session and CLI token carry none and list every organization they belong to.
+ * A credential bound to one organization (a delegate, an MCP token, the space-pinned endpoint)
+ * lists it alone; neither route enters org context, so only the credential sets `orgId`.
  */
 export async function listCallerOrganizations(c: Context<AppEnv>) {
   const user = c.get("user");

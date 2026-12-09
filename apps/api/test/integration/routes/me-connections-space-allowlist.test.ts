@@ -37,6 +37,8 @@ beforeEach(async () => {
       auths: { google: { type: "api_key" } },
     }),
   });
+  // Run in the default space: an org-level row reaches a bearer bound to it only there.
+  await seedSpacePackage(owner.defaultSpaceId, "@chatorg/gmail");
 });
 
 /** The org owner's bearer allowlisting the default space alone. */
@@ -137,8 +139,6 @@ describe("its owner's connections under a space allowlist", () => {
     const outside = await seedConnection(gestion.id, "Gestion");
     const inside = await seedConnection(owner.defaultSpaceId, "Default");
     const orgWide = await seedConnection(null, "Org");
-    // A bearer allowlisting the default space lists only what that space runs.
-    await seedSpacePackage(owner.defaultSpaceId, "@chatorg/gmail");
     const headers = { ...ownerBearer(), "Content-Type": "application/json" };
     const call = (path: string, method = "GET", body?: unknown) =>
       app.request(path, {
@@ -268,8 +268,6 @@ describe("an unlimited conversation's bearer acts within its organization, as th
   it("a limited conversation's bearer sees nothing of another org either, and deletes no org-scope row", async () => {
     const mine = await seedConnection(null, "Org");
     const other = await seedOtherOrgConnection();
-    // A limited bearer lists only what its spaces run.
-    await seedSpacePackage(owner.defaultSpaceId, "@chatorg/gmail");
     const headers = bearer(true);
 
     expect(await listedIds(headers)).toEqual([mine]);

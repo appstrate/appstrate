@@ -14,7 +14,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { like } from "drizzle-orm";
+import { eq, like } from "drizzle-orm";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { integrationConnections, oauthResource } from "@appstrate/db/schema";
@@ -239,6 +239,40 @@ describe("a connection confined to one space names nothing beside it", () => {
 
       expect(await getMeIntegrations(path, bearer)).toEqual([{ id: HERE, active: true }]);
       expect(await myConnectionIntegrations(path, bearer)).toEqual([HERE]);
+    });
+
+    it("reaches that connection through no other door, and keeps a row of its own space", async () => {
+      const bearer = await mint(ctx, getMcpSpaceResourceUri(ctx.orgId, team));
+      const path = spacePath(ctx.orgId, team);
+      const [orgRow] = await db
+        .select({ id: integrationConnections.id })
+        .from(integrationConnections)
+        .where(eq(integrationConnections.integrationId, ELSEWHERE));
+
+      const listed = await invoke(path, bearer, "listIntegrationConnections", {
+        path_params: { packageId: ELSEWHERE },
+      });
+      expect(listed.status).toBe(200);
+      expect(listed.body.data).toEqual([]);
+      const renamed = await invoke(path, bearer, "updateMyConnection", {
+        path_params: { connectionId: orgRow!.id },
+        body: { label: "x" },
+      });
+      expect(renamed.status).toBe(404);
+
+      // A row scoped to the space is the space's own, whether the integration runs there or not.
+      await db.insert(integrationConnections).values({
+        integrationId: ELSEWHERE,
+        authKey: "api",
+        accountId: "acct-team",
+        label: "acct-team",
+        orgId: ctx.orgId,
+        spaceId: team,
+        userId: ctx.user.id,
+        credentialsEncrypted: encryptCredentialEnvelope({ outputs: { api_key: "k" } }),
+        scopesGranted: [],
+      });
+      expect(await myConnectionIntegrations(path, bearer)).toEqual([ELSEWHERE, HERE].toSorted());
     });
 
     it("the org-wide endpoint still names what the caller holds but the space does not run", async () => {

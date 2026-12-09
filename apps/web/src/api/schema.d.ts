@@ -1829,7 +1829,7 @@ export interface paths {
         };
         /**
          * List the connections the caller can use for an integration
-         * @description Returns the connections the caller can use from this space — the same set the runtime resolver picks from: the caller's own that reach the space (space-scoped ones of this space, and every org-scoped one), unless the space or its organization blocks member connections for this integration (`block_user_connections` at either level, which no permission lifts here), in which case only those shared into it; **plus** every connection another member shares into the space. Oldest first. Rows the caller does not own carry `owner_name` and have `identity_claims` redacted to `null`. Every row carries `spaceId` and `shared_here`, and the owner's own rows also carry `shared_space_ids`, `origin_space_id` and `shareable_spaces`. Rows on this list carry `allowed_actions`.
+         * @description Returns the connections the caller can use from this space — the same set the runtime resolver picks from: the caller's own that reach the space (space-scoped ones of this space, and every org-scoped one), unless the space or its organization blocks member connections for this integration (`block_user_connections` at either level, which no permission lifts here), in which case only those shared into it; **plus** every connection another member shares into the space. Oldest first. Rows the caller does not own carry `owner_name` and have `identity_claims` redacted to `null`. Every row carries `spaceId` and `shared_here`, and the owner's own rows also carry `shared_space_ids`, `origin_space_id` and `shareable_spaces`. Rows on this list carry `allowed_actions`. A credential confined to spaces (a space API key, a space-bound token, the space-pinned MCP endpoint) is listed an org-scoped connection only for an integration one of its spaces runs.
          */
         get: operations["listIntegrationConnections"];
         put?: never;
@@ -2388,7 +2388,7 @@ export interface paths {
         };
         /**
          * List the caller's connections across every org/space
-         * @description Unified user-scope view of the caller's integration connections under a single shape, grouped by source package. For the user's own credential (cookie session, CLI or instance token) it crosses orgs/spaces by design — does NOT require `X-Org-Id`. For a delegated or end-user credential the list is scoped to its bound organization, and to its space when it pins one — where a connection's shares, origin space and reuse count show that space only. A credential confined to spaces (a space API key, a space-bound token, the space-pinned MCP endpoint) lists only the connections of integrations one of those spaces runs.
+         * @description Unified user-scope view of the caller's integration connections under a single shape, grouped by source package. For the user's own credential (cookie session, CLI or instance token) it crosses orgs/spaces by design — does NOT require `X-Org-Id`. For a delegated or end-user credential the list is scoped to its bound organization, and to its space when it pins one — where a connection's shares, origin space and reuse count show that space only. A credential confined to spaces (a space API key, a space-bound token, the space-pinned MCP endpoint) lists an organization connection only for an integration one of those spaces runs.
          */
         get: operations["listMyConnections"];
         put?: never;
@@ -2660,7 +2660,7 @@ export interface paths {
         };
         /**
          * List orgs the authenticated caller belongs to
-         * @description Returns every org the caller can access. The user's own credential (cookie session, CLI or instance token) sees every org they are a member of. A credential bound to one org sees only that org: a delegated credential (an API key, a third-party OAuth client), an MCP token (the org its audience names) and an OIDC end-user JWT (the org owning its space). **Does NOT require `X-Org-Id`** — this endpoint is the prerequisite to setting it.
+         * @description Returns every org the caller can access. The user's own credential (cookie session, CLI or instance token) sees every org they are a member of. A credential bound to one org sees only that org: a delegated credential (an API key, a third-party OAuth client), an MCP token (the org its audience names), the chat's bearer, a request on the space-pinned MCP endpoint and an OIDC end-user JWT (the org owning its space). **Does NOT require `X-Org-Id`** — this endpoint is the prerequisite to setting it.
          */
         get: operations["listMyOrgs"];
         put?: never;
@@ -3580,7 +3580,7 @@ export interface paths {
         };
         /**
          * List user organizations
-         * @description List organizations the current user is a member of, oldest membership first. A credential bound to one organization (an API key, an MCP token, a third-party OAuth client) lists that organization alone.
+         * @description List organizations the current user is a member of, oldest membership first. A credential bound to one organization (an API key, an MCP token, the chat's bearer, a request on the space-pinned MCP endpoint, a third-party OAuth client) lists that organization alone.
          */
         get: operations["listOrganizations"];
         put?: never;
@@ -20194,7 +20194,7 @@ export interface operations {
                             /** @description Failure message for non-success runs, when available. */
                             error?: string | null;
                         }[];
-                        /** @description Integrations the caller holds a connection usable in this space for, active here or not (`active`). A credential confined to spaces (a space API key, a space-bound token, the space-pinned MCP endpoint) is answered the active ones alone. */
+                        /** @description Integrations the caller holds a connection usable in this space for, active here or not (`active`). A credential confined to spaces (a space API key, a space-bound token, the space-pinned MCP endpoint) holds an organization connection here only for an integration one of its spaces runs. */
                         connections?: {
                             integration_package_id: string;
                             name: string;

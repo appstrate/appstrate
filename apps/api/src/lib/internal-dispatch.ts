@@ -72,11 +72,7 @@ export function isInternalDispatch(headers: Headers): boolean {
  */
 const DISPATCH_PIN = Symbol("appstrate.dispatchPin");
 
-/**
- * The space a dispatch is confined to. `endpoint`, the organization of the endpoint, is set when
- * the pin is the space-pinned endpoint's, not the call's: such a dispatch is confined like its
- * endpoint (`confineToEndpointSpace`, `lib/auth-pipeline.ts`).
- */
+/** The space a dispatch is confined to; `endpoint`: the space-pinned endpoint's org, when the pin is its. */
 export interface DispatchPin {
   spaceId: string;
   endpoint?: { orgId: string };

@@ -1674,6 +1674,8 @@ describe("Me API (/api/me)", () => {
         userId: ctx.user.id,
       });
       await seedShares(id, [spaceB.id, ctx.defaultSpaceId]);
+      // An org-level row reaches a key confined to a space only where its integration runs.
+      await seedSpacePackage(ctx.defaultSpaceId, integrationId);
       const key = await seedApiKey({
         orgId: ctx.orgId,
         spaceId: ctx.defaultSpaceId,
@@ -1956,6 +1958,8 @@ describe("Me API (/api/me)", () => {
         integrationId: "@mepatch/inside",
         userId: ctx.user.id,
       });
+      // An org-level row reaches a key confined to a space only where its integration runs.
+      await seedSpacePackage(ctx.defaultSpaceId, "@mepatch/inside");
       const key = (scopes: string[]) =>
         seedApiKey({
           orgId: ctx.orgId,
@@ -1997,6 +2001,8 @@ describe("Me API (/api/me)", () => {
         userId: ctx.user.id,
         sharedWithSpace: true,
       });
+      // An org-level row reaches a key confined to a space only where its integration runs.
+      await seedSpacePackage(ctx.defaultSpaceId, "@mepatch/bound");
       const key = await seedApiKey({
         orgId: ctx.orgId,
         spaceId: ctx.defaultSpaceId,
@@ -2333,7 +2339,7 @@ describe("Me API (/api/me)", () => {
     });
 
     it("a key pinned to a space cannot delete an org-scoped connection reaching it (403)", async () => {
-      const { user, orgA, bearer } = await setupTwoOrgConnections();
+      const { user, orgA, spaceA, bearer } = await setupTwoOrgConnections();
       const elsewhere = await seedSpace({ orgId: orgA.id, name: "Elsewhere" });
       const orgRow = await seedConnectionFor({
         orgId: orgA.id,
@@ -2342,6 +2348,8 @@ describe("Me API (/api/me)", () => {
         integrationId: "@crit03/org-del",
         userId: user.id,
       });
+      // An org-level row reaches a key confined to a space only where its integration runs.
+      await seedSpacePackage(spaceA, "@crit03/org-del");
 
       const res = await app.request(`/api/me/connections/${orgRow}`, {
         method: "DELETE",

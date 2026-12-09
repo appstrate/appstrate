@@ -18,7 +18,9 @@ import {
   and,
   asc,
   eq,
+  exists,
   inArray,
+  isNotNull,
   isNull,
   not,
   or,
@@ -34,8 +36,11 @@ import {
   integrationConnectionShares as shares,
   integrationConnections as c,
   integrationOauthClients,
+  packages,
+  spacePackages,
   spaces,
 } from "@appstrate/db/schema";
+import { db } from "@appstrate/db/client";
 import type { DbOrTx } from "../lib/db-helpers.ts";
 import { inIds } from "../lib/sql-lists.ts";
 import { actorFilter, actorOwns, type Actor } from "../lib/actor.ts";
@@ -49,6 +54,8 @@ import { hasFullAccess, type Permission } from "../lib/permissions.ts";
 import { clientReachesSpaceSql } from "./oauth-client-reach.ts";
 import { reachesSpaceSql } from "./space-reach.ts";
 import { userConnectionsBlocked } from "./package-settings.ts";
+import { activeHereSql } from "./package-activation.ts";
+import { placementRowJoin } from "./package-placement.ts";
 
 /** The minting client, aliased: inside `sql` an alias renders as its name only, so `FROM` names both. */
 const mint = alias(integrationOauthClients, "mint");
@@ -196,12 +203,28 @@ export const OLDEST_FIRST = [asc(c.createdAt), asc(c.id)] as const;
 
 /**
  * In the SQL, so a bound credential only ever SELECTs rows inside its org and, when it names spaces,
- * rows serving one of them (an org-level row serves them all).
+ * rows serving one of them: scoped there, or org-level for an integration that space runs.
  */
 export function meConnectionAuthorityFilter(principal: ConnectionPrincipal): SQL | undefined {
   const { binding } = principal;
   if (!binding) return undefined;
-  return and(eq(c.orgId, binding.orgId), withinSpaces(binding.spaceIds, connectionInSpace));
+  return and(
+    eq(c.orgId, binding.orgId),
+    withinSpaces(binding.spaceIds, (spaceId) =>
+      and(connectionInSpace(spaceId), or(isNotNull(c.spaceId), integrationRunsIn(spaceId)))!,
+    ),
+  );
+}
+
+/** The row's integration runs in `spaceId` ({@link activeHereSql}). */
+function integrationRunsIn(spaceId: string): SQL {
+  return exists(
+    db
+      .select({ one: sql`1` })
+      .from(packages)
+      .leftJoin(spacePackages, placementRowJoin(packages.id, spaceId))
+      .where(and(eq(packages.id, c.integrationId), activeHereSql(spaceId))),
+  );
 }
 
 /**

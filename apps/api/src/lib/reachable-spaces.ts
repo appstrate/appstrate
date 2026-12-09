@@ -50,7 +50,7 @@ export function callerReachableSpaces(
   orgId: string,
   orgRole: OrgRole | undefined = callerOrgRole(c, orgId),
 ): Promise<ReachableSpace[]> {
-  const pin = requestPin(c);
+  const pin = dispatchPin(c)?.spaceId;
   if (pin !== undefined || c.get("credentialSpaceIds") === undefined) {
     return reachPinnedTo(c, orgId, orgRole, pin);
   }
@@ -67,32 +67,21 @@ export function callerReachableSpaces(
  * id, and the chat records the space of a skill read through `resources/read` before the read, while a skill injected into the prompt records none.
  */
 export function enterableSpaces(c: Context<AppEnv>, orgId: string): Promise<ReachableSpace[]> {
-  return reachPinnedTo(c, orgId, callerOrgRole(c, orgId), requestPin(c));
+  return reachPinnedTo(c, orgId, callerOrgRole(c, orgId), dispatchPin(c)?.spaceId);
 }
 
 /**
  * The credential's own reach. A credential bound to a set reaches all of it, whichever space the
- * call entered: only the endpoint's pin holds (its dispatches' included). Any other credential
- * keeps every pin, as {@link callerReachableSpaces} does. Read by launch refusals
- * (`lib/launch-spaces.ts`) and by placement outside the home (`placementAccessSpaces`).
+ * call entered. Any other credential keeps every pin, as {@link callerReachableSpaces} does. Read
+ * by launch refusals (`lib/launch-spaces.ts`) and by placement outside the home
+ * (`placementAccessSpaces`).
  */
 export function credentialReachableSpaces(
   c: Context<AppEnv>,
   orgId: string,
 ): Promise<ReachableSpace[]> {
-  const pin = c.get("credentialSpaceIds") === undefined ? requestPin(c) : endpointPin(c);
+  const pin = c.get("credentialSpaceIds") === undefined ? dispatchPin(c)?.spaceId : undefined;
   return reachPinnedTo(c, orgId, callerOrgRole(c, orgId), pin);
-}
-
-/** The space the endpoint or the dispatch confines this request to. */
-function requestPin(c: Context<AppEnv>): string | undefined {
-  return c.get("endpointSpaceId") ?? dispatchPin(c)?.spaceId;
-}
-
-/** The space the endpoint confines this request to, the request itself or its dispatch. */
-export function endpointPin(c: Context<AppEnv>): string | undefined {
-  const dispatch = dispatchPin(c);
-  return c.get("endpointSpaceId") ?? (dispatch?.endpoint ? dispatch.spaceId : undefined);
 }
 
 function reachPinnedTo(

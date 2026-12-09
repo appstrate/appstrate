@@ -189,8 +189,8 @@ export const mePaths = {
         "Returns every org the caller can access. The user's own credential (cookie session, CLI " +
         "or instance token) sees every org they are a member of. A credential bound to one org " +
         "sees only that org: a delegated credential (an API key, a third-party OAuth client), an " +
-        "MCP token (the org its audience names) and an OIDC end-user JWT (the org owning its " +
-        "space). " +
+        "MCP token (the org its audience names), the chat's bearer, a request on the space-pinned " +
+        "MCP endpoint and an OIDC end-user JWT (the org owning its space). " +
         "**Does NOT require `X-Org-Id`** — this endpoint is the prerequisite to setting it.",
       parameters: [{ $ref: "#/components/parameters/XViewAs" }],
       responses: {
@@ -460,7 +460,7 @@ export const mePaths = {
         "the list is scoped to its bound organization, and to its space when it pins one — where a " +
         "connection's shares, origin space and reuse count show that space only. A credential " +
         "confined to spaces (a space API key, a space-bound token, the space-pinned MCP endpoint) " +
-        "lists only the connections of integrations one of those spaces runs.",
+        "lists an organization connection only for an integration one of those spaces runs.",
       responses: {
         "200": {
           description: "Connection groups",
@@ -1233,7 +1233,7 @@ export const mePaths = {
                     description:
                       "Integrations the caller holds a connection usable in this space for, active here or not (`active`). " +
                       "A credential confined to spaces (a space API key, a space-bound token, the space-pinned MCP " +
-                      "endpoint) is answered the active ones alone.",
+                      "endpoint) holds an organization connection here only for an integration one of its spaces runs.",
                     items: {
                       type: "object",
                       required: [

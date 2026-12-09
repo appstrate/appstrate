@@ -43,7 +43,6 @@ import {
 import { activeHereSql } from "./package-activation.ts";
 import { reconnectableIn, type ReconnectRow } from "./reconnect-methods.ts";
 import { placementRowJoin } from "./package-placement.ts";
-import { listActivePackages } from "./space-packages.ts";
 import {
   connectionLocks,
   connectionReach,
@@ -147,23 +146,6 @@ async function reconnectSpaces(
 }
 
 /**
- * The rows of a principal confined to spaces whose integration one of those spaces runs
- * ({@link listActivePackages}, the one activation rule): what a confined credential sees is its
- * spaces, and a connection reaching them for an integration none of them runs is no part of them.
- * An unconfined principal keeps every row.
- */
-async function keepRunInBoundSpaces<T extends { packageId: string }>(
-  principal: ConnectionPrincipal,
-  rows: T[],
-): Promise<T[]> {
-  const bound = boundSpacesOf(principal);
-  if (bound === null || !principal.binding || rows.length === 0) return rows;
-  const run = await listActivePackages(principal.binding.orgId, bound, "integration");
-  const runIds = new Set(run.map((pkg) => pkg.id));
-  return rows.filter((row) => runIds.has(row.packageId));
-}
-
-/**
  * Every connection the caller owns, within its credential's binding, grouped by integration; the
  * connections of a group keep the order of the query. The route derives the principal from the
  * credential, so a delegated credential is scoped to its own binding while a `person` principal
@@ -174,7 +156,7 @@ export async function listMeConnections(
 ): Promise<MeConnectionSourceGroup[]> {
   const principal = caller.principal;
   const actor = principal.actor;
-  const held = await db
+  const rows = await db
     .select({
       connectionId: integrationConnections.id,
       packageId: integrationConnections.integrationId,
@@ -198,7 +180,6 @@ export async function listMeConnections(
     })
     .from(integrationConnections)
     .where(and(actorFilter(actor, integrationConnections), meConnectionAuthorityFilter(principal)));
-  const rows = await keepRunInBoundSpaces(principal, held);
 
   if (rows.length === 0) return [];
 

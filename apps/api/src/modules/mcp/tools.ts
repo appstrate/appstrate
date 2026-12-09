@@ -2602,8 +2602,8 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
       "(team-space sharing grants colleagues access only in team spaces; the owner can still use an " +
       "organization-scoped connection in their personal space when own connections are allowed), each listing those " +
       "`connections` (`id`, `label`, `account_id`, `owned_by_actor`, `needs_reconnection`); a " +
-      "connection confined to one space (its endpoint, token or key) lists only the integrations " +
-      "active there. On the " +
+      "credential confined to spaces lists an organization connection only for an integration " +
+      "one of them runs. On the " +
       "integration entry, not on a connection: `active` (`false`: the integration is switched off " +
       "in this space, so a run there cannot use it until it is activated — `activatePackage` (a " +
       "personal space switches on only what is its own, offered to it by the organization or on by the " +
