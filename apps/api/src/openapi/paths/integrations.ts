@@ -2209,7 +2209,7 @@ export const integrationsPaths = {
         "client reaches every space by default, and an `access` reaching no space is refused (400 " +
         "`validation_failed` on `access`). A chosen space (`access.space_ids`) must be one the " +
         "caller sees (404 otherwise, as one that does not exist), and is neither the integration's " +
-        "home nor a personal space (400 `validation_failed`). Repeatable — N clients per auth (model-provider " +
+        "home nor a personal space (400 `invalid_request`). Repeatable — N clients per auth (model-provider " +
         "pattern). Reaching every space with no organization default, it becomes the organization " +
         "default. No space choice is written: a space it reaches resolves its default when read " +
         "(see the client list's `default`). Rejected for auto-provisioned (client metadata " +

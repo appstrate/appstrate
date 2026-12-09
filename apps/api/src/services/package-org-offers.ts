@@ -94,7 +94,7 @@ async function retractOffers(
  * The team spaces outside the home holding a placement of their own ({@link isExplicitPlacement}):
  * the spaces `PUT …/access` names in `space_ids`, in id order.
  */
-export async function listExplicitPlacements(
+async function listExplicitPlacements(
   tx: Tx,
   orgId: string,
   pkg: { id: string; source: string | null; homeSpaceId: string | null },

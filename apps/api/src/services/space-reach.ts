@@ -18,8 +18,7 @@ import { conflict, type ApiError } from "../lib/errors.ts";
 import { teamSpacePermissionSql } from "../lib/space-role.ts";
 import type { ReachAccessWire } from "@appstrate/shared-types";
 
-export const SPACE_KINDS = ["team", "personal"] as const;
-export type SpaceKind = (typeof SPACE_KINDS)[number];
+export type SpaceKind = "team" | "personal";
 
 export type ReachAxes = {
   allTeamSpaces: boolean;
@@ -143,7 +142,7 @@ interface SqlReachSubject {
  * Is the personal space `personal` (columns `owner_user_id`, `org_id`) served through a team
  * space of its organization where its owner holds `agents:run` and `via` holds? Correlated.
  */
-export function personalDerivedSql(personal: string, via: (teamSpace: SQL) => SQL): SQL {
+function personalDerivedSql(personal: string, via: (teamSpace: SQL) => SQL): SQL {
   const owner = sql.raw(`${personal}.owner_user_id`);
   const t = (column: string) => sql.raw(`derive_team.${column}`);
   return sql`EXISTS (SELECT 1 FROM ${spaces} derive_team

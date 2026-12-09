@@ -44,7 +44,7 @@ curl -X POST https://your-instance/api/packages/@acme/support-triage/shares \
   -d '{ "spaceId": "spc_..." }'
 ```
 
-- `spaceId` names a team space you can reach. A personal space is `400 validation_failed` on `space_ids`.
+- `spaceId` names a team space you can reach. A personal space is `400 invalid_request` on `space_ids`.
 - The package must have a **published version**. An offer of an unpublished package is `409 package_has_no_version`.
 - You can only target a space you can reach, and not the package's own home (`409 share_target_is_home`).
 - Sharing the same pair twice is idempotent.
