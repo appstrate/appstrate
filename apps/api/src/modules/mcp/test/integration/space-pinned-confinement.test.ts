@@ -6,7 +6,9 @@
  *
  *   - `get_me` and `listMyConnections` list only the integrations the space runs: a connection of
  *     an integration switched on in another space is no part of it, whatever the connection reaches;
- *   - the org-wide endpoint keeps telling its caller what it holds but cannot use (`active: false`).
+ *   - the org-wide endpoint keeps telling its caller what it holds but cannot use (`active: false`);
+ *   - an MCP token, bound to one organization by its audience, lists that organization alone, where
+ *     the person's own session lists every organization they belong to.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
@@ -17,7 +19,11 @@ import { integrationConnections, oauthResource } from "@appstrate/db/schema";
 import { getTestApp } from "../../../../../test/helpers/app.ts";
 import { db, truncateAll } from "../../../../../test/helpers/db.ts";
 import { flushRedis } from "../../../../../test/helpers/redis.ts";
-import { createTestContext, type TestContext } from "../../../../../test/helpers/auth.ts";
+import {
+  createTestContext,
+  createTestOrg,
+  type TestContext,
+} from "../../../../../test/helpers/auth.ts";
 import {
   seedPackage,
   seedPublishedVersion,
@@ -141,6 +147,13 @@ async function invoke(
   };
 }
 
+/** The organization ids an operation listing organizations answers. */
+async function listedOrgs(path: string, bearer: string, operationId: string): Promise<string[]> {
+  const { status, body } = await invoke(path, bearer, operationId);
+  expect(status).toBe(200);
+  return ((body.data ?? []) as Array<{ id: string }>).map((org) => org.id);
+}
+
 /** The integration ids `get_me` lists under `connections`. */
 async function getMeIntegrations(
   path: string,
@@ -224,6 +237,34 @@ describe("a connection confined to one space names nothing beside it", () => {
       const listed = await getMeIntegrations(orgPath(ctx.orgId), bearer, { space_id: team });
       expect(listed).toContainEqual({ id: HERE, active: true });
       expect(listed).toContainEqual({ id: ELSEWHERE, active: false });
+    });
+  });
+
+  describe("the organizations listed", () => {
+    let otherOrgId: string;
+
+    beforeEach(async () => {
+      otherOrgId = (await createTestOrg(ctx.user.id, { slug: "second-org" })).org.id;
+    });
+
+    it("an MCP token lists the organization it is bound to, and no other", async () => {
+      const onSpace = await mint(ctx, getMcpSpaceResourceUri(ctx.orgId, team));
+      const onOrg = await mint(ctx, getMcpOrgResourceUri(ctx.orgId));
+      for (const operationId of ["listMyOrgs", "listOrganizations"]) {
+        expect(await listedOrgs(spacePath(ctx.orgId, team), onSpace, operationId)).toEqual([
+          ctx.orgId,
+        ]);
+        expect(await listedOrgs(orgPath(ctx.orgId), onOrg, operationId)).toEqual([ctx.orgId]);
+      }
+    });
+
+    it("the person's own session lists every organization they belong to", async () => {
+      for (const path of ["/api/me/orgs", "/api/orgs"]) {
+        const res = await app.request(path, { headers: { Cookie: ctx.cookie } });
+        expect(res.status).toBe(200);
+        const ids = ((await res.json()) as { data: Array<{ id: string }> }).data.map((o) => o.id);
+        expect(ids.sort()).toEqual([ctx.orgId, otherOrgId].sort());
+      }
     });
   });
 });

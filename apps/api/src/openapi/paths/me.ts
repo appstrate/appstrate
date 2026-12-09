@@ -187,9 +187,10 @@ export const mePaths = {
       summary: "List orgs the authenticated caller belongs to",
       description:
         "Returns every org the caller can access. The user's own credential (cookie session, CLI " +
-        "or instance token) sees every org they are a member of. A delegated credential — an API " +
-        "key, a third-party OAuth client — sees only its bound org, as does an OIDC end-user JWT " +
-        "(the org owning its space). " +
+        "or instance token) sees every org they are a member of. A credential bound to one org " +
+        "sees only that org: a delegated credential (an API key, a third-party OAuth client), an " +
+        "MCP token (the org its audience names) and an OIDC end-user JWT (the org owning its " +
+        "space). " +
         "**Does NOT require `X-Org-Id`** — this endpoint is the prerequisite to setting it.",
       parameters: [{ $ref: "#/components/parameters/XViewAs" }],
       responses: {
