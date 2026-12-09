@@ -15,6 +15,7 @@ installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { client } = await import("../../api/client.ts");
 const { render } = await import("../../test/render.tsx");
+const { useUpdateIntegrationSettings } = await import("../use-integrations.ts");
 const { useSetAgentModel } = await import("../use-models.ts");
 const { useSetAgentProxy } = await import("../use-proxies.ts");
 const { useSetAgentRunSize } = await import("../use-run-size.ts");
@@ -79,6 +80,45 @@ describe("a space's settings", () => {
       path: "/api/agents/{scope}/{name}/input-settings",
       body: { values: { city: "Lyon" }, locked_fields: ["city"] },
     });
+  });
+});
+
+describe("a space's write", () => {
+  const SETTINGS_KEY = [
+    "get",
+    "/api/org-packages/{scope}/{name}/settings",
+    { params: { path: PATH } },
+  ];
+
+  /** Whether `use`'s write leaves the organization's settings read stale (their `overrides` moved). */
+  async function invalidatesOrgSettings<T extends { mutateAsync: (v: never) => Promise<unknown> }>(
+    use: () => T,
+    variables: unknown,
+  ): Promise<boolean> {
+    const qc = new QueryClient();
+    qc.setQueryData(SETTINGS_KEY, {});
+    const mutation = mounted(use, qc);
+    await mutation.mutateAsync(variables as never);
+    await Bun.sleep(0);
+    return qc.getQueryState(SETTINGS_KEY)?.isInvalidated === true;
+  }
+
+  it("refreshes the organization's settings, whose overrides it moves", async () => {
+    expect(await invalidatesOrgSettings(() => useSetAgentModel(AGENT), "m_x")).toBe(true);
+    expect(await invalidatesOrgSettings(() => useSetAgentProxy(AGENT), "prx_us")).toBe(true);
+    expect(await invalidatesOrgSettings(() => useSetAgentRunSize(AGENT), "m")).toBe(true);
+    expect(
+      await invalidatesOrgSettings(() => useSaveInputSettings(AGENT), {
+        values: {},
+        locked_fields: [],
+      }),
+    ).toBe(true);
+    expect(
+      await invalidatesOrgSettings(() => useUpdateIntegrationSettings(), {
+        params: { path: { packageId: "@acme/gmail" } },
+        body: {},
+      }),
+    ).toBe(true);
   });
 });
 

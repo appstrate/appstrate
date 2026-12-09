@@ -3,7 +3,7 @@
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { $api, type paths } from "../api/client";
 import { splitPackageRef } from "../lib/package-paths";
-import { invalidatePaths, packageKeys } from "../lib/query-keys";
+import { invalidateOrgPackageSettings, invalidatePaths, packageKeys } from "../lib/query-keys";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { resetBody, type ResetTarget, type SettingLevel } from "../lib/setting-level";
 import { useOrgOnlyScope } from "./use-org-scope";
@@ -59,7 +59,7 @@ export function useUpdateOrgPackageSettings(packageId: string, type: "agent" | "
   const qc = useQueryClient();
   const mutation = $api.useMutation("patch", SETTINGS, {
     onSuccess: () => {
-      void invalidatePaths(qc, [SETTINGS]);
+      void invalidateOrgPackageSettings(qc);
       invalidateSpaceReads(qc, type);
     },
   });

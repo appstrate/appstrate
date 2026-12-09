@@ -59,6 +59,11 @@ export function invalidateOrgDetail(qc: QueryClient): Promise<unknown> {
   return invalidatePaths(qc, ["/api/orgs/{orgId}"]);
 }
 
+/** The organization's settings of every package: their `overrides` move with a write at either level. */
+export function invalidateOrgPackageSettings(qc: QueryClient): Promise<unknown> {
+  return invalidatePaths(qc, ["/api/org-packages/{scope}/{name}/settings"]);
+}
+
 /** Single run detail + its log list. Patched live by the run SSE stream. */
 export const runKeys = {
   /** Prefix — every run-detail entry. Does NOT reach {@link runKeys.logs} (`["run"]` is not a prefix of `["run-logs", …]`); see {@link invalidateRunLogs}. */

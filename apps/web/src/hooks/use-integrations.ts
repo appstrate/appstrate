@@ -20,7 +20,7 @@ import type {
   IntegrationPin,
 } from "@appstrate/shared-types";
 import { $api, client, type paths } from "../api/client";
-import { invalidatePaths } from "../lib/query-keys";
+import { invalidateOrgPackageSettings, invalidatePaths } from "../lib/query-keys";
 import { scopeHeader, spaceHeader } from "../lib/scoping-headers";
 import { splitPackageRef } from "../lib/package-paths";
 import { connectionChoiceBody } from "../lib/integration-server-sync";
@@ -809,6 +809,7 @@ export function useUpdateIntegrationSettings() {
   return $api.useMutation("patch", "/api/integrations/{packageId}/settings", {
     onSuccess: () => {
       void invalidatePaths(qc, ["/api/integrations/{packageId}"]);
+      void invalidateOrgPackageSettings(qc);
     },
   });
 }
