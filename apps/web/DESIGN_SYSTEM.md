@@ -376,11 +376,22 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   « Hériter de l’organisation (X) », X being the organization's choice for the package, else its
   default (`inheritOptionLabel`, `lib/setting-level.ts`, the one source of the wording); a space's
   empty input reads the organization's value as its placeholder, and a block the organization
-  set reads « Imposé par l’organisation », disabled. Overriding shows as one quiet note under the
-  setting (`levelNote`, same file): in « Tous les espaces » the spaces keeping their own value
-  (« Ventes garde sa propre valeur »; for the connection block, only while the organization does
-  not block), and in a space setting its own the value it would inherit (« Organisation : X »),
-  only when it differs. Under an input it shares the line with the author's default, cascade order.
+  set reads « Imposé par l’organisation », disabled. Overriding is acted on where it shows, under
+  the setting. In « Tous les espaces », a pill (`OverridesPill`,
+  `components/settings/overrides-pill.tsx`, the one component every section uses, placed by
+  `overridesNote`): the overriding spaces' tiles and « Réécrit dans N espaces » (« Réservé aux
+  administrateurs dans N espaces » for the connection block, only while the organization does
+  not block). It opens a `Popover`: « Organisation : X », then each space with
+  its own value named as the setting names values (« Même valeur que l’organisation » when equal)
+  and « Rétablir », applied at once (the reader's click on that one space), or a quiet « Lecture
+  seule » with its reason where the reader cannot configure the type (§ 11); « Rétablir partout »
+  resets every space the reader may configure, after a `ConfirmModal` naming them and counting the
+  read-only ones. In a space setting its own: « Organisation : X · Rétablir », « (même valeur) »
+  when equal (it still does not follow the organization), nothing while it inherits or, for an
+  input, when the organization holds no value (`organizationValueNote`, `lib/setting-level.ts`).
+  « Rétablir » is picking the inherit option under the section's own rule: the model's draft,
+  the proxy and run size at once, an input emptied in the draft. Under an input either shares the
+  line with the author's default, cascade order.
 - **An auth's default OAuth client** (`DefaultClientField`,
   `integration-detail/default-client-field.tsx`): two select fields above the clients table,
   applied at once with `SaveFeedback`. The space's (« Client par défaut de cet espace »: its own

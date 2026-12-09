@@ -69,7 +69,9 @@ export function InputFieldRow({
       />
       <div className="flex items-center justify-between gap-3">
         {hint ? (
-          <p className="text-muted-foreground inline-flex items-center gap-1.5 text-xs">{hint}</p>
+          <div className="text-muted-foreground inline-flex flex-wrap items-center gap-1.5 text-xs">
+            {hint}
+          </div>
         ) : (
           <span />
         )}

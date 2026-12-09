@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ComponentProps } from "react";
+import { Fragment, type ComponentProps, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { Globe } from "lucide-react";
 import { Checkbox } from "@appstrate/ui/components/checkbox";
 import { Label } from "@appstrate/ui/components/label";
@@ -49,16 +50,19 @@ import {
   useSettingLevel,
   useUpdateOrgPackageSettings,
 } from "../../hooks/use-org-package-settings";
+import { overridesNote } from "../settings/overrides-note";
+import { OrganizationValueNote } from "../settings/organization-value-note";
 import {
+  inheritedName,
   inheritedValue,
   inheritsGeneration,
   initialModelDraft,
   inheritOptionLabel,
-  levelNote,
+  organizationValueNote,
   spaceModelBody,
   orgModelBody,
-  type NamedSpace,
   type SettingLevel,
+  type SpaceOverride,
 } from "../../lib/setting-level";
 
 // ─── Read-only value ────────────────────────────────────────────────
@@ -119,11 +123,11 @@ function InputSettingsSection({
   initialLocked: string[];
   /** The organization's values, which a space's empty field takes. */
   inherited: Record<string, unknown>;
-  /** At the organization's level, per field, the spaces keeping their own value. */
-  overriding: Record<string, NamedSpace[]>;
+  /** At the organization's level, per field, the spaces setting their own value. */
+  overriding: Record<string, SpaceOverride[]>;
   isHistorical?: boolean;
 }) {
-  const { t, i18n } = useTranslation(["agents"]);
+  const { t } = useTranslation(["agents"]);
   const saveSpace = useSaveInputSettings(packageId);
   const saveOrg = useUpdateOrgPackageSettings(packageId, "agent");
   const pending = saveSpace.isPending || saveOrg.isPending;
@@ -160,13 +164,29 @@ function InputSettingsSection({
             value={values[key]}
             authorDefault={defaults[key]}
             inherited={inherited[key]}
-            note={levelNote(t, i18n.language, level, {
-              overriding: overriding[key] ?? [],
-              own: values[key],
-              inherited: inherited[key],
-              inheritedLabel: formatInputValue(inherited[key]),
-              same: sameInputValue,
-            })}
+            note={
+              level === "organization"
+                ? overridesNote({
+                    packageId,
+                    type: "agent",
+                    target: { setting: "value", field: key },
+                    overrides: overriding[key] ?? [],
+                    // A space leaving the field empty gets the organization's value, else the author's.
+                    organization: namedInput(t, initialValues[key] ?? defaults[key]),
+                    format: formatInputValue,
+                    same: sameInputValue,
+                  })
+                : spaceNote(
+                    organizationValueNote(t, {
+                      own: values[key],
+                      inherited: inherited[key],
+                      inheritedLabel: formatInputValue(inherited[key]),
+                      same: sameInputValue,
+                    }),
+                    canWrite ? () => setFieldValue(key, undefined) : undefined,
+                    pending,
+                  )
+            }
             locked={level === "space" ? locked.includes(key) : undefined}
             // A required field locks with a value only (400 `locked_required_field_empty`).
             lockable={
@@ -219,8 +239,8 @@ function InputSettingRow({
   value: unknown;
   authorDefault: unknown;
   inherited: unknown;
-  /** Where the field stands against the other level (`levelNote`). */
-  note: string | null;
+  /** Where the field stands against the other level: the overrides pill, or the organization's value. */
+  note: ReactNode;
   /** Absent at the organization's level, where nothing is locked. */
   locked: boolean | undefined;
   /** False for a required field nothing fills: it cannot be locked yet (a locked one can still be unlocked). */
@@ -251,7 +271,12 @@ function InputSettingRow({
           t("detail.inputSettings.authorDefault", { value: formatInputValue(authorDefault) }),
       ]
         .filter(Boolean)
-        .join(" · ")}
+        .map((part, index) => (
+          <Fragment key={index}>
+            {index > 0 && " · "}
+            {part}
+          </Fragment>
+        ))}
       control={
         locked !== undefined && (
           <div className="flex items-center gap-1.5">
@@ -283,6 +308,19 @@ function InputSettingRow({
       }
     />
   );
+}
+
+/** An input value with its name, « aucun défaut » when nothing holds one. */
+function namedInput(t: TFunction, value: unknown) {
+  return {
+    value,
+    label: inheritedName(t, value === undefined ? null : formatInputValue(value)),
+  };
+}
+
+/** A space's note against the organization (`organizationValueNote`) with « Rétablir »; null without one. */
+function spaceNote(text: string | null, onReset: (() => void) | undefined, disabled: boolean) {
+  return text && <OrganizationValueNote text={text} onReset={onReset} disabled={disabled} />;
 }
 
 // ─── Model Section ──────────────────────────────────────────────────
@@ -345,9 +383,9 @@ function ModelSectionEditor({
   /** In a space, the organization's generation settings, shown while the space inherits them. */
   organizationGeneration: ModelGenerationSettings;
   /** At the organization's level, the spaces naming their own model. */
-  overriding: NamedSpace[];
+  overriding: SpaceOverride[];
 }) {
-  const { t, i18n } = useTranslation(["settings", "agents"]);
+  const { t } = useTranslation(["settings", "agents"]);
   const setAgentModel = useSetAgentModel(packageId);
   const setOrgModel = useUpdateOrgPackageSettings(packageId, "agent");
   const pending = setAgentModel.isPending || setOrgModel.isPending;
@@ -373,6 +411,16 @@ function ModelSectionEditor({
   const inheritLabel = inheritOptionLabel(t, level, inheritedLabel);
   const resolvedModel = modelId ? modelOf(modelId) : inheritedModel;
   const inherits = inheritsGeneration(level, modelId, organizationModelId);
+  const modelName = (id: string) => modelOf(id)?.label ?? id;
+  const pick = (nextModelId: string | null) => {
+    const nextModel = nextModelId ? modelOf(nextModelId) : inheritedModel;
+    const nextGeneration = inheritsGeneration(level, nextModelId, organizationModelId)
+      ? {}
+      : reconcileModelGenerationSettings(generation, nextModel?.generation);
+    draft.set({ modelId: nextModelId, generation: nextGeneration });
+  };
+  // What a space following the organization runs: its stored model, else the default.
+  const organizationModel = initialModelId ?? inheritedId;
 
   return (
     <>
@@ -388,12 +436,25 @@ function ModelSectionEditor({
             )}
           </>
         }
-        note={levelNote(t, i18n.language, level, {
-          overriding,
-          own: modelId,
-          inherited: inheritedId,
-          inheritedLabel,
-        })}
+        note={
+          level === "organization"
+            ? overridesNote({
+                packageId,
+                type: "agent",
+                target: { setting: "model" },
+                overrides: overriding,
+                organization: {
+                  value: organizationModel,
+                  label: inheritedName(t, organizationModel && modelName(organizationModel)),
+                },
+                format: (value) => modelName(String(value)),
+              })
+            : spaceNote(
+                organizationValueNote(t, { own: modelId, inherited: inheritedId, inheritedLabel }),
+                canWrite ? () => pick(null) : undefined,
+                pending,
+              )
+        }
       >
         {(labelId) =>
           canWrite ? (
@@ -401,18 +462,12 @@ function ModelSectionEditor({
               models={orgModels}
               value={modelId}
               inherit={{ label: inheritLabel, modelId: inheritedId }}
-              onChange={(nextModelId) => {
-                const nextModel = nextModelId ? modelOf(nextModelId) : inheritedModel;
-                const nextGeneration = inheritsGeneration(level, nextModelId, organizationModelId)
-                  ? {}
-                  : reconcileModelGenerationSettings(generation, nextModel?.generation);
-                draft.set({ modelId: nextModelId, generation: nextGeneration });
-              }}
+              onChange={pick}
               disabled={pending}
             />
           ) : (
             <p aria-labelledby={labelId} className="text-sm">
-              {modelId ? (modelOf(modelId)?.label ?? modelId) : inheritLabel}
+              {modelId ? modelName(modelId) : inheritLabel}
             </p>
           )
         }
@@ -473,7 +528,7 @@ function NoProxyState() {
 const INHERIT = "__inherit__";
 
 function ProxySection({ packageId }: { packageId: string }) {
-  const { t, i18n } = useTranslation(["agents", "settings"]);
+  const { t } = useTranslation(["agents", "settings"]);
   const { level, canWrite } = useSettingLevel("org-agents:configure");
   const atOrg = level === "organization";
   const { data: orgProxies, isLoading: orgProxiesLoading } = useProxies();
@@ -501,18 +556,33 @@ function ProxySection({ packageId }: { packageId: string }) {
   );
   const mutation = atOrg ? setOrgProxy : setAgentProxy;
   const inheritedLabel = inherited && proxyName(inherited);
+  // What a space following the organization routes through: its stored proxy, else the default.
+  const organizationProxy = atOrg ? (stored.proxyId ?? inherited) : null;
 
   return (
     <>
       <SettingRow
         label={t("detail.configuration.proxyRoute")}
         description={t("detail.configuration.proxyDescription")}
-        note={levelNote(t, i18n.language, level, {
-          overriding: (atOrg && organization.data?.overrides.proxy) || [],
-          own: stored.proxyId,
-          inherited,
-          inheritedLabel,
-        })}
+        note={
+          atOrg
+            ? overridesNote({
+                packageId,
+                type: "agent",
+                target: { setting: "proxy" },
+                overrides: organization.data?.overrides.proxy ?? [],
+                organization: {
+                  value: organizationProxy,
+                  label: inheritedName(t, organizationProxy && proxyName(organizationProxy)),
+                },
+                format: (value) => proxyName(String(value)),
+              })
+            : spaceNote(
+                organizationValueNote(t, { own: stored.proxyId, inherited, inheritedLabel }),
+                canWrite ? () => setAgentProxy.mutate(null) : undefined,
+                mutation.isPending,
+              )
+        }
       >
         {(labelId) => (
           <SelectOrText
@@ -593,6 +663,8 @@ function RunSizeSection({ packageId }: { packageId: string }) {
       : inheritedValue(level, agentRunSize.organization.run_size, agentRunSize.default_size);
   const mutation = atOrg ? setOrgRunSize : setAgentRunSize;
   const inheritedLabel = inherited && sizeLabel(inherited);
+  // What a space following the organization gets: its stored size, else the default.
+  const organizationSize = atOrg ? (stored ?? inherited) : null;
 
   return (
     <SettingRow
@@ -616,12 +688,25 @@ function RunSizeSection({ packageId }: { packageId: string }) {
           )}
         </>
       }
-      note={levelNote(t, i18n.language, level, {
-        overriding: (atOrg && organization.data?.overrides.run_size) || [],
-        own: stored,
-        inherited,
-        inheritedLabel,
-      })}
+      note={
+        atOrg
+          ? overridesNote({
+              packageId,
+              type: "agent",
+              target: { setting: "run_size" },
+              overrides: organization.data?.overrides.run_size ?? [],
+              organization: {
+                value: organizationSize,
+                label: inheritedName(t, organizationSize && sizeLabel(organizationSize)),
+              },
+              format: (value) => sizeLabel(value as RunSize),
+            })
+          : spaceNote(
+              organizationValueNote(t, { own: stored, inherited, inheritedLabel }),
+              canWrite ? () => setAgentRunSize.mutate(null) : undefined,
+              mutation.isPending,
+            )
+      }
       status={
         <SaveFeedback
           pending={mutation.isPending}

@@ -6,8 +6,8 @@
  * edit the organization's own value, read-only without `org-agents:configure`, and an input has
  * no lock there. A space inheriting the organization's model shows its generation settings, not
  * its own; a required input nothing fills cannot be locked. Under each setting, « Tous les
- * espaces » names the spaces keeping their own value, and a space setting its own names the
- * organization's value when it differs.
+ * espaces » shows a pill counting the spaces setting their own value, and a space setting its own
+ * names the organization's value with « Rétablir ».
  */
 
 import { describe, expect, it } from "bun:test";
@@ -35,10 +35,10 @@ type Section = "model" | "proxy" | "size" | "inputs";
 
 type Generation = { temperature?: number } | null;
 
-type Spaces = { id: string; name: string }[];
+type Spaces = { id: string; name: string; value: unknown; can_reset: boolean }[];
 
-const VENTES = { id: "spc_v", name: "Ventes" };
-const MARKETING = { id: "spc_m", name: "Marketing" };
+const VENTES = { id: "spc_v", name: "Ventes", value: "m_x", can_reset: true };
+const MARKETING = { id: "spc_m", name: "Marketing", value: "m_x", can_reset: false };
 
 /** A model offering the temperature setting, so the generation fields draw. */
 const model = (id: string, label: string, is_default = false) =>
@@ -336,73 +336,87 @@ describe("locking a space's input", () => {
   });
 });
 
-describe("the spaces keeping their own value, in « Tous les espaces »", () => {
+describe("the spaces setting their own value, in « Tous les espaces »", () => {
   const ORG_CONFIGURES = ["agents:read", "org-agents:configure"];
+  const PILL = /<button[^>]*data-testid="overrides-pill"[^>]*>.*?<\/button>/;
 
-  it("names one space under the model, proxy and run size", () => {
+  it("counts one space under the model, proxy and run size, its tile in the pill", () => {
     for (const [section, key] of [
       ["model", "model"],
       ["proxy", "proxy"],
       ["size", "run_size"],
     ] as const) {
-      const html = renderSection(section, {
+      const pill = renderSection(section, {
         overview: true,
         permissions: ORG_CONFIGURES,
         overrides: { [key]: [VENTES] },
-      });
-      expect(html).toContain("Ventes garde sa propre valeur");
+      }).match(PILL)?.[0];
+      expect(pill).toContain("Réécrit dans 1 espace<");
+      expect(pill).toContain('data-testid="space-tile-stack"');
     }
   });
 
-  it("joins several in the plural, as the API orders them, even read-only", () => {
+  it("counts several in the plural, even read-only", () => {
     const html = renderSection("proxy", {
       overview: true,
       overrides: { proxy: [VENTES, MARKETING] },
     });
-    expect(html).toContain("Ventes et Marketing gardent leur propre valeur");
+    expect(html.match(PILL)?.[0]).toContain("Réécrit dans 2 espaces");
   });
 
-  it("says nothing when no space keeps its own", () => {
+  it("draws nothing when no space sets its own", () => {
     const html = renderSection("model", { overview: true, permissions: ORG_CONFIGURES });
-    expect(html).not.toContain("propre valeur");
+    expect(html).not.toContain('data-testid="overrides-pill"');
   });
 
-  it("names them under an input field, then the author's default, on one line", () => {
+  it("sits under an input field, then the author's default, on one line", () => {
     const html = renderSection("inputs", {
       overview: true,
       permissions: ORG_CONFIGURES,
       input: { authorDefault: "Nice" },
-      overrides: { values: { city: [VENTES] } },
+      overrides: { values: { city: [{ ...VENTES, value: "Paris" }] } },
     });
-    expect(html).toContain("Ventes garde sa propre valeur · Défaut de l'auteur : Nice");
+    expect(html).toMatch(/Réécrit dans 1 espace<\/button> · Défaut de l'auteur : Nice/);
   });
 });
 
 describe("the organization's value, in a space setting its own", () => {
-  it("is named under the model, the proxy and the run size when it differs", () => {
-    expect(
-      renderSection("model", {
-        overview: false,
-        organization: { modelId: "m_x" },
-        space: { modelId: "m_default" },
-      }),
-    ).toContain("Organisation : Mistral Large");
-    expect(
-      renderSection("proxy", {
-        overview: false,
-        space: { proxyId: "prx_eu", orgProxyId: "prx_us" },
-      }),
-    ).toContain("Organisation : Proxy US");
-    expect(
-      renderSection("size", {
-        overview: false,
-        organization: { run_size: "m" },
-        space: { run_size: "s" },
-      }),
-    ).toContain("Organisation : M · ");
+  const NOTE = /<span data-testid="organization-value-note">.*?<\/span>(?=<\/div>)/;
+  const RESET = 'data-testid="organization-value-reset"';
+
+  it("is named under the model, the proxy and the run size, with « Rétablir »", () => {
+    for (const [html, value] of [
+      [
+        renderSection("model", {
+          overview: false,
+          organization: { modelId: "m_x" },
+          space: { modelId: "m_default" },
+        }),
+        "Organisation : Mistral Large",
+      ],
+      [
+        renderSection("proxy", {
+          overview: false,
+          space: { proxyId: "prx_eu", orgProxyId: "prx_us" },
+        }),
+        "Organisation : Proxy US",
+      ],
+      [
+        renderSection("size", {
+          overview: false,
+          organization: { run_size: "m" },
+          space: { run_size: "s" },
+        }),
+        "Organisation : M · ",
+      ],
+    ] as const) {
+      const note = html.match(NOTE)?.[0];
+      expect(note).toContain(value);
+      expect(note).toContain(RESET);
+    }
   });
 
-  it("says nothing new, so nothing, when the space's own equals it or while it inherits", () => {
+  it("says « même valeur » when the space's own equals it: the space still does not follow it", () => {
     for (const html of [
       renderSection("model", {
         overview: false,
@@ -413,26 +427,36 @@ describe("the organization's value, in a space setting its own", () => {
         overview: false,
         space: { proxyId: "prx_us", orgProxyId: "prx_us" },
       }),
-      renderSection("proxy", { overview: false, space: { orgProxyId: "prx_us" } }),
     ]) {
-      expect(html).not.toContain("Organisation :");
+      expect(html).toContain("(même valeur)");
+      expect(html).toContain(RESET);
     }
   });
 
-  it("names an input's organization value, before the author's default, when the space's differs", () => {
+  it("is not there while the space inherits", () => {
+    const html = renderSection("proxy", { overview: false, space: { orgProxyId: "prx_us" } });
+    expect(html).not.toContain("Organisation :");
+    expect(html).not.toContain(RESET);
+  });
+
+  it("names an input's organization value, with « Rétablir », before the author's default", () => {
     const html = renderSection("inputs", {
       overview: false,
       input: { values: { city: "Paris" }, orgValues: { city: "Lyon" }, authorDefault: "Nice" },
     });
-    expect(html).toContain("Organisation : Lyon · Défaut de l'auteur : Nice");
+    expect(html).toMatch(
+      /Organisation : Lyon · <button[^>]*data-testid="organization-value-reset"[^>]*>Rétablir<\/button><\/span> · Défaut de l'auteur : Nice/,
+    );
   });
 
-  it("says nothing on an input whose value equals the organization's, or the organization has none", () => {
-    for (const input of [
-      { values: { city: "Lyon" }, orgValues: { city: "Lyon" } },
-      { values: { city: "Paris" } },
-      { orgValues: { city: "Lyon" } },
-    ]) {
+  it("on an input, says « même valeur » when equal, nothing when the organization has none or the space inherits", () => {
+    expect(
+      renderSection("inputs", {
+        overview: false,
+        input: { values: { city: "Lyon" }, orgValues: { city: "Lyon" } },
+      }),
+    ).toContain("Organisation : Lyon (même valeur)");
+    for (const input of [{ values: { city: "Paris" } }, { orgValues: { city: "Lyon" } }]) {
       expect(renderSection("inputs", { overview: false, input })).not.toContain("Organisation :");
     }
   });

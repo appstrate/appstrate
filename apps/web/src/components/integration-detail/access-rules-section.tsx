@@ -10,7 +10,8 @@ import {
   useSettingLevel,
   useUpdateOrgPackageSettings,
 } from "../../hooks/use-org-package-settings";
-import { overridingSpacesNote, spacesBlockingOnTheirOwn } from "../../lib/setting-level";
+import { spacesBlockingOnTheirOwn } from "../../lib/setting-level";
+import { overridesNote } from "../settings/overrides-note";
 import { OrgDefaultSection } from "./org-default-section";
 import { PinManagementSection } from "./pin-management-section";
 
@@ -96,7 +97,7 @@ function SpaceBlockToggle({
 
 /**
  * The organization's block, read as text without `org-integrations:configure`. While it does not
- * block, a note names the spaces blocking on their own.
+ * block, the overrides pill holds the spaces blocking on their own.
  */
 function OrgBlockToggle({
   packageId,
@@ -107,7 +108,7 @@ function OrgBlockToggle({
   blocked: boolean;
   canWrite: boolean;
 }) {
-  const { t, i18n } = useTranslation("settings");
+  const { t } = useTranslation("settings");
   const update = useUpdateOrgPackageSettings(packageId, "integration");
   const settings = useOrgPackageSettings(packageId);
   const shown = update.isPending
@@ -123,7 +124,14 @@ function OrgBlockToggle({
       imposed={false}
       canWrite={canWrite}
       mutation={update}
-      note={overridingSpacesNote(t, i18n.language, spaces, "block")}
+      note={overridesNote({
+        packageId,
+        type: "integration",
+        target: { setting: "block_user_connections" },
+        overrides: spaces,
+        organization: { value: false, label: t("integration.admin.creation.members") },
+        format: () => t("integration.admin.creation.admins"),
+      })}
       onChange={(next) => update.set({ block_user_connections: next })}
     />
   );
@@ -141,7 +149,8 @@ function BlockUserConnectionsField({
   /** The organization blocks them: the space's own choice no longer counts. */
   imposed: boolean;
   canWrite: boolean;
-  note?: string | null;
+  /** At the organization's level, the spaces blocking on their own (`overridesNote`). */
+  note?: ReactNode;
   mutation: { isPending: boolean; isSuccess: boolean; isError: boolean };
   onChange: (blocked: boolean) => void;
 }) {
@@ -154,9 +163,9 @@ function BlockUserConnectionsField({
       }));
   const value = imposed ? "organization" : blocked ? "admins" : "members";
   const noteLine = note && (
-    <p className="text-muted-foreground mt-1.5 text-xs" data-testid="block-user-connections-note">
+    <div className="mt-1.5" data-testid="block-user-connections-note">
       {note}
-    </p>
+    </div>
   );
   return (
     <div className="grid gap-6 md:grid-cols-2" data-testid="block-user-connections-section">

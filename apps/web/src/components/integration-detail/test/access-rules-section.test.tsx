@@ -5,7 +5,7 @@
  * `block_user_connections` switch alone (an enforced space default does not lock it), beside the
  * permission sets, the space default and the per-agent exceptions. A block the organization set
  * holds in the space; in « Tous les espaces » the switch is the organization's, and the default
- * and the exceptions are only said to be set in each space, with a note naming the spaces that
+ * and the exceptions are only said to be set in each space, with a pill counting the spaces that
  * block on their own while the organization does not.
  */
 
@@ -41,7 +41,7 @@ function renderSection(
     blockedByOrganization?: boolean;
     permissions?: string[];
     /** The organization read's spaces blocking on their own. */
-    blockingSpaces?: { id: string; name: string }[];
+    blockingSpaces?: { id: string; name: string; value: unknown; can_reset: boolean }[];
   } = {},
 ): string {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
@@ -187,24 +187,28 @@ describe("the connection rules of each space", () => {
 
 describe("the spaces blocking on their own, in « Tous les espaces »", () => {
   const NOTE = 'data-testid="block-user-connections-note"';
-  const VENTES = { id: "spc_v", name: "Ventes" };
-  const MARKETING = { id: "spc_m", name: "Marketing" };
+  const PILL = /<button[^>]*data-testid="overrides-pill"[^>]*>.*?<\/button>/;
+  const VENTES = { id: "spc_v", name: "Ventes", value: true, can_reset: true };
+  const MARKETING = { id: "spc_m", name: "Marketing", value: true, can_reset: false };
   const ORG_CONFIGURES = ["integrations:read", "org-integrations:configure"];
 
-  it("are named while the organization does not block, in the singular or the plural", () => {
+  it("are counted in a pill while the organization does not block, in the singular or the plural", () => {
     expect(
       renderSection(false, undefined, {
         overview: true,
         permissions: ORG_CONFIGURES,
         blockingSpaces: [VENTES],
-      }),
-    ).toContain("Ventes réserve déjà la création à ses administrateurs");
+      }).match(PILL)?.[0],
+    ).toContain("Réservé aux administrateurs dans 1 espace<");
     expect(
-      renderSection(false, undefined, { overview: true, blockingSpaces: [VENTES, MARKETING] }),
-    ).toContain("Ventes et Marketing réservent déjà la création à leurs administrateurs");
+      renderSection(false, undefined, {
+        overview: true,
+        blockingSpaces: [VENTES, MARKETING],
+      }).match(PILL)?.[0],
+    ).toContain("Réservé aux administrateurs dans 2 espaces");
   });
 
-  it("are not named once the organization blocks: their own flag no longer counts", () => {
+  it("are not counted once the organization blocks: their own flag no longer counts", () => {
     const html = renderSection(false, undefined, {
       overview: true,
       permissions: ORG_CONFIGURES,
@@ -214,7 +218,7 @@ describe("the spaces blocking on their own, in « Tous les espaces »", () => {
     expect(html).not.toContain(NOTE);
   });
 
-  it("say nothing when no space blocks, nor in a space", () => {
+  it("draw nothing when no space blocks, nor in a space", () => {
     expect(renderSection(false, undefined, { overview: true })).not.toContain(NOTE);
     expect(renderSection(false, undefined, { blockingSpaces: [VENTES] })).not.toContain(NOTE);
   });

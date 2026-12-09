@@ -2,9 +2,9 @@
 
 /**
  * The two levels of a package's settings: what an unset value inherits at each, how the inherit
- * option names it, the notes under a setting (the spaces keeping their own value, the
- * organization's value a space hides), the model writes the editor sends at each level, and what
- * a run in a space starts from.
+ * option names it, the overrides popover's rows and reset bodies, the note under a setting a space
+ * sets itself, the model writes the editor sends at each level, and what a run in a space starts
+ * from.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -17,9 +17,12 @@ import {
   inheritOptionLabel,
   inheritsGeneration,
   initialModelDraft,
-  levelNote,
   orgModelBody,
-  overridingSpacesNote,
+  organizationValueNote,
+  overrideRows,
+  resetAllDescription,
+  resetBody,
+  resettableIds,
   spacesBlockingOnTheirOwn,
   spaceModelBody,
 } from "../setting-level";
@@ -178,37 +181,82 @@ describe("initialModelDraft", () => {
   });
 });
 
-const VENTES = { id: "spc_v", name: "Ventes" };
-const MARKETING = { id: "spc_m", name: "Marketing" };
-const RH = { id: "spc_r", name: "RH" };
+const VENTES = { id: "spc_v", name: "Ventes", value: "m_a", can_reset: true };
+const MARKETING = { id: "spc_m", name: "Marketing", value: "m_org", can_reset: true };
+const RH = { id: "spc_r", name: "RH", value: "m_b", can_reset: false };
 
-describe("overridingSpacesNote", () => {
-  it("names one space in the singular, several joined in the UI language in the plural", () => {
-    expect(overridingSpacesNote(t, "fr", [VENTES], "value")).toBe("Ventes garde sa propre valeur");
-    expect(overridingSpacesNote(t, "fr", [VENTES, MARKETING, RH], "value")).toBe(
-      "Ventes, Marketing et RH gardent leur propre valeur",
-    );
-    expect(overridingSpacesNote(t, "fr", [VENTES], "block")).toBe(
-      "Ventes réserve déjà la création à ses administrateurs",
-    );
-    expect(overridingSpacesNote(t, "fr", [VENTES, MARKETING], "block")).toBe(
-      "Ventes et Marketing réservent déjà la création à leurs administrateurs",
+describe("resetBody", () => {
+  it("sends the setting and the spaces, no field", () => {
+    expect(resetBody({ setting: "proxy" }, ["spc_v", "spc_m"])).toEqual({
+      setting: "proxy",
+      space_ids: ["spc_v", "spc_m"],
+    });
+    expect(resetBody({ setting: "block_user_connections" }, ["spc_v"])).toEqual({
+      setting: "block_user_connections",
+      space_ids: ["spc_v"],
+    });
+  });
+
+  it("names the input field with `value`", () => {
+    expect(resetBody({ setting: "value", field: "city" }, ["spc_v"])).toEqual({
+      setting: "value",
+      field: "city",
+      space_ids: ["spc_v"],
+    });
+  });
+});
+
+describe("overrideRows", () => {
+  const rows = overrideRows([VENTES, MARKETING, RH], "m_org", (value) => `<${String(value)}>`);
+
+  it("names each space's value as its setting does, and says when it equals the organization's", () => {
+    expect(rows).toEqual([
+      { id: "spc_v", name: "Ventes", label: "<m_a>", sameAsOrganization: false, canReset: true },
+      {
+        id: "spc_m",
+        name: "Marketing",
+        label: "<m_org>",
+        sameAsOrganization: true,
+        canReset: true,
+      },
+      { id: "spc_r", name: "RH", label: "<m_b>", sameAsOrganization: false, canReset: false },
+    ]);
+  });
+
+  it("compares structured values with the setting's own equality", () => {
+    const city = { id: "spc_v", name: "Ventes", value: { city: "Lyon" }, can_reset: true };
+    expect(overrideRows([city], { city: "Lyon" }, String)[0]?.sameAsOrganization).toBe(false);
+    expect(
+      overrideRows([city], { city: "Lyon" }, String, sameInputValue)[0]?.sameAsOrganization,
+    ).toBe(true);
+  });
+
+  it("« Rétablir partout » takes only the spaces the caller may configure", () => {
+    expect(resettableIds(rows)).toEqual(["spc_v", "spc_m"]);
+    expect(resettableIds(overrideRows([RH], "m_org", String))).toEqual([]);
+  });
+});
+
+describe("resetAllDescription", () => {
+  const rows = overrideRows([VENTES, MARKETING, RH], "m_org", String);
+
+  it("names the spaces it resets, then counts the ones only read", () => {
+    expect(resetAllDescription(t, "fr", rows, "Mistral")).toBe(
+      "Ventes et Marketing reprendront la valeur de l’organisation (Mistral) et perdront la leur. 1 espace que vous ne pouvez que consulter garde la sienne.",
     );
   });
 
-  it("is null when no space keeps its own", () => {
-    expect(overridingSpacesNote(t, "fr", [], "value")).toBeNull();
+  it("speaks in the singular, with nothing kept", () => {
+    expect(resetAllDescription(t, "fr", rows.slice(0, 1), "Mistral")).toBe(
+      "Ventes reprendra la valeur de l’organisation (Mistral) et perdra la sienne.",
+    );
   });
 
   it("speaks English with English list rules", async () => {
     await i18n.changeLanguage("en");
     try {
-      const en = i18n.t.bind(i18n);
-      expect(overridingSpacesNote(en, "en", [VENTES, MARKETING], "value")).toBe(
-        "Ventes and Marketing keep their own value",
-      );
-      expect(overridingSpacesNote(en, "en", [VENTES], "block")).toBe(
-        "Ventes already restricts creation to its administrators",
+      expect(resetAllDescription(i18n.t.bind(i18n), "en", rows, "Mistral")).toBe(
+        "Ventes and Marketing will take the organization’s value (Mistral) and lose their own. 1 space you can only view keeps its own.",
       );
     } finally {
       await i18n.changeLanguage("fr");
@@ -223,28 +271,16 @@ describe("spacesBlockingOnTheirOwn", () => {
   });
 });
 
-describe("levelNote", () => {
-  const note = (setting: {
-    own: unknown;
-    inherited: unknown;
-    inheritedLabel?: string | null;
-    level?: "space" | "organization";
-  }) =>
-    levelNote(t, "fr", setting.level ?? "space", {
-      overriding: [VENTES],
+describe("organizationValueNote", () => {
+  const note = (setting: { own: unknown; inherited: unknown; inheritedLabel?: string | null }) =>
+    organizationValueNote(t, {
       own: setting.own,
       inherited: setting.inherited,
       inheritedLabel: setting.inheritedLabel ?? null,
       same: sameInputValue,
     });
 
-  it("at the organization's level, names the spaces keeping their own", () => {
-    expect(note({ level: "organization", own: "x", inherited: "y" })).toBe(
-      "Ventes garde sa propre valeur",
-    );
-  });
-
-  it("in a space, names what it would inherit when its own value differs", () => {
+  it("names what the space would inherit when its own value differs", () => {
     expect(note({ own: "m_a", inherited: "m_b", inheritedLabel: "Mistral" })).toBe(
       "Organisation : Mistral",
     );
@@ -252,10 +288,15 @@ describe("levelNote", () => {
     expect(note({ own: "m_a", inherited: null })).toBe("Organisation : aucun défaut");
   });
 
-  it("in a space, says nothing while it inherits, equals the organization, or the organization has none", () => {
+  it("says « même valeur » when its own equals it: the space still does not follow it", () => {
+    expect(
+      note({ own: { city: "Lyon" }, inherited: { city: "Lyon" }, inheritedLabel: "Lyon" }),
+    ).toBe("Organisation : Lyon (même valeur)");
+  });
+
+  it("says nothing while the space inherits, or when the organization holds nothing", () => {
     expect(note({ own: null, inherited: "m_b" })).toBeNull();
     expect(note({ own: undefined, inherited: "m_b" })).toBeNull();
-    expect(note({ own: { city: "Lyon" }, inherited: { city: "Lyon" } })).toBeNull();
     expect(note({ own: "Paris", inherited: undefined })).toBeNull();
   });
 });

@@ -2,6 +2,10 @@
 
 import type { TFunction } from "i18next";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
+import type { operations } from "../api/schema";
+
+type OrgPackageSettings =
+  operations["getOrgPackageSettings"]["responses"][200]["content"]["application/json"];
 
 /** Where settings are edited: the organization's level (« Tous les espaces »), or the working space's. */
 export type SettingLevel = "space" | "organization";
@@ -29,74 +33,114 @@ export function inheritOptionLabel(
   );
 }
 
-function inheritedName(t: TFunction, inherited: string | null): string {
+/** What the organization holds, named as an inherit option names it: its label, else « aucun défaut ». */
+export function inheritedName(t: TFunction, inherited: string | null): string {
   return inherited ?? t("detail.configuration.inheritNothing", { ns: "agents" });
 }
 
-/** A space the caller may see, as the organization's settings read names it. */
-export interface NamedSpace {
+/** A space setting its own value, as the organization's settings read lists it (`overrides`). */
+export type SpaceOverride = OrgPackageSettings["overrides"]["model"][number];
+
+type ResetBody = NonNullable<
+  operations["resetOrgPackageSpaceSettings"]["requestBody"]
+>["content"]["application/json"];
+
+/** The setting a reset returns spaces to the organization on: an input field names its key. */
+export type ResetTarget =
+  { setting: Exclude<ResetBody["setting"], "value"> } | { setting: "value"; field: string };
+
+/** `POST …/settings/reset`: `target` in `spaceIds`, `field` only for an input value. */
+export function resetBody(target: ResetTarget, spaceIds: readonly string[]): ResetBody {
+  return { ...target, space_ids: [...spaceIds] };
+}
+
+/** One space of the overrides popover: its value as its setting names values, and what it may do. */
+export interface OverrideRow {
   id: string;
   name: string;
+  label: string;
+  /** Its own value equals the organization's: it still does not follow it. */
+  sameAsOrganization: boolean;
+  canReset: boolean;
+}
+
+export function overrideRows(
+  overrides: readonly SpaceOverride[],
+  organization: unknown,
+  format: (value: unknown) => string,
+  same: (a: unknown, b: unknown) => boolean = (a, b) => a === b,
+): OverrideRow[] {
+  return overrides.map((space) => ({
+    id: space.id,
+    name: space.name,
+    label: format(space.value),
+    sameAsOrganization: same(space.value, organization),
+    canReset: space.can_reset,
+  }));
+}
+
+/** The spaces « Rétablir partout » returns: the ones the caller may configure. */
+export function resettableIds(rows: readonly OverrideRow[]): string[] {
+  return rows.filter((row) => row.canReset).map((row) => row.id);
 }
 
 /**
- * Under a setting of the organization's level, the spaces keeping their own value
- * (« Ventes et Marketing gardent leur propre valeur »), or their own block of members'
- * connections. Null when no space does.
+ * The confirmation of « Rétablir partout »: the spaces it resets, named, then how many the caller
+ * may only read, which keep their value.
  */
-export function overridingSpacesNote(
+export function resetAllDescription(
   t: TFunction,
   language: string,
-  spaces: readonly NamedSpace[],
-  setting: "value" | "block",
-): string | null {
-  if (spaces.length === 0) return null;
+  rows: readonly OverrideRow[],
+  organization: string,
+): string {
+  const reset = rows.filter((row) => row.canReset);
+  const kept = rows.length - reset.length;
   const names = new Intl.ListFormat(language, { style: "long", type: "conjunction" }).format(
-    spaces.map((space) => space.name),
+    reset.map((row) => row.name),
   );
-  return setting === "value"
-    ? t("detail.configuration.keptBySpaces", { ns: "agents", count: spaces.length, names })
-    : t("integration.admin.creation.blockedBySpaces", {
-        ns: "settings",
-        count: spaces.length,
-        names,
-      });
+  const lead = t("levelOverrides.resetAllDescription", {
+    ns: "settings",
+    count: reset.length,
+    names,
+    value: organization,
+  });
+  return kept === 0
+    ? lead
+    : `${lead} ${t("levelOverrides.resetAllKept", { ns: "settings", count: kept })}`;
 }
 
-/** The spaces whose own block still counts: none once the organization blocks in every space. */
+/** The overrides of the connection block that still count: none once the organization blocks in every space. */
 export function spacesBlockingOnTheirOwn(
   organizationBlocks: boolean,
-  spaces: readonly NamedSpace[],
-): readonly NamedSpace[] {
+  spaces: readonly SpaceOverride[],
+): readonly SpaceOverride[] {
   return organizationBlocks ? [] : spaces;
 }
 
 /**
- * The quiet note under a setting: at the organization's level, the spaces keeping their own value;
- * in a space setting its own, « Organisation : X », X what it would inherit (`inheritedLabel`, as
- * its inherit option names it), only when that differs from its own. `inherited` undefined: the
- * organization holds nothing to name.
+ * Under a setting a space sets itself: « Organisation : X », X what it would inherit
+ * (`inheritedLabel`, as its inherit option names it), « (même valeur) » when its own equals it.
+ * Null while the space inherits, or when the organization holds nothing to name (`inherited`
+ * undefined).
  */
-export function levelNote<T>(
+export function organizationValueNote<T>(
   t: TFunction,
-  language: string,
-  level: SettingLevel,
   setting: {
-    overriding: readonly NamedSpace[];
     own: T | null | undefined;
     inherited: T | null | undefined;
     inheritedLabel: string | null;
     same?: (a: T, b: T | null) => boolean;
   },
 ): string | null {
-  if (level === "organization")
-    return overridingSpacesNote(t, language, setting.overriding, "value");
   const { own, inherited, same = (a, b) => a === b } = setting;
-  if (own == null || inherited === undefined || same(own, inherited)) return null;
-  return t("detail.configuration.organizationValue", {
-    ns: "agents",
-    name: inheritedName(t, setting.inheritedLabel),
-  });
+  if (own == null || inherited === undefined) return null;
+  return t(
+    same(own, inherited)
+      ? "detail.configuration.organizationSameValue"
+      : "detail.configuration.organizationValue",
+    { ns: "agents", name: inheritedName(t, setting.inheritedLabel) },
+  );
 }
 
 /**

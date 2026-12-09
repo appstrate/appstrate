@@ -94,7 +94,7 @@ export function SettingRow({
       >
         {copy}
         <div className="mt-3 flex w-full items-center gap-2">{control}</div>
-        {note && <p className="text-muted-foreground mt-1.5 text-xs">{note}</p>}
+        {note && <div className="text-muted-foreground mt-1.5 text-xs">{note}</div>}
         {status && <div className="mt-1.5">{status}</div>}
       </div>
     );
