@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { packageTypeValues, RUN_SIZES } from "@appstrate/db/schema";
+import { packageTypeValues } from "@appstrate/db/schema";
 import { SPACE_ROLE_PRESETS, SPACE_VISIBILITIES } from "@appstrate/core/permissions";
 import { APPEARANCE_COLORS, ICON_MAX_LENGTH } from "@appstrate/core/appearance";
 import { STD_RESPONSE_HEADERS, REQUEST_ID_ONLY_HEADERS } from "../headers.ts";
 import {
   CREDENTIAL_PROXY_OPEN_DESCRIPTION,
   EMOJI_ICON_WRITE_RULE,
+  NULLABLE_GENERATION,
+  NULLABLE_RUN_SIZE,
   SPACE_ROLE_ID_PATTERN,
   SPACE_ROLE_REFERENCE_ONE_OF,
 } from "../schemas.ts";
@@ -594,17 +596,11 @@ export const spacesPaths = {
             schema: {
               type: "object",
               properties: {
-                generation_config: {
-                  oneOf: [
-                    { $ref: "#/components/schemas/ModelGenerationSettings" },
-                    { type: "null" },
-                  ],
-                },
+                generation_config: NULLABLE_GENERATION,
                 modelId: { type: ["string", "null"] },
                 proxyId: { type: ["string", "null"] },
                 run_size: {
-                  type: ["string", "null"],
-                  enum: [...RUN_SIZES, null],
+                  ...NULLABLE_RUN_SIZE,
                   description:
                     "Run size of the agent in this space. `null` clears it. A size above the instance's largest allowed one (`PLATFORM_RUN_LIMITS.max_run_size`) is a 400.",
                 },
@@ -681,12 +677,7 @@ export const spacesPaths = {
                 type: "object",
                 required: ["generation", "modelId", "proxyId", "input"],
                 properties: {
-                  generation: {
-                    oneOf: [
-                      { $ref: "#/components/schemas/ModelGenerationSettings" },
-                      { type: "null" },
-                    ],
-                  },
+                  generation: NULLABLE_GENERATION,
                   modelId: { type: ["string", "null"] },
                   proxyId: { type: ["string", "null"] },
                   input: {

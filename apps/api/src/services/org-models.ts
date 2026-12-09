@@ -63,6 +63,8 @@ import {
   type Tx,
 } from "../lib/db-helpers.ts";
 import { createDefaultPointer } from "./org-default-pointer.ts";
+import { readSettingLevels, type SpacePackageSettings } from "./package-settings.ts";
+import type { SpaceScope } from "../lib/scope.ts";
 import { mapFetchErrorToTestResult } from "../lib/network-error.ts";
 import { getModelProvider, isOAuthModelProvider } from "./model-providers/registry.ts";
 import { listedModelIds } from "./model-providers/model-listing.ts";
@@ -1683,17 +1685,40 @@ export async function generationForModelPatch(
       param,
     );
   }
+  if (inherits) return () => null;
   // Reject unknown/cross-org ids like run and schedule overrides do; null clears.
   const explicitModel =
     modelId !== undefined ? await assertExplicitModelExists(orgId, modelId) : null;
   const selectedModel = explicitModel ?? (await resolveModel(orgId, packageId, ownModelId, null));
   const written = sent ? validateGenerationOverride(sent, selectedModel, param) : generation;
   return (stored) =>
-    inherits
-      ? null
-      : written === undefined && modelId !== undefined && stored
-        ? reconcileModelGenerationSettings(stored, selectedModel?.generation)
-        : written;
+    written === undefined && modelId !== undefined && stored
+      ? reconcileModelGenerationSettings(stored, selectedModel?.generation)
+      : written;
+}
+
+/**
+ * {@link generationForModelPatch} of a space's own model setting, applied to its stored generation
+ * settings; with the space's level as read before the write.
+ */
+export async function spaceGenerationForModelPatch(
+  scope: SpaceScope,
+  packageId: string,
+  patch: { modelId?: string | null; generation?: ModelGenerationSettings | null },
+  param: string,
+): Promise<{
+  space: SpacePackageSettings;
+  generation: ModelGenerationSettings | null | undefined;
+}> {
+  const { space, organization } = await readSettingLevels(scope, packageId);
+  const write = await generationForModelPatch(
+    scope.orgId,
+    packageId,
+    patch,
+    { modelId: space.modelId, inheritedModelId: organization.modelId },
+    param,
+  );
+  return { space, generation: write?.(space.generationConfig) };
 }
 
 /**

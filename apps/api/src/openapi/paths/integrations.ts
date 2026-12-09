@@ -18,12 +18,19 @@ import {
   OAUTH_CLIENT_ACTIONS,
 } from "@appstrate/shared-types";
 
+const ORG_WIDE_LIFT = "`org-integrations:configure` on a user credential unconfined to spaces";
+
+/** A space's own block, as every integration resource answers it. */
+const SPACE_BLOCK = {
+  type: "boolean",
+  description: `This space's own block of members' own connections (\`PATCH /api/integrations/{packageId}/settings\`); the organization's is \`organization.block_user_connections\`, and the block in force is either. Holders of \`integrations:configure\` here lift the space's, holders of ${ORG_WIDE_LIFT} the organization's.`,
+} as const;
+
 /** The organization's level of an integration's settings, which every space inherits. */
 const ORGANIZATION_BLOCK = {
   type: "object",
   required: ["block_user_connections"],
-  description:
-    "The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it; only holders of `org-integrations:configure` are exempt.",
+  description: `The organization's settings for this integration (\`PATCH /api/org-packages/{scope}/{name}/settings\`). Its block holds in every space, which cannot lift it; only holders of ${ORG_WIDE_LIFT} are exempt.`,
   properties: { block_user_connections: { type: "boolean" } },
 } as const;
 
@@ -286,11 +293,7 @@ const integrationSummarySchema = {
     orgId: { type: ["string", "null"] },
     source: { type: "string", enum: [...packageSourceValues] },
     active: { type: "boolean" },
-    block_user_connections: {
-      type: "boolean",
-      description:
-        "This space's own block of members' own connections (`PATCH /api/integrations/{packageId}/settings`); the organization's is `organization.block_user_connections`, and the block in force is either. Holders of `integrations:configure` here lift the space's, holders of `org-integrations:configure` the organization's.",
-    },
+    block_user_connections: SPACE_BLOCK,
     organization: ORGANIZATION_BLOCK,
   },
 } as const;
@@ -1056,11 +1059,7 @@ const integrationDetailSchema = {
     // with the list endpoint, returned by every detail-shaped response
     // (GET detail, PATCH settings).
     active: { type: "boolean" },
-    block_user_connections: {
-      type: "boolean",
-      description:
-        "This space's own block of members' own connections (`PATCH /api/integrations/{packageId}/settings`); the organization's is `organization.block_user_connections`, and the block in force is either. Holders of `integrations:configure` here lift the space's, holders of `org-integrations:configure` the organization's.",
-    },
+    block_user_connections: SPACE_BLOCK,
     organization: ORGANIZATION_BLOCK,
     // The platform's own OAuth callback — what connect sends when the resolved
     // client declares no `redirect_uri` override of its own. Same helper the
@@ -3077,8 +3076,7 @@ export const integrationsPaths = {
         },
         "403": {
           $ref: "#/components/responses/Forbidden",
-          description:
-            "The caller is not the owner of the connection; a credential bound to another space than the target; `integrations:connect` missing in the target space; or user connections to the integration are blocked there at a level the caller does not lift: the target space's block without `integrations:configure` there, the organization's without `org-integrations:configure` (`connection_blocked_by_admin`, whose `detail` names the level).",
+          description: `The caller is not the owner of the connection; a credential bound to another space than the target; \`integrations:connect\` missing in the target space; or user connections to the integration are blocked there at a level the caller does not lift: the target space's block without \`integrations:configure\` there, the organization's without ${ORG_WIDE_LIFT} (\`connection_blocked_by_admin\`, whose \`detail\` names the level).`,
         },
         "404": {
           $ref: "#/components/responses/NotFound",

@@ -9,7 +9,6 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
-import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form";
 import type { AuditPayload } from "@appstrate/core/module";
 import type { AppEnv } from "../types/index.ts";
 import { getOrgScope } from "../lib/scope.ts";
@@ -23,18 +22,13 @@ import {
 import { packagePermission } from "@appstrate/core/permissions";
 import {
   callerActsOrgWide,
-  defaultDefinitionSelector,
   packageAccessSpaces,
   resolvePackageHome,
 } from "../lib/package-access.ts";
 import { getPackage } from "../services/package-catalog.ts";
-import { resolveAgentRunVersion } from "../services/agent-version-resolver.ts";
-import {
-  assertLockedFieldsSatisfiable,
-  assertOrgValuesKeepLocksSatisfiable,
-  storedInputValues,
-} from "../services/input-resolution.ts";
+import { storedInputValues } from "../services/input-resolution.ts";
 import { generationForModelPatch } from "../services/org-models.ts";
+import { getOrgProxy } from "../services/org-proxies.ts";
 import { runSizeSchema } from "../services/run-limits.ts";
 import {
   listSettingOverrides,
@@ -48,6 +42,7 @@ import {
 import type { OrgPackageSettings } from "../services/package-settings.ts";
 import { auditDiff, recordAuditFromContext, recordAuditsFromContext } from "../services/audit.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
+import { agentInputSchema } from "./agents.ts";
 
 /** Body of `PATCH /api/org-packages/{scope}/{name}/settings`: the space doors' spellings. */
 export const orgPackageSettingsPatchSchema = z
@@ -141,9 +136,9 @@ const RESETS: Record<
   },
 };
 
-/** The overriding spaces of one setting, on the wire. */
-const wireSpaces = (spaces: (VisibleSpace & { value: unknown })[]) =>
-  spaces.map(({ id, name, value, canReset }) => ({ id, name, value, can_reset: canReset }));
+/** The overriding spaces of one setting, on the wire (an input value's with its `locked`). */
+const wireSpaces = (spaces: (VisibleSpace & { value: unknown; locked?: boolean })[]) =>
+  spaces.map(({ canReset, ...space }) => ({ ...space, can_reset: canReset }));
 
 /** The one answer of every method: the organization's level, and the spaces overriding it. */
 async function wire(
@@ -151,7 +146,7 @@ async function wire(
   pkg: { id: string; visibleSpaces: VisibleSpace[] },
   settings: OrgPackageSettings,
 ) {
-  const overrides = await listSettingOverrides(orgId, pkg.id, pkg.visibleSpaces);
+  const overrides = await listSettingOverrides(orgId, pkg.id, pkg.visibleSpaces, settings.modelId);
   return {
     packageId: pkg.id,
     modelId: settings.modelId,
@@ -203,14 +198,16 @@ async function loadConfigurable(c: Context<AppEnv>, packageId: string) {
   throw notFound(`Package '${packageId}' not found`);
 }
 
-/** The agent's input schema, of the definition `PUT …/input-settings` holds its values to. */
-async function agentInputSchema(c: Context<AppEnv>, packageId: string): Promise<JSONSchemaObject> {
+/** The agent's input schema, as `PUT …/input-settings` holds its values to it. */
+async function inputSchemaOf(c: Context<AppEnv>, packageId: string) {
   const loaded = await getPackage(packageId, getOrgScope(c).orgId);
   if (!loaded) throw notFound(`Package '${packageId}' not found`);
-  const { selector } = await defaultDefinitionSelector(c, loaded);
-  const { agent } = await resolveAgentRunVersion(loaded, selector);
-  return asJSONSchemaObject(agent.manifest.input?.schema ?? { type: "object", properties: {} });
+  return agentInputSchema(c, loaded);
 }
+
+/** RFC 7396 over input values, field by field: a field sent replaces its value, `null` removes it. */
+const mergeFields = (stored: Record<string, unknown>, sent: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries({ ...stored, ...sent }).filter(([, value]) => value !== null));
 
 const ORG_WIDE_ONLY =
   "Writing the organization's settings of a package requires a user credential unconfined to spaces.";
@@ -248,32 +245,33 @@ export function createOrgPackagesRouter() {
         throw invalidRequest(`An ${pkg.type} has no setting '${foreign[0]}'`, foreign[0]);
       }
 
-      // The stored model and the input schema are read outside the write's transaction: resolving
-      // them queries `db`, which PGlite's one connection cannot serve under it.
-      const schema = body.values === undefined ? undefined : await agentInputSchema(c, pkg.id);
+      // What resolves through `db` is read before the write's transaction: PGlite's one connection
+      // cannot serve it under it. The stored model matters only to settings sent without one.
+      const { values: sent } = body;
+      const schema = sent && (await inputSchemaOf(c, pkg.id));
+      const storedModelId =
+        body.modelId === undefined && body.generation_config !== undefined
+          ? (await readOrgPackageSettings(orgId, pkg.id)).modelId
+          : null;
+      if (body.proxyId && body.proxyId !== "none" && !(await getOrgProxy(orgId, body.proxyId))) {
+        throw notFound(`Proxy '${body.proxyId}' not found`);
+      }
       const patch: OrgSettingsPatch = {
         modelId: body.modelId,
         generationConfig: await generationForModelPatch(
           orgId,
           pkg.id,
           { modelId: body.modelId, generation: body.generation_config },
-          {
-            modelId: (await readOrgPackageSettings(orgId, pkg.id)).modelId,
-            inheritedModelId: null,
-          },
+          { modelId: storedModelId, inheritedModelId: null },
           "generation_config",
         ),
         proxyId: body.proxyId,
         runSize: body.run_size,
         blockUserConnections: body.block_user_connections,
-        values: schema && body.values && storedInputValues(schema, body.values),
+        values:
+          sent && schema && ((stored) => storedInputValues(schema, mergeFields(stored, sent))),
       };
-      const { before, after } = await updateOrgPackageSettings(
-        orgId,
-        pkg.id,
-        patch,
-        (spaces, values) => assertOrgValuesKeepLocksSatisfiable(schema, spaces, values),
-      );
+      const { before, after } = await updateOrgPackageSettings(orgId, pkg.id, patch);
       const diff = auditDiff({
         modelId: [before.modelId, after.modelId],
         generationConfig: [before.generationConfig, after.generationConfig],
@@ -303,8 +301,6 @@ export function createOrgPackagesRouter() {
     `/${SCOPED_PACKAGE_ROUTE}/settings/reset`,
     requireAnyCeiling(["agents:configure", "integrations:configure"]),
     async (c) => {
-      // The reset writes spaces from the organization's view: the same credential as its write.
-      if (!callerActsOrgWide(c)) throw forbidden(ORG_WIDE_ONLY);
       const { orgId } = getOrgScope(c);
       const pkg = await loadConfigurable(c, packageIdOf(c));
       const body = await readJsonBody(c, orgPackageSettingsResetSchema);
@@ -324,12 +320,7 @@ export function createOrgPackagesRouter() {
         reset.setting === "value"
           ? { setting: "value", field: body.field! }
           : { setting: reset.setting };
-      // Read outside the transaction, as the PATCH reads them: PGlite's one connection.
-      const schema = target.setting === "value" ? await agentInputSchema(c, pkg.id) : undefined;
-      const organization = await readOrgPackageSettings(orgId, pkg.id);
-      const written = await resetSpaceSettings(orgId, pkg.id, body.space_ids, target, (inputs) =>
-        assertLockedFieldsSatisfiable(schema, inputs.locked, inputs.values, organization.values),
-      );
+      const written = await resetSpaceSettings(orgId, pkg.id, body.space_ids, target);
       await recordAuditsFromContext(
         c,
         written.map((space) => ({

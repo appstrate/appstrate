@@ -22,7 +22,9 @@ describe("resolvePackageSettings", () => {
       values: { a: 1 },
       locked: ["a"],
     };
-    expect(resolvePackageSettings(space, null)).toEqual(space);
+    // The block is no setting in force: each level's is read on its own (`userConnectionsBlocked`).
+    const { blockUserConnections: _, ...inForce } = space;
+    expect(resolvePackageSettings(space, null)).toEqual(inForce);
   });
 
   it("inherits every scalar the space does not set", () => {
@@ -77,18 +79,5 @@ describe("resolvePackageSettings", () => {
       values: { a: "space", b: "org" },
       locked: ["a"],
     });
-  });
-
-  it("blocks user connections when either level blocks", () => {
-    const blocked = (space: boolean | null, org: boolean | null) =>
-      resolvePackageSettings(
-        space === null ? null : { ...SPACE, blockUserConnections: space },
-        org === null ? null : { ...ORG, blockUserConnections: org },
-      ).blockUserConnections;
-    expect(blocked(null, null)).toBe(false);
-    expect(blocked(false, false)).toBe(false);
-    expect(blocked(true, null)).toBe(true);
-    expect(blocked(false, true)).toBe(true);
-    expect(blocked(null, true)).toBe(true);
   });
 });

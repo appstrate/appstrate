@@ -365,7 +365,7 @@ export function createRunsRouter() {
       // (e.g. the read-back below) must NOT delete a live run's input files.
       let launched = false;
       try {
-        // Per-space settings first: they carry the editor defaults and
+        // The settings in force first: they carry the editor defaults and
         // the locked-field list the input resolution needs, and the readiness
         // preflight below reuses this same row (one read per trigger).
         const packageSettings = await getPackageSettingsInForce(

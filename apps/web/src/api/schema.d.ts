@@ -292,7 +292,7 @@ export interface paths {
         get?: never;
         /**
          * Save agent input settings
-         * @description Save the agent's stored input values and field locks for this space. `values` are validated against the manifest `input.schema` of the definition this space RUNS — the draft for a caller who may write the agent, the latest published version for everybody else — so the editor never validates against a definition the page did not show (`defaultDefinitionSelector` — the same answer the detail projection and the readiness badge use, which falls back to the draft when nothing is published rather than refusing a readable agent). `values` are checked with `required` dropped (a required field left empty is asked at launch). Locking a required field that has no value — no entry in `values`, no organization value (`PATCH /api/org-packages/{scope}/{name}/settings`) and no author `default` — is refused with 400 `locked_required_field_empty`.
+         * @description Save the agent's stored input values and field locks for this space. `values` are validated against the manifest `input.schema` of the definition this space RUNS — the draft for a caller who may write the agent, the latest published version for everybody else — so the editor never validates against a definition the page did not show (`defaultDefinitionSelector` — the same answer the detail projection and the readiness badge use, which falls back to the draft when nothing is published rather than refusing a readable agent). `values` are checked with `required` dropped (a required field left empty is asked at launch). Locking a required field that has no value — no author `default` and no entry in `values` — is refused with 400 `locked_required_field_empty`.
          */
         put: operations["saveAgentInputSettings"];
         post?: never;
@@ -3516,7 +3516,7 @@ export interface paths {
         };
         /**
          * Get the organization's settings of an agent or integration
-         * @description The settings stored for this package at the organization's level; a field none is stored for reads null (`values` {}, `block_user_connections` false). Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` the organization's. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.
+         * @description The settings stored for this package at the organization's level; a field none is stored for reads null (`values` {}, `block_user_connections` false). Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` on a user credential unconfined to spaces the organization's. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.
          */
         get: operations["getOrgPackageSettings"];
         put?: never;
@@ -3526,7 +3526,7 @@ export interface paths {
         head?: never;
         /**
          * Update the organization's settings of an agent or integration
-         * @description Merge semantics: an absent field is unchanged, null clears a nullable one; `values` is the one exception to RFC 7396, replaced whole rather than merged key by key. An agent takes `modelId`, `generation_config`, `proxyId`, `run_size` and `values`; an integration takes `block_user_connections`; a field of the other type is a 400 naming it. `modelId` must name a model of the organization or a system preset (404 otherwise); an absent `generation_config` keeps the stored one, reconciled against the model. `values` is held to the agent's input schema; the audit event names the input fields that changed, never their values. New `values` leaving a required field locked in any space of the organization with no value there, here or as the author `default` are refused, 400 `locked_required_field_empty` on `values.<field>`, nothing written and no space named. A body that changes nothing writes and audits nothing; one that leaves no setting stored deletes the row. No space's own settings change. Requires `org-agents:configure` for an agent, `org-integrations:configure` for an integration, neither ever granted to an API key, and a user credential unconfined to spaces (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` the organization's. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.
+         * @description Merge semantics (RFC 7396): an absent field is unchanged, null clears a nullable one, and `values` merges field by field (a field sent replaces its value, null removes it). An agent takes `modelId`, `generation_config`, `proxyId`, `run_size` and `values`; an integration takes `block_user_connections`; a field of the other type is a 400 naming it. `modelId` must name a model of the organization or a system preset, `proxyId` a proxy of the organization, a system one or `none` (404 otherwise); an absent `generation_config` keeps the stored one, reconciled against the model. The merged `values` are held to the agent's input schema; the audit event names the input fields that changed, never their values. A body that changes nothing writes and audits nothing. No space's own settings change. Requires `org-agents:configure` for an agent, `org-integrations:configure` for an integration, neither ever granted to an API key, and a user credential unconfined to spaces (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` on a user credential unconfined to spaces the organization's. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.
          */
         patch: operations["updateOrgPackageSettings"];
         trace?: never;
@@ -3542,7 +3542,7 @@ export interface paths {
         put?: never;
         /**
          * Return spaces to the organization's value of an agent or integration setting
-         * @description In each space of `space_ids`, one transaction for all: `model` clears the space's model and its generation settings, `proxy` and `run_size` clear its own, `block_user_connections` lifts its own block, `value` removes the input field `field` from its stored values (its locks kept). Each space then inherits the organization's level, and each space written is audited as its own door audits it. A space keeping no value of its own is left as is. An agent takes `model`, `proxy`, `run_size` and `value`, an integration `block_user_connections`; another setting is a 400 naming it. `field` is required with `value` and refused otherwise. Removing the value of a locked required field that neither the organization's value nor an author `default` fills is refused as `PUT /api/agents/{scope}/{name}/input-settings` refuses it, 400 `locked_required_field_empty`, nothing written. The whole request is refused, nothing written, when one space is not one the caller sees the package in (404, as an unknown space) or one where the caller lacks `agents:configure` (`integrations:configure` for the block) (403): the `can_reset` of `overrides`. Requires a user credential unconfined to spaces (403 for an API key, a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.
+         * @description In each space of `space_ids`, one transaction for all: `model` clears the space's model and its generation settings, `proxy` and `run_size` clear its own, `block_user_connections` lifts its own block, `value` removes the input field `field` from its stored values (its locks kept). Each space then inherits the organization's level, and each space written is audited as its own door audits it. A space keeping no value of its own is left as is. An agent takes `model`, `proxy`, `run_size` and `value`, an integration `block_user_connections`; another setting is a 400 naming it. `field` is required with `value` and refused otherwise. The whole request is refused, nothing written, when one space is not one the caller sees the package in (404, as an unknown space), one where the caller lacks `agents:configure` (`integrations:configure` for the block) (403), or, with `value`, one that locks `field` (400 `input_field_locked`, whatever the field's default or optional status: unlock it in the space first): the `can_reset` of `overrides`. An API key, a token pinned to a space or the space-pinned MCP endpoint sees that space alone and resets it; a chat bearer bound to spaces enters no space on this organization-level route and sees none: 404, its own spaces included. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.
          */
         post: operations["resetOrgPackageSpaceSettings"];
         delete?: never;
@@ -6679,7 +6679,7 @@ export interface components {
             values: {
                 [key: string]: unknown;
             };
-            /** @description Input fields no caller may set at launch. A run or schedule that sets one is refused with 400 `locked_input_field`. A required field may not be locked unless a run resolves a value for it (an entry in `values`, else the organization's value, else the author `default`) — otherwise the write is refused with 400 `locked_required_field_empty`. */
+            /** @description Input fields no caller may set at launch. A run or schedule that sets one is refused with 400 `locked_input_field`. A required field may not be locked unless it has a value (author `default` or an entry in `values`) — otherwise the write is refused with 400 `locked_required_field_empty`. */
             locked_fields: string[];
         };
         AgentListItem: {
@@ -7232,7 +7232,7 @@ export interface components {
             org_default_enforced: boolean;
             /** @description Whether the run's selection — a launch override, else the caller's member pin — is bound on top of the imposed set: true only under an admin pin with `allow_additional_connections`, and no enforced org default for the integration. `false` with nothing imposed (no floor to add to: the selection binds alone) and under a closed one (it is masked, and an override outside the set is `override_outranked`). */
             additional_connections_allowed: boolean;
-            /** @description Whether the caller may create a connection for this integration: holds `integrations:connect`, and member connections are blocked at no level the caller does not lift (`integrations:configure` lifts the space's block, `org-integrations:configure` the organization's). */
+            /** @description Whether the caller may create a connection for this integration: holds `integrations:connect`, and member connections are blocked at no level the caller does not lift (`integrations:configure` lifts the space's block, `org-integrations:configure` on a user credential unconfined to spaces the organization's). */
             can_add_connection: boolean;
             /** @description Every connection accessible to the caller on an auth serving the agent's selected tools — the list a `must_choose_connection` 409 carries — least privilege first: by `scope_fit`, then fewest missing scopes, least excess beyond the agent's scopes and the auth's manifest `required_scopes`, fewest of those missed, fewest scopes granted, live before dead, then oldest first. An integration with no selection keeps every auth. */
             candidates: {
@@ -9888,7 +9888,7 @@ export interface operations {
                     values: {
                         [key: string]: unknown;
                     };
-                    /** @description Input fields no caller may set at launch. A run or schedule that sets one is refused with 400 `locked_input_field`. A required field may not be locked unless a run resolves a value for it (an entry in `values`, else the organization's value, else the author `default`) — otherwise the write is refused with 400 `locked_required_field_empty`. */
+                    /** @description Input fields no caller may set at launch. A run or schedule that sets one is refused with 400 `locked_input_field`. A required field may not be locked unless it has a value (author `default` or an entry in `values`) — otherwise the write is refused with 400 `locked_required_field_empty`. */
                     locked_fields: string[];
                 };
             };
@@ -14981,9 +14981,9 @@ export interface operations {
                             /** @enum {string} */
                             source?: "local" | "system";
                             active?: boolean;
-                            /** @description This space's own block of members' own connections (`PATCH /api/integrations/{packageId}/settings`); the organization's is `organization.block_user_connections`, and the block in force is either. Holders of `integrations:configure` here lift the space's, holders of `org-integrations:configure` the organization's. */
+                            /** @description This space's own block of members' own connections (`PATCH /api/integrations/{packageId}/settings`); the organization's is `organization.block_user_connections`, and the block in force is either. Holders of `integrations:configure` here lift the space's, holders of `org-integrations:configure` on a user credential unconfined to spaces the organization's. */
                             block_user_connections?: boolean;
-                            /** @description The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it; only holders of `org-integrations:configure` are exempt. */
+                            /** @description The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it; only holders of `org-integrations:configure` on a user credential unconfined to spaces are exempt. */
                             organization?: {
                                 block_user_connections: boolean;
                             };
@@ -15827,9 +15827,9 @@ export interface operations {
                         default_tools?: string[] | "*";
                         allow_undeclared_tools: boolean;
                         active: boolean;
-                        /** @description This space's own block of members' own connections (`PATCH /api/integrations/{packageId}/settings`); the organization's is `organization.block_user_connections`, and the block in force is either. Holders of `integrations:configure` here lift the space's, holders of `org-integrations:configure` the organization's. */
+                        /** @description This space's own block of members' own connections (`PATCH /api/integrations/{packageId}/settings`); the organization's is `organization.block_user_connections`, and the block in force is either. Holders of `integrations:configure` here lift the space's, holders of `org-integrations:configure` on a user credential unconfined to spaces the organization's. */
                         block_user_connections: boolean;
-                        /** @description The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it; only holders of `org-integrations:configure` are exempt. */
+                        /** @description The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it; only holders of `org-integrations:configure` on a user credential unconfined to spaces are exempt. */
                         organization: {
                             block_user_connections: boolean;
                         };
@@ -16880,7 +16880,7 @@ export interface operations {
             };
             /** @description A malformed `spaceId` (`invalid_request`), or a personal-space target, a target that is not (or no longer) a space of the connection's org, or one the connection cannot serve — another space than its own for a space-scoped connection (`invalid_share_target`). */
             400: components["responses"]["ValidationError"];
-            /** @description The caller is not the owner of the connection; a credential bound to another space than the target; `integrations:connect` missing in the target space; or user connections to the integration are blocked there at a level the caller does not lift: the target space's block without `integrations:configure` there, the organization's without `org-integrations:configure` (`connection_blocked_by_admin`, whose `detail` names the level). */
+            /** @description The caller is not the owner of the connection; a credential bound to another space than the target; `integrations:connect` missing in the target space; or user connections to the integration are blocked there at a level the caller does not lift: the target space's block without `integrations:configure` there, the organization's without `org-integrations:configure` on a user credential unconfined to spaces (`connection_blocked_by_admin`, whose `detail` names the level). */
             403: components["responses"]["Forbidden"];
             /** @description No connection with this id visible from this space: unknown, another integration's, or not reaching this space. */
             404: components["responses"]["NotFound"];
@@ -17765,9 +17765,9 @@ export interface operations {
                         default_tools?: string[] | "*";
                         allow_undeclared_tools: boolean;
                         active: boolean;
-                        /** @description This space's own block of members' own connections (`PATCH /api/integrations/{packageId}/settings`); the organization's is `organization.block_user_connections`, and the block in force is either. Holders of `integrations:configure` here lift the space's, holders of `org-integrations:configure` the organization's. */
+                        /** @description This space's own block of members' own connections (`PATCH /api/integrations/{packageId}/settings`); the organization's is `organization.block_user_connections`, and the block in force is either. Holders of `integrations:configure` here lift the space's, holders of `org-integrations:configure` on a user credential unconfined to spaces the organization's. */
                         block_user_connections: boolean;
-                        /** @description The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it; only holders of `org-integrations:configure` are exempt. */
+                        /** @description The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it; only holders of `org-integrations:configure` on a user credential unconfined to spaces are exempt. */
                         organization: {
                             block_user_connections: boolean;
                         };
@@ -19928,7 +19928,7 @@ export interface operations {
             /** @description A malformed `spaceId` (`invalid_request`), or a personal-space target, a target that is not (or no longer) a space of the connection's org, or one the connection cannot serve — another space than its own for a space-scoped connection (`invalid_share_target`). */
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
-            /** @description The credential's scope ceiling lacks `integrations:connect`; `integrations:connect` missing in the target space; or user connections to the integration are blocked there at a level the caller does not lift: the target space's block without `integrations:configure` there, the organization's without `org-integrations:configure` (`connection_blocked_by_admin`, whose `detail` names the level). */
+            /** @description The credential's scope ceiling lacks `integrations:connect`; `integrations:connect` missing in the target space; or user connections to the integration are blocked there at a level the caller does not lift: the target space's block without `integrations:configure` there, the organization's without `org-integrations:configure` on a user credential unconfined to spaces (`connection_blocked_by_admin`, whose `detail` names the level). */
             403: components["responses"]["Forbidden"];
             /** @description No connection with this id that the caller owns inside its credential's binding. */
             404: components["responses"]["NotFound"];
@@ -20145,7 +20145,7 @@ export interface operations {
                             /** @description Whether this space is one member's personal space (always `private`, no other members) rather than a team space. */
                             personal: boolean;
                         };
-                        /** @description Ids of the integrations active in the current space that the caller has not connected and for which a connect flow can start (an `oauth2` auth needs a usable client), sorted by id. One whose only connection needs reconnection is not listed: it stays in `connections`, flagged `needs_reconnection`. Empty unless the caller holds `integrations:read` and `integrations:connect`; one whose member connections are blocked is listed only for a caller lifting the block: `integrations:configure` the space's, `org-integrations:configure` the organization's. */
+                        /** @description Ids of the integrations active in the current space that the caller has not connected and for which a connect flow can start (an `oauth2` auth needs a usable client), sorted by id. One whose only connection needs reconnection is not listed: it stays in `connections`, flagged `needs_reconnection`. Empty unless the caller holds `integrations:read` and `integrations:connect`; one whose member connections are blocked is listed only for a caller lifting the block: `integrations:configure` the space's, `org-integrations:configure` on a user credential unconfined to spaces the organization's. */
                         connectable_integrations?: {
                             /** @description The entries, whole; empty when `truncated` is true. */
                             data: string[];
@@ -23943,43 +23943,45 @@ export interface operations {
                             model: {
                                 id: string;
                                 name: string;
-                                /** @description The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
                                 value: unknown;
-                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space. */
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
                                 can_reset: boolean;
                             }[];
                             proxy: {
                                 id: string;
                                 name: string;
-                                /** @description The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
                                 value: unknown;
-                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space. */
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
                                 can_reset: boolean;
                             }[];
                             run_size: {
                                 id: string;
                                 name: string;
-                                /** @description The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
                                 value: unknown;
-                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space. */
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
                                 can_reset: boolean;
                             }[];
                             block_user_connections: {
                                 id: string;
                                 name: string;
-                                /** @description The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
                                 value: unknown;
-                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space. */
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
                                 can_reset: boolean;
                             }[];
                             values: {
                                 [key: string]: {
                                     id: string;
                                     name: string;
-                                    /** @description The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                    /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
                                     value: unknown;
-                                    /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space. */
+                                    /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
                                     can_reset: boolean;
+                                    /** @description The space locks the field: its value is not reset from here (`can_reset` false), unlock it in the space first. */
+                                    locked: boolean;
                                 }[];
                             };
                         };
@@ -24054,43 +24056,45 @@ export interface operations {
                             model: {
                                 id: string;
                                 name: string;
-                                /** @description The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
                                 value: unknown;
-                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space. */
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
                                 can_reset: boolean;
                             }[];
                             proxy: {
                                 id: string;
                                 name: string;
-                                /** @description The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
                                 value: unknown;
-                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space. */
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
                                 can_reset: boolean;
                             }[];
                             run_size: {
                                 id: string;
                                 name: string;
-                                /** @description The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
                                 value: unknown;
-                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space. */
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
                                 can_reset: boolean;
                             }[];
                             block_user_connections: {
                                 id: string;
                                 name: string;
-                                /** @description The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
                                 value: unknown;
-                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space. */
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
                                 can_reset: boolean;
                             }[];
                             values: {
                                 [key: string]: {
                                     id: string;
                                     name: string;
-                                    /** @description The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                    /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
                                     value: unknown;
-                                    /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space. */
+                                    /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
                                     can_reset: boolean;
+                                    /** @description The space locks the field: its value is not reset from here (`can_reset` false), unlock it in the space first. */
+                                    locked: boolean;
                                 }[];
                             };
                         };
@@ -24162,43 +24166,45 @@ export interface operations {
                             model: {
                                 id: string;
                                 name: string;
-                                /** @description The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
                                 value: unknown;
-                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space. */
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
                                 can_reset: boolean;
                             }[];
                             proxy: {
                                 id: string;
                                 name: string;
-                                /** @description The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
                                 value: unknown;
-                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space. */
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
                                 can_reset: boolean;
                             }[];
                             run_size: {
                                 id: string;
                                 name: string;
-                                /** @description The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
                                 value: unknown;
-                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space. */
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
                                 can_reset: boolean;
                             }[];
                             block_user_connections: {
                                 id: string;
                                 name: string;
-                                /** @description The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
                                 value: unknown;
-                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space. */
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
                                 can_reset: boolean;
                             }[];
                             values: {
                                 [key: string]: {
                                     id: string;
                                     name: string;
-                                    /** @description The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                    /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
                                     value: unknown;
-                                    /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space. */
+                                    /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
                                     can_reset: boolean;
+                                    /** @description The space locks the field: its value is not reset from here (`can_reset` false), unlock it in the space first. */
+                                    locked: boolean;
                                 }[];
                             };
                         };

@@ -93,71 +93,34 @@ export function storedInputValues(
 }
 
 /**
- * The rule both write-time guards below hold: a required field may not be locked with no value
- * behind it. Locking a field removes it from the launch form, so a required field locked with
- * nothing a run resolves for it (the space's value, else the organization's, else the author
- * `default`) is unsatisfiable AND invisible — every run of the agent would fail schema validation
- * and no user could see why. The first such field, or `undefined`.
- */
-function unsatisfiableLockedField(
-  schema: JSONSchemaObject | undefined,
-  lockedFields: readonly string[],
-  spaceValues: Record<string, unknown>,
-  organizationValues: Record<string, unknown>,
-): string | undefined {
-  const required = new Set(schema?.required ?? []);
-  const defaults = authorDefaults(schema);
-  // Field by field, as `resolvePackageSettings` merges the two levels.
-  const stored = { ...organizationValues, ...spaceValues };
-  return lockedFields.find(
-    (field) => required.has(field) && stored[field] === undefined && defaults[field] === undefined,
-  );
-}
-
-const lockedFieldEmpty = (detail: string, param: string) =>
-  new ApiError({
-    status: 400,
-    code: "locked_required_field_empty",
-    title: "Locked Required Field Has No Value",
-    detail,
-    param,
-  });
-
-/**
- * A space's write of its input settings (the input-settings door, a reset from the organization)
- * may not leave a field unsatisfiable. Throws `ApiError(400, "locked_required_field_empty")`.
+ * Write-time guard: a required field may not be locked with no value behind it.
+ *
+ * Locking a field removes it from the launch form, so a required field locked
+ * with neither an author `default` nor an editor value is unsatisfiable AND
+ * invisible — every run of the agent would fail schema validation and no user
+ * could see why. Refuse the configuration instead of shipping the dead end.
+ *
+ * Throws `ApiError(400, "locked_required_field_empty")`.
  */
 export function assertLockedFieldsSatisfiable(
   schema: JSONSchemaObject | undefined,
   lockedFields: readonly string[],
-  spaceValues: Record<string, unknown>,
-  organizationValues: Record<string, unknown>,
+  editorValues: Record<string, unknown>,
 ): void {
-  const field = unsatisfiableLockedField(schema, lockedFields, spaceValues, organizationValues);
-  if (field === undefined) return;
-  throw lockedFieldEmpty(
-    `Field '${field}' is required and cannot be locked without a value — set a value for it, or unlock it so it is asked at launch.`,
-    `locked_fields.${field}`,
-  );
-}
-
-/**
- * The organization's new values may not leave a field unsatisfiable in any of `spaces` (each
- * space's input settings). The refusal names no space: the caller may not see it. Throws
- * `ApiError(400, "locked_required_field_empty")`.
- */
-export function assertOrgValuesKeepLocksSatisfiable(
-  schema: JSONSchemaObject | undefined,
-  spaces: readonly { values: Record<string, unknown>; locked: string[] }[],
-  organizationValues: Record<string, unknown>,
-): void {
-  for (const space of spaces) {
-    const field = unsatisfiableLockedField(schema, space.locked, space.values, organizationValues);
-    if (field === undefined) continue;
-    throw lockedFieldEmpty(
-      `Field '${field}' is locked as required in a space that relies on the organization's value: keep a value for it, or unlock it there first.`,
-      `values.${field}`,
-    );
+  if (lockedFields.length === 0) return;
+  const required = new Set(schema?.required ?? []);
+  const defaults = authorDefaults(schema);
+  for (const field of lockedFields) {
+    if (!required.has(field)) continue;
+    if (editorValues[field] !== undefined) continue;
+    if (defaults[field] !== undefined) continue;
+    throw new ApiError({
+      status: 400,
+      code: "locked_required_field_empty",
+      title: "Locked Required Field Has No Value",
+      detail: `Field '${field}' is required and cannot be locked without a value — set a value for it, or unlock it so it is asked at launch.`,
+      param: `locked_fields.${field}`,
+    });
   }
 }
 

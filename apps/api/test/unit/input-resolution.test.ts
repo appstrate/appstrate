@@ -138,7 +138,7 @@ describe("resolveEffectiveInput — three-layer precedence", () => {
 describe("assertLockedFieldsSatisfiable", () => {
   it("refuses a required field locked with no value behind it", () => {
     const err = expectApiError(
-      () => assertLockedFieldsSatisfiable(SCHEMA, ["subject"], {}, {}),
+      () => assertLockedFieldsSatisfiable(SCHEMA, ["subject"], {}),
       400,
       "locked_required_field_empty",
     );
@@ -147,7 +147,7 @@ describe("assertLockedFieldsSatisfiable", () => {
 
   it("accepts a required locked field that has an editor value", () => {
     expect(() =>
-      assertLockedFieldsSatisfiable(SCHEMA, ["subject"], { subject: "fixed" }, {}),
+      assertLockedFieldsSatisfiable(SCHEMA, ["subject"], { subject: "fixed" }),
     ).not.toThrow();
   });
 
@@ -157,16 +157,10 @@ describe("assertLockedFieldsSatisfiable", () => {
       properties: { tone: { type: "string", default: "neutral" } },
       required: ["tone"],
     };
-    expect(() => assertLockedFieldsSatisfiable(schema, ["tone"], {}, {})).not.toThrow();
+    expect(() => assertLockedFieldsSatisfiable(schema, ["tone"], {})).not.toThrow();
   });
 
   it("accepts locking an optional field with no value", () => {
-    expect(() => assertLockedFieldsSatisfiable(SCHEMA, ["folder"], {}, {})).not.toThrow();
-  });
-
-  it("accepts a required locked field the organization's value fills", () => {
-    expect(() =>
-      assertLockedFieldsSatisfiable(SCHEMA, ["subject"], {}, { subject: "org" }),
-    ).not.toThrow();
+    expect(() => assertLockedFieldsSatisfiable(SCHEMA, ["folder"], {})).not.toThrow();
   });
 });

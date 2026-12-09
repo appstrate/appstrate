@@ -55,7 +55,12 @@ import {
   placementReadFilter,
   placementRowJoin,
 } from "./package-placement.ts";
-import { orgSettingsJoin, userConnectionsBlockedBy } from "./package-settings.ts";
+import {
+  orgSettingsJoin,
+  readPackageSettingLayers,
+  userConnectionsBlockedBy,
+  type BlockLifts,
+} from "./package-settings.ts";
 import { isUuid, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import { inIds } from "../lib/sql-lists.ts";
 import { clientInOrg, spacesClientsReach } from "./oauth-client-reach.ts";
@@ -259,12 +264,11 @@ export interface ReconnectTarget {
 /**
  * Authorize a credential write before the interactive, direct or run-offered connect flow starts.
  * An existing connection must be the caller's own in the requested scope. Only a creation is
- * subject to the block of each level, which its governor lifts (`canConfigure` the space's,
- * `canConfigureOrg` the organization's).
+ * subject to the block of each level the writer does not lift.
  */
 export async function connectTarget(
   input: { spaceId: string; integrationId: string; authKey: string; connectionId?: string },
-  writer: { actor: Actor; delegated: boolean; canConfigure: boolean; canConfigureOrg: boolean },
+  writer: { actor: Actor; delegated: boolean; lifts: BlockLifts },
 ): Promise<ReconnectTarget | null> {
   if (input.connectionId) {
     const target = await readReconnectTarget({
@@ -276,10 +280,11 @@ export async function connectTarget(
     assertDelegatedReconnect(writer.delegated, target.spaceId, input.spaceId);
     return target;
   }
-  const blockedBy = await userConnectionsBlockedBy(input.spaceId, input.integrationId, {
-    space: writer.canConfigure,
-    organization: writer.canConfigureOrg,
-  });
+  const blockedBy = await userConnectionsBlockedBy(
+    input.spaceId,
+    input.integrationId,
+    writer.lifts,
+  );
   if (blockedBy) {
     throw new ApiError({
       status: 403,
@@ -3166,7 +3171,7 @@ export async function getIntegrationAuthStatuses(
   default_tools: readonly string[] | "*" | undefined;
   /** AFPS §7.8, verbatim: gates the editor's "include all upstream tools" toggle. */
   allow_undeclared_tools: boolean;
-  /** Only org admins may create personal connections here: the space or its organization blocks them. */
+  /** The space's own block of members' own connections. */
   block_user_connections: boolean;
   /** The organization's own settings that the space inherits and cannot lift. */
   organization: { block_user_connections: boolean };
@@ -3189,9 +3194,7 @@ export async function getIntegrationAuthStatuses(
     [scope.spaceId],
   );
   const allConnections = await listIntegrationConnections(scope, packageId, caller, orgRole);
-  const activation = (await resolveIntegrationActivations([packageId], scope.spaceId)).get(
-    packageId,
-  )!;
+  const levels = await readPackageSettingLayers(scope, packageId);
   const { catalog: toolCatalog, snapshots } = await loadEffectiveToolCatalog({
     orgId: scope.orgId,
     spaceId: scope.spaceId,
@@ -3226,8 +3229,8 @@ export async function getIntegrationAuthStatuses(
     tool_snapshot: summariseToolSnapshot(snapshots, toolCatalog),
     default_tools: readDefaultTools(manifest),
     allow_undeclared_tools: allowsUndeclaredTools(manifest),
-    block_user_connections: activation.blockUserConnections,
-    organization: { block_user_connections: activation.organizationBlocksUserConnections },
+    block_user_connections: levels.space?.blockUserConnections ?? false,
+    organization: { block_user_connections: levels.organization?.blockUserConnections ?? false },
     platform_redirect_uri: integrationCallbackUrl(),
     proxy_connection: await proxyConnectionVerdict(
       packageId,

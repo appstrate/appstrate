@@ -46,7 +46,7 @@ import {
   lockMintingClient,
   lockMintingClientThenSpaces,
 } from "./integration-connections.ts";
-import { blockLiftsOf, userConnectionsBlockedBy } from "./package-settings.ts";
+import { userConnectionsBlockedBy } from "./package-settings.ts";
 import {
   keepUnnameable,
   normalizeAccess,
@@ -164,11 +164,10 @@ async function shareRefusal(
   if (!permissions.has("integrations:connect")) {
     return forbidden(`Sharing into space '${spaceId}' requires integrations:connect there`);
   }
-  const blockedBy = await userConnectionsBlockedBy(
-    spaceId,
-    integrationId,
-    blockLiftsOf(permissions),
-  );
+  const blockedBy = await userConnectionsBlockedBy(spaceId, integrationId, {
+    space: permissions.has("integrations:configure"),
+    organization: caller.liftsOrgBlock(permissions),
+  });
   if (blockedBy) {
     return new ApiError({
       status: 403,
@@ -586,10 +585,12 @@ export async function shareableSpaces(
           spaceIds: shareableIn({
             spaceIds: targets.map((space) => space.id),
             configures: new Set(
-              targets.filter((space) => blockLiftsOf(space.permissions).space).map((s) => s.id),
+              targets
+                .filter((space) => space.permissions.has("integrations:configure"))
+                .map((space) => space.id),
             ),
-            // An org-level permission: every space's set carries it alike.
-            configuresOrg: targets.some((space) => blockLiftsOf(space.permissions).organization),
+            // The org half is the same in every space of the organization.
+            configuresOrg: targets.some((space) => caller.liftsOrgBlock(space.permissions)),
           }),
         })
         .from(c)

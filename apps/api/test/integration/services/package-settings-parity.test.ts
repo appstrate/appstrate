@@ -2,7 +2,7 @@
 
 /**
  * ONE definition of "the settings in force", stated twice (`services/package-settings.ts`):
- * `effectiveSettingsSql` / `userConnectionsBlocked` for queries, `resolvePackageSettings` for
+ * `modelInForceSql` / `userConnectionsBlocked` for queries, `resolvePackageSettings` for
  * callers holding both rows. Every pairing of a space row and an organization row below must get
  * the same answer from both, and each level's block must hold unless the caller lifts it.
  */
@@ -16,7 +16,7 @@ import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedSpacePackage } from "../../helpers/seed.ts";
 import { placementRowJoin } from "../../../src/services/package-placement.ts";
 import {
-  effectiveSettingsSql,
+  modelInForceSql,
   NO_BLOCK_LIFTS,
   orgSettingsJoin,
   readPackageSettingLayers,
@@ -67,7 +67,7 @@ beforeEach(async () => {
 async function sqlSettings(spaceId: string) {
   const [row] = await db
     .select({
-      ...effectiveSettingsSql,
+      modelId: modelInForceSql,
       blockedPredicate: userConnectionsBlocked(spaceId, packages.id),
       spaceLifted: userConnectionsBlocked(spaceId, packages.id, {
         ...NO_BLOCK_LIFTS,
@@ -89,7 +89,7 @@ async function sqlSettings(spaceId: string) {
   return row!;
 }
 
-describe("effectiveSettingsSql and resolvePackageSettings agree", () => {
+describe("modelInForceSql and resolvePackageSettings agree", () => {
   for (const space of SPACE_ROWS) {
     for (const org of ORG_ROWS) {
       it(`${space.label} / ${org.label}`, async () => {
@@ -108,7 +108,6 @@ describe("effectiveSettingsSql and resolvePackageSettings agree", () => {
         const fromSql = await sqlSettings(spaceId);
 
         expect(fromSql.modelId).toBe(fromTs.modelId);
-        expect(fromSql.blockedPredicate).toBe(fromTs.blockUserConnections);
         expect(fromSql.spaceLifted).toBe(layers.organization?.blockUserConnections ?? false);
         expect(fromSql.organizationLifted).toBe(layers.space?.blockUserConnections ?? false);
         expect(fromSql.bothLifted).toBe(false);
@@ -121,12 +120,12 @@ describe("effectiveSettingsSql and resolvePackageSettings agree", () => {
     await db
       .insert(orgPackageSettings)
       .values({ orgId: other.orgId, packageId: PKG, blockUserConnections: true });
-    const fromSql = await sqlSettings(ctx.defaultSpaceId);
-    expect(fromSql.blockedPredicate).toBe(false);
     const [row] = await db
-      .select()
+      .select({ blockUserConnections: orgPackageSettings.blockUserConnections })
       .from(orgPackageSettings)
       .where(and(eq(orgPackageSettings.orgId, other.orgId), eq(orgPackageSettings.packageId, PKG)));
     expect(row?.blockUserConnections).toBe(true);
+    const fromSql = await sqlSettings(ctx.defaultSpaceId);
+    expect(fromSql.blockedPredicate).toBe(false);
   });
 });

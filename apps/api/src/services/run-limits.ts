@@ -235,8 +235,6 @@ function effectiveRunSize(
 }
 
 export interface RunSizeSettings {
-  readonly run_size: RunSize | null;
-  readonly organization: { readonly run_size: RunSize | null };
   readonly effective_size: RunSize;
   readonly default_size: RunSize;
   readonly applied: boolean;
@@ -249,21 +247,17 @@ export interface RunSizeSettings {
 }
 
 /**
- * The run-size resource of an agent in a space: the size stored in the space and
- * the one its organization stores (which the space inherits when it stores none),
- * the size a run gets, the size a run gets with nothing stored at either level,
- * whether the backend applies sizes at all, and every size of the catalogue with
- * its allocation and whether the operator ceiling allows it.
+ * What a run gets of the size in force (`resolvePackageSettings`), and of none, whether the backend
+ * applies sizes at all, and every size of the catalogue with its allocation and whether the
+ * operator ceiling allows it.
  */
 export function describeRunSizes(
-  stored: { space: RunSize | null; organization: RunSize | null },
+  inForce: RunSize | null,
   backendCapabilities: OrchestratorAgentResourceCapabilities | undefined,
   policy: AgentResourcePolicy = getPlatformRunLimits(),
 ): RunSizeSettings {
   return {
-    run_size: stored.space,
-    organization: { run_size: stored.organization },
-    effective_size: effectiveRunSize(stored.space ?? stored.organization, policy),
+    effective_size: effectiveRunSize(inForce, policy),
     default_size: effectiveRunSize(null, policy),
     applied: backendCapabilities !== undefined,
     sizes: RUN_SIZES.map((size) => {

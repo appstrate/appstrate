@@ -4,14 +4,15 @@
  * The organization's level of a package's settings is an operation like its space twins: the
  * session, a minted MCP instance token re-entering through `invoke_operation`'s in-process
  * dispatch and the chat's loopback bearer all reach it, under the same rule
- * (`org-agents:configure` for an agent's write), and only a credential unconfined to spaces writes
- * it: the level governs every space.
+ * (`org-agents:configure` for an agent's write). Only a credential acting org-wide writes it, the
+ * level governing every space; one pinned to a space resets that space alone. The same rule
+ * holds a package's offer to the organization.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { orgPackageSettings } from "@appstrate/db/schema";
+import { orgPackageSettings, packageDistTags, spacePackages } from "@appstrate/db/schema";
 import { getTestApp } from "../../../../../test/helpers/app.ts";
 import { truncateAll } from "../../../../../test/helpers/db.ts";
 import { flushRedis } from "../../../../../test/helpers/redis.ts";
@@ -19,10 +20,16 @@ import { createTestContext, type TestContext } from "../../../../../test/helpers
 import { MCP_ACCEPT, type JsonRpcEnvelope } from "../../../../../test/helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../../../../test/helpers/platform-app.ts";
 import { loopbackHeaders } from "../../../../../test/helpers/loopback.ts";
-import { seedAgent } from "../../../../../test/helpers/seed.ts";
+import {
+  seedAgent,
+  seedPackageVersion,
+  seedSpace,
+  seedSpacePackage,
+} from "../../../../../test/helpers/seed.ts";
 import { internalDispatchHeader } from "../../../../lib/internal-dispatch.ts";
 import { getMcpOrgResourceUri, getMcpSpaceResourceUri } from "../../../../lib/audiences.ts";
 import { authorizationCodeFlow } from "../../../oidc/test/helpers/authorization-code-flow.ts";
+import { overrideJwks } from "../../../oidc/services/enduser-token.ts";
 import { getCatalog } from "../../catalog.ts";
 import mcpModule from "../../index.ts";
 
@@ -37,6 +44,8 @@ async function mintInstanceToken(
   ctx: TestContext,
   resource = getMcpOrgResourceUri(ctx.orgId),
 ): Promise<string> {
+  // `truncateAll` deleted the signing key the verifier cached, which it re-reads once per 30 s.
+  overrideJwks(null);
   const registered = await app.request("/api/auth/oauth2/register", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -95,6 +104,7 @@ describe("the organization's package settings, through every door", () => {
     const operations = getCatalog().operations;
     expect(operations.has("getOrgPackageSettings")).toBe(true);
     expect(operations.has("updateOrgPackageSettings")).toBe(true);
+    expect(operations.has("resetOrgPackageSpaceSettings")).toBe(true);
   });
 
   it("lets an owner's MCP instance token write and read through the dispatch", async () => {
@@ -194,5 +204,81 @@ describe("the organization's package settings, through every door", () => {
     );
     expect(written.status, JSON.stringify(written.body)).toBe(200);
     expect(await storedSize()).toBe("s");
+  });
+
+  describe("a credential confined to a space", () => {
+    let other: string;
+    const sizeIn = async (spaceId: string) => {
+      const [row] = await db
+        .select({ runSize: spacePackages.runSize })
+        .from(spacePackages)
+        .where(and(eq(spacePackages.spaceId, spaceId), eq(spacePackages.packageId, AGENT)));
+      return row?.runSize ?? null;
+    };
+    const resetBody = (spaceId: string) => ({ setting: "run_size", space_ids: [spaceId] });
+
+    beforeEach(async () => {
+      other = (await seedSpace({ orgId: ctx.orgId, name: "Other" })).id;
+      for (const spaceId of [ctx.defaultSpaceId, other]) {
+        await seedSpacePackage(spaceId, AGENT, { runSize: "s" });
+      }
+    });
+
+    it("resets its own space through a token pinned to it, and answers 404 for another", async () => {
+      const token = await mintInstanceToken(
+        ctx,
+        getMcpSpaceResourceUri(ctx.orgId, ctx.defaultSpaceId),
+      );
+      const refused = await invokeOn(token, "resetOrgPackageSpaceSettings", resetBody(other));
+      expect(refused.status, JSON.stringify(refused.body)).toBe(404);
+      expect(await sizeIn(other)).toBe("s");
+      const own = await invokeOn(
+        token,
+        "resetOrgPackageSpaceSettings",
+        resetBody(ctx.defaultSpaceId),
+      );
+      expect(own.status, JSON.stringify(own.body)).toBe(200);
+      expect(await sizeIn(ctx.defaultSpaceId)).toBeNull();
+    });
+
+    // A bearer bound to a set of spaces acts in the one a request enters; an organization-level
+    // route enters none, so it reaches no space to reset (`callerReachableSpaces`).
+    it("resets no space through a conversation limited to one, its own included", async () => {
+      const limited = loopbackHeaders(ctx, ctx.orgId, {
+        orgRole: "owner",
+        permissions: ["agents:read", "agents:configure"],
+        spaceIds: [ctx.defaultSpaceId],
+      });
+      for (const spaceId of [ctx.defaultSpaceId, other]) {
+        const res = await app.request(`/api/org-packages/${AGENT}/settings/reset`, {
+          method: "POST",
+          headers: {
+            ...limited,
+            "X-Space-Id": ctx.defaultSpaceId,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(resetBody(spaceId)),
+        });
+        expect(res.status).toBe(404);
+        expect(await sizeIn(spaceId)).toBe("s");
+      }
+    });
+  });
+
+  it("refuses an owner's token a package's offer on the space-pinned endpoint", async () => {
+    const { id: versionId } = await seedPackageVersion({ packageId: AGENT });
+    await db.insert(packageDistTags).values({ packageId: AGENT, tag: "latest", versionId });
+    const token = await mintInstanceToken(ctx);
+    const offer = (endpoint?: string) =>
+      invokeOn(
+        token,
+        "setPackageAccess",
+        { all_personal_spaces: false, all_team_spaces: true, space_ids: [] },
+        endpoint,
+      );
+    const pinned = await offer();
+    expect(pinned.status, JSON.stringify(pinned.body)).toBe(403);
+    const orgWide = await offer(`/api/mcp/o/${ctx.orgId}`);
+    expect(orgWide.status, JSON.stringify(orgWide.body)).toBe(200);
   });
 });

@@ -18,6 +18,7 @@ import {
   type PlacementAuthority,
 } from "../services/space-packages.ts";
 import { activeHereSql } from "../services/package-activation.ts";
+import type { BlockLifts } from "../services/package-settings.ts";
 import { parsePackageIdentity, type Bundle } from "@appstrate/afps-runtime/bundle";
 import {
   makePermissionGuard,
@@ -658,6 +659,27 @@ export async function callerPlacementAuthority(
  */
 export function callerActsOrgWide(c: Context<AppEnv>): boolean {
   return isUserPrincipal(c) && !credentialConfinedToSpaces(c) && endpointPin(c) === undefined;
+}
+
+/**
+ * `org-integrations:configure` among `permissions` (the caller's in some space of an organization,
+ * its org half included), held org-wide ({@link callerActsOrgWide}): the organization's
+ * integration axis.
+ */
+export function configuresOrgIntegrations(
+  c: Context<AppEnv>,
+  permissions: ReadonlySet<string>,
+): boolean {
+  return callerActsOrgWide(c) && permissions.has("org-integrations:configure");
+}
+
+/** The levels whose block on members' own connections the caller lifts. */
+export function callerBlockLifts(c: Context<AppEnv>): BlockLifts {
+  const permissions = callerPermissions(c);
+  return {
+    space: permissions.has("integrations:configure"),
+    organization: configuresOrgIntegrations(c, permissions),
+  };
 }
 
 /** An organization owner or admin acting org-wide ({@link callerActsOrgWide}): the role half of the offer door. */

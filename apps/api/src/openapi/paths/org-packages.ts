@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { RUN_SIZES } from "@appstrate/db/schema";
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
-import { NULLABLE_GENERATION } from "../schemas.ts";
+import { NULLABLE_GENERATION, NULLABLE_RUN_SIZE } from "../schemas.ts";
 import { namedSpaceSchema } from "./integrations.ts";
 
 /**
@@ -13,15 +12,13 @@ import { namedSpaceSchema } from "./integrations.ts";
 const INHERITANCE =
   "Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. " +
   "The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; " +
-  "locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` the organization's.";
+  "locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` on a user credential unconfined to spaces the organization's.";
 
 const packageParams = [
   { $ref: "#/components/parameters/XOrgId" },
   { $ref: "#/components/parameters/PackageScope" },
   { $ref: "#/components/parameters/PackageName" },
 ] as const;
-
-const NULLABLE_RUN_SIZE = { type: ["string", "null"], enum: [...RUN_SIZES, null] };
 
 const overridingSpaces = {
   type: "array",
@@ -32,12 +29,29 @@ const overridingSpaces = {
       ...namedSpaceSchema.properties,
       value: {
         description:
-          "The space's own value: a model id, a proxy id or `none`, a run size, `true` for the block, an input field's JSON value.",
+          "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value.",
       },
       can_reset: {
         type: "boolean",
         description:
-          "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block): `POST …/settings/reset` takes this space.",
+          "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space.",
+      },
+    },
+  },
+} as const;
+
+/** An input field's overriding spaces: each says whether it locks the field. */
+const overridingValueSpaces = {
+  ...overridingSpaces,
+  items: {
+    ...overridingSpaces.items,
+    required: [...overridingSpaces.items.required, "locked"],
+    properties: {
+      ...overridingSpaces.items.properties,
+      locked: {
+        type: "boolean",
+        description:
+          "The space locks the field: its value is not reset from here (`can_reset` false), unlock it in the space first.",
       },
     },
   },
@@ -85,7 +99,7 @@ const ORG_PACKAGE_SETTINGS = {
         proxy: overridingSpaces,
         run_size: overridingSpaces,
         block_user_connections: overridingSpaces,
-        values: { type: "object", additionalProperties: overridingSpaces },
+        values: { type: "object", additionalProperties: overridingValueSpaces },
       },
     },
   },
@@ -120,11 +134,10 @@ export const orgPackagesPaths = {
       tags: ["Packages"],
       summary: "Update the organization's settings of an agent or integration",
       description:
-        "Merge semantics: an absent field is unchanged, null clears a nullable one; `values` is the one exception to RFC 7396, replaced whole rather than merged key by key. An agent takes `modelId`, `generation_config`, `proxyId`, `run_size` and `values`; " +
+        "Merge semantics (RFC 7396): an absent field is unchanged, null clears a nullable one, and `values` merges field by field (a field sent replaces its value, null removes it). An agent takes `modelId`, `generation_config`, `proxyId`, `run_size` and `values`; " +
         "an integration takes `block_user_connections`; a field of the other type is a 400 naming it. " +
-        "`modelId` must name a model of the organization or a system preset (404 otherwise); an absent `generation_config` keeps the stored one, reconciled against the model. " +
-        "`values` is held to the agent's input schema; the audit event names the input fields that changed, never their values. " +
-        "New `values` leaving a required field locked in any space of the organization with no value there, here or as the author `default` are refused, 400 `locked_required_field_empty` on `values.<field>`, nothing written and no space named. A body that changes nothing writes and audits nothing; one that leaves no setting stored deletes the row. " +
+        "`modelId` must name a model of the organization or a system preset, `proxyId` a proxy of the organization, a system one or `none` (404 otherwise); an absent `generation_config` keeps the stored one, reconciled against the model. " +
+        "The merged `values` are held to the agent's input schema; the audit event names the input fields that changed, never their values. A body that changes nothing writes and audits nothing. " +
         "No space's own settings change. Requires `org-agents:configure` for an agent, `org-integrations:configure` for an integration, neither ever granted to an API key, and a user credential unconfined to spaces (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). " +
         `${INHERITANCE} ${notConfigurable}`,
       parameters: [...packageParams],
@@ -170,9 +183,8 @@ export const orgPackagesPaths = {
         "In each space of `space_ids`, one transaction for all: `model` clears the space's model and its generation settings, `proxy` and `run_size` clear its own, `block_user_connections` lifts its own block, `value` removes the input field `field` from its stored values (its locks kept). " +
         "Each space then inherits the organization's level, and each space written is audited as its own door audits it. A space keeping no value of its own is left as is. " +
         "An agent takes `model`, `proxy`, `run_size` and `value`, an integration `block_user_connections`; another setting is a 400 naming it. `field` is required with `value` and refused otherwise. " +
-        "Removing the value of a locked required field that neither the organization's value nor an author `default` fills is refused as `PUT /api/agents/{scope}/{name}/input-settings` refuses it, 400 `locked_required_field_empty`, nothing written. " +
-        "The whole request is refused, nothing written, when one space is not one the caller sees the package in (404, as an unknown space) or one where the caller lacks `agents:configure` (`integrations:configure` for the block) (403): the `can_reset` of `overrides`. " +
-        "Requires a user credential unconfined to spaces (403 for an API key, a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). " +
+        "The whole request is refused, nothing written, when one space is not one the caller sees the package in (404, as an unknown space), one where the caller lacks `agents:configure` (`integrations:configure` for the block) (403), or, with `value`, one that locks `field` (400 `input_field_locked`, whatever the field's default or optional status: unlock it in the space first): the `can_reset` of `overrides`. " +
+        "An API key, a token pinned to a space or the space-pinned MCP endpoint sees that space alone and resets it; a chat bearer bound to spaces enters no space on this organization-level route and sees none: 404, its own spaces included. " +
         notConfigurable,
       parameters: [...packageParams],
       requestBody: {

@@ -584,7 +584,7 @@ export async function triggerScheduledRun(
       return row;
     }
 
-    // Per-space settings: editor defaults + locked fields for the input
+    // The settings in force: editor defaults + locked fields for the input
     // resolution below, and the model/proxy this fire launches with.
     const packageSettings = await getPackageSettingsInForce({ orgId, spaceId }, packageId);
 

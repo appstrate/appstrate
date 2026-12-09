@@ -3,7 +3,7 @@
 import { spaceListCaller } from "./integrations.ts";
 import { Hono } from "hono";
 import type { Context } from "hono";
-import type { AppEnv } from "../types/index.ts";
+import type { AppEnv, LoadedPackage } from "../types/index.ts";
 import { listResponse } from "@appstrate/core/list-query";
 import { closedSet, parseStrictQuery } from "../lib/list-query.ts";
 import { listAgentIndex } from "../services/package-index.ts";
@@ -21,9 +21,9 @@ import { assertLockedFieldsSatisfiable, storedInputValues } from "../services/in
 import { dropLockedFieldsFromSchedules } from "../services/scheduler.ts";
 import { db } from "@appstrate/db/client";
 import { updateSpacePackage } from "../services/space-packages.ts";
-import { readOrgPackageSettings } from "../services/org-package-settings.ts";
 import {
   readSettingLevels,
+  resolvePackageSettings,
   type OrgPackageSettings,
   type SpacePackageSettings,
 } from "../services/package-settings.ts";
@@ -38,14 +38,14 @@ import { computeIntegrity } from "@appstrate/core/integrity";
 import { z } from "zod";
 import { ApiError, forbidden, invalidRequest, notFound } from "../lib/errors.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
-import { asJSONSchemaObject } from "@appstrate/core/form";
+import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form";
 import { getSpaceScope } from "../lib/scope.ts";
 import { serializeStringListOfLists } from "@appstrate/core/structured-fields";
 import { selectedApprovedTools } from "../services/integration-tool-policy.ts";
 import { callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
 import { loadSchedule } from "../services/scheduler.ts";
 import { resolveAgentConnectionReadiness } from "../services/integration-pins-service.ts";
-import { generationForModelPatch } from "../services/org-models.ts";
+import { spaceGenerationForModelPatch } from "../services/org-models.ts";
 import {
   buildBundleForAgentExport,
   buildBundleFromAgentDraft,
@@ -296,13 +296,28 @@ export async function respondAgentIndex(
   );
 }
 
+/**
+ * The input schema an agent's stored values are held to: the DRAFT's for an author who can write
+ * the agent — they are editing it — else the latest published version's. The selector the detail
+ * page rendered and the readiness badge judged (`defaultDefinitionSelector`), so the editor never
+ * validates against a definition the form did not show.
+ */
+export async function agentInputSchema(
+  c: Context<AppEnv>,
+  loaded: LoadedPackage,
+): Promise<JSONSchemaObject> {
+  const { selector } = await defaultDefinitionSelector(c, loaded);
+  const { agent } = await resolveAgentRunVersion(loaded, selector);
+  return asJSONSchemaObject(agent.manifest.input?.schema ?? { type: "object", properties: {} });
+}
+
 type SettingLevels = { space: SpacePackageSettings; organization: OrgPackageSettings };
 
 /** The proxy resource: the space's own choice (`null` inherits) beside its organization's. */
 function proxySetting({ space, organization }: SettingLevels) {
   return {
     proxyId: space.proxyId,
-    resolved: (space.proxyId ?? organization.proxyId) !== "none",
+    resolved: resolvePackageSettings(space, organization).proxyId !== "none",
     organization: { proxyId: organization.proxyId },
   };
 }
@@ -318,10 +333,14 @@ function modelSetting({ space, organization }: SettingLevels) {
 
 /** The run-size resource of the agent in the space. */
 function runSizeSetting({ space, organization }: SettingLevels) {
-  return describeRunSizes(
-    { space: space.runSize, organization: organization.runSize },
-    orchestratorAgentResources(getExecutionMode()),
-  );
+  return {
+    run_size: space.runSize,
+    organization: { run_size: organization.runSize },
+    ...describeRunSizes(
+      resolvePackageSettings(space, organization).runSize,
+      orchestratorAgentResources(getExecutionMode()),
+    ),
+  };
 }
 
 export function createAgentsRouter() {
@@ -341,26 +360,15 @@ export function createAgentsRouter() {
     requireAgent(),
     async (c) => {
       const scope = getSpaceScope(c);
-      const loaded = c.get("package");
-      // The manifest whose input schema these values must satisfy: the DRAFT
-      // for an author who can write this agent — they are editing it — and the
-      // latest published version for anybody else configuring an agent they
-      // merely operate. The same selector the detail page rendered and the
-      // readiness badge judged (`defaultDefinitionSelector`), so the editor
-      // never validates against a definition the form did not show.
-      const { selector: version } = await defaultDefinitionSelector(c, loaded);
-      const { agent } = await resolveAgentRunVersion(loaded, version);
+      const agent = c.get("package");
+      const schema = await agentInputSchema(c, agent);
       const body = await readJsonBody(c, agentInputSettingsSchema);
-      const schema = asJSONSchemaObject(
-        agent.manifest.input?.schema ?? { type: "object" as const, properties: {} },
-      );
 
       const values = storedInputValues(schema, body.values);
 
       // A required field locked with no value behind it is invisible at launch
       // AND unsatisfiable — every run would fail and nobody could see why.
-      const organization = await readOrgPackageSettings(scope.orgId, agent.id);
-      assertLockedFieldsSatisfiable(schema, body.locked_fields, values, organization.values);
+      assertLockedFieldsSatisfiable(schema, body.locked_fields, values);
 
       // Reconcile the schedules the new lock set just invalidated, in the same
       // transaction: a schedule that froze a now-locked field would otherwise
@@ -531,16 +539,12 @@ export function createAgentsRouter() {
       const scope = getSpaceScope(c);
       const data = await readJsonBody(c, modelIdSchema);
 
-      const { space, organization } = await readSettingLevels(scope, agent.id);
-      const generation = (
-        await generationForModelPatch(
-          scope.orgId,
-          agent.id,
-          { modelId: data.modelId, generation: data.generation },
-          { modelId: space.modelId, inheritedModelId: organization.modelId },
-          "generation",
-        )
-      )?.(space.generationConfig);
+      const { generation } = await spaceGenerationForModelPatch(
+        scope,
+        agent.id,
+        { modelId: data.modelId, generation: data.generation },
+        "generation",
+      );
 
       await updateSpacePackage(scope, agent.id, {
         modelId: data.modelId,

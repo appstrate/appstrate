@@ -11,7 +11,7 @@
  *   block user connections  = either level's block, each lifted for its own governor
  */
 
-import { and, eq, exists, isNull, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { and, eq, exists, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import {
@@ -72,27 +72,14 @@ export const ORG_SETTINGS_FIELDS = {
   inputValues: "values",
 } as const satisfies Record<StoredOrgField, keyof OrgPackageSettings>;
 
-/** The organization rows clearing `except` leaves at every default ({@link emptyOrgSettings}). */
-export function orgSettingsEmptyExceptSql(except: StoredOrgField): SQL {
-  const empty = emptyOrgSettings();
-  const conditions = Object.entries(ORG_SETTINGS_FIELDS)
-    .filter(([column]) => column !== except)
-    .map(([column, field]) => {
-      const stored = orgPackageSettings[column as StoredOrgField];
-      const value = empty[field];
-      if (value === null) return isNull(stored);
-      return typeof value === "object"
-        ? sql`${stored} = ${JSON.stringify(value)}::jsonb`
-        : sql`${stored} = ${value}`;
-    });
-  return and(...conditions)!;
-}
+/** The settings a package runs with; the block, which depends on who lifts it, is read apart. */
+export type PackageSettingsInForce = Omit<SpacePackageSettings, "blockUserConnections">;
 
 /** The rule, in memory. A `null` layer is a level holding no row. */
 export function resolvePackageSettings(
   space: SpacePackageSettings | null,
   org: OrgPackageSettings | null,
-): SpacePackageSettings {
+): PackageSettingsInForce {
   // `!= null`, as the SQL's IS NOT NULL: an empty string still names a level.
   const modelLayer =
     space?.modelId != null
@@ -107,8 +94,6 @@ export function resolvePackageSettings(
     generationConfig: modelLayer?.generationConfig ?? null,
     proxyId: space?.proxyId ?? org?.proxyId ?? null,
     runSize: space?.runSize ?? org?.runSize ?? null,
-    blockUserConnections:
-      (space?.blockUserConnections ?? false) || (org?.blockUserConnections ?? false),
     values: { ...org?.values, ...space?.values },
     locked: space?.locked ?? [],
   };
@@ -120,9 +105,9 @@ export function orgSettingsJoin(packageId: string | AnyPgColumn, orgId: string |
 }
 
 /** The model in force, in SQL, over both rows LEFT JOINed (`placementRowJoin`, {@link orgSettingsJoin}). */
-export const effectiveSettingsSql = {
-  modelId: sql<string | null>`COALESCE(${spacePackages.modelId}, ${orgPackageSettings.modelId})`,
-};
+export const modelInForceSql = sql<
+  string | null
+>`COALESCE(${spacePackages.modelId}, ${orgPackageSettings.modelId})`;
 
 type SettingsLevel = "space" | "organization";
 
@@ -131,14 +116,6 @@ export type BlockLifts = Record<SettingsLevel, boolean>;
 
 /** Lifts nothing: what a run's binding and an unprivileged member get. */
 export const NO_BLOCK_LIFTS: BlockLifts = { space: false, organization: false };
-
-/** `integrations:configure` lifts the space's block, `org-integrations:configure` the organization's. */
-export function blockLiftsOf(permissions: ReadonlySet<string>): BlockLifts {
-  return {
-    space: permissions.has("integrations:configure"),
-    organization: permissions.has("org-integrations:configure"),
-  };
-}
 
 const BLOCK_FLAGS: Record<SettingsLevel, SQL> = {
   space: sql`COALESCE(${spacePackages.blockUserConnections}, false)`,
@@ -296,7 +273,7 @@ export async function readSettingLevels(
 export async function getPackageSettingsInForce(
   scope: SpaceScope,
   packageId: string,
-): Promise<SpacePackageSettings> {
+): Promise<PackageSettingsInForce> {
   const { space, organization } = await readPackageSettingLayers(scope, packageId);
   return resolvePackageSettings(space, organization);
 }

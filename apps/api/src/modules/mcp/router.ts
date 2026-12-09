@@ -244,7 +244,7 @@ export function buildServerInstructions(
 `
     : "";
   const integrationListing = listsIntegrations
-    ? ` \`GET /api/integrations\` lists every integration with an \`active\` flag (activated for this space) and \`block_user_connections\`; use it to tell tiers 2 and 3 apart.`
+    ? ` \`GET /api/integrations\` lists every integration with an \`active\` flag (activated for this space), \`block_user_connections\` (the space's own block) and \`organization.block_user_connections\` (the organization's, which holds in every space); use it to tell tiers 2 and 3 apart.`
     : "";
   // Everything about launching a run — intro sentences, run bullets, readiness
   // and connect guidance — is absent together for a caller who cannot launch.

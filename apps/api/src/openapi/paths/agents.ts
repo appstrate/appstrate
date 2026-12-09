@@ -2,7 +2,11 @@
 
 import { STD_RESPONSE_HEADERS, REQUEST_ID_ONLY_HEADERS } from "../headers.ts";
 import { agentNotActiveContent } from "../responses.ts";
-import { AGENT_INPUT_SETTINGS_PROPERTIES, NULLABLE_GENERATION } from "../schemas.ts";
+import {
+  AGENT_INPUT_SETTINGS_PROPERTIES,
+  NULLABLE_GENERATION,
+  NULLABLE_RUN_SIZE,
+} from "../schemas.ts";
 import { ORG_READ_REACH } from "../parameters.ts";
 import { SPACE_ID_RE } from "@appstrate/db/ids";
 import { RUN_SIZES } from "@appstrate/db/schema";
@@ -15,8 +19,7 @@ const AGENT_RUN_SIZE_RESPONSE = {
   required: ["run_size", "organization", "effective_size", "default_size", "applied", "sizes"],
   properties: {
     run_size: {
-      type: ["string", "null"],
-      enum: [...RUN_SIZES, null],
+      ...NULLABLE_RUN_SIZE,
       description:
         "The size stored for this agent in this space; null = inherit the organization's size, else the default size.",
     },
@@ -27,8 +30,7 @@ const AGENT_RUN_SIZE_RESPONSE = {
         "The organization's level of this agent's settings, which the space inherits where it stores none (`PATCH /api/org-packages/{scope}/{name}/settings`).",
       properties: {
         run_size: {
-          type: ["string", "null"],
-          enum: [...RUN_SIZES, null],
+          ...NULLABLE_RUN_SIZE,
           description: "The size the organization stores for this agent; null = none.",
         },
       },
@@ -366,7 +368,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "Save agent input settings",
       description:
-        "Save the agent's stored input values and field locks for this space. `values` are validated against the manifest `input.schema` of the definition this space RUNS — the draft for a caller who may write the agent, the latest published version for everybody else — so the editor never validates against a definition the page did not show (`defaultDefinitionSelector` — the same answer the detail projection and the readiness badge use, which falls back to the draft when nothing is published rather than refusing a readable agent). `values` are checked with `required` dropped (a required field left empty is asked at launch). Locking a required field that has no value — no entry in `values`, no organization value (`PATCH /api/org-packages/{scope}/{name}/settings`) and no author `default` — is refused with 400 `locked_required_field_empty`.",
+        "Save the agent's stored input values and field locks for this space. `values` are validated against the manifest `input.schema` of the definition this space RUNS — the draft for a caller who may write the agent, the latest published version for everybody else — so the editor never validates against a definition the page did not show (`defaultDefinitionSelector` — the same answer the detail projection and the readiness badge use, which falls back to the draft when nothing is published rather than refusing a readable agent). `values` are checked with `required` dropped (a required field left empty is asked at launch). Locking a required field that has no value — no author `default` and no entry in `values` — is refused with 400 `locked_required_field_empty`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -535,8 +537,7 @@ export const agentsPaths = {
               required: ["run_size"],
               properties: {
                 run_size: {
-                  type: ["string", "null"],
-                  enum: [...RUN_SIZES, null],
+                  ...NULLABLE_RUN_SIZE,
                   description: "Run size, or null for the default size",
                 },
               },
@@ -798,12 +799,7 @@ export const agentsPaths = {
                   description:
                     "Model ID, or null to inherit the organization's choice for this agent, else the organization-wide default",
                 },
-                generation: {
-                  oneOf: [
-                    { $ref: "#/components/schemas/ModelGenerationSettings" },
-                    { type: "null" },
-                  ],
-                },
+                generation: NULLABLE_GENERATION,
               },
               additionalProperties: false,
             },

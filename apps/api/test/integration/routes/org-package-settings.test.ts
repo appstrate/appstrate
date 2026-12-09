@@ -5,7 +5,7 @@
  * package's settings, and every space inheriting it (`services/package-settings.ts`).
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import type { WorkloadSpec } from "@appstrate/core/platform-types";
 import { and, eq } from "drizzle-orm";
 import {
@@ -41,7 +41,11 @@ import {
   localIntegrationManifest,
   httpHeaderDelivery,
 } from "../../helpers/integration-manifests.ts";
-import { createFakeOrchestrator } from "../../helpers/run-connection-fixtures.ts";
+import {
+  createFakeOrchestrator,
+  waitForRunPipelineSettled,
+} from "../../helpers/run-connection-fixtures.ts";
+import { loopbackHeaders } from "../../helpers/loopback.ts";
 import { getApiKeyAllowedScopes } from "../../../src/lib/permissions.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { createApiKeyCredential } from "../../../src/services/model-providers/credentials.ts";
@@ -174,6 +178,22 @@ async function audits() {
     .where(eq(auditEvents.action, "package.org_settings_updated"));
 }
 
+async function spaceRow(spaceId: string, packageId = AGENT) {
+  const [row] = await db
+    .select()
+    .from(spacePackages)
+    .where(and(eq(spacePackages.spaceId, spaceId), eq(spacePackages.packageId, packageId)));
+  return row!;
+}
+
+/** The space's own input values and locks, through `PUT …/input-settings`. */
+const putInputSettings = (values: Record<string, unknown>, locked_fields: string[] = []) =>
+  app.request(`/api/agents/${AGENT}/input-settings`, {
+    method: "PUT",
+    headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+    body: JSON.stringify({ values, locked_fields }),
+  });
+
 describe("who writes and reads the organization's level", () => {
   it("lets an owner and an admin write an agent's settings, not a member", async () => {
     expect((await patch(AGENT, { run_size: "s" })).status).toBe(200);
@@ -241,7 +261,7 @@ describe("who writes and reads the organization's level", () => {
     expect((await patch(personal, { run_size: "s" }, orgOnlyHeaders(admin))).status).toBe(200);
     expect((await get(personal)).status).toBe(200);
     expect((await patch(personal, { run_size: null })).status).toBe(200);
-    expect(await orgRow(personal)).toBeUndefined();
+    expect((await orgRow(personal))?.runSize).toBeNull();
 
     // Its owner configures it from its home.
     const own = "@acme/own";
@@ -287,17 +307,18 @@ describe("what the organization's level takes", () => {
     );
   });
 
-  it("refuses an unknown field, a wrong type and an unknown model", async () => {
+  it("refuses an unknown field, a wrong type, an unknown model and an unknown proxy", async () => {
     expect((await patch(AGENT, { bogus: 1 })).status).toBe(400);
     expect((await patch(AGENT, { run_size: "huge" })).status).toBe(400);
     expect((await patch(AGENT, { values: { topic: { nested: true } } })).status).toBe(400);
     expect((await patch(AGENT, { modelId: "no-such-model" })).status).toBe(404);
+    expect((await patch(AGENT, { proxyId: "no-such-proxy" })).status).toBe(404);
     expect((await patch(AGENT, { modelId: "" })).status).toBe(400);
     expect((await patch(AGENT, { proxyId: "" })).status).toBe(400);
     expect(await orgRow(AGENT)).toBeUndefined();
   });
 
-  it("merges, audits the change, writes nothing for an identical body and deletes an empty row", async () => {
+  it("merges, audits the change, writes nothing for an identical body and keeps a cleared row", async () => {
     await patch(AGENT, { modelId: modelB, run_size: "s" });
     await patch(AGENT, { proxyId: "none" });
     expect(await orgRow(AGENT)).toMatchObject({ modelId: modelB, runSize: "s", proxyId: "none" });
@@ -314,16 +335,22 @@ describe("what the organization's level takes", () => {
     expect(await audits()).toHaveLength(2);
 
     await patch(AGENT, { modelId: null, run_size: null, proxyId: null });
-    expect(await orgRow(AGENT)).toBeUndefined();
+    expect(await orgRow(AGENT)).toMatchObject({ modelId: null, runSize: null, proxyId: null });
     expect(await audits()).toHaveLength(3);
   });
 
-  it("leaves no row and no event for a body changing nothing on a package with no row", async () => {
+  it("writes and audits nothing for a body changing nothing on a package with no row", async () => {
     for (const body of [{}, { run_size: null }, { values: {} }]) {
       expect((await patch(AGENT, body)).status).toBe(200);
       expect(await orgRow(AGENT)).toBeUndefined();
     }
     expect(await audits()).toHaveLength(0);
+  });
+
+  it("merges values field by field: a field sent replaces its value, null removes it", async () => {
+    await patch(AGENT, { values: { topic: "a", tone: "b" } });
+    expect((await patch(AGENT, { values: { topic: "c", tone: null } })).status).toBe(200);
+    expect((await orgRow(AGENT))?.inputValues).toEqual({ topic: "c" });
   });
 
   it("keeps both of two first writes landing together", async () => {
@@ -354,15 +381,14 @@ describe("what the organization's level takes", () => {
   it("never touches a space's row", async () => {
     await db.update(spacePackages).set({ runSize: "m" }).where(eq(spacePackages.packageId, AGENT));
     await patch(AGENT, { run_size: "s" });
-    const [row] = await db
-      .select({ runSize: spacePackages.runSize })
-      .from(spacePackages)
-      .where(eq(spacePackages.packageId, AGENT));
-    expect(row?.runSize).toBe("m");
+    expect((await spaceRow(ctx.defaultSpaceId)).runSize).toBe("m");
   });
 });
 
 describe("every space inherits the organization's level", () => {
+  // A launched run settles before the next test truncates the tables under it.
+  afterEach(waitForRunPipelineSettled);
+
   const launch = () =>
     app.request(`/api/agents/${AGENT}/run?version=draft`, {
       method: "POST",
@@ -455,12 +481,7 @@ describe("every space inherits the organization's level", () => {
 
   it("merges input values field by field at launch", async () => {
     await patch(AGENT, { values: { topic: "org", tone: "dry" } });
-    const put = await app.request(`/api/agents/${AGENT}/input-settings`, {
-      method: "PUT",
-      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: JSON.stringify({ values: { topic: "space" }, locked_fields: [] }),
-    });
-    expect(put.status).toBe(200);
+    expect((await putInputSettings({ topic: "space" })).status).toBe(200);
     expect((await launchedRun()).input).toEqual({ topic: "space", tone: "dry" });
   });
 
@@ -480,30 +501,18 @@ describe("every space inherits the organization's level", () => {
       code: "invalid_request",
       param: "generation_config",
     });
-    const [row] = await db
-      .select({ generationConfig: spacePackages.generationConfig })
-      .from(spacePackages)
-      .where(eq(spacePackages.packageId, AGENT));
-    expect(row?.generationConfig ?? null).toBeNull();
+    expect((await spaceRow(ctx.defaultSpaceId)).generationConfig).toBeNull();
 
     // Naming a model here makes them the space's; clearing it hands them back to the organization.
     expect((await setSpaceModel(modelA, { reasoning_level: "low" })).status).toBe(200);
     expect((await setSpaceModel(null)).status).toBe(200);
-    const [cleared] = await db
-      .select({ generationConfig: spacePackages.generationConfig })
-      .from(spacePackages)
-      .where(eq(spacePackages.packageId, AGENT));
-    expect(cleared?.generationConfig ?? null).toBeNull();
+    expect((await spaceRow(ctx.defaultSpaceId)).generationConfig).toBeNull();
   });
 
   it("lets a space's own value win, and re-inherits when it is cleared", async () => {
     await patch(AGENT, { modelId: modelB, values: { topic: "org" } });
     expect((await setSpaceModel(modelA)).status).toBe(200);
-    await app.request(`/api/agents/${AGENT}/input-settings`, {
-      method: "PUT",
-      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: JSON.stringify({ values: { topic: "space" }, locked_fields: [] }),
-    });
+    await putInputSettings({ topic: "space" });
 
     expect((await launchedRun()).modelId).toBe(modelA);
     expect(await runConfig()).toMatchObject({
@@ -522,55 +531,46 @@ describe("every space inherits the organization's level", () => {
     expect((await launchedRun()).modelId).toBe(modelB);
   });
 
-  it("nulls the organization's pointer when its model is deleted, and deletes a row left empty", async () => {
-    const OTHER = "@acme/other";
-    await seedAgent({ id: OTHER, orgId: ctx.orgId, homeSpaceId: ctx.defaultSpaceId });
-    await patch(AGENT, { modelId: modelB, run_size: "s" });
-    await patch(OTHER, { modelId: modelB });
-    const res = await app.request(`/api/models/${modelB}`, {
-      method: "DELETE",
-      headers: orgOnlyHeaders(ctx),
-    });
-    expect(res.status).toBeLessThan(300);
-    expect(await orgRow(AGENT)).toMatchObject({ modelId: null, runSize: "s" });
-    expect(await orgRow(OTHER)).toBeUndefined();
-  });
+  /** Each pointer of the organization's level, and the deletion nulling it. */
+  const POINTERS: {
+    gone: string;
+    field: "modelId" | "proxyId";
+    seed: () => Promise<[id: string, path: string]>;
+  }[] = [
+    { gone: "its model", field: "modelId", seed: async () => [modelB, `/api/models/${modelB}`] },
+    {
+      gone: "its proxy",
+      field: "proxyId",
+      seed: async () => {
+        const id = await createOrgProxy(
+          ctx.orgId,
+          "Gone",
+          "http://proxy.example.com:3128",
+          ctx.user.id,
+        );
+        return [id, `/api/proxies/${id}`];
+      },
+    },
+    {
+      gone: "its model's configuration, inside the deleting transaction",
+      field: "modelId",
+      seed: async () => {
+        const configId = await seedModelConfigFor(ctx.orgId, "anthropic");
+        const id = await createOrgModel(ctx.orgId, "Doomed", "claude-x", ctx.user.id, configId);
+        return [id, `/api/model-configs/${configId}`];
+      },
+    },
+  ];
 
-  it("nulls the organization's pointer when its proxy is deleted, and deletes a row left empty", async () => {
-    const OTHER = "@acme/other";
-    await seedAgent({ id: OTHER, orgId: ctx.orgId, homeSpaceId: ctx.defaultSpaceId });
-    const proxyId = await createOrgProxy(
-      ctx.orgId,
-      "Gone",
-      "http://proxy.example.com:3128",
-      ctx.user.id,
-    );
-    await patch(AGENT, { proxyId, values: { topic: "kept" } });
-    await patch(OTHER, { proxyId });
-    const res = await app.request(`/api/proxies/${proxyId}`, {
-      method: "DELETE",
-      headers: orgOnlyHeaders(ctx),
+  for (const { gone, field, seed } of POINTERS) {
+    it(`nulls the organization's pointer when ${gone} is deleted, keeping the row`, async () => {
+      const [id, path] = await seed();
+      await patch(AGENT, { [field]: id, run_size: "s" });
+      const res = await app.request(path, { method: "DELETE", headers: orgOnlyHeaders(ctx) });
+      expect(res.status, await res.clone().text()).toBeLessThan(300);
+      expect(await orgRow(AGENT)).toMatchObject({ [field]: null, runSize: "s" });
     });
-    expect(res.status).toBeLessThan(300);
-    expect(await orgRow(AGENT)).toMatchObject({ proxyId: null, inputValues: { topic: "kept" } });
-    expect(await orgRow(OTHER)).toBeUndefined();
-  });
-
-  it("clears the organization's rows inside the transaction deleting a model's configuration", async () => {
-    const OTHER = "@acme/other";
-    await seedAgent({ id: OTHER, orgId: ctx.orgId, homeSpaceId: ctx.defaultSpaceId });
-    const configId = await seedModelConfigFor(ctx.orgId, "anthropic");
-    const modelC = await createOrgModel(ctx.orgId, "Doomed", "claude-x", ctx.user.id, configId);
-    await patch(AGENT, { modelId: modelC, run_size: "s" });
-    await patch(OTHER, { modelId: modelC });
-    const res = await app.request(`/api/model-configs/${configId}`, {
-      method: "DELETE",
-      headers: orgOnlyHeaders(ctx),
-    });
-    expect(res.status, await res.clone().text()).toBeLessThan(300);
-    expect(await orgRow(AGENT)).toMatchObject({ modelId: null, runSize: "s" });
-    expect(await orgRow(OTHER)).toBeUndefined();
-  });
+  }
 
   it("keeps the organization's generation settings when its model's configuration is deleted, for the org-wide default", async () => {
     const configId = await seedModelConfigFor(ctx.orgId, "anthropic");
@@ -605,15 +605,14 @@ describe("every space inherits the organization's level", () => {
 });
 
 describe("a block at either level blocks a member's own connection", () => {
-  const connect = (member: TestContext, spaceId = ctx.defaultSpaceId) =>
+  const connectWith = (headers: Record<string, string>) =>
     app.request(`/api/integrations/${INTEGRATION}/auths/api/connect/fields`, {
       method: "POST",
-      headers: {
-        ...authHeaders(member, { "X-Space-Id": spaceId }),
-        "Content-Type": "application/json",
-      },
+      headers: { ...headers, "Content-Type": "application/json" },
       body: JSON.stringify({ credentials: { api_key: "secret" } }),
     });
+  const connect = (member: TestContext, spaceId = ctx.defaultSpaceId) =>
+    connectWith(authHeaders(member, { "X-Space-Id": spaceId }));
 
   /** `connect` refused with the block of `level`. */
   async function expectBlocked(res: Response, level: "space" | "organization") {
@@ -659,11 +658,11 @@ describe("a block at either level blocks a member's own connection", () => {
     return (data.find((row) => row.id === connectionId)?.shareable_spaces ?? []).map((s) => s.id);
   }
 
-  /** A team space placing the integration, where `member` holds `role`. */
-  async function teamSpace(member: TestContext, role: "admin" | "builder"): Promise<string> {
-    const team = await seedSpace({ orgId: ctx.orgId, name: `Team ${role}` });
+  /** A team space placing the integration, which `member` administers. */
+  async function teamSpace(member: TestContext): Promise<string> {
+    const team = await seedSpace({ orgId: ctx.orgId, name: "Team" });
     await seedSpacePackage(team.id, INTEGRATION);
-    await seedSpaceMember({ spaceId: team.id, userId: member.user.id, presetRole: role });
+    await seedSpaceMember({ spaceId: team.id, userId: member.user.id, presetRole: "admin" });
     return team.id;
   }
 
@@ -683,15 +682,9 @@ describe("a block at either level blocks a member's own connection", () => {
   it("blocks when the organization blocks, and a space cannot lift it", async () => {
     await patch(INTEGRATION, { block_user_connections: true });
     expect((await setSpaceBlock(false)).status).toBe(200);
-    const [own] = await db
-      .select({ block: spacePackages.blockUserConnections })
-      .from(spacePackages)
-      .where(eq(spacePackages.packageId, INTEGRATION));
-    expect(own?.block).toBe(false);
+    expect((await spaceRow(ctx.defaultSpaceId, INTEGRATION)).blockUserConnections).toBe(false);
     const member = await memberContext(ctx, "member");
-    const res = await connect(member);
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { code: string }).code).toBe("connection_blocked_by_admin");
+    await expectBlocked(await connect(member), "organization");
     expect(await connections()).toHaveLength(0);
 
     // Each level's own flag: the space's off, the organization's on.
@@ -724,21 +717,10 @@ describe("a block at either level blocks a member's own connection", () => {
     await expectBlocked(await connect(member, personal.id), "organization");
 
     // Nor may they share their own connection into a team space they administer.
-    const team = await teamSpace(member, "admin");
+    const team = await teamSpace(member);
     const own = await ownConnection(member, personal.id);
     expect(await shareableSpaces(member, own, personal.id)).not.toContain(team);
-    const res = await share(member, own, personal.id, team);
-    expect(res.status).toBe(403);
-    const body = (await res.json()) as { code: string; detail: string };
-    expect(body.code).toBe("connection_blocked_by_admin");
-    expect(body.detail).toContain("org-integrations:configure");
-  });
-
-  it("holds the organization's block for a team space's builder", async () => {
-    const member = await memberContext(ctx, "member");
-    const team = await teamSpace(member, "builder");
-    await patch(INTEGRATION, { block_user_connections: true });
-    await expectBlocked(await connect(member, team), "organization");
+    await expectBlocked(await share(member, own, personal.id, team), "organization");
   });
 
   it("lets an organization administrator connect and share under the organization's block", async () => {
@@ -753,33 +735,44 @@ describe("a block at either level blocks a member's own connection", () => {
     expect((await share(ctx, own, ctx.defaultSpaceId, team.id)).status).toBeLessThan(300);
   });
 
-  it("blocks when the space blocks, except for who configures the space", async () => {
-    await setSpaceBlock(true);
-    const member = await memberContext(ctx, "member");
-    await expectBlocked(await connect(member), "space");
-    const spaceAdmin = await memberContext(ctx, "member", "admin");
-    expect((await connect(spaceAdmin)).status).toBeLessThan(300);
+  it("lets an organization administrator share their own connection from their account under the organization's block", async () => {
+    await patch(INTEGRATION, { block_user_connections: true });
+    const team = await seedSpace({ orgId: ctx.orgId, name: "Team" });
+    await seedSpacePackage(team.id, INTEGRATION);
+    const own = await ownConnection(ctx, ctx.defaultSpaceId);
+    const list = await app.request("/api/me/connections", { headers: { Cookie: ctx.cookie } });
+    const { data } = (await list.json()) as {
+      data: { connections: { connection_id: string; shareable_spaces: { id: string }[] }[] }[];
+    };
+    const row = data
+      .flatMap((group) => group.connections)
+      .find((entry) => entry.connection_id === own);
+    expect(row?.shareable_spaces.map((space) => space.id)).toContain(team.id);
+    const res = await app.request(`/api/me/connections/${own}/shares/${team.id}`, {
+      method: "PUT",
+      headers: { Cookie: ctx.cookie },
+    });
+    expect(res.status, await res.clone().text()).toBe(204);
+  });
 
-    // Lifted at both levels: the member connects.
-    await setSpaceBlock(false);
-    expect((await connect(member)).status).toBeLessThan(300);
+  it("holds the organization's block for a conversation limited to a space, whatever it holds", async () => {
+    await patch(INTEGRATION, { block_user_connections: true });
+    const limited = loopbackHeaders(ctx, ctx.orgId, {
+      orgRole: "owner",
+      permissions: ["integrations:read", "integrations:connect", "org-integrations:configure"],
+      spaceIds: [ctx.defaultSpaceId],
+    });
+    await expectBlocked(
+      await connectWith({ ...limited, "X-Space-Id": ctx.defaultSpaceId }),
+      "organization",
+    );
   });
 
   it("keeps a member's existing own connection from binding in another space", async () => {
     const team = await seedSpace({ orgId: ctx.orgId, name: "Team" });
     await seedSpacePackage(team.id, INTEGRATION);
     const member = await memberContext(ctx, "member");
-    await db.insert(integrationConnections).values({
-      integrationId: INTEGRATION,
-      authKey: "api",
-      accountId: "acct-own",
-      orgId: ctx.orgId,
-      spaceId: null,
-      originSpaceId: ctx.defaultSpaceId,
-      userId: member.user.id,
-      credentialsEncrypted: "x",
-      label: "Own",
-    });
+    await ownConnection(member, ctx.defaultSpaceId);
     const bindable = async (spaceId: string) =>
       (
         await db
@@ -823,6 +816,11 @@ const named = (space: { id: string; name: string }, value: unknown, canReset = t
   value,
   can_reset: canReset,
 });
+/** An input field's entry: a field the space locks is not reset from the organization's door. */
+const namedValue = (space: { id: string; name: string }, value: unknown, locked = false) => ({
+  ...named(space, value, !locked),
+  locked,
+});
 const inputs = (values: Record<string, unknown>, locked: string[] = []) => ({ values, locked });
 
 describe("the spaces keeping their own value", () => {
@@ -849,8 +847,8 @@ describe("the spaces keeping their own value", () => {
       run_size: [named(ventes, "s")],
       block_user_connections: [],
       values: {
-        tone: [named(achats, "warm"), named(ventes, "dry")],
-        topic: [named(achats, "buying")],
+        tone: [namedValue(achats, "warm"), namedValue(ventes, "dry")],
+        topic: [namedValue(achats, "buying")],
       },
     });
     expect(await overridesOf(INTEGRATION)).toEqual({
@@ -906,10 +904,6 @@ describe("the spaces keeping their own value", () => {
     const body = (await res.json()) as { run_size: string; overrides: Overrides };
     expect(body.run_size).toBe("m");
     expect(body.overrides).toEqual(await overridesOf(AGENT));
-    expect(body.overrides).toMatchObject({
-      model: [named(ventes, modelB)],
-      values: { topic: [named(ventes, "sales")] },
-    });
   });
 });
 
@@ -924,14 +918,6 @@ describe("returning spaces to the organization's value", () => {
       headers: { ...headers, "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-
-  async function spaceRow(spaceId: string, packageId = AGENT) {
-    const [row] = await db
-      .select()
-      .from(spacePackages)
-      .where(and(eq(spacePackages.spaceId, spaceId), eq(spacePackages.packageId, packageId)));
-    return row!;
-  }
 
   const auditsOf = (action: string) =>
     db.select().from(auditEvents).where(eq(auditEvents.action, action));
@@ -980,6 +966,22 @@ describe("returning spaces to the organization's value", () => {
     });
   });
 
+  it("lists a space keeping generation settings of its own under the default model, and clears them", async () => {
+    await seedSpacePackage(achats.id, AGENT, { generationConfig: { reasoning_level: "low" } });
+    // While the organization names a model, they are ignored: the space keeps nothing of its own.
+    expect((await overridesOf(AGENT)).model.map((space) => space.id)).not.toContain(achats.id);
+    await patch(AGENT, { modelId: null });
+    expect((await overridesOf(AGENT)).model).toEqual([
+      named(achats, null),
+      named({ id: ctx.defaultSpaceId, name: "Default" }, modelA),
+      named(ventes, modelA),
+    ]);
+    const res = await reset(AGENT, { setting: "model", space_ids: [achats.id] });
+    expect(res.status).toBe(200);
+    expect((await spaceRow(achats.id)).generationConfig).toBeNull();
+    expect((await overridesOf(AGENT)).model.map((space) => space.id)).not.toContain(achats.id);
+  });
+
   it("clears the proxy and the run size of every space named", async () => {
     const proxy = await reset(AGENT, { setting: "proxy", space_ids: [ctx.defaultSpaceId] });
     expect(((await proxy.json()) as { overrides: Overrides }).overrides.proxy).toEqual([]);
@@ -1003,7 +1005,7 @@ describe("returning spaces to the organization's value", () => {
     });
     expect(res.status).toBe(200);
     expect(((await res.json()) as { overrides: Overrides }).overrides.values).toEqual({
-      tone: [named({ id: ctx.defaultSpaceId, name: "Default" }, "dry")],
+      tone: [namedValue({ id: ctx.defaultSpaceId, name: "Default" }, "dry", true)],
     });
     expect((await spaceRow(ctx.defaultSpaceId)).inputSettings).toEqual(
       inputs({ tone: "dry" }, ["tone"]),
@@ -1120,55 +1122,27 @@ describe("returning spaces to the organization's value", () => {
     expect((await spaceRow(ctx.defaultSpaceId)).runSize).toBe("s");
   });
 
-  it("holds a space to the input-settings door's lock rule when the organization holds no value, rolling every space back", async () => {
-    const strict = "@acme/strict";
-    await seedAgent({
-      id: strict,
-      orgId: ctx.orgId,
-      homeSpaceId: ctx.defaultSpaceId,
-      createdBy: ctx.user.id,
-      draftManifest: {
-        name: strict,
-        version: "0.1.0",
-        type: "agent",
-        input: { schema: { ...INPUT_SCHEMA, required: ["topic"] } },
-      },
-    });
-    await seedSpacePackage(ventes.id, strict, { inputSettings: inputs({ topic: "sales" }) });
-    await seedSpacePackage(achats.id, strict, {
+  it("lists a field a space locks as not resettable, and refuses it, rolling every space back", async () => {
+    await seedSpacePackage(achats.id, AGENT, {
       inputSettings: inputs({ topic: "buying" }, ["topic"]),
     });
-    const res = await reset(strict, {
+    expect((await overridesOf(AGENT)).values.topic).toEqual([
+      namedValue(achats, "buying", true),
+      namedValue({ id: ctx.defaultSpaceId, name: "Default" }, "space"),
+      namedValue(ventes, "sales"),
+    ]);
+    // `topic` is optional, and the organization holds a value of it: the lock alone refuses.
+    const res = await reset(AGENT, {
       setting: "value",
       field: "topic",
       space_ids: [ventes.id, achats.id],
     });
     expect(res.status).toBe(400);
-    expect(((await res.json()) as { code: string }).code).toBe("locked_required_field_empty");
-    expect((await spaceRow(ventes.id, strict)).inputSettings).toEqual(inputs({ topic: "sales" }));
-  });
-
-  it("resets a locked required field the organization's value fills", async () => {
-    const strict = "@acme/strict";
-    await seedAgent({
-      id: strict,
-      orgId: ctx.orgId,
-      homeSpaceId: ctx.defaultSpaceId,
-      createdBy: ctx.user.id,
-      draftManifest: {
-        name: strict,
-        version: "0.1.0",
-        type: "agent",
-        input: { schema: { ...INPUT_SCHEMA, required: ["topic"] } },
-      },
-    });
-    await seedSpacePackage(achats.id, strict, {
-      inputSettings: inputs({ topic: "buying" }, ["topic"]),
-    });
-    expect((await patch(strict, { values: { topic: "org" } })).status).toBe(200);
-    const res = await reset(strict, { setting: "value", field: "topic", space_ids: [achats.id] });
-    expect(res.status).toBe(200);
-    expect((await spaceRow(achats.id, strict)).inputSettings).toEqual(inputs({}, ["topic"]));
+    expect(((await res.json()) as { code: string }).code).toBe("input_field_locked");
+    expect((await spaceRow(ventes.id)).inputSettings).toEqual(inputs({ topic: "sales" }));
+    expect((await spaceRow(achats.id)).inputSettings).toEqual(
+      inputs({ topic: "buying" }, ["topic"]),
+    );
   });
 
   it("refuses a setting of the other type, a misplaced or missing field and a malformed list", async () => {
@@ -1194,94 +1168,23 @@ describe("returning spaces to the organization's value", () => {
     expect((await spaceRow(ventes.id, INTEGRATION)).blockUserConnections).toBe(true);
   });
 
-  it("refuses an API key, whatever its scopes", async () => {
+  it("lets an API key reset its own space, and answers 404 for another", async () => {
     const key = await seedApiKey({
       orgId: ctx.orgId,
       spaceId: ctx.defaultSpaceId,
       createdBy: ctx.user.id,
       scopes: [...getApiKeyAllowedScopes()],
     });
-    const res = await reset(
+    const headers = { Authorization: `Bearer ${key.rawKey}` };
+    const other = await reset(AGENT, { setting: "run_size", space_ids: [ventes.id] }, headers);
+    expect(other.status).toBe(404);
+    expect((await spaceRow(ventes.id)).runSize).toBe("m");
+    const own = await reset(
       AGENT,
       { setting: "run_size", space_ids: [ctx.defaultSpaceId] },
-      { Authorization: `Bearer ${key.rawKey}` },
+      headers,
     );
-    expect(res.status).toBe(403);
-    expect((await spaceRow(ctx.defaultSpaceId)).runSize).toBe("s");
-  });
-});
-
-describe("the organization's values keep every space's locks satisfiable", () => {
-  const STRICT = "@acme/strict";
-
-  beforeEach(async () => {
-    await seedAgent({
-      id: STRICT,
-      orgId: ctx.orgId,
-      homeSpaceId: ctx.defaultSpaceId,
-      createdBy: ctx.user.id,
-      draftManifest: {
-        name: STRICT,
-        version: "0.1.0",
-        type: "agent",
-        input: {
-          schema: {
-            type: "object",
-            properties: {
-              topic: { type: "string" },
-              tone: { type: "string", default: "warm" },
-              note: { type: "string" },
-            },
-            required: ["topic", "tone"],
-          },
-        },
-      },
-    });
-    expect((await patch(STRICT, { values: { topic: "org", note: "n" } })).status).toBe(200);
-  });
-
-  const lockIn = (spaceId: string, values: Record<string, unknown>, locked: string[]) =>
-    seedSpacePackage(spaceId, STRICT, { inputSettings: inputs(values, locked) });
-
-  async function expectRefused(res: Response, spaces: { id: string; name: string }[]) {
-    expect(res.status).toBe(400);
-    const body = (await res.json()) as { code: string; param: string; detail: string };
-    expect(body).toMatchObject({ code: "locked_required_field_empty", param: "values.topic" });
-    for (const space of spaces) {
-      expect(body.detail).not.toContain(space.id);
-      expect(body.detail).not.toContain(space.name);
-    }
-    expect((await orgRow(STRICT))?.inputValues).toEqual({ topic: "org", note: "n" });
-  }
-
-  it("refuses removing a value a space relies on, writing nothing, and only when `values` is sent", async () => {
-    await lockIn(ctx.defaultSpaceId, {}, ["topic"]);
-    await expectRefused(await patch(STRICT, { values: { note: "m" } }), []);
-    expect((await patch(STRICT, { run_size: "s" })).status).toBe(200);
-  });
-
-  it("refuses it for a space the caller does not see, naming no space", async () => {
-    const other = await memberContext(ctx, "member");
-    const personal = await ensurePersonalSpaceFor(ctx.orgId, other.user.id);
-    await lockIn(personal.id, {}, ["topic"]);
-    await expectRefused(await patch(STRICT, { values: {} }), [personal]);
-  });
-
-  it("accepts it when the space fills the field itself, or the field is optional or defaulted", async () => {
-    await lockIn(ctx.defaultSpaceId, { topic: "space" }, ["topic", "tone", "note"]);
-    expect((await patch(STRICT, { values: {} })).status).toBe(200);
-    expect(await orgRow(STRICT)).toBeUndefined();
-  });
-
-  it("accepts it once the space unlocks the field", async () => {
-    await lockIn(ctx.defaultSpaceId, {}, ["topic"]);
-    expect((await patch(STRICT, { values: {} })).status).toBe(400);
-    const unlock = await app.request(`/api/agents/${STRICT}/input-settings`, {
-      method: "PUT",
-      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: JSON.stringify({ values: {}, locked_fields: [] }),
-    });
-    expect(unlock.status).toBe(200);
-    expect((await patch(STRICT, { values: {} })).status).toBe(200);
+    expect(own.status, await own.clone().text()).toBe(200);
+    expect((await spaceRow(ctx.defaultSpaceId)).runSize).toBeNull();
   });
 });

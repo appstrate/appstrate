@@ -320,7 +320,7 @@ export function createRunsRemoteRouter() {
           agentForRun.manifest as unknown as Record<string, unknown>,
         );
 
-        // A cataloged agent has per-space settings, so the run's input
+        // A cataloged agent has settings in force here, so the run's input
         // resolves through the same four layers as a platform run: author
         // defaults < editor defaults < caller input, with locked fields
         // refused (400 `locked_input_field`). There is no schedule layer here.

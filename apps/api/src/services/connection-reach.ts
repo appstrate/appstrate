@@ -235,8 +235,11 @@ export interface ConnectionCaller {
   canShareAllTeamSpaces?: (orgId: string) => boolean;
   /** Holds `integrations:configure` in `spaceId`. */
   governs: boolean;
-  /** Holds `org-integrations:configure`, acting from `spaceId` (false from none). */
-  configuresOrg: boolean;
+  /**
+   * Whether `permissions` (the request's by default; on the account surface, those the caller
+   * holds in the target space) lift the organization's block (`configuresOrgIntegrations`).
+   */
+  liftsOrgBlock: (permissions?: ReadonlySet<string>) => boolean;
   /** The credential may name this space at all (its pin, its allowlist): a share's target must be one. */
   admitsSpace: (spaceId: string) => boolean;
   /** The caller's permissions in one space of `orgId` (empty outside it). */

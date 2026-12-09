@@ -9,6 +9,7 @@ import {
   scopedRunListValidationError,
 } from "../responses.ts";
 import { ORG_READ_REACH, packageIdFilterParameter } from "../parameters.ts";
+import { NULLABLE_GENERATION } from "../schemas.ts";
 
 /**
  * The 409 both schedule writes answer when an armed schedule leaves a connection choice open, or
@@ -392,10 +393,7 @@ export const schedulesPaths = {
                 enabled: { type: "boolean" },
                 input: { type: "object", additionalProperties: true },
                 generation_config_override: {
-                  oneOf: [
-                    { $ref: "#/components/schemas/ModelGenerationSettings" },
-                    { type: "null" },
-                  ],
+                  ...NULLABLE_GENERATION,
                   description:
                     "Temperature/reasoning overrides for scheduled runs. Pass null to clear.",
                 },

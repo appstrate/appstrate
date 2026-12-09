@@ -93,7 +93,7 @@ describe("attachConnectOffers — block_user_connections", () => {
         errors,
         scope: { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
         actor: ACTOR,
-        policy: { canConnect: true, canConfigure: false, canConfigureOrg: false, delegated: false },
+        policy: { canConnect: true, lifts: NO_BLOCK_LIFTS, delegated: false },
         manifestCache: manifestCache(),
       }),
     ).toEqual(errors);
@@ -115,8 +115,7 @@ describe("attachConnectOffers — block_user_connections", () => {
           actor: { type: "user", id: ctx.user.id },
           policy: {
             canConnect: true,
-            canConfigure: false,
-            canConfigureOrg: false,
+            lifts: NO_BLOCK_LIFTS,
             delegated: true,
           },
           manifestCache: manifestCache(),
@@ -144,7 +143,7 @@ describe("attachConnectOffers — block_user_connections", () => {
       errors: [notConnected()],
       scope: { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
       actor: ACTOR,
-      policy: { canConnect: true, canConfigure: true, canConfigureOrg: false, delegated: false },
+      policy: { canConnect: true, lifts: { ...NO_BLOCK_LIFTS, space: true }, delegated: false },
       manifestCache: manifestCache(),
     });
     expect(item!.connect_url).toStartWith("http");

@@ -268,6 +268,9 @@ export const NULLABLE_GENERATION = {
   oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
 } as const;
 
+/** A run size stored at one level; `null`: none. */
+export const NULLABLE_RUN_SIZE = { type: ["string", "null"], enum: [...RUN_SIZES, null] } as const;
+
 /**
  * The two members of the per-space input layer, shared by the
  * `AgentInputSettings` component (below), by `AgentDetail.input`, and by the
@@ -293,7 +296,7 @@ export const AGENT_INPUT_SETTINGS_PROPERTIES = {
     type: "array",
     items: { type: "string", minLength: 1 },
     description:
-      "Input fields no caller may set at launch. A run or schedule that sets one is refused with 400 `locked_input_field`. A required field may not be locked unless a run resolves a value for it (an entry in `values`, else the organization's value, else the author `default`) — otherwise the write is refused with 400 `locked_required_field_empty`.",
+      "Input fields no caller may set at launch. A run or schedule that sets one is refused with 400 `locked_input_field`. A required field may not be locked unless it has a value (author `default` or an entry in `values`) — otherwise the write is refused with 400 `locked_required_field_empty`.",
   },
 };
 
@@ -931,14 +934,11 @@ export const schemas = {
     properties: {
       object: { type: "string", enum: ["space_package"] },
       packageId: { type: "string", description: "Package ID from org catalog" },
-      generation_config: {
-        oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
-      },
+      generation_config: NULLABLE_GENERATION,
       modelId: { type: ["string", "null"], description: "Model override for this space" },
       proxyId: { type: ["string", "null"], description: "Proxy override for this space" },
       run_size: {
-        type: ["string", "null"],
-        enum: [...RUN_SIZES, null],
+        ...NULLABLE_RUN_SIZE,
         description:
           "Run size chosen for the agent in this space: the memory and CPU its runs get. `null` runs the instance's default size.",
       },
@@ -1903,11 +1903,11 @@ export const schemas = {
         additionalProperties: true,
       },
       generation: {
-        oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
+        ...NULLABLE_GENERATION,
         description: "Effective generation controls resolved and frozen when the run was created.",
       },
       generation_override: {
-        oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
+        ...NULLABLE_GENERATION,
         description: "Raw per-invocation generation layer, before agent defaults are applied.",
       },
       user_name: {
@@ -2157,9 +2157,7 @@ export const schemas = {
       cron_expression: { type: "string" },
       timezone: { type: "string" },
       input: { type: ["object", "null"], additionalProperties: true },
-      generation_config_override: {
-        oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
-      },
+      generation_config_override: NULLABLE_GENERATION,
       model_id_override: { type: ["string", "null"] },
       proxy_id_override: { type: ["string", "null"] },
       version_override: { type: ["string", "null"] },
@@ -2855,7 +2853,7 @@ export const schemas = {
       can_add_connection: {
         type: "boolean",
         description:
-          "Whether the caller may create a connection for this integration: holds `integrations:connect`, and member connections are blocked at no level the caller does not lift (`integrations:configure` lifts the space's block, `org-integrations:configure` the organization's).",
+          "Whether the caller may create a connection for this integration: holds `integrations:connect`, and member connections are blocked at no level the caller does not lift (`integrations:configure` lifts the space's block, `org-integrations:configure` on a user credential unconfined to spaces the organization's).",
       },
       candidates: {
         type: "array",

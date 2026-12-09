@@ -129,52 +129,36 @@ describe("GET /api/spaces/:id/packages/:scope/:name/run-config", () => {
     }
   });
 
-  it("emits the empty shape for a package placed at home with no settings at either level", async () => {
-    await seedPackage({
-      orgId: ctx.orgId,
-      id: "@testorg/agent",
-      type: "agent",
-      homeSpaceId: ctx.defaultSpaceId,
+  // A row or none, nothing stored: both members are still emitted — the CLI reads them unguarded,
+  // so "empty" is the empty shape, never an absent key.
+  for (const placement of ["placed at home, with no row", "a row with nothing stored"] as const) {
+    it(`emits the empty shape for a package ${placement}`, async () => {
+      await seedPackage({
+        orgId: ctx.orgId,
+        id: "@testorg/agent",
+        type: "agent",
+        homeSpaceId: ctx.defaultSpaceId,
+      });
+      if (placement === "a row with nothing stored") {
+        await db.insert(spacePackages).values({
+          enabled: true,
+          spaceId: ctx.defaultSpaceId,
+          packageId: "@testorg/agent",
+        });
+      }
+      const res = await app.request(
+        `/api/spaces/${ctx.defaultSpaceId}/packages/@testorg/agent/run-config`,
+        { headers: authHeaders(ctx) },
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        generation: null,
+        modelId: null,
+        proxyId: null,
+        input: { values: {}, locked_fields: [] },
+      });
     });
-    const res = await app.request(
-      `/api/spaces/${ctx.defaultSpaceId}/packages/@testorg/agent/run-config`,
-      { headers: authHeaders(ctx) },
-    );
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
-      generation: null,
-      modelId: null,
-      proxyId: null,
-      input: { values: {}, locked_fields: [] },
-    });
-  });
-
-  it("emits the empty shape for a row with nothing stored", async () => {
-    await seedPackage({
-      orgId: ctx.orgId,
-      id: "@testorg/agent",
-      type: "agent",
-      homeSpaceId: ctx.defaultSpaceId,
-    });
-    await db.insert(spacePackages).values({
-      enabled: true,
-      spaceId: ctx.defaultSpaceId,
-      packageId: "@testorg/agent",
-    });
-    const res = await app.request(
-      `/api/spaces/${ctx.defaultSpaceId}/packages/@testorg/agent/run-config`,
-      { headers: authHeaders(ctx) },
-    );
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as Record<string, unknown>;
-    expect(body).not.toHaveProperty("version_pin");
-    expect(body.modelId).toBeNull();
-    expect(body.proxyId).toBeNull();
-    // A row with nothing stored still emits both members — the CLI reads them
-    // unguarded, so "empty" is the empty shape, never an absent key.
-    expect(body.generation).toBeNull();
-    expect(body.input).toEqual({ values: {}, locked_fields: [] });
-  });
+  }
 
   it("returns 401 without authentication", async () => {
     const res = await app.request(

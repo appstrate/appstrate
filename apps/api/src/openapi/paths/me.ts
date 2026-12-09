@@ -564,7 +564,7 @@ export const mePaths = {
         "403": {
           $ref: "#/components/responses/Forbidden",
           description:
-            "The credential's scope ceiling lacks `integrations:connect`; `integrations:connect` missing in the target space; or user connections to the integration are blocked there at a level the caller does not lift: the target space's block without `integrations:configure` there, the organization's without `org-integrations:configure` (`connection_blocked_by_admin`, whose `detail` names the level).",
+            "The credential's scope ceiling lacks `integrations:connect`; `integrations:connect` missing in the target space; or user connections to the integration are blocked there at a level the caller does not lift: the target space's block without `integrations:configure` there, the organization's without `org-integrations:configure` on a user credential unconfined to spaces (`connection_blocked_by_admin`, whose `detail` names the level).",
         },
         "404": {
           $ref: "#/components/responses/NotFound",
@@ -1140,7 +1140,8 @@ export const mePaths = {
                       "`needs_reconnection`. Empty unless the caller holds `integrations:read` and " +
                       "`integrations:connect`; one whose member connections are blocked is listed " +
                       "only for a caller lifting the block: `integrations:configure` the space's, " +
-                      "`org-integrations:configure` the organization's.",
+                      "`org-integrations:configure` on a user credential unconfined to spaces the " +
+                      "organization's.",
                   ),
                   unauthenticated_integrations: cappedList(
                     {

@@ -243,12 +243,8 @@ describe("assertRunSizeAllowed", () => {
 });
 
 describe("describeRunSizes", () => {
-  const NONE = { space: null, organization: null };
-
   it("lists every size, smallest first, with its allocation and the ceiling's verdict", () => {
-    expect(describeRunSizes(NONE, undefined, { max_run_size: "m" })).toEqual({
-      run_size: null,
-      organization: { run_size: null },
+    expect(describeRunSizes(null, undefined, { max_run_size: "m" })).toEqual({
       effective_size: "m",
       default_size: DEFAULT_RUN_SIZE,
       applied: false,
@@ -261,61 +257,46 @@ describe("describeRunSizes", () => {
     });
   });
 
-  it("reports the stored size as the effective one when the ceiling allows it", () => {
-    const described = describeRunSizes({ space: "xl", organization: null }, undefined, {
+  it("reports the size in force as the effective one when the ceiling allows it", () => {
+    const described = describeRunSizes("xl", undefined, {
       max_run_size: "xl",
     });
-    expect(described.run_size).toBe("xl");
     expect(described.effective_size).toBe("xl");
   });
 
-  it("keeps a stored size above the ceiling and reports the ceiling as effective", () => {
-    const described = describeRunSizes({ space: "xl", organization: null }, undefined, {
+  it("reports the ceiling as effective for a size in force above it", () => {
+    const described = describeRunSizes("xl", undefined, {
       max_run_size: "l",
     });
-    expect(described.run_size).toBe("xl");
     expect(described.effective_size).toBe("l");
   });
 
   it("reports the default held under a ceiling below it", () => {
-    const described = describeRunSizes(NONE, undefined, { max_run_size: "s" });
+    const described = describeRunSizes(null, undefined, { max_run_size: "s" });
     expect(described.default_size).toBe("s");
     expect(described.effective_size).toBe("s");
   });
 
   it("is applied only when the backend declares agent resource semantics", () => {
-    expect(describeRunSizes(NONE, undefined, { max_run_size: "m" }).applied).toBe(false);
-    expect(describeRunSizes(NONE, { semantics: "limits" }, { max_run_size: "m" }).applied).toBe(
+    expect(describeRunSizes(null, undefined, { max_run_size: "m" }).applied).toBe(false);
+    expect(describeRunSizes(null, { semantics: "limits" }, { max_run_size: "m" }).applied).toBe(
       true,
     );
   });
 
   it("lists the CPU a run gets on a backend with a lower CPU ceiling", () => {
     const described = describeRunSizes(
-      NONE,
+      null,
       { semantics: "sizing", maxAgentCpu: 3 },
       { max_run_size: "xl" },
     );
     expect(described.sizes.map((s) => s.cpu)).toEqual([1, 2, 2, 3]);
   });
 
-  it("reports the organization's size as effective when the space stores none", () => {
-    const described = describeRunSizes({ space: null, organization: "s" }, undefined, {
-      max_run_size: "l",
-    });
-    expect(described.run_size).toBeNull();
-    expect(described.organization).toEqual({ run_size: "s" });
-    expect(described.effective_size).toBe("s");
-    expect(
-      describeRunSizes({ space: "l", organization: "s" }, undefined, { max_run_size: "l" })
-        .effective_size,
-    ).toBe("l");
-  });
-
   it("agrees with resolveAgentResources on the effective size", () => {
     for (const max of RUN_SIZES) {
       for (const configured of [null, ...RUN_SIZES]) {
-        const described = describeRunSizes({ space: configured, organization: null }, undefined, {
+        const described = describeRunSizes(configured, undefined, {
           max_run_size: max,
         });
         const entry = described.sizes.find((s) => s.size === described.effective_size);

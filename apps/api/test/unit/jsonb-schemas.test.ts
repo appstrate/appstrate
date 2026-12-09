@@ -4,7 +4,7 @@ import { describe, it, expect } from "bun:test";
 import {
   runLogDataSchema,
   packagePersistenceContentSchema,
-  scheduleInputSchema,
+  inputValuesSchema,
   inputSettingsSchema,
 } from "../../src/lib/jsonb-schemas.ts";
 
@@ -24,43 +24,43 @@ function payloadLargerThan(targetBytes: number): Record<string, number> {
   return obj;
 }
 
-describe("scheduleInputSchema", () => {
+describe("inputValuesSchema", () => {
   it("accepts an empty object", () => {
-    expect(scheduleInputSchema.safeParse({}).success).toBe(true);
+    expect(inputValuesSchema.safeParse({}).success).toBe(true);
   });
 
   it("accepts arbitrary nested JSON", () => {
     expect(
-      scheduleInputSchema.safeParse({ query: "users", filters: { active: true, age: [18, 99] } })
+      inputValuesSchema.safeParse({ query: "users", filters: { active: true, age: [18, 99] } })
         .success,
     ).toBe(true);
   });
 
   it("accepts payloads under the 16 KB cap", () => {
-    expect(scheduleInputSchema.safeParse(payloadLargerThan(8 * KB)).success).toBe(true);
+    expect(inputValuesSchema.safeParse(payloadLargerThan(8 * KB)).success).toBe(true);
   });
 
   it("rejects payloads larger than the 16 KB cap", () => {
-    const result = scheduleInputSchema.safeParse(payloadLargerThan(16 * KB));
+    const result = inputValuesSchema.safeParse(payloadLargerThan(16 * KB));
     expect(result.success).toBe(false);
     expect(result.error?.issues[0]?.message).toMatch(/max is 16384/);
   });
 
   it("rejects non-JSON values (Date, function) at any nesting level", () => {
-    expect(scheduleInputSchema.safeParse({ when: new Date() }).success).toBe(false);
-    expect(scheduleInputSchema.safeParse({ fn: () => null }).success).toBe(false);
-    expect(scheduleInputSchema.safeParse({ nested: { d: new Date() } }).success).toBe(false);
+    expect(inputValuesSchema.safeParse({ when: new Date() }).success).toBe(false);
+    expect(inputValuesSchema.safeParse({ fn: () => null }).success).toBe(false);
+    expect(inputValuesSchema.safeParse({ nested: { d: new Date() } }).success).toBe(false);
   });
 
   it("rejects non-finite numbers (NaN / Infinity)", () => {
-    expect(scheduleInputSchema.safeParse({ x: NaN }).success).toBe(false);
-    expect(scheduleInputSchema.safeParse({ x: Infinity }).success).toBe(false);
+    expect(inputValuesSchema.safeParse({ x: NaN }).success).toBe(false);
+    expect(inputValuesSchema.safeParse({ x: Infinity }).success).toBe(false);
   });
 
   it("rejects undefined values inside arrays", () => {
     // JSON.stringify silently drops `undefined` in arrays — schema must reject
     // up front so the rejection is visible at the write boundary.
-    expect(scheduleInputSchema.safeParse({ list: [1, undefined, 3] }).success).toBe(false);
+    expect(inputValuesSchema.safeParse({ list: [1, undefined, 3] }).success).toBe(false);
   });
 });
 

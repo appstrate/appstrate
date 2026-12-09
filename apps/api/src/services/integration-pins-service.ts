@@ -874,7 +874,7 @@ async function resolveAgentIntegrationPick(args: {
     listIntegrationPins(scope, integrationId),
     userConnectionsBlockedBy(scope.spaceId, integrationId, {
       space: caller.governs,
-      organization: caller.configuresOrg,
+      organization: caller.liftsOrgBlock(),
     }),
     getOrgDefault(scope, integrationId),
   ]);

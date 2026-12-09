@@ -138,7 +138,12 @@ import {
   reachOutsideRun,
   reachOutsideRunIfPermitted,
 } from "../services/credential-proxy/access.ts";
-import { assertPackageMutationAccess, packageAccessSpaces } from "../lib/package-access.ts";
+import {
+  assertPackageMutationAccess,
+  callerBlockLifts,
+  configuresOrgIntegrations,
+  packageAccessSpaces,
+} from "../lib/package-access.ts";
 import { packageAvailabilityIn } from "../services/package-library.ts";
 import { getActor } from "../lib/actor.ts";
 import {
@@ -561,9 +566,7 @@ export async function clientCaller(
   const listed = await callerSpacesSeen(c, c.get("orgId"), c.get("orgRole"));
   return {
     governor: {
-      // A credential confined to spaces (a pin, an allowlist) never holds the organization axis, as
-      // `callerAdministersOrg` and `canShareAllTeamSpaces` read it: the role alone is not enough.
-      configuresOrg: canConfigureIntegrations(c, true) && !credentialConfinedToSpaces(c),
+      configuresOrg: configuresOrgIntegrations(c, callerPermissions(c)),
       configuresSpace: (spaceId) =>
         spaceId === here
           ? canConfigureIntegrations(c)
@@ -800,8 +803,7 @@ function connectWriter(c: Context<AppEnv>) {
   return {
     actor: principal.actor,
     delegated: writesDelegated(principal),
-    canConfigure: canConfigureIntegrations(c),
-    canConfigureOrg: canConfigureIntegrations(c, true),
+    lifts: callerBlockLifts(c),
   };
 }
 
@@ -2237,11 +2239,8 @@ export function createIntegrationsRouter() {
  * governance mutations carry `requirePermission("integrations", "configure")`
  * as middleware instead.
  */
-function canConfigureIntegrations(c: import("hono").Context<AppEnv>, orgLevel = false): boolean {
-  return (
-    c.get("permissions")?.has(orgLevel ? "org-integrations:configure" : "integrations:configure") ??
-    false
-  );
+function canConfigureIntegrations(c: import("hono").Context<AppEnv>): boolean {
+  return c.get("permissions")?.has("integrations:configure") ?? false;
 }
 
 /**
@@ -2292,7 +2291,8 @@ export function connectionCaller(c: Context<AppEnv>, spaceId: string | null): Co
         ? ceilingAllows(c, "integrations:connect")
         : (c.get("permissions")?.has("integrations:connect") ?? false),
     governs: spaceId !== null && canConfigureIntegrations(c),
-    configuresOrg: spaceId !== null && canConfigureIntegrations(c, true),
+    liftsOrgBlock: (permissions = callerPermissions(c)) =>
+      configuresOrgIntegrations(c, permissions),
     // `integrations:connect` is already `canConnect`, which `connectionActions` requires first.
     // Consent to every space is not given by a credential confined to some of them.
     canShareAllTeamSpaces: (orgId) =>

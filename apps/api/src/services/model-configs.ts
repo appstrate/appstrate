@@ -51,7 +51,7 @@ import { clearResolvedModelCache } from "./resolved-model-cache.ts";
 import { defaultModel } from "./org-models.ts";
 import { activeHereSql } from "./package-activation.ts";
 import { placementRowJoin } from "./package-placement.ts";
-import { effectiveSettingsSql, orgSettingsJoin } from "./package-settings.ts";
+import { modelInForceSql, orgSettingsJoin } from "./package-settings.ts";
 
 export type ModelConfigRow = typeof modelConfigs.$inferSelect;
 
@@ -558,7 +558,7 @@ type DescribeOptions = Pick<ModelCredentialCaller, "readsOrg" | "userId">;
  * The agents (distinct packages) pinned on a model of these configurations, by a switched-on
  * space placement or by the organization's level of their settings, and the enabled schedules of
  * an agent active in their space whose effective model is one: its override, else the agent's
- * settings there (`effectiveSettingsSql`), else the organization default (the scheduler's rule).
+ * settings there (`modelInForceSql`), else the organization default (the scheduler's rule).
  * A pin is the text `org_models.id::text`, as the default model's.
  */
 async function pinnedCounts(orgId: string, ids: string[]) {
@@ -594,7 +594,7 @@ async function pinnedCounts(orgId: string, ids: string[]) {
         orgModels,
         eq(
           sql`${orgModels.id}::text`,
-          sql`COALESCE(${schedules.modelIdOverride}, ${effectiveSettingsSql.modelId}, ${organizations.defaultModelId})`,
+          sql`COALESCE(${schedules.modelIdOverride}, ${modelInForceSql}, ${organizations.defaultModelId})`,
         ),
       )
       .where(

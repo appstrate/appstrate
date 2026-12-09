@@ -6,7 +6,6 @@ import { db } from "@appstrate/db/client";
 import { organizations, orgPackageSettings, spacePackages, spaces } from "@appstrate/db/schema";
 import { notFound } from "../lib/errors.ts";
 import { isUuid, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
-import { orgSettingsEmptyExceptSql } from "./package-settings.ts";
 
 /**
  * The operations of an org-level "default pointer" (`org-models`, `org-proxies`): a nullable
@@ -122,18 +121,15 @@ export function createDefaultPointer(opts: CreateDefaultPointerOptions): Default
         .where(and(eq(organizations.id, orgId), inArray(pointerColumn, ids)));
       // Free text (system ids, `none`): no FK clears the agent settings, at either level.
       const placementField = PLACEMENT_FIELD[pointerField];
-      const named = and(
-        eq(orgPackageSettings.orgId, orgId),
-        inArray(orgPackageSettings[placementField], ids),
-      );
-      // One row, one fact: an organization row the clear would leave at every default goes.
-      await tx
-        .delete(orgPackageSettings)
-        .where(and(named, orgSettingsEmptyExceptSql(placementField)));
       await tx
         .update(orgPackageSettings)
         .set({ [placementField]: null, updatedAt: new Date() })
-        .where(named);
+        .where(
+          and(
+            eq(orgPackageSettings.orgId, orgId),
+            inArray(orgPackageSettings[placementField], ids),
+          ),
+        );
       await tx
         .update(spacePackages)
         .set({ [placementField]: null, updatedAt: new Date() })
