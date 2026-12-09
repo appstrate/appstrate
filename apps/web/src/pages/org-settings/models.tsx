@@ -40,7 +40,7 @@ import { ConfirmModal } from "../../components/confirm-modal";
 import { DeleteKeyConfirm } from "../../components/delete-key-confirm";
 import { ModelChoiceDialog } from "../../components/model-choice-dialog";
 import { ModelFormModal } from "../../components/model-form-modal";
-import { EmptyState, ErrorState } from "../../components/page-states";
+import { EmptyState, EmptyStateAction, ErrorState } from "../../components/page-states";
 import { ModelsPageSkeleton } from "../../components/loading-skeletons";
 import { ModelConfigRow } from "../../components/model-configs/model-config-row";
 import { DefaultModelSetting } from "../../components/model-configs/default-model-setting";
@@ -181,7 +181,9 @@ export function OrgSettingsModelsPage() {
                 icon={Boxes}
                 message={t("modelConfigs.empty")}
                 hint={canWriteModels ? undefined : t("modelConfigs.emptyAskAdmin")}
-              />
+              >
+                <EmptyStateAction action={addConfig} />
+              </EmptyState>
             )}
             {configs.map((config) => {
               const connections = connectionsOfConfig(credentials, config.id);

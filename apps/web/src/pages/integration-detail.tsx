@@ -68,7 +68,8 @@ import { ConnectionRequestInvites } from "../components/integration-detail/conne
 import { ConnectionRequestsSection } from "../components/integration-detail/connection-requests-section";
 import { DefaultConnectionLine } from "../components/integration-detail/default-connection-section";
 import { IntegrationActivateButton } from "../components/integration-detail/integration-activate-button";
-import { IntegrationAddConnectionButton } from "../components/integration-connect/integration-add-connection-button";
+import { AddConnectionAction } from "../components/integration-connect/add-integration-connection";
+import { useIntegrationAddConnection } from "../components/integration-connect/use-integration-add-connection";
 import { usePermissions } from "../hooks/use-permissions";
 import { toolSnapshot } from "../lib/integration-tool-snapshot";
 import { readIntegrationSource } from "../lib/package-manifest";
@@ -443,6 +444,15 @@ export function IntegrationDetailPage() {
   const canReach = useCanReach();
   // In « Tous les espaces » the list spans the reader's spaces: some space opening it suffices.
   const canBrowseIntegrations = useSpacesFor({ route: "/integrations" }).offered;
+  // Adding a connection is the working space's act, where the integration is active: one flow for
+  // the header's action and the empty list's.
+  const addsConnections = connectionsFromWorkingSpace && !!detail?.active;
+  const addConnection = useIntegrationAddConnection({
+    packageId,
+    detail,
+    onConfigure: openAuthentication,
+    enabled: addsConnections,
+  });
 
   // Only the integration detail gates the page; the package detail brings `source` and
   // follows in place (badges, read-only alert, actions menu).
@@ -508,12 +518,8 @@ export function IntegrationDetailPage() {
         actions={
           <>
             {/* One primary deed: add a connection where the integration is active, else switch it on. */}
-            {connectionsFromWorkingSpace && active ? (
-              <IntegrationAddConnectionButton
-                packageId={packageId}
-                detail={detail}
-                onConfigure={openAuthentication}
-              />
+            {addsConnections ? (
+              <AddConnectionAction flow={addConnection.flow} appearance="header" />
             ) : (
               <IntegrationActivateButton packageId={packageId} activeHere={active} />
             )}
@@ -569,9 +575,7 @@ export function IntegrationDetailPage() {
       {/* One connected-accounts table, with each row retaining its auth context. */}
       <DetailTabPanel value="connections">
         {/* A request waiting for the caller opens the connect dialog the header's « Ajouter » owns. */}
-        {connectionsFromWorkingSpace && active && (
-          <ConnectionRequestInvites packageId={packageId} />
-        )}
+        {addsConnections && <ConnectionRequestInvites packageId={packageId} />}
         {/* The working space's list, or in « Tous les espaces » one list spanning every space the
             integration is active in where the reader reads it; active nowhere, the hint. */}
         {overview && (pkgLoading || across.isLoading) ? (
@@ -583,7 +587,12 @@ export function IntegrationDetailPage() {
         ) : connectionSources.every((source) => source.detail.auths.length === 0) ? (
           <p className="text-muted-foreground text-sm">{t("integration.auth.none")}</p>
         ) : (
-          <ConnectionsTable packageId={packageId} sources={connectionSources} spanning={overview} />
+          <ConnectionsTable
+            packageId={packageId}
+            sources={connectionSources}
+            spanning={overview}
+            emptyAction={<AddConnectionAction flow={addConnection.flow} appearance="empty" />}
+          />
         )}
         {/* With one space selected, the account a call naming none uses there; its default and
             exceptions are set in Paramètres › Règles de connexion. */}
@@ -636,6 +645,7 @@ export function IntegrationDetailPage() {
           onConfigureAuth={configures ? openAuthentication : undefined}
         />
       </DetailTabPanel>
+      {addConnection.dialogs}
     </DetailTabs>
   );
 }

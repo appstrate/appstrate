@@ -650,8 +650,8 @@ surface that picks a model uses this component.
   description, permissions named by `scopeLabels`, a `text-warning` line in words when the
   integration lost some, « … » with Modifier and Supprimer) whose row click and header button
   (`TOOLBAR_ACTION`) open one `FormModal`, `ScopeSetEditorModal` (fields in `ScopeSetFields`, the
-  draft in the modal, the composer above in `scopeSet` mode); its empty state carries no button,
-  the header's is visible. A **connection request** is a space admin asking members to connect an
+  draft in the modal, the composer above in `scopeSet` mode); its empty state repeats the header's
+  button. A **connection request** is a space admin asking members to connect an
   integration with a set. `ConnectionRequestsSection` (readers of `connection-requests:read`, the
   working space only) is a `DataTable` of the last 200 requests (a muted line says when there are
   more), each recipient with `RecipientStatus` (En attente, Connecté, Refusé, Ne peut plus connecter), « Retirer la
@@ -706,16 +706,18 @@ surface that picks a model uses this component.
   `+`, as `children` of the `EmptyState`), and only to someone who may add: the same
   condition, label and handler (`setOpen(true)`, `creation.open`) as the entry
   in the page's Actions menu (`SettingsPageActions`, `PageActionsMenu`), written once and
-  reused, never a second implementation. The Actions entry stays: the empty button
-  repeats it, it does not replace it. The button repeats a MENU entry, which is
-  hidden until opened; it never repeats a button that is already visible: where
-  the add is the page's primary deed (every settings page, the schedules list) or
-  sits in the header (an integration's « Ajouter une connexion »), the empty state
-  is the sentence alone, and a Preferences page whose « Ajouter une clé perso ou un
-  abonnement » is a visible button does the same: two identical buttons on one
-  screen read as a mistake. A person who may not add gets the sentence alone
-  (it says who can, or says nothing about creating); the hint never promises a button
-  that is not on screen. A filtered empty (« Aucun résultat ») offers « Tout effacer »,
+  reused, never a second implementation. The page's own entry stays: the empty
+  button repeats it, it does not replace it. **The empty state is the one place a
+  visible button is repeated on purpose**: where the add is the page's primary deed
+  (every settings page, the schedules list) or sits in the header (an integration's
+  « Ajouter une connexion »), the empty state offers it too, because the empty
+  collection is where the eye lands and the next step belongs there. The copy is the
+  same action (one `MenuAction`, or for an integration one `useIntegrationAddConnection`
+  flow for both), never a second implementation; a `disabled` one stays greyed with its
+  `reason`, and its test id is the page entry's through `emptyStateTestId`, so a lookup
+  by id keeps one match. A person
+  who may not add gets the sentence alone (it says who can, or says nothing about
+  creating); the hint never promises a button that is not on screen. A filtered empty (« Aucun résultat ») offers « Tout effacer »,
   never the add button. Not concerned: collections nobody creates by hand (runs, the
   journal, memory, devices and CLI sessions, shares, tools of a catalogue, files) and
   an empty state that is a fault or a locked page.

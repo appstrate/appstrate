@@ -12,7 +12,7 @@ import {
   useRevokeApiKey,
   type ApiKeyInfo,
 } from "../hooks/use-api-keys";
-import { EmptyState, NoMatchState } from "../components/page-states";
+import { EmptyState, EmptyStateAction, NoMatchState } from "../components/page-states";
 import { ListFooter, ListToolbar } from "../components/list-toolbar";
 import { useListParams } from "../lib/list-params";
 import { useSearchPlaceholder } from "../lib/search-placeholder";
@@ -100,7 +100,9 @@ export function ApiKeysPage() {
               hint={t("settings:apiKeys.emptyHint")}
               icon={KeyRound}
               compact
-            />
+            >
+              <EmptyStateAction action={create} />
+            </EmptyState>
           )
         }
       />
