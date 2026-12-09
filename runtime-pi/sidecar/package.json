@@ -13,7 +13,7 @@
     "@appstrate/core": "workspace:*",
     "@appstrate/mcp-transport": "workspace:*",
     "@appstrate/runner-pi": "workspace:*",
-    "@earendil-works/pi-ai": "1.7.0",
+    "@earendil-works/pi-ai": "1.8.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "fflate": "^0.8.3",
     "hono": "^4.13.23",
