@@ -94,25 +94,31 @@ function ConnectionRequestsTable({
             : "integration.connectionRequests.noSetHint",
         );
 
+  // The header's button and the empty list's are the same action; the empty list's test id is
+  // suffixed so a lookup by id keeps one match.
+  const newRequest = (inEmpty: boolean) =>
+    canWrite && (
+      <DisabledReasonTooltip reason={reason}>
+        <Button
+          type="button"
+          variant="outline"
+          size={inEmpty ? "sm" : undefined}
+          className={inEmpty ? undefined : TOOLBAR_ACTION}
+          disabled={sets.isLoading || offered.length === 0}
+          data-testid={inEmpty ? "connection-request-new-empty" : "connection-request-new"}
+          onClick={() => setRequesting(true)}
+        >
+          <Plus />
+          {t("integration.connectionRequests.new")}
+        </Button>
+      </DisabledReasonTooltip>
+    );
+
   return (
     <div className="mt-8" data-testid="connection-requests-list">
       <div className="mb-2 flex items-center justify-between gap-2">
         <h4 className="text-sm font-medium">{t("integration.connectionRequests.title")}</h4>
-        {canWrite && (
-          <DisabledReasonTooltip reason={reason}>
-            <Button
-              type="button"
-              variant="outline"
-              className={TOOLBAR_ACTION}
-              disabled={sets.isLoading || offered.length === 0}
-              data-testid="connection-request-new"
-              onClick={() => setRequesting(true)}
-            >
-              <Plus />
-              {t("integration.connectionRequests.new")}
-            </Button>
-          </DisabledReasonTooltip>
-        )}
+        {newRequest(false)}
       </div>
       <p className="text-muted-foreground mb-3 text-sm">
         {t("integration.connectionRequests.help")}
@@ -131,7 +137,9 @@ function ConnectionRequestsTable({
         isLoading={list.isLoading}
         failure={list.error}
         empty={
-          <EmptyState message={t("integration.connectionRequests.empty")} icon={Send} compact />
+          <EmptyState message={t("integration.connectionRequests.empty")} icon={Send} compact>
+            {newRequest(true)}
+          </EmptyState>
         }
       />
       {list.data?.hasMore && (

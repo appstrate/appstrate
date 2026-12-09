@@ -63,13 +63,16 @@ function renderAdd(
 function renderIn(personal: boolean) {
   const space = { ...testSpace("spc_a", ["integrations:read"]), personal };
   return renderInSpace(
-    <AddIntegrationConnection
+    <AddIntegrationConnectionScope
+      enabled
       packageId="@acme/gmail"
       detail={DETAIL}
       onConfigure={() => {}}
       canConfigure={false}
       canConnect
-    />,
+    >
+      <AddIntegrationConnection appearance="header" />
+    </AddIntegrationConnectionScope>,
     { overview: false, queryClient: memberSpaceClient([space]) },
   );
 }
