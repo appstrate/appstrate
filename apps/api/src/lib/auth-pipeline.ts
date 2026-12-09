@@ -37,9 +37,11 @@ import {
 } from "./auth-cookies.ts";
 import { authChallengeResponder } from "./auth-challenges.ts";
 import { enforceResourceAudience } from "./protected-resources.ts";
+import { mcpBindingOfPath } from "./audiences.ts";
+import { dispatchPin } from "./internal-dispatch.ts";
 import { adoptViewAs, orgHalfFor, resolveViewAs, viewAsTransportGuard } from "./view-as.ts";
 import { principalGrants } from "./principal-permissions.ts";
-import { toScopeCeiling } from "./permissions.ts";
+import { getApiKeyAllowedScopes, toScopeCeiling } from "./permissions.ts";
 import { getClientIp, propagateRequestClientIp } from "./client-ip.ts";
 import { skipAuth } from "./auth-paths.ts";
 import { logger } from "./logger.ts";
@@ -431,27 +433,27 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
     return resourceAudienceGuard(c, next);
   });
 
+  // Before org context: the ceiling it narrows is the one org context applies.
+  app.use("*", async (c, next) => {
+    if (skipAuth(c.req.path, publicPaths(), c.req.raw.headers)) return next();
+    if (!c.get("user")) return next();
+    await confineToEndpointSpace(c);
+    return next();
+  });
+
   // Org context middleware: require X-Org-Id for org-scoped /api/* routes.
   app.use("*", async (c, next) => {
     const path = c.req.path;
     if (skipAuth(path, publicPaths(), c.req.raw.headers)) return next();
     if (!c.get("user")) return next();
-    // Non-session auth (API key, module strategies) already resolved orgId
-    // and permissions inline. Session auth and strategies that set
-    // `deferOrgResolution` defer org resolution to the X-Org-Id middleware.
-    const method = c.get("authMethod");
-    if (method !== "session" && !c.get("deferOrgResolution")) return next();
+    if (resolvedOrgInline(c)) return next();
     if (skipOrgContext(path)) return next();
     return requireOrgContext()(c, next);
   });
 
   // Permission resolution for session auth (after org context sets orgRole).
   app.use("*", async (c, next) => {
-    // Non-session auth methods set permissions inline — skip derivation.
-    // Strategies with `deferOrgResolution` also defer permission resolution
-    // until after org-context sets orgRole (same as session auth).
-    const authMethod = c.get("authMethod");
-    if (authMethod !== "session" && !c.get("deferOrgResolution")) return next();
+    if (resolvedOrgInline(c)) return next();
     const orgRole = c.get("orgRole");
     if (orgRole) {
       // Preview eligibility is judged against the REAL org role, before the write.
@@ -463,6 +465,42 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
     }
     return next();
   });
+}
+
+/**
+ * Confines any credential on the space-pinned MCP endpoint or its dispatches like a space API key:
+ * bound to its org, pinned to its space, capped at API-key scopes. A credential pinned to another
+ * space is refused downstream; an end-user's scopes are already its fixed allowlist.
+ */
+async function confineToEndpointSpace(c: Context<AppEnv>): Promise<void> {
+  const dispatch = dispatchPin(c);
+  const endpoint = dispatch
+    ? dispatch.endpoint && { orgId: dispatch.endpoint.orgId, spaceId: dispatch.spaceId }
+    : mcpBindingOfPath(c.req.path);
+  if (endpoint?.spaceId === undefined || c.get("principalKind") === "end_user") return;
+  const pinned = c.get("credentialSpaceId");
+  if (pinned !== undefined && pinned !== endpoint.spaceId) return;
+  if (c.get("orgId") === undefined) c.set("orgId", endpoint.orgId);
+  c.set("credentialSpaceId", endpoint.spaceId);
+  c.set("spaceId", endpoint.spaceId);
+  const keyScopes = getApiKeyAllowedScopes();
+  const ceiling = c.get("scopeCeiling");
+  const capped = ceiling ? [...ceiling].filter((p) => keyScopes.has(p)) : [...keyScopes];
+  if (ceiling?.size === capped.length) return;
+  c.set("scopeCeiling", toScopeCeiling(capped));
+  // An org set resolved inline was computed under the wider ceiling; org context computes the rest.
+  const orgRole = c.get("orgRole");
+  if (orgRole !== undefined && resolvedOrgInline(c)) {
+    c.set("permissions", applyOrgPermissions(c, orgRole, await principalGrants(c, c.get("orgId"))));
+  }
+}
+
+/**
+ * Whether the credential resolved its org and permissions inline (API key, module strategies). A
+ * session and a strategy setting `deferOrgResolution` get them from org context (`X-Org-Id`).
+ */
+function resolvedOrgInline(c: Context<AppEnv>): boolean {
+  return c.get("authMethod") !== "session" && !c.get("deferOrgResolution");
 }
 
 /**

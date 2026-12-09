@@ -164,17 +164,16 @@ What happens under the hood:
 > To confine a client to one space, use the space's URL,
 > `/api/mcp/o/<org>/s/<spc_…>`. It must name a space of the org where you hold
 > a role: the connection is then pinned, `space_id` is not declared, and every
-> call enters that space. An operation whose path names another space
-> (`updateSpace`, member management) still reaches it when your role there
-> allows it, exactly as over REST. The space's URL is its own OAuth resource.
-> A token for it is accepted on that URL only: not on the organization's
-> endpoint and not on another space's URL. A token for the organization is
-> accepted on every space URL of that organization. A space-bound token also
-> pins its space on the REST API, where a request naming another space is
-> refused, as it is for a space API key. It is also capped like a space API
-> key: an organization-level permission (member management, organization
-> settings) is out of its reach whatever your organization role, so use the
-> organization's URL for that work. The URL needs no other setup, and any
+> call enters that space. The space's URL is its own OAuth resource. A token
+> for it is accepted on that URL only: not on the organization's endpoint and
+> not on another space's URL. A token for the organization is accepted on every
+> space URL of that organization. Whatever credential reaches a space URL, the
+> connection is confined to that space, as a space API key is: a request naming
+> another space is refused, an organization-level permission (member
+> management, organization settings) is out of its reach whatever your
+> organization role, and it lists neither your other spaces nor your other
+> organizations, nor the connections of integrations the space does not run.
+> Use the organization's URL for work across spaces or on the organization. The URL needs no other setup, and any
 > client can use it, a header-less one (a claude.ai connector) included.
 > Settings → General → "MCP connection" builds both URLs. The MCP endpoint
 > reads no `X-Space-Id`: a request carrying one is a `400` naming the URL form.

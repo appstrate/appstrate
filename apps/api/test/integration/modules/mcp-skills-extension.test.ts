@@ -624,10 +624,8 @@ describe("skills/get and resources/read in a chat turn", () => {
         ) as InjectedSkills["skills"],
       },
     });
-    return inSpace(
-      { Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId },
-      owner.defaultSpaceId,
-    );
+    // The chat reaches the platform on the organization's endpoint, never a space URL.
+    return { Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId };
   }
 
   async function readText(headers: Record<string, string>, uri: string): Promise<string> {

@@ -49,7 +49,6 @@ import { ApiError, forbidden, notFound, invalidRequest } from "./errors.ts";
 import {
   callerReachableSpaces,
   credentialReachableSpaces,
-  endpointPin,
   unnameableSpace,
   type ReachableSpace,
 } from "./reachable-spaces.ts";
@@ -654,11 +653,11 @@ export async function callerPlacementAuthority(
 }
 
 /**
- * The person acting through a user credential unconfined to spaces, on no space-pinned endpoint:
- * who may write a level governing every space.
+ * The person acting through a user credential unconfined to spaces (the space-pinned endpoint
+ * confines its own): who may write a level governing every space.
  */
 export function callerActsOrgWide(c: Context<AppEnv>): boolean {
-  return isUserPrincipal(c) && !credentialConfinedToSpaces(c) && endpointPin(c) === undefined;
+  return isUserPrincipal(c) && !credentialConfinedToSpaces(c);
 }
 
 /**

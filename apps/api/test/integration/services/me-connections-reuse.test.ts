@@ -152,6 +152,8 @@ describe("listMeConnections — reused_by_agents", () => {
   it("counts the bound space only for a credential bound to one", async () => {
     const id = await seedConnection({ from: b, sharedSpaceIds: [a] });
     expect(await reuseOf(id)).toBe(2);
+    // A principal bound to `a` lists only what `a` runs.
+    await seedSpacePackage(a, INTEGRATION);
     const bound: ConnectionPrincipal = {
       kind: "delegated",
       actor: { type: "user", id: ctx.user.id },

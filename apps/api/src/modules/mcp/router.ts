@@ -559,8 +559,8 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
   // could not pass for anyone.
   //
   // The org resolved by the pipeline is the one used, never the `:org` path
-  // param: the handler's own guard is what rejects a mismatch, and resolving
-  // the caller's own space here leaves that answer unchanged.
+  // param (the space URL binds a credential carrying none to its own,
+  // `confineToEndpointSpace`): the handler's own guard rejects a mismatch.
   const enterSpace = async (c: Context<McpEnv>, next: () => Promise<void>) => {
     // A live REST header: ignoring it would silently widen a connection meant
     // to be confined, so it is refused, as an undeclared tool argument is.
@@ -581,8 +581,6 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       if (new Set(pinned).size > 1) {
         throw forbidden("The space in the URL is not the credential's space");
       }
-      // The pin confines every door of the request, not only its dispatches.
-      c.set("endpointSpaceId", pinned[0]!);
       await enterSpaceById(c, pinned[0]!, orgId);
       return next();
     }
@@ -656,7 +654,8 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
     // `c.get("orgId")`: for a Bearer caller it was pinned from the token's MCP
     // audience (and the audience check already rejected a token for a
     // different org or space on this path); for an API-key/session caller it comes from
-    // the key / X-Org-Id, NOT the URL. Require the resolved org to equal the
+    // the key / X-Org-Id, or on the space URL from that URL for a credential carrying no org
+    // (`confineToEndpointSpace`). Require the resolved org to equal the
     // `:org` path param so an API-key caller cannot reach a DIFFERENT org's
     // endpoint than the one its key authorises, and as defence in depth for
     // Bearer. Org membership itself was already enforced by org-context.
@@ -695,7 +694,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       : (request) =>
           dispatchInProcess(request, {
             spaceId: scope.spaceId,
-            endpoint: orgSpaces === undefined,
+            ...(orgSpaces === undefined ? { endpoint: { orgId: org } } : {}),
           });
     // The caller identity + space scope for tools that call a service directly (the
     // file resource provider). Resolved the same way the in-process

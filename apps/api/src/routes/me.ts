@@ -128,6 +128,8 @@ const router = new Hono<AppEnv>();
  * - Cookie session / OIDC dashboard JWT: every org the BA user is a member of
  * - API key: the single org the key is bound to (DB-level filter — a
  *   compromised key cannot enumerate every org the creator belongs to)
+ * - MCP token: the single org its audience binds it to, for the same reason
+ *   (`listCallerOrganizations`)
  * - OIDC end-user JWT: the single org owning the impersonated end-user's
  *   space (end-users are not org members; the org is derived from
  *   `endUser.spaceId`)
@@ -598,7 +600,7 @@ router.get("/context", optionalSpaceContext(), async (c) => {
   // one, and the integrations that bind no connection, which no connection row can name.
   const none = { data: [], truncated: false, total: 0 };
   const integrationsRead = mayReadIntegrations
-    ? listUsableIntegrationsForActor(scope, actor).then(async (usable) => ({
+    ? listUsableIntegrationsForActor(scope, connectionPrincipal(c)).then(async (usable) => ({
         usable,
         ...(await listUnconnectedIntegrations(
           scope,
