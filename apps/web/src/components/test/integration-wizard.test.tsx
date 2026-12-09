@@ -19,6 +19,7 @@ const { CreationHandoffChoices } = await import("../creation-handoff-modal.tsx")
 const { ReviewStep } = await import("../integration-wizard/review-step.tsx");
 const { ToolsChoice, ToolsStep } = await import("../integration-wizard/tools-step.tsx");
 const { render } = await import("../../test/render.tsx");
+const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const i18nModule = await import("../../i18n.ts");
 const settingsFr = (await import("../../locales/fr/settings.json")).default;
 const agentsFr = (await import("../../locales/fr/agents.json")).default;
@@ -295,5 +296,33 @@ describe("the tools step, resumed", () => {
     );
     expect(html).toContain(agentsFr["integrationWizard.tools.notWritable"]);
     expect(html).not.toContain("integration-wizard-publish");
+  });
+
+  it("names the reader's role in the home when that role cannot publish, with « Mon accès »", () => {
+    const home = {
+      ...testSpace("spc_a", ["integrations:read"], "Default"),
+      role: { preset_role: "operator", name: "operator" },
+    };
+    const html = renderInSpace(
+      <ToolsStep
+        packageId="@org/acme"
+        draft={
+          {
+            id: "@org/acme",
+            manifest: draft,
+            home_writable: false,
+            home_space_id: "spc_a",
+          } as unknown as Parameters<typeof ToolsStep>[0]["draft"]
+        }
+        version="1.1.0"
+        published
+      />,
+      { overview: false, queryClient: memberSpaceClient([home]) },
+    );
+    expect(html).toContain(
+      "Votre rôle (Opérateur) ne permet pas de publier cette intégration. Demandez à un administrateur de l'espace.",
+    );
+    expect(html).toContain('href="/workspace-settings/my-access"');
+    expect(html).not.toContain(agentsFr["integrationWizard.tools.notWritable"]);
   });
 });

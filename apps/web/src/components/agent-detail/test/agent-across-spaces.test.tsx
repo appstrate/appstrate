@@ -285,7 +285,10 @@ describe("the settings rail in « Tous les espaces »", () => {
       spaces,
     );
   const t = (key: string) => i18n.t(key, { ns: "agents" });
-  const LIMIT = t("detail.roleLimit.section").replace(/'/g, "&#x27;");
+  // The fixture spaces carry no role: the refusal names that (`spaceMembers.noRole`).
+  const LIMIT = i18n
+    .t("detail.roleLimit.section", { ns: "agents", role: i18n.t("settings:spaceMembers.noRole") })
+    .replace(/'/g, "&#x27;");
 
   it("opens a space setting where some space of the agent's configures it, without asking for one", () => {
     const html = settings(true);

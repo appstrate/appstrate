@@ -7,7 +7,8 @@
  */
 
 import { useCallback } from "react";
-import { routeVerdict, type RoutePath } from "../lib/route-access";
+import { routeVerdict } from "../lib/route-access";
+import type { SpaceNeed } from "../lib/role-refusal";
 import { spacesWhere, type SpaceGate } from "../lib/space-lists";
 import { useAppConfig } from "./use-app-config";
 import { useCanReach } from "./use-can-reach";
@@ -17,10 +18,8 @@ import { spaceStore } from "../stores/space-store";
 import { useOverviewMode } from "./use-overview-mode";
 import { usePageSpace } from "./use-page-space";
 import { usePermissions } from "./use-permissions";
+import { usePageSpaceReason } from "./use-role-refusal";
 import { useSpaces } from "./use-spaces";
-
-/** What an action needs of a space: a permission, or a route that opens there. */
-type SpaceNeed = { permission: string } | { route: RoutePath };
 
 /**
  * Performs `act` in `spaceId`: at once in the working space, else after entering it (behind the
@@ -88,7 +87,8 @@ interface SpaceActionOptions {
 /**
  * An action naming no space. In « Tous les espaces » it acts in the page's space (`usePageSpace`)
  * when that space grants `need`. `offered`: show it. `ready`: it can act now (else greyed, with
- * its `reason`).
+ * its `reason`: the role refusal when the page's space holds the object and only the role there
+ * refuses, else that the page's space cannot serve).
  * `run(act)`: performs `act` in the page's space, entering it first.
  */
 export function useSpaceAction(
@@ -100,6 +100,7 @@ export function useSpaceAction(
   const page = usePageSpace();
   const actInSpace = useActInSpace();
   const target = on ? targets.find((space) => space.id === page.spaceId) : undefined;
+  const reason = usePageSpaceReason(page, on && !target, need, among);
 
   const actIn = (spaceId: string, act: () => void) => {
     if (!prepare || spaceId === spaceStore.getState().id) return actInSpace(spaceId, act);
@@ -118,7 +119,7 @@ export function useSpaceAction(
     on,
     offered,
     ready: !on || !!target,
-    reason: on && !target ? page.unavailable : undefined,
+    reason,
     run,
   };
 }

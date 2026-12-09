@@ -20,7 +20,11 @@ const { useSpaceAction } = await import("../use-space-action.tsx");
 const PERSONAL = { ...testSpace("spc_me", ["agents:read", "agents:run"], "Moi"), personal: true };
 const STUDIO = testSpace("spc_b", ["agents:read", "agents:run"]);
 const COFFRE = testSpace("spc_c", ["agents:read", "agents:run"]);
-const SPACES = [testSpace("spc_a", ["agents:read"]), STUDIO, COFFRE, PERSONAL];
+const ATELIER = {
+  ...testSpace("spc_a", ["agents:read"]),
+  role: { preset_role: "viewer", name: "viewer" },
+};
+const SPACES = [ATELIER, STUDIO, COFFRE, PERSONAL];
 
 function capture<T>(useHook: () => T) {
   const box: { current: T | undefined; Probe: () => null } = {
@@ -100,11 +104,35 @@ describe("usePageSpace", () => {
 });
 
 describe("an action in the page's space", () => {
-  const target = (picked: string) => {
-    const probe = capture(() => useSpaceAction({ permission: "agents:run" }));
+  const target = (
+    picked: string,
+    { among, readsRoles = false }: { among?: string[]; readsRoles?: boolean } = {},
+  ) => {
+    const probe = capture(() => useSpaceAction({ permission: "agents:run" }, among));
+    const qc = memberSpaceClient(SPACES);
+    if (readsRoles) {
+      qc.setQueryData(
+        ["orgs"],
+        [{ id: "org_1", name: "Acme", slug: "acme", role: "member", permissions: ["roles:read"] }],
+      );
+      qc.setQueryData(["get", "/api/roles", { params: { header: { "X-Org-Id": "org_1" } } }], {
+        object: "list",
+        data: [
+          {
+            kind: "preset",
+            key: "admin",
+            id: null,
+            name: "admin",
+            permissions: ["agents:read", "agents:run", "agents:write"],
+          },
+          { kind: "preset", key: "runner", id: null, name: "runner", permissions: ["agents:run"] },
+          { kind: "preset", key: "viewer", id: null, name: "viewer", permissions: ["agents:read"] },
+        ],
+      });
+    }
     renderInSpace(<probe.Probe />, {
       overview: true,
-      queryClient: memberSpaceClient(SPACES),
+      queryClient: qc,
       initialEntries: ["/agents"],
       pageSpace: { pathname: "/agents", spaceId: picked },
     });
@@ -116,11 +144,25 @@ describe("an action in the page's space", () => {
     expect(target("spc_c").ready).toBe(true);
   });
 
-  it("is greyed where the picked space does not grant it, still offered by the others", () => {
+  it("is greyed where the picked space's role does not grant it, saying so, still offered by the others", () => {
     const action = target("spc_a");
     expect(action).toMatchObject({ offered: true, ready: false });
-    // Greyed with its reason, which names the page's space.
-    expect(action.reason).toContain("Indisponible dans");
+    // The role refuses in the page's space: its reason names the role, the space and whom to ask.
+    expect(action.reason).toBe(
+      "Votre rôle (Lecteur) ne permet pas cette action dans Atelier. Demandez à un administrateur de l'espace.",
+    );
     expect(target("spc_b").reason).toBeUndefined();
+  });
+
+  it("names the lowest preset allowing it where the organization role reads the catalogue", () => {
+    expect(target("spc_a", { readsRoles: true }).reason).toBe(
+      "Votre rôle (Lecteur) ne permet pas cette action dans Atelier : il faut le rôle Exécutant. Demandez-le à un administrateur de l'espace.",
+    );
+  });
+
+  it("keeps « Indisponible dans … » for another cause: the object is not in the page's space", () => {
+    const action = target("spc_b", { among: ["spc_c"] });
+    expect(action).toMatchObject({ offered: true, ready: false });
+    expect(action.reason).toBe("Indisponible dans Studio : choisissez un autre espace");
   });
 });

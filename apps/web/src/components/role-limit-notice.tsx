@@ -8,19 +8,62 @@
  */
 
 import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import { Lock } from "lucide-react";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
+import { Button } from "@appstrate/ui/components/button";
+import { useCurrentSpaceId } from "../hooks/use-current-space";
+import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useRoleRefusal } from "../hooks/use-role-refusal";
+import { MY_ACCESS_PATH, roleRefusalText } from "../lib/role-refusal";
 
+const NO_NEEDS: readonly string[] = [];
+
+/** A refusal of the reader's role: what it refuses (a key taking `{{role}}`), and the permissions any of which would allow it. */
+interface RoleRefusalAsk {
+  refusal: string;
+  needs: readonly string[];
+  /** The space whose role refuses; the working space's by default. */
+  spaceId?: string | null;
+}
+
+/**
+ * `refusal` says it in the one form of a role refusal (`roleRefusalText`), with a link to « Mon
+ * accès » when the space is the working one; `children` says a limit that names no role.
+ */
 export function RoleLimitNotice({
+  refusal,
   children,
   className,
 }: {
-  children: ReactNode;
+  refusal?: RoleRefusalAsk;
+  children?: ReactNode;
   className?: string;
 }) {
+  const { t } = useTranslation();
+  const workingSpaceId = useCurrentSpaceId();
+  const { on: overview } = useOverviewMode();
+  const spaceId = refusal?.spaceId === undefined ? workingSpaceId : refusal.spaceId;
+  const facts = useRoleRefusal(spaceId, refusal?.needs ?? NO_NEEDS, !!refusal);
+  const inWorkingSpace = !!refusal && !overview && !!spaceId && spaceId === workingSpaceId;
+
   return (
-    <Alert role="note" icon={Lock} className={className}>
-      <AlertDescription className="text-muted-foreground">{children}</AlertDescription>
+    <Alert
+      role="note"
+      icon={Lock}
+      className={className}
+      action={
+        inWorkingSpace && (
+          <Button variant="outline" size="sm" render={<Link to={MY_ACCESS_PATH} />}>
+            {t("common:roleRefusal.seeMyAccess")}
+          </Button>
+        )
+      }
+    >
+      <AlertDescription className="text-muted-foreground">
+        {refusal ? roleRefusalText(t, refusal.refusal, facts) : children}
+      </AlertDescription>
     </Alert>
   );
 }

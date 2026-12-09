@@ -33,6 +33,7 @@ import { getAllowUndeclaredTools } from "../integration-editor/utils";
 import { useCurrentOrgId } from "../../hooks/use-org";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { usePermissions } from "../../hooks/use-permissions";
+import { useHomeRoleRefuses } from "../../hooks/use-role-refusal";
 import { invalidateIntegrationQueries, useToolSnapshotRefresh } from "../../hooks/use-integrations";
 import { useUpdatePackage } from "../../hooks/use-mutations";
 import { useCreateVersion, type Versioned } from "../../hooks/use-packages";
@@ -40,6 +41,9 @@ import { errorMessage } from "../../lib/mutation-error";
 import { packageDetailPath } from "../../lib/package-paths";
 import { docsChoice, toolsPublishBody } from "../../lib/integration-wizard";
 import { WizardSection } from "./wizard-section";
+
+/** What publishing asks of the role in the package's home. */
+const INTEGRATION_WRITE = ["integrations:write"] as const;
 
 /**
  * How the server's tools reach agents, then one save and one publish: the draft's first version,
@@ -61,6 +65,9 @@ export function ToolsStep({
   published: boolean;
 }) {
   const { t } = useTranslation("agents");
+  // Refused by the role where the home is one of the reader's spaces; a home out of their reach
+  // keeps the sentence naming who may publish.
+  const homeRefuses = useHomeRoleRefuses(draft.home_space_id, INTEGRATION_WRITE[0]);
   return (
     <WizardSection
       title={t("integrationWizard.tools.title")}
@@ -68,7 +75,17 @@ export function ToolsStep({
     >
       {/* The save is a write in the package's home space, the server's verdict on the draft. */}
       {!draft.home_writable ? (
-        <RoleLimitNotice>{t("integrationWizard.tools.notWritable")}</RoleLimitNotice>
+        homeRefuses ? (
+          <RoleLimitNotice
+            refusal={{
+              refusal: "agents:integrationWizard.tools.roleLimit",
+              needs: INTEGRATION_WRITE,
+              spaceId: draft.home_space_id,
+            }}
+          />
+        ) : (
+          <RoleLimitNotice>{t("integrationWizard.tools.notWritable")}</RoleLimitNotice>
+        )
       ) : (
         <PublishChoice
           packageId={packageId}

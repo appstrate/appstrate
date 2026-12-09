@@ -19,6 +19,9 @@ import { fileFixture, render } from "../../../test/render.tsx";
 import { makeRun } from "../../../test/run-fixture.ts";
 import { RunResultsContent } from "../run-results-view.tsx";
 
+// The role refusal names the reader's role (none in this harness): its role-independent part.
+const FILES_REFUSED = filesFr["run.noAccess"].split("({{role}}) ")[1]!;
+
 await i18nReady;
 await i18n.changeLanguage("fr");
 
@@ -57,14 +60,14 @@ function results(
 describe("the produced files without `files:read`", () => {
   it("names the missing access instead of claiming there is no file", () => {
     const html = results([], { producedCount: 2, filesDenied: true });
-    expect(html).toContain(filesFr["run.noAccess"]);
+    expect(html).toContain(FILES_REFUSED);
     expect(html).not.toContain(agentsFr["run.resultsNoFiles"]);
   });
 
   it("says there is no file to a role that may list them", () => {
     const html = results([], { producedCount: 2 });
     expect(html).toContain(agentsFr["run.resultsNoFiles"]);
-    expect(html).not.toContain(filesFr["run.noAccess"]);
+    expect(html).not.toContain(FILES_REFUSED);
   });
 
   it("does not hold the featured-file slot it can never fill", () => {

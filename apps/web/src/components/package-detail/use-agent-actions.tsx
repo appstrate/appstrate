@@ -101,9 +101,12 @@ export function useAgentActions({
     overview ? inFlightAcross.busyIn(spaceId) : (detail?.running_runs ?? 0) > 0;
   const freeRunSpaces = runSpaces.filter((space) => !busy(space.id));
   const askClearRuns = (spaceId: string) => setConfirming({ kind: "clearRuns", spaceId });
+  // A page's space lacking `runs:delete` is refused by the role; any other exclusion (no
+  // placement read there, `runs:read-all` missing, a run in flight) keeps « Indisponible dans … ».
   const clearRunsDeed = usePageSpaceDeed(
     freeRunSpaces.length ? freeRunSpaces : runSpaces,
     askClearRuns,
+    "runs:delete",
   );
   const clearRuns: SpaceDeed = {
     ...clearRunsDeed,
@@ -117,8 +120,10 @@ export function useAgentActions({
   const memorySpaces = memoryDeleters.targets.filter((space) =>
     (memories ?? []).some((memory) => !overview || memory.spaceId === space.id),
   );
-  const clearMemories = usePageSpaceDeed(memorySpaces, (spaceId) =>
-    setConfirming({ kind: "clearMemories", spaceId }),
+  const clearMemories = usePageSpaceDeed(
+    memorySpaces,
+    (spaceId) => setConfirming({ kind: "clearMemories", spaceId }),
+    "persistence:delete",
   );
 
   // « Télécharger le bundle »: the export answers in a space where the agent is active, the same

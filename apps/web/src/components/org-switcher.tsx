@@ -46,6 +46,7 @@ import { IdentityTile } from "@appstrate/ui/components/identity-tile";
 import { PendingButton } from "./app-ui/pending-button";
 import { NEW_SPACE_PARAM } from "./space-create-modal";
 import { SpaceName } from "./space-name";
+import { MY_ACCESS_PATH } from "../lib/role-refusal";
 
 function ColumnHeader({ label }: { label: string }) {
   return (
@@ -263,9 +264,6 @@ export function SwitcherInvitations({
 
 /** Where a space is created: the organization's spaces settings, its creation dialog open. */
 const NEW_SPACE_ADDRESS = `/org-settings/spaces?${NEW_SPACE_PARAM}=1`;
-
-/** The reader's access in the current space: what the role lets them do, and why. */
-const MY_ACCESS_ADDRESS = "/workspace-settings/my-access";
 
 /** A column's rows: it scrolls past eight of them, under a header that stays. */
 const LIST_BOX = "max-h-80 overflow-y-auto";
@@ -621,11 +619,11 @@ export function OrgSwitcher() {
                   `spaces:write`, an organization-level permission the org listing carries. */}
               {accessSpace && (
                 <AddRow
-                  to={MY_ACCESS_ADDRESS}
+                  to={MY_ACCESS_PATH}
                   icon={ShieldCheck}
                   label={t("switcher.myAccess")}
                   onNavigate={closeSwitcherAndSidebar}
-                  onPick={settingsPick(MY_ACCESS_ADDRESS, {
+                  onPick={settingsPick(MY_ACCESS_PATH, {
                     orgId: currentOrg.id,
                     spaceId: accessSpace.id,
                   })}

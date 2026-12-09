@@ -17,6 +17,9 @@ import { fileFixture, render } from "../../../test/render.tsx";
 import { makeRun } from "../../../test/run-fixture.ts";
 import { RunInputFacts } from "../run-snapshot-inspector.tsx";
 
+// The role refusal names the reader's role (none in this harness): its role-independent part.
+const FILES_REFUSED = filesFr["run.noAccess"].split("({{role}}) ")[1]!;
+
 await i18nReady;
 await i18n.changeLanguage("fr");
 
@@ -80,14 +83,14 @@ describe("the files row while the files load", () => {
 describe("the input files without `files:read`", () => {
   it("names the missing access instead of saying the references are gone", () => {
     const html = facts([], { inputCount: 2, filesDenied: true });
-    expect(html).toContain(filesFr["run.noAccess"]);
+    expect(html).toContain(FILES_REFUSED);
     expect(html).not.toContain(agentsFr["run.snapshotInputFilesUnavailable"]);
   });
 
   it("says the references are gone to a role that may list files", () => {
     const html = facts([], { inputCount: 2 });
     expect(html).toContain(agentsFr["run.snapshotInputFilesUnavailable"]);
-    expect(html).not.toContain(filesFr["run.noAccess"]);
+    expect(html).not.toContain(FILES_REFUSED);
   });
 });
 

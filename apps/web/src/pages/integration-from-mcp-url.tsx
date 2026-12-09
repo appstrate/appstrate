@@ -13,6 +13,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { Button } from "@appstrate/ui/components/button";
+import { spacePackagePermission } from "@appstrate/core/permissions";
 import { $api } from "../api/client";
 import { DetailBar } from "../components/detail-bar";
 import { TextSkeleton } from "../components/loading-skeletons";
@@ -42,6 +43,7 @@ import { useIntegrationDetail, type IntegrationDetailWire } from "../hooks/use-i
 import { encodeIconDataUri } from "../lib/icon-image";
 import { agentCreationWithIntegrationPath } from "../lib/creation-handoff";
 import { packageDetailPath } from "../lib/package-paths";
+import { ACTIVATION_REFUSAL_KEY } from "../lib/catalogue-gates";
 import {
   integrationCreationManifest,
   integrationWizardStep,
@@ -280,11 +282,18 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
   );
 }
 
-/** Switched off in this space: no call reaches it, so nothing past this step can be done here. */
+/** What switching an integration on in a space asks of the role there. */
+const INTEGRATION_ACTIVATE = [spacePackagePermission("integration", "activate")];
+
+/**
+ * Switched off in this space: no call reaches it, so nothing past this step can be done here.
+ * Without the activation permission the role refuses; holding it, the server's verdict says why.
+ */
 function InactiveStep({ flow, name }: { flow: PackageActivationFlow; name: string }) {
   const { t } = useTranslation("agents");
+  const { can } = usePermissions();
   // The integration page's own activation: offered only where the route would accept it.
-  const { mayActivate, activate, pending } = flow;
+  const { mayActivate, activate, pending, refusal } = flow;
   return (
     <WizardSection
       title={t("integrationWizard.inactive.title")}
@@ -301,8 +310,17 @@ function InactiveStep({ flow, name }: { flow: PackageActivationFlow; name: strin
             {t("integrationWizard.inactive.activate")}
           </PendingButton>
         </div>
+      ) : !INTEGRATION_ACTIVATE.some(can) ? (
+        <RoleLimitNotice
+          refusal={{
+            refusal: "agents:integrationWizard.inactive.noPermission",
+            needs: INTEGRATION_ACTIVATE,
+          }}
+        />
       ) : (
-        <RoleLimitNotice>{t("integrationWizard.inactive.noPermission")}</RoleLimitNotice>
+        refusal && (
+          <RoleLimitNotice>{t(ACTIVATION_REFUSAL_KEY[refusal], { ns: "common" })}</RoleLimitNotice>
+        )
       )}
     </WizardSection>
   );
