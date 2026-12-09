@@ -23,6 +23,7 @@ import { RoleLimitNotice } from "../role-limit-notice";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useAdmittingSpaces, useOverviewMode } from "../../hooks/use-overview-mode";
 import { useSpacesFor } from "../../hooks/use-space-action";
+import { useConfiguresPackage } from "../../hooks/use-org-package-settings";
 import {
   AGENT_DEFINITION_SECTIONS,
   type AgentDefinitionSection,
@@ -34,7 +35,6 @@ import {
   AGENT_SETTINGS_GROUPS,
   agentSectionVisible,
   agentSettingsApplies,
-  isLevelSetting,
   resolveAgentSettingsSection,
   SECTION_PERMISSION,
 } from "../../lib/agent-settings-sections";
@@ -94,15 +94,13 @@ export function AgentSettingsView({
   const { t } = useTranslation("agents");
   const { can } = usePermissions();
   // In « Tous les espaces » a section opens where some space of the agent's grants it: a setting
-  // (`isLevelSetting`) among its active spaces (the header's tiles), and for whoever sets the
-  // organization's level; the others among its readable placements; the schedules, which span spaces, where some
-  // space admits their list. With a space selected, each is that space's verdict.
+  // among its active spaces (the header's tiles), or for whoever sets the organization's level;
+  // the others among its readable placements; the schedules, which span spaces, where some space
+  // admits their list. With a space selected, each is that space's verdict.
   const { on: overview } = useOverviewMode();
   const scheduleSpaces = useAdmittingSpaces("schedules");
   const readsSchedules = overview ? scheduleSpaces.length > 0 : can("schedules:read");
-  const configures =
-    useSpacesFor({ permission: "agents:configure" }, detail.space_ids).offered ||
-    (overview && can("org-agents:configure"));
+  const configures = useConfiguresPackage("agent", detail.space_ids);
   const readsIntegrations = useSpacesFor(
     { permission: "integrations:read" },
     detail.space_ids,
@@ -152,11 +150,10 @@ export function AgentSettingsView({
     >
       {({ active, file, href }) => {
         const permission = SECTION_PERMISSION[active];
-        // In the mode, a section read in a space (files, versions) is read in the working one,
-        // hidden: its role decides, as with a space selected.
+        // In the mode, files and versions are read in the hidden working space: its role decides.
         const refused =
           !visible(active) ||
-          (overview && !!permission && !isLevelSetting(active) && !can(permission));
+          (overview && isPackageCommonSection(active) && !!permission && !can(permission));
         return refused ? (
           <div className="p-6">
             <RoleLimitNotice>

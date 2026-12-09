@@ -9,29 +9,23 @@ import { ConfirmModal } from "../confirm-modal";
 import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
 import { SpaceNameOf, SpaceTileStack } from "../space-name";
 import { useSpacesOf } from "../../hooks/use-spaces";
-import { useResetOrgPackageSettings } from "../../hooks/use-org-package-settings";
+import {
+  PACKAGE_LEVELS,
+  useResetOrgPackageSettings,
+  type PackageKind,
+} from "../../hooks/use-org-package-settings";
 import {
   overrideRows,
-  resetAllDescription,
-  resettableIds,
+  resetAll,
   type OverrideRow,
   type ResetTarget,
   type SpaceOverride,
 } from "../../lib/setting-level";
 
-type PackageKind = "agent" | "integration";
-
-/** Why a space reads « Lecture seule »: the caller lacks the type's configure right there. */
-const READ_ONLY_REASON = {
-  agent: "levelOverrides.readOnlyReason.agent",
-  integration: "levelOverrides.readOnlyReason.integration",
-} as const;
-
 /**
  * Under a setting of « Tous les espaces », the spaces setting their own value: a pill (their tiles,
  * « Réécrit dans N espaces ») opening a popover where each can be returned to the organization's
- * value, or all at once after a confirmation. Placed through `overridesNote`, which draws nothing
- * without overrides.
+ * value, or all at once after a confirmation. Placed through `levelNote`.
  */
 export function OverridesPill({
   packageId,
@@ -41,6 +35,7 @@ export function OverridesPill({
   organization,
   format,
   same,
+  summaryKey = "levelOverrides.overriddenIn",
 }: {
   packageId: string;
   type: PackageKind;
@@ -51,6 +46,7 @@ export function OverridesPill({
   /** A space's own value, named as the setting names its values. */
   format: (value: unknown) => string;
   same?: (a: unknown, b: unknown) => boolean;
+  summaryKey?: string;
 }) {
   const { t, i18n } = useTranslation("settings");
   const [open, setOpen] = useState(false);
@@ -58,13 +54,7 @@ export function OverridesPill({
   const reset = useResetOrgPackageSettings(packageId, type);
   const spaces = useSpacesOf(overrides.map((space) => space.id));
   const rows = overrideRows(overrides, organization.value, format, same);
-  const resettable = resettableIds(rows);
-  const summary = t(
-    target.setting === "block_user_connections"
-      ? "levelOverrides.blockedIn"
-      : "levelOverrides.overriddenIn",
-    { count: overrides.length },
-  );
+  const all = resetAll(t, i18n.language, rows, organization.label);
 
   return (
     <>
@@ -74,13 +64,13 @@ export function OverridesPill({
             <Button
               variant="outline"
               size="sm"
-              className="h-7 gap-1.5 rounded-full px-2 text-xs font-normal"
+              className="desktop-pointer:h-7 h-11 gap-1.5 rounded-full px-2 text-xs font-normal"
               data-testid="overrides-pill"
             />
           }
         >
           <SpaceTileStack spaces={spaces} max={3} />
-          {summary}
+          {t(summaryKey, { count: overrides.length })}
         </PopoverTrigger>
         <PopoverContent className="w-80 p-0" align="start">
           <OverridesPopoverBody
@@ -100,9 +90,9 @@ export function OverridesPill({
         <ConfirmModal
           open
           onClose={() => setConfirming(false)}
-          onConfirm={() => reset.reset(target, resettable, () => setConfirming(false))}
-          title={t("levelOverrides.resetAllTitle", { count: resettable.length })}
-          description={resetAllDescription(t, i18n.language, rows, organization.label)}
+          onConfirm={() => reset.reset(target, all.ids, () => setConfirming(false))}
+          title={t("levelOverrides.resetAllTitle", { count: all.ids.length })}
+          description={all.description}
           confirmLabel={t("levelOverrides.reset")}
           isPending={reset.isPending}
         />
@@ -113,7 +103,8 @@ export function OverridesPill({
 
 /**
  * The popover's content: the organization's value, then each space with its own and « Rétablir »
- * (« Lecture seule » with its reason where the caller may not configure the type), then
+ * (« Verrouillé dans cet espace » on a field the space locks, « Lecture seule » with its reason
+ * where the caller may not configure the type), then
  * « Rétablir partout » when one space at least can be reset. `pending`: the spaces being reset.
  */
 export function OverridesPopoverBody({
@@ -154,7 +145,7 @@ export function OverridesPopoverBody({
               <PendingButton
                 variant="ghost"
                 size="sm"
-                className="h-7 shrink-0 px-2 text-xs"
+                className="desktop-pointer:h-7 h-11 shrink-0 px-2 text-xs"
                 aria-label={t("levelOverrides.resetIn", { space: row.name })}
                 pending={pending?.length === 1 && pending[0] === row.id}
                 disabled={pending !== null}
@@ -162,8 +153,12 @@ export function OverridesPopoverBody({
               >
                 {t("levelOverrides.reset")}
               </PendingButton>
+            ) : row.locked ? (
+              <span className="text-muted-foreground shrink-0 text-xs">
+                {t("levelOverrides.locked")}
+              </span>
             ) : (
-              <DisabledReasonTooltip reason={t(READ_ONLY_REASON[type])}>
+              <DisabledReasonTooltip reason={t(PACKAGE_LEVELS[type].readOnlyReason)}>
                 <span className="text-muted-foreground shrink-0 text-xs">
                   {t("levelOverrides.readOnly")}
                 </span>
@@ -177,7 +172,7 @@ export function OverridesPopoverBody({
           <Button
             variant="ghost"
             size="sm"
-            className="h-8 w-full text-xs"
+            className="desktop-pointer:h-8 h-11 w-full text-xs"
             disabled={pending !== null}
             onClick={onResetAll}
             data-testid="overrides-reset-all"

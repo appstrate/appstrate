@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Where a package's settings land at each level: a space's section writes the space's own doors
- * (`/api/agents/…/model`, `/proxy`, `/run-size`, `…/input-settings`), « Tous les espaces » the
- * organization's (`PATCH /api/org-packages/…/settings`). The organization's write then refreshes
- * the reads of its package's type alone.
+ * Where a package's settings land at each level, and what the write refreshes: a space's section
+ * writes the space's own doors (`/api/agents/…/model`, `/proxy`, `/run-size`, `…/input-settings`)
+ * and refreshes the organization's settings, whose overrides move; « Tous les espaces » writes the
+ * organization's (`PATCH /api/org-packages/…/settings`), refreshing the reads of its type alone.
  */
 
 import { afterAll, describe, expect, it, spyOn } from "bun:test";
@@ -56,30 +56,44 @@ async function sent(write: () => Promise<unknown>) {
 
 describe("a space's settings", () => {
   it("write the space's own doors", async () => {
-    const model = mounted(() => useSetAgentModel(AGENT));
-    expect(await sent(() => model.mutateAsync({ modelId: "m_x", generation: null }))).toEqual({
-      method: "PATCH",
-      path: "/api/agents/{scope}/{name}/model",
-      body: { modelId: "m_x", generation: null },
-    });
-    const proxy = mounted(() => useSetAgentProxy(AGENT));
-    expect(await sent(() => proxy.mutateAsync("prx_us"))).toMatchObject({
-      method: "PUT",
-      path: "/api/agents/{scope}/{name}/proxy",
-    });
-    const size = mounted(() => useSetAgentRunSize(AGENT));
-    expect(await sent(() => size.mutateAsync("m"))).toMatchObject({
-      method: "PUT",
-      path: "/api/agents/{scope}/{name}/run-size",
-    });
-    const inputs = mounted(() => useSaveInputSettings(AGENT));
-    expect(
-      await sent(() => inputs.mutateAsync({ values: { city: "Lyon" }, locked_fields: ["city"] })),
-    ).toEqual({
-      method: "PUT",
-      path: "/api/agents/{scope}/{name}/input-settings",
-      body: { values: { city: "Lyon" }, locked_fields: ["city"] },
-    });
+    const DOORS: [string, () => Promise<unknown>, string, unknown][] = [
+      [
+        "PATCH",
+        () =>
+          mounted(() => useSetAgentModel(AGENT)).mutateAsync({ modelId: "m_x", generation: null }),
+        "model",
+        { modelId: "m_x", generation: null },
+      ],
+      [
+        "PUT",
+        () => mounted(() => useSetAgentProxy(AGENT)).mutateAsync("prx_us"),
+        "proxy",
+        { proxyId: "prx_us" },
+      ],
+      [
+        "PUT",
+        () => mounted(() => useSetAgentRunSize(AGENT)).mutateAsync("m"),
+        "run-size",
+        { run_size: "m" },
+      ],
+      [
+        "PUT",
+        () =>
+          mounted(() => useSaveInputSettings(AGENT)).mutateAsync({
+            values: { city: "Lyon" },
+            locked_fields: ["city"],
+          }),
+        "input-settings",
+        { values: { city: "Lyon" }, locked_fields: ["city"] },
+      ],
+    ];
+    for (const [method, write, door, body] of DOORS) {
+      expect(await sent(write)).toEqual({
+        method,
+        path: `/api/agents/{scope}/{name}/${door}`,
+        body,
+      });
+    }
   });
 });
 
@@ -91,14 +105,14 @@ describe("a space's write", () => {
   ];
 
   /** Whether `use`'s write leaves the organization's settings read stale (their `overrides` moved). */
-  async function invalidatesOrgSettings<T extends { mutateAsync: (v: never) => Promise<unknown> }>(
-    use: () => T,
-    variables: unknown,
+  async function invalidatesOrgSettings<V>(
+    use: () => { mutateAsync: (variables: V) => Promise<unknown> },
+    variables: V,
   ): Promise<boolean> {
     const qc = new QueryClient();
     qc.setQueryData(SETTINGS_KEY, {});
     const mutation = mounted(use, qc);
-    await mutation.mutateAsync(variables as never);
+    await mutation.mutateAsync(variables);
     await Bun.sleep(0);
     return qc.getQueryState(SETTINGS_KEY)?.isInvalidated === true;
   }
@@ -116,7 +130,7 @@ describe("a space's write", () => {
     expect(
       await invalidatesOrgSettings(() => useUpdateIntegrationSettings(), {
         params: { path: { packageId: "@acme/gmail" } },
-        body: {},
+        body: { block_user_connections: true },
       }),
     ).toBe(true);
   });
@@ -134,6 +148,7 @@ describe("the organization's settings", () => {
 
   const KEYS = {
     agentModel: ["get", "/api/agents/{scope}/{name}/model", { params: { path: PATH } }],
+    modelConfigs: ["get", "/api/model-configs", {}],
     agents: [...packageKeys.family("agents"), "org_1"],
     integration: ["get", "/api/integrations/{packageId}", { params: { path: {} } }],
     settings: ["get", "/api/org-packages/{scope}/{name}/settings", { params: { path: PATH } }],
@@ -153,7 +168,7 @@ describe("the organization's settings", () => {
   }
 
   it("refresh an agent's reads alone after an agent's write", async () => {
-    expect(await staleAfter("agent")).toEqual(["agentModel", "agents", "settings"]);
+    expect(await staleAfter("agent")).toEqual(["agentModel", "modelConfigs", "agents", "settings"]);
   });
 
   it("refresh the integrations' reads alone after an integration's write", async () => {

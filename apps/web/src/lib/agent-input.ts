@@ -123,6 +123,22 @@ export function sameInputValue(a: unknown, b: unknown): boolean {
 }
 
 /**
+ * The organization's input values as a merge patch (RFC 7396, `PATCH …/settings`) from `saved` to
+ * `draft`: a changed field carries its value, a removed one `null`, an unchanged one nothing.
+ */
+export function inputValuesPatch(
+  saved: Record<string, unknown>,
+  draft: Record<string, unknown>,
+): Record<string, unknown> {
+  const keys = new Set([...Object.keys(saved), ...Object.keys(draft)]);
+  return Object.fromEntries(
+    [...keys]
+      .filter((key) => !sameInputValue(saved[key], draft[key]))
+      .map((key) => [key, draft[key] === undefined ? null : draft[key]]),
+  );
+}
+
+/**
  * A space's input settings draft with `key` locked (`on`) or unlocked. Locking a field the space
  * leaves to the organization pins the organization's value (`inherited`) here: a lock holds the
  * space's own value, which the organization's level can no longer pull away. Unlocking gives the

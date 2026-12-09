@@ -82,7 +82,7 @@ import { usePackageDetail, usePackageDownload, type Versioned } from "../hooks/u
 import { useIntegrationDetail, useIntegrationDetailsIn } from "../hooks/use-integrations";
 import { useCanReach } from "../hooks/use-can-reach";
 import { useSpacesFor } from "../hooks/use-space-action";
-import { useConfiguresIntegration } from "../hooks/use-configures-integration";
+import { useConfiguresPackage } from "../hooks/use-org-package-settings";
 import { useOverviewMode } from "../hooks/use-overview-mode";
 import { usePackageOwnerOf } from "../hooks/use-spaces";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
@@ -129,7 +129,7 @@ export function IntegrationSettings({
   versionGrants,
 }: {
   packageId: string;
-  /** `useConfiguresIntegration`. */
+  /** `useConfiguresPackage`. */
   canConfigure: boolean;
   detail: NonNullable<ReturnType<typeof useIntegrationDetail>["data"]>;
   /**
@@ -421,7 +421,7 @@ export function IntegrationDetailPage() {
   const spaceIds = pkg?.space_ids ?? [];
   // The working space's verdict, for what acts in it.
   const canConfigure = can("integrations:configure");
-  const configures = useConfiguresIntegration(spaceIds);
+  const configures = useConfiguresPackage("integration", spaceIds);
   // In « Tous les espaces », the integration as each space it is active in reads it.
   const across = useIntegrationDetailsIn(packageId || undefined, overview ? spaceIds : []);
   const workingSpaceId = useCurrentSpaceId();

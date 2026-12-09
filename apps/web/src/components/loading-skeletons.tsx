@@ -38,6 +38,7 @@ import { CATALOGUE_KINDS } from "../lib/catalogue-link";
 import { usePageBreadcrumb } from "../hooks/use-overlay-breadcrumb";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
 import { isSettingsIndex } from "../lib/route-access";
+import { setInEachSpace } from "../lib/settings-section-href";
 import {
   inSurface,
   SETTINGS_RAIL_PLACEHOLDER,
@@ -328,7 +329,8 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
   // In « Tous les espaces » an agent's Connexions section, named in the address, is its heading
   // alone: the accounts are chosen in each space.
   const agentSection = new URLSearchParams(useLocation().search).get("agentSettings");
-  const headingOnly = overview && type === "agent" && agentSection === "connections";
+  const headingOnly =
+    overview && type === "agent" && !!agentSection && setInEachSpace("agent", agentSection, false);
   return (
     <DetailPageSkeleton
       title={title}

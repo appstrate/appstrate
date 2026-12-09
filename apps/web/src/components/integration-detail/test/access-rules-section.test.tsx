@@ -11,20 +11,20 @@
 
 import { describe, expect, it } from "bun:test";
 import type { ReactNode } from "react";
-import { QueryClient } from "@tanstack/react-query";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { AccessRulesSection } = await import("../access-rules-section.tsx");
-const { renderInSpace } = await import("../../../test/space-context.ts");
+const { memberSpaceClient, renderInSpace, testSpace } =
+  await import("../../../test/space-context.ts");
 const { $api } = await import("../../../api/client.ts");
 const i18nModule = await import("../../../i18n.ts");
 
 await i18nModule.i18nReady;
 await i18nModule.default.changeLanguage("fr");
 
-const ORG_ID = "org_a";
+const ORG_ID = "org_1";
 const SPACE_ID = "spc_a";
 const INTEGRATION = "@acme/gmail";
 
@@ -44,32 +44,11 @@ function renderSection(
     blockingSpaces?: { id: string; name: string; value: unknown; can_reset: boolean }[];
   } = {},
 ): string {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
-  const space = (id: string, isDefault: boolean) => ({
-    object: "space",
-    id,
-    orgId: ORG_ID,
-    name: id,
-    icon: null,
-    color: null,
-    isDefault,
-    settings: {},
-    visibility: "open",
-    default_role: "viewer",
-    personal: false,
-    access: "member",
-    role: null,
-    permissions,
-    created_by: null,
-    createdAt: "2026-09-05T10:00:00Z",
-    updatedAt: "2026-09-05T10:00:00Z",
-  });
   // Two spaces: « Tous les espaces » is offered only across several.
-  queryClient.setQueryData(
-    $api.queryOptions("get", "/api/spaces", { params: { header: { "X-Org-Id": ORG_ID } } })
-      .queryKey,
-    { object: "list", data: [space(SPACE_ID, true), space("spc_b", false)], hasMore: false },
-  );
+  const queryClient = memberSpaceClient([
+    testSpace(SPACE_ID, permissions),
+    testSpace("spc_b", permissions),
+  ]);
   // An ENFORCED default: it governs which connections run, not who may create one.
   queryClient.setQueryData(
     $api.queryOptions("get", "/api/integrations/{packageId}/default", {
@@ -171,7 +150,7 @@ describe("an organization's block", () => {
     const html = renderSection(false, undefined, { overview: true });
     expect(html).not.toMatch(TOGGLE);
     expect(html).toContain(
-      `<p class="text-sm" aria-labelledby="account-creation-label" data-testid="block-user-connections-toggle">${t("integration.admin.creation.members")}</p>`,
+      `<p role="group" aria-labelledby="account-creation-label" class="text-sm" data-testid="block-user-connections-toggle">${t("integration.admin.creation.members")}</p>`,
     );
   });
 });

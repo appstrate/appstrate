@@ -12,6 +12,7 @@ import {
   type IntegrationManifestAuth,
 } from "../../hooks/use-integrations";
 import { defaultClient } from "../../lib/integration-clients";
+import { setInEachSpace } from "../../lib/settings-section-href";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { usePermissions } from "../../hooks/use-permissions";
 import { ClientsTable } from "./clients-table";
@@ -78,7 +79,10 @@ export function ConfigAuthBlock({
   const { on: overview } = useOverviewMode();
   const { can } = usePermissions();
   const isOAuth = status.type === "oauth2";
-  const clientsPerSpace = isOAuth && overview && !can("org-integrations:configure");
+  const clientsPerSpace =
+    isOAuth &&
+    overview &&
+    setInEachSpace("integration", "authentication", can("org-integrations:configure"));
   const authorizedUris = authDecl.authorized_uris ?? [];
 
   return (

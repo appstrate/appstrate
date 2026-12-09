@@ -31,7 +31,7 @@ afterAll(() => {
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const { IntegrationSettings } = await import("../integration-detail.tsx");
-const { useConfiguresIntegration } = await import("../../hooks/use-configures-integration.ts");
+const { useConfiguresPackage } = await import("../../hooks/use-org-package-settings.ts");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -62,7 +62,7 @@ function Settings({
   active: boolean;
   remote?: boolean;
 }) {
-  const canConfigure = useConfiguresIntegration(spaceIds);
+  const canConfigure = useConfiguresPackage("integration", spaceIds);
   return (
     <IntegrationSettings
       packageId="@acme/crm"

@@ -262,7 +262,10 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    ORGANIZATION's value, which every space inherits (read as text without the org permission);
    with a space selected, the space's own. What is only ever a space's (an agent's connections,
    an integration's default connection and exceptions) is one plain sentence in the mode, saying
-   it is set in each space: no picker, no button.
+   it is set in each space: no picker, no button (`setInEachSpace`, `lib/settings-section-href.ts`;
+   the skeleton draws an agent's connections as their heading alone). So are an integration's
+   OAuth clients for a reader without `org-integrations:configure`. Its tool review there reads the
+   organization's own policy.
 3. **The band** between the header and the tabs, for a **present state that
    blocks and asks for an act** only: a model missing, an agent switched off
    here (`AgentInactiveAlert`), a schedule the platform disabled. An `Alert`
@@ -379,7 +382,7 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   set reads « Imposé par l’organisation », disabled. Overriding is acted on where it shows, under
   the setting. In « Tous les espaces », a pill (`OverridesPill`,
   `components/settings/overrides-pill.tsx`, the one component every section uses, placed by
-  `overridesNote`): the overriding spaces' tiles and « Réécrit dans N espaces » (« Réservé aux
+  `levelNote`, `components/settings/organization-value-note.tsx`): the overriding spaces' tiles and « Réécrit dans N espaces » (« Réservé aux
   administrateurs dans N espaces » for the connection block, only while the organization does
   not block). It opens a `Popover`: « Organisation : X », then each space with
   its own value named as the setting names values (« Même valeur que l’organisation » when equal)
@@ -390,8 +393,11 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   when equal (it still does not follow the organization), nothing while it inherits or, for an
   input, when the organization holds no value (`organizationValueNote`, `lib/setting-level.ts`).
   « Rétablir » is picking the inherit option under the section's own rule: the model's draft,
-  the proxy and run size at once, an input emptied in the draft. Under an input either shares the
-  line with the author's default, cascade order.
+  the proxy and run size at once, an input emptied in the draft. A locked input has none: a lock
+  keeps the space's own value, so the field is unlocked before it is reset; in the pill its space
+  reads « Verrouillé dans cet espace » and « Rétablir partout » leaves it out. The connection block
+  has no such note in a space: the organization's block shows as « Imposé par l’organisation ».
+  Under an input either shares the line with the author's default, cascade order.
 - **An auth's default OAuth client** (`DefaultClientField`,
   `integration-detail/default-client-field.tsx`): two select fields above the clients table,
   applied at once with `SaveFeedback`. The space's (« Client par défaut de cet espace »: its own

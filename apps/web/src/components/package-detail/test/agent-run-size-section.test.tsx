@@ -47,8 +47,10 @@ function renderSection(state: {
   /** Largest size the instance ceiling allows. */
   ceiling?: Size;
   applied?: boolean;
+  /** The organization's own choice for the agent. */
+  organization?: Size | null;
 }): string {
-  const { ceiling = "l", applied = true, ...body } = state;
+  const { ceiling = "l", applied = true, organization = null, ...body } = state;
   const qc = new QueryClient();
   qc.setQueryData(
     $api.queryOptions("get", "/api/agents/{scope}/{name}/run-size", {
@@ -60,7 +62,7 @@ function renderSection(state: {
     {
       ...body,
       applied,
-      organization: { run_size: null },
+      organization: { run_size: organization },
       sizes: SIZES.map((s) => ({
         ...s,
         allowed:
@@ -104,6 +106,20 @@ describe("RunSizeSection ceiling hint", () => {
     });
     expect(html).not.toContain(HINT);
     expect(html).toContain("Hériter de l’organisation (S ");
+  });
+});
+
+describe("RunSizeSection inheritance", () => {
+  it("names the organization's size held under the ceiling, in a space setting its own", () => {
+    const html = renderSection({
+      run_size: "s",
+      effective_size: "s",
+      default_size: "s",
+      ceiling: "m",
+      organization: "l",
+    });
+    expect(html).toContain("Organisation : M ");
+    expect(html).not.toContain("Organisation : L ");
   });
 });
 

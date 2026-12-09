@@ -2,8 +2,9 @@
 
 /**
  * The overrides popover's body (the popover itself is a portal, which renders nothing here): the
- * organization's value, each space with its own value or « même valeur », « Rétablir » or a quiet
- * « Lecture seule » with its reason, and « Rétablir partout » only when one space can be reset.
+ * organization's value, each space with its own value or « même valeur », « Rétablir », « Verrouillé
+ * dans cet espace » or a quiet « Lecture seule » with its reason, and « Rétablir partout » only when
+ * one space can be reset.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -21,8 +22,16 @@ const MARKETING = { id: "spc_m", name: "Marketing", value: "prx_eu", can_reset: 
 const RH = { id: "spc_r", name: "RH", value: "none", can_reset: false };
 const NAMES: Record<string, string> = { prx_us: "Proxy US", prx_eu: "Proxy EU", none: "Aucun" };
 
+const JURIDIQUE = {
+  id: "spc_l",
+  name: "Juridique",
+  value: "prx_us",
+  can_reset: false,
+  locked: true,
+};
+
 function body(
-  overrides: (typeof VENTES)[],
+  overrides: (typeof VENTES & { locked?: boolean })[],
   {
     pending = null,
     type = "agent",
@@ -69,6 +78,14 @@ describe("the overrides popover", () => {
     expect(body([RH], { type: "integration" })).toContain(
       "Vous n’avez pas le droit de configurer les intégrations de cet espace.",
     );
+  });
+
+  it("says a space locking the field keeps it, with no « Rétablir » and no reason to read", () => {
+    const html = row(body([VENTES, JURIDIQUE]), "spc_l");
+    expect(html).toContain("Verrouillé dans cet espace");
+    expect(html).not.toContain("Rétablir");
+    expect(html).not.toContain("Lecture seule");
+    expect(body([JURIDIQUE])).not.toContain('data-testid="overrides-reset-all"');
   });
 
   it("offers « Rétablir partout » only when one space at least can be reset", () => {

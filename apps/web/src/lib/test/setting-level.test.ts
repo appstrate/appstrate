@@ -20,10 +20,9 @@ import {
   orgModelBody,
   organizationValueNote,
   overrideRows,
-  resetAllDescription,
+  overridingModelName,
+  resetAll,
   resetBody,
-  resettableIds,
-  spacesBlockingOnTheirOwn,
   spaceModelBody,
 } from "../setting-level";
 
@@ -211,15 +210,30 @@ describe("overrideRows", () => {
 
   it("names each space's value as its setting does, and says when it equals the organization's", () => {
     expect(rows).toEqual([
-      { id: "spc_v", name: "Ventes", label: "<m_a>", sameAsOrganization: false, canReset: true },
+      {
+        id: "spc_v",
+        name: "Ventes",
+        label: "<m_a>",
+        sameAsOrganization: false,
+        canReset: true,
+        locked: false,
+      },
       {
         id: "spc_m",
         name: "Marketing",
         label: "<m_org>",
         sameAsOrganization: true,
         canReset: true,
+        locked: false,
       },
-      { id: "spc_r", name: "RH", label: "<m_b>", sameAsOrganization: false, canReset: false },
+      {
+        id: "spc_r",
+        name: "RH",
+        label: "<m_b>",
+        sameAsOrganization: false,
+        canReset: false,
+        locked: false,
+      },
     ]);
   });
 
@@ -230,24 +244,37 @@ describe("overrideRows", () => {
       overrideRows([city], { city: "Lyon" }, String, sameInputValue)[0]?.sameAsOrganization,
     ).toBe(true);
   });
-
-  it("« Rétablir partout » takes only the spaces the caller may configure", () => {
-    expect(resettableIds(rows)).toEqual(["spc_v", "spc_m"]);
-    expect(resettableIds(overrideRows([RH], "m_org", String))).toEqual([]);
-  });
 });
 
-describe("resetAllDescription", () => {
+describe("resetAll", () => {
   const rows = overrideRows([VENTES, MARKETING, RH], "m_org", String);
 
-  it("names the spaces it resets, then counts the ones only read", () => {
-    expect(resetAllDescription(t, "fr", rows, "Mistral")).toBe(
-      "Ventes et Marketing reprendront la valeur de l’organisation (Mistral) et perdront la leur. 1 espace que vous ne pouvez que consulter garde la sienne.",
-    );
+  it("resets the spaces the caller may configure, naming them, then counts the ones only read", () => {
+    expect(resetAll(t, "fr", rows, "Mistral")).toEqual({
+      ids: ["spc_v", "spc_m"],
+      description:
+        "Ventes et Marketing reprendront la valeur de l’organisation (Mistral) et perdront la leur. 1 espace que vous ne pouvez que consulter garde la sienne.",
+    });
+  });
+
+  it("leaves out a space locking the field, counted apart from the ones only read", () => {
+    const LOCKING = {
+      id: "spc_l",
+      name: "Juridique",
+      value: "m_c",
+      can_reset: false,
+      locked: true,
+    };
+    const all = resetAll(t, "fr", overrideRows([VENTES, LOCKING, RH], "m_org", String), "Mistral");
+    expect(all).toEqual({
+      ids: ["spc_v"],
+      description:
+        "Ventes reprendra la valeur de l’organisation (Mistral) et perdra la sienne. 1 espace qui verrouille le champ garde la sienne. 1 espace que vous ne pouvez que consulter garde la sienne.",
+    });
   });
 
   it("speaks in the singular, with nothing kept", () => {
-    expect(resetAllDescription(t, "fr", rows.slice(0, 1), "Mistral")).toBe(
+    expect(resetAll(t, "fr", rows.slice(0, 1), "Mistral").description).toBe(
       "Ventes reprendra la valeur de l’organisation (Mistral) et perdra la sienne.",
     );
   });
@@ -255,7 +282,7 @@ describe("resetAllDescription", () => {
   it("speaks English with English list rules", async () => {
     await i18n.changeLanguage("en");
     try {
-      expect(resetAllDescription(i18n.t.bind(i18n), "en", rows, "Mistral")).toBe(
+      expect(resetAll(i18n.t.bind(i18n), "en", rows, "Mistral").description).toBe(
         "Ventes and Marketing will take the organization’s value (Mistral) and lose their own. 1 space you can only view keeps its own.",
       );
     } finally {
@@ -264,10 +291,11 @@ describe("resetAllDescription", () => {
   });
 });
 
-describe("spacesBlockingOnTheirOwn", () => {
-  it("keeps the spaces while the organization does not block, none once it does", () => {
-    expect(spacesBlockingOnTheirOwn(false, [VENTES])).toEqual([VENTES]);
-    expect(spacesBlockingOnTheirOwn(true, [VENTES])).toEqual([]);
+describe("overridingModelName", () => {
+  it("names a space's model, or its own generation settings when it names none", () => {
+    const name = (id: string) => (id === "m_x" ? "Mistral Large" : id);
+    expect(overridingModelName(t, "m_x", name)).toBe("Mistral Large");
+    expect(overridingModelName(t, null, name)).toBe("Réglages de génération propres");
   });
 });
 

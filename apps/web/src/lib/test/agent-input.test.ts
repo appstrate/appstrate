@@ -22,6 +22,7 @@ import {
   formatInputValue,
   hasInputFields,
   initialInputValues,
+  inputValuesPatch,
   launchInput,
   toggleInputLock,
   changedInputValues,
@@ -343,5 +344,16 @@ describe("toggleInputLock", () => {
     expect(toggleInputLock(own, "city", true, { saved: {}, inherited }).values).toEqual({
       city: "Paris",
     });
+  });
+});
+
+describe("inputValuesPatch", () => {
+  it("sends a changed or added field its value, a removed one null, an unchanged one nothing", () => {
+    expect(
+      inputValuesPatch(
+        { city: "Lyon", tone: "Formel", tags: ["a"] },
+        { tone: "Direct", tags: ["a"], lang: "fr" },
+      ),
+    ).toEqual({ city: null, tone: "Direct", lang: "fr" });
   });
 });

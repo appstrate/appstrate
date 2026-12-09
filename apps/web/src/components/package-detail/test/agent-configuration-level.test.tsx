@@ -80,8 +80,9 @@ function renderSection(
       orgProxyId?: string | null;
       run_size?: "s" | "m" | "l" | null;
     };
-    /** The agent's input in the space: its `city` field. */
+    /** The agent's input in the space: its `city` field, or none. */
     input?: {
+      none?: boolean;
       required?: boolean;
       authorDefault?: string;
       values?: Record<string, unknown>;
@@ -120,27 +121,28 @@ function renderSection(
       },
     },
   );
-  qc.setQueryData(
-    $api.queryOptions("get", "/api/org-packages/{scope}/{name}/settings", {
-      params: { path: PATH, header: ORG },
-    }).queryKey,
-    {
-      packageId: PACKAGE_ID,
-      modelId: organization.modelId ?? null,
-      generation_config: organization.generation ?? null,
-      proxyId: organization.proxyId ?? null,
-      run_size: organization.run_size ?? null,
-      values: organization.values ?? {},
-      block_user_connections: false,
-      overrides: {
-        model: overrides.model ?? [],
-        proxy: overrides.proxy ?? [],
-        run_size: overrides.run_size ?? [],
-        block_user_connections: [],
-        values: overrides.values ?? {},
+  if (!input.none)
+    qc.setQueryData(
+      $api.queryOptions("get", "/api/org-packages/{scope}/{name}/settings", {
+        params: { path: PATH, header: ORG },
+      }).queryKey,
+      {
+        packageId: PACKAGE_ID,
+        modelId: organization.modelId ?? null,
+        generation_config: organization.generation ?? null,
+        proxyId: organization.proxyId ?? null,
+        run_size: organization.run_size ?? null,
+        values: organization.values ?? {},
+        block_user_connections: false,
+        overrides: {
+          model: overrides.model ?? [],
+          proxy: overrides.proxy ?? [],
+          run_size: overrides.run_size ?? [],
+          block_user_connections: [],
+          values: overrides.values ?? {},
+        },
       },
-    },
-  );
+    );
   qc.setQueryData(
     $api.queryOptions("get", "/api/agents/{scope}/{name}/proxy", {
       params: { path: PATH, header: SPACE },
@@ -170,12 +172,14 @@ function renderSection(
       input: {
         schema: {
           type: "object",
-          properties: {
-            city: {
-              type: "string",
-              ...(input.authorDefault ? { default: input.authorDefault } : {}),
-            },
-          },
+          properties: input.none
+            ? {}
+            : {
+                city: {
+                  type: "string",
+                  ...(input.authorDefault ? { default: input.authorDefault } : {}),
+                },
+              },
           ...(input.required ? { required: ["city"] } : {}),
         },
         values: input.values ?? {},
@@ -191,37 +195,60 @@ function renderSection(
 }
 
 const SELECT = /<button[^>]*role="combobox"[^>]*>/;
+/** The model picker (a popover of models), not the generation fields' selects. */
+const MODEL_SELECT = /<button[^>]*role="combobox"[^>]*aria-haspopup="dialog"[^>]*>/;
+/** The temperature field: its trigger, then the value it shows. */
+const TEMPERATURE = /<button[^>]*id="[^"]*-temperature"[^>]*>.*?<\/button>/;
+const ORG_CONFIGURES = ["agents:read", "org-agents:configure"];
 
-describe("in a space", () => {
-  it("the inherit option names the organization's choice", () => {
-    const html = renderSection("proxy", { overview: false, space: { orgProxyId: "prx_us" } });
-    expect(html).toMatch(SELECT);
-    expect(html).toContain("Hériter de l’organisation (Proxy US)");
-  });
-
-  it("names the organization's default when the organization chose nothing for the agent", () => {
-    const html = renderSection("proxy", { overview: false });
-    expect(html).toContain("Hériter de l’organisation (Proxy EU)");
-  });
-
-  it("an input keeps its lock", () => {
-    const html = renderSection("inputs", { overview: false });
-    expect(html).toContain('id="lock-city"');
-  });
+describe("the inherit option", () => {
+  const CASES: [string, Section, Parameters<typeof renderSection>[1], string][] = [
+    [
+      "in a space, names the organization's choice",
+      "proxy",
+      { overview: false, space: { orgProxyId: "prx_us" } },
+      "Hériter de l’organisation (Proxy US)",
+    ],
+    [
+      "in a space, names the organization's default when it chose nothing for the agent",
+      "proxy",
+      { overview: false },
+      "Hériter de l’organisation (Proxy EU)",
+    ],
+    [
+      "in a space, names the organization's model",
+      "model",
+      { overview: false, organization: { modelId: "m_x" } },
+      "Hériter de l’organisation (Mistral Large)",
+    ],
+    [
+      "in « Tous les espaces », names the default alone",
+      "proxy",
+      { overview: true, permissions: ORG_CONFIGURES, space: { orgProxyId: "prx_us" } },
+      "Hériter (Proxy EU)",
+    ],
+    [
+      "in « Tous les espaces », names the default model alone",
+      "model",
+      { overview: true, permissions: ORG_CONFIGURES },
+      "Hériter (Modèle par défaut)",
+    ],
+  ];
+  for (const [name, section, options, label] of CASES) {
+    it(name, () => {
+      const html = renderSection(section, options);
+      expect(html).toContain(label);
+      if (options.overview) expect(html).not.toContain("Hériter de l’organisation");
+    });
+  }
 });
 
 describe("in « Tous les espaces »", () => {
-  const ORG_CONFIGURES = ["agents:read", "org-agents:configure"];
-
-  it("edits the organization's value, its inherit option naming the default alone", () => {
-    const html = renderSection("proxy", {
-      overview: true,
-      permissions: ORG_CONFIGURES,
-      space: { orgProxyId: "prx_us" },
-    });
-    expect(html).toMatch(SELECT);
-    expect(html).toContain("Hériter (Proxy EU)");
-    expect(html).not.toContain("Hériter de l’organisation");
+  it("edits the organization's value", () => {
+    expect(renderSection("proxy", { overview: true, permissions: ORG_CONFIGURES })).toMatch(SELECT);
+    expect(renderSection("model", { overview: true, permissions: ORG_CONFIGURES })).toMatch(
+      MODEL_SELECT,
+    );
   });
 
   it("shows the organization's stored choice, not the space's", () => {
@@ -230,19 +257,34 @@ describe("in « Tous les espaces »", () => {
       permissions: ORG_CONFIGURES,
       organization: { run_size: "m" },
     });
-    expect(html).toMatch(SELECT);
     expect(html).toContain('<span class="line-clamp-1">M · ');
     expect(html).not.toContain("Hériter");
   });
 
-  it("reads as text without the organization's right", () => {
-    const html = renderSection("proxy", {
+  it("reads as text named by its label, without `org-agents:configure`", () => {
+    for (const [section, label, select] of [
+      ["proxy", "Proxy US", SELECT],
+      ["model", "Mistral Large", MODEL_SELECT],
+    ] as const) {
+      const html = renderSection(section, {
+        overview: true,
+        organization: { modelId: "m_x", proxyId: "prx_us" },
+      });
+      expect(html).not.toMatch(select);
+      expect(html).toMatch(
+        new RegExp(`<p role="group" aria-labelledby="[^"]+" class="text-sm">${label}</p>`),
+      );
+      expect(html).not.toContain("Enregistrer");
+    }
+  });
+
+  it("says an agent declares no input before the organization's settings are read", () => {
+    const html = renderSection("inputs", {
       overview: true,
-      organization: { proxyId: "prx_us" },
+      permissions: ORG_CONFIGURES,
+      input: { none: true },
     });
-    expect(html).not.toMatch(SELECT);
-    // Still named by its label.
-    expect(html).toMatch(/<p aria-labelledby="[^"]+" class="text-sm">Proxy US<\/p>/);
+    expect(html).toContain("Cet agent ne déclare aucune entrée configurable.");
   });
 
   it("an input has no lock: locks are each space's", () => {
@@ -252,19 +294,8 @@ describe("in « Tous les espaces »", () => {
   });
 });
 
-/** The model picker (a popover of models), not the generation fields' selects. */
-const MODEL_SELECT = /<button[^>]*role="combobox"[^>]*aria-haspopup="dialog"[^>]*>/;
-
-/** The temperature field: its trigger, then the value it shows. */
-const TEMPERATURE = /<button[^>]*id="[^"]*-temperature"[^>]*>.*?<\/button>/;
-
-describe("the model at either level", () => {
-  it("in a space, the inherit option names the organization's model", () => {
-    const html = renderSection("model", { overview: false, organization: { modelId: "m_x" } });
-    expect(html).toContain("Hériter de l’organisation (Mistral Large)");
-  });
-
-  it("in a space inheriting it, shows the organization's generation settings, disabled", () => {
+describe("the model's generation settings in a space", () => {
+  it("inheriting the organization's model, are the organization's, disabled", () => {
     const html = renderSection("model", {
       overview: false,
       organization: { modelId: "m_x", generation: { temperature: 0.3 } },
@@ -276,7 +307,7 @@ describe("the model at either level", () => {
     expect(temperature).not.toContain(">0.9<");
   });
 
-  it("in a space naming its own model, edits its own generation settings", () => {
+  it("naming its own model, are its own", () => {
     const html = renderSection("model", {
       overview: false,
       organization: { modelId: "m_x", generation: { temperature: 0.3 } },
@@ -285,23 +316,6 @@ describe("the model at either level", () => {
     const temperature = html.match(TEMPERATURE)?.[0];
     expect(temperature).not.toContain(' disabled=""');
     expect(temperature).toContain(">0.9<");
-  });
-
-  it("in « Tous les espaces », edits the organization's model against the default", () => {
-    const html = renderSection("model", {
-      overview: true,
-      permissions: ["agents:read", "org-agents:configure"],
-    });
-    expect(html).toMatch(MODEL_SELECT);
-    expect(html).toContain("Hériter (Modèle par défaut)");
-    expect(html).not.toContain("Hériter de l’organisation");
-  });
-
-  it("reads as text, named by its label, without `org-agents:configure`", () => {
-    const html = renderSection("model", { overview: true, organization: { modelId: "m_x" } });
-    expect(html).not.toMatch(MODEL_SELECT);
-    expect(html).toMatch(/<p aria-labelledby="[^"]+" class="text-sm">Mistral Large<\/p>/);
-    expect(html).not.toContain("Enregistrer");
   });
 });
 
@@ -337,7 +351,6 @@ describe("locking a space's input", () => {
 });
 
 describe("the spaces setting their own value, in « Tous les espaces »", () => {
-  const ORG_CONFIGURES = ["agents:read", "org-agents:configure"];
   const PILL = /<button[^>]*data-testid="overrides-pill"[^>]*>.*?<\/button>/;
 
   it("counts one space under the model, proxy and run size, its tile in the pill", () => {
@@ -417,20 +430,12 @@ describe("the organization's value, in a space setting its own", () => {
   });
 
   it("says « même valeur » when the space's own equals it: the space still does not follow it", () => {
-    for (const html of [
-      renderSection("model", {
-        overview: false,
-        organization: { modelId: "m_x" },
-        space: { modelId: "m_x" },
-      }),
-      renderSection("proxy", {
-        overview: false,
-        space: { proxyId: "prx_us", orgProxyId: "prx_us" },
-      }),
-    ]) {
-      expect(html).toContain("(même valeur)");
-      expect(html).toContain(RESET);
-    }
+    const html = renderSection("proxy", {
+      overview: false,
+      space: { proxyId: "prx_us", orgProxyId: "prx_us" },
+    });
+    expect(html).toContain("(même valeur)");
+    expect(html).toContain(RESET);
   });
 
   it("is not there while the space inherits", () => {
@@ -449,15 +454,18 @@ describe("the organization's value, in a space setting its own", () => {
     );
   });
 
-  it("on an input, says « même valeur » when equal, nothing when the organization has none or the space inherits", () => {
-    expect(
-      renderSection("inputs", {
-        overview: false,
-        input: { values: { city: "Lyon" }, orgValues: { city: "Lyon" } },
-      }),
-    ).toContain("Organisation : Lyon (même valeur)");
+  it("on an input, is not there when the organization has none or the space inherits", () => {
     for (const input of [{ values: { city: "Paris" } }, { orgValues: { city: "Lyon" } }]) {
       expect(renderSection("inputs", { overview: false, input })).not.toContain("Organisation :");
     }
+  });
+
+  it("on a locked input, has no « Rétablir »: emptying the field would break the lock", () => {
+    const html = renderSection("inputs", {
+      overview: false,
+      input: { values: { city: "Paris" }, orgValues: { city: "Lyon" }, locked: ["city"] },
+    });
+    expect(html).toContain("Organisation : Lyon");
+    expect(html).not.toContain(RESET);
   });
 });

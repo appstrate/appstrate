@@ -8,9 +8,9 @@ import { AgentConnectionsSection } from "../package-detail/agent-connections-sec
 import { AgentSchedulesTab } from "../package-detail/agent-tabs";
 import { SettingsHeading } from "../settings/settings-heading";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
-import type { ConfigurationSection } from "../../lib/settings-section-href";
+import { setInEachSpace, type ConfigurationSection } from "../../lib/settings-section-href";
 
-/** Each section's heading; `organizationDescriptionKey`, its description in « Tous les espaces » when it differs. */
+/** Each section's heading; `organizationDescriptionKey`: its description in « Tous les espaces ». */
 const CONFIGURATION_SECTION_TEXT: Record<
   ConfigurationSection,
   { labelKey: string; descriptionKey: string; organizationDescriptionKey?: string }
@@ -59,9 +59,7 @@ export function AgentConfigurationView({
 }) {
   const { t } = useTranslation("agents");
   const { on: overview } = useOverviewMode();
-  // In « Tous les espaces » the other sections edit the organization's level; the connections
-  // are chosen in each space only.
-  const perSpace = overview && section === "connections";
+  const perSpace = overview && setInEachSpace("agent", section, false);
   const sharedConfigurationProps = {
     packageId,
     inputWrapperOverride,

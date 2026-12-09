@@ -33,6 +33,17 @@ export function inheritOptionLabel(
   );
 }
 
+/** A space's model in the overrides popover: none named, it is listed for its generation settings. */
+export function overridingModelName(
+  t: TFunction,
+  modelId: unknown,
+  name: (id: string) => string,
+): string {
+  return modelId == null
+    ? t("levelOverrides.ownGeneration", { ns: "settings" })
+    : name(String(modelId));
+}
+
 /** What the organization holds, named as an inherit option names it: its label, else « aucun défaut ». */
 export function inheritedName(t: TFunction, inherited: string | null): string {
   return inherited ?? t("detail.configuration.inheritNothing", { ns: "agents" });
@@ -62,10 +73,12 @@ export interface OverrideRow {
   /** Its own value equals the organization's: it still does not follow it. */
   sameAsOrganization: boolean;
   canReset: boolean;
+  /** An input field the space locks: it is unlocked there before its value is reset. */
+  locked: boolean;
 }
 
 export function overrideRows(
-  overrides: readonly SpaceOverride[],
+  overrides: readonly (SpaceOverride & { locked?: boolean })[],
   organization: unknown,
   format: (value: unknown) => string,
   same: (a: unknown, b: unknown) => boolean = (a, b) => a === b,
@@ -76,26 +89,23 @@ export function overrideRows(
     label: format(space.value),
     sameAsOrganization: same(space.value, organization),
     canReset: space.can_reset,
+    locked: space.locked === true,
   }));
 }
 
-/** The spaces « Rétablir partout » returns: the ones the caller may configure. */
-export function resettableIds(rows: readonly OverrideRow[]): string[] {
-  return rows.filter((row) => row.canReset).map((row) => row.id);
-}
-
 /**
- * The confirmation of « Rétablir partout »: the spaces it resets, named, then how many the caller
- * may only read, which keep their value.
+ * « Rétablir partout »: the spaces it resets (the ones the caller may configure), and its
+ * confirmation naming them, then counting the ones keeping their value: locked, or only read.
  */
-export function resetAllDescription(
+export function resetAll(
   t: TFunction,
   language: string,
   rows: readonly OverrideRow[],
   organization: string,
-): string {
+): { ids: string[]; description: string } {
   const reset = rows.filter((row) => row.canReset);
-  const kept = rows.length - reset.length;
+  const locked = rows.filter((row) => row.locked).length;
+  const readOnly = rows.length - reset.length - locked;
   const names = new Intl.ListFormat(language, { style: "long", type: "conjunction" }).format(
     reset.map((row) => row.name),
   );
@@ -105,17 +115,14 @@ export function resetAllDescription(
     names,
     value: organization,
   });
-  return kept === 0
-    ? lead
-    : `${lead} ${t("levelOverrides.resetAllKept", { ns: "settings", count: kept })}`;
-}
-
-/** The overrides of the connection block that still count: none once the organization blocks in every space. */
-export function spacesBlockingOnTheirOwn(
-  organizationBlocks: boolean,
-  spaces: readonly SpaceOverride[],
-): readonly SpaceOverride[] {
-  return organizationBlocks ? [] : spaces;
+  const kept = [
+    locked > 0 && t("levelOverrides.resetAllLocked", { ns: "settings", count: locked }),
+    readOnly > 0 && t("levelOverrides.resetAllKept", { ns: "settings", count: readOnly }),
+  ];
+  return {
+    ids: reset.map((row) => row.id),
+    description: [lead, ...kept].filter(Boolean).join(" "),
+  };
 }
 
 /**

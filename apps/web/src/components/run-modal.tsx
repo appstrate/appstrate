@@ -70,8 +70,8 @@ function RunModalForm({
 }
 
 /**
- * Resolved-model transparency line — mirrors the server's resolution
- * cascade (agent model setting, the space's else the organization's > org default) so the user sees which model
+ * Resolved-model transparency line — mirrors the server's resolution cascade (agent model
+ * setting, the space's else the organization's > org default) so the user sees which model
  * the run will use BEFORE triggering. The org default is resolved at run
  * creation, so a default changed mid-session silently applies to the next
  * run — this line makes that visible at trigger time. A stale agent pin

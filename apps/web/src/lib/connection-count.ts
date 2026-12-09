@@ -7,11 +7,11 @@
  * The account list (`GET /api/me/connections`) crosses every org and space of the caller, so the
  * count keeps the rows the server's `connectionInSpace` lets reach ONE OF those spaces
  * (`connection-reach.ts`): in the org, and either org-scoped or scoped to one of them, each
- * counted once. Every
- * row of that list is the caller's own, so a colleague's shared connection is never counted. One
- * rule of `usableInSpace` is not mirrored: an integration whose connection block is in force (the
- * space's or the organization's) in the row's space keeps only the rows shared into the space or
- * made in it, and the account list does not carry the flag. For such an integration the count can exceed what the connection picker offers.
+ * counted once. Every row of that list is the caller's own, so a colleague's shared connection is
+ * never counted. One rule of `usableInSpace` is not mirrored: an integration whose connection
+ * block is in force (the space's or the organization's) in the row's space keeps only the rows
+ * shared into the space or made in it, and the account list does not carry the flag. For such an
+ * integration the count can exceed what the connection picker offers.
  */
 
 interface CountableConnection {

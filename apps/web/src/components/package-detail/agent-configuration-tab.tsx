@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Fragment, type ComponentProps, type ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import { Globe } from "lucide-react";
 import { Checkbox } from "@appstrate/ui/components/checkbox";
 import { Label } from "@appstrate/ui/components/label";
-import { OptionSelect } from "@/components/app-ui/option-select";
+import type { SelectOption } from "@/components/app-ui/option-select";
 import { useSchemaFormLabels } from "../../hooks/use-schema-form-labels";
 import { useUploadClient } from "../../hooks/use-upload";
 import {
@@ -31,6 +30,7 @@ import { authorDefaults, getOrderedKeys, type SchemaWrapper } from "@appstrate/c
 import {
   formatInputValue,
   hasInputFields,
+  inputValuesPatch,
   sameInputValue,
   toggleInputLock,
 } from "../../lib/agent-input";
@@ -44,43 +44,35 @@ import { ErrorState } from "../page-states";
 import { SettingRow } from "../settings/setting-row";
 import { SaveFeedback } from "../settings/save-feedback";
 import { InputFieldRow } from "../settings/input-field-row";
+import { ReadOnlyValue, SelectOrText } from "../settings/select-or-text";
+import { levelNote } from "../settings/organization-value-note";
 import { ModelGenerationFields } from "../model-generation-fields";
 import {
   useOrgPackageSettings,
   useSettingLevel,
   useUpdateOrgPackageSettings,
 } from "../../hooks/use-org-package-settings";
-import { overridesNote } from "../settings/overrides-note";
-import { OrganizationValueNote } from "../settings/organization-value-note";
 import {
-  inheritedName,
   inheritedValue,
   inheritsGeneration,
   initialModelDraft,
   inheritOptionLabel,
-  organizationValueNote,
+  overridingModelName,
   spaceModelBody,
   orgModelBody,
   type SettingLevel,
   type SpaceOverride,
 } from "../../lib/setting-level";
 
-// ─── Read-only value ────────────────────────────────────────────────
+type OrgSettings = NonNullable<ReturnType<typeof useOrgPackageSettings>["data"]>;
 
-/** A select the reader may not write, read as the label of its chosen option, still named by its label. */
-function SelectOrText({
-  canWrite,
-  ...select
-}: ComponentProps<typeof OptionSelect> & { canWrite: boolean }) {
-  if (canWrite) return <OptionSelect {...select} />;
-  const chosen = [...(select.leading ?? []), ...select.options].find(
-    (option) => option.value === select.value,
-  );
-  return (
-    <p id={select.id} aria-labelledby={select["aria-labelledby"]} className="text-sm">
-      {chosen?.label ?? select.value}
-    </p>
-  );
+/** What every section is given by the tab: its level, and the organization's settings there. */
+interface LevelProps {
+  packageId: string;
+  level: SettingLevel;
+  canWrite: boolean;
+  /** Read at the organization's level only. */
+  organization: OrgSettings | undefined;
 }
 
 // ─── Input Settings Section ─────────────────────────────────────────
@@ -92,17 +84,14 @@ function SelectOrText({
  * organization's level holds values only, the locks being each space's.
  *
  * A space's halves are FULL replacements on the wire (`PUT .../input-settings` with
- * `{ values, locked_fields }`), and the organization's `values` replace its stored ones, which is
- * why the whole section saves at once rather than per field — a partial write would silently
- * clear the rest.
+ * `{ values, locked_fields }`), so the whole section saves at once; the organization's values go
+ * as a merge patch (`inputValuesPatch`).
  *
  * Values are validated server-side against `input.schema` with `required`
  * dropped, and the form mirrors that: leaving a required field empty here is
  * legitimate and means "ask it at launch". Locking a required field with
  * nothing behind it is the one refused combination (400
  * `locked_required_field_empty`), surfaced as a toast naming the field.
- *
- * Save sends the values and locks together after explicit confirmation.
  */
 function InputSettingsSection({
   packageId,
@@ -135,6 +124,7 @@ function InputSettingsSection({
   const upload = useUploadClient();
   const draft = useSettingDraft({ values: initialValues, locked_fields: initialLocked });
   const { values, locked_fields: locked } = draft.value;
+  const atOrg = level === "organization";
 
   const defaults = authorDefaults(wrapper.schema);
   const keys = getOrderedKeys(wrapper.schema, wrapper.property_order);
@@ -164,30 +154,21 @@ function InputSettingsSection({
             value={values[key]}
             authorDefault={defaults[key]}
             inherited={inherited[key]}
-            note={
-              level === "organization"
-                ? overridesNote({
-                    packageId,
-                    type: "agent",
-                    target: { setting: "value", field: key },
-                    overrides: overriding[key] ?? [],
-                    // A space leaving the field empty gets the organization's value, else the author's.
-                    organization: namedInput(t, initialValues[key] ?? defaults[key]),
-                    format: formatInputValue,
-                    same: sameInputValue,
-                  })
-                : spaceNote(
-                    organizationValueNote(t, {
-                      own: values[key],
-                      inherited: inherited[key],
-                      inheritedLabel: formatInputValue(inherited[key]),
-                      same: sameInputValue,
-                    }),
-                    canWrite ? () => setFieldValue(key, undefined) : undefined,
-                    pending,
-                  )
-            }
-            locked={level === "space" ? locked.includes(key) : undefined}
+            note={levelNote(t, level, {
+              packageId,
+              type: "agent",
+              target: { setting: "value", field: key },
+              overrides: overriding[key] ?? [],
+              value: atOrg ? initialValues[key] : values[key],
+              inherited: atOrg ? defaults[key] : inherited[key],
+              format: formatInputValue,
+              same: sameInputValue,
+              // A lock keeps the space's own value: the field is unlocked before it is reset.
+              onReset:
+                canWrite && !locked.includes(key) ? () => setFieldValue(key, undefined) : undefined,
+              pending,
+            })}
+            locked={atOrg ? undefined : locked.includes(key)}
             // A required field locks with a value only (400 `locked_required_field_empty`).
             lockable={
               !required.has(key) ||
@@ -209,8 +190,9 @@ function InputSettingsSection({
           onDiscard={draft.reset}
           onSave={async () => {
             const sent = draft.value;
-            if (level === "space") await saveSpace.mutateAsync(sent);
-            else await saveOrg.save({ values: sent.values });
+            if (atOrg) {
+              await saveOrg.save({ values: inputValuesPatch(draft.baseline.values, sent.values) });
+            } else await saveSpace.mutateAsync(sent);
             draft.accept(sent);
           }}
         />
@@ -239,11 +221,11 @@ function InputSettingRow({
   value: unknown;
   authorDefault: unknown;
   inherited: unknown;
-  /** Where the field stands against the other level: the overrides pill, or the organization's value. */
+  /** Where the field stands against the other level (`levelNote`). */
   note: ReactNode;
   /** Absent at the organization's level, where nothing is locked. */
   locked: boolean | undefined;
-  /** False for a required field nothing fills: it cannot be locked yet (a locked one can still be unlocked). */
+  /** False for a required field nothing fills: it cannot be locked yet (but can be unlocked). */
   lockable: boolean;
   disabled?: boolean;
   labels: ReturnType<typeof useSchemaFormLabels>;
@@ -310,35 +292,17 @@ function InputSettingRow({
   );
 }
 
-/** An input value with its name, « aucun défaut » when nothing holds one. */
-function namedInput(t: TFunction, value: unknown) {
-  return {
-    value,
-    label: inheritedName(t, value === undefined ? null : formatInputValue(value)),
-  };
-}
-
-/** A space's note against the organization (`organizationValueNote`) with « Rétablir »; null without one. */
-function spaceNote(text: string | null, onReset: (() => void) | undefined, disabled: boolean) {
-  return text && <OrganizationValueNote text={text} onReset={onReset} disabled={disabled} />;
-}
-
 // ─── Model Section ──────────────────────────────────────────────────
 
-function ModelSection({ packageId }: { packageId: string }) {
-  const { level, canWrite } = useSettingLevel("org-agents:configure");
+function ModelSection({ packageId, level, canWrite, organization }: LevelProps) {
   const atOrg = level === "organization";
   const { data: orgModels, isLoading: modelsLoading } = useModels();
   const space = useAgentModel(atOrg ? undefined : packageId);
-  const organization = useOrgPackageSettings(packageId, atOrg);
-  if (modelsLoading || space.isLoading || organization.isLoading) {
-    return <SettingsSkeleton rows={3} />;
-  }
-  if (organization.error) return <ErrorState error={organization.error} compact />;
+  if (modelsLoading || space.isLoading) return <SettingsSkeleton rows={3} />;
   const stored = atOrg
-    ? organization.data && {
-        modelId: organization.data.modelId,
-        generation: organization.data.generation_config,
+    ? organization && {
+        modelId: organization.modelId,
+        generation: organization.generation_config,
         organization: { modelId: null, generation: null },
       }
     : space.data;
@@ -356,7 +320,7 @@ function ModelSection({ packageId }: { packageId: string }) {
       initialGeneration={stored.generation ?? {}}
       organizationModelId={stored.organization.modelId}
       organizationGeneration={stored.organization.generation ?? {}}
-      overriding={atOrg ? (organization.data?.overrides.model ?? []) : []}
+      overriding={organization?.overrides.model ?? []}
     />
   );
 }
@@ -407,11 +371,10 @@ function ModelSectionEditor({
     orgModels.find((m) => m.is_default)?.id ?? null,
   );
   const inheritedModel = modelOf(inheritedId);
-  const inheritedLabel = inheritedId && (inheritedModel?.label ?? inheritedId);
-  const inheritLabel = inheritOptionLabel(t, level, inheritedLabel);
+  const modelName = (id: string) => modelOf(id)?.label ?? id;
+  const inheritLabel = inheritOptionLabel(t, level, inheritedId && modelName(inheritedId));
   const resolvedModel = modelId ? modelOf(modelId) : inheritedModel;
   const inherits = inheritsGeneration(level, modelId, organizationModelId);
-  const modelName = (id: string) => modelOf(id)?.label ?? id;
   const pick = (nextModelId: string | null) => {
     const nextModel = nextModelId ? modelOf(nextModelId) : inheritedModel;
     const nextGeneration = inheritsGeneration(level, nextModelId, organizationModelId)
@@ -419,8 +382,6 @@ function ModelSectionEditor({
       : reconcileModelGenerationSettings(generation, nextModel?.generation);
     draft.set({ modelId: nextModelId, generation: nextGeneration });
   };
-  // What a space following the organization runs: its stored model, else the default.
-  const organizationModel = initialModelId ?? inheritedId;
 
   return (
     <>
@@ -436,25 +397,17 @@ function ModelSectionEditor({
             )}
           </>
         }
-        note={
-          level === "organization"
-            ? overridesNote({
-                packageId,
-                type: "agent",
-                target: { setting: "model" },
-                overrides: overriding,
-                organization: {
-                  value: organizationModel,
-                  label: inheritedName(t, organizationModel && modelName(organizationModel)),
-                },
-                format: (value) => modelName(String(value)),
-              })
-            : spaceNote(
-                organizationValueNote(t, { own: modelId, inherited: inheritedId, inheritedLabel }),
-                canWrite ? () => pick(null) : undefined,
-                pending,
-              )
-        }
+        note={levelNote(t, level, {
+          packageId,
+          type: "agent",
+          target: { setting: "model" },
+          overrides: overriding,
+          value: level === "organization" ? initialModelId : modelId,
+          inherited: inheritedId,
+          format: (value) => overridingModelName(t, value, modelName),
+          onReset: canWrite ? () => pick(null) : undefined,
+          pending,
+        })}
       >
         {(labelId) =>
           canWrite ? (
@@ -466,16 +419,16 @@ function ModelSectionEditor({
               disabled={pending}
             />
           ) : (
-            <p aria-labelledby={labelId} className="text-sm">
+            <ReadOnlyValue labelledBy={labelId}>
               {modelId ? modelName(modelId) : inheritLabel}
-            </p>
+            </ReadOnlyValue>
           )
         }
       </SettingRow>
 
       <ModelGenerationFields
         model={resolvedModel}
-        // Inheriting, the space's own stays empty (the save sends none) and the organization's shows.
+        // Inheriting, the space's own stays empty (the save sends none); the organization's shows.
         value={inherits ? organizationGeneration : generation}
         disabled={!canWrite || pending || inherits}
         onChange={(nextGeneration) => {
@@ -500,7 +453,98 @@ function ModelSectionEditor({
   );
 }
 
-// ─── Proxy Section ──────────────────────────────────────────────────
+// ─── Proxy & Run Size: applied at once ──────────────────────────────
+
+const INHERIT = "__inherit__";
+const NO_OPTIONS: SelectOption[] = [];
+
+/**
+ * A setting applied as soon as it is picked (the proxy, the run size): its select, whose first
+ * option inherits, the note against the other level, and the write's feedback.
+ */
+function AppliedSettingRow<V extends string>({
+  packageId,
+  level,
+  canWrite,
+  setting,
+  label,
+  description,
+  overrides,
+  stored,
+  inherited,
+  name,
+  leading = NO_OPTIONS,
+  options,
+  space,
+  orgBody,
+}: Omit<LevelProps, "organization"> & {
+  setting: "proxy" | "run_size";
+  label: string;
+  description: ReactNode;
+  overrides: readonly SpaceOverride[];
+  stored: V | null;
+  /** What `null` takes: the default at the organization's level, the organization's in a space. */
+  inherited: V | null;
+  name: (value: V) => string;
+  /** Options after the inherit one, before `options`. */
+  leading?: SelectOption[];
+  options: SelectOption[];
+  /** The space's write. */
+  space: {
+    mutate: (value: V | null) => void;
+    isPending: boolean;
+    isSuccess: boolean;
+    isError: boolean;
+  };
+  orgBody: (
+    value: V | null,
+  ) => Parameters<ReturnType<typeof useUpdateOrgPackageSettings>["set"]>[0];
+}) {
+  const { t } = useTranslation(["agents"]);
+  const setOrg = useUpdateOrgPackageSettings(packageId, "agent");
+  const atOrg = level === "organization";
+  const mutation = atOrg ? setOrg : space;
+  const write = (value: V | null) => (atOrg ? setOrg.set(orgBody(value)) : space.mutate(value));
+  return (
+    <SettingRow
+      label={label}
+      description={description}
+      note={levelNote(t, level, {
+        packageId,
+        type: "agent",
+        target: { setting },
+        overrides,
+        value: stored,
+        inherited,
+        format: (value) => name(value as V),
+        onReset: canWrite ? () => write(null) : undefined,
+        pending: mutation.isPending,
+      })}
+      status={
+        <SaveFeedback
+          pending={mutation.isPending}
+          success={mutation.isSuccess}
+          error={mutation.isError}
+        />
+      }
+    >
+      {(labelId) => (
+        <SelectOrText
+          canWrite={canWrite}
+          aria-labelledby={labelId}
+          value={stored ?? INHERIT}
+          onValueChange={(v) => write(v === INHERIT ? null : (v as V))}
+          disabled={mutation.isPending}
+          leading={[
+            { value: INHERIT, label: inheritOptionLabel(t, level, inherited && name(inherited)) },
+            ...leading,
+          ]}
+          options={options}
+        />
+      )}
+    </SettingRow>
+  );
+}
 
 /** The organization has no proxy to route through: the button opens the proxy creation itself. */
 function NoProxyState() {
@@ -525,97 +569,41 @@ function NoProxyState() {
   );
 }
 
-const INHERIT = "__inherit__";
-
-function ProxySection({ packageId }: { packageId: string }) {
+function ProxySection(props: LevelProps) {
+  const { packageId, level, organization } = props;
   const { t } = useTranslation(["agents", "settings"]);
-  const { level, canWrite } = useSettingLevel("org-agents:configure");
   const atOrg = level === "organization";
   const { data: orgProxies, isLoading: orgProxiesLoading } = useProxies();
   const space = useAgentProxy(atOrg ? undefined : packageId);
-  const organization = useOrgPackageSettings(packageId, atOrg);
   const setAgentProxy = useSetAgentProxy(packageId);
-  const setOrgProxy = useUpdateOrgPackageSettings(packageId, "agent");
-  if (orgProxiesLoading || space.isLoading || organization.isLoading) {
-    return <SettingsSkeleton rows={1} />;
-  }
-  if (organization.error) return <ErrorState error={organization.error} compact />;
+  if (orgProxiesLoading || space.isLoading) return <SettingsSkeleton rows={1} />;
   if (!orgProxies) return null;
   if (orgProxies.length === 0) return <NoProxyState />;
-  const stored = atOrg ? organization.data : space.data;
+  const stored = atOrg ? organization : space.data;
   if (!stored) return null;
 
-  const proxyName = (id: string) =>
-    id === "none"
-      ? t("proxies.agent.none", { ns: "settings" })
-      : (orgProxies.find((p) => p.id === id)?.label ?? id);
-  const inherited = inheritedValue(
-    level,
-    space.data?.organization.proxyId ?? null,
-    orgProxies.find((p) => p.is_default && p.enabled)?.id ?? null,
-  );
-  const mutation = atOrg ? setOrgProxy : setAgentProxy;
-  const inheritedLabel = inherited && proxyName(inherited);
-  // What a space following the organization routes through: its stored proxy, else the default.
-  const organizationProxy = atOrg ? (stored.proxyId ?? inherited) : null;
-
+  const none = t("proxies.agent.none", { ns: "settings" });
   return (
-    <>
-      <SettingRow
-        label={t("detail.configuration.proxyRoute")}
-        description={t("detail.configuration.proxyDescription")}
-        note={
-          atOrg
-            ? overridesNote({
-                packageId,
-                type: "agent",
-                target: { setting: "proxy" },
-                overrides: organization.data?.overrides.proxy ?? [],
-                organization: {
-                  value: organizationProxy,
-                  label: inheritedName(t, organizationProxy && proxyName(organizationProxy)),
-                },
-                format: (value) => proxyName(String(value)),
-              })
-            : spaceNote(
-                organizationValueNote(t, { own: stored.proxyId, inherited, inheritedLabel }),
-                canWrite ? () => setAgentProxy.mutate(null) : undefined,
-                mutation.isPending,
-              )
-        }
-      >
-        {(labelId) => (
-          <SelectOrText
-            canWrite={canWrite}
-            aria-labelledby={labelId}
-            value={stored.proxyId ?? INHERIT}
-            onValueChange={(v) => {
-              const proxyId = v === INHERIT ? null : v;
-              if (atOrg) setOrgProxy.set({ proxyId });
-              else setAgentProxy.mutate(proxyId);
-            }}
-            disabled={mutation.isPending}
-            leading={[
-              {
-                value: INHERIT,
-                label: inheritOptionLabel(t, level, inheritedLabel),
-              },
-              { value: "none", label: t("proxies.agent.none", { ns: "settings" }) },
-            ]}
-            options={orgProxies.map((p) => ({ value: p.id, label: p.label }))}
-          />
-        )}
-      </SettingRow>
-      <SaveFeedback
-        pending={mutation.isPending}
-        success={mutation.isSuccess}
-        error={mutation.isError}
-      />
-    </>
+    <AppliedSettingRow
+      {...props}
+      setting="proxy"
+      label={t("detail.configuration.proxyRoute")}
+      description={t("detail.configuration.proxyDescription")}
+      overrides={organization?.overrides.proxy ?? []}
+      stored={stored.proxyId}
+      inherited={inheritedValue(
+        level,
+        space.data?.organization.proxyId ?? null,
+        orgProxies.find((p) => p.is_default && p.enabled)?.id ?? null,
+      )}
+      name={(id) => (id === "none" ? none : (orgProxies.find((p) => p.id === id)?.label ?? id))}
+      leading={[{ value: "none", label: none }]}
+      options={orgProxies.map((p) => ({ value: p.id, label: p.label }))}
+      space={setAgentProxy}
+      orgBody={(proxyId) => ({ proxyId })}
+    />
   );
 }
-
-// ─── Run Size Section ───────────────────────────────────────────────
 
 /** The size runs get for `size` stored: itself, or the largest the instance ceiling allows. */
 function heldUnderCeiling(
@@ -626,21 +614,19 @@ function heldUnderCeiling(
   return [...sizes].reverse().find((s) => s.allowed)?.size ?? size;
 }
 
-function RunSizeSection({ packageId }: { packageId: string }) {
+function RunSizeSection(props: LevelProps) {
+  const { packageId, level, organization } = props;
   const { t, i18n } = useTranslation(["agents"]);
-  const { level, canWrite } = useSettingLevel("org-agents:configure");
   const atOrg = level === "organization";
   // The sizes the instance offers, read in the working space at either level.
-  const { data: agentRunSize, isLoading } = useAgentRunSize(packageId);
-  const organization = useOrgPackageSettings(packageId, atOrg);
+  const { data: runSize, isLoading, error } = useAgentRunSize(packageId);
   const setAgentRunSize = useSetAgentRunSize(packageId);
-  const setOrgRunSize = useUpdateOrgPackageSettings(packageId, "agent");
-  if (isLoading || organization.isLoading) return <SettingsSkeleton rows={1} />;
-  if (organization.error) return <ErrorState error={organization.error} compact />;
-  if (!agentRunSize || (atOrg && !organization.data)) return null;
+  if (isLoading) return <SettingsSkeleton rows={1} />;
+  if (error) return <ErrorState error={error} compact />;
+  if (!runSize || (atOrg && !organization)) return null;
 
   const sizeLabel = (size: RunSize) => {
-    const entry = agentRunSize.sizes.find((s) => s.size === size);
+    const entry = runSize.sizes.find((s) => s.size === size);
     return entry
       ? t("detail.configuration.runSizeOption", {
           size: size.toUpperCase(),
@@ -649,25 +635,18 @@ function RunSizeSection({ packageId }: { packageId: string }) {
         })
       : size.toUpperCase();
   };
-  const stored = atOrg ? (organization.data?.run_size ?? null) : agentRunSize.run_size;
+  const stored = atOrg ? (organization?.run_size ?? null) : runSize.run_size;
   const effective = atOrg
-    ? stored && heldUnderCeiling(agentRunSize.sizes, stored)
-    : agentRunSize.effective_size;
-  // A stored size the instance ceiling lowers. With nothing stored, the inherit option already
-  // names the size runs really get.
+    ? stored && heldUnderCeiling(runSize.sizes, stored)
+    : runSize.effective_size;
+  // A stored size the instance ceiling lowers; the inherit option names the size runs get.
   const ceilinged = stored !== null && stored !== effective;
-  // With nothing stored in the space, runs get the effective size: the inherited one, ceiling applied.
-  const inherited =
-    !atOrg && stored === null
-      ? agentRunSize.effective_size
-      : inheritedValue(level, agentRunSize.organization.run_size, agentRunSize.default_size);
-  const mutation = atOrg ? setOrgRunSize : setAgentRunSize;
-  const inheritedLabel = inherited && sizeLabel(inherited);
-  // What a space following the organization gets: its stored size, else the default.
-  const organizationSize = atOrg ? (stored ?? inherited) : null;
+  const fallback = inheritedValue(level, runSize.organization.run_size, runSize.default_size);
 
   return (
-    <SettingRow
+    <AppliedSettingRow
+      {...props}
+      setting="run_size"
       label={t("detail.configuration.runSize")}
       description={
         <>
@@ -676,70 +655,30 @@ function RunSizeSection({ packageId }: { packageId: string }) {
               ? "detail.configuration.runSizeDescriptionOrganization"
               : "detail.configuration.runSizeDescription",
           )}
-          {!agentRunSize.applied && (
+          {!runSize.applied && (
             <span className="block" data-testid="agent-run-size-not-applied">
               {t("detail.configuration.runSizeNotApplied")}
             </span>
           )}
-          {agentRunSize.applied && ceilinged && effective && (
+          {runSize.applied && ceilinged && effective && (
             <span className="text-warning block" data-testid="agent-run-size-ceiling">
               {t("detail.configuration.runSizeCeiling", { size: effective.toUpperCase() })}
             </span>
           )}
         </>
       }
-      note={
-        atOrg
-          ? overridesNote({
-              packageId,
-              type: "agent",
-              target: { setting: "run_size" },
-              overrides: organization.data?.overrides.run_size ?? [],
-              organization: {
-                value: organizationSize,
-                label: inheritedName(t, organizationSize && sizeLabel(organizationSize)),
-              },
-              format: (value) => sizeLabel(value as RunSize),
-            })
-          : spaceNote(
-              organizationValueNote(t, { own: stored, inherited, inheritedLabel }),
-              canWrite ? () => setAgentRunSize.mutate(null) : undefined,
-              mutation.isPending,
-            )
-      }
-      status={
-        <SaveFeedback
-          pending={mutation.isPending}
-          success={mutation.isSuccess}
-          error={mutation.isError}
-        />
-      }
-    >
-      {(labelId) => (
-        <SelectOrText
-          canWrite={canWrite}
-          aria-labelledby={labelId}
-          value={stored ?? INHERIT}
-          onValueChange={(v) => {
-            const size = v === INHERIT ? null : (v as RunSize);
-            if (atOrg) setOrgRunSize.set({ run_size: size });
-            else setAgentRunSize.mutate(size);
-          }}
-          disabled={mutation.isPending}
-          leading={[
-            {
-              value: INHERIT,
-              label: inheritOptionLabel(t, level, inheritedLabel),
-            },
-          ]}
-          options={agentRunSize.sizes.map((s) => ({
-            value: s.size,
-            label: sizeLabel(s.size),
-            disabled: !s.allowed && s.size !== stored,
-          }))}
-        />
-      )}
-    </SettingRow>
+      overrides={organization?.overrides.run_size ?? []}
+      stored={stored}
+      inherited={fallback && heldUnderCeiling(runSize.sizes, fallback)}
+      name={sizeLabel}
+      options={runSize.sizes.map((s) => ({
+        value: s.size,
+        label: sizeLabel(s.size),
+        disabled: !s.allowed && s.size !== stored,
+      }))}
+      space={setAgentRunSize}
+      orgBody={(size) => ({ run_size: size })}
+    />
   );
 }
 
@@ -760,19 +699,26 @@ export function AgentConfigurationTab({
 }) {
   const { t } = useTranslation(["agents"]);
   const { data: detail } = usePackageDetail("agent", packageId);
-  const { level, canWrite } = useSettingLevel("org-agents:configure");
-  // Edited at the organization's level; in a space, the detail carries them as placeholders.
-  const organization = useOrgPackageSettings(
-    packageId,
-    level === "organization" && section === "inputs" && !isHistorical,
-  );
-
+  const { level, canWrite } = useSettingLevel("agent");
+  const atOrg = level === "organization";
   const wrapper = inputWrapperOverride ?? detail?.input;
   const showInputSettings = hasInputFields(wrapper);
+  // In a space, the detail and the space's reads carry the organization's values; at its level,
+  // the organization's read, for a section that edits it.
+  const readsOrganization = atOrg && (section !== "inputs" || (!isHistorical && showInputSettings));
+  const organization = useOrgPackageSettings(packageId, readsOrganization);
 
-  if (section === "model") return <ModelSection packageId={packageId} />;
-  if (section === "proxy") return <ProxySection packageId={packageId} />;
-  if (section === "size") return <RunSizeSection packageId={packageId} />;
+  if (readsOrganization && organization.isLoading) {
+    return <SettingsSkeleton rows={section === "model" || section === "inputs" ? 3 : 1} />;
+  }
+  if (readsOrganization && organization.error) {
+    return <ErrorState error={organization.error} compact />;
+  }
+  const orgSettings = readsOrganization ? organization.data : undefined;
+  const levelProps = { packageId, level, canWrite, organization: orgSettings };
+  if (section === "model") return <ModelSection {...levelProps} />;
+  if (section === "proxy") return <ProxySection {...levelProps} />;
+  if (section === "size") return <RunSizeSection {...levelProps} />;
 
   // section === "inputs" — a pinned version has no editable defaults: the
   // settings belong to the installation, not to the frozen bundle.
@@ -796,11 +742,7 @@ export function AgentConfigurationTab({
   if (!showInputSettings || !wrapper) {
     return <p className="text-muted-foreground text-sm">{t("detail.emptyConfig")}</p>;
   }
-  if (level === "organization") {
-    if (organization.isLoading) return <SettingsSkeleton rows={3} />;
-    if (organization.error) return <ErrorState error={organization.error} compact />;
-    if (!organization.data) return null;
-  }
+  if (atOrg && !orgSettings) return null;
 
   return (
     <InputSettingsSection
@@ -811,12 +753,10 @@ export function AgentConfigurationTab({
       level={level}
       canWrite={canWrite}
       wrapper={wrapper}
-      initialValues={
-        level === "organization" ? (organization.data?.values ?? {}) : detail.input.values
-      }
-      initialLocked={level === "organization" ? [] : detail.input.locked_fields}
-      inherited={level === "organization" ? {} : detail.input.organization.values}
-      overriding={level === "organization" ? (organization.data?.overrides.values ?? {}) : {}}
+      initialValues={orgSettings?.values ?? detail.input.values}
+      initialLocked={atOrg ? [] : detail.input.locked_fields}
+      inherited={atOrg ? {} : detail.input.organization.values}
+      overriding={orgSettings?.overrides.values ?? {}}
       isHistorical={isHistorical}
     />
   );

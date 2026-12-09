@@ -2,16 +2,18 @@
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { OptionSelect } from "@/components/app-ui/option-select";
 import { SaveFeedback } from "../settings/save-feedback";
+import { SelectOrText } from "../settings/select-or-text";
+import { levelNote } from "../settings/organization-value-note";
+import { SettingsSkeleton } from "../loading-skeletons";
+import { ErrorState } from "../page-states";
 import { useUpdateIntegrationSettings } from "../../hooks/use-integrations";
 import {
   useOrgPackageSettings,
   useSettingLevel,
   useUpdateOrgPackageSettings,
 } from "../../hooks/use-org-package-settings";
-import { spacesBlockingOnTheirOwn } from "../../lib/setting-level";
-import { overridesNote } from "../settings/overrides-note";
+import { setInEachSpace } from "../../lib/settings-section-href";
 import { OrgDefaultSection } from "./org-default-section";
 import { PinManagementSection } from "./pin-management-section";
 
@@ -35,21 +37,23 @@ export function AccessRulesSection({
   packageId: string;
   /** The working space's own block of members' own connections. */
   blocked: boolean;
+  /** The organization's, which the space cannot lift. */
   blockedByOrganization: boolean;
   existingOnly?: boolean;
   scopeSets?: ReactNode;
 }) {
   const { t } = useTranslation("settings");
-  const { level, canWrite } = useSettingLevel("org-integrations:configure");
+  const { level, canWrite } = useSettingLevel("integration");
+  const atOrg = level === "organization";
   return (
     <div className="flex flex-col gap-8" data-testid="access-rules-section">
-      {level === "organization" ? (
-        <OrgBlockToggle packageId={packageId} blocked={blockedByOrganization} canWrite={canWrite} />
+      {atOrg ? (
+        <OrgBlockToggle packageId={packageId} canWrite={canWrite} />
       ) : (
         <SpaceBlockToggle packageId={packageId} blocked={blocked} imposed={blockedByOrganization} />
       )}
       {scopeSets}
-      {level === "organization" ? (
+      {atOrg && setInEachSpace("integration", "access", canWrite) ? (
         <p className="text-muted-foreground text-sm" data-testid="connection-rules-per-space">
           {t("integration.config.connectionRulesPerSpace")}
         </p>
@@ -99,38 +103,34 @@ function SpaceBlockToggle({
  * The organization's block, read as text without `org-integrations:configure`. While it does not
  * block, the overrides pill holds the spaces blocking on their own.
  */
-function OrgBlockToggle({
-  packageId,
-  blocked,
-  canWrite,
-}: {
-  packageId: string;
-  blocked: boolean;
-  canWrite: boolean;
-}) {
+function OrgBlockToggle({ packageId, canWrite }: { packageId: string; canWrite: boolean }) {
   const { t } = useTranslation("settings");
   const update = useUpdateOrgPackageSettings(packageId, "integration");
   const settings = useOrgPackageSettings(packageId);
+  if (settings.isLoading) return <SettingsSkeleton rows={1} />;
+  if (settings.error) return <ErrorState error={settings.error} compact />;
+  if (!settings.data) return null;
+  const stored = settings.data.block_user_connections;
   const shown = update.isPending
-    ? (update.variables?.body.block_user_connections ?? blocked)
-    : blocked;
-  const spaces = spacesBlockingOnTheirOwn(
-    shown,
-    settings.data?.overrides.block_user_connections ?? [],
-  );
+    ? (update.variables?.body.block_user_connections ?? stored)
+    : stored;
   return (
     <BlockUserConnectionsField
       blocked={shown}
       imposed={false}
       canWrite={canWrite}
       mutation={update}
-      note={overridesNote({
+      note={levelNote(t, "organization", {
         packageId,
         type: "integration",
         target: { setting: "block_user_connections" },
-        overrides: spaces,
-        organization: { value: false, label: t("integration.admin.creation.members") },
-        format: () => t("integration.admin.creation.admins"),
+        // Once the organization blocks, theirs no longer counts.
+        overrides: shown ? [] : settings.data.overrides.block_user_connections,
+        value: shown,
+        inherited: false,
+        format: (value) =>
+          t(value ? "integration.admin.creation.admins" : "integration.admin.creation.members"),
+        summaryKey: "levelOverrides.blockedIn",
       })}
       onChange={(next) => update.set({ block_user_connections: next })}
     />
@@ -149,7 +149,7 @@ function BlockUserConnectionsField({
   /** The organization blocks them: the space's own choice no longer counts. */
   imposed: boolean;
   canWrite: boolean;
-  /** At the organization's level, the spaces blocking on their own (`overridesNote`). */
+  /** At the organization's level, the spaces blocking on their own (`levelNote`). */
   note?: ReactNode;
   mutation: { isPending: boolean; isSuccess: boolean; isError: boolean };
   onChange: (blocked: boolean) => void;
@@ -162,52 +162,41 @@ function BlockUserConnectionsField({
         label: t(`integration.admin.creation.${value}`),
       }));
   const value = imposed ? "organization" : blocked ? "admins" : "members";
-  const noteLine = note && (
-    <div className="mt-1.5" data-testid="block-user-connections-note">
-      {note}
-    </div>
-  );
   return (
     <div className="grid gap-6 md:grid-cols-2" data-testid="block-user-connections-section">
       <div className="min-w-0">
         <p id="account-creation-label" className="mb-3 text-sm font-medium">
           {t("integration.admin.creation.title")}
         </p>
-        {canWrite ? (
-          <>
-            <OptionSelect
-              value={value}
-              disabled={imposed || mutation.isPending}
-              onValueChange={(next) => onChange(next === "admins")}
-              aria-labelledby="account-creation-label"
-              aria-describedby={imposed ? "account-creation-imposed" : undefined}
-              data-testid="block-user-connections-toggle"
-              options={options}
-            />
-            {imposed && (
-              <p id="account-creation-imposed" className="text-muted-foreground mt-1.5 text-xs">
-                {t("integration.admin.creation.organizationHint")}
-              </p>
-            )}
-            {noteLine}
-            <div className="mt-1.5">
-              <SaveFeedback
-                pending={mutation.isPending}
-                success={mutation.isSuccess}
-                error={mutation.isError}
-              />
-            </div>
-          </>
-        ) : (
-          <p
-            className="text-sm"
-            aria-labelledby="account-creation-label"
-            data-testid="block-user-connections-toggle"
-          >
-            {options.find((option) => option.value === value)?.label}
+        <SelectOrText
+          canWrite={canWrite}
+          value={value}
+          disabled={imposed || mutation.isPending}
+          onValueChange={(next) => onChange(next === "admins")}
+          aria-labelledby="account-creation-label"
+          aria-describedby={imposed ? "account-creation-imposed" : undefined}
+          data-testid="block-user-connections-toggle"
+          options={options}
+        />
+        {imposed && (
+          <p id="account-creation-imposed" className="text-muted-foreground mt-1.5 text-xs">
+            {t("integration.admin.creation.organizationHint")}
           </p>
         )}
-        {!canWrite && noteLine}
+        {note && (
+          <div className="mt-1.5" data-testid="block-user-connections-note">
+            {note}
+          </div>
+        )}
+        {canWrite && (
+          <div className="mt-1.5">
+            <SaveFeedback
+              pending={mutation.isPending}
+              success={mutation.isSuccess}
+              error={mutation.isError}
+            />
+          </div>
+        )}
       </div>
     </div>
   );
