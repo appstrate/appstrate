@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The people a connection reaches under an access, from its audience (`GET …/audience`): the union
- * of the people of the team spaces the access reaches. Pure, so the share popover can say it for
- * the draft before it is saved.
+ * The people a connection reaches under an access, from its audience (`GET …/audience`). Each space
+ * gives its headcount and the people the owner may see there, and nothing ties a person of one
+ * space to a person of another: a total over several spaces is exact when every person is named
+ * or one space is reached, and otherwise an upper bound, said « jusqu'à N ». Pure, so the share
+ * popover can say it for the draft before it is saved.
  */
 
 import type { TFunction } from "i18next";
@@ -11,68 +13,68 @@ import type { components } from "../api/schema";
 import type { TeamReachAccess } from "./reach-axes";
 
 export type ConnectionAudience = components["schemas"]["ConnectionAudience"];
-type Person = ConnectionAudience["people"][number];
+type AudienceSpace = ConnectionAudience["spaces"][number];
+type Person = AudienceSpace["people"][number];
 
 /** Who an access hands the connection to, the owner excluded. */
 export interface AudienceSummary {
   /** The people the owner may see, by name. */
   named: Person[];
-  /** The people counted without a name. */
-  hidden: number;
+  /** How many people in all: exact, or an upper bound when `exact` is false. */
   total: number;
+  exact: boolean;
   /** A space open to the whole organization is reached: every member, present and future. */
   wholeOrg: boolean;
 }
 
+const NOBODY: AudienceSummary = { named: [], total: 0, exact: true, wholeOrg: false };
+
 const reaches = (access: TeamReachAccess, spaceId: string) =>
   access.all_team_spaces || access.space_ids.includes(spaceId);
-
-function summarize(audience: ConnectionAudience, ids: ReadonlySet<string>, wholeOrg: boolean) {
-  const named = audience.people.filter((person) => ids.has(person.id));
-  return { named, hidden: ids.size - named.length, total: ids.size, wholeOrg };
-}
-
-function reachedIds(audience: ConnectionAudience, access: TeamReachAccess): Set<string> {
-  return new Set(
-    audience.spaces
-      .filter((space) => reaches(access, space.id))
-      .flatMap((space) => space.member_ids),
-  );
-}
 
 /** The people `access` reaches. */
 export function reachedAudience(
   audience: ConnectionAudience,
   access: TeamReachAccess,
 ): AudienceSummary {
-  const wholeOrg = audience.spaces.some((space) => space.open && reaches(access, space.id));
-  return summarize(audience, reachedIds(audience, access), wholeOrg);
+  const reached = audience.spaces.filter((space) => reaches(access, space.id));
+  if (reached.some((space) => space.open)) return { ...NOBODY, wholeOrg: true };
+  const named = [
+    ...new Map(reached.flatMap((space) => space.people).map((p) => [p.id, p])).values(),
+  ].sort((a, b) => a.name.localeCompare(b.name));
+  const hidden = reached.reduce(
+    (sum, space) => sum + (space.member_count ?? 0) - space.people.length,
+    0,
+  );
+  const exact = hidden === 0 || reached.length === 1;
+  return { named, total: named.length + hidden, exact, wholeOrg: false };
 }
 
 /**
- * The people `before` reaches and `after` does not: a person in a space left keeps the connection
- * through another space `after` still reaches.
+ * The people `before` reaches and `after` does not. A person named before and not after is gone
+ * only when everyone `after` reaches is named: otherwise they may stay through another space.
  */
 export function audienceLeaving(
   audience: ConnectionAudience,
   before: TeamReachAccess,
   after: TeamReachAccess,
 ): AudienceSummary {
-  const kept = reachedIds(audience, after);
-  const leaving = new Set([...reachedIds(audience, before)].filter((id) => !kept.has(id)));
-  const wholeOrg =
-    audience.spaces.some((space) => space.open && reaches(before, space.id)) &&
-    !audience.spaces.some((space) => space.open && reaches(after, space.id));
-  return summarize(audience, leaving, wholeOrg);
-}
-
-/** How many people reach one space, and whether it is open to the whole organization. */
-export function spaceAudience(
-  audience: ConnectionAudience,
-  spaceId: string,
-): { count: number; open: boolean } | null {
-  const space = audience.spaces.find((entry) => entry.id === spaceId);
-  return space ? { count: space.member_ids.length, open: space.open } : null;
+  const had = reachedAudience(audience, before);
+  const keeps = reachedAudience(audience, after);
+  if (keeps.wholeOrg) return NOBODY;
+  if (had.wholeOrg) return had;
+  if (keeps.total === 0) return had;
+  const kept = new Set(keeps.named.map((person) => person.id));
+  const gone = had.named.filter((person) => !kept.has(person.id));
+  const hadHidden = had.total - had.named.length;
+  const allKeptNamed = keeps.total === keeps.named.length;
+  const total = gone.length + hadHidden;
+  return {
+    named: allKeptNamed ? gone : [],
+    total,
+    exact: total === 0 || (hadHidden === 0 && allKeptNamed),
+    wholeOrg: false,
+  };
 }
 
 /** The trigger's words: the whole organization, a number of people, or `whenEmpty`. */
@@ -83,7 +85,8 @@ export function audienceCountText(
 ): string {
   if (summary.wholeOrg) return t("integration.connection.audience.wholeOrg", { ns: "settings" });
   if (summary.total === 0) return whenEmpty;
-  return t("integration.connection.audience.people", { ns: "settings", count: summary.total });
+  const key = summary.exact ? "people" : "peopleUpTo";
+  return t(`integration.connection.audience.${key}`, { ns: "settings", count: summary.total });
 }
 
 /**
@@ -99,33 +102,39 @@ export function audienceNames(
   if (summary.named.length === 0) return null;
   const shown = summary.named.slice(0, max).map((person) => person.name);
   const others = summary.total - shown.length;
+  const key = summary.exact ? "others" : "othersUpTo";
   const items =
     others > 0
-      ? [...shown, t("integration.connection.audience.others", { ns: "settings", count: others })]
+      ? [...shown, t(`integration.connection.audience.${key}`, { ns: "settings", count: others })]
       : shown;
   return new Intl.ListFormat(lng, { style: "long", type: "conjunction" }).format(items);
 }
 
 /** One row's line in the picker: the whole organization, or how many others reach the space. */
-export function spaceAudienceText(t: TFunction, space: { count: number; open: boolean }): string {
+export function spaceAudienceText(t: TFunction, space: AudienceSpace): string {
   if (space.open) return t("integration.connection.audience.spaceOpen", { ns: "settings" });
-  if (space.count === 0) return t("integration.connection.audience.spaceEmpty", { ns: "settings" });
-  return t("integration.connection.audience.spaceMembers", { ns: "settings", count: space.count });
+  if (!space.member_count)
+    return t("integration.connection.audience.spaceEmpty", { ns: "settings" });
+  return t("integration.connection.audience.spaceMembers", {
+    ns: "settings",
+    count: space.member_count,
+  });
 }
 
-/** What a narrowing confirmation adds: who loses the connection, named when they may be. */
+/** What a narrowing confirmation adds: who loses the connection, named when that is certain. */
 export function audienceLeavingText(
   t: TFunction,
   lng: string,
   leaving: AudienceSummary,
 ): string | null {
+  if (leaving.wholeOrg)
+    return t("integration.connection.audience.leavingWholeOrg", { ns: "settings" });
   if (leaving.total === 0) return null;
+  const count = leaving.total;
+  if (!leaving.exact)
+    return t("integration.connection.audience.leavingUpTo", { ns: "settings", count });
   const names = audienceNames(t, lng, leaving);
   return names
-    ? t("integration.connection.audience.leavingNamed", {
-        ns: "settings",
-        count: leaving.total,
-        names,
-      })
-    : t("integration.connection.audience.leaving", { ns: "settings", count: leaving.total });
+    ? t("integration.connection.audience.leavingNamed", { ns: "settings", count, names })
+    : t("integration.connection.audience.leaving", { ns: "settings", count });
 }

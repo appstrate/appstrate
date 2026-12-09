@@ -30,7 +30,7 @@ export function AudienceStack({
   if (summary.total === 0) return null;
   const items: StackItem[] = [
     ...summary.named,
-    ...Array.from({ length: summary.hidden }, (_, index) => ({
+    ...Array.from({ length: summary.total - summary.named.length }, (_, index) => ({
       id: `hidden-${index}`,
       name: null,
     })),
@@ -74,10 +74,12 @@ export function AudienceLine({ summary, testId }: { summary: AudienceSummary; te
     ? t("integration.connection.audience.reachesWholeOrg")
     : summary.total === 0
       ? t("integration.connection.audience.reachesNobody")
-      : t("integration.connection.audience.reaches", { count: summary.total });
+      : t(`integration.connection.audience.${summary.exact ? "reaches" : "reachesUpTo"}`, {
+          count: summary.total,
+        });
   const names =
     audienceNames(t, i18n.resolvedLanguage ?? i18n.language, summary) ??
-    (summary.hidden > 0 ? t("integration.connection.audience.namesHidden") : null);
+    (summary.total > 0 ? t("integration.connection.audience.namesHidden") : null);
   return (
     <div className="flex items-start gap-2 border-t pt-3" data-testid={testId} aria-live="polite">
       <AudienceStack summary={summary} />

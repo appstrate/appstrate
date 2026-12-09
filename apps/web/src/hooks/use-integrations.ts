@@ -11,7 +11,6 @@ import {
   useQuery,
   useQueryClient,
   type QueryClient,
-  type QueryFunction,
 } from "@tanstack/react-query";
 import type {
   ConsumingAgentSummary,
@@ -27,7 +26,6 @@ import { splitPackageRef } from "../lib/package-paths";
 import { connectionChoiceBody } from "../lib/integration-server-sync";
 import { clientListsLoading } from "../lib/integration-client-choice";
 import type { ReachAccess, TeamReachAccess } from "../lib/reach-axes";
-import type { ConnectionAudience } from "../lib/connection-audience";
 
 // Spec-pinned: the generated response shape verbatim (a rename/removal of any non-`manifest`
 // field breaks compilation), narrowing only the freeform AFPS `manifest` to IntegrationManifestView.
@@ -933,23 +931,20 @@ export function useConnectionAudience(
   enabled: boolean,
 ) {
   const header = scopeHeader(door.orgId, door.spaceId);
-  // Two paths, one shape: the key of each door's own typed query, so a write invalidating either
-  // path reaches it.
-  const { queryKey, queryFn } = door.packageId
-    ? $api.queryOptions(
-        "get",
-        "/api/integrations/{packageId}/connections/{connectionId}/audience",
-        { params: { path: { packageId: door.packageId, connectionId }, header } },
-      )
-    : $api.queryOptions("get", "/api/me/connections/{connectionId}/audience", {
-        params: { path: { connectionId }, header: { "X-Org-Id": header["X-Org-Id"] } },
-      });
-  return useQuery<ConnectionAudience>({
-    queryKey,
-    queryFn: queryFn as QueryFunction<ConnectionAudience>,
-    enabled,
-    staleTime: 60_000,
-  });
+  // One query per door: literal paths keep the client typed.
+  const viaSpace = $api.useQuery(
+    "get",
+    "/api/integrations/{packageId}/connections/{connectionId}/audience",
+    { params: { path: { packageId: door.packageId ?? "", connectionId }, header } },
+    { enabled: enabled && !!door.packageId, staleTime: 60_000 },
+  );
+  const viaAccount = $api.useQuery(
+    "get",
+    "/api/me/connections/{connectionId}/audience",
+    { params: { path: { connectionId }, header: { "X-Org-Id": header["X-Org-Id"] } } },
+    { enabled: enabled && !door.packageId, staleTime: 60_000 },
+  );
+  return door.packageId ? viaSpace : viaAccount;
 }
 
 /** Replaces a connection's whole access through a space's door (`packageId` set) or the account's. */

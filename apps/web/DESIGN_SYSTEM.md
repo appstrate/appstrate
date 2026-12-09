@@ -479,17 +479,22 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   reached (`accessAfterAxis`), so nothing is lost until unticked. A save that takes the connection
   away from a space is confirmed first (`useNarrowingGate`: `ReachNarrowingConfirm` names the
   spaces, and a sentence says that the schedules using it there are disabled). A refused save
-  (`connection_pinned`) keeps the popover and its draft open and shows the refusal beneath the picker. The trigger summarises the reach in people once the owner's audience is read
-  (`GET …/connections/{connectionId}/audience`, `lib/connection-audience.ts`): their stacked avatars
-  (`AudienceStack`, a `TileStack` of round `IdentityTile`s, two at most, an anonymous tile for each
-  person the owner may not see by name) and « N personnes », or « Toute l'organisation » alone, with
-  no faces, when an open space is reached, « Vous uniquement » when it reaches nobody; `reachSummaryText` (« Tous les espaces
-  d'équipe », « N espaces d'équipe ») stands in while the audience is read. In the popover each
-  space says whom it holds besides the owner (« N autres membres », « Tous les membres de l'organisation »), and
+  (`connection_pinned`) keeps the popover and its draft open and shows the refusal beneath the
+  picker. The trigger summarises the reach in people once the owner's audience is read
+  (`GET …/connections/{connectionId}/audience`, `lib/connection-audience.ts`): their stacked
+  avatars (`AudienceStack`, a `TileStack` of round `IdentityTile`s, two at most, an anonymous tile
+  for each person the owner may not see by name) and « N personnes », or « Toute l'organisation »
+  alone, with no faces, when an open space is reached, « Vous uniquement » when it reaches nobody;
+  `reachSummaryText` (« Tous les espaces d'équipe », « N espaces d'équipe ») stands in while the
+  audience is read. Each space gives its headcount and names, in that space alone, the people its
+  member list would show the owner: nothing ties a person of one space to a person of another, so
+  a total over several spaces is exact only when everyone is named or one space is reached, and
+  otherwise an upper bound, « Jusqu'à N personnes ». In the popover each space says whom it holds
+  besides the owner (« N autres membres », « Tous les membres de l'organisation »), and
   `AudienceLine`, under the list, says whom the DRAFT reaches and names the first of them; the
-  narrowing confirmation adds who loses it (`audienceLeaving`: a person still reached through
-  another space keeps it). The audience is read when the popover opens, or at once for a
-  connection shared anywhere, never for one that reaches nobody. Packages and OAuth clients keep
+  narrowing confirmation adds who loses it (`audienceLeaving`), naming them only when that is
+  certain. The audience is read when the popover opens, or at once for a connection shared
+  anywhere, never for one that reaches nobody. Packages and OAuth clients keep
   their reach in spaces: neither hands anyone something of the owner's. Only an
   organization administrator owning an org-scoped connection may choose the axis. Sharing targets only team
   spaces; personal spaces are excluded from the picker and refused by the backend.

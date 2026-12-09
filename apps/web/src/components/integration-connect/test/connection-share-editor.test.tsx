@@ -296,15 +296,13 @@ describe("ConnectionAccessForm — the owner's draft", () => {
 });
 
 describe("ConnectionAccessForm — the people the draft reaches", () => {
+  const alice = { id: "u_alice", name: "Alice" };
+  const bob = { id: "u_bob", name: "Bob" };
   const AUDIENCE = {
     object: "connection_audience" as const,
     spaces: [
-      { id: HERE, open: true, member_ids: ["u_alice", "hidden_1"] },
-      { id: "spc_other", open: false, member_ids: ["u_alice", "u_bob", "hidden_2"] },
-    ],
-    people: [
-      { id: "u_alice", name: "Alice" },
-      { id: "u_bob", name: "Bob" },
+      { id: HERE, open: true, member_count: null, people: [] },
+      { id: "spc_other", open: false, member_count: 3, people: [alice, bob] },
     ],
   };
   const html = (draft: TeamReachAccess, audience?: typeof AUDIENCE) =>
@@ -340,7 +338,7 @@ describe("ConnectionAccessForm — the people the draft reaches", () => {
       "Accessible à toute l'organisation",
     );
     expect(html({ all_team_spaces: false, space_ids: [] }, AUDIENCE)).toContain(
-      "Vous seul y avez accès",
+      "Accessible à vous uniquement",
     );
   });
 

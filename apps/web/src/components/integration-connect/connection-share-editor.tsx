@@ -18,7 +18,6 @@ import {
   audienceLeaving,
   audienceLeavingText,
   reachedAudience,
-  spaceAudience,
   spaceAudienceText,
   type ConnectionAudience,
 } from "../../lib/connection-audience";
@@ -314,7 +313,7 @@ export function ConnectionAccessForm({
           rows: targets.map((space) => {
             // Under the axis the connection is shared there whatever the owner may add.
             const refused = !draft.all_team_spaces && refusedOf(space.id);
-            const people = audience && spaceAudience(audience, space.id);
+            const people = audience?.spaces.find((entry) => entry.id === space.id);
             const lines = [
               people && spaceAudienceText(t, people),
               refused && t("integration.connection.share.notShareable"),

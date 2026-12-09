@@ -8,7 +8,7 @@ import {
   audienceNames,
   audienceLeaving,
   reachedAudience,
-  spaceAudience,
+  spaceAudienceText,
   type ConnectionAudience,
 } from "../connection-audience.ts";
 
@@ -16,16 +16,17 @@ await i18nReady;
 await i18n.changeLanguage("fr");
 const t = i18n.t.bind(i18n);
 
+const alice = { id: "u_alice", name: "Alice" };
+const bob = { id: "u_bob", name: "Bob" };
+
+// Design: everyone named in Design; Finance names Alice and hides one; Ops names nobody.
 const audience: ConnectionAudience = {
   object: "connection_audience",
   spaces: [
-    { id: "spc_general", open: true, member_ids: ["u_alice", "u_bob", "hidden_1"] },
-    { id: "spc_finance", open: false, member_ids: ["u_alice", "hidden_2"] },
-    { id: "spc_ops", open: false, member_ids: ["hidden_1"] },
-  ],
-  people: [
-    { id: "u_alice", name: "Alice" },
-    { id: "u_bob", name: "Bob" },
+    { id: "spc_general", open: true, member_count: null, people: [] },
+    { id: "spc_design", open: false, member_count: 2, people: [alice, bob] },
+    { id: "spc_finance", open: false, member_count: 2, people: [alice] },
+    { id: "spc_ops", open: false, member_count: 3, people: [] },
   ],
 };
 
@@ -36,81 +37,125 @@ describe("reachedAudience", () => {
   it("reaches nobody without a space", () => {
     expect(reachedAudience(audience, chosen())).toEqual({
       named: [],
-      hidden: 0,
       total: 0,
+      exact: true,
       wholeOrg: false,
     });
   });
 
-  it("counts a person reaching two chosen spaces once, named or not", () => {
-    expect(reachedAudience(audience, chosen("spc_finance", "spc_ops"))).toEqual({
-      named: [{ id: "u_alice", name: "Alice" }],
-      hidden: 2,
+  it("is exact for one space, named or not", () => {
+    expect(reachedAudience(audience, chosen("spc_ops"))).toEqual({
+      named: [],
       total: 3,
+      exact: true,
       wholeOrg: false,
     });
   });
 
-  it("says the whole organization when an open space is reached, and every space under the axis", () => {
-    const summary = reachedAudience(audience, all);
-    expect(summary.wholeOrg).toBe(true);
-    expect(summary.total).toBe(4);
-    expect(summary.named.map((person) => person.name)).toEqual(["Alice", "Bob"]);
+  it("counts a named person once across spaces, and is exact when everyone is named", () => {
+    expect(reachedAudience(audience, chosen("spc_design"))).toMatchObject({
+      total: 2,
+      exact: true,
+    });
+    const summary = reachedAudience(audience, chosen("spc_design", "spc_finance"));
+    expect(summary.named).toEqual([alice, bob]);
+    // Finance's hidden person may be Bob: nothing ties them, so 3 is an upper bound.
+    expect(summary).toMatchObject({ total: 3, exact: false });
+  });
+
+  it("reaches every space under the axis, and says the whole organization for an open space", () => {
+    expect(reachedAudience(audience, { all_team_spaces: true, space_ids: [] }).wholeOrg).toBe(true);
+    const noOpen = { ...audience, spaces: audience.spaces.filter((s) => !s.open) };
+    expect(reachedAudience(noOpen, all)).toMatchObject({ total: 2 + 1 + 3, exact: false });
     expect(reachedAudience(audience, chosen("spc_general")).wholeOrg).toBe(true);
   });
 });
 
 describe("audienceLeaving", () => {
-  it("leaves out whoever keeps the connection through another space", () => {
-    // Alice is in General too, hidden_1 in Ops: only hidden_2 loses it.
-    const leaving = audienceLeaving(
+  it("is everyone it had when it reaches nobody after", () => {
+    expect(audienceLeaving(audience, chosen("spc_ops"), chosen())).toMatchObject({
+      total: 3,
+      exact: true,
+    });
+  });
+
+  it("names who leaves only when everyone it keeps is named", () => {
+    const kept = audienceLeaving(
       audience,
-      chosen("spc_general", "spc_finance"),
-      chosen("spc_general"),
+      chosen("spc_design", "spc_finance"),
+      chosen("spc_design"),
     );
-    expect(leaving).toEqual({ named: [], hidden: 1, total: 1, wholeOrg: false });
+    // Finance's hidden person may be Bob, who stays through Design, or someone who leaves.
+    expect(kept).toMatchObject({ named: [], total: 1, exact: false });
+    const certain = audienceLeaving(audience, chosen("spc_design"), chosen("spc_finance"));
+    expect(certain).toMatchObject({ total: 1, exact: false });
+    // Bob is gone from Design but may be Finance's hidden person: he is not named.
+    expect(certain.named).toEqual([]);
+    expect(
+      audienceLeaving(
+        { ...audience, spaces: [audience.spaces[1]!, { ...audience.spaces[2]!, member_count: 1 }] },
+        chosen("spc_design"),
+        chosen("spc_finance"),
+      ),
+    ).toEqual({ named: [bob], total: 1, exact: true, wholeOrg: false });
   });
 
-  it("names who loses it and says when the whole organization stops reaching it", () => {
-    const leaving = audienceLeaving(audience, all, chosen("spc_ops"));
-    expect(leaving.named.map((person) => person.id)).toEqual(["u_alice", "u_bob"]);
-    expect(leaving.hidden).toBe(1);
-    expect(leaving.wholeOrg).toBe(true);
-  });
-});
-
-describe("spaceAudience", () => {
-  it("counts one space's people, and is null for a space the audience does not hold", () => {
-    expect(spaceAudience(audience, "spc_general")).toEqual({ count: 3, open: true });
-    expect(spaceAudience(audience, "spc_unknown")).toBeNull();
+  it("says when the whole organization stops reaching it, and nothing while an open space keeps it", () => {
+    expect(audienceLeaving(audience, chosen("spc_general"), chosen("spc_ops")).wholeOrg).toBe(true);
+    expect(
+      audienceLeaving(audience, chosen("spc_general", "spc_ops"), chosen("spc_general")),
+    ).toMatchObject({
+      total: 0,
+      wholeOrg: false,
+    });
   });
 });
 
 describe("the words", () => {
-  it("names the first people then counts the others, in the reader's language", () => {
-    const summary = reachedAudience(audience, all);
-    expect(audienceNames(t, "fr", summary)).toBe("Alice, Bob et 2 autres");
-    expect(audienceNames(t, "fr", summary, 1)).toBe("Alice et 3 autres");
+  it("names the first people then counts the others, « jusqu'à » for an upper bound", () => {
+    const exact = reachedAudience(audience, chosen("spc_finance"));
+    expect(audienceNames(t, "fr", exact)).toBe("Alice et 1 autre");
+    const bound = reachedAudience(audience, chosen("spc_design", "spc_finance"));
+    expect(audienceNames(t, "fr", bound, 1)).toBe("Alice et jusqu'à 2 autres");
     expect(audienceNames(t, "fr", reachedAudience(audience, chosen("spc_ops")))).toBeNull();
   });
 
   it("says the trigger's count, the whole organization, or the caller's empty words", () => {
-    expect(audienceCountText(t, reachedAudience(audience, chosen("spc_finance")), "x")).toBe(
-      "2 personnes",
+    expect(audienceCountText(t, reachedAudience(audience, chosen("spc_ops")), "x")).toBe(
+      "3 personnes",
     );
+    expect(
+      audienceCountText(t, reachedAudience(audience, chosen("spc_design", "spc_finance")), "x"),
+    ).toBe("Jusqu'à 3 personnes");
     expect(audienceCountText(t, reachedAudience(audience, all), "x")).toBe("Toute l'organisation");
     expect(audienceCountText(t, reachedAudience(audience, chosen()), "Vous uniquement")).toBe(
       "Vous uniquement",
     );
   });
 
-  it("says who loses access, by name when they may be named, and nothing when nobody does", () => {
+  it("says each space's people", () => {
+    const [general, design] = audience.spaces;
+    expect(spaceAudienceText(t, general!)).toBe("Tous les membres de l'organisation");
+    expect(spaceAudienceText(t, design!)).toBe("2 autres membres");
+    expect(spaceAudienceText(t, { ...design!, member_count: 0, people: [] })).toBe(
+      "Aucun autre membre",
+    );
+  });
+
+  it("says who loses access: by name when certain, « jusqu'à » otherwise, nothing when nobody", () => {
     expect(
       audienceLeavingText(t, "fr", audienceLeaving(audience, chosen("spc_finance"), chosen())),
     ).toBe("2 personnes perdront l'accès : Alice et 1 autre.");
     expect(
-      audienceLeavingText(t, "fr", audienceLeaving(audience, chosen("spc_ops"), chosen())),
-    ).toBe("1 personne perdra l'accès.");
+      audienceLeavingText(
+        t,
+        "fr",
+        audienceLeaving(audience, chosen("spc_design", "spc_finance"), chosen("spc_design")),
+      ),
+    ).toBe("Jusqu'à 1 personne perdra l'accès.");
+    expect(
+      audienceLeavingText(t, "fr", audienceLeaving(audience, chosen("spc_general"), chosen())),
+    ).toBe("Elle ne sera plus accessible à toute l'organisation.");
     expect(
       audienceLeavingText(
         t,
