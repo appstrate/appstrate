@@ -51,8 +51,6 @@ interface ReachModes {
   allHelp: string;
   /** The reader may not turn « Toute l'organisation » on or off: it stays where it stands. */
   allLocked?: boolean;
-  /** The list stays under « Toute l'organisation »: each space there keeps a switch of its own. */
-  rowsUnderAll?: boolean;
 }
 
 interface ReachTeam {
@@ -135,7 +133,7 @@ export function ReachEditor({
   // still stands as `own`, the list stays open. A subject with no reach of its own is never there.
   const [picked, setPicked] = useState(modes?.value === "chosen");
   const mode = modes && (modes.value === "own" && (picked || !modes.own) ? "chosen" : modes.value);
-  const listed = !mode || mode === "chosen" || (mode === "all" && !!modes?.rowsUnderAll);
+  const listed = !mode || mode === "chosen";
   const needle = listed ? query.trim().toLocaleLowerCase() : "";
   // The owner row stays whatever the mode or the query: the subject always reaches it.
   const shown = rows.filter(

@@ -85,10 +85,6 @@ describe("ReachEditor team modes", () => {
     }
   });
 
-  it("keeps the list under « Toute l'organisation » for a caller whose spaces each keep a switch", () => {
-    expect(html(withModes({ value: "all", rowsUnderAll: true }))).toContain(id("spc_studio"));
-  });
-
   it("reports each mode picked; the caller's save confirms", () => {
     const changes: string[] = [];
     const draft = controls(withModes({ onChange: (mode) => changes.push(mode) }));
@@ -253,21 +249,6 @@ describe("ReachEditor owner row", () => {
       expect(keys).not.toContain("pick-search");
       expect(keys).not.toContain("pick-empty");
     }
-  });
-
-  it("opens the list under « Toute l'organisation » for a caller that keeps it, with its search", () => {
-    const keys = [
-      ...controls(withModes({ value: "all", rowsUnderAll: true }, { rows: many })).keys(),
-    ];
-    expect(keys.filter((key) => /^pick-s\d|^pick-spc/.test(key))).toEqual([
-      "pick-spc_home",
-      ...many.slice(1).map((row) => `pick-${row.space.id}`),
-    ]);
-    expect(keys).toContain("pick-search");
-    expect(keys).not.toContain("pick-empty");
-    expect(html(withModes({ value: "all", rowsUnderAll: true }, { rows: [] }))).toContain(
-      t("reach.team.none"),
-    );
   });
 
   it("is no empty list on its own", () => {

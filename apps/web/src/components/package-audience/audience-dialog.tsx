@@ -29,7 +29,7 @@ import { errorMessage } from "../../lib/mutation-error";
 import { isOwnPersonalSpace } from "../../lib/own-personal-space";
 import { grantsRoute } from "../../lib/route-access";
 import { isSpaceEnterable } from "../../lib/space-lists";
-import { audiencePlan, homeOnlyEdits, type AudienceInput } from "../../lib/audience-spaces";
+import { audiencePlan, homeOnlyUnticks, type AudienceInput } from "../../lib/audience-spaces";
 import { NO_ACCESS, type ReachAxes } from "../../lib/reach-axes";
 import { AudienceReach } from "./audience-reach";
 import { useAudienceSave, type OfferedClosure } from "./use-audience-save";
@@ -89,14 +89,12 @@ export function PackageAudienceDialog({
   const [ticks, setTicks] = useState<Record<string, boolean>>(() =>
     activation ? { [activation.spaceId]: true } : {},
   );
-  /** The placements the reader marked « Retirer »; the save asks before applying them. */
-  const [removals, setRemovals] = useState<ReadonlySet<string>>(() => new Set());
   const [needsVersion, setNeedsVersion] = useState(false);
   const [closure, setClosure] = useState<OfferedClosure | null>(null);
 
   const listed = new Map((listing.data ?? []).map((entry) => [entry.id, entry]));
   const workingEntry = activation && listed.get(activation.spaceId);
-  const planOf = (input: Pick<AudienceInput, "choice" | "ticks" | "removals">) =>
+  const planOf = (input: Pick<AudienceInput, "choice" | "ticks">) =>
     loaded &&
     audiencePlan(loaded, targets, {
       ...input,
@@ -106,9 +104,9 @@ export function PackageAudienceDialog({
         personal: !!workingEntry && isOwnPersonalSpace(workingEntry),
       },
     });
-  const plan = planOf({ choice, ticks, removals });
+  const plan = planOf({ choice, ticks });
 
-  const draft = useMemo(() => ({ choice, ticks, removals }), [choice, ticks, removals]);
+  const draft = useMemo(() => ({ choice, ticks }), [choice, ticks]);
   const submit = async () => {
     if (!plan) return;
     setNeedsVersion(false);
@@ -226,28 +224,19 @@ export function PackageAudienceDialog({
                 const axes = { ...plan.chosen, all_team_spaces: mode === "all" };
                 setChoice(axes);
                 if (mode !== "own") return;
-                // Judged once the axis is off: what it held through the offer stays until removed.
-                const left = planOf({ choice: axes, ticks, removals });
+                // Judged once the axis is off: what it held through the offer stays until unticked.
+                const left = planOf({ choice: axes, ticks });
                 if (!left) return;
-                const edits = homeOnlyEdits(left.rows);
-                setRemovals((prev) => new Set([...prev, ...edits.removals]));
                 setTicks((prev) => ({
                   ...prev,
-                  ...Object.fromEntries(edits.offs.map((spaceId) => [spaceId, false])),
+                  ...Object.fromEntries(
+                    homeOnlyUnticks(left.rows).map((spaceId) => [spaceId, false]),
+                  ),
                 }));
               }}
               onToggle={(spaceId, active) => {
                 edit();
                 setTicks((prev) => ({ ...prev, [spaceId]: active }));
-              }}
-              onMarkRemoval={(spaceId, marked) => {
-                edit();
-                setRemovals((prev) => {
-                  const next = new Set(prev);
-                  if (marked) next.add(spaceId);
-                  else next.delete(spaceId);
-                  return next;
-                });
               }}
             />
             {needsVersion && (

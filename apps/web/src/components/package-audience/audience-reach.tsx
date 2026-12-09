@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // « Accès » on the shared reach editor: the team spaces in three modes (its home alone, the whole
-// organization, the chosen ones) and, per team space, the checkbox
-// with the note that says what the tick cannot (waiting for members, removed on save, locked,
-// what an agent misses). The home is its section's first row: who edits the package, and the
-// link to the home's members.
+// organization, the chosen ones). Under the chosen ones a team space's checkbox is its access,
+// with the note that says what the tick cannot (switched off there, waiting for members, removed on
+// save, locked, what an agent misses); the whole organization lists none, naming the spaces that
+// switched it off. The home is its section's first row: who edits the package, and the link to the
+// home's members.
 
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { PackageType } from "@appstrate/core/validation";
-import { Button } from "@appstrate/ui/components/button";
 import { HereBadge } from "../here-badge";
 import { ReachEditor } from "../reach-editor";
 import type { SpaceListed } from "../space-name";
@@ -20,6 +20,7 @@ import { homeOwnerKind } from "../../lib/package-owner";
 import { isOwnPersonalSpace } from "../../lib/own-personal-space";
 import { ACTIVATION_REFUSAL_KEY } from "../../lib/catalogue-gates";
 import {
+  homeOnlyBlocked,
   packageMode,
   runs,
   type AudiencePlan,
@@ -49,9 +50,8 @@ export function AudienceReach({
   hint,
   onModeChange,
   onToggle,
-  onMarkRemoval,
 }: {
-  plan: Pick<AudiencePlan, "rows" | "chosen" | "switchedOff" | "offerShown" | "homeRuns">;
+  plan: Pick<AudiencePlan, "rows" | "chosen" | "switchedOff" | "offerShown">;
   /** The package's type: its notes agree in gender with it. */
   type: PackageType;
   /** Absent when the listing lacks the home: its row, if any, then says nothing of who edits. */
@@ -66,8 +66,6 @@ export function AudienceReach({
   /** « {home} uniquement », « Toute l'organisation » or « Espaces choisis » picked. */
   onModeChange: (mode: ReachMode) => void;
   onToggle: (spaceId: string, active: boolean) => void;
-  /** Marks (`true`) or unmarks a removable placement for removal at save. */
-  onMarkRemoval: (spaceId: string, marked: boolean) => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const kind = home && homeOwnerKind(home);
@@ -88,16 +86,19 @@ export function AudienceReach({
     const refusal = row.refusal ? t(ACTIVATION_REFUSAL_KEY[row.refusal], { ns: "common" }) : null;
     if (row.after === "awaitingMembers") return t("audience.space.awaitingMembers");
     if (row.write === "remove") return t("audience.space.removedOnSave", { context: type });
+    if (row.checked && row.after === "off")
+      return t("audience.space.switchedOff", { context: type });
     return refusal ?? (runs(row.after) ? (hint?.(row.id) ?? null) : null);
   };
-  // A space the reader can neither switch off nor remove keeps the package beyond its home.
-  const stuck =
-    !plan.chosen.all_team_spaces &&
-    plan.rows.some((row) => !row.home && row.checked && !row.verb && !row.removable);
+  // A space the reader may not untick keeps the package beyond its home.
+  const stuck = !plan.chosen.all_team_spaces && homeOnlyBlocked(plan.rows);
   const allHelp = [
     t("audience.teams.allSummary", { context: type }),
-    plan.switchedOff > 0 &&
-      t("audience.teams.switchedOff", { count: plan.switchedOff, context: type }),
+    plan.switchedOff.length > 0 &&
+      t("audience.teams.switchedOffIn", {
+        spaces: plan.switchedOff.map((row) => spaceLabel(row, t)).join(", "),
+        context: type,
+      }),
   ]
     .filter(Boolean)
     .join(" ");
@@ -115,8 +116,6 @@ export function AudienceReach({
               },
               allHelp,
               allLocked: !offerEditable,
-              // Each space keeps its own switch under the offer.
-              rowsUnderAll: true,
             }
           : undefined,
         disabled,
@@ -128,7 +127,7 @@ export function AudienceReach({
             ? [
                 {
                   space: home,
-                  checked: plan.homeRuns,
+                  checked: true,
                   disabled: true,
                   owner: true,
                   description: whoEdits,
@@ -136,12 +135,11 @@ export function AudienceReach({
               ]
             : []),
           ...plan.rows.map((row) => {
-            const removing = row.write === "remove";
             const note = noteOf(row);
             return {
               space: row,
               checked: row.checked,
-              disabled: !row.verb || removing,
+              disabled: !row.verb,
               owner: row.home,
               marker: row.here && <HereBadge />,
               description: row.home ? (
@@ -152,28 +150,8 @@ export function AudienceReach({
               ) : (
                 note
               ),
-              // The home is never removable (its placement is `home`): its row ends on the members link.
-              action: row.home
-                ? members
-                : row.removable && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      className="text-muted-foreground h-7 shrink-0 px-2 text-xs"
-                      disabled={disabled}
-                      aria-label={t(
-                        removing ? "audience.space.undoRemoval" : "catalogue.revokeFrom",
-                        {
-                          space: spaceLabel(row, t),
-                        },
-                      )}
-                      data-testid={`audience-remove-${row.id}`}
-                      onClick={() => onMarkRemoval(row.id, !removing)}
-                    >
-                      {t(removing ? "btn.cancel" : "btn.remove", { ns: "common" })}
-                    </Button>
-                  ),
+              // The home's row ends on the link to its members.
+              action: row.home ? members : undefined,
             };
           }),
         ],
