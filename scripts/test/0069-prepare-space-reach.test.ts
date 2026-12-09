@@ -364,30 +364,29 @@ describe("0069 — prepare the space reach", () => {
     );
   }, 60_000);
 
-  it("then drizzle 0126–0128 apply, the boot guard refuses until 0070 has settled the team axis, the personal system rows and the former space tier", async () => {
+  it("then drizzle 0126–0131 apply, the boot guard refuses until 0070 has settled the team axis and the former space tier", async () => {
     const dataDir = await floorDatabase(FLOOR, FIXTURE);
     run(dataDir, true);
     await migrateEmbedded(dataDir, RELEASE);
-    const CLIENTS = `SELECT id, space_id, all_personal_spaces, all_team_spaces
-      FROM integration_oauth_clients ORDER BY id`;
-    // `0128` gives every client the whole organization, the former space tier kept for `0070`.
+    // `0131` drops the personal axis.
+    await migrateEmbeddedToHead(dataDir);
+    const CLIENTS = `SELECT id, space_id, all_team_spaces FROM integration_oauth_clients ORDER BY id`;
     expect(await query(dataDir, CLIENTS)).toEqual([
-      { id: ORG_ADOPTION, space_id: null, all_personal_spaces: true, all_team_spaces: true },
-      { id: TEAM_CLIENT, space_id: TEAM, all_personal_spaces: true, all_team_spaces: true },
+      { id: ORG_ADOPTION, space_id: null, all_team_spaces: true },
+      { id: TEAM_CLIENT, space_id: TEAM, all_team_spaces: true },
     ]);
     const pending = () =>
       inspectDataDir(dataDir, (pg) => SETTLE_ENTRY.pending(drizzle({ client: pg })));
-    // ON's placement in TEAM, SHARED_ALL's three shares, MINE_OFF's and MINE's unflagged rows,
-    // TEAM_CLIENT's tier.
-    expect(await pending()).toBe(7);
+    // ON's placement in TEAM, SHARED_ALL's three shares, TEAM_CLIENT's tier.
+    expect(await pending()).toBe(5);
 
     const lines = run(dataDir, true, SETTLE);
     expect(lines).toContain(
-      "team placements made offer rows: 1, connection shares deleted: 3, offers written: 1, rows deleted: 0, rows flagged: 2, former space-tier clients settled: 1",
+      "team placements made offer rows: 1, connection shares deleted: 3, former space-tier clients settled: 1",
     );
     expect(await query(dataDir, CLIENTS)).toEqual([
-      { id: ORG_ADOPTION, space_id: null, all_personal_spaces: true, all_team_spaces: true },
-      { id: TEAM_CLIENT, space_id: null, all_personal_spaces: false, all_team_spaces: false },
+      { id: ORG_ADOPTION, space_id: null, all_team_spaces: true },
+      { id: TEAM_CLIENT, space_id: null, all_team_spaces: false },
     ]);
     expect(
       await query(dataDir, "SELECT client_id, space_id FROM integration_oauth_client_spaces"),
@@ -407,35 +406,12 @@ describe("0069 — prepare the space reach", () => {
            AND package_id <> '${BARE}' ORDER BY 1, 2`,
       ),
     ).toEqual([
-      // The team axis covers TEAM: an offer row, switched off as it was.
+      // The offer covers TEAM: an offer row, switched off as it was.
       { ...off(ON, TEAM, true), shared_by: null },
       { ...off(SKILL, MINE_OFF, true), shared_by: null },
-      { ...sp(SYS_INT, MINE_OFF, true, true), shared_by: null },
-      // Switched on in a personal space with no offer: offered to every personal space, kept.
-      { ...sp(SYS_PLACED, MINE, true, true), shared_by: null },
+      { ...sp(SYS_INT, MINE_OFF, true, false), shared_by: null },
+      { ...sp(SYS_PLACED, MINE, true, false), shared_by: null },
       { ...sp(SYS_PLACED, TEAM, true, false), shared_by: null },
-    ]);
-    expect(
-      await query(
-        dataDir,
-        `SELECT resource_id, space_id, before, after FROM audit_events
-         WHERE action = 'package.access_changed' AND after->>'reason' = 'upgrade_row_stands_on_offer'
-         ORDER BY resource_id, space_id`,
-      ),
-    ).toEqual([
-      // A kept personal row now standing on the offer is audited where it lives.
-      {
-        resource_id: SYS_INT,
-        space_id: MINE_OFF,
-        before: { placedByOffer: false },
-        after: { placedByOffer: true, reason: "upgrade_row_stands_on_offer" },
-      },
-      {
-        resource_id: SYS_PLACED,
-        space_id: MINE,
-        before: { placedByOffer: false },
-        after: { placedByOffer: true, reason: "upgrade_row_stands_on_offer" },
-      },
     ]);
     expect(
       await query(
@@ -448,26 +424,13 @@ describe("0069 — prepare the space reach", () => {
     ).toEqual([
       {
         resource_id: ON,
-        before: { allPersonalSpaces: true, allTeamSpaces: true, spaceIds: [TEAM] },
+        before: { allTeamSpaces: true, spaceIds: [TEAM] },
         after: {
-          allPersonalSpaces: true,
           allTeamSpaces: true,
           spaceIds: [],
           leftSpaceIds: [],
           enteredSpaceIds: [],
           reason: "upgrade_axis_covers_team_spaces",
-        },
-      },
-      {
-        resource_id: SYS_PLACED,
-        before: { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [] },
-        after: {
-          allPersonalSpaces: true,
-          allTeamSpaces: false,
-          spaceIds: [],
-          leftSpaceIds: [],
-          enteredSpaceIds: [MINE, MINE_OFF],
-          reason: "upgrade_kept_personal_rows",
         },
       },
       {
@@ -508,7 +471,6 @@ describe("0069 — prepare the space reach", () => {
         resource_id: `${GMAIL}#primary#${TEAM_CLIENT}`,
         before: { spaceId: TEAM },
         after: {
-          allPersonalSpaces: false,
           allTeamSpaces: false,
           spaceIds: [TEAM],
           leftSpaceIds: [],
@@ -527,7 +489,6 @@ describe("0069 — prepare the space reach", () => {
 
     // TEAM's client reaches TEAM and its integration's home: the widened row serves there, and
     // follows the client. Today's rule reads the whole chain.
-    await migrateEmbeddedToHead(dataDir);
     const usable = (spaceId: string) =>
       inspectDataDir(
         dataDir,

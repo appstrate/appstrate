@@ -624,7 +624,6 @@ export async function lockSpacesOfSharedConnections(
   const s = integrationConnectionShares;
   const reached = reachesSpaceSql(spaces.id, {
     org: c.orgId,
-    personal: sql`FALSE`,
     team: c.allTeamSpaces,
     chosen: (space) =>
       sql`EXISTS (SELECT 1 FROM ${s} WHERE ${s.connectionId} = ${c.id} AND ${s.spaceId} = ${space})`,

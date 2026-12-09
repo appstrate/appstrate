@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The one editor of « where does this reach »: the personal-spaces axis (for a subject that has
- * one), one checkbox, then the team spaces in three modes, the way a drive shares a file: its own
- * (« Vous uniquement », « Studio uniquement »), « Toute l'organisation » (the team axis) or
- * « Espaces choisis », whose list shows under that mode alone. The subject's owner space, when it
- * has one, is a row of its section, first, whatever the mode. A package's audience, an OAuth
- * client's access and a connection's sharing each hand it their own data, permissions and
- * sentences; it reports and owns no state of theirs.
+ * The one editor of « where does this reach »: the team spaces in three modes, the way a drive
+ * shares a file: its own (« Vous uniquement », « Studio uniquement »), « Toute l'organisation »
+ * (the team axis) or « Espaces choisis », whose list shows under that mode alone, the subject's
+ * owner space first when it has one. A package's
+ * audience, an OAuth client's access and a connection's sharing each hand it their own data,
+ * permissions and sentences; it reports and owns no state of theirs.
  */
 
 import { useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@appstrate/ui/cn";
-import { Checkbox } from "@appstrate/ui/components/checkbox";
 import { Input } from "@appstrate/ui/components/input";
 import { RadioGroup, RadioGroupItem } from "@appstrate/ui/components/radio-group";
 import { CheckboxField } from "./app-ui/checkbox-field";
@@ -39,26 +37,6 @@ interface ReachRow {
   action?: ReactNode;
 }
 
-interface ReachPersonal {
-  title?: string;
-  /** Every personal space is reached. */
-  value: boolean;
-  /** Absent for a reader who may not change the axis: it then only shows where it stands. */
-  onChange?: (all: boolean) => void;
-  /** The checkbox's name. */
-  label: string;
-  /** The sentence about what ticking means. */
-  help?: ReactNode;
-  /** Under the axis (a warning). */
-  note?: ReactNode;
-  /** The checkbox's test id. */
-  testId: string;
-  /** The axis cannot be changed, and why: disabled, with the reason under the label. */
-  blocked?: { reason: string };
-  /** The subject's personal owner space, under the axis whatever it stands at; read-only. */
-  owner?: ReachRow;
-}
-
 interface ReachModes {
   /** Where the access stands; « Espaces choisis » with nothing ticked yet stands as `own`. */
   value: ReachMode;
@@ -71,14 +49,13 @@ interface ReachModes {
   own?: { label: string; help?: string; blocked?: string };
   /** What « Toute l'organisation » means for this subject, one sentence. */
   allHelp: string;
+  /** Under « Toute l'organisation » once it stands: what it leaves aside (spaces switched off). */
+  allDetail?: ReactNode;
   /** The reader may not turn « Toute l'organisation » on or off: it stays where it stands. */
   allLocked?: boolean;
-  /** The list stays under « Toute l'organisation »: each space there keeps a switch of its own. */
-  rowsUnderAll?: boolean;
 }
 
 interface ReachTeam {
-  title?: string;
   /** Absent: the list alone, a subject whose access the editor does not choose. */
   modes?: ReachModes;
   /** Under « Toute l'organisation » the caller ticks and locks what it covers. */
@@ -98,78 +75,6 @@ interface ReachTeam {
 
 /** From this many rows on, a search field filters them. */
 const SEARCH_FROM = 8;
-
-export function ReachEditor({ personal, team }: { personal?: ReachPersonal; team: ReachTeam }) {
-  return (
-    <>
-      {personal && <PersonalAxis {...personal} />}
-      <TeamAxis {...team} />
-    </>
-  );
-}
-
-function PersonalAxis({
-  title,
-  value,
-  onChange,
-  label,
-  help,
-  note,
-  testId,
-  blocked,
-  owner,
-}: ReachPersonal) {
-  const id = useId();
-  const helpId = useId();
-  const reasonId = useId();
-  const described = [help ? helpId : null, blocked ? reasonId : null].filter(Boolean).join(" ");
-  const disabled = !onChange || !!blocked;
-  return (
-    <>
-      <section className="flex flex-col gap-2">
-        {title && <h3 className="text-sm font-medium">{title}</h3>}
-        <div className="flex items-start gap-2">
-          <Checkbox
-            id={id}
-            className="mt-0.5"
-            checked={value}
-            disabled={disabled}
-            onCheckedChange={(checked) => onChange?.(checked === true)}
-            aria-describedby={described || undefined}
-            data-testid={testId}
-          />
-          <div className="grid gap-1 leading-none">
-            <label
-              htmlFor={id}
-              className={cn(
-                "text-sm font-medium",
-                disabled ? "cursor-not-allowed opacity-70" : "cursor-pointer",
-              )}
-            >
-              {label}
-            </label>
-            {help && (
-              <p id={helpId} className="text-muted-foreground text-xs">
-                {help}
-              </p>
-            )}
-            {blocked && (
-              <p id={reasonId} className="text-muted-foreground text-xs">
-                {blocked.reason}
-              </p>
-            )}
-          </div>
-        </div>
-        {owner && (
-          <ul className="rounded-lg border">
-            <ReachRowItem row={owner} testId={`${testId}-${owner.space.id}`} />
-          </ul>
-        )}
-      </section>
-      {note}
-    </>
-  );
-}
 
 /** One row of a list; without `onToggle` its checkbox only shows where it stands. */
 function ReachRowItem({
@@ -219,31 +124,26 @@ function ReachRowItem({
   );
 }
 
-function TeamAxis({
-  title,
-  modes,
-  rows,
-  onToggle,
-  loading = false,
-  disabled = false,
-  note,
-  testId,
-}: ReachTeam) {
+export function ReachEditor({
+  team: { modes, rows, onToggle, loading = false, disabled = false, note, testId },
+}: {
+  team: ReachTeam;
+}) {
   const { t } = useTranslation(["settings", "common"]);
-  const titleId = useId();
   const [query, setQuery] = useState("");
   // « Espaces choisis » picked with nothing ticked yet, or after the last tick went: the access
   // still stands as `own`, the list stays open. A subject with no reach of its own is never there.
   const [picked, setPicked] = useState(modes?.value === "chosen");
   const mode = modes && (modes.value === "own" && (picked || !modes.own) ? "chosen" : modes.value);
-  const listed = !mode || mode === "chosen" || (mode === "all" && !!modes?.rowsUnderAll);
+  const listed = !mode || mode === "chosen";
   const needle = listed ? query.trim().toLocaleLowerCase() : "";
-  // The owner row stays whatever the mode or the query: the subject always reaches it.
-  const shown = rows.filter(
-    (row) =>
-      row.owner ||
-      (listed && (!needle || spaceLabel(row.space, t).toLocaleLowerCase().includes(needle))),
-  );
+  // Listed, the owner row stays whatever the query: the subject always reaches it.
+  const shown = listed
+    ? rows.filter(
+        (row) =>
+          row.owner || !needle || spaceLabel(row.space, t).toLocaleLowerCase().includes(needle),
+      )
+    : [];
   const empty = listed && (needle ? shown.every((row) => row.owner) : shown.length === 0);
   const list = shown.length > 0 && (
     <ul
@@ -268,18 +168,12 @@ function TeamAxis({
   return (
     <>
       <section className="flex flex-col gap-2">
-        {title && (
-          <h3 id={titleId} className="text-sm font-medium">
-            {title}
-          </h3>
-        )}
         <div className="flex flex-col gap-3">
           {modes && mode && (
             <ModeChoice
               modes={modes}
               mode={mode}
               disabled={disabled}
-              labelledBy={title ? titleId : undefined}
               testId={testId}
               onPick={(next) => {
                 setPicked(next === "chosen");
@@ -324,21 +218,25 @@ function ModeChoice({
   modes,
   mode,
   disabled,
-  labelledBy,
   testId,
   onPick,
 }: {
   modes: ReachModes;
   mode: ReachMode;
   disabled: boolean;
-  labelledBy?: string;
   testId: string;
   onPick: (mode: ReachMode) => void;
 }) {
   const { t } = useTranslation("settings");
   const idPrefix = useId();
-  const { own, allHelp, allLocked = false, value } = modes;
-  const options: { mode: ReachMode; label: string; help?: string; off: boolean }[] = [
+  const { own, allHelp, allDetail, allLocked = false, value } = modes;
+  const options: {
+    mode: ReachMode;
+    label: string;
+    help?: string;
+    detail?: ReactNode;
+    off: boolean;
+  }[] = [
     ...(own
       ? [
           {
@@ -350,14 +248,19 @@ function ModeChoice({
           },
         ]
       : []),
-    { mode: "all", label: t("reach.mode.all"), help: allHelp, off: allLocked && value !== "all" },
+    {
+      mode: "all",
+      label: t("reach.mode.all"),
+      help: allHelp,
+      detail: mode === "all" ? allDetail : undefined,
+      off: allLocked && value !== "all",
+    },
     { mode: "chosen", label: t("reach.mode.chosen"), off: allLocked && value === "all" },
   ];
   const locked = disabled || !modes.onChange;
   return (
     <RadioGroup
-      aria-labelledby={labelledBy}
-      aria-label={labelledBy ? undefined : t("reach.team.title")}
+      aria-label={t("reach.team.title")}
       className="flex flex-col gap-2"
       value={mode}
       onValueChange={(next) => onPick(next as ReachMode)}
@@ -384,6 +287,7 @@ function ModeChoice({
             >
               <span className="text-sm font-medium">{option.label}</span>
               {option.help && <span className="text-muted-foreground text-xs">{option.help}</span>}
+              {option.detail}
             </label>
           </div>
         );

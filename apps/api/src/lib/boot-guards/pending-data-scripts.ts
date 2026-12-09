@@ -47,15 +47,10 @@ export const SPACE_REACH_ROWS = {
   axisTeamPlacement: sql`(NOT sp.placed_by_offer AND s.owner_user_id IS NULL
     AND p.home_space_id IS DISTINCT FROM s.id AND p.source <> 'system'
     AND EXISTS (SELECT 1 FROM org_package_offers o
-      WHERE o.org_id = s.org_id AND o.package_id = p.id AND o.all_team_spaces))`,
+      WHERE o.org_id = s.org_id AND o.package_id = p.id))`,
   /** Over `integration_connection_shares sh`, `integration_connections c`, `spaces s`: a team
    * share of a connection whose team axis covers it. */
   axisConnectionShare: sql`(c.all_team_spaces AND s.owner_user_id IS NULL)`,
-  /** Over `space_packages sp`, `packages p`, `spaces s`: a personal-space row of a system
-   * package not active by default (an integration not bound to the runtime) that does not stand
-   * on an offer. */
-  unflagged: sql`(NOT sp.placed_by_offer AND p.source = 'system' AND NOT ${UPGRADE_ACTIVE_BY_DEFAULT}
-    AND s.owner_user_id IS NOT NULL AND p.home_space_id IS DISTINCT FROM s.id)`,
   /** Over `integration_oauth_clients c`: a client still in its former space tier. */
   formerTierClient: sql`(c.space_id IS NOT NULL)`,
 };
@@ -109,7 +104,7 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
         database,
         sql`SELECT ((SELECT count(*) FROM space_packages sp
             JOIN packages p ON p.id = sp.package_id JOIN spaces s ON s.id = sp.space_id
-            WHERE ${SPACE_REACH_ROWS.axisTeamPlacement} OR ${SPACE_REACH_ROWS.unflagged})
+            WHERE ${SPACE_REACH_ROWS.axisTeamPlacement})
           + (SELECT count(*) FROM integration_connection_shares sh
             JOIN integration_connections c ON c.id = sh.connection_id JOIN spaces s ON s.id = sh.space_id
             WHERE ${SPACE_REACH_ROWS.axisConnectionShare})
@@ -119,9 +114,7 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
     consequence:
       "Space reach not settled (migration 0128 applied, `0070` not). Offers and connections hold " +
       "team spaces chosen one by one beside their team axis, an access their door refuses, and " +
-      "turning that axis off would keep every one of them; personal spaces hold system " +
-      "integrations on no offer, so the other personal spaces do not get the integration its " +
-      "members switched on, and withdrawing an offer would leave those rows in place; OAuth " +
+      "turning that axis off would keep every one of them; OAuth " +
       "clients of a single space (`integration_oauth_clients.space_id`) reach every space.",
     removeWhen:
       "the release after the one that ships `0070`: delete this entry, `SPACE_REACH_ROWS`, " +

@@ -395,7 +395,6 @@ describe("integration-pins-service — DB access/ownership", () => {
         .insert(integrationOauthClients)
         .values({
           orgId: scope.orgId,
-          allPersonalSpaces: false,
           allTeamSpaces: false,
           integrationId: INTEGRATION,
           authKey: "google",
@@ -1683,7 +1682,6 @@ describe("integration-pins-service — DB access/ownership", () => {
       });
       await db.insert(integrationOauthClients).values({
         orgId: ctx.orgId,
-        allPersonalSpaces: false,
         allTeamSpaces: false,
         integrationId: INTEGRATION,
         authKey: "google",

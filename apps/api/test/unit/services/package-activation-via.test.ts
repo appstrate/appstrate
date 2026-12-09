@@ -99,7 +99,7 @@ const CELLS: Array<[string, Pkg, Row, PlacementVia | null]> = [
   ["homed elsewhere, offer row, offered", local(OFFERED), OFFER_ROW, "organization"],
   ["homed elsewhere, offered, no row", local(OFFERED), undefined, "organization"],
   ["homed elsewhere, share row, offered", local(OFFERED), SHARE, "shared"],
-  ["homed elsewhere, offer row, offer withdrawn", local(), OFFER_ROW, "shared"],
+  ["homed elsewhere, offer row, offer withdrawn", local(), OFFER_ROW, null],
   ["homed elsewhere, not placed", local(), undefined, null],
 ];
 

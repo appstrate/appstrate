@@ -69,11 +69,6 @@ export function pinLayer(
     : { kind: "member_pin", spaceId, integrationId, agentPackageId, userId };
 }
 
-/** An org default as a layer. */
-export function orgDefaultLayer(row: { spaceId: string; integrationId: string }): NamingLayer {
-  return { kind: "org_default", spaceId: row.spaceId, integrationId: row.integrationId };
-}
-
 type ScheduleRow = typeof schedules.$inferSelect;
 
 /** `layer`'s own row among the pins, `undefined` for an org default; `orgDefaultOf` mirrors it. */

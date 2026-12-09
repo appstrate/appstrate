@@ -22,7 +22,7 @@ import { useLocation } from "react-router-dom";
 import { CopyButton } from "@appstrate/ui/components/copy-button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { usePageBreadcrumb } from "@/hooks/use-overlay-breadcrumb";
-import { SkeletonLine } from "@/components/skeleton-line";
+import { DeedSkeleton, SkeletonLine } from "@/components/skeleton-line";
 import type { BreadcrumbEntry } from "@/stores/breadcrumb-store";
 import {
   ShellHeaderActions,
@@ -133,6 +133,7 @@ export function DetailBarSkeleton({
   meta = true,
   spaces = false,
   actions = true,
+  split = false,
 }: {
   title?: string;
   trail?: readonly BreadcrumbEntry[];
@@ -143,8 +144,10 @@ export function DetailBarSkeleton({
   meta?: boolean;
   /** The page draws an action at the bar's end. */
   actions?: boolean;
+  split?: boolean;
 }) {
   usePageBreadcrumb([...(trail ?? []), ...(title ? [{ label: title }] : [])]);
+  const { on } = useOverviewMode();
 
   return (
     <>
@@ -171,7 +174,7 @@ export function DetailBarSkeleton({
       </ShellHeaderLead>
       {actions && (
         <ShellHeaderActions>
-          <Skeleton className="h-8 w-20" />
+          <DeedSkeleton className="w-20" split={on && split} />
         </ShellHeaderActions>
       )}
       {tabCount > 0 && (

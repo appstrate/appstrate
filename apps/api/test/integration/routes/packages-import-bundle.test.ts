@@ -259,7 +259,7 @@ describe("POST /api/packages/import-bundle — import", () => {
     expect(await importIn(bytes, destination.id)).toEqual([]);
   });
 
-  it("never places a root homed elsewhere into a personal space", async () => {
+  it("never places a root homed elsewhere into a personal space: its owner's team feeds it, a decision row at most", async () => {
     const { bytes } = await seedAndExportBundle({
       ctx,
       rootId: "@importorg/agent-root",
@@ -267,12 +267,13 @@ describe("POST /api/packages/import-bundle — import", () => {
       skillB: "@importorg/skill-b",
     });
     const personal = await ensurePersonalSpaceFor(ctx.orgId, ctx.user.id);
-    await importIn(bytes, personal.id, false);
+    await importIn(bytes, personal.id, true);
     await assertDbMissing(
       spacePackages,
       and(
         eq(spacePackages.packageId, "@importorg/agent-root"),
         eq(spacePackages.spaceId, personal.id),
+        eq(spacePackages.placedByOffer, false),
       )!,
     );
   });

@@ -30,18 +30,17 @@ import {
   isActiveEverywhereByDefault,
   isActiveHere,
   placementVia,
-  type ActivatablePackage,
+  type PlacedPackage,
   type PlacementVia,
 } from "./package-activation.ts";
 import { notFound } from "../lib/errors.ts";
 import { listRuntimeBoundSystemIntegrationIds } from "./system-packages.ts";
 import { sharerView } from "./package-shares.ts";
-import { mayLandInPersonalSpace } from "./space-packages.ts";
 import type { AppEnv } from "../types/index.ts";
 import { callerPersonalOwnerId } from "../lib/view-as.ts";
-import { listOrgOffers } from "./package-placement.ts";
+import { listOfferedPackageIds, reachesHereFor } from "./package-placement.ts";
 import { isExplicitPlacement } from "./package-org-offers.ts";
-import { reachAccessWire, reachesKind, spaceKind } from "./space-reach.ts";
+import { reachAccessWire, spaceKind } from "./space-reach.ts";
 
 /** Whether the space RUNS what it was placed. */
 type PlacementState = "active" | "inactive" | "none";
@@ -57,16 +56,13 @@ interface Placement {
 
 /**
  * Whether the caller may switch a package on/off in one space, as the
- * `…/packages` routes judge it: `not_offered` = a personal space, and the
- * package is neither its own, reached by an offer of the organization nor on by the
- * deployment's default (`mayLandInPersonalSpace`); `not_shareable` = not placed
- * there and no `<type>:share` in its home; `forbidden` = the `activate`/`deactivate` grant is
+ * `…/packages` routes judge it: `not_shareable` = not placed
+ * there and either no `<type>:share` in its home or a personal space (never a placement target); `forbidden` = the `activate`/`deactivate` grant is
  * missing (a personal space's owner needs none); `runtime_bound` = a deactivate
  * of a system integration serving the run's own tools, which stays active
  * everywhere whatever the role.
  */
-type ActivationVerdict =
-  "allowed" | "not_offered" | "not_shareable" | "forbidden" | "runtime_bound";
+type ActivationVerdict = "allowed" | "not_shareable" | "forbidden" | "runtime_bound";
 
 /** The two verdicts of one (package, space) pair, for every space the library lists. */
 interface ActivationCell {
@@ -75,11 +71,11 @@ interface ActivationCell {
   deactivate: ActivationVerdict;
 }
 
-type PackageAccessAction = "set_axes" | "choose_spaces";
+type PackageAccessAction = "set_axis" | "choose_spaces";
 
-function accessActions(setAxes: boolean, chooseSpaces: boolean): PackageAccessAction[] {
+function accessActions(setAxis: boolean, chooseSpaces: boolean): PackageAccessAction[] {
   return [
-    ...(setAxes ? (["set_axes"] as const) : []),
+    ...(setAxis ? (["set_axis"] as const) : []),
     ...(chooseSpaces ? (["choose_spaces"] as const) : []),
   ];
 }
@@ -93,16 +89,9 @@ interface LibraryPackage {
   home_space_id: string | null;
   home_writable: boolean;
   home_deletable: boolean;
-  /**
-   * Its whole access as `PUT …/access` takes it: the offer's two axes and the team spaces it is
-   * placed in one by one, those that route lets the caller name.
-   */
+  /** Its whole access as `PUT …/access` takes it, the spaces that route lets the caller name. */
   access: ReachAccessWire;
-  /**
-   * What THIS caller may change through `PUT …/access`: `set_axes` the offer's axes (an axis turned
-   * on also needs a published version for a homed package: with an offer and nothing published, only
-   * a narrowing passes, a widening is `409 package_has_no_version`), `choose_spaces` its `space_ids`.
-   */
+  /** What THIS caller may change through `PUT …/access`: `set_axis` the team axis (widening a homed package needs a published version), `choose_spaces` its `space_ids`. */
   allowed_actions: PackageAccessAction[];
   /** Active in every space by the deployment's default: an offer would change nothing. */
   active_by_default: boolean;
@@ -151,7 +140,7 @@ async function readPackageLibrary(
   const personalOwnerId = callerPersonalOwnerId(c);
   const runtimeBound = new Set(listRuntimeBoundSystemIntegrationIds());
   const activationVerdict = (
-    pkg: ActivatablePackage & { homeSpaceId: string | null },
+    pkg: PlacedPackage,
     space: (typeof accessible)[number],
     placed: boolean,
     shareable: boolean,
@@ -159,10 +148,7 @@ async function readPackageLibrary(
   ): ActivationVerdict => {
     const type = pkg.type as PackageType;
     if (!next && type === "integration" && runtimeBound.has(pkg.id)) return "runtime_bound";
-    if (next && space.ownerUserId !== null && !mayLandInPersonalSpace(pkg, space.id)) {
-      return "not_offered";
-    }
-    if (!placed && !shareable) return "not_shareable";
+    if (!placed && (!shareable || space.ownerUserId !== null)) return "not_shareable";
     const ownSpace = space.ownerUserId !== null && space.ownerUserId === personalOwnerId;
     if (ownSpace) return "allowed";
     return space.permissions.has(spacePackagePermission(type, next ? "activate" : "deactivate"))
@@ -187,7 +173,6 @@ async function readPackageLibrary(
   // behalf, so it never makes an unplaced package a candidate (below). What the
   // space RUNS is not narrowed here: a system package is placed in every space,
   // personal ones included, and its `state` is the activation rule's answer.
-  // What it may switch on is the `activate` verdict (`not_offered`).
   // Per type, the spaces whose placements this caller may see at all: read
   // permission for that type, and — in the space form — the requested space
   // alone. A personal target additionally hides every other space, since its
@@ -249,7 +234,11 @@ async function readPackageLibrary(
     )
     .orderBy(packages.id);
 
-  const orgOffers = await listOrgOffers(orgId, packageIds);
+  const offered = await listOfferedPackageIds(orgId, packageIds);
+  const reachSpaceIds = new Set<string>();
+  for (const set of readableSpaceIds.values()) for (const id of set) reachSpaceIds.add(id);
+  for (const space of visibleSpaces) reachSpaceIds.add(space.id);
+  const reached = await reachesHereFor([...new Set(rows.map((row) => row.id))], [...reachSpaceIds]);
 
   /** packageId → spaceId → the row's switches, for the rows the caller's spaces hold. */
   const placementRows = new Map<
@@ -309,12 +298,12 @@ async function readPackageLibrary(
     const home = homeWireForCaller(row, accessible);
     const rowsBySpace = placementRows.get(row.id);
 
-    const orgOffer = orgOffers.get(row.id) ?? null;
+    const isOffered = offered.has(row.id);
     const activeByDefault = isActiveEverywhereByDefault({ id: row.id, type, source: row.source });
     const pkgIn = (spaceId: string) => ({
       ...row,
       type,
-      offerReachesHere: orgOffer !== null && reachesKind(orgOffer, kindOf.get(spaceId)!),
+      offerReachesHere: reached.get(spaceId)?.has(row.id) ?? false,
     });
     const placements: Placement[] = [];
     for (const space of readable) {
@@ -325,7 +314,7 @@ async function readPackageLibrary(
       placements.push({
         space_id: space,
         via,
-        state: placementState(pkg, placementRow?.enabled),
+        state: placementState(pkg, space, placementRow),
         shared_by: via === "shared" ? (placementRow?.sharedBy ?? null) : null,
       });
     }
@@ -359,8 +348,7 @@ async function readPackageLibrary(
       home_writable: home.home_writable,
       home_deletable: home.home_deletable,
       access: reachAccessWire({
-        allPersonalSpaces: orgOffer?.allPersonalSpaces ?? false,
-        allTeamSpaces: orgOffer?.allTeamSpaces ?? false,
+        allTeamSpaces: isOffered,
         spaceIds: [...(rowsBySpace ?? [])]
           .filter(
             ([spaceId, placement]) =>
@@ -377,8 +365,8 @@ async function readPackageLibrary(
       allowed_actions: accessActions(
         callerMayOffer(c, type) &&
           (row.source === "system"
-            ? orgOffer !== null || !activeByDefault
-            : home.home_shareable && (orgOffer !== null || published.has(row.id))),
+            ? isOffered || !activeByDefault
+            : home.home_shareable && (isOffered || published.has(row.id))),
         home.home_shareable,
       ),
       active_by_default: activeByDefault,
@@ -405,11 +393,11 @@ async function readPackageLibrary(
  * at all.
  */
 function placementState(
-  pkg: { id: string; type: PackageType; source: string; offerReachesHere: boolean },
-  enabled: boolean | undefined,
+  pkg: PlacedPackage,
+  spaceId: string,
+  row: { enabled: boolean; placedByOffer: boolean } | undefined,
 ): PlacementState {
-  const row = enabled === undefined ? undefined : { enabled };
-  return isActiveHere(pkg, row) ? "active" : row ? "inactive" : "none";
+  return isActiveHere(pkg, spaceId, row) ? "active" : row ? "inactive" : "none";
 }
 
 /**

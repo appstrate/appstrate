@@ -4,7 +4,7 @@
  * The integration index: what this space can use. Like every index it holds the ACTIVE set; one
  * placed here but switched off, or never switched on, is in the space library. In « Tous
  * les espaces » it lists every space the reader reaches, each integration once naming its spaces;
- * creating and importing choose their space in their own menu (`useSpaceAction`).
+ * creating and importing act in the page's space (`useSpaceAction`).
  */
 
 import { useState } from "react";

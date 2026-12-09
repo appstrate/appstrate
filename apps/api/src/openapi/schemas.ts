@@ -13,7 +13,6 @@ import {
 import { MODEL_CREDENTIAL_OWNERS, MODEL_PAYERS } from "@appstrate/core/model-payer";
 import { runStatusValues } from "@appstrate/core/run-status";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "./needs-reconnection-record.ts";
-import { reachAccessSchema, teamReachAccessSchema } from "./reach-axes.ts";
 import {
   RUN_AND_WAIT_RESUME_INSTRUCTION,
   RUN_RESULT_INLINE_MAX_BYTES,
@@ -69,14 +68,26 @@ const MODEL_CONFIG_CONNECTION_STATES = [
   "none",
 ] as const;
 
-const REACH_ACCESS_TEXT = {
+const REACH_ACCESS = {
+  type: "object",
+  additionalProperties: false,
+  required: ["all_team_spaces", "space_ids"],
   description:
-    "The complete access of a package or an OAuth client: the two axes of its reach and the team spaces chosen one by one. `PUT …/access` takes and answers exactly this; every field is required. `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids` otherwise): the axis covers every team space.",
-  all_personal_spaces: "Whether every member's personal space is reached.",
-  all_team_spaces: "Whether every team space is reached, present and future.",
-  space_ids:
-    "The team spaces chosen one by one (`spc_…`): unique (a repeat is a 400), never the home, empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A space the caller cannot see is not listed in a read, and is kept by a write while the team axis stays off.",
-};
+    "The complete access of a package, an OAuth client or a connection: the team axis and the team spaces chosen one by one. A personal space is never listed: it is derived at read time from the teams of its owner (a package or an OAuth client reaches it when a team space where the owner may run agents is reached; a connection never does). `PUT …/access` takes and answers exactly this; every field is required, and an unknown field is a 400. `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids` otherwise): the axis covers every team space.",
+  properties: {
+    all_team_spaces: {
+      type: "boolean",
+      description: "Whether every team space is reached, present and future.",
+    },
+    space_ids: {
+      type: "array",
+      items: { type: "string", minLength: 1 },
+      uniqueItems: true,
+      description:
+        "The team spaces chosen one by one (`spc_…`): unique (a repeat is a 400), never the home, empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A space the caller cannot see is not listed in a read, and is kept by a write while the team axis stays off.",
+    },
+  },
+} as const;
 
 const activationWarningsSchema = {
   type: "object",
@@ -85,7 +96,7 @@ const activationWarningsSchema = {
     warnings: {
       type: "array",
       description:
-        "Always present. On the access of an AGENT (`PUT …/access`): one item per integration it declares whose own offer reaches fewer spaces than the agent's and that is not active by default (`code: integration_not_offered`), plus, for each space the call added and switched ON (the caller may activate there, and the package did not run there before), one item per integration it declares that is not active there (`code: integration_not_active`, its `message` naming that space); `[]` for any other type. Otherwise, when the package is an AGENT left switched ON in the space: one item per integration it declares that is not active there, judged on the definition a launch with `version` omitted runs (see `inactive_required_integrations` on `GET /api/agents`). `[]` when every declared integration is active, for any other package type, for a placement left OFF, and on a share whose caller may not activate in the target (a row a recipient switched on reports nothing of their space). Nothing was activated in its place and the activation stands: activating an integration opens its credentials to the space, so it is a decision of its own — `POST /api/spaces/{id}/packages` with the integration's `packageId`, or leave the agent on without it.",
+        "Always present. On the access of an AGENT (`PUT …/access`): one item per integration it declares not offered while the agent is and that is not active by default (`code: integration_not_offered`), plus, for each space the call added and switched ON (the caller may activate there, and the package did not run there before), one item per integration it declares that is not active there (`code: integration_not_active`, its `message` naming that space); `[]` for any other type. Otherwise, when the package is an AGENT left switched ON in the space: one item per integration it declares that is not active there, judged on the definition a launch with `version` omitted runs (see `inactive_required_integrations` on `GET /api/agents`). `[]` when every declared integration is active, for any other package type, for a placement left OFF, and on a share whose caller may not activate in the target (a row a recipient switched on reports nothing of their space). Nothing was activated in its place and the activation stands: activating an integration opens its credentials to the space, so it is a decision of its own — `POST /api/spaces/{id}/packages` with the integration's `packageId`, or leave the agent on without it.",
       items: { $ref: "#/components/schemas/ActivationWarning" },
     },
   },
@@ -143,7 +154,7 @@ const TOKEN_USAGE_COUNTER_PROPERTIES = Object.fromEntries(
 /** The verdict array of a package's access (`PUT …/access`): the one vocabulary the library entry and `availability` share. */
 const PACKAGE_ACCESS_ACTIONS = {
   type: "array",
-  items: { type: "string", enum: ["set_axes", "choose_spaces"] },
+  items: { type: "string", enum: ["set_axis", "choose_spaces"] },
 } as const;
 
 const PACKAGE_PLACEMENT_STATE_PROPERTIES = {
@@ -3609,12 +3620,12 @@ export const schemas = {
         access: {
           $ref: "#/components/schemas/ReachAccess",
           description:
-            "The package's whole access, as `PUT /api/packages/{scope}/{name}/access` takes it. Its two axes are the offer to the organization (both false: no offer); an offer PLACES and ACTIVATES the package in every space it reaches that holds no `space_packages` row of its own (a row always wins; `enabled = false` keeps it off). `space_ids` are the team spaces it is placed in one by one outside its home, those that route lets the caller name (a credential bound to a set of spaces names its whole set); always empty for a system package.",
+            "The package's whole access, as `PUT /api/packages/{scope}/{name}/access` takes it. Its team axis is the offer to the organization (`all_team_spaces` false: no offer); an offer PLACES and ACTIVATES the package in every team space it reaches that holds no `space_packages` row of its own (a row always wins; `enabled = false` keeps it off). `space_ids` are the team spaces it is placed in one by one outside its home, those that route lets the caller name (a credential bound to a set of spaces names its whole set); always empty for a system package.",
         },
         allowed_actions: {
           ...PACKAGE_ACCESS_ACTIONS,
           description:
-            "What THIS caller may change through `PUT /api/packages/{scope}/{name}/access`. `set_axes`: the offer's two axes (`all_personal_spaces`, `all_team_spaces`), for an owner or admin user credential unconfined to spaces whose scope ceiling leaves the type's `share`, and for a package homed in a space the type's `share` permission in that home; turning an axis on also requires a published version for a homed package, which this verdict does not judge once an offer exists (with an offer and nothing published, only a narrowing passes, a widening is `409 package_has_no_version`). `choose_spaces`: the team spaces chosen one by one (`space_ids`), for a holder of the type's `share` permission in the home. The route stays the authority; this is its verdict served in advance.",
+            "What THIS caller may change through `PUT /api/packages/{scope}/{name}/access`. `set_axis`: the offer's team axis (`all_team_spaces`), for an owner or admin user credential unconfined to spaces whose scope ceiling leaves the type's `share`, and for a package homed in a space the type's `share` permission in that home; turning it on also requires a published version for a homed package, which this verdict does not judge once an offer exists (with an offer and nothing published, only a narrowing passes, a widening is `409 package_has_no_version`). `choose_spaces`: the team spaces chosen one by one (`space_ids`), for a holder of the type's `share` permission in the home. The route stays the authority; this is its verdict served in advance.",
         },
         active_by_default: {
           type: "boolean",
@@ -3624,7 +3635,7 @@ export const schemas = {
         activation: {
           type: "array",
           description:
-            "What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_offered` — `activate` only, in a personal space: the package is not the space's own, is not offered to the organization and is not on by the deployment's default, so a personal space cannot switch it on (an organization owner or admin can offer it); `not_shareable` — it is not placed there and its home grants the caller no `<type>:share`, which the activation needs to create the placement; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance.",
+            "What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_shareable` — it is not placed there and its home grants the caller no `<type>:share`, which the activation needs to create the placement; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance.",
           items: {
             type: "object",
             required: ["spaceId", "activate", "deactivate"],
@@ -3632,7 +3643,7 @@ export const schemas = {
               spaceId: { type: "string" },
               activate: {
                 type: "string",
-                enum: ["allowed", "not_offered", "not_shareable", "forbidden"],
+                enum: ["allowed", "not_shareable", "forbidden"],
               },
               deactivate: {
                 type: "string",
@@ -3722,14 +3733,7 @@ export const schemas = {
       },
     },
   },
-  ReachAccess: reachAccessSchema(REACH_ACCESS_TEXT),
-  TeamReachAccess: teamReachAccessSchema({
-    description:
-      "The complete access of a connection: the team axis and the team spaces it is shared with one by one. A connection has no personal axis. `PUT …/access` takes and answers exactly this; every field is required. `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids` otherwise).",
-    all_team_spaces: "Whether the connection is shared with every team space, present and future.",
-    space_ids:
-      "The team spaces shared one by one (`spc_…`): unique (a repeat is a 400), empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A share the credential cannot name is not listed in a read, and is kept by a write while the team axis stays off.",
-  }),
+  ReachAccess: REACH_ACCESS,
   ConnectionAudience: {
     type: "object",
     description:
@@ -3771,21 +3775,16 @@ export const schemas = {
       },
     },
   },
-  PackageAccess: (() => {
-    const access = reachAccessSchema({
-      ...REACH_ACCESS_TEXT,
-      description:
-        "The access of a package to its organization as it stands after `PUT …/access`: the `ReachAccess` fields and the activation `warnings`.",
-    });
-    return {
-      ...access,
-      required: [...access.required, "warnings"],
-      properties: {
-        ...access.properties,
-        warnings: activationWarningsSchema.properties.warnings,
-      },
-    };
-  })(),
+  PackageAccess: {
+    ...REACH_ACCESS,
+    description:
+      "The access of a package to its organization as it stands after `PUT …/access`: the `ReachAccess` fields and the activation `warnings`.",
+    required: [...REACH_ACCESS.required, "warnings"],
+    properties: {
+      ...REACH_ACCESS.properties,
+      warnings: activationWarningsSchema.properties.warnings,
+    },
+  },
   PackageHome: {
     type: "object",
     description:

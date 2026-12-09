@@ -5,13 +5,15 @@ import type { LucideIcon } from "lucide-react";
 import type { spaceTile } from "./identity-tile-props";
 
 /**
- * The spaces an action naming no space may act in, when the reader chooses (`useSpaceAction`'s
- * `choose`): its trigger opens a menu of them under `label` (« Créer dans… »).
+ * The spaces a choice offers (the page's space, « Activer dans… »): its trigger opens a menu of
+ * them under `label`.
  */
 export interface SpaceChoiceMenu {
   label: string;
   spaces: readonly Parameters<typeof spaceTile>[0][];
   onPick: (spaceId: string) => void;
+  /** The space already chosen, marked in the menu (the page's space; « Activer dans… » has none). */
+  selectedId?: string;
 }
 
 /**

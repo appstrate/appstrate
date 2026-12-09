@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * « Accès », choosing « Espaces choisis » over « Toute l'organisation »: spaces the offer reached stay as they stand,
- * « Retirer » drops the switched-off one, the personal checkbox is ticked, and one `PUT …/access`
+ * « Accès », choosing « Espaces choisis » over « Toute l'organisation »: spaces the offer reached stay
+ * ticked, running or switched off, unticking drops the switched-off one, and one `PUT …/access`
  * writes it all after the narrowing confirmation.
  */
 
@@ -23,7 +23,6 @@ test("leaving the team axis keeps the spaces the offer reached, and one is remov
   const switchedOff = await createSpace(orgOnlyClient, `Off${stamp}`);
 
   const offered = await apiClient.put(`/packages/${scope}/${name}/access`, {
-    all_personal_spaces: false,
     all_team_spaces: true,
     space_ids: [],
   });
@@ -41,15 +40,14 @@ test("leaving the team axis keeps the spaces the offer reached, and one is remov
   await page.goto(`/agents/${scope}/${name}`);
   await page.getByRole("button", { name: "Actions", exact: true }).click();
   await page.getByRole("menuitem", { name: /Gérer l'accès…|Manage access…/ }).click();
-  await page.getByTestId("audience-personal").check();
-
-  // Chosen only: every space stays as the offer left it, running or switched off.
+  // Chosen only: every space the offer reached keeps it, running or switched off.
   await page.getByTestId("audience-space-chosen").click();
   await expect(page.getByTestId(`audience-space-${running.id}`)).toBeChecked();
-  await expect(page.getByTestId(`audience-space-${switchedOff.id}`)).not.toBeChecked();
+  const offBox = page.getByTestId(`audience-space-${switchedOff.id}`);
+  await expect(offBox).toBeChecked();
 
-  await page.getByTestId(`audience-remove-${switchedOff.id}`).click();
-  await expect(page.getByTestId(`audience-remove-${switchedOff.id}`)).toHaveText("Annuler");
+  await offBox.click();
+  await expect(offBox).not.toBeChecked();
 
   const sent = (method: string, suffix: string) =>
     page.waitForResponse((r) => r.request().method() === method && r.url().endsWith(suffix));
@@ -68,7 +66,6 @@ test("leaving the team axis keeps the spaces the offer reached, and one is remov
   };
   const row = library.packages.agent.find((entry) => entry.id === `${scope}/${name}`);
   expect(row?.access).toEqual({
-    all_personal_spaces: true,
     all_team_spaces: false,
     space_ids: [running.id],
   });

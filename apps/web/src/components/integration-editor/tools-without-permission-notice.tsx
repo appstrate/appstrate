@@ -4,8 +4,8 @@ import { useTranslation } from "react-i18next";
 import { GitFork } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
+import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
 import { usePackageFork } from "../package-detail/use-package-fork";
-import { SpaceChoiceDropdown } from "../space-choice-menu";
 
 /**
  * The tools of an OAuth integration that declare no scope, and what the reader can do about it.
@@ -38,18 +38,19 @@ export function ToolsWithoutPermissionNotice({
         data-testid="integration-tools-without-permission"
         action={
           forkable ? (
-            <SpaceChoiceDropdown choice={fork.deed.inSpaces}>
+            <DisabledReasonTooltip reason={fork.deed.reason}>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={fork.deed.inSpaces ? undefined : fork.deed.onSelect}
+                disabled={fork.deed.disabled}
+                onClick={fork.deed.onSelect}
                 data-testid="integration-tools-without-permission-fork"
               >
                 <GitFork />
-                {fork.deed.label ?? t("fork.button")}
+                {t("fork.button")}
               </Button>
-            </SpaceChoiceDropdown>
+            </DisabledReasonTooltip>
           ) : undefined
         }
       >

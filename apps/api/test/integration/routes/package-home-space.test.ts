@@ -1157,7 +1157,7 @@ describe("what becomes of the space the move LEAVES", () => {
   });
 
   it("keeps an old home an offer reaches through the offer, whatever the flag says, and records it apart from a withdrawal", async () => {
-    await seedOrgOffer(ctx.orgId, ID, { allPersonalSpaces: false, allTeamSpaces: true });
+    await seedOrgOffer(ctx.orgId, ID);
     expect((await move(owner(), betaId, false)).status).toBe(200);
 
     expect(

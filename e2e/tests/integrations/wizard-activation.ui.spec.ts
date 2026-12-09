@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The MCP wizard's « Activer » asks « Accès » first; a save that switches the integration on here
- * and is refused in another space leaves the step, yet keeps the dialog and its refusal.
+ * The MCP wizard's « Activer » asks « Accès » first; a save whose access write is refused switches
+ * nothing on (the access goes first), so the wizard stays on its step and the dialog keeps its
+ * refusal.
  */
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { createSpace } from "../../helpers/seed.ts";
 
-test("a partial refusal outlives the inactive step the activation leaves", async ({
+test("a refused access keeps « Accès » and its refusal over the inactive step", async ({
   authedPage: page,
   apiClient,
   orgOnlyClient,
@@ -32,10 +33,9 @@ test("a partial refusal outlives the inactive step the activation leaves", async
     },
   });
   expect(created.status(), await created.text()).toBe(201);
-  // No offer (a first publish writes one), switched off here and in another team space: no space
+  // No offer, switched off here and in another team space: no space
   // runs it, so « Accès » is asked first.
   const unset = await apiClient.put(`/packages/${integration}/access`, {
-    all_personal_spaces: false,
     all_team_spaces: false,
     space_ids: [],
   });
@@ -49,9 +49,9 @@ test("a partial refusal outlives the inactive step the activation leaves", async
 
   const detail = "Refused in the other space";
   await page.route(
-    (url) => url.pathname === `/api/spaces/${other.id}/packages`,
+    (url) => url.pathname === `/api/packages/${integration}/access`,
     (route) =>
-      route.request().method() === "POST"
+      route.request().method() === "PUT"
         ? route.fulfill({
             status: 409,
             contentType: "application/problem+json",
@@ -62,14 +62,17 @@ test("a partial refusal outlives the inactive step the activation leaves", async
 
   await page.goto(`/integrations/new/mcp?package=${encodeURIComponent(integration)}`);
   await page.getByTestId("integration-wizard-activate").click();
-  // Its home alone: the spaces are listed under « Espaces choisis ».
+  // The other space holds it switched off: ticked, and unticking it takes the access away.
   await page.getByTestId("audience-space-chosen").click();
-  await page.getByTestId(`audience-space-${other.id}`).click();
+  const otherBox = page.getByTestId(`audience-space-${other.id}`);
+  await expect(otherBox).toBeChecked();
+  await otherBox.click();
   await page.getByTestId("audience-submit").click();
+  const narrowing = page.getByRole("button", { name: "Réduire l'accès", exact: true });
+  await narrowing.click();
 
-  // Switched on here: the wizard moves past the inactive step…
-  await expect(page.getByTestId("integration-wizard-activate")).toHaveCount(0);
-  // …and « Accès » still shows what the other space refused.
+  // « Accès » shows the refusal, and nothing was switched on here: the step stays.
   await expect(page.getByRole("dialog").getByText(detail)).toBeVisible();
   await expect(page.getByTestId("audience-submit")).toBeVisible();
+  await expect(page.getByTestId("integration-wizard-activate")).toBeVisible();
 });

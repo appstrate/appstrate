@@ -37,7 +37,7 @@ export function SchedulesListPage() {
   const { on: spanning } = useOverviewMode();
   const { data: schedules, isLoading, isError, error } = useAllSchedules({ spanning });
   const placeholder = useSearchPlaceholder(t("common:nav.schedules"));
-  // A schedule is created in one space: in « Tous les espaces », the one the reader picks in the entry's menu.
+  // A schedule is created in one space: in « Tous les espaces », the page's.
   const create = useSpaceAction({ permission: "schedules:write" });
 
   const openNew = () => setNewScheduleOpen(true);
@@ -46,8 +46,9 @@ export function SchedulesListPage() {
     label: t("schedules.create"),
     icon: Plus,
     onSelect: () => create.run(openNew),
-    inSpaces: create.choose(t("common:spaceChoice.create"), openNew),
     hidden: !create.offered,
+    disabled: !create.ready,
+    reason: create.reason,
   };
 
   const allColumns = useScheduleColumns({ spanning });
@@ -112,7 +113,7 @@ export function SchedulesListPage() {
         title={t("common:nav.schedules")}
         variant="collection"
         breadcrumbs={[{ label: t("common:nav.schedules") }]}
-        actions={<PageActionsMenu primary={createAction} />}
+        actions={<PageActionsMenu inPageSpace="primary" primary={createAction} />}
       />
 
       <ListToolbar

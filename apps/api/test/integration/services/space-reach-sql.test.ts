@@ -2,8 +2,7 @@
 
 /**
  * `reachesSpaceSql`, the one reach rule of the queries, against hand-written expectations: the
- * home, each axis on its own kind of space, the chosen spaces, and never a space of another
- * organization.
+ * home, the team axis, the chosen spaces, and never a space of another organization.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
@@ -19,12 +18,13 @@ import { loadReachSpaces, reachesSpaceSql } from "../../../src/services/space-re
 getTestApp();
 
 type Name = "team" | "otherTeam" | "personal" | "foreign";
+let ctx: Awaited<ReturnType<typeof createTestContext>>;
 let orgId: string;
 let ids: Record<Name, string>;
 
 beforeEach(async () => {
   await truncateAll();
-  const ctx = await createTestContext({ orgSlug: "reach-sql" });
+  ctx = await createTestContext({ orgSlug: "reach-sql" });
   orgId = ctx.orgId;
   const { team, personal } = await seedSpaceKinds(ctx);
   const otherTeam = (await seedSpace({ orgId, name: "Other team" })).id;
@@ -35,7 +35,6 @@ beforeEach(async () => {
 const literal = (value: boolean): SQL => sql.raw(value ? "TRUE" : "FALSE");
 
 interface Subject {
-  personal?: boolean;
   team?: boolean;
   home?: Name;
   chosen?: Name[];
@@ -50,7 +49,6 @@ async function reached(subject: Subject): Promise<string[]> {
       reachesSpaceSql(spaces.id, {
         org: sql`${orgId}`,
         home: subject.home === undefined ? undefined : sql`${ids[subject.home]}`,
-        personal: literal(subject.personal ?? false),
         team: literal(subject.team ?? false),
         chosen:
           chosen.length === 0
@@ -70,24 +68,12 @@ const CASES: [string, Subject, Name[]][] = [
   ["the home alone (team)", { home: "team" }, ["team"]],
   ["the home alone (personal)", { home: "personal" }, ["personal"]],
   ["a home in another organization", { home: "foreign" }, []],
-  ["the personal axis", { personal: true }, ["personal"]],
   ["the team axis", { team: true }, ["team", "otherTeam"]],
-  ["both axes", { personal: true, team: true }, ["team", "otherTeam", "personal"]],
   ["a chosen team space", { chosen: ["otherTeam"] }, ["otherTeam"]],
-  [
-    "a chosen personal space (which kinds is the writer's rule)",
-    { chosen: ["personal"] },
-    ["personal"],
-  ],
   ["a chosen space of another organization", { chosen: ["foreign"] }, []],
   [
     "the team axis and a personal home",
     { team: true, home: "personal" },
-    ["team", "otherTeam", "personal"],
-  ],
-  [
-    "the personal axis, a team home and a chosen team space",
-    { personal: true, home: "team", chosen: ["otherTeam"] },
     ["team", "otherTeam", "personal"],
   ],
 ];

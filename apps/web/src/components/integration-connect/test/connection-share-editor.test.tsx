@@ -15,7 +15,7 @@ import i18n, { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
 import { elementsByTestId, type TestIdProps } from "../../../test/testid-walker.tsx";
 import { ConnectionAccessForm, ConnectionShareEditor } from "../connection-share-editor.tsx";
-import type { TeamReachAccess } from "../../../lib/reach-axes.ts";
+import type { ReachAccess } from "../../../lib/reach-axes.ts";
 import { ApiError } from "../../../api/errors.ts";
 import { refusalOf } from "../../../hooks/use-narrowing-gate.tsx";
 import { ConnectionScopeBadge } from "../connection-scope-badge.tsx";
@@ -82,7 +82,7 @@ function actOn(props: Partial<Props>, testId: string, fire: (p: Record<string, u
 function reported(props: Partial<Props>) {
   const shared: string[] = [];
   const unshared: string[] = [];
-  const accessed: TeamReachAccess[] = [];
+  const accessed: ReachAccess[] = [];
   const tree = controls({
     ...base,
     ...props,
@@ -167,10 +167,10 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
 
 describe("ConnectionAccessForm — the owner's draft", () => {
   const TARGETS = base.targets;
-  const STORED: TeamReachAccess = { all_team_spaces: false, space_ids: [HERE] };
+  const STORED: ReachAccess = { all_team_spaces: false, space_ids: [HERE] };
   function form(over: Partial<Parameters<typeof ConnectionAccessForm>[0]> = {}) {
-    const drafts: TeamReachAccess[] = [];
-    const saved: TeamReachAccess[] = [];
+    const drafts: ReachAccess[] = [];
+    const saved: ReachAccess[] = [];
     let tree = new Map<string, TestIdProps>();
     function Probe() {
       tree = elementsByTestId(
@@ -326,7 +326,7 @@ describe("ConnectionAccessForm — the people the draft reaches", () => {
       { id: "spc_other", open: false, member_count: 3, people: [alice, bob] },
     ],
   };
-  const html = (draft: TeamReachAccess, audience?: typeof AUDIENCE) =>
+  const html = (draft: ReachAccess, audience?: typeof AUDIENCE) =>
     render(
       <ConnectionAccessForm
         connectionId={CONN}
@@ -381,8 +381,8 @@ describe("ConnectionAccessForm — the people the draft reaches", () => {
 describe("ConnectionShareEditor — the owner's save", () => {
   /** The `onSave` the editor hands its form. */
   function onSaveOf(props: Partial<Props>) {
-    const accessed: TeamReachAccess[] = [];
-    let found: ((next: TeamReachAccess) => void) | undefined;
+    const accessed: ReachAccess[] = [];
+    let found: ((next: ReachAccess) => void) | undefined;
     const walk = (node: ReactNode): void => {
       if (Array.isArray(node)) return node.forEach(walk);
       if (!isValidElement<Record<string, unknown>>(node)) return;

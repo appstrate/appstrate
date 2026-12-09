@@ -36,7 +36,6 @@ describe("integration OAuth client adoption constraints", () => {
   let ctx: TestContext;
   let base: {
     orgId: string;
-    allPersonalSpaces: boolean;
     allTeamSpaces: boolean;
     integrationId: string;
     authKey: string;
@@ -60,7 +59,6 @@ describe("integration OAuth client adoption constraints", () => {
     await seedPackage({ id: INTEGRATION, orgId: ctx.orgId, type: "integration", source: "local" });
     base = {
       orgId: ctx.orgId,
-      allPersonalSpaces: false,
       allTeamSpaces: false,
       integrationId: INTEGRATION,
       authKey: "google",
@@ -91,7 +89,7 @@ describe("integration OAuth client adoption constraints", () => {
       { tokenEndpointAuthMethod: "none" as const },
       { redirectUri: "https://example.test/cb" },
       // An auto-provisioned row must reach every space, so only the adoption rule can refuse it.
-      { autoProvisioned: true, allPersonalSpaces: true, allTeamSpaces: true },
+      { autoProvisioned: true, allTeamSpaces: true },
     ]) {
       expect(await violation(insert(extra))).toEqual({ code: "23514", name: "ioc_system_xor_own" });
     }
@@ -133,7 +131,7 @@ describe("integration OAuth client adoption constraints", () => {
     await insert({});
     expect(await violation(insert({}))).toEqual({ code: "23505", name: "idx_ioc_one_adoption" });
     // Reach does not matter: the same ref adopted whole-org is still a duplicate.
-    expect(await violation(insert({ allPersonalSpaces: true, allTeamSpaces: true }))).toEqual({
+    expect(await violation(insert({ allTeamSpaces: true }))).toEqual({
       code: "23505",
       name: "idx_ioc_one_adoption",
     });

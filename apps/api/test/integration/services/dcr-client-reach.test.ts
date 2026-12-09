@@ -226,7 +226,6 @@ describe("auto-provisioned OAuth clients serving the whole org", () => {
     expect(clients).toHaveLength(1);
     // A machine client is found by its issuer, never the default (no flow or picker reads it).
     expect(clients[0]).toMatchObject({
-      allPersonalSpaces: true,
       allTeamSpaces: true,
       autoProvisioned: true,
       isDefault: false,
@@ -265,7 +264,7 @@ describe("auto-provisioned OAuth clients serving the whole org", () => {
     const refs = await Promise.all([connectClientRef(spaceA), connectClientRef(spaceB)]);
     const clients = await db.select().from(integrationOauthClients);
     expect(clients).toHaveLength(1);
-    expect(clients[0]).toMatchObject({ allPersonalSpaces: true, allTeamSpaces: true });
+    expect(clients[0]).toMatchObject({ allTeamSpaces: true });
     expect(refs).toEqual([clients[0]!.id, clients[0]!.id]);
   });
 

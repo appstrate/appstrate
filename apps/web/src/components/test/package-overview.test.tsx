@@ -24,7 +24,7 @@ const AVAILABILITY = {
   via: "home",
   state: "inactive",
   shared_by: null,
-  access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
+  access: { all_team_spaces: false, space_ids: [] },
   allowed_actions: [],
   active_by_default: false,
 } as const;
@@ -158,14 +158,14 @@ describe("package overview", () => {
     it("draws the offer row only when the offer stands or the reader may change it", () => {
       expect(render()).not.toContain(t("audience.label"));
       expect(render()).not.toContain('data-testid="package-audience-row"');
-      const html = render({}, { entry: libraryEntry({ allowed_actions: ["set_axes"] }) });
+      const html = render({}, { entry: libraryEntry({ allowed_actions: ["set_axis"] }) });
       expect(html).toContain(t("audience.label"));
     });
     it("offers « Modifier » wherever the page menu offers « Gérer l'accès… »", () => {
       // A home builder without the org offer, on chosen team spaces: `mayOpenAudience` holds.
       const entry = libraryEntry({
         allowed_actions: ["choose_spaces"],
-        access: { all_personal_spaces: false, all_team_spaces: false, space_ids: ["spc_b"] },
+        access: { all_team_spaces: false, space_ids: ["spc_b"] },
       });
       const html = render({}, { entry });
       expect(html).toContain(t("audience.label"));

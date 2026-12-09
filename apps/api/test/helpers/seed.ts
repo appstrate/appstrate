@@ -209,15 +209,14 @@ export async function spaceClientChoice(
   return row?.choices[authKey];
 }
 
-/** A seeded client's reach: the two axes and the chosen team spaces. */
+/** A seeded client's reach: the team axis and the chosen team spaces. */
 export interface SeedClientAccess {
-  allPersonalSpaces?: boolean;
   allTeamSpaces?: boolean;
   spaceIds?: string[];
 }
 
-/** Every space of the organization, present and future: what an org default and a machine client reach. */
-export const WHOLE_ORG_ACCESS = { allPersonalSpaces: true, allTeamSpaces: true } as const;
+/** Every team space of the organization, present and future (and so the personal spaces they feed): what an org default and a machine client reach. */
+export const WHOLE_ORG_ACCESS = { allTeamSpaces: true } as const;
 
 /**
  * Insert an integration OAuth client row directly; returns its id. It reaches its integration's
@@ -247,14 +246,11 @@ export async function seedOAuthClient(opts: {
   const adopts = opts.systemClientRef !== undefined;
   const clientId = adopts ? null : (opts.clientId ?? `client-${crypto.randomUUID()}`);
   const secret = opts.clientSecret === undefined ? `${clientId}-secret` : opts.clientSecret;
-  const allPersonalSpaces = opts.access?.allPersonalSpaces ?? false;
   const allTeamSpaces = opts.access?.allTeamSpaces ?? false;
-  const everywhere = allPersonalSpaces && allTeamSpaces;
   const [row] = await db
     .insert(integrationOauthClients)
     .values({
       orgId: opts.orgId,
-      allPersonalSpaces,
       allTeamSpaces,
       integrationId: opts.integrationId,
       authKey: opts.authKey,
@@ -263,7 +259,7 @@ export async function seedOAuthClient(opts: {
         opts.clientSecretEncrypted ??
         (adopts || secret === null ? "" : encryptCredentials({ client_secret: secret })),
       ...(adopts ? { systemClientRef: opts.systemClientRef } : {}),
-      isDefault: everywhere && (opts.isDefault ?? false),
+      isDefault: allTeamSpaces && (opts.isDefault ?? false),
       autoProvisioned: opts.autoProvisioned ?? false,
       ...(opts.tokenEndpointAuthMethod !== undefined
         ? { tokenEndpointAuthMethod: opts.tokenEndpointAuthMethod }
@@ -278,7 +274,7 @@ export async function seedOAuthClient(opts: {
       .insert(integrationOauthClientSpaces)
       .values(spaceIds.map((spaceId) => ({ clientId: row!.id, spaceId, orgId: opts.orgId })));
   }
-  if (!everywhere && opts.isDefault) {
+  if (!allTeamSpaces && opts.isDefault) {
     const [pkg] = await db
       .select({ homeSpaceId: packages.homeSpaceId })
       .from(packages)
@@ -291,21 +287,11 @@ export async function seedOAuthClient(opts: {
 }
 
 /**
- * Offer a package to its organization (`org_package_offers`), bypassing the door. `reach`
- * defaults to everywhere (every personal space, every team space).
+ * Offer a package to its organization (`org_package_offers`), bypassing the door: every team
+ * space, and the personal spaces they feed.
  */
-export async function seedOrgOffer(
-  orgId: string,
-  packageId: string,
-  reach: { allPersonalSpaces: boolean; allTeamSpaces: boolean } = {
-    allPersonalSpaces: true,
-    allTeamSpaces: true,
-  },
-): Promise<void> {
-  await db
-    .insert(orgPackageOffers)
-    .values({ orgId, packageId, ...reach })
-    .onConflictDoNothing();
+export async function seedOrgOffer(orgId: string, packageId: string): Promise<void> {
+  await db.insert(orgPackageOffers).values({ orgId, packageId }).onConflictDoNothing();
 }
 
 /**
@@ -461,6 +447,19 @@ export async function seedSpace(overrides: SpaceInsert): Promise<InferSelectMode
   return space!;
 }
 
+/** A bare `user` row (no session, no organization membership). Returns its id. */
+export async function seedBareUser(): Promise<string> {
+  const id = crypto.randomUUID();
+  await db.insert(userTable).values({
+    id,
+    name: `Bare ${id.slice(0, 8)}`,
+    email: `bare-${id}@test.com`,
+    emailVerified: false,
+    realm: "platform",
+  });
+  return id;
+}
+
 /**
  * A space of `orgId` that NOBODY else in the organization reaches: a stranger's
  * PERSONAL space (RBAC spec §3.6). Returns its id.
@@ -475,14 +474,7 @@ export async function seedSpace(overrides: SpaceInsert): Promise<InferSelectMode
  * authenticates as them, and a session would only slow the fixture down.
  */
 export async function seedUnreachableSpace(orgId: string, name = "Out of reach"): Promise<string> {
-  const ownerUserId = crypto.randomUUID();
-  await db.insert(userTable).values({
-    id: ownerUserId,
-    name: `Stranger ${ownerUserId.slice(0, 8)}`,
-    email: `stranger-${ownerUserId}@test.com`,
-    emailVerified: false,
-    realm: "platform",
-  });
+  const ownerUserId = await seedBareUser();
   const space = await seedSpace({ orgId, name, ownerUserId, visibility: "private" });
   return space.id;
 }

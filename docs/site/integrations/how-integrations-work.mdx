@@ -68,7 +68,7 @@ An admin does this once per integration. Members then connect their own accounts
 
 ### Activate the integration in the space
 
-Activation uses the same call as every other package type: `POST /api/spaces/{id}/packages`, and `DELETE /api/spaces/{id}/packages/{scope}/{name}` to deactivate. Deactivating keeps the settings and the existing connections. An organization owner or admin can make an integration active in every space of the organization by offering it with `PUT /api/packages/{scope}/{name}/access` (`all_personal_spaces: true`, `all_team_spaces: true`, `space_ids: []`). No environment variable activates an integration.
+Activation uses the same call as every other package type: `POST /api/spaces/{id}/packages`, and `DELETE /api/spaces/{id}/packages/{scope}/{name}` to deactivate. Deactivating keeps the settings and the existing connections. An organization owner or admin can make an integration active in every team space of the organization by offering it (members' personal spaces reach it through their teams) with `PUT /api/packages/{scope}/{name}/access` (`all_team_spaces: true`, `space_ids: []`). No environment variable activates an integration.
 
 </Step>
 <Step>

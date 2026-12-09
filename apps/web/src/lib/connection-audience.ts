@@ -10,7 +10,7 @@
 
 import type { TFunction } from "i18next";
 import type { components } from "../api/schema";
-import type { TeamReachAccess } from "./reach-axes";
+import type { ReachAccess } from "./reach-axes";
 
 export type ConnectionAudience = components["schemas"]["ConnectionAudience"];
 type AudienceSpace = ConnectionAudience["spaces"][number];
@@ -31,13 +31,13 @@ export interface AudienceSummary {
 
 const NOBODY: AudienceSummary = { named: [], total: 0, exact: true, wholeOrg: false, open: false };
 
-const reaches = (access: TeamReachAccess, spaceId: string) =>
+const reaches = (access: ReachAccess, spaceId: string) =>
   access.all_team_spaces || access.space_ids.includes(spaceId);
 
 /** The people `access` reaches. */
 export function reachedAudience(
   audience: ConnectionAudience,
-  access: TeamReachAccess,
+  access: ReachAccess,
 ): AudienceSummary {
   if (access.all_team_spaces) return { ...NOBODY, wholeOrg: true };
   const reached = audience.spaces.filter((space) => reaches(access, space.id));
@@ -67,8 +67,8 @@ export function reachedAudience(
  */
 export function audienceLeaving(
   audience: ConnectionAudience,
-  before: TeamReachAccess,
-  after: TeamReachAccess,
+  before: ReachAccess,
+  after: ReachAccess,
 ): AudienceSummary {
   const had = reachedAudience(audience, before);
   const keeps = reachedAudience(audience, after);

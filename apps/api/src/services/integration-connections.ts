@@ -49,12 +49,14 @@ import {
   announceCredentialNeedsReconnection,
   announceRequestedScopes,
 } from "./credential-reconnection.ts";
-import { isActiveHere, placementVia, type PlacementVia } from "./package-activation.ts";
 import {
-  listOffersReachingSpace,
-  placementReadFilter,
+  isActiveHere,
+  placedSql,
   placementRowJoin,
-} from "./package-placement.ts";
+  placementVia,
+  type PlacementVia,
+} from "./package-activation.ts";
+import { reachesHereFor } from "./package-placement.ts";
 import {
   orgSettingsJoin,
   readPackageSettingLayers,
@@ -148,10 +150,7 @@ import {
 } from "./schedules-naming-connection.ts";
 import {
   disableSchedulesLeftUnnamedByLayers,
-  disableSchedulesSelectingWithin,
-  orgDefaultLayer,
   pinLayer,
-  type NamingLayer,
   schedulesLayersMayName,
 } from "./schedules-named-by-layer.ts";
 import { codeUnitOrder, lockIntegrationGovernances } from "./integration-pins-service.ts";
@@ -882,7 +881,7 @@ export async function resolveIntegrationActivations(
     .leftJoin(orgPackageSettings, orgSettingsJoin(packages.id, spaces.orgId))
     .where(inArray(packages.id, packageIds as string[]));
   const byId = new Map(rows.map((r) => [r.id, r]));
-  const offered = await listOffersReachingSpace(spaceId, packageIds);
+  const offered = (await reachesHereFor(packageIds, [spaceId])).get(spaceId) ?? new Set<string>();
   for (const id of packageIds) {
     const found = byId.get(id);
     const pkg = {
@@ -896,7 +895,7 @@ export async function resolveIntegrationActivations(
       ? { enabled: found.enabled!, placedByOffer: found.placedByOffer! }
       : undefined;
     result.set(id, {
-      active: isActiveHere(pkg, row),
+      active: isActiveHere(pkg, spaceId, row),
       via: placementVia(pkg, spaceId, row),
       blockUserConnections: found?.blockUserConnections === true,
       organizationBlocksUserConnections: found?.organizationBlocks === true,
@@ -2769,86 +2768,6 @@ async function rewriteConnectionSets<R extends { id: string }>(
   return emptied;
 }
 
-/** An admin pin or org default a leaving rewrote: its set before and after (empty: it is gone). */
-export interface AdminLayerRewrite {
-  layer: NamingLayer;
-  before: string[];
-  after: string[];
-}
-
-/**
- * The admin pins and org defaults of the spaces of `leaving` lose the connection leaving each, the
- * caller holding their governance: an emptied one goes, disabling with `reason` the schedules it
- * leaves unnamed, and, a floor (an admin pin, an enforced default), those selecting within it. For
- * a leaving nobody may refuse: a conversion. Returns the schedules disabled and the rows rewritten.
- */
-export async function dropFromAdminLayers(
-  tx: Tx,
-  leaving: readonly ConnectionLeavingSpace[],
-  reason: ScheduleDisabledReason,
-): Promise<{ disabledScheduleIds: string[]; rewritten: AdminLayerRewrite[] }> {
-  if (leaving.length === 0) return { disabledScheduleIds: [], rewritten: [] };
-  const keys = new Set(leaving.map((item) => leavingKey(item.inSpaceId, item.id)));
-  const rest = (row: { id: string; spaceId: string; connectionIds: string[] }) =>
-    [row.id, row.connectionIds.filter((id) => !keys.has(leavingKey(row.spaceId, id)))] as const;
-  const pins = await tx
-    .select(pinForgetColumns)
-    .from(integrationPins)
-    .where(and(isNull(integrationPins.userId), namesLeavingConnection(leaving, integrationPins)))
-    .orderBy(asc(integrationPins.id))
-    .for("update");
-  const orgDefaults = await tx
-    .select({
-      id: integrationOrgDefaults.id,
-      spaceId: integrationOrgDefaults.spaceId,
-      integrationId: integrationOrgDefaults.integrationId,
-      connectionIds: integrationOrgDefaults.connectionIds,
-      enforce: integrationOrgDefaults.enforce,
-    })
-    .from(integrationOrgDefaults)
-    .where(namesLeavingConnection(leaving, integrationOrgDefaults))
-    .orderBy(asc(integrationOrgDefaults.id))
-    .for("update");
-  const pinsNext = new Map(pins.map(rest));
-  const defaultsNext = new Map(orgDefaults.map(rest));
-  const removed = [
-    ...(await rewriteConnectionSets(tx, integrationPins, pins, pinsNext)).map((pin) => ({
-      layer: pinLayer(pin, null),
-      floor: pin.connectionIds,
-    })),
-    ...(await rewriteConnectionSets(tx, integrationOrgDefaults, orgDefaults, defaultsNext)).map(
-      (row) => ({ layer: orgDefaultLayer(row), floor: row.enforce ? row.connectionIds : [] }),
-    ),
-  ];
-  const mayName = await schedulesLayersMayName(
-    removed.map((item) => item.layer),
-    tx,
-  );
-  const disabled = await disableSchedulesLeftUnnamedByLayers(
-    tx,
-    removed.map((item, index) => ({ layer: item.layer, scheduleIds: mayName[index]! })),
-    reason,
-  );
-  for (const { layer, floor } of removed) {
-    disabled.push(...(await disableSchedulesSelectingWithin(tx, layer, floor)));
-  }
-  return {
-    disabledScheduleIds: [...new Set(disabled)],
-    rewritten: [
-      ...pins.map((pin) => ({
-        layer: pinLayer(pin, null),
-        before: pin.connectionIds,
-        after: pinsNext.get(pin.id)!,
-      })),
-      ...orgDefaults.map((row) => ({
-        layer: orgDefaultLayer(row),
-        before: row.connectionIds,
-        after: defaultsNext.get(row.id)!,
-      })),
-    ],
-  };
-}
-
 /** One of the owner's member pins naming the connection. */
 interface PinForget {
   id: string;
@@ -3278,13 +3197,12 @@ export async function assertIsIntegration(scope: SpaceScope, packageId: string):
   const [row] = await db
     .select({ type: packages.type })
     .from(packages)
-    .leftJoin(spacePackages, placementRowJoin(packages.id, scope.spaceId))
     .where(
       and(
         eq(packages.id, packageId),
         orgOrSystemFilter(scope.orgId),
         notEphemeralFilter(),
-        placementReadFilter(scope.spaceId),
+        placedSql(scope.spaceId),
       ),
     )
     .limit(1);

@@ -30,7 +30,7 @@ import {
   chosenSpaceRow,
   reachMode,
   sameAccess,
-  type TeamReachAccess,
+  type ReachAccess,
 } from "../../lib/reach-axes";
 
 /**
@@ -88,9 +88,9 @@ export function ConnectionShareEditor({
   onShare: (spaceId: string) => void;
   canShareAllTeamSpaces: boolean;
   /** The owner's stored access; what anyone else is given is never read. */
-  access: TeamReachAccess;
+  access: ReachAccess;
   /** Saves the whole access the picker now states (`PUT …/access`); a refusal rejects. */
-  onAccessChange: (next: TeamReachAccess) => Promise<unknown>;
+  onAccessChange: (next: ReachAccess) => Promise<unknown>;
   onUnshare: (spaceId: string) => void;
   /** In « Tous les espaces », where « cet espace » is no space on screen: the spaces are named. */
   spaceNameOf?: (spaceId: string | null) => string | undefined;
@@ -104,7 +104,7 @@ export function ConnectionShareEditor({
   };
   const [open, setOpen] = useState(false);
   // `null`: the dialog shows what is stored. Reset each time it opens.
-  const [draft, setDraft] = useState<TeamReachAccess | null>(null);
+  const [draft, setDraft] = useState<ReachAccess | null>(null);
   const ownerDialog = canShare && scope !== "space";
   const sharedAnywhere = access.all_team_spaces || access.space_ids.length > 0;
   const { data: audience } = useConnectionAudience(
@@ -117,7 +117,7 @@ export function ConnectionShareEditor({
     access,
     targets,
     // A refusal keeps the dialog and its draft open, as the client and package dialogs do.
-    async (next: TeamReachAccess) => {
+    async (next: ReachAccess) => {
       await onAccessChange(next);
       setOpen(false);
     },
@@ -287,16 +287,16 @@ export function ConnectionAccessForm({
   audience,
 }: {
   connectionId: string;
-  stored: TeamReachAccess;
-  draft: TeamReachAccess;
-  onDraftChange: (next: TeamReachAccess) => void;
+  stored: ReachAccess;
+  draft: ReachAccess;
+  onDraftChange: (next: ReachAccess) => void;
   targets: readonly TeamSpace[];
   shareableSpaceIds: readonly string[];
   canShareAllTeamSpaces: boolean;
   pending: boolean;
   /** The server's refusal of the last save, shown beneath the picker. */
   error?: string | null;
-  onSave: (next: TeamReachAccess) => void;
+  onSave: (next: ReachAccess) => void;
   onCancel: () => void;
   /** The people each space holds; absent while it is read, when the form says nothing of them. */
   audience?: ConnectionAudience;

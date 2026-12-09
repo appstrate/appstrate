@@ -329,6 +329,7 @@ function PackageDetailBody({ type }: { type: "agent" | "skill" }) {
       size="sm"
       className={TOOLBAR_ACTION}
       unsavedReason={unsavedReason}
+      picker
     />
   );
 

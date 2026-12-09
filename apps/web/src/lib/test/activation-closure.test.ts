@@ -24,7 +24,7 @@ function integration(
     home_space_id: "spc_home",
     home_writable: true,
     home_deletable: true,
-    access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
+    access: { all_team_spaces: false, space_ids: [] },
     allowed_actions: ["choose_spaces"],
     active_by_default: false,
     activation: [],

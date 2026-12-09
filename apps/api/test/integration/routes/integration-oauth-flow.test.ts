@@ -133,9 +133,7 @@ async function setup(
         ...(client.clientSecret === ""
           ? { token_endpoint_auth_method: "none" }
           : { client_secret: client.clientSecret }),
-        ...(reach === "org"
-          ? { access: { all_personal_spaces: true, all_team_spaces: true, space_ids: [] } }
-          : {}),
+        ...(reach === "org" ? { access: { all_team_spaces: true, space_ids: [] } } : {}),
       }),
     },
   );

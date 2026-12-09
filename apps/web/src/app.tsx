@@ -364,16 +364,17 @@ const LIST_VIEW_OF: Partial<Record<RoutePath, string>> = {
 
 /**
  * The collection pages' titles (their crumb), whether they carry an Actions menu, and what ends
- * their bar: `views` (the cards-or-table switch).
+ * their bar: `views` (the cards-or-table switch). `inSpace` (default: it has deeds) marks the last
+ * deed as acting in the page's space.
  */
 const LIST_PAGE: Partial<
-  Record<RoutePath, { titleKey: string; deeds: 0 | 1 | 2; views?: boolean }>
+  Record<RoutePath, { titleKey: string; deeds: 0 | 1 | 2; views?: boolean; inSpace?: boolean }>
 > = {
   "/agents": { titleKey: "common:nav.agents", deeds: 2, views: true },
   "/skills": { titleKey: "settings:packages.type.skills", deeds: 2, views: true },
   "/integrations": { titleKey: "settings:integrations.title", deeds: 2, views: true },
   "/schedules": { titleKey: "common:nav.schedules", deeds: 1 },
-  "/runs": { titleKey: "agents:runs.title", deeds: 1 },
+  "/runs": { titleKey: "agents:runs.title", deeds: 1, inSpace: false },
   "/files": { titleKey: "common:nav.files", deeds: 0, views: true },
 };
 
@@ -416,6 +417,7 @@ function skeletonOf(path: RoutePath): ReactNode {
       list={LIST_VIEW_OF[path]}
       titleKey={page?.titleKey}
       deeds={page?.deeds}
+      inSpace={page?.inSpace ?? !!page?.deeds}
       views={page?.views}
     />
   );

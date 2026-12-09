@@ -11,10 +11,10 @@ import { reachSummaryText } from "../lib/reach-summary";
 import { ACCESS_PARAM } from "./package-audience/audience-dialog";
 
 /**
- * « Qui peut l'utiliser · <espaces personnels> · <espaces d'équipe> »: the package's audience, with
- * « Modifier » opening « Accès » (`?access=`, the dialog the page's Actions menu mounts) for a
- * reader who may change it (`mayOpenAudience` over the spaces the dialog lists, `audienceSpaces`);
- * read-only for anyone else. The caller decides whether the line stands (`audienceLineShown`).
+ * « Qui peut l'utiliser · <espaces d'équipe> »: the package's audience, with « Modifier » opening
+ * « Accès » (`?access=`, the dialog the page's Actions menu mounts) for a reader who may change it
+ * (`mayOpenAudience` over the spaces the dialog lists, `audienceSpaces`); read-only for anyone else.
+ * The caller decides whether the line stands (`audienceLineShown`).
  */
 export function OrgOfferRow({
   item,

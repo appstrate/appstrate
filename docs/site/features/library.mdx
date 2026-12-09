@@ -11,9 +11,9 @@ Packages (agents, skills, integrations) belong to the **organization**, but they
 | **Share**      | Which other team spaces may use it?                                                     | `<type>:share` in the home space                                                                |
 | **Activation** | Does this space run it right now?                                                       | The recipient space, with `agents:configure` (agents), `skills:write` or `integrations:install` |
 
-Sharing places a package in chosen team spaces; the organization offer (below) reaches every personal space, every team space (current and future), or both. A share lands switched on only where the sharer holds the activation permission in the target, and switched off otherwise. A space keeps the decision to run a package its members did not switch on themselves.
+Sharing places a package in chosen team spaces; the organization offer (below) reaches every team space, current and future. A share lands switched on only where the sharer holds the activation permission in the target, and switched off otherwise. A space keeps the decision to run a package its members did not switch on themselves.
 
-A **personal space** takes only what its owner creates, what the organization offers to it and what the platform activates by default. Anything else is refused with `409 personal_space_takes_offers_only`. Switching a package off is always allowed.
+A **personal space** is its member's private workshop and never receives a share or an offer. It reaches what its owner creates, what the platform activates by default and what the teams of its owner provide: a package that is active in a team space where the owner holds `agents:run`. A team that switched the package off does not provide it. This reach follows the owner's membership of the team and needs nothing to activate. The owner can still switch such a package off in their personal space. Connections never carry over: a connection shared with a team does not serve its members' personal spaces.
 
 ## Home
 
@@ -31,11 +31,11 @@ curl -X PUT https://your-instance/api/packages/@acme/support-triage/home \
   -d '{ "home_space_id": "spc_...", "keep_in_previous_home": true }'
 ```
 
-By default (`keep_in_previous_home: true`) a team space the package leaves keeps reading and running it through an automatic share, so its schedules do not stop. Where the organization's offer reaches the space it leaves, that space keeps it under the offer instead, with its local settings and schedules, whatever `keep_in_previous_home` says. A personal space the offer does not reach always loses it: outside its home, a personal space takes the offer only. Set `keep_in_previous_home` to `false` to withdraw the placement from a team space. A withdrawn placement loses its settings, and its schedules are disabled. The new home activates the package, unless that space had switched it off on purpose.
+By default (`keep_in_previous_home: true`) a team space the package leaves keeps reading and running it through an automatic share, so its schedules do not stop. Where the organization's offer reaches the space it leaves, that space keeps it under the offer instead, with its local settings and schedules, whatever `keep_in_previous_home` says. A personal space is never a placement, so it loses it too, and keeps reaching it only through a team that has it active. Set `keep_in_previous_home` to `false` to withdraw the placement from a team space. A withdrawn placement loses its settings, and its schedules are disabled. The new home activates the package, unless that space had switched it off on purpose.
 
 ## Sharing
 
-A share targets a **team space**. There is no sharing with a person: a personal space is reached through the organization offer.
+A share targets a **team space**. There is no sharing with a person: a personal space reaches what its owner's teams provide.
 
 ```bash
 curl -X POST https://your-instance/api/packages/@acme/support-triage/shares \
@@ -44,7 +44,7 @@ curl -X POST https://your-instance/api/packages/@acme/support-triage/shares \
   -d '{ "spaceId": "spc_..." }'
 ```
 
-- `spaceId` names a team space you can reach. A personal space is `409 personal_space_takes_offers_only`.
+- `spaceId` names a team space you can reach. A personal space is `400 validation_failed` on `spaceId`, coded `personal_space`.
 - The package must have a **published version**. An offer of an unpublished package is `409 package_has_no_version`.
 - You can only target a space you can reach, and not the package's own home (`409 share_target_is_home`).
 - Sharing the same pair twice is idempotent.
@@ -53,24 +53,23 @@ curl -X POST https://your-instance/api/packages/@acme/support-triage/shares \
 
 ## Offer to the organization
 
-An organization owner or admin can offer a package to the organization from « Accès » (« Gérer l'accès… »), opened from its catalog entry or its own page. Below the owner, the dialog edits the package's complete access, which one `PUT /api/packages/{scope}/{name}/access` replaces: `{ "all_personal_spaces": true | false, "all_team_spaces": true | false, "space_ids": ["spc_…"] }`. Every field is required, and the body is the whole state. An offer places and activates the package in every space it reaches that holds no row of its own.
+An organization owner or admin can offer a package to the organization from « Accès » (« Gérer l'accès… »), opened from its catalog entry or its own page. Below the owner, the dialog edits the package's complete access, which one `PUT /api/packages/{scope}/{name}/access` replaces: `{ "all_team_spaces": true | false, "space_ids": ["spc_…"] }`. Every field is required, and the body is the whole state. An offer places and activates the package in every team space that holds no row of its own.
 
-- **« Dans les espaces personnels »** (`all_personal_spaces`): « Tous les espaces personnels » places it in every member's personal space.
 - **« Dans les espaces d'équipe »** (`all_team_spaces`): « Tous les espaces d'équipe » places the package in every team space, current and future. Otherwise you choose team spaces one by one (`space_ids`), which are [shares](#sharing), not part of the offer. The team axis stands alone: it covers every team space, so `space_ids` must be empty while it is on (`400 validation_failed` on `space_ids` otherwise). Turning it on empties the list, and the spaces chosen until then keep the package through the offer (their rows become offer rows, with their on or off state, settings and schedules).
 
-With both axes `false` there is no offer; the package is active only in its home and in the team spaces of `space_ids`. A space can switch an offered package off locally. An integration homed in a team space is offered under « Dans les espaces personnels » automatically when it gains a stable version it did not have (its first, or the first after every stable version was deleted) and has no offer, if the organization's default personal-space role lets members create integrations; an administrator's offer is never overwritten, and removing that access sticks as long as a stable version remains. Packages that already exist are not changed. The body is strict: a missing field, an unknown one (the retired `org_offer`, `mode`, `available`) is a `400`.
+With the axis `false` there is no offer; the package is active only in its home and in the team spaces of `space_ids`. A space can switch an offered package off locally. The body is strict: a missing field, an unknown one (the retired `org_offer`, `mode`, `available`) is a `400`.
 
-Changing an axis needs an organization owner or admin; changing `space_ids` needs the `share` permission in the home space. Turning the personal axis off, or the team axis off for spaces `space_ids` does not name, takes the package away from the spaces it no longer reaches and disables its schedules there; the dialog asks for confirmation with the counts first. A team space listed in `space_ids` keeps the package, still running where the team axis ran it. While « Tous les espaces d'équipe » is on, both `POST …/shares` and `DELETE …/shares/{spaceId}` of a team space are refused with `409 space_covered_by_axis`: turn the axis off first. A system package takes no `space_ids` (`400`), and a published version is required whenever the offer reaches a new kind of space.
+Changing the axis needs an organization owner or admin; changing `space_ids` needs the `share` permission in the home space. Turning the team axis off for spaces `space_ids` does not name, takes the package away from the spaces it no longer reaches and disables its schedules there; the dialog asks for confirmation with the counts first. A team space listed in `space_ids` keeps the package, still running where the team axis ran it. While « Tous les espaces d'équipe » is on, both `POST …/shares` and `DELETE …/shares/{spaceId}` of a team space are refused with `409 space_covered_by_axis`: turn the axis off first. A system package takes no `space_ids` (`400`), and a published version is required whenever the offer is created or widened.
 
-The `PUT` response carries `all_personal_spaces`, `all_team_spaces`, `space_ids` and `warnings`; the library entries and the availability carry the same three fields as `access`. Offering an agent does not offer what it needs: `warnings` holds one `integration_not_offered` item per declared integration whose offer does not reach every space the agent's reaches, and that is not active by default, and the dashboard proposes to offer them too. It also holds the activation warnings (such as `integration_not_active`) of each space added to `space_ids` where the package landed switched on. An organization package requires a published version and sharing permission in its home space.
+The `PUT` response carries `all_team_spaces`, `space_ids` and `warnings`; the library entries and the availability carry the same two fields as `access`. Offering an agent does not offer what it needs: `warnings` holds one `integration_not_offered` item per declared integration whose offer does not reach every space the agent's reaches, and that is not active by default, and the dashboard proposes to offer them too. It also holds the activation warnings (such as `integration_not_active`) of each space added to `space_ids` where the package landed switched on. An organization package requires a published version and sharing permission in its home space.
 
 Offering an integration lets each member use their own eligible connection. Giving colleagues access to an account takes a separate action on that connection. A member who already owns an organization-scoped connection can use it in their personal space as soon as the integration is active there.
 
-Turning an axis off removes the placements and settings that depended on the offer from the spaces it no longer reaches, and disables their schedules there. A team space chosen one by one keeps the package as a share, and an explicit share survives as it was. A schedule disabled this way can be enabled again once the agent is active there.
+Turning the axis off removes the placements and settings that depended on the offer from the spaces it no longer reaches, and disables their schedules there. A team space chosen one by one keeps the package as a share, and an explicit share survives as it was. A schedule disabled this way can be enabled again once the agent is active there.
 
 ## Placement and activation
 
-A package is **placed** in a space when it is homed there, shared with it, offered to its organization, or shipped with the platform (system packages are placed everywhere). A placed package is **active** when the space has switched it on. Only active packages can be launched there.
+A package is **placed** in a space when it is homed there, shared with it, reached by its organization's offer (a team space) or derived (a personal space), or shipped with the platform (system packages are placed everywhere). A placed package is **active** when the space has switched it on. Only active packages can be launched there.
 
 ```bash
 # Activate (idempotent: 201 when this call switched it on, 200 if it already was)

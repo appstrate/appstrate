@@ -32,7 +32,7 @@ const AVAILABILITY = {
   via: "shared",
   state: "active",
   shared_by: { user_id: "u_2", name: "Ada" },
-  access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
+  access: { all_team_spaces: false, space_ids: [] },
   allowed_actions: [],
   active_by_default: false,
 };
@@ -221,8 +221,8 @@ describe("the integration overview", () => {
       const none = renderOverview([]);
       expect(none).not.toContain(t("audience.label"));
       for (const patch of [
-        { allowed_actions: ["set_axes" as const] },
-        { access: { all_personal_spaces: true, all_team_spaces: true, space_ids: [] } },
+        { allowed_actions: ["set_axis" as const] },
+        { access: { all_team_spaces: true, space_ids: [] } },
       ]) {
         const html = renderOverview([], { entry: patch });
         expect(html).toContain(t("audience.label"));

@@ -49,8 +49,7 @@ import {
 } from "./model-providers/credential-chain.ts";
 import { clearResolvedModelCache } from "./resolved-model-cache.ts";
 import { defaultModel } from "./org-models.ts";
-import { activeHereSql } from "./package-activation.ts";
-import { placementRowJoin } from "./package-placement.ts";
+import { activeHereSql, placementRowJoin } from "./package-activation.ts";
 import { modelInForceSql, orgSettingsJoin } from "./package-settings.ts";
 
 export type ModelConfigRow = typeof modelConfigs.$inferSelect;
@@ -584,7 +583,7 @@ async function pinnedCounts(orgId: string, ids: string[]) {
       .select({ configId: orgModels.configId, n: count(schedules.id) })
       .from(schedules)
       .innerJoin(packages, eq(packages.id, schedules.packageId))
-      // Required by `activeHereSql`: without it every package falls back to the default.
+      // `modelInForceSql` reads the placement row's model.
       .leftJoin(spacePackages, placementRowJoin(schedules.packageId, schedules.spaceId))
       .leftJoin(orgPackageSettings, orgSettingsJoin(schedules.packageId, schedules.orgId))
       .innerJoin(organizations, eq(organizations.id, schedules.orgId))

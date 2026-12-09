@@ -19,7 +19,6 @@ const {
   listAdmitsOn,
   spanningRouteVerdict,
   overviewOffered,
-  spaceChoice,
   isSpaceEnterable,
   spacesWhere,
 } = await import("../space-lists.ts");
@@ -283,20 +282,6 @@ describe("spacesWhere", () => {
 
   it("holds nothing before the listing answers", () => {
     expect(spacesWhere(undefined, writes)).toEqual([]);
-  });
-});
-
-describe("spaceChoice", () => {
-  it("offers nothing without a space, takes the only one, lets the reader choose between several", () => {
-    expect(spaceChoice([])).toEqual({ kind: "none" });
-    expect(spaceChoice([space("spc_a", [])])).toEqual({ kind: "one", spaceId: "spc_a" });
-    expect(spaceChoice(TWO)).toEqual({ kind: "ask" });
-  });
-
-  it("takes the preferred space without a choice when it is eligible, and only then", () => {
-    expect(spaceChoice(TWO, "spc_b")).toEqual({ kind: "one", spaceId: "spc_b" });
-    expect(spaceChoice(TWO, "spc_other")).toEqual({ kind: "ask" });
-    expect(spaceChoice([], "spc_a")).toEqual({ kind: "none" });
   });
 });
 

@@ -7,6 +7,7 @@ import { spyOn } from "bun:test";
 import { authStore } from "../stores/auth-store.ts";
 import { orgStore } from "../stores/org-store.ts";
 import { overviewStore } from "../stores/overview-store.ts";
+import { pageSpaceStore } from "../stores/page-space-store.ts";
 import { spaceStore, rememberedSpaceKey } from "../stores/space-store.ts";
 
 /** Zustand reads its initial snapshots during server rendering. Restore the spies after use. */
@@ -16,12 +17,15 @@ export function renderInSpace(
     overview,
     queryClient,
     initialEntries,
+    pageSpace,
     orgId = "org_1",
     spaceId = "spc_a",
     userId = "u_1",
   }: {
     queryClient: QueryClient;
     initialEntries?: string[];
+    /** The space picked on the page at `pathname` (`usePageSpace`); none by default. */
+    pageSpace?: { pathname: string; spaceId: string };
     overview: boolean;
     orgId?: string;
     spaceId?: string | null;
@@ -44,6 +48,10 @@ export function renderInSpace(
     spyOn(overviewStore, "getInitialState").mockReturnValue({
       ...overviewStore.getInitialState(),
       chosen: { [rememberedSpaceKey(userId, orgId)]: overview },
+    }),
+    spyOn(pageSpaceStore, "getInitialState").mockReturnValue({
+      ...pageSpaceStore.getInitialState(),
+      ...pageSpace,
     }),
   ];
   try {

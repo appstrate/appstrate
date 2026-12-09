@@ -270,12 +270,7 @@ describe("the organization's package settings, through every door", () => {
     await db.insert(packageDistTags).values({ packageId: AGENT, tag: "latest", versionId });
     const token = await mintInstanceToken(ctx);
     const offer = (endpoint?: string) =>
-      invokeOn(
-        token,
-        "setPackageAccess",
-        { all_personal_spaces: false, all_team_spaces: true, space_ids: [] },
-        endpoint,
-      );
+      invokeOn(token, "setPackageAccess", { all_team_spaces: true, space_ids: [] }, endpoint);
     const pinned = await offer();
     expect(pinned.status, JSON.stringify(pinned.body)).toBe(403);
     const orgWide = await offer(`/api/mcp/o/${ctx.orgId}`);

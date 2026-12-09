@@ -3,7 +3,8 @@
 /**
  * An inline run launched from a space where the integration it requires is NOT active answers the
  * same actionable 409 `integration_not_active` to every credential. The integration is homed in
- * another team space and not placed in the caller's personal space; the caller holds an
+ * another team space where it is switched off, so the caller's personal space, which derives what
+ * the teams the caller runs agents in have active, does not have it; the caller holds an
  * organization-scope connection to it and names it in `connection_overrides`.
  *
  * A credential bound to a SET of spaces (the chat's loopback bearer) enters ONE space per request,
@@ -30,6 +31,7 @@ import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-s
 import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
 import { orgPermissions, presetPermissions } from "../../../src/lib/permissions.ts";
 import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
+import { activatePackage, deactivatePackage } from "../../../src/services/space-packages.ts";
 
 const app = getTestApp();
 const INTEGRATION = "@alpha/integ-cle";
@@ -42,8 +44,9 @@ beforeEach(async () => {
   await truncateAll();
   ctx = await createTestContext({ orgSlug: "alpha" });
   personalId = (await ensurePersonalSpaceFor(ctx.orgId, ctx.user.id)).id;
-  // Homed and active in the team space Default only.
+  // Homed in the team space Default, switched off there.
   await seedConnectionTestIntegration(ctx, INTEGRATION);
+  await deactivatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, INTEGRATION);
   const [row] = await db
     .insert(integrationConnections)
     .values({
@@ -94,7 +97,7 @@ async function expectInactive(res: Response) {
   expect(res.status).toBe(409);
   expect(body.code).toBe("missing_integration_connection");
   expect(body.errors?.map((e) => e.code)).toContain("integration_not_active");
-  expect(body.active_in_spaces?.map((s) => s.id)).toEqual([ctx.defaultSpaceId]);
+  expect(body.active_in_spaces?.map((s) => s.id)).toEqual([]);
 }
 
 describe("POST /api/runs/inline — a required integration inactive in the entered space", () => {
@@ -106,23 +109,14 @@ describe("POST /api/runs/inline — a required integration inactive in the enter
     await expectInactive(await launch(chatBearer([personalId, ctx.defaultSpaceId])));
   });
 
-  it("runs in the personal space with the same named connection once the owner offers the integration", async () => {
+  it("runs in the personal space with the same named connection once a team the owner runs agents in has the integration active", async () => {
     const headers = chatBearer([personalId, ctx.defaultSpaceId]);
     const restore = await installRuntimeBoundSystemPackages();
     _setOrchestratorForTesting(createFakeOrchestrator());
     try {
       await seedDefaultOrgModel(ctx);
       await expectInactive(await launch(headers));
-      const offered = await app.request(`/api/packages/${INTEGRATION}/access`, {
-        method: "PUT",
-        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-        body: JSON.stringify({
-          all_personal_spaces: true,
-          all_team_spaces: true,
-          space_ids: [],
-        }),
-      });
-      expect(offered.status).toBe(200);
+      await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, INTEGRATION);
       const result = await launch(headers);
       expect(result.status, await result.clone().text()).toBe(201);
       const [run] = await db.select().from(runs);

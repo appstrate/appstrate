@@ -21,7 +21,7 @@ import { RunWithOptionsModal } from "../run-with-options-modal";
 import { RunLaunchRecovery } from "../run-launch-recovery";
 import { useScheduleCreation } from "./use-schedule-creation";
 import type { PackageActionsDropdownProps } from "./use-package-actions";
-import { deedInSpaces, deedOfAction, spaceDeedLabels, type SpaceDeed } from "../space-deed";
+import { deedOfAction, usePageSpaceDeed, type SpaceDeed } from "../space-deed";
 
 type Confirmation = "clearRuns" | "clearMemories";
 
@@ -52,8 +52,8 @@ export interface AgentActionsProps {
 
 /**
  * The agent page's Actions menu and the dialogs its deeds open. With a space selected every deed
- * acts there. In « Tous les espaces », run and schedule dialogs enter the chosen space.
- * Forks and deletions send the chosen space with their request. The bundle can be read
+ * acts there. In « Tous les espaces » every deed acts in the page's space: run and schedule
+ * dialogs enter it; forks and deletions send it with their request. The bundle can be read
  * from any active placement. The menu is available once the agent detail has loaded.
  */
 export function useAgentActions({
@@ -100,16 +100,14 @@ export function useAgentActions({
   const busy = (spaceId: string) =>
     overview ? inFlightAcross.busyIn(spaceId) : (detail?.running_runs ?? 0) > 0;
   const freeRunSpaces = runSpaces.filter((space) => !busy(space.id));
-  const clearRunsLabels = spaceDeedLabels(t, "spaceChoice.clearRuns", "spaceChoice.clearRunsIn");
   const askClearRuns = (spaceId: string) => setConfirming({ kind: "clearRuns", spaceId });
+  const clearRunsDeed = usePageSpaceDeed(
+    freeRunSpaces.length ? freeRunSpaces : runSpaces,
+    askClearRuns,
+  );
   const clearRuns: SpaceDeed = {
-    ...deedInSpaces(
-      overview,
-      freeRunSpaces.length ? freeRunSpaces : runSpaces,
-      clearRunsLabels,
-      askClearRuns,
-    ),
-    disabled: runSpaces.length > 0 && freeRunSpaces.length === 0,
+    ...clearRunsDeed,
+    disabled: clearRunsDeed.disabled || (runSpaces.length > 0 && freeRunSpaces.length === 0),
   };
 
   // « Supprimer les mémoires » deletes the archived memories of one space: among those that grant
@@ -119,11 +117,8 @@ export function useAgentActions({
   const memorySpaces = memoryDeleters.targets.filter((space) =>
     (memories ?? []).some((memory) => !overview || memory.spaceId === space.id),
   );
-  const clearMemories = deedInSpaces(
-    overview,
-    memorySpaces,
-    spaceDeedLabels(t, "spaceChoice.clearMemories", "spaceChoice.clearMemoriesIn"),
-    (spaceId) => setConfirming({ kind: "clearMemories", spaceId }),
+  const clearMemories = usePageSpaceDeed(memorySpaces, (spaceId) =>
+    setConfirming({ kind: "clearMemories", spaceId }),
   );
 
   // « Télécharger le bundle »: the export answers in a space where the agent is active, the same
@@ -166,7 +161,6 @@ export function useAgentActions({
     agent: {
       runWithOptions: deedOfAction(
         runSpace,
-        spaceDeedLabels(t, "spaceChoice.runOptions", "spaceChoice.runOptionsIn"),
         // Opened once in the space: the modal reads the agent of the space entered.
         () => setRunOptionsOpen(true),
       ),

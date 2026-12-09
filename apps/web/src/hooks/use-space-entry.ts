@@ -26,8 +26,7 @@ export function spaceRead<T, E, K extends QueryKey>(
 }
 
 /**
- * `useSpaceAction` among `spaceIds` where `permission` holds; the reader chooses even when the
- * working space is among them unless `preferWorkingSpace` (a row of the working space).
+ * `useSpaceAction` among `spaceIds` where `permission` holds, in the page's space.
  * Entering another space makes `readsIn(spaceId)` from that space first and puts them back once
  * entered (the switch drops the space's caches), so the screen redrawn there, and what the act
  * opens, hold that space's data without waiting. A failed read reports itself and enters nothing.
@@ -37,13 +36,11 @@ export function useSpaceEntry(
   permission: string,
   spaceIds: readonly string[],
   readsIn: (spaceId: string) => readonly SpaceRead[],
-  { preferWorkingSpace = false }: { preferWorkingSpace?: boolean } = {},
 ) {
   const { t } = useTranslation("common");
   const qc = useQueryClient();
   const [entering, setEntering] = useState(false);
   const action = useSpaceAction({ permission }, spaceIds, {
-    preferWorkingSpace,
     prepare: async (spaceId, act) => {
       setEntering(true);
       try {

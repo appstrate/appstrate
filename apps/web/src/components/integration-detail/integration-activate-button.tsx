@@ -13,7 +13,7 @@ import { HeaderActionButton } from "../header-action-button";
 import { ActivateIntegrationButton } from "../activate-integration-button";
 import { ACCESS_PARAM } from "../package-audience/audience-dialog";
 import { SpaceChoiceDropdown } from "../space-choice-menu";
-import { deedInSpaces, spaceDeedLabels } from "../space-deed";
+import { activateInSpaces } from "../space-deed";
 import { usePackageAcrossSpaces, useSetPackageActive } from "../../hooks/use-library";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useUrlModal } from "../../hooks/use-url-modal";
@@ -41,11 +41,8 @@ function ActivateAcross({ packageId }: { packageId: string }) {
   const setActive = useSetPackageActive();
   const access = useUrlModal(ACCESS_PARAM);
   if (!across.activatable) return null;
-  const deed = deedInSpaces(
-    true,
-    across.activatableIn,
-    spaceDeedLabels(t, "spaceChoice.activate", "spaceChoice.activateIn"),
-    (spaceId) => setActive.mutate({ spaceId, packageId, active: true }),
+  const deed = activateInSpaces(t, across.activatableIn, (spaceId) =>
+    setActive.mutate({ spaceId, packageId, active: true }),
   );
   return (
     <SpaceChoiceDropdown choice={deed.inSpaces}>

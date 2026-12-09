@@ -24,6 +24,7 @@ export function PackageActionsDropdown(props: PackageActionsDropdownProps) {
       <PageActionsMenu
         primary={primary}
         filled
+        inPageSpace="menu"
         contentClassName={props.agent ? "min-w-64" : undefined}
       >
         {sections.map(({ group, entries: items }, index) => (

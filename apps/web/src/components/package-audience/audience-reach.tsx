@@ -1,25 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// « Accès » on the shared reach editor: the offer's personal axis, the team spaces in three modes
-// (its home alone, the whole organization, the chosen ones) and, per team space, the checkbox
-// with the note that says what the tick cannot (waiting for members, removed on save, locked,
-// what an agent misses). The home is its section's first row: who edits the package, and the
-// link to the home's members.
+// « Accès » on the shared reach editor: the team spaces in three modes (its home alone, the whole
+// organization, the chosen ones). Under the chosen ones a team space's checkbox is its access,
+// with the note that says what the tick cannot (switched off there, waiting for members, removed on
+// save, locked, what an agent misses), the home first: who edits the package, and the link to the
+// home's members. The whole organization lists none: its tiles show the spaces that switched it off.
 
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { PackageType } from "@appstrate/core/validation";
-import { Button } from "@appstrate/ui/components/button";
 import { HereBadge } from "../here-badge";
+import { SpaceTileStack } from "../space-name";
 import { ReachEditor } from "../reach-editor";
 import type { SpaceListed } from "../space-name";
 import { spaceLabel } from "../../lib/space-label";
 import { homeOnlyText } from "../../lib/reach-summary";
 import { homeOwnerKind } from "../../lib/package-owner";
 import { isOwnPersonalSpace } from "../../lib/own-personal-space";
+import { isListedSpace } from "../../lib/team-space";
 import { ACTIVATION_REFUSAL_KEY } from "../../lib/catalogue-gates";
 import {
+  homeOnlyBlocked,
   packageMode,
   runs,
   type AudiencePlan,
@@ -47,15 +49,10 @@ export function AudienceReach({
   disabled,
   offerEditable,
   hint,
-  onPersonalChange,
   onModeChange,
   onToggle,
-  onMarkRemoval,
 }: {
-  plan: Pick<
-    AudiencePlan,
-    "rows" | "chosen" | "switchedOff" | "offerShown" | "offerOnly" | "homeRuns"
-  >;
+  plan: Pick<AudiencePlan, "rows" | "chosen" | "switchedOff" | "offerShown">;
   /** The package's type: its notes agree in gender with it. */
   type: PackageType;
   /** Absent when the listing lacks the home: its row, if any, then says nothing of who edits. */
@@ -67,12 +64,9 @@ export function AudienceReach({
   offerEditable: boolean;
   /** A line under a space the package will run in (what an agent still misses there). */
   hint?: (spaceId: string) => string | null;
-  onPersonalChange: (all: boolean) => void;
   /** « {home} uniquement », « Toute l'organisation » or « Espaces choisis » picked. */
   onModeChange: (mode: ReachMode) => void;
   onToggle: (spaceId: string, active: boolean) => void;
-  /** Marks (`true`) or unmarks a removable placement for removal at save. */
-  onMarkRemoval: (spaceId: string, marked: boolean) => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const kind = home && homeOwnerKind(home);
@@ -93,47 +87,28 @@ export function AudienceReach({
     const refusal = row.refusal ? t(ACTIVATION_REFUSAL_KEY[row.refusal], { ns: "common" }) : null;
     if (row.after === "awaitingMembers") return t("audience.space.awaitingMembers");
     if (row.write === "remove") return t("audience.space.removedOnSave", { context: type });
+    if (row.checked && row.after === "off")
+      return t("audience.space.switchedOff", { context: type });
     return refusal ?? (runs(row.after) ? (hint?.(row.id) ?? null) : null);
   };
-  // A space the reader can neither switch off nor remove keeps the package beyond its home.
-  const stuck =
-    !plan.chosen.all_team_spaces &&
-    plan.rows.some((row) => !row.home && row.checked && !row.verb && !row.removable);
-  const allHelp = [
-    t("audience.teams.allSummary", { context: type }),
-    plan.switchedOff > 0 &&
-      t("audience.teams.switchedOff", { count: plan.switchedOff, context: type }),
-  ]
-    .filter(Boolean)
-    .join(" ");
+  // A space the reader may not untick keeps the package beyond its home.
+  const stuck = !plan.chosen.all_team_spaces && homeOnlyBlocked(plan.rows);
+  const switchedOff = plan.switchedOff;
+  const allDetail = switchedOff.length > 0 && (
+    <span
+      className="text-muted-foreground flex items-center gap-2 text-xs"
+      data-testid="audience-switched-off"
+    >
+      <SpaceTileStack spaces={switchedOff.filter(isListedSpace)} max={4} />
+      {t("audience.teams.switchedOffIn", {
+        spaces: switchedOff.map((row) => spaceLabel(row, t)).join(", "),
+        context: type,
+      })}
+    </span>
+  );
   return (
     <ReachEditor
-      personal={
-        plan.offerShown
-          ? {
-              title: t("reach.personal.title"),
-              label: t("reach.personal.label"),
-              value: plan.chosen.all_personal_spaces,
-              onChange: offerEditable && !disabled ? onPersonalChange : undefined,
-              help: t("audience.personal.all.help", { context: type }),
-              blocked: plan.offerOnly
-                ? { reason: t("audience.personal.activationNeedsOffer") }
-                : undefined,
-              testId: "audience-personal",
-              owner: home?.personal
-                ? {
-                    space: home,
-                    checked: plan.homeRuns,
-                    disabled: true,
-                    owner: true,
-                    description: whoEdits,
-                  }
-                : undefined,
-            }
-          : undefined
-      }
       team={{
-        title: t("reach.team.title"),
         // A package the deployment activates everywhere takes no offer: its spaces alone.
         modes: plan.offerShown
           ? {
@@ -143,56 +118,48 @@ export function AudienceReach({
                 label: homeOnlyText(t, home ?? null),
                 blocked: stuck ? t("reach.mode.ownBlocked") : undefined,
               },
-              allHelp,
+              allHelp: t("audience.teams.allSummary", { context: type }),
+              allDetail,
               allLocked: !offerEditable,
-              // Each space keeps its own switch under the offer.
-              rowsUnderAll: true,
             }
           : undefined,
         disabled,
         onToggle,
         testId: "audience-space",
-        rows: plan.rows.map((row) => {
-          const removing = row.write === "remove";
-          const note = noteOf(row);
-          return {
-            space: row,
-            checked: row.checked,
-            disabled: !row.verb || removing,
-            owner: row.home,
-            marker: row.here && <HereBadge />,
-            description: row.home ? (
-              <>
-                {whoEdits && <span>{whoEdits}</span>}
-                {note && <span>{note}</span>}
-              </>
-            ) : (
-              note
-            ),
-            // The home is never removable (its placement is `home`): its row ends on the members link.
-            action: row.home
-              ? members
-              : row.removable && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="text-muted-foreground h-7 shrink-0 px-2 text-xs"
-                    disabled={disabled}
-                    aria-label={t(
-                      removing ? "audience.space.undoRemoval" : "catalogue.revokeFrom",
-                      {
-                        space: spaceLabel(row, t),
-                      },
-                    )}
-                    data-testid={`audience-remove-${row.id}`}
-                    onClick={() => onMarkRemoval(row.id, !removing)}
-                  >
-                    {t(removing ? "btn.cancel" : "btn.remove", { ns: "common" })}
-                  </Button>
-                ),
-          };
-        }),
+        rows: [
+          // A personal home is no team space: its row leads the list, read-only.
+          ...(home?.personal
+            ? [
+                {
+                  space: home,
+                  checked: true,
+                  disabled: true,
+                  owner: true,
+                  description: whoEdits,
+                },
+              ]
+            : []),
+          ...plan.rows.map((row) => {
+            const note = noteOf(row);
+            return {
+              space: row,
+              checked: row.checked,
+              disabled: !row.verb,
+              owner: row.home,
+              marker: row.here && <HereBadge />,
+              description: row.home ? (
+                <>
+                  {whoEdits && <span>{whoEdits}</span>}
+                  {note && <span>{note}</span>}
+                </>
+              ) : (
+                note
+              ),
+              // The home's row ends on the link to its members.
+              action: row.home ? members : undefined,
+            };
+          }),
+        ],
       }}
     />
   );

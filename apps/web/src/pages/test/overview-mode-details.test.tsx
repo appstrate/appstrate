@@ -147,9 +147,9 @@ describe("an integration header's « Activer »", () => {
   it("opens « Accès », not a menu, where activating asks the audience first, in the mode", () => {
     const library = row([{ spaceId: "spc_a", activate: "allowed" }]);
     Object.assign(library.packages.integration[0]!, {
-      allowed_actions: ["set_axes"],
+      allowed_actions: ["set_axis"],
       active_by_default: false,
-      access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
+      access: { all_team_spaces: false, space_ids: [] },
     });
     const html = button(true, library);
     expect(html).toContain("Activer dans…<");

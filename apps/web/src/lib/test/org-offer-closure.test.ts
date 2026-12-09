@@ -24,7 +24,7 @@ describe("offerClosureEntries", () => {
         {
           id: "@acme/slack",
           name: "Slack",
-          access: { all_personal_spaces: false, all_team_spaces: false, space_ids: ["spc_x"] },
+          access: { all_team_spaces: false, space_ids: ["spc_x"] },
         },
       ],
     );
@@ -33,13 +33,13 @@ describe("offerClosureEntries", () => {
         id: "@acme/slack",
         name: "Slack",
         required: true,
-        access: { all_personal_spaces: false, all_team_spaces: false, space_ids: ["spc_x"] },
+        access: { all_team_spaces: false, space_ids: ["spc_x"] },
       },
       {
         id: "@acme/gmail",
         name: "@acme/gmail",
         required: false,
-        access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
+        access: { all_team_spaces: false, space_ids: [] },
       },
     ]);
   });
@@ -52,21 +52,18 @@ describe("closureAccess", () => {
     required: true,
     access: { ...axes, space_ids },
   });
-  const NONE = { all_personal_spaces: false, all_team_spaces: false };
-  const PERSONAL = { all_personal_spaces: true, all_team_spaces: false };
-  const TEAMS = { all_personal_spaces: false, all_team_spaces: true };
-  const EVERYONE = { all_personal_spaces: true, all_team_spaces: true };
-  const AXES = [NONE, PERSONAL, TEAMS, EVERYONE];
+  const NONE = { all_team_spaces: false };
+  const TEAMS = { all_team_spaces: true };
+  const AXES = [NONE, TEAMS];
 
   it("widens the integration's offer to the agent's, keeping its spaces chosen one by one", () => {
-    expect(closureAccess(entry(NONE), PERSONAL)).toEqual({ ...PERSONAL, space_ids: ["spc_x"] });
-    expect(closureAccess(entry(TEAMS, []), PERSONAL)).toEqual({ ...EVERYONE, space_ids: [] });
+    expect(closureAccess(entry(NONE), TEAMS)).toEqual({ ...TEAMS, space_ids: [] });
+    expect(closureAccess(entry(TEAMS, []), NONE)).toEqual({ ...TEAMS, space_ids: [] });
+    expect(closureAccess(entry(NONE), NONE)).toEqual({ ...NONE, space_ids: ["spc_x"] });
   });
 
-  it("never narrows the integration or the agent, on either axis", () => {
-    const within = (a: ReachAxes, b: ReachAxes) =>
-      (!a.all_personal_spaces || b.all_personal_spaces) &&
-      (!a.all_team_spaces || b.all_team_spaces);
+  it("never narrows the integration or the agent", () => {
+    const within = (a: ReachAxes, b: ReachAxes) => !a.all_team_spaces || b.all_team_spaces;
     for (const own of AXES) {
       for (const agent of AXES) {
         const widened = closureAccess(entry(own), agent);

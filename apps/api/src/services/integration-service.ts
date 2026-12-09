@@ -10,7 +10,7 @@
 
 import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { packages, packageVersions, packageDistTags, spacePackages } from "@appstrate/db/schema";
+import { packages, packageVersions, packageDistTags } from "@appstrate/db/schema";
 import { integrationManifestSchema } from "@appstrate/core/integration";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import { resolveVersionFromCatalog } from "@appstrate/core/semver";
@@ -26,7 +26,7 @@ import {
   orgOrSystemFilter,
 } from "../lib/package-helpers.ts";
 import type { SpaceScope } from "../lib/scope.ts";
-import { placementReadFilter, placementRowJoin } from "./package-placement.ts";
+import { placedSql } from "./package-activation.ts";
 import { getVersionManifests } from "./package-versions.ts";
 import { VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
 import { logger } from "../lib/logger.ts";
@@ -670,9 +670,9 @@ function asIntegrationManifest(raw: unknown): IntegrationManifest | null {
  * manifest parsing — the caller should treat all three as `404` for UX
  * consistency.
  *
- * The placement conjunct is {@link placementReadFilter}, the same rule
+ * The placement conjunct is {@link placedSql}, the same rule
  * `GET /api/packages/integrations/{id}` and the space library read, stated
- * once in `services/package-placement.ts` rather than a third time here. It is
+ * once in `services/package-activation.ts` rather than a third time here. It is
  * what keeps an integration homed in somebody else's PERSONAL space out of
  * this answer: RBAC spec §3.6 says owners and admins neither read nor write a
  * personal space, and an org-wide read of the manifest — its name, its
@@ -713,12 +713,11 @@ async function findPlacedIntegrationRow(scope: SpaceScope, packageId: string) {
       draftManifest: packages.draftManifest,
     })
     .from(packages)
-    .leftJoin(spacePackages, placementRowJoin(packages.id, scope.spaceId))
     .where(
       and(
         orgOrSystemFilter(scope.orgId),
         notEphemeralFilter(),
-        placementReadFilter(scope.spaceId),
+        placedSql(scope.spaceId),
         eq(packages.id, packageId),
         eq(packages.type, "integration"),
       ),
@@ -834,7 +833,7 @@ export async function getOrgWideIntegrationManifest(
  *
  * Placement, not activation: a package switched off is still placed, and this
  * listing decorates each row with its own `active` flag afterwards. The conjunct is {@link
- * placementReadFilter} — the same rule the per-type index and the space
+ * placedSql} — the same rule the per-type index and the space
  * library read — so an integration homed in a PERSONAL space of somebody else
  * never reaches the response, whatever the caller's organization role
  * (RBAC spec §3.6).
@@ -905,12 +904,11 @@ export async function listIntegrations(
       draftManifest: packages.draftManifest,
     })
     .from(packages)
-    .leftJoin(spacePackages, placementRowJoin(packages.id, scope.spaceId))
     .where(
       and(
         orgOrSystemFilter(scope.orgId),
         notEphemeralFilter(),
-        placementReadFilter(scope.spaceId),
+        placedSql(scope.spaceId),
         eq(packages.type, "integration"),
         // An empty list would be `IN ()`, SQL for "nothing", where the caller meant no filter.
         filters.ids?.length ? inArray(packages.id, [...filters.ids]) : undefined,

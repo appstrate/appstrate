@@ -25,8 +25,7 @@ const PACKAGE = "@acme/gmail";
 const ORG_MANAGER = ["integrations:read", "integrations:configure", "org-integrations:configure"];
 
 /** Reaches every space of the organization. */
-const orgWide = (ref: string) =>
-  integrationClient(ref, { all_personal_spaces: true, all_team_spaces: true });
+const orgWide = (ref: string) => integrationClient(ref, { all_team_spaces: true });
 
 function renderTable({
   overview,
@@ -142,7 +141,7 @@ describe("the default-client fields", () => {
     expect(html).toContain("oauth-client-access-sp_1");
     expect(html).not.toContain("oauth-client-access-sp_9");
     expect(html).not.toContain("oauth-client-owner-");
-    expect(html).toContain('title="Tous les espaces"');
+    expect(html).toContain('title="Tous les espaces d\'équipe"');
     expect(html).toContain('title="Le propriétaire de l\'intégration seulement"');
   });
 

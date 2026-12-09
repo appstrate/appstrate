@@ -153,12 +153,7 @@ export const responseTypeRegistry: ResponseTypeEntry[] = [
   {
     specSchemaName: "ReachAccess",
     sharedTypeName: "ReachAccessWire",
-    description: "ReachAccess ↔ ReachAccessWire (package and OAuth client access)",
-  },
-  {
-    specSchemaName: "TeamReachAccess",
-    sharedTypeName: "TeamReachAccessWire",
-    description: "TeamReachAccess ↔ TeamReachAccessWire (connection access)",
+    description: "ReachAccess ↔ ReachAccessWire (package, OAuth client and connection access)",
   },
   // Inline oauth-client response (create 201 / update 200) — both return the
   // secret-stripped public client via `toPublicClient`. Registered so the

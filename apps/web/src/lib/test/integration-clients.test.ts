@@ -19,7 +19,6 @@ import {
   oauthClientFormState,
   orgDefaultChoices,
   normalizeClientAccess,
-  reachesEverySpace,
   spaceDefaultBody,
   spaceDefaultChoices,
   spaceDefaultValue,
@@ -46,7 +45,7 @@ function client(ref: string, over: ClientOverrides = {}, spaceIds?: string[]): I
 
 /** A client reaching every space of the organization, present and future. */
 function everywhere(ref: string, over: ClientOverrides = {}, spaceIds?: string[]) {
-  return client(ref, { all_personal_spaces: true, all_team_spaces: true, ...over }, spaceIds);
+  return client(ref, { all_team_spaces: true, ...over }, spaceIds);
 }
 
 /** The list envelope's defaults; with `inherited` the space follows the org default `ref`. */
@@ -293,19 +292,6 @@ describe("default client choices", () => {
     ]);
   });
 
-  it("does not offer the org a client reaching every team space but not the personal ones", () => {
-    const teamsOnly = clientRows(
-      {
-        clients: [client("here_1", { all_team_spaces: true })],
-        default: null,
-        automatic: null,
-        org_default_ref: null,
-      },
-      undefined,
-    );
-    expect(orgDefaultChoices(teamsOnly)).toEqual([]);
-  });
-
   it("offers an available adopted platform client under its platform name", () => {
     const adopted = client("every_c", { system_client_ref: "gmail", client_id: null });
     expect(spaceDefaultChoices(rowsFor([adopted]))[0]!.name).toBe("gmail");
@@ -378,19 +364,9 @@ describe("clientDisplayName", () => {
 
 describe("access", () => {
   const access = (over: Partial<ReachAccess> = {}): ReachAccess => ({
-    all_personal_spaces: false,
     all_team_spaces: false,
     space_ids: [],
     ...over,
-  });
-
-  it("reaches every space only with the personal and the team axes both open", () => {
-    expect(reachesEverySpace(access({ all_personal_spaces: true, all_team_spaces: true }))).toBe(
-      true,
-    );
-    expect(reachesEverySpace(access({ all_personal_spaces: true }))).toBe(false);
-    expect(reachesEverySpace(access({ all_team_spaces: true }))).toBe(false);
-    expect(reachesEverySpace(access())).toBe(false);
   });
 
   describe("normalizeClientAccess", () => {
@@ -400,26 +376,24 @@ describe("access", () => {
           access({ all_team_spaces: true, space_ids: ["spc_1", "spc_2"] }),
           "spc_home",
         ),
-      ).toEqual({ all_personal_spaces: false, all_team_spaces: true, space_ids: [] });
+      ).toEqual({ all_team_spaces: true, space_ids: [] });
     });
 
     it("removes the home and dedupes the chosen spaces", () => {
       expect(
         normalizeClientAccess(
           access({
-            all_personal_spaces: true,
             space_ids: ["spc_c", "spc_home", "spc_a", "spc_c", "spc_b"],
           }),
           "spc_home",
         ),
       ).toEqual({
-        all_personal_spaces: true,
         all_team_spaces: false,
         space_ids: ["spc_c", "spc_a", "spc_b"],
       });
     });
 
-    it("keeps the personal axis unchanged and an empty choice as is", () => {
+    it("keeps an empty choice as is", () => {
       expect(normalizeClientAccess(access(), "spc_home")).toEqual(access());
     });
 
@@ -433,7 +407,6 @@ describe("access", () => {
 
 describe("oauthClientCreateBody", () => {
   const chosen: ReachAccess = {
-    all_personal_spaces: true,
     all_team_spaces: false,
     space_ids: ["spc_1"],
   };

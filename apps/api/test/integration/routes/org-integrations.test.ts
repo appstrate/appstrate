@@ -108,13 +108,12 @@ async function seedIntegration(orgId: string, manifest: IntegrationManifest) {
 interface Descriptor {
   client_ref: string;
   client_id: string;
-  all_personal_spaces: boolean;
   all_team_spaces: boolean;
   default_in_space_ids?: string[];
 }
 
 /** The access that reaches every space of the organization: the org-default-eligible reach. */
-const WHOLE_ORG = { all_personal_spaces: true, all_team_spaces: true, space_ids: [] } as const;
+const WHOLE_ORG = { all_team_spaces: true, space_ids: [] } as const;
 
 interface ClientList {
   data: Descriptor[];
@@ -154,11 +153,10 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
     expect(res.status, await res.clone().text()).toBe(201);
     const body = (await res.json()) as {
       id: string;
-      access: { all_personal_spaces: boolean; all_team_spaces: boolean; space_ids: string[] };
+      access: { all_team_spaces: boolean; space_ids: string[] };
       allowed_actions: string[];
     };
     expect(body.access).toEqual({
-      all_personal_spaces: true,
       all_team_spaces: true,
       space_ids: [],
     });
@@ -457,12 +455,6 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
   it("the org default refuses a client that does not reach every space (400)", async () => {
     await createOrgClient("org-a");
     const team = await seedSpace({ orgId: ctx.orgId, name: "Team" });
-    const teams = await seedOAuthClient({
-      orgId: ctx.orgId,
-      integrationId: "@myorg/gmail",
-      authKey: "google",
-      access: { allTeamSpaces: true },
-    });
     const chosen = await seedOAuthClient({
       orgId: ctx.orgId,
       integrationId: "@myorg/gmail",
@@ -470,7 +462,7 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
       access: { spaceIds: [team.id] },
     });
     const homeOnly = await createSpaceClient("space-only");
-    for (const narrow of [teams, chosen, homeOnly]) {
+    for (const narrow of [chosen, homeOnly]) {
       const res = await putDefault(ORG_BASE, json, narrow);
       expect(res.status, narrow).toBe(400);
     }

@@ -25,7 +25,7 @@ import { scopeHeader, spaceHeader } from "../lib/scoping-headers";
 import { splitPackageRef } from "../lib/package-paths";
 import { connectionChoiceBody } from "../lib/integration-server-sync";
 import { clientListsLoading } from "../lib/integration-client-choice";
-import type { ReachAccess, TeamReachAccess } from "../lib/reach-axes";
+import type { ReachAccess } from "../lib/reach-axes";
 
 // Spec-pinned: the generated response shape verbatim (a rename/removal of any non-`manifest`
 // field breaks compilation), narrowing only the freeform AFPS `manifest` to IntegrationManifestView.
@@ -952,7 +952,7 @@ export function useSetConnectionAccess(packageId?: string, doorSpaceId?: string)
   const qc = useQueryClient();
   return useMutation({
     meta: { errorHandledByCaller: true },
-    mutationFn: async ({ connectionId, body }: { connectionId: string; body: TeamReachAccess }) => {
+    mutationFn: async ({ connectionId, body }: { connectionId: string; body: ReachAccess }) => {
       if (packageId) {
         await client.PUT("/api/integrations/{packageId}/connections/{connectionId}/access", {
           params: { path: { packageId, connectionId } },

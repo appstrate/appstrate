@@ -15,7 +15,7 @@ import { useSpaceAction, useSpacesFor } from "./use-space-action";
 /**
  * A package index's deeds: browse the catalogue (the page's primary deed), import, create —
  * each a write on the type, offered where a space grants it and opened in the space the action
- * entered.
+ * entered (in « Tous les espaces », the page's).
  */
 export function usePackageIndexActions(type: PackageType, createLabel: string) {
   const { t } = useTranslation(["settings", "common"]);
@@ -32,12 +32,14 @@ export function usePackageIndexActions(type: PackageType, createLabel: string) {
     label: createLabel,
     icon: Plus,
     onSelect: () => create.run(creation.open),
-    inSpaces: create.choose(t("common:spaceChoice.create"), creation.open),
     hidden: !create.offered,
+    disabled: !create.ready,
+    reason: create.reason,
   };
   const openImport = () => setImporting(true);
   const actionsMenu = (
     <PageActionsMenu
+      inPageSpace="menu"
       primary={{
         id: "catalogue",
         label: t("settings:catalogue.browse"),
@@ -51,8 +53,9 @@ export function usePackageIndexActions(type: PackageType, createLabel: string) {
           label: t("common:nav.import"),
           icon: Upload,
           onSelect: () => create.run(openImport),
-          inSpaces: create.choose(t("common:spaceChoice.import"), openImport),
           hidden: !create.offered,
+          disabled: !create.ready,
+          reason: create.reason,
         },
         createAction,
       ]}

@@ -46,7 +46,7 @@ async function staleAfter<V>(
 
 const CLIENT = { params: { path: { packageId: "@acme/gmail", clientId: "icl_1" } } };
 const AUTH = { path: { packageId: "@acme/gmail", authKey: "primary" } };
-const NOWHERE = { all_personal_spaces: false, all_team_spaces: false, space_ids: [] };
+const NOWHERE = { all_team_spaces: false, space_ids: [] };
 
 describe("OAuth client writes", () => {
   it("a deletion refreshes the connections it took down and the organization's list", async () => {
