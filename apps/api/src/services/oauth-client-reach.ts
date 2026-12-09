@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Where an integration OAuth client serves (#2569): its integration's home space, the two axes and
- * its chosen team spaces (`integration_oauth_client_spaces`), by the one rule of `space-reach.ts`.
+ * Where an integration OAuth client serves (#2569): its integration's home space, the team axis and
+ * its chosen team spaces (`integration_oauth_client_spaces`), by the one rule of `space-reach.ts` (a personal space is served through a team space it
+ * reaches).
  * A client has no home of its own. Who may change it is `clientActions` (`oauth-clients.ts`).
  */
 
@@ -17,9 +18,9 @@ import {
 import type { DbOrTx } from "../lib/db-helpers.ts";
 import { reachesSpaceSql, type ReachAxes } from "./space-reach.ts";
 
-/** Every space of the organization, present and future: the org default's and a machine client's reach. */
+/** Every team space of the organization (and so every personal space it feeds): the org default's and a machine client's reach. */
 export function reachesEverySpace(access: ReachAxes) {
-  return access.allPersonalSpaces && access.allTeamSpaces;
+  return access.allTeamSpaces;
 }
 
 /** The home space of the integration `integrationId` names (`NULL`: a system integration). */
@@ -38,18 +39,20 @@ export function clientReachesSpaceSql(
     id: AnyPgColumn;
     orgId: AnyPgColumn;
     integrationId: AnyPgColumn;
-    allPersonalSpaces: AnyPgColumn;
     allTeamSpaces: AnyPgColumn;
   } = integrationOauthClients,
 ): SQL {
-  return reachesSpaceSql(spaceId, {
+  const subject = {
     org: client.orgId,
     home: integrationHomeSql(client.integrationId),
-    personal: client.allPersonalSpaces,
     team: client.allTeamSpaces,
-    chosen: (space) => sql`EXISTS (
+    chosen: (space: SQL) => sql`EXISTS (
       SELECT 1 FROM ${integrationOauthClientSpaces} reach_chosen
       WHERE reach_chosen.client_id = ${client.id} AND reach_chosen.space_id = ${space})`,
+  };
+  return reachesSpaceSql(spaceId, {
+    ...subject,
+    personalVia: (teamSpace) => reachesSpaceSql(teamSpace, subject),
   });
 }
 

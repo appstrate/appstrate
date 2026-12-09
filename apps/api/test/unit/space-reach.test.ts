@@ -6,7 +6,7 @@ import {
   normalizeAccess,
   reachAccessFromBody,
   reachDiff,
-  reachesKind,
+  reachesByAxis,
   sameAccess,
   type ReachSpace,
 } from "../../src/services/space-reach.ts";
@@ -16,14 +16,11 @@ const otherTeam: ReachSpace = { id: "spc_team2", kind: "team" };
 const personal: ReachSpace = { id: "spc_personal", kind: "personal" };
 const all = [team, otherTeam, personal];
 
-describe("reachesKind", () => {
-  it("reads each axis on its own kind of space", () => {
-    const none = { allPersonalSpaces: false, allTeamSpaces: false };
-    expect([team, personal].map((s) => reachesKind(none, s.kind))).toEqual([false, false]);
-    const teams = { allPersonalSpaces: false, allTeamSpaces: true };
-    expect([team, personal].map((s) => reachesKind(teams, s.kind))).toEqual([true, false]);
-    const personals = { allPersonalSpaces: true, allTeamSpaces: false };
-    expect([team, personal].map((s) => reachesKind(personals, s.kind))).toEqual([false, true]);
+describe("reachesByAxis", () => {
+  it("reads the team axis on team spaces only; a personal space is derived, not reached by an axis", () => {
+    const rows = [{ ownerUserId: null }, { ownerUserId: "usr_1" }];
+    expect(rows.map((row) => reachesByAxis({ allTeamSpaces: true }, row))).toEqual([true, false]);
+    expect(rows.map((row) => reachesByAxis({ allTeamSpaces: false }, row))).toEqual([false, false]);
   });
 });
 
@@ -65,43 +62,33 @@ describe("keepUnnameable", () => {
 });
 
 describe("sameAccess", () => {
-  it("compares both axes and the chosen spaces", () => {
-    const a = { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: ["spc_a"] };
+  it("compares the team axis and the chosen spaces", () => {
+    const a = { allTeamSpaces: false, spaceIds: ["spc_a"] };
     expect(sameAccess(a, { ...a })).toBe(true);
-    expect(sameAccess(a, { ...a, allPersonalSpaces: true })).toBe(false);
     expect(sameAccess(a, { ...a, allTeamSpaces: true })).toBe(false);
     expect(sameAccess(a, { ...a, spaceIds: [] })).toBe(false);
   });
 });
 
 describe("reachDiff", () => {
-  const access = (allPersonalSpaces: boolean, allTeamSpaces: boolean, spaceIds: string[] = []) => ({
-    allPersonalSpaces,
-    allTeamSpaces,
-    spaceIds,
-  });
+  const access = (allTeamSpaces: boolean, spaceIds: string[] = []) => ({ allTeamSpaces, spaceIds });
 
   it("turning the team axis on enters every team space not already chosen", () => {
-    expect(reachDiff(access(false, false, [team.id]), access(false, true), all)).toEqual({
+    expect(reachDiff(access(false, [team.id]), access(true), all)).toEqual({
       left: [],
       entered: [otherTeam.id],
     });
   });
 
   it("turning the team axis off leaves every team space the new list does not name", () => {
-    expect(reachDiff(access(false, true), access(false, false, [otherTeam.id]), all)).toEqual({
+    expect(reachDiff(access(true), access(false, [otherTeam.id]), all)).toEqual({
       left: [team.id],
       entered: [],
     });
   });
 
-  it("reads the personal axis on personal spaces only, and defaults it off for a connection", () => {
-    expect(reachDiff(access(true, false), access(false, false), all)).toEqual({
-      left: [personal.id],
-      entered: [],
-    });
-    expect(
-      reachDiff({ allTeamSpaces: false, spaceIds: [] }, { allTeamSpaces: true, spaceIds: [] }, all),
-    ).toEqual({ left: [], entered: [team.id, otherTeam.id] });
+  it("never names a personal space: those are derived, not listed", () => {
+    const diff = reachDiff(access(false), access(true), all);
+    expect([...diff.entered, ...diff.left]).not.toContain(personal.id);
   });
 });

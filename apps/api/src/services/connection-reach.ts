@@ -79,7 +79,6 @@ function connectionInSpace(spaceId: string | SQLWrapper): SQL {
 export function sharedInto(spaceId: string | SQLWrapper): SQL {
   return reachesSpaceSql(spaceId, {
     org: c.orgId,
-    personal: sql`FALSE`,
     team: sql`(${c.allTeamSpaces} AND ${mintingClientReaches(spaceId)})`,
     chosen: (space) =>
       sql`EXISTS (SELECT 1 FROM ${shares} WHERE ${shares.connectionId} = ${c.id} AND ${shares.spaceId} = ${space})`,

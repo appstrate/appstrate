@@ -35,7 +35,6 @@ import type {
   ConnectionAction,
   ConnectionScope,
   ReachAccessWire,
-  TeamReachAccessWire,
 } from "./integrations.ts";
 export { CONNECTION_ACTIONS, CONNECTION_SCOPES, OAUTH_CLIENT_ACTIONS } from "./integrations.ts";
 export type {
@@ -55,7 +54,6 @@ export type {
   IntegrationOrgDefault,
   OAuthClientAction,
   ReachAccessWire,
-  TeamReachAccessWire,
   IntegrationPin,
   IntegrationSummary,
 } from "./integrations.ts";
@@ -582,7 +580,7 @@ export interface MeConnectionEntry {
   /** Spaces whose members may use it. */
   shared_spaces: { id: string; name: string }[];
   /** Its access as `PUT …/access` takes it (the chosen spaces within the credential's binding). */
-  access: TeamReachAccessWire;
+  access: ReachAccessWire;
   /** Actions the caller may take on this connection. */
   allowed_actions: ConnectionAction[];
   /** Spaces the caller may share this connection into. */
