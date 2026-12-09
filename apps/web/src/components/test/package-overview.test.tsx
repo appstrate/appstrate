@@ -161,15 +161,17 @@ describe("package overview", () => {
       const html = render({}, { entry: libraryEntry({ allowed_actions: ["set_axis"] }) });
       expect(html).toContain(t("audience.label"));
     });
-    it("offers « Modifier » wherever the page menu offers « Gérer l'accès… »", () => {
-      // A home builder without the org offer, on chosen team spaces: `mayOpenAudience` holds.
+    it("says the audience read-only, changed in the catalogue only", () => {
+      // A home builder on chosen team spaces: « Accès » is theirs, in the catalogue.
       const entry = libraryEntry({
         allowed_actions: ["choose_spaces"],
         access: { all_team_spaces: false, space_ids: ["spc_b"] },
       });
       const html = render({}, { entry });
       expect(html).toContain(t("audience.label"));
-      expect(html).toContain(t("audience.editAction"));
+      expect(html).not.toContain(">Modifier<");
+      // The card's way to the catalogue says where it changes.
+      expect(html).toContain(t("catalogue.manageInCatalogue"));
     });
   });
 });

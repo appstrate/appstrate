@@ -4,12 +4,16 @@ import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router-dom";
 import type { PackageType } from "@appstrate/core/validation";
 import { useCanReach } from "../../hooks/use-can-reach";
+import { useCatalogueDeeds } from "../../hooks/use-catalogue-deeds";
+import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { modalOpeningState } from "../../hooks/use-url-modal";
 import { catalogueHref, CATALOGUE_PACKAGE_PARAM } from "../../lib/catalogue-link";
 
 /**
  * A package page's way over to the package's sheet in the catalogue: where it
- * is placed, and what the reader may do about it. Pinned to `version` when the
+ * is placed, and what the reader may do about it. Worded « Gérer dans le
+ * catalogue » when the reader holds a deed there (access, activation, owner,
+ * « Retirer »): the catalogue is where those are. Pinned to `version` when the
  * page reads a published version the reader chose, so the sheet opens on that
  * version instead of the current one (`catalogueVersionFor`).
  *
@@ -21,12 +25,18 @@ export function useCatalogueEntry(type: PackageType, packageId: string, version?
   const { t } = useTranslation("settings");
   const canReach = useCanReach();
   const location = useLocation();
+  const library = useCatalogueLibrary();
+  const deedsOf = useCatalogueDeeds();
   if (!canReach(catalogueHref(type))) return null;
+  const row = libraryRow(library.data, packageId);
+  const manages = !!row && Object.values(deedsOf(row)).some(Boolean);
   return {
     to: catalogueHref(type, { packageId, version }),
     state: modalOpeningState(location.state, CATALOGUE_PACKAGE_PARAM),
-    label: version
-      ? t("catalogue.openInCatalogueVersion", { version })
-      : t("catalogue.openInCatalogue"),
+    label: manages
+      ? t("catalogue.manageInCatalogue")
+      : version
+        ? t("catalogue.openInCatalogueVersion", { version })
+        : t("catalogue.openInCatalogue"),
   };
 }

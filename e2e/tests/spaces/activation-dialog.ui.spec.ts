@@ -2,12 +2,13 @@
 
 /**
  * « Activation » of a package (#2608): every space holding it, each switch acting at once. Opened
- * from the Actions menu, it switches a space off and back on; opened from « Accès », it stands over
- * that dialog, whose choices it leaves alone.
+ * from the catalogue sheet's Actions menu (#2611), it switches a space off and back on; opened from
+ * « Accès », it stands over that dialog, whose choices it leaves alone.
  */
 
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import { createAgent, createSpace } from "../../helpers/seed.ts";
+import { openCatalogueSheet, sheetAction } from "../../helpers/catalogue.ts";
 
 test("switches a package off and on in a space at once, from the menu and from « Accès »", async ({
   browser,
@@ -33,9 +34,8 @@ test("switches a package off and on in a space at once, from the menu and from �
     browserCtx.org.defaultSpaceId,
   );
   const page = await context.newPage();
-  await page.goto(`/agents/${scope}/${name}`);
-  await page.getByRole("button", { name: "Actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: /Gérer l'activation…|Manage activation…/ }).click();
+  await openCatalogueSheet(page, "agent", `${scope}/${name}`);
+  await sheetAction(page, /Gérer l'activation…|Manage activation…/);
 
   const dialog = page.getByRole("dialog", { name: /Activation de|Activation of/ });
   const home = dialog.getByTestId(`activation-space-${browserCtx.org.defaultSpaceId}`);
@@ -60,8 +60,7 @@ test("switches a package off and on in a space at once, from the menu and from �
   await expect(dialog).toHaveCount(0);
 
   // « Accès » names the space that switched it off, and leads back to the switches.
-  await page.getByRole("button", { name: "Actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: /Gérer l'accès…|Manage access…/ }).click();
+  await sheetAction(page, /Gérer l'accès…|Manage access…/);
   const access = page.getByRole("dialog", { name: /Accès à|Access to/ });
   await expect(access.getByTestId("audience-switched-off")).toContainText(`Sales${stamp}`);
   await access.getByTestId("audience-manage-activation").click();

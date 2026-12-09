@@ -30,6 +30,21 @@ export function writableDestinations<T extends SpaceOption>(
 }
 
 /**
+ * Whether « Changer de propriétaire… » is the reader's: they write the package in its home
+ * (`home_writable`), it is not a system package, and an integration's home also grants
+ * `integrations:configure` (its OAuth clients move with it). The destinations are
+ * {@link writableDestinations}.
+ */
+export function mayMoveHome(
+  pkg: { type: PackageType; source: string; home_writable: boolean; home_space_id: string | null },
+  grants: (spaceId: string, permission: string) => boolean,
+): boolean {
+  if (!pkg.home_writable || pkg.source === "system") return false;
+  if (pkg.type !== "integration") return true;
+  return !!pkg.home_space_id && grants(pkg.home_space_id, "integrations:configure");
+}
+
+/**
  * What moving a package's home asks in each of its two homes: the type's `write`, and for an
  * integration `integrations:configure` too, its OAuth clients moving with it. Asked whether or not
  * it has clients, which the caller cannot always tell.

@@ -13,7 +13,6 @@ import {
   audienceLineShown,
   audienceActivation,
   catalogueAdd,
-  catalogueDeeds,
   catalogueOpenPage,
   homeOpensAudience,
   mayOpenAudience,
@@ -101,69 +100,6 @@ describe("activationGate", () => {
 
   it("refuses a space the row has no verdict for, blaming nobody", () => {
     expect(activationGate(pkg, "spc_unknown", true)).toEqual({ allowed: false, refusal: null });
-  });
-});
-
-describe("catalogueDeeds", () => {
-  const placements = [
-    placement("spc_home", "home", "active"),
-    placement("spc_guest", "shared", "inactive"),
-    placement("spc_other", "shared", "active"),
-  ];
-  const sharer = (overrides: Partial<LibraryPackageItem> = {}) =>
-    packageRow("agent", placements, {
-      home_space_id: "spc_home",
-      home_writable: true,
-      allowed_actions: ["choose_spaces"],
-      ...overrides,
-    });
-
-  it("offers the access dialog to a reader with the home's authority", () => {
-    expect(catalogueDeeds(sharer(), "spc_home", LISTED)).toEqual({
-      audience: true,
-      revokeHere: false,
-    });
-  });
-
-  it("offers no deed to a reader without the home's authority", () => {
-    // CONTROL for the case above, on the same placements.
-    expect(
-      catalogueDeeds(
-        packageRow("agent", placements, { home_space_id: "spc_home" }),
-        "spc_home",
-        LISTED,
-      ),
-    ).toEqual({ audience: false, revokeHere: false });
-  });
-
-  it("lets a sharer remove it from the current space only where it is shared there", () => {
-    expect(catalogueDeeds(sharer(), "spc_guest", LISTED).revokeHere).toBe(true);
-    // Its home is no share: nothing to take out there.
-    expect(catalogueDeeds(sharer(), "spc_home", LISTED).revokeHere).toBe(false);
-  });
-
-  it("lets the recipient remove a placement from the space they stand in, where the switch may", () => {
-    const row = (deactivate: "allowed" | "forbidden") =>
-      packageRow("agent", placements, {
-        activation: [{ spaceId: "spc_guest", activate: "allowed", deactivate }],
-      });
-    expect(catalogueDeeds(row("allowed"), "spc_guest", LISTED).revokeHere).toBe(true);
-    expect(catalogueDeeds(row("forbidden"), "spc_guest", LISTED).revokeHere).toBe(false);
-  });
-
-  it("offers no removal where an offer reaching every team space would place it again", () => {
-    const offered = sharer({
-      access: { all_team_spaces: true, space_ids: [] },
-    });
-    expect(catalogueDeeds(offered, "spc_guest", LISTED).revokeHere).toBe(false);
-  });
-
-  it("offers no removal in « Tous les espaces »: the dialog removes there", () => {
-    const recipient = packageRow("agent", placements, {
-      activation: [{ spaceId: "spc_guest", activate: "allowed", deactivate: "allowed" }],
-    });
-    expect(catalogueDeeds(sharer(), null, LISTED).revokeHere).toBe(false);
-    expect(catalogueDeeds(recipient, null, LISTED).revokeHere).toBe(false);
   });
 });
 

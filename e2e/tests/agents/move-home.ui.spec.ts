@@ -2,6 +2,7 @@
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { createSchedule, createSpace } from "../../helpers/seed.ts";
+import { openCatalogueSheet, sheetAction } from "../../helpers/catalogue.ts";
 
 test("moving an agent explains schedule deactivation while the count is pending", async ({
   authedPage: page,
@@ -30,9 +31,8 @@ test("moving an agent explains schedule deactivation while the count is pending"
     },
   );
   try {
-    await page.goto("/agents/" + pkg);
-    await page.getByRole("button", { name: "Actions", exact: true }).first().click();
-    await page.getByRole("menuitem", { name: /Changer de propriétaire…|Change owner…/ }).click();
+    await openCatalogueSheet(page, "agent", pkg);
+    await sheetAction(page, /Changer de propriétaire…|Change owner…/);
     const modal = page.getByRole("dialog", { name: /Changer de propriétaire|Change owner/ });
     await expect(modal).toBeVisible();
     await expect.poll(() => held).toBe(true);
