@@ -119,7 +119,7 @@ export function AudienceReach({
           {" "}
           <button
             type="button"
-            className="text-foreground underline"
+            className="text-foreground text-xs underline"
             onClick={onManageActivation}
             data-testid="audience-manage-activation"
           >
