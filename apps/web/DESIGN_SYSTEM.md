@@ -712,9 +712,10 @@ surface that picks a model uses this component.
   (every settings page, the schedules list) or sits in the header (an integration's
   « Ajouter une connexion »), the empty state offers it too, because the empty
   collection is where the eye lands and the next step belongs there. The copy is the
-  same action (one `MenuAction`, or for an integration one `IntegrationConnectScope`
-  owning the connect flow for both), never a second implementation; its test id is
-  the page entry's suffixed `-empty`, so a lookup by id keeps one match. A person
+  same action (one `MenuAction`, or for an integration one `useIntegrationAddConnection`
+  flow for both), never a second implementation; a `disabled` one stays greyed with its
+  `reason`, and its test id is the page entry's through `emptyStateTestId`, so a lookup
+  by id keeps one match. A person
   who may not add gets the sentence alone (it says who can, or says nothing about
   creating); the hint never promises a button that is not on screen. A filtered empty (« Aucun résultat ») offers « Tout effacer »,
   never the add button. Not concerned: collections nobody creates by hand (runs, the

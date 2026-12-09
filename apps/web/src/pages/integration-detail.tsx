@@ -68,10 +68,8 @@ import { ConnectionRequestInvites } from "../components/integration-detail/conne
 import { ConnectionRequestsSection } from "../components/integration-detail/connection-requests-section";
 import { DefaultConnectionLine } from "../components/integration-detail/default-connection-section";
 import { IntegrationActivateButton } from "../components/integration-detail/integration-activate-button";
-import {
-  IntegrationAddConnectionButton,
-  IntegrationConnectScope,
-} from "../components/integration-connect/integration-add-connection-button";
+import { AddConnectionAction } from "../components/integration-connect/add-integration-connection";
+import { useIntegrationAddConnection } from "../components/integration-connect/use-integration-add-connection";
 import { usePermissions } from "../hooks/use-permissions";
 import { toolSnapshot } from "../lib/integration-tool-snapshot";
 import { readIntegrationSource } from "../lib/package-manifest";
@@ -446,6 +444,15 @@ export function IntegrationDetailPage() {
   const canReach = useCanReach();
   // In « Tous les espaces » the list spans the reader's spaces: some space opening it suffices.
   const canBrowseIntegrations = useSpacesFor({ route: "/integrations" }).offered;
+  // Adding a connection is the working space's act, where the integration is active: one flow for
+  // the header's action and the empty list's.
+  const addsConnections = connectionsFromWorkingSpace && !!detail?.active;
+  const addConnection = useIntegrationAddConnection({
+    packageId,
+    detail,
+    onConfigure: openAuthentication,
+    enabled: addsConnections,
+  });
 
   // Only the integration detail gates the page; the package detail brings `source` and
   // follows in place (badges, read-only alert, actions menu).
@@ -488,171 +495,157 @@ export function IntegrationDetailPage() {
     { value: "settings", label: t("integration.tabs.settings"), icon: Settings2 },
   ];
 
-  // Adding a connection is the working space's act, where the integration is active: the scope owns
-  // its dialogs for the header's action and the empty list's.
-  const addsConnections = connectionsFromWorkingSpace && active;
-
   return (
-    <IntegrationConnectScope
-      packageId={packageId}
-      detail={detail}
-      onConfigure={openAuthentication}
-      enabled={addsConnections}
-    >
-      <DetailTabs value={tab} onChange={setTab}>
-        <PackageDetailBar
-          detail={{
-            id: packageId,
-            displayName: detail.display_name,
-            source: source ?? "",
-            type: "integration",
-            version,
-            icon: detail.icon,
-            homeOwner,
-            homeSpaceId: homeSpaceId ?? null,
-            spaceIds: pkgLoading ? undefined : (pkg?.space_ids ?? []),
-          }}
-          isHistoricalVersion={false}
-          tabs={tabs}
-          status={
-            // The working space's switch: in « Tous les espaces » the spaces it is active in say it.
-            !overview && <AvailabilityBadge type="integration" availability={detail.availability} />
+    <DetailTabs value={tab} onChange={setTab}>
+      <PackageDetailBar
+        detail={{
+          id: packageId,
+          displayName: detail.display_name,
+          source: source ?? "",
+          type: "integration",
+          version,
+          icon: detail.icon,
+          homeOwner,
+          homeSpaceId: homeSpaceId ?? null,
+          spaceIds: pkgLoading ? undefined : (pkg?.space_ids ?? []),
+        }}
+        isHistoricalVersion={false}
+        tabs={tabs}
+        status={
+          // The working space's switch: in « Tous les espaces » the spaces it is active in say it.
+          !overview && <AvailabilityBadge type="integration" availability={detail.availability} />
+        }
+        actions={
+          <>
+            {/* One primary deed: add a connection where the integration is active, else switch it on. */}
+            {addsConnections ? (
+              <AddConnectionAction flow={addConnection.flow} appearance="header" />
+            ) : (
+              <IntegrationActivateButton packageId={packageId} activeHere={active} />
+            )}
+            {pkgLoading ? (
+              <Skeleton className="size-8 rounded-md" />
+            ) : (
+              <PackageActionsDropdown
+                packageId={packageId}
+                type="integration"
+                detail={pkg}
+                isHistoricalVersion={false}
+                downloadVersion={version}
+                onDownload={downloadPackage}
+                isActiveHere={active}
+              />
+            )}
+          </>
+        }
+      />
+
+      <PackageOwnershipNotice
+        type="integration"
+        isOwned={isOwned}
+        forkedFrom={pkg?.forked_from ?? null}
+        draftReadOnly={pkg?.definition === "draft" && !homeWritable}
+        pending={pkgLoading}
+      />
+
+      {needsWizardFinish({
+        manifest: m,
+        // Unread, a package is not yet known to be unpublished.
+        published: pkgLoading || (pkg?.version_count ?? 0) > 0,
+        homeWritable: !!homeWritable,
+        canOpenWizard: canReach("/integrations/new/mcp"),
+      }) && (
+        <Alert
+          variant="info"
+          className="mb-4"
+          data-testid="integration-wizard-finish"
+          action={
+            <Button variant="outline" size="sm" render={<Link to={wizardResumePath(packageId)} />}>
+              {t("integrationWizard.finish.action", { ns: "agents" })}
+            </Button>
           }
-          actions={
-            <>
-              {/* One primary deed: add a connection where the integration is active, else switch it on. */}
-              {addsConnections ? (
-                <IntegrationAddConnectionButton />
-              ) : (
-                <IntegrationActivateButton packageId={packageId} activeHere={active} />
-              )}
-              {pkgLoading ? (
-                <Skeleton className="size-8 rounded-md" />
-              ) : (
-                <PackageActionsDropdown
-                  packageId={packageId}
-                  type="integration"
-                  detail={pkg}
-                  isHistoricalVersion={false}
-                  downloadVersion={version}
-                  onDownload={downloadPackage}
-                  isActiveHere={active}
-                />
-              )}
-            </>
-          }
-        />
+        >
+          <AlertTitle>{t("integrationWizard.finish.title", { ns: "agents" })}</AlertTitle>
+          <AlertDescription>
+            {t("integrationWizard.finish.description", { ns: "agents" })}
+          </AlertDescription>
+        </Alert>
+      )}
 
-        <PackageOwnershipNotice
-          type="integration"
-          isOwned={isOwned}
-          forkedFrom={pkg?.forked_from ?? null}
-          draftReadOnly={pkg?.definition === "draft" && !homeWritable}
-          pending={pkgLoading}
-        />
-
-        {needsWizardFinish({
-          manifest: m,
-          // Unread, a package is not yet known to be unpublished.
-          published: pkgLoading || (pkg?.version_count ?? 0) > 0,
-          homeWritable: !!homeWritable,
-          canOpenWizard: canReach("/integrations/new/mcp"),
-        }) && (
-          <Alert
-            variant="info"
-            className="mb-4"
-            data-testid="integration-wizard-finish"
-            action={
-              <Button
-                variant="outline"
-                size="sm"
-                render={<Link to={wizardResumePath(packageId)} />}
-              >
-                {t("integrationWizard.finish.action", { ns: "agents" })}
-              </Button>
-            }
-          >
-            <AlertTitle>{t("integrationWizard.finish.title", { ns: "agents" })}</AlertTitle>
-            <AlertDescription>
-              {t("integrationWizard.finish.description", { ns: "agents" })}
-            </AlertDescription>
-          </Alert>
-        )}
-
-        {/* One connected-accounts table, with each row retaining its auth context. */}
-        <DetailTabPanel value="connections">
-          {/* A request waiting for the caller opens the connect dialog the header's « Ajouter » owns. */}
-          {addsConnections && <ConnectionRequestInvites packageId={packageId} />}
-          {/* The working space's list, or in « Tous les espaces » one list spanning every space the
+      {/* One connected-accounts table, with each row retaining its auth context. */}
+      <DetailTabPanel value="connections">
+        {/* A request waiting for the caller opens the connect dialog the header's « Ajouter » owns. */}
+        {addsConnections && <ConnectionRequestInvites packageId={packageId} />}
+        {/* The working space's list, or in « Tous les espaces » one list spanning every space the
             integration is active in where the reader reads it; active nowhere, the hint. */}
-          {overview && (pkgLoading || across.isLoading) ? (
-            <ListTabSkeleton />
-          ) : across.error ? (
-            <ErrorState error={across.error} />
-          ) : connectionSources.length === 0 ? (
-            <ActivationHint />
-          ) : connectionSources.every((source) => source.detail.auths.length === 0) ? (
-            <p className="text-muted-foreground text-sm">{t("integration.auth.none")}</p>
-          ) : (
-            <ConnectionsTable
-              packageId={packageId}
-              sources={connectionSources}
-              spanning={overview}
-              emptyAction={<IntegrationAddConnectionButton appearance="empty" />}
-            />
-          )}
-          {/* With one space selected, the account a call naming none uses there; its default and
+        {overview && (pkgLoading || across.isLoading) ? (
+          <ListTabSkeleton />
+        ) : across.error ? (
+          <ErrorState error={across.error} />
+        ) : connectionSources.length === 0 ? (
+          <ActivationHint />
+        ) : connectionSources.every((source) => source.detail.auths.length === 0) ? (
+          <p className="text-muted-foreground text-sm">{t("integration.auth.none")}</p>
+        ) : (
+          <ConnectionsTable
+            packageId={packageId}
+            sources={connectionSources}
+            spanning={overview}
+            emptyAction={<AddConnectionAction flow={addConnection.flow} appearance="empty" />}
+          />
+        )}
+        {/* With one space selected, the account a call naming none uses there; its default and
             exceptions are set in Paramètres › Règles de connexion. */}
-          {!overview && active && detail.auths.length > 0 && (
-            <DefaultConnectionLine
-              detail={detail}
-              editHref={
-                canConfigure ? integrationSettingsHref(location.pathname, "access") : undefined
-              }
-            />
-          )}
-          {/* Asking members to connect is the working space's act: not offered across spaces. */}
-          {!overview && active && detail.auths.length > 0 && (
-            <ConnectionRequestsSection packageId={packageId} detail={detail} />
-          )}
-        </DetailTabPanel>
+        {!overview && active && detail.auths.length > 0 && (
+          <DefaultConnectionLine
+            detail={detail}
+            editHref={
+              canConfigure ? integrationSettingsHref(location.pathname, "access") : undefined
+            }
+          />
+        )}
+        {/* Asking members to connect is the working space's act: not offered across spaces. */}
+        {!overview && active && detail.auths.length > 0 && (
+          <ConnectionRequestsSection packageId={packageId} detail={detail} />
+        )}
+      </DetailTabPanel>
 
-        {/* Configuration is admin-only; package files stay readable for every member. */}
-        <DetailTabPanel value="settings" framed>
-          {/* Its rail (definition, versions) depends on the package's source. */}
-          {pkgLoading ? (
-            <SettingsSkeleton className="p-6" />
-          ) : (
-            <IntegrationSettings
-              packageId={packageId}
-              detail={detail}
-              canConfigure={configures}
-              // Write authority is the package's HOME space, never the space being browsed.
-              definition={homeWritable && pkg ? pkg : undefined}
-              isOwned={isOwned}
-              published={(pkg?.version_count ?? 0) > 0}
-              versionGrants={{
-                canRestore: isOwned && !!homeWritable,
-                canDelete: isOwned && !!homeDeletable,
-              }}
-            />
-          )}
-        </DetailTabPanel>
-
-        {/* ─── Outils (effective tool catalog — read-only) ─── */}
-
-        {/* Capabilities, connected accounts and package usage are distinct concepts. */}
-        <DetailTabPanel value="overview">
-          <IntegrationOverview
+      {/* Configuration is admin-only; package files stay readable for every member. */}
+      <DetailTabPanel value="settings" framed>
+        {/* Its rail (definition, versions) depends on the package's source. */}
+        {pkgLoading ? (
+          <SettingsSkeleton className="p-6" />
+        ) : (
+          <IntegrationSettings
             packageId={packageId}
             detail={detail}
-            spaceIds={pkgLoading ? undefined : spaceIds}
-            dependentIds={pkg?.agents.map((agent) => agent.id)}
-            onOpenConnections={openConnections}
-            onConfigureAuth={configures ? openAuthentication : undefined}
+            canConfigure={configures}
+            // Write authority is the package's HOME space, never the space being browsed.
+            definition={homeWritable && pkg ? pkg : undefined}
+            isOwned={isOwned}
+            published={(pkg?.version_count ?? 0) > 0}
+            versionGrants={{
+              canRestore: isOwned && !!homeWritable,
+              canDelete: isOwned && !!homeDeletable,
+            }}
           />
-        </DetailTabPanel>
-      </DetailTabs>
-    </IntegrationConnectScope>
+        )}
+      </DetailTabPanel>
+
+      {/* ─── Outils (effective tool catalog — read-only) ─── */}
+
+      {/* Capabilities, connected accounts and package usage are distinct concepts. */}
+      <DetailTabPanel value="overview">
+        <IntegrationOverview
+          packageId={packageId}
+          detail={detail}
+          spaceIds={pkgLoading ? undefined : spaceIds}
+          dependentIds={pkg?.agents.map((agent) => agent.id)}
+          onOpenConnections={openConnections}
+          onConfigureAuth={configures ? openAuthentication : undefined}
+        />
+      </DetailTabPanel>
+      {addConnection.dialogs}
+    </DetailTabs>
   );
 }
