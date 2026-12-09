@@ -60,18 +60,18 @@ function pickKeys<T>(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-type SpaceAgentInput = AgentInputSettings & { organization: { values: Record<string, unknown> } };
+type SpaceAgentInput = AgentInputSettings & { in_force: { values: Record<string, unknown> } };
 
 const launchInputs = new WeakMap<SpaceAgentInput, SpaceAgentInput>();
 
 /**
- * An agent's input as a launch in the space reads it: the organization's stored values under the
- * space's own. The same object for the same detail, so a form's memoized partition holds.
+ * An agent's input as a launch in the space reads it: the values in force (`in_force`, the server's
+ * merge of the organization's and the space's). The same object for the same detail, so a form's memoized partition holds.
  */
 export function launchInput<T extends SpaceAgentInput>(input: T): T {
   const cached = launchInputs.get(input);
   if (cached) return cached as T;
-  const merged = { ...input, values: { ...input.organization.values, ...input.values } };
+  const merged = { ...input, values: input.in_force.values };
   launchInputs.set(input, merged);
   return merged;
 }

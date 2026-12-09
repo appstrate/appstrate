@@ -69,7 +69,7 @@ function renderSection(
     {
       packageId: INTEGRATION,
       modelId: null,
-      generation_config: null,
+      generation: null,
       proxyId: null,
       run_size: null,
       values: {},

@@ -682,6 +682,20 @@ export function callerBlockLifts(c: Context<AppEnv>): BlockLifts {
   };
 }
 
+/**
+ * The level whose block on members' own connections is in force for a caller who lifts `lifts`: the
+ * space's first, then the organization's, `null` when none holds. The in-memory twin of
+ * `userConnectionsBlockedBy` (which answers a connect), for a listing that already holds the flags.
+ */
+export function blockInForce(
+  blocks: Readonly<Record<"space" | "organization", boolean>>,
+  lifts: BlockLifts,
+): "space" | "organization" | null {
+  if (blocks.space && !lifts.space) return "space";
+  if (blocks.organization && !lifts.organization) return "organization";
+  return null;
+}
+
 /** An organization owner or admin acting org-wide ({@link callerActsOrgWide}): the role half of the offer door. */
 function callerAdministersOrg(c: Context<AppEnv>): boolean {
   return callerActsOrgWide(c) && hasFullAccess(callerOrgRole(c));

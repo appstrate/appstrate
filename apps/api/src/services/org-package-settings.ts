@@ -234,6 +234,22 @@ export async function listSettingOverrides(
   return overrides;
 }
 
+/** A space {@link resetSpaceSettings} wrote. */
+export interface ResetSpace {
+  spaceId: string;
+  locked: string[];
+  changes: Record<string, readonly [before: unknown, after: unknown]>;
+}
+
+/** The name an audit trail gives each column a reset clears. */
+const AUDITED_AS = {
+  modelId: "modelId",
+  generationConfig: "generation",
+  proxyId: "proxyId",
+  runSize: "runSize",
+  blockUserConnections: "blockUserConnections",
+} as const;
+
 /** What {@link resetSpaceSettings} returns to the organization's: a column setting, or one input value. */
 export type ResetTarget = { setting: ColumnSetting } | { setting: "value"; field: string };
 
@@ -242,14 +258,15 @@ export type ResetTarget = { setting: ColumnSetting } | { setting: "value"; field
  * `packages` row FOR SHARE, then the spaces' placement rows FOR UPDATE in space id order (steps 1
  * and 7 of `oauth-clients.ts`'s lock order). A space keeping no value of its own is left as is;
  * a space locking the input field refuses the whole request (`input_field_locked`). The spaces
- * written, with their locks.
+ * written, each with the values it held and now inherits (`changes`, as `auditDiff` takes them: an
+ * input value is the agent's data, so a `value` reset records none).
  */
 export async function resetSpaceSettings(
   orgId: string,
   packageId: string,
   spaceIds: readonly string[],
   target: ResetTarget,
-): Promise<{ spaceId: string; locked: string[] }[]> {
+): Promise<ResetSpace[]> {
   return db.transaction(async (tx) => {
     await lockPlaceablePackage(tx, orgId, packageId, "share");
     const { modelId: orgModelId } = await readOrgPackageSettings(orgId, packageId, tx);
@@ -259,10 +276,11 @@ export async function resetSpaceSettings(
       .where(placementRowsWhere(orgId, packageId, spaceIds))
       .orderBy(spacePackages.spaceId)
       .for("update");
-    const written: { spaceId: string; locked: string[] }[] = [];
+    const written: ResetSpace[] = [];
     for (const row of rows) {
       const inputs = readInputSettings(row.inputSettings);
       let set: Partial<typeof spacePackages.$inferInsert>;
+      let changes: ResetSpace["changes"] = {};
       if (target.setting === "value") {
         if (inputs.locked.includes(target.field)) {
           throw new ApiError({
@@ -282,12 +300,18 @@ export async function resetSpaceSettings(
         const { own, inherit } = COLUMN_SETTINGS[target.setting];
         if (own(row, orgModelId) === undefined) continue;
         set = inherit;
+        changes = Object.fromEntries(
+          Object.entries(inherit).map(([column, inherited]) => [
+            AUDITED_AS[column as keyof typeof AUDITED_AS],
+            [row[column as keyof typeof row], inherited],
+          ]),
+        );
       }
       await tx
         .update(spacePackages)
         .set({ ...set, updatedAt: new Date() })
         .where(and(eq(spacePackages.spaceId, row.spaceId), eq(spacePackages.packageId, packageId)));
-      written.push({ spaceId: row.spaceId, locked: inputs.locked });
+      written.push({ spaceId: row.spaceId, locked: inputs.locked, changes });
     }
     return written;
   });

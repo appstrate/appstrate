@@ -4,11 +4,10 @@ import type { AgentDetail } from "@appstrate/shared-types";
 import { useAgentModel, useModels, type OrgModelInfo } from "./use-models";
 import { isPromptEmpty, findMissingDependencies } from "@appstrate/core/validation";
 import { isModelSelectable } from "@appstrate/core/model-selectable";
-import { effectiveModelSetting } from "../lib/setting-level";
 
 /**
  * Will a run get a model? Mirrors `resolveModel`: a usable agent pin (the space's, else the
- * organization's: `effectiveModelSetting`) wins (a pin on a dead
+ * organization's: `in_force`) wins (a pin on a dead
  * credential resolves to null server-side), else the org default. An unusable or missing pin
  * falls through to the default. Exported for its test.
  */
@@ -106,7 +105,7 @@ export function useAgentModelBlocker(
 ): AgentModelBlocker | null {
   const { data: orgModels } = useModels(packageId !== undefined);
   const { data: agentModel } = useAgentModel(spanning ? undefined : packageId);
-  const blocker = agentModelBlocker(orgModels, effectiveModelSetting(agentModel).modelId);
+  const blocker = agentModelBlocker(orgModels, agentModel?.in_force.value.modelId ?? null);
   return spanning && blocker === "detail.titleNoDefaultModel" ? null : blocker;
 }
 

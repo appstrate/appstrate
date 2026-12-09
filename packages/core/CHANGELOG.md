@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `_meta["dev.appstrate/oauth"]` of an oauth2 auth accepts `new_connection_params`, a map of strings read through `getAppstrateOAuthMeta`: the authorize parameters a platform sends when the flow creates a connection and never on a reconnect (for example `{ "prompt": "select_account" }`).
 - `@appstrate/core/permissions` gains the permission resource `org-agents` (`configure`), the right to edit an agent's organization-level settings (`PATCH /api/org-packages/{scope}/{name}/settings`): owner and admin only, never granted to an API key, as `org-integrations:configure` is.
+- `@appstrate/core/validation` exports `AGENT_READ_META_KEYS`: the `_meta["dev.appstrate/*"]` keys of an agent manifest the platform reads; an import warns on any other key of that namespace.
 - The presentation subject of an MCP result (`@appstrate/core/mcp-presentation`) gains an optional `icon`: its manifest `icon` token (for example `lucide:mail`), for a client that draws tokens itself.
 - `APPEARANCE_COLORS` (`@appstrate/core/appearance`) gains `transparent`: an explicit colour that draws the icon, emoji or image with no tile colour behind it. `derivedColor` never picks it (nor `neutral`), so every derived hue is unchanged.
 - `@appstrate/core/structured-fields` (new subpath) exports `serializeStringListOfLists` and `parseStringListOfLists`: the RFC 9651 List of Inner Lists of strings (`("a" "b"), ("c" "d")`) a header can carry, with Display Strings for non-ASCII text.

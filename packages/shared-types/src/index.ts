@@ -745,6 +745,11 @@ export interface AgentDetail {
     values: Record<string, unknown>;
     locked_fields: string[];
     organization: { values: Record<string, unknown> };
+    /** The values a launch starts from (space, else organization) and the level of each field. */
+    in_force: {
+      values: Record<string, unknown>;
+      sources: Record<string, "space" | "organization">;
+    };
   };
   output?: SchemaWrapper;
   running_runs: number;
@@ -1508,13 +1513,25 @@ export interface SpaceMember {
  *
  * @openapiMirror
  */
+/** A setting as a run in the space starts from it, and the level it comes from. */
+export interface SettingInForce<T> {
+  value: T;
+  source: "space" | "organization" | "default";
+}
+
 export interface SpacePackage {
   packageId: string;
-  generation_config: ModelGenerationSettings | null;
+  generation: ModelGenerationSettings | null;
   modelId: string | null;
   proxyId: string | null;
   /** The run size chosen here; `null` inherits the organization's level, else the default size. */
   run_size: RunSize | null;
+  /** What a run here starts from, and the level each setting comes from. */
+  in_force: {
+    model: SettingInForce<{ modelId: string | null; generation: ModelGenerationSettings | null }>;
+    proxy: SettingInForce<string | null>;
+    run_size: SettingInForce<RunSize>;
+  };
   /** Whether the space RUNS it. The row and its settings survive a `false`. */
   enabled: boolean;
   /**

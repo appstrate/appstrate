@@ -47,23 +47,25 @@ Both answer with the same body:
 ```json
 {
   "run_size": "l",
-  "effective_size": "l",
+  "in_force": { "value": "l", "source": "space" },
   "default_size": "m",
   "applied": true,
   "sizes": [
-    { "size": "s", "memory_mb": 1024, "cpu": 1, "allowed": true },
-    { "size": "m", "memory_mb": 2048, "cpu": 2, "allowed": true },
-    { "size": "l", "memory_mb": 4096, "cpu": 2, "allowed": true },
-    { "size": "xl", "memory_mb": 8192, "cpu": 4, "allowed": true }
+    { "size": "s", "memory_mb": 1024, "cpu": 1, "allowed": true, "held_size": "s" },
+    { "size": "m", "memory_mb": 2048, "cpu": 2, "allowed": true, "held_size": "m" },
+    { "size": "l", "memory_mb": 4096, "cpu": 2, "allowed": true, "held_size": "l" },
+    { "size": "xl", "memory_mb": 8192, "cpu": 4, "allowed": true, "held_size": "xl" }
   ]
 }
 ```
 
 `run_size` is the space's stored choice (`null` inherits the organization's
 size, else the default). The organization's own choice is read in the
-`organization` object of the answer. `effective_size` is
-the size a run launched now gets: the stored size, or the default, held under
-the ceiling. `default_size` is the size a run gets on this instance when
+`organization` object of the answer. `in_force` is
+the size a run launched now gets and where it comes from (`source`: `space`,
+`organization` or `default`): the stored size, or the default, held under the
+ceiling. A size's `held_size` is what a run configured at it gets (itself, or
+the largest size the ceiling allows). `default_size` is the size a run gets on this instance when
 nothing is stored: `m`, or the ceiling when the ceiling is below `m`.
 `applied` is `false` when the instance's execution backend applies no memory or
 CPU allocation (the `process` backend, see [Backend behavior](#backend-behavior)):

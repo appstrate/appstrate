@@ -21,7 +21,7 @@ import {
 } from "../services/package-versions.ts";
 import { getLastRun, getRunningRunsForPackage } from "../services/state/runs.ts";
 import { isPackageActiveHere } from "../services/space-packages.ts";
-import { readSettingLevels } from "../services/package-settings.ts";
+import { inputInForce, readSettingLevels } from "../services/package-settings.ts";
 import { resolveRunTimeout } from "../services/run-limits.ts";
 import { isToolsWildcard, parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { withoutLockedFields } from "@appstrate/core/input-resolution";
@@ -208,6 +208,7 @@ export async function buildAgentDetailDto(
     agent.id,
   );
   const { values: storedValues, locked: lockedFields } = ownSettings;
+  const inForce = inputInForce(ownSettings, orgSettings);
 
   // Both are the CALLER's view of the agent's activity: without
   // `runs:read-all` the last run and the in-flight count are the caller's own
@@ -278,6 +279,11 @@ export async function buildAgentDetailDto(
         values: summaryOnly
           ? withoutLockedFields(orgSettings.values, lockedFields)
           : orgSettings.values,
+      },
+      // What a launch starts from: per field the space's value, else the organization's, with the level each comes from.
+      in_force: {
+        values: summaryOnly ? withoutLockedFields(inForce.values, lockedFields) : inForce.values,
+        sources: inForce.sources,
       },
     },
     ...(m.output ? { output: m.output } : {}),

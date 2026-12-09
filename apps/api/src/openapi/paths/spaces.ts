@@ -581,7 +581,8 @@ export const spacesPaths = {
       tags: ["Space Packages"],
       summary: "Configure how this space runs a placed package",
       description:
-        "Update the model/proxy overrides and generation settings of a package PLACED in this space. Merge semantics (RFC 7396): an absent field is left unchanged, `null` clears a nullable one. Requires the package type's `configure` grant, personal space included: selecting a model spends the organization's budget. While the organization's level names a model and this space names none, generation settings come from the organization's level: sent here they are a 400 on `generation_config`, and a write of `modelId` or `generation_config` leaving this space naming no model clears the ones it stored. Until such a write, those this space stored before the organization named a model stay stored, ignored while it names one, and are in force again if it clears it. " +
+        "Update the model/proxy overrides and generation settings of a package PLACED in this space. Merge semantics (RFC 7396): an absent field is left unchanged, `null` clears a nullable one. Requires the package type's `configure` grant, personal space included: selecting a model spends the organization's budget. While the organization's level names a model and this space names none, generation settings come from the organization's level: sent here they are a 400 on `generation`, and a write of `modelId` or `generation` leaving this space naming no model clears the ones it stored. Until such a write, those this space stored before the organization named a model stay stored, ignored while it names one, and are in force again if it clears it. " +
+        'A `proxyId` naming no proxy of the organization (or built-in one) and not `none` is a 404. Audited as `package.settings_updated` with `after.level: "space"`, `before` / `after` reduced to what changed. ' +
         "There is no `enabled` field: activating and deactivating are their own acts, on `POST /api/spaces/{id}/packages` and `DELETE /api/spaces/{id}/packages/{scope}/{name}`, where the placement rule and the placement that may have to be created with it are stated once. Sending it is a `400`. " +
         "There is no version field either: a placement carries no version — outside its home space a package runs its latest published version, and its draft runs for whoever can write it. The agent's stored input values are NOT settable here — use `PUT /api/agents/{scope}/{name}/input-settings`, which validates them against the manifest input schema.",
       parameters: [
@@ -596,7 +597,7 @@ export const spacesPaths = {
             schema: {
               type: "object",
               properties: {
-                generation_config: NULLABLE_GENERATION,
+                generation: NULLABLE_GENERATION,
                 modelId: { type: ["string", "null"] },
                 proxyId: { type: ["string", "null"] },
                 run_size: {

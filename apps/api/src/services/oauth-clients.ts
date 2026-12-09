@@ -2419,8 +2419,12 @@ export async function setOrgDefaultIntegrationClient(
   integrationId: string,
   authKey: string,
   clientRef: string,
+  seen: ReadonlySet<string>,
 ): Promise<void> {
   await assertListScope(org, integrationId, authKey);
+  if (await homeIsUnseenPersonalSpace(org.orgId, integrationId, seen)) {
+    throw notFound(`Integration '${integrationId}' not found`);
+  }
   await db.transaction(async (tx) => {
     await lockClientWriteScope(tx, org.orgId, integrationId, authKey, "share");
     const chosen = await requireUsableClient(org, integrationId, authKey, clientRef, tx);

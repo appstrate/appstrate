@@ -427,9 +427,9 @@ export async function triggerInlineRun(params: {
       pendingFiles: parsed.pendingFiles,
       // `appfile://` inputs to protect via `file_links` (chaining).
       consumedFileIds: parsed.consumedFiles?.map((file) => file.id),
-      modelId: modelIdOverride,
+      modelIds: modelIdOverride ? [modelIdOverride] : [],
       generationConfigOverride: parsed.generationConfigOverride ?? null,
-      proxyId: proxyIdOverride,
+      proxyIds: proxyIdOverride ? [proxyIdOverride] : [],
       spaceId,
       apiKeyId,
       launchOverrides,

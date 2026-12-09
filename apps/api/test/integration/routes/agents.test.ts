@@ -1777,20 +1777,24 @@ describe("Agents API", () => {
       expect(res.status).toBe(200);
       const body = (await res.json()) as {
         proxyId: string | null;
-        resolved: boolean;
+        in_force: { value: string | null; source: string };
       } & Record<string, unknown>;
       // Bare proxy-setting resource — no `success` scrap (#657).
       expect(body.proxyId).toBe("none");
-      expect(body.resolved).toBe(false);
+      expect(body.in_force).toEqual({ value: "none", source: "space" });
+      expect("resolved" in body).toBe(false);
       expect("success" in body).toBe(false);
 
       // The returned shape matches what GET …/proxy serves.
       const get = await app.request("/api/agents/@myorg/proxy-agent/proxy", {
         headers: authHeaders(ctx),
       });
-      const getBody = (await get.json()) as { proxyId: string | null; resolved: boolean };
+      const getBody = (await get.json()) as {
+        proxyId: string | null;
+        in_force: unknown;
+      };
       expect(getBody.proxyId).toBe(body.proxyId);
-      expect(getBody.resolved).toBe(body.resolved);
+      expect(getBody.in_force).toEqual(body.in_force);
     });
   });
 
@@ -1822,14 +1826,14 @@ describe("Agents API", () => {
       expect(await res.json()).toEqual({
         run_size: null,
         organization: { run_size: null },
-        effective_size: "m",
+        in_force: { value: "m", source: "default" },
         default_size: "m",
         applied: false,
         sizes: [
-          { size: "s", memory_mb: 1024, cpu: 1, allowed: true },
-          { size: "m", memory_mb: 2048, cpu: 2, allowed: true },
-          { size: "l", memory_mb: 4096, cpu: 2, allowed: false },
-          { size: "xl", memory_mb: 8192, cpu: 4, allowed: false },
+          { size: "s", memory_mb: 1024, cpu: 1, allowed: true, held_size: "s" },
+          { size: "m", memory_mb: 2048, cpu: 2, allowed: true, held_size: "m" },
+          { size: "l", memory_mb: 4096, cpu: 2, allowed: false, held_size: "m" },
+          { size: "xl", memory_mb: 8192, cpu: 4, allowed: false, held_size: "m" },
         ],
       });
     });
@@ -1838,7 +1842,7 @@ describe("Agents API", () => {
       const res = await put({ run_size: "s" });
       expect(res.status).toBe(200);
       const body = (await res.json()) as Record<string, unknown>;
-      expect(body).toMatchObject({ run_size: "s", effective_size: "s" });
+      expect(body).toMatchObject({ run_size: "s", in_force: { value: "s", source: "space" } });
       expect(await (await get()).json()).toEqual(body);
       expect((await storedSettings(AGENT)).runSize).toBe("s");
     });
@@ -1847,7 +1851,10 @@ describe("Agents API", () => {
       await put({ run_size: "s" });
       const res = await put({ run_size: null });
       expect(res.status).toBe(200);
-      expect(await res.json()).toMatchObject({ run_size: null, effective_size: "m" });
+      expect(await res.json()).toMatchObject({
+        run_size: null,
+        in_force: { value: "m", source: "default" },
+      });
       expect((await storedSettings(AGENT)).runSize).toBeNull();
     });
 
@@ -1876,10 +1883,10 @@ describe("Agents API", () => {
       const res = await put({ run_size: "xl" });
       expect(res.status).toBe(200);
       const body = (await res.json()) as {
-        effective_size: string;
+        in_force: { value: string };
         sizes: { allowed: boolean }[];
       };
-      expect(body.effective_size).toBe("xl");
+      expect(body.in_force.value).toBe("xl");
       expect(body.sizes.every((size) => size.allowed)).toBe(true);
     });
 
@@ -1889,7 +1896,7 @@ describe("Agents API", () => {
       _setRunLimitsForTesting({ max_run_size: "s" }, {});
       expect(await (await get()).json()).toMatchObject({
         run_size: "l",
-        effective_size: "s",
+        in_force: { value: "s", source: "space" },
         default_size: "s",
       });
     });
@@ -1910,7 +1917,7 @@ describe("Agents API", () => {
         headers: { ...authHeaders(ctx), "X-Space-Id": other.id },
       });
       expect(inOther.status).toBe(200);
-      expect(await inOther.json()).toMatchObject({ run_size: null, effective_size: "m" });
+      expect(await inOther.json()).toMatchObject({ run_size: null, in_force: { value: "m" } });
       expect(await (await get()).json()).toMatchObject({ run_size: "l" });
     });
 

@@ -140,6 +140,7 @@ import {
 } from "../services/credential-proxy/access.ts";
 import {
   assertPackageMutationAccess,
+  blockInForce,
   callerBlockLifts,
   configuresOrgIntegrations,
   packageAccessSpaces,
@@ -1057,6 +1058,12 @@ async function beginHostedOAuth(
 // Router
 // ─────────────────────────────────────────────
 
+/** The block on members' own connections in force for THIS caller (`callerBlockLifts`), as the wire answers it. */
+function blockInForceFields(c: Context<AppEnv>, blocks: { space: boolean; organization: boolean }) {
+  const by = blockInForce(blocks, callerBlockLifts(c));
+  return { user_connections_blocked: by !== null, user_connections_blocked_by: by } as const;
+}
+
 async function integrationDetail(
   c: Context<AppEnv>,
   scope: SpaceScope,
@@ -1079,6 +1086,10 @@ async function integrationDetail(
     ...identity,
     active: availability.state === "active",
     availability,
+    ...blockInForceFields(c, {
+      space: status.block_user_connections,
+      organization: status.organization.block_user_connections,
+    }),
   };
 }
 
@@ -1193,6 +1204,8 @@ export function createIntegrationsRouter() {
     "active",
     "block_user_connections",
     "organization",
+    "user_connections_blocked",
+    "user_connections_blocked_by",
   ] as const;
 
   router.get("/", requirePermission("integrations", "read"), async (c) => {
@@ -1219,6 +1232,10 @@ export function createIntegrationsRouter() {
         active: a.active,
         block_user_connections: a.blockUserConnections,
         organization: { block_user_connections: a.organizationBlocksUserConnections },
+        ...blockInForceFields(c, {
+          space: a.blockUserConnections,
+          organization: a.organizationBlocksUserConnections,
+        }),
       };
     });
     const { page, total, hasMore } = paginate(enriched, pagination);

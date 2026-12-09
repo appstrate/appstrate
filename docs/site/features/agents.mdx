@@ -206,7 +206,7 @@ Pass `"modelId": null` to go back to the organization default. Models and provid
 
 The memory and CPU of a run come from the agent's **run size** in the space: `s`, `m` (default), `l` or `xl`, bounded by the operator ceiling `PLATFORM_RUN_LIMITS.max_run_size`. Set it in the **Run size** section of the agent's **Settings** tab, or with `PUT /api/agents/{scope}/{name}/run-size` (`{ "run_size": "l" }`, `null` to inherit the organization's size, else the default `m`). Both need `agents:configure`. See [Configuring run sizes](https://github.com/appstrate/appstrate/blob/main/docs/guides/configuring-run-sizes.md).
 
-The same per-space settings are also available through `PATCH /api/spaces/{id}/packages/{scope}/{name}` (`modelId`, `proxyId`, `generation_config`, `run_size`) and read back, resolved, by `GET /api/spaces/{id}/packages/{scope}/{name}/run-config`.
+The same per-space settings are also available through `PATCH /api/spaces/{id}/packages/{scope}/{name}` (`modelId`, `proxyId`, `generation`, `run_size`) and read back, resolved, by `GET /api/spaces/{id}/packages/{scope}/{name}/run-config`.
 
 ## Running an agent
 

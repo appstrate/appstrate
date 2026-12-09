@@ -274,6 +274,24 @@ export const NULLABLE_GENERATION = {
   oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
 } as const;
 
+/** Where a setting in force comes from: the space's own level, the organization's, or neither (`default`). */
+export const IN_FORCE_SOURCE = {
+  type: "string",
+  enum: ["space", "organization", "default"],
+} as const;
+
+/**
+ * `in_force`, the member every read of a space's settings carries: the value a run in the space
+ * starts from (`resolvePackageSettings`, the rule a run applies) and the level it comes from.
+ */
+export const inForce = (value: object, description: string) =>
+  ({
+    type: "object",
+    required: ["value", "source"],
+    description,
+    properties: { value, source: IN_FORCE_SOURCE },
+  }) as const;
+
 /** A run size stored at one level; `null`: none. */
 export const NULLABLE_RUN_SIZE = { type: ["string", "null"], enum: [...RUN_SIZES, null] } as const;
 
@@ -926,10 +944,11 @@ export const schemas = {
     //     not reach — the column is data, renamed by a migration or not at all.
     required: [
       "packageId",
-      "generation_config",
+      "generation",
       "modelId",
       "proxyId",
       "run_size",
+      "in_force",
       "enabled",
       "installed_at",
       "updatedAt",
@@ -940,13 +959,40 @@ export const schemas = {
     properties: {
       object: { type: "string", enum: ["space_package"] },
       packageId: { type: "string", description: "Package ID from org catalog" },
-      generation_config: NULLABLE_GENERATION,
+      generation: NULLABLE_GENERATION,
       modelId: { type: ["string", "null"], description: "Model override for this space" },
       proxyId: { type: ["string", "null"], description: "Proxy override for this space" },
       run_size: {
         ...NULLABLE_RUN_SIZE,
         description:
-          "Run size chosen for the agent in this space: the memory and CPU its runs get. `null` runs the instance's default size.",
+          "Run size chosen for the agent in this space: the memory and CPU its runs get. `null` inherits the organization's size, else the default size (see `in_force.run_size`).",
+      },
+      in_force: {
+        type: "object",
+        required: ["model", "proxy", "run_size"],
+        description:
+          "What a run of the package in this space starts from, and the level each setting comes from: the space's own value, else the organization's, else the default. The rule is the one a run applies (`resolvePackageSettings`).",
+        properties: {
+          model: inForce(
+            {
+              type: "object",
+              required: ["modelId", "generation"],
+              properties: {
+                modelId: { type: ["string", "null"] },
+                generation: NULLABLE_GENERATION,
+              },
+            },
+            "The model and its generation settings (those of the level that names the model).",
+          ),
+          proxy: inForce(
+            { type: ["string", "null"] },
+            'The proxy id, `"none"` for no proxy, `null` when neither level names one (the organization default applies).',
+          ),
+          run_size: inForce(
+            { type: "string", enum: [...RUN_SIZES] },
+            "The size a run gets: the size of the level that names one, else the default, held under the instance's ceiling.",
+          ),
+        },
       },
       enabled: { type: "boolean" },
       installed_at: { type: "string", format: "date-time" },
@@ -1389,9 +1435,22 @@ export const schemas = {
             // The detail serializer always emits `schema` (falls back to an
             // empty object schema when the manifest declares no input wrapper),
             // on top of the two per-space layers the launch form needs.
-            required: ["schema", "organization"],
+            required: ["schema", "organization", "in_force"],
             properties: {
               schema: { type: "object", description: "Pure JSON Schema 2020-12 object" },
+              in_force: {
+                type: "object",
+                required: ["values", "sources"],
+                description:
+                  "The values a launch starts from: per field the space's value, else the organization's (`values` merged with `organization.values`), and the level each field comes from. A summary read omits the fields the space locked from `values`, as it does above.",
+                properties: {
+                  values: { type: "object", additionalProperties: true },
+                  sources: {
+                    type: "object",
+                    additionalProperties: { type: "string", enum: ["space", "organization"] },
+                  },
+                },
+              },
               organization: {
                 type: "object",
                 required: ["values"],

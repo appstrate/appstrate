@@ -10,7 +10,6 @@ import { useModelConfigs } from "../hooks/use-model-configs";
 import { isModelSelectable } from "@appstrate/core/model-selectable";
 import { isModelPinUnavailable } from "../lib/model-selectability";
 import { ModelBillingHint } from "./model-billing-hint";
-import { effectiveModelSetting } from "../lib/setting-level";
 import type { AgentDetail } from "@appstrate/shared-types";
 
 interface RunModalProps {
@@ -83,7 +82,7 @@ function ResolvedModelHint({ packageId }: { packageId: string }) {
   const { data: orgModels } = useModels();
   const { data: agentModel } = useAgentModel(packageId);
   const { data: configs } = useModelConfigs();
-  const agentModelId = effectiveModelSetting(agentModel).modelId;
+  const agentModelId = agentModel?.in_force.value.modelId ?? null;
 
   if (!orgModels || orgModels.length === 0) return null;
 

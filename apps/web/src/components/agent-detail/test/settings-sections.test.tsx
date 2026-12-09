@@ -64,6 +64,7 @@ const DETAIL: Versioned<AgentDetail> = {
     values: {},
     locked_fields: [],
     organization: { values: {} },
+    in_force: { values: {}, sources: {} },
   },
   running_runs: 0,
   last_run: null,

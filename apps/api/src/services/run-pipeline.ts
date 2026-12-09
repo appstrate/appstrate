@@ -12,6 +12,7 @@ import {
   recordDroppedIntegrations,
   recordDroppedGenerationSettings,
   recordModelFallback,
+  recordProxyFallback,
   type DroppedGenerationSetting,
   ModelNotConfiguredError,
   ModelCredentialMissingError,
@@ -114,12 +115,14 @@ interface RunPipelineParams {
    * Set by the run routes; unset for scheduler runs (no user input refs).
    */
   consumedFileIds?: string[];
-  modelId?: string | null;
+  /** The models asked for, in order: a per-run override, then the settings in force's (`modelIds`). */
+  modelIds?: readonly string[];
   /** Persisted agent defaults resolved by preflight. */
   generationConfig?: ModelGenerationSettings | null;
   /** Raw manual/schedule invocation layer. */
   generationConfigOverride?: ModelGenerationSettings | null;
-  proxyId?: string | null;
+  /** The proxies asked for, in order: a per-run override, then the settings in force's (`proxyIds`). */
+  proxyIds?: readonly string[];
   /** Persisted run size resolved by preflight. */
   runSize?: RunSize | null;
   overrideVersionLabel?: string;
@@ -380,8 +383,8 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     actor,
     input,
     files,
-    modelId,
-    proxyId,
+    modelIds,
+    proxyIds,
     overrideVersionLabel,
     scheduleId,
     spaceId,
@@ -404,7 +407,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
   const modelCascade = await resolveModelCascade(
     orgId,
     params.agent.id,
-    modelId ?? null,
+    modelIds ?? [],
     payerUserId,
   );
   if (modelCascade) requireBoundModel(modelCascade.model, payerUserId);
@@ -518,6 +521,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
   let unavailableTools: UnavailableSelectedTool[];
   let droppedGenerationSettings: DroppedGenerationSetting[];
   let unavailablePinnedModelId: string | null;
+  let unavailablePinnedProxyId: string | null;
   let contextMs: number;
   const contextStart = Date.now();
   try {
@@ -537,6 +541,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
       unavailableTools,
       droppedGenerationSettings,
       unavailablePinnedModelId,
+      unavailablePinnedProxyId,
     } = await runWithSpan("appstrate.run.context", { attributes: spanAttributes }, () =>
       buildRunContext({
         runId,
@@ -547,11 +552,11 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
         modelCascade,
         input: input ?? undefined,
         files,
-        modelId,
+        modelIds,
         generationConfig: params.generationConfig,
         generationConfigOverride: params.generationConfigOverride,
         scheduleId: params.scheduleId,
-        proxyId,
+        proxyIds,
         runSize: params.runSize,
         overrideVersionLabel,
         dependencyOverrides: params.dependencyOverrides ?? null,
@@ -745,6 +750,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
   await recordRunUnavailableTools(orgId, runId, unavailableTools);
   await recordDroppedGenerationSettings({ orgId }, runId, modelLabel, droppedGenerationSettings);
   await recordModelFallback({ orgId }, runId, modelLabel, unavailablePinnedModelId);
+  await recordProxyFallback({ orgId }, runId, proxyLabel, unavailablePinnedProxyId);
 
   // --- Step 6: Fire-and-forget execution ---
   executeAgentInBackground({

@@ -23,7 +23,21 @@ const ORG_WIDE_LIFT = "`org-integrations:configure` on a user credential unconfi
 /** A space's own block, as every integration resource answers it. */
 const SPACE_BLOCK = {
   type: "boolean",
-  description: `This space's own block of members' own connections (\`PATCH /api/integrations/{packageId}/settings\`); the organization's is \`organization.block_user_connections\`, and the block in force is either. Holders of \`integrations:configure\` here lift the space's, holders of ${ORG_WIDE_LIFT} the organization's.`,
+  description: `This space's own block of members' own connections, and only that (\`PATCH /api/integrations/{packageId}/settings\`): the organization's is \`organization.block_user_connections\`. It is not the block in force, which is \`user_connections_blocked\`.`,
+} as const;
+
+/** The block in force for the caller, in both places an integration resource carries it. */
+const BLOCK_IN_FORCE = {
+  user_connections_blocked: {
+    type: "boolean",
+    description: `Whether creating a connection of one's own to this integration is refused to THIS caller in this space (\`403 connection_blocked_by_admin\`): a level blocks it and the caller does not lift that level. Holders of \`integrations:configure\` here lift the space's, holders of ${ORG_WIDE_LIFT} the organization's. Read this, not \`block_user_connections\`, to decide whether to offer "connect my account".`,
+  },
+  user_connections_blocked_by: {
+    type: ["string", "null"],
+    enum: ["space", "organization", null],
+    description:
+      "The level that blocks it for this caller (the space's first), `null` when none does.",
+  },
 } as const;
 
 /** The organization's level of an integration's settings, which every space inherits. */
@@ -307,6 +321,7 @@ const integrationSummarySchema = {
     active: { type: "boolean" },
     block_user_connections: SPACE_BLOCK,
     organization: ORGANIZATION_BLOCK,
+    ...BLOCK_IN_FORCE,
   },
 } as const;
 
@@ -997,6 +1012,8 @@ const integrationDetailSchema = {
     "active",
     "block_user_connections",
     "organization",
+    "user_connections_blocked",
+    "user_connections_blocked_by",
     "platform_redirect_uri",
     "proxy_connection",
     "availability",
@@ -1073,6 +1090,7 @@ const integrationDetailSchema = {
     active: { type: "boolean" },
     block_user_connections: SPACE_BLOCK,
     organization: ORGANIZATION_BLOCK,
+    ...BLOCK_IN_FORCE,
     // The platform's own OAuth callback — what connect sends when the resolved
     // client declares no `redirect_uri` override of its own. Same helper the
     // connect strategy uses, so this value cannot drift from the sent one; a
