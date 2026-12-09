@@ -14,7 +14,7 @@ import type { AuditPayload } from "@appstrate/core/module";
 import type { AppEnv } from "../types/index.ts";
 import { auditDiff, recordAuditsFromContext } from "./audit.ts";
 
-export const PACKAGE_SETTINGS_UPDATED = "package.settings_updated";
+const PACKAGE_SETTINGS_UPDATED = "package.settings_updated";
 
 /** One write of a level's settings: `changes` as `auditDiff` takes them, `fields` the input fields it moved. */
 export interface SettingsChange {

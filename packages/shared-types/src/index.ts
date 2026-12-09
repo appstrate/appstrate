@@ -1508,17 +1508,17 @@ export interface SpaceMember {
   createdAt: string | null;
 }
 
+/** A setting as a run in the space starts from it, and the level it comes from. */
+interface SettingInForce<T> {
+  value: T;
+  source: "space" | "organization" | "default";
+}
+
 /** Mirrored by an OpenAPI response schema and reached only by name — see
  * `OrganizationMember` above and `knip.config.ts`.
  *
  * @openapiMirror
  */
-/** A setting as a run in the space starts from it, and the level it comes from. */
-export interface SettingInForce<T> {
-  value: T;
-  source: "space" | "organization" | "default";
-}
-
 export interface SpacePackage {
   packageId: string;
   generation: ModelGenerationSettings | null;

@@ -515,7 +515,7 @@ export async function recordModelFallback(
   );
 }
 
-export const PROXY_FALLBACK_EVENT = "proxy_fallback";
+const PROXY_FALLBACK_EVENT = "proxy_fallback";
 
 /** Same marker, for a proxy pin that no longer loads: the run goes through the next level's, or none. */
 export async function recordProxyFallback(

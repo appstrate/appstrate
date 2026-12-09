@@ -275,7 +275,7 @@ export const NULLABLE_GENERATION = {
 } as const;
 
 /** Where a setting in force comes from: the space's own level, the organization's, or neither (`default`). */
-export const IN_FORCE_SOURCE = {
+const IN_FORCE_SOURCE = {
   type: "string",
   enum: ["space", "organization", "default"],
 } as const;
