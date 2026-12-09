@@ -17,6 +17,7 @@ import { useRunLauncher } from "../hooks/use-mutations";
 import { packageDetailQueryOptions, usePackageDetail } from "../hooks/use-packages";
 import { useAgentSpaceAction } from "../hooks/use-agent-run-space";
 import { useSpacesFor } from "../hooks/use-space-action";
+import { usePageSpace } from "../hooks/use-page-space";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
 import { useCurrentOrgId } from "../hooks/use-org";
 import { spaceStore } from "../stores/space-store";
@@ -70,6 +71,7 @@ export function RunAgentButton({
   const orgId = useCurrentOrgId();
   const workingSpaceId = useCurrentSpaceId();
   const runAction = useAgentSpaceAction(packageId, "agents:run", spaceIds);
+  const pageSpaces = usePageSpace().spaces;
   // A row's button runs in the page's space or not at all; the page's own greys until it can.
   const canRun = runAction.offered && (picker || runAction.ready);
   // A reader who runs agents somewhere sees a blocked button with its reason, even where this
@@ -155,7 +157,7 @@ export function RunAgentButton({
         : runAction.reason;
 
   if (!canRun && !(runsAgents && disabled && blockedTitle)) return null;
-  const split = picker && runAction.on;
+  const split = picker && runAction.on && pageSpaces.length > 0;
 
   // Non-blocking warning dot — surfaced when integration connections aren't
   // ready, but the button stays clickable (recovery via MissingConnectionsModal).

@@ -106,7 +106,7 @@ export function personalSpaceProblem(field: string, spaceId: string): Validation
   return {
     field,
     code: "personal_space",
-    message: `Space '${spaceId}' is a personal space: it holds what the teams of its owner use, never chosen or placed into one by one`,
+    message: `Space '${spaceId}' is a personal space: it receives what reaches its owner's team spaces and is never chosen`,
   };
 }
 

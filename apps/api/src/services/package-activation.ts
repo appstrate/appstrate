@@ -106,7 +106,7 @@ export function isPlacedHere(
   return placementVia(pkg, spaceId, row) !== null;
 }
 
-/** How a package reaches a space: `system`, its home, a row outside it (`shared`), or a reach with no row (`organization`). */
+/** How a package reaches a space: `system`, its home, a row outside it (`shared`), or a reach with no row of the space's own (`organization`). */
 export type PlacementVia = "home" | "shared" | "system" | "organization";
 
 /** Where a package's presence in a space comes from, or `null` when not placed (`placedSql` in memory); a decision row (`placedByOffer`) places nothing. */

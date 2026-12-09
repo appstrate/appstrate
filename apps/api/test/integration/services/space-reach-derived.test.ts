@@ -44,13 +44,26 @@ function team(visibility: SpaceVisibility = "open", defaultRole: SpaceRolePreset
   });
 }
 
-/** A subject that reaches the team space `via` only (a package active there), with no home. */
-async function reaches(personalId: string, via: string | null, home?: string): Promise<boolean> {
+/** A subject that reaches the team spaces `via` only (a package active there), with no home. */
+async function reaches(
+  personalId: string,
+  via: string | string[] | null,
+  home?: string,
+): Promise<boolean> {
+  const vias = via === null ? [] : [via].flat();
   const subject = {
     org: sql`${ctx.orgId}::uuid`,
     ...(home ? { home: sql`${home}::text` } : {}),
     team: sql`false`,
-    ...(via === null ? {} : { personalVia: (t: SQL) => sql`${t} = ${via}::text` }),
+    ...(via === null
+      ? {}
+      : {
+          personalVia: (t: SQL) =>
+            sql`${t} IN (${sql.join(
+              vias.map((v) => sql`${v}::text`),
+              sql`, `,
+            )})`,
+        }),
   };
   const [hit] = await db
     .select({ ok: sql<boolean>`${reachesSpaceSql(personalId, subject)}` })
@@ -71,6 +84,17 @@ describe("a personal space derives through a team space where its owner can run"
     const t = await team("closed");
     await seedSpaceMember({ spaceId: t.id, userId: u, presetRole: "viewer" });
     expect(await reaches(await personalOf(u), t.id)).toBe(false);
+  });
+
+  it("one admissible team space among those the subject reaches is enough", async () => {
+    const u = await seedUser("member");
+    const watches = await team("closed");
+    const runs = await team("closed");
+    await seedSpaceMember({ spaceId: watches.id, userId: u, presetRole: "viewer" });
+    await seedSpaceMember({ spaceId: runs.id, userId: u, presetRole: "operator" });
+    const p = await personalOf(u);
+    expect(await reaches(p, [watches.id, runs.id])).toBe(true);
+    expect(await reaches(p, [watches.id])).toBe(false);
   });
 
   it("an org admin derives through every team space, a private one included", async () => {

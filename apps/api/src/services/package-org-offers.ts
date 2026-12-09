@@ -200,7 +200,7 @@ export async function setPackageAccess(params: {
       );
     }
     // Before anything is compared: a space named but unknown or unseen is refused even when it
-    // holds a placement already. A conversion racing this read is refused at the placement.
+    // holds a placement already.
     const reachSpaces = await loadReachSpaces(orgId, tx);
     assertAccessSpaceIds(requested.spaceIds, {
       spaces: reachSpaces,

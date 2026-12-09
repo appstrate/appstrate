@@ -166,8 +166,8 @@ export function placementAccessSpaces(c: Context<AppEnv>): Promise<PackageAccess
 /**
  * Does the package's placement grant read from these spaces? The in-memory form
  * of `placedSql` (RBAC spec §6.9, §6.10): homed there or placed there
- * (`placedIn`: the home, a system package, a reach or a row of the space). `<type>:read` stays with each reader. Read only: running also needs
- * activity ({@link agentExecutionBlock}).
+ * (`placedIn`: the home, a system package, a reach or a row of the space). `<type>:read` stays
+ * with each reader. Read only: running also needs activity ({@link agentExecutionBlock}).
  */
 export function placementGrantsRead(
   pkg: { homeSpaceId: string | null },

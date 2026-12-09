@@ -103,12 +103,15 @@ function HeaderBlocks({
   breadcrumbs,
   deeds = 1,
   inSpace = false,
+  picker = false,
   description = false,
 }: {
   breadcrumbs: BreadcrumbEntry[];
   /** The header's buttons: its primary deed and its « Actions » trigger (`PageActionsMenu`). */
   deeds?: 0 | 1 | 2;
   inSpace?: boolean;
+  /** A standalone page space picker before the deeds (the dashboard). */
+  picker?: boolean;
   /** The page draws one line under its title (`PageHeader`'s `description`). */
   description?: boolean;
 }) {
@@ -120,6 +123,7 @@ function HeaderBlocks({
         <Skeleton className="h-7 w-44" />
         {deeds > 0 && (
           <div className="flex shrink-0 gap-2">
+            {on && picker && <Skeleton className="h-8 w-13.5" />}
             {/* On a phone each deed is a 32px icon square (`TOOLBAR_PHONE_ICON`). */}
             {Array.from({ length: deeds }, (_, i) => (
               <DeedSkeleton
@@ -911,7 +915,7 @@ export function DashboardSkeleton() {
   const { t } = useTranslation("common");
   return (
     <div>
-      <HeaderBlocks breadcrumbs={[{ label: t("nav.dashboard") }]} description />
+      <HeaderBlocks breadcrumbs={[{ label: t("nav.dashboard") }]} picker description />
       <DashboardBodySkeleton />
     </div>
   );
