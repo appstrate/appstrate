@@ -78,7 +78,7 @@ export function PageActionsMenu({
       type="button"
       variant="outline"
       size="sm"
-      className={cn(TOOLBAR_ACTION, TOOLBAR_PHONE_ICON, joined && "rounded-r-none")}
+      className={cn(TOOLBAR_ACTION, TOOLBAR_PHONE_ICON)}
       disabled={disabled || keptEmpty}
       data-page-actions-trigger
     >

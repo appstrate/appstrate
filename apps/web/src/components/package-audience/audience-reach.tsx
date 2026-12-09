@@ -65,7 +65,8 @@ export function AudienceReach({
   offerEditable: boolean;
   /** A line under a space the package will run in (what an agent still misses there). */
   hint?: (spaceId: string) => string | null;
-  /** Opens « Activation » over the dialog; absent when the reader may flip no space's switch. */
+  /** Opens « Activation » over the dialog; absent when the reader may flip no space's switch: the
+   * note then only says each space chooses. */
   onManageActivation?: () => void;
   /** « {home} uniquement », « Toute l'organisation » or « Espaces choisis » picked. */
   onModeChange: (mode: ReachMode) => void;
@@ -109,18 +110,23 @@ export function AudienceReach({
       })}
     </span>
   );
-  // Access is decided here; whether each space runs it, in « Activation ».
-  const activationNote = onManageActivation && (
+  // Access is decided here; whether each space runs it, in « Activation » when the reader may act.
+  const activationNote = (
     <p className="text-muted-foreground text-xs" data-testid="audience-activation-note">
-      {t("activation.accessNote", { context: type })}{" "}
-      <button
-        type="button"
-        className="text-foreground underline"
-        onClick={onManageActivation}
-        data-testid="audience-manage-activation"
-      >
-        {t("activation.manage")}
-      </button>
+      {t("activation.accessNote", { context: type })}
+      {onManageActivation && (
+        <>
+          {" "}
+          <button
+            type="button"
+            className="text-foreground underline"
+            onClick={onManageActivation}
+            data-testid="audience-manage-activation"
+          >
+            {t("activation.manage")}
+          </button>
+        </>
+      )}
     </p>
   );
   return (
