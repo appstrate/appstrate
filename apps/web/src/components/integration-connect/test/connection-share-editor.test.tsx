@@ -326,7 +326,7 @@ describe("ConnectionAccessForm — the people the draft reaches", () => {
   it("says who each space holds, the whole organization for an open one", () => {
     const out = html({ all_team_spaces: false, space_ids: [] }, AUDIENCE);
     expect(out).toContain("Tous les membres de l'organisation");
-    expect(out).toContain("3 membres");
+    expect(out).toContain("3 autres membres");
   });
 
   it("counts the draft's people once and names those the owner may see", () => {
@@ -347,7 +347,7 @@ describe("ConnectionAccessForm — the people the draft reaches", () => {
   it("says nothing of people while the audience is read", () => {
     const out = html({ all_team_spaces: false, space_ids: ["spc_other"] }, undefined);
     expect(out).not.toContain("Accessible à");
-    expect(out).not.toContain("3 membres");
+    expect(out).not.toContain("3 autres membres");
   });
 });
 

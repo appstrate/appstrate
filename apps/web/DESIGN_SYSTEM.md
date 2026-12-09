@@ -481,11 +481,11 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   spaces, and a sentence says that the schedules using it there are disabled). A refused save
   (`connection_pinned`) keeps the popover and its draft open and shows the refusal beneath the picker. The trigger summarises the reach in people once the owner's audience is read
   (`GET …/connections/{connectionId}/audience`, `lib/connection-audience.ts`): their stacked avatars
-  (`AudienceStack`, a `TileStack` of round `IdentityTile`s, an anonymous tile for each person the
-  owner may not see by name) and « N personnes », « Toute l'organisation » when an open space is
-  reached, « Vous uniquement » when it reaches nobody; `reachSummaryText` (« Tous les espaces
+  (`AudienceStack`, a `TileStack` of round `IdentityTile`s, two at most, an anonymous tile for each
+  person the owner may not see by name) and « N personnes », or « Toute l'organisation » alone, with
+  no faces, when an open space is reached, « Vous uniquement » when it reaches nobody; `reachSummaryText` (« Tous les espaces
   d'équipe », « N espaces d'équipe ») stands in while the audience is read. In the popover each
-  space says whom it holds (« N membres », « Tous les membres de l'organisation »), and
+  space says whom it holds besides the owner (« N autres membres », « Tous les membres de l'organisation »), and
   `AudienceLine`, under the list, says whom the DRAFT reaches and names the first of them; the
   narrowing confirmation adds who loses it (`audienceLeaving`: a person still reached through
   another space keeps it). The audience is read when the popover opens, or at once for a

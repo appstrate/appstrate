@@ -308,7 +308,7 @@ export function useConnectionColumns({
     {
       id: "shared",
       header: t("integration.connection.col.shared"),
-      width: 168,
+      width: 184,
       // Share menus: the column scrolls into reach rather than waiting for room.
       control: true,
       cell: (c) => <SharingCell connection={c} packageId={packageId} isAdmin={isAdminOf(c)} />,

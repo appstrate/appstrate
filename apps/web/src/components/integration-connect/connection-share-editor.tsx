@@ -185,7 +185,11 @@ export function ConnectionShareEditor({
               />
             }
           >
-            {stored && <AudienceStack summary={stored} testId={`share-audience-${connectionId}`} />}
+            {/* The whole organization is said in words alone, the popover draws its faces: a
+                fixed-width cell holds two faces and a count, not the faces and that sentence. */}
+            {stored && !stored.wholeOrg && (
+              <AudienceStack summary={stored} max={2} testId={`share-audience-${connectionId}`} />
+            )}
             <span className="truncate">
               {stored
                 ? audienceCountText(t, stored, t("integration.connection.share.none"))
