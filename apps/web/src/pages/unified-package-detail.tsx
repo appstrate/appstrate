@@ -133,8 +133,8 @@ function PackageDetailBody({ type }: { type: "agent" | "skill" }) {
   // Only an agent has a narrower read: without `agents:read` a runner launches
   // it and follows its own runs, but does not see what it is made of.
   const fullRead = type !== "agent" || agentReach.offered;
-  // A tab refused in « Tous les espaces » is refused in every space, the page's included: its
-  // role is the one named. Out of the mode, the working space's.
+  // A refused tab speaks of the page's space in « Tous les espaces », of the working one out of
+  // it; its notice blames that space's role only where the role lacks the tab's read.
   const pageSpace = usePageSpace();
   const refusalSpaceId = pageSpace.on ? pageSpace.spaceId : undefined;
   const { data: versionInfo } = useVersionInfo(type, type === "agent" ? packageId : undefined);

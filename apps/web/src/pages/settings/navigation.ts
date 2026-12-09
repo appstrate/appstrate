@@ -90,8 +90,7 @@ export function visibleSettingsSections(
         entry("/org-settings/oauth", KeyRound, "orgSettings.tabOauth"),
         entry("/org-settings/access-grants", Laptop, "orgSettings.tabAccessGrants"),
         entry("/org-settings/billing", CreditCard, "billing.tabTitle"),
-        // Every member's own role in the organization and its spaces: last, so the scope's index
-        // still opens on the first page the caller administers.
+        // Open to every member: last, so the scope's index opens on General, never on this page.
         entry(MY_ACCESS_PATH, IdCard, "myAccess.tabTitle"),
       ],
     },

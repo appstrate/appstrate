@@ -51,15 +51,14 @@ test("a member sees their role on the switcher, on « Mon accès » and in a ref
     await expect(page).toHaveURL(/\/org-settings\/my-access$/);
     const access = page.getByRole("dialog");
     await expect(access.getByText("Vos rôles dans les espaces")).toBeVisible();
-    await expect(access.getByText("Ici", { exact: true })).toHaveCount(0);
     await expect(access.getByText("Exécutant").first()).toBeVisible();
     await expect(access.getByText(/Lance ce qui est construit/)).toBeVisible();
 
-    // A space's row opens its rights in a modal over the settings, addressed by `?space=`.
+    // A space's row opens its rights in a modal over the settings, addressed by `?spaceRights=`.
     await access.getByRole("button", { name: "Voir vos droits dans Default" }).click();
     const rights = page.getByRole("dialog", { name: "Vos droits dans Default" });
     await expect(rights).toBeVisible();
-    await expect(page).toHaveURL(/\/org-settings\/my-access\?space=/);
+    await expect(page).toHaveURL(/\/org-settings\/my-access\?spaceRights=/);
     await expect(
       rights.getByText("Pour obtenir davantage, demandez à un administrateur de l'espace."),
     ).toBeVisible();
@@ -71,10 +70,10 @@ test("a member sees their role on the switcher, on « Mon accès » and in a ref
     await page.goto(`/agents/${scope}/${name}`);
     await page.getByRole("tab", { name: /Vue d.ensemble/ }).click();
     const notice = page.getByRole("note").filter({ hasText: "Votre rôle (Exécutant)" });
-    await expect(notice).toContainText(/il faut le rôle \S+/);
+    await expect(notice).toContainText("il faut le rôle Opérateur");
     await expect(notice).toContainText("Demandez-le à un administrateur de l'espace.");
     await notice.getByRole("link", { name: "Voir mon accès" }).click();
-    await expect(page).toHaveURL(/\/org-settings\/my-access\?space=/);
+    await expect(page).toHaveURL(/\/org-settings\/my-access\?spaceRights=/);
     await expect(page.getByRole("dialog", { name: "Vos droits dans Default" })).toBeVisible();
   } finally {
     await context.close();

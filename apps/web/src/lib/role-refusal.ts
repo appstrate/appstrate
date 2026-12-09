@@ -2,10 +2,11 @@
 
 /**
  * A role refusal, in one form everywhere it is said: what the reader's role (named) refuses, the
- * lowest preset allowing it when one is known, and whom to ask. A team space's role is granted by
- * its administrators; a personal space's by the organization (its default or a per-member
- * override), as « Mon accès » says. The role is blamed only when it is known and lacks the deed's
- * permissions; otherwise the refusal says the deed is unavailable, naming no role.
+ * lowest preset allowing it and keeping the role's rights when one is known, and whom to ask. A
+ * team space's role is granted by its administrators; a personal space's by the organization (its
+ * default or a per-member override), as « Mon accès » says. The role is blamed only when it is
+ * known and lacks the deed's permissions; otherwise the refusal says the deed is unavailable,
+ * naming no role.
  */
 
 import type { TFunction } from "i18next";
@@ -15,7 +16,7 @@ import { routeVerdict, ROUTE_ACCESS, type RoutePath } from "./route-access";
 export const MY_ACCESS_PATH = "/org-settings/my-access" satisfies RoutePath;
 
 /** The search parameter of « Mon accès » naming the space whose rights its modal shows. */
-export const MY_ACCESS_SPACE_PARAM = "space";
+export const MY_ACCESS_SPACE_PARAM = "spaceRights";
 
 /** « Mon accès », showing the rights of `spaceId` when one is named: where a refusal points. */
 export function myAccessPath(spaceId: string | null): string {
@@ -31,9 +32,12 @@ export const INTEGRATIONS_CONNECT = ["integrations:connect"] as const;
 
 /** What a refusal names besides what it refuses. */
 export interface RoleRefusalFacts {
-  /** The reader's role in the space, named. */
-  role: string;
-  /** The lowest preset allowing the deed; null when no preset does or the catalogue is unread. */
+  /** The reader's role in the space, named; null while the space is not listed or holds none. */
+  role: string | null;
+  /**
+   * The lowest preset allowing the deed and keeping every right of the reader's role; null when
+   * no preset does or the catalogue is unread.
+   */
   needed: string | null;
   /** The space is the reader's personal one: the organization sets its role. */
   personal: boolean;
@@ -43,9 +47,7 @@ export interface RoleRefusalFacts {
   spaceId: string | null;
   /** The refusing space is not the working one, or « Tous les espaces » is on: the text names it. */
   elsewhere: boolean;
-  /** The reader holds a role in the listed space: there is a role to name. */
-  resolved: boolean;
-  /** That role holds one of the deed's permissions: what refuses is not the role. */
+  /** The role holds one of the deed's permissions: what refuses is not the role. */
   held: boolean;
 }
 
@@ -54,7 +56,8 @@ export interface RoleRefusalFacts {
  * in any space, points to that space's rights in « Mon accès » (`myAccessPath(facts.spaceId)`):
  * a role is known only once its space is listed, so its id is then too.
  */
-export const blamesRole = (facts: RoleRefusalFacts): boolean => facts.resolved && !facts.held;
+export const blamesRole = (facts: RoleRefusalFacts): facts is RoleRefusalFacts & { role: string } =>
+  facts.role !== null && !facts.held;
 
 /**
  * What `refusal` (a namespaced key taking `{{role}}`, written without its final stop) says: the

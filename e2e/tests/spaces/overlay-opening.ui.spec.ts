@@ -90,6 +90,6 @@ test("a catalogue address naming another space enters it and opens the catalogue
   // The space it named is the one now worked in, followed by the reader's role there.
   await expect(page.getByTestId("org-switcher-button")).toHaveAttribute(
     "aria-label",
-    new RegExp(`, ${other.name} · [^)]+\\)$`),
+    new RegExp(`, ${other.name}, rôle [^)]+\\)$`),
   );
 });

@@ -47,8 +47,9 @@ import {
   type PackageVersionsProps,
 } from "../package-detail/package-common-section";
 
-/** What a locked section asks when no `SECTION_PERMISSION` names it: the schedules', the definition's. */
+/** What the schedules section, the one refusable section no `SECTION_PERMISSION` names, asks. */
 const SCHEDULES_READ = ["schedules:read"];
+/** What a definition section asks of the home's role. */
 const AGENT_WRITE = ["agents:write"];
 
 /** The editor sections, lazily: the editor weighs more than the page reading it. */

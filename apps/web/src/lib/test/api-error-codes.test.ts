@@ -331,11 +331,11 @@ describe("errorMessage", () => {
     });
     await i18n.changeLanguage("fr");
     expect(errorMessage(err)).toBe(
-      "Vous n'avez pas les droits nécessaires pour cette action. Vos droits sont détaillés dans Paramètres › Espace de travail › Mon accès.",
+      "Vous n'avez pas les droits nécessaires pour cette action. Vos droits sont détaillés dans Paramètres › Organisation › Mon accès.",
     );
     await i18n.changeLanguage("en");
     expect(errorMessage(err)).toBe(
-      "You do not have permission to do this. Your rights are listed in Settings › Workspace › My access.",
+      "You do not have permission to do this. Your rights are listed in Settings › Organization › My access.",
     );
     await i18n.changeLanguage("fr");
   });

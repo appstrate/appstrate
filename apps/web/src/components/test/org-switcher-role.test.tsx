@@ -22,7 +22,7 @@ await i18nReady;
 await i18n.changeLanguage("fr");
 
 const OPERATOR = { preset_role: "operator", name: "Operator" };
-const CUSTOM = { role_id: "rol_1", name: "Comptable" };
+const CUSTOM = { custom_role_id: "rol_1", name: "Comptable" };
 
 // A list-reading permission makes the space count towards « Tous les espaces ».
 const space = (id: string, role: unknown) => ({
@@ -81,7 +81,9 @@ describe("the switcher's role in the current space", () => {
   });
 
   it("carries the role shown in the accessible name", () => {
-    expect(trigger([space("spc_a", OPERATOR)])).toContain('(actuel : Acme, Atelier · Opérateur)"');
+    expect(trigger([space("spc_a", OPERATOR)])).toContain(
+      '(actuel : Acme, Atelier, rôle Opérateur)"',
+    );
   });
 
   it("keeps the accessible name free of a role when none is shown", () => {

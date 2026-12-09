@@ -57,15 +57,13 @@ function ColumnHeader({ label }: { label: string }) {
 
 /**
  * A row under a column's list: where one more of what it lists is created, or a page about the
- * column's context. `onPick` replaces the link's own navigation, for a page of a context that is
- * entered first; `divider: false` joins the rule of the row above.
+ * column's context. `divider: false` joins the rule of the row above.
  */
 function FooterRow({
   to,
   state,
   label,
   onNavigate,
-  onPick,
   icon: Icon = Plus,
   divider = true,
 }: {
@@ -73,7 +71,6 @@ function FooterRow({
   state?: unknown;
   label: string;
   onNavigate: () => void;
-  onPick?: () => void;
   icon?: typeof Plus;
   divider?: boolean;
 }) {
@@ -83,11 +80,7 @@ function FooterRow({
       <Link
         to={to}
         state={state}
-        onClick={(event) => {
-          if (!onPick) return onNavigate();
-          event.preventDefault();
-          onPick();
-        }}
+        onClick={onNavigate}
         className="text-muted-foreground hover:bg-accent hover:text-foreground flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm"
       >
         <span className="flex size-6 shrink-0 items-center justify-center">
@@ -384,7 +377,9 @@ export function OrgSwitcher() {
   };
   // The label replaces the visible text, so it carries the role shown after the space's name.
   const switcherLabel = t("switcher.ariaLabel", {
-    current: accessRole ? `${contextNames} · ${accessRole}` : contextNames,
+    current: accessRole
+      ? t("switcher.currentWithRole", { space: contextNames, role: accessRole })
+      : contextNames,
   });
   const overviewLabel = t("overview.title");
   // Offered by nearly every listing, so it shows while the spaces load; only their rows wait.
@@ -618,7 +613,7 @@ export function OrgSwitcher() {
               <FooterRow
                 to={MY_ACCESS_PATH}
                 icon={IdCard}
-                label={t("switcher.myAccess")}
+                label={t("settings:myAccess.tabTitle")}
                 onNavigate={closeSwitcherAndSidebar}
               />
               {/* Adding a workspace happens in the current organization's settings. Creating is

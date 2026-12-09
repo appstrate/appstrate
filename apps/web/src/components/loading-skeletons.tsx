@@ -567,9 +567,9 @@ function ToolbarBlocks({
 
 /**
  * `DataTable`'s head and rows: in its own card on a page, frameless (the head ruled above and
- * below) on an integrated surface.
+ * below) on an integrated surface. `twoLine`: rows that carry a name over a description.
  */
-function TableBlocks({ framed }: { framed: boolean }) {
+function TableBlocks({ framed, twoLine = false }: { framed: boolean; twoLine?: boolean }) {
   const body = (
     <>
       <div
@@ -584,7 +584,8 @@ function TableBlocks({ framed }: { framed: boolean }) {
         <div
           key={i}
           className={cn(
-            "border-border/60 flex h-12 items-center border-b px-3",
+            "border-border/60 flex items-center border-b px-3",
+            twoLine ? "h-16" : "h-12",
             framed && "last:border-b-0",
           )}
         >
@@ -788,7 +789,7 @@ export function MyAccessSkeleton() {
           <SkeletonLine className="w-48 text-base font-semibold" />
           {sentence}
         </div>
-        <TableBlocks framed={false} />
+        <TableBlocks framed={false} twoLine />
       </div>
     </Waiting>
   );

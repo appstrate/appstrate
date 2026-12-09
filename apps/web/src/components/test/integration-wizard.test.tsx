@@ -323,7 +323,7 @@ describe("the tools step, resumed", () => {
     expect(html).toContain(
       "Votre rôle (Opérateur) ne permet pas de publier cette intégration. Demandez à un administrateur de l'espace.",
     );
-    expect(html).toContain('href="/org-settings/my-access?space=spc_a"');
+    expect(html).toContain('href="/org-settings/my-access?spaceRights=spc_a"');
     expect(html).not.toContain(agentsFr["integrationWizard.tools.notWritable"]);
   });
 });
@@ -359,7 +359,7 @@ describe("the inactive step, when the integration cannot be switched on", () => 
   it("blames the role when the server's verdict is the activation grant", () => {
     const html = inactive({ refusal: "activate" });
     expect(html).toContain(
-      "Votre rôle (Opérateur) ne permet pas d'activer cette intégration. Demandez à un administrateur de l'espace.",
+      "Votre rôle (Opérateur) ne permet pas d’activer cette intégration. Demandez à un administrateur de l'espace.",
     );
   });
 
@@ -398,7 +398,7 @@ describe("the connect step, when the role refuses", () => {
     expect(html).toContain(
       "Votre rôle (Opérateur) ne permet pas de lire les outils du serveur avec votre compte. Demandez à un administrateur de l'espace.",
     );
-    expect(html).toContain('href="/org-settings/my-access?space=spc_a"');
+    expect(html).toContain('href="/org-settings/my-access?spaceRights=spc_a"');
   });
 
   it("CONTROL: links nothing beside a blocker the role has no part in", () => {

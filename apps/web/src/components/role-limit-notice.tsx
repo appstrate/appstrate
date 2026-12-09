@@ -58,14 +58,15 @@ export function RoleLimitNotice({
   const workingSpaceId = useCurrentSpaceId();
   const spaceId = refusal?.spaceId === undefined ? workingSpaceId : refusal.spaceId;
   const facts = useRoleRefusal(spaceId, refusal?.needs ?? NO_NEEDS, !!refusal);
-  const said = !!refusal && (blamesRole(facts) || children === undefined);
+  const blamed = !!refusal && blamesRole(facts);
+  const said = blamed || (!!refusal && children === undefined);
 
   return (
     <Alert
       role="note"
       icon={Lock}
       className={className}
-      action={said && blamesRole(facts) && <MyAccessLink spaceId={facts.spaceId} />}
+      action={blamed && <MyAccessLink spaceId={facts.spaceId} />}
     >
       <AlertDescription className="text-muted-foreground">
         {refusal && said ? roleRefusalText(t, refusal.refusal, facts, refusal.then) : children}

@@ -28,7 +28,6 @@ const facts = (over: Partial<RoleRefusalFacts>): RoleRefusalFacts => ({
   space: "Default",
   spaceId: "spc_default",
   elsewhere: false,
-  resolved: true,
   held: false,
   ...over,
 });
@@ -36,8 +35,8 @@ const facts = (over: Partial<RoleRefusalFacts>): RoleRefusalFacts => ({
 describe("« Mon accès » from a refusal", () => {
   it("opens the refusing space's rights, or the bare page when no space is named", () => {
     expect(MY_ACCESS_PATH).toBe("/org-settings/my-access");
-    expect(myAccessPath("spc_default")).toBe("/org-settings/my-access?space=spc_default");
-    expect(myAccessPath("spc a&b")).toBe("/org-settings/my-access?space=spc+a%26b");
+    expect(myAccessPath("spc_default")).toBe("/org-settings/my-access?spaceRights=spc_default");
+    expect(myAccessPath("spc a&b")).toBe("/org-settings/my-access?spaceRights=spc+a%26b");
     expect(myAccessPath(null)).toBe("/org-settings/my-access");
   });
 
@@ -45,7 +44,7 @@ describe("« Mon accès » from a refusal", () => {
     expect(blamesRole(facts({}))).toBe(true);
     expect(blamesRole(facts({ elsewhere: true }))).toBe(true);
     expect(blamesRole(facts({ held: true }))).toBe(false);
-    expect(blamesRole(facts({ resolved: false, space: null, spaceId: null }))).toBe(false);
+    expect(blamesRole(facts({ role: null, space: null, spaceId: null }))).toBe(false);
   });
 });
 
@@ -53,11 +52,11 @@ describe("roleRefusalText", () => {
   it("names the role, the lowest preset allowing it, and a space admin to ask", () => {
     const text = roleRefusalText(
       t,
-      "agents:detail.roleLimit.runs",
-      facts({ role: "Opérateur", needed: "Lecteur" }),
+      "agents:detail.roleLimit.section",
+      facts({ role: "Exécutant", needed: "Opérateur" }),
     );
     expect(text).toBe(
-      "Votre rôle (Opérateur) ne donne pas accès aux runs de cet agent : il faut le rôle Lecteur. Demandez-le à un administrateur de l'espace.",
+      "Votre rôle (Exécutant) ne donne pas accès à cette section : il faut le rôle Opérateur. Demandez-le à un administrateur de l'espace.",
     );
   });
 
@@ -109,11 +108,7 @@ describe("roleRefusalText", () => {
       "Indisponible dans Default.",
     );
     expect(
-      roleRefusalText(
-        t,
-        "agents:detail.roleLimit.section",
-        facts({ resolved: false, space: null }),
-      ),
+      roleRefusalText(t, "agents:detail.roleLimit.section", facts({ role: null, space: null })),
     ).toBe("Indisponible ici.");
     expect(
       roleRefusedClause(
@@ -147,11 +142,11 @@ describe("roleRefusalText", () => {
       expect(
         roleRefusalText(
           t,
-          "agents:detail.roleLimit.runs",
-          facts({ role: "Operator", needed: "Viewer" }),
+          "agents:detail.roleLimit.section",
+          facts({ role: "Runner", needed: "Operator" }),
         ),
       ).toBe(
-        "Your role (Operator) does not give access to this agent's runs: it takes the Viewer role. Ask an administrator of the space for it.",
+        "Your role (Runner) does not give access to this section: it takes the Operator role. Ask an administrator of the space for it.",
       );
       expect(
         roleRefusalText(

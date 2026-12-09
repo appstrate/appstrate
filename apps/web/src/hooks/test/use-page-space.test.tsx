@@ -115,6 +115,13 @@ const CATALOGUE = {
       name: "admin",
       permissions: ["agents:read", "agents:run", "agents:write"],
     },
+    {
+      kind: "preset",
+      key: "operator",
+      id: null,
+      name: "operator",
+      permissions: ["agents:read", "agents:run"],
+    },
     { kind: "preset", key: "runner", id: null, name: "runner", permissions: ["agents:run"] },
     { kind: "preset", key: "viewer", id: null, name: "viewer", permissions: ["agents:read"] },
   ],
@@ -180,9 +187,10 @@ describe("an action in the page's space", () => {
     expect(target("spc_b").reason).toBeUndefined();
   });
 
-  it("names the lowest preset allowing it where the organization role reads the catalogue", () => {
+  it("names the lowest preset allowing it and keeping the role's rights where the organization role reads the catalogue", () => {
+    // Exécutant runs agents but does not read them, which Lecteur does: Opérateur keeps both.
     expect(target("spc_a", undefined, true).reason).toBe(
-      "Votre rôle (Lecteur) dans Atelier ne permet pas cette action : il faut le rôle Exécutant. Demandez-le à un administrateur de l'espace.",
+      "Votre rôle (Lecteur) dans Atelier ne permet pas cette action : il faut le rôle Opérateur. Demandez-le à un administrateur de l'espace.",
     );
   });
 
@@ -204,11 +212,15 @@ describe("an action in the page's space", () => {
 
 describe("a deed on the page's space without entering it (`usePageSpaceDeed`)", () => {
   const act = () => {};
-  const deed = (spaces: readonly (typeof SPACES)[number][], picked: string, permission?: string) =>
-    inPageSpace(() => usePageSpaceDeed(spaces, act, permission ? [permission] : undefined), picked);
+  const deed = (
+    spaces: readonly (typeof SPACES)[number][],
+    picked: string,
+    permissions: readonly string[],
+    among?: readonly string[],
+  ) => inPageSpace(() => usePageSpaceDeed(spaces, act, permissions, among), picked);
 
   it("blames the role where the page's space lacks the permission the spaces were drawn on", () => {
-    expect(deed([STUDIO, COFFRE], "spc_a", "agents:run")).toMatchObject({
+    expect(deed([STUDIO, COFFRE], "spc_a", ["agents:run"])).toMatchObject({
       offered: true,
       disabled: true,
       reason:
@@ -217,13 +229,20 @@ describe("a deed on the page's space without entering it (`usePageSpaceDeed`)", 
   });
 
   it("keeps « Indisponible dans … » where the role holds it and another cause excluded the space", () => {
-    expect(deed([COFFRE], "spc_b", "agents:run").reason).toBe(
+    expect(deed([COFFRE], "spc_b", ["agents:run"]).reason).toBe(
       "Indisponible dans Studio : choisissez un autre espace",
     );
   });
 
+  it("keeps « Indisponible dans … » where the deed's object is not in the page's space", () => {
+    // The object is in Studio and Coffre only: a role in Atelier would not reach it.
+    expect(deed([STUDIO, COFFRE], "spc_a", ["agents:run"], ["spc_b", "spc_c"]).reason).toBe(
+      "Indisponible dans Atelier : choisissez un autre espace",
+    );
+  });
+
   it("CONTROL: names no role without the permission", () => {
-    expect(deed([STUDIO, COFFRE], "spc_a").reason).toBe(
+    expect(deed([STUDIO, COFFRE], "spc_a", []).reason).toBe(
       "Indisponible dans Atelier : choisissez un autre espace",
     );
   });

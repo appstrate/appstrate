@@ -149,7 +149,7 @@ describe("unified settings navigation", () => {
 });
 
 describe("my access entry", () => {
-  /** A team-space operator and viewer: no workspace screen of their own to administer. */
+  /** A team-space operator and viewer. */
   const OPERATOR = ["agents:read", "agents:run", "runs:read", "files:read", "schedules:read"];
   const VIEWER = ["agents:read", "runs:read", "files:read", "schedules:read"];
 
@@ -160,7 +160,7 @@ describe("my access entry", () => {
     }
   });
 
-  it("is the organization scope's last entry, so its index opens on what the caller administers", () => {
+  it("is the organization scope's last entry, so its index opens on General", () => {
     const organization = sectionsFor(ALL_FEATURES, GUEST).find(
       (section) => section.scope === "organization",
     );
@@ -169,15 +169,6 @@ describe("my access entry", () => {
     expect(firstSettingsPath(sectionsFor(ALL_FEATURES, GUEST), "organization")).toBe(
       "/org-settings/general",
     );
-  });
-
-  it("leaves no workspace entry to an operator or a viewer: the rail drops the scope", () => {
-    for (const granted of [OPERATOR, VIEWER]) {
-      const sections = sectionsFor(ALL_FEATURES, granted);
-      expect(sections.map((section) => section.scope)).not.toContain("workspace");
-      // Its index then opens its General page, whose gate says why it is refused.
-      expect(firstSettingsPath(sections, "workspace")).toBe("/workspace-settings/general");
-    }
   });
 });
 
@@ -265,7 +256,8 @@ describe("settings index", () => {
   });
 
   it("stays in its scope when the scope lists nothing: its General page says why", () => {
-    expect(firstSettingsPath([], "workspace")).toBe("/workspace-settings/general");
+    const guest = sectionsFor(ALL_FEATURES, GUEST);
+    expect(firstSettingsPath(guest, "workspace")).toBe("/workspace-settings/general");
     expect(firstSettingsPath([], "organization")).toBe("/org-settings/general");
   });
 });

@@ -90,6 +90,8 @@ they start with `packages/` or `e2e/`.
   the closed control says there is one. Products are tabs
   (`components/product-tabs.tsx`), the foot is the profile (`components/nav-user.tsx`).
   Navigation links are `SidebarNavLink`.
+- The switcher's trigger shows the reader's role in the space after the space's name
+  (`switcher.currentWithRole` names both to a screen reader); none in « Tous les espaces ».
 - **The sidebar's two groups are split by what you do, not by object type**
   (`components/nav-org.tsx`). Activité is what happened: Tableau de bord, Fichiers,
   Runs. Construire is what you configure and assemble: Agents, Skills, Intégrations,
@@ -889,7 +891,8 @@ surface that picks a model uses this component.
   worded by its `code` (`apiError.<code>` in `locales/{fr,en}/common.json`). A
   raw server payload (JSON, an English sentence) never reaches the screen: a 403
   `forbidden` carries only an English `detail`, so it is one sentence of ours
-  (« Vous n'avez pas les droits nécessaires pour cette action. »).
+  (« Vous n'avez pas les droits nécessaires pour cette action. Vos droits sont détaillés dans
+  Paramètres › Organisation › Mon accès. »).
 - **What ended a run** is stored verbatim (an English platform line, a model
   provider's JSON body); a screen shows it through `runErrorText`
   (`lib/run-error.ts`), never `run.error` as is.
@@ -922,6 +925,9 @@ surface that picks a model uses this component.
 - Same navigation for every role; what a role may not do is said where the
   content would be: `RoleLimitNotice` (`components/role-limit-notice.tsx`) in a
   section, a rail item with a lock.
+- A role refusal has one form (`roleRefusalText`): the role named, the smallest preset keeping its
+  rights and adding the need (catalogue readable), whom to ask (space admin; org admin for a
+  personal space), and « Voir mon accès » to `/org-settings/my-access?spaceRights=<id>`.
 - The « view as » preview (`ViewAsBanner`) is on every shell and on a refusal
   with no shell around it (the chat), and the product tabs judge the persona on its
   grants alone (its own conversations do not count).

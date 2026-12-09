@@ -3,11 +3,11 @@
 /**
  * « Mon accès »: the reader's own standing in the organization, open to every member: the
  * organization role, then one table of the role held in every space the reader can enter, each row
- * opening the rights that space grants in a modal (`?space=<id>`, where a refusal links). Read off
- * what every member already holds: the space listing (role and effective permissions in each
- * space) and the organization listing (org role). The role catalogue and its vocabulary are read
- * only where the org role grants `roles:read` (an org guest does not): a custom role's description
- * and the matrix's full set of rows come from there.
+ * opening the rights that space grants in a modal (`?spaceRights=<id>`, where a refusal links).
+ * Read off what every member already holds: the space listing (role and effective permissions in
+ * each space) and the organization listing (org role). The role catalogue and its vocabulary are
+ * read only where the org role grants `roles:read` (an org guest does not): a custom role's
+ * description and the matrix's full set of rows come from there.
  */
 import { useTranslation } from "react-i18next";
 import { AppWindow } from "lucide-react";
@@ -17,6 +17,7 @@ import { DataTable, type DataColumn } from "../../components/data-table";
 import { MyAccessSkeleton, PermissionMatrixSkeleton } from "../../components/loading-skeletons";
 import { Modal } from "../../components/modal";
 import { EmptyState, ErrorState } from "../../components/page-states";
+import { errorMessage } from "../../lib/mutation-error";
 import { usePermissionMatrixGroups } from "../../components/permission-matrix-groups";
 import { PermissionMatrix } from "../../components/permission-matrix";
 import { SettingsGroup } from "../../components/settings/setting-row";
@@ -41,14 +42,6 @@ import { spaceLabel } from "../../lib/space-label";
 type Space = components["schemas"]["SpaceObject"];
 type Vocabulary = components["schemas"]["RoleVocabularyGroup"][];
 
-/** What each org role adds outside the spaces (`*_ORG_PERMISSIONS`, apps/api/src/lib/permissions.ts). */
-const ORG_ROLE_ADDS: Record<OrgRole, string> = {
-  owner: "myAccess.orgRoleAdds.owner",
-  admin: "myAccess.orgRoleAdds.admin",
-  member: "myAccess.orgRoleAdds.member",
-  guest: "myAccess.orgRoleAdds.guest",
-};
-
 export function OrgSettingsMyAccessPage() {
   const { t } = useTranslation(["settings", "common"]);
   const { currentOrg } = useOrg();
@@ -69,7 +62,7 @@ export function OrgSettingsMyAccessPage() {
       <SettingsGroup title={t("myAccess.orgRoleTitle")}>
         <p className="text-sm font-medium">{t(roleI18nKey(currentOrg.role))}</p>
         <p className="text-muted-foreground mt-1 max-w-2xl text-sm leading-relaxed">
-          {t(ORG_ROLE_ADDS[currentOrg.role])}
+          {t(`orgSettings.roleHint.${currentOrg.role}`)}
         </p>
       </SettingsGroup>
       <SpacesTable
@@ -158,7 +151,7 @@ function RoleDescription({
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const customId = role && "custom_role_id" in role ? role.custom_role_id : null;
-  const { data: catalogue, isLoading } = useRoles(catalogueReadable && customId !== null);
+  const { data: catalogue, isLoading, error } = useRoles(catalogueReadable && customId !== null);
   const className = "text-muted-foreground text-sm leading-relaxed";
 
   if (!role) return null;
@@ -166,6 +159,8 @@ function RoleDescription({
     return <p className={className}>{t(`roles.presetDesc.${role.preset_role}`)}</p>;
   // A disabled query still answers from the cache: an org role without `roles:read` reads none.
   if (!catalogueReadable) return null;
+  // Inline: the description sits in a table cell and a modal line.
+  if (error) return <p className="text-destructive text-sm">{errorMessage(error)}</p>;
   if (isLoading) return <SkeletonLine className={`${className} w-72 max-w-full`} />;
   const entry = catalogue?.find((r: RoleObject) => r.kind === "custom" && r.id === customId);
   const description = entry ? spaceRoleDescription(entry, t) : null;
@@ -216,12 +211,15 @@ function SpacesTable({
       id: "space",
       header: t("table.column.space", { ns: "common" }),
       width: 220,
+      // On a phone the role, what the page is read for, stays on screen beside the space.
+      narrowWidth: 120,
       cell: (row) => <SpaceName space={row} />,
     },
     {
       id: "role",
       header: t("spaceMembers.colRole"),
       width: 320,
+      narrowWidth: 220,
       elastic: true,
       cell: (row) => <RoleCell space={row} catalogueReadable={catalogueReadable} />,
     },
@@ -229,7 +227,7 @@ function SpacesTable({
   return (
     <SettingsGroup
       title={title}
-      // A row's click is its only deed (DESIGN_SYSTEM « A row has ONE way to act »): said here.
+      // A row's click is its only action; the sentence says what it opens.
       description={spaces.length > 0 ? t("myAccess.spacesHint") : undefined}
     >
       <DataTable
@@ -258,7 +256,8 @@ interface MatrixProps {
  * refused. The matrix waits for it rather than drawing the held rows first.
  */
 function PermissionsWithVocabulary(props: MatrixProps) {
-  const { data: vocabulary, isPending } = useRoleVocabulary();
+  const { data: vocabulary, isPending, error } = useRoleVocabulary();
+  if (error) return <ErrorState error={error} compact />;
   if (isPending) return <PermissionMatrixSkeleton />;
   return <SpacePermissions {...props} vocabulary={vocabulary} />;
 }

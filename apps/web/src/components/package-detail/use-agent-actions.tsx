@@ -104,12 +104,13 @@ export function useAgentActions({
     overview ? inFlightAcross.busyIn(spaceId) : (detail?.running_runs ?? 0) > 0;
   const freeRunSpaces = runSpaces.filter((space) => !busy(space.id));
   const askClearRuns = (spaceId: string) => setConfirming({ kind: "clearRuns", spaceId });
-  // A page's space lacking either permission is refused by the role; any other exclusion (no
-  // placement read there, a run in flight) keeps « Indisponible dans … ».
+  // A page's space reading the agent's runs and lacking either permission is refused by the role;
+  // any other exclusion (no placement read there, a run in flight) keeps « Indisponible dans … ».
   const clearRunsDeed = usePageSpaceDeed(
     freeRunSpaces.length ? freeRunSpaces : runSpaces,
     askClearRuns,
     CLEAR_RUNS,
+    detail?.read_space_ids ?? NO_SPACES,
   );
   const clearRuns: SpaceDeed = {
     ...clearRunsDeed,
@@ -117,7 +118,8 @@ export function useAgentActions({
   };
 
   // « Supprimer les mémoires » deletes the archived memories of one space: among those that grant
-  // it and hold some, each row naming its space in the mode.
+  // it and hold some, each row naming its space in the mode. Only a page's space holding some is
+  // refused by the role.
   const { data: memories } = useAgentMemories(packageId, { spanning: overview });
   const memoryDeleters = useSpacesFor({ permission: "persistence:delete" });
   const memorySpaces = memoryDeleters.targets.filter((space) =>
@@ -127,6 +129,7 @@ export function useAgentActions({
     memorySpaces,
     (spaceId) => setConfirming({ kind: "clearMemories", spaceId }),
     CLEAR_MEMORIES,
+    (memories ?? []).map((memory) => memory.spaceId),
   );
 
   // « Télécharger le bundle »: the export answers in a space where the agent is active, the same

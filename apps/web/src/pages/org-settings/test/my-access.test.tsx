@@ -4,6 +4,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 import type { ReactElement } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import { $api, type components } from "../../../api/client.ts";
+import { ApiError } from "../../../api/errors.ts";
 import { OrgSettingsMyAccessPage, SpaceRights } from "../my-access.tsx";
 import { orgStore } from "../../../stores/org-store.ts";
 import { render } from "../../../test/render.tsx";
@@ -144,6 +145,26 @@ function renderRights(
   );
 }
 
+/** The screen-reader answer of the matrix cell that follows `label` in `html`. */
+function markOf(html: string, label: string): string | null {
+  const at = html.indexOf(label);
+  if (at < 0) return null;
+  return /sr-only">([^<]*)</.exec(html.slice(at))?.[1] ?? null;
+}
+
+/** Marks `queryKey` as a refused read, as the query cache holds it after a failed fetch. */
+function failed(queryClient: QueryClient, queryKey: readonly unknown[]) {
+  queryClient
+    .getQueryCache()
+    .build(queryClient, { queryKey })
+    .setState({
+      status: "error",
+      error: new ApiError("forbidden", "refused", 403),
+      errorUpdateCount: 1,
+      fetchStatus: "idle",
+    });
+}
+
 const defaultSpace = spaceFixture({
   id: "spc_default",
   name: "Default",
@@ -178,11 +199,11 @@ describe("« Mon accès »", () => {
     // The org role and what it adds.
     expect(html).toContain(i18n.t("settings:myAccess.orgRoleTitle"));
     expect(html).toContain("Membre");
-    expect(html).toContain(i18n.t("settings:myAccess.orgRoleAdds.member"));
+    expect(html).toContain(i18n.t("settings:orgSettings.roleHint.member"));
     // Every space the reader can enter, with its role and what it is; a closed one not joined is left out.
     expect(html).toContain(i18n.t("settings:myAccess.spacesTitle"));
-    // A row's click opens its rights: the table says so.
-    expect(html).toContain(i18n.t("settings:myAccess.spacesHint"));
+    // A row opens its rights: the table says so, in words that fit a touch screen.
+    expect(html).toContain("Choisissez un espace pour voir le détail de vos droits.");
     expect(html).toContain("Default");
     expect(html).toContain("Opérateur");
     expect(html).toContain(i18n.t("settings:roles.presetDesc.operator"));
@@ -190,8 +211,7 @@ describe("« Mon accès »", () => {
     expect(html).toContain("Créateur");
     expect(html).toContain(i18n.t("settings:roles.presetDesc.builder"));
     expect(html).not.toContain("Coffre");
-    // No space is « ici », and no space's rights are drawn on the page itself.
-    expect(html).not.toContain(`>${i18n.t("settings:reach.here")}<`);
+    // No space's rights are drawn on the page itself.
     expect(html).not.toContain("Vos droits dans");
     // Each row opens that space's rights.
     expect(html).toContain('aria-label="Voir vos droits dans Default"');
@@ -219,7 +239,7 @@ describe("« Mon accès »", () => {
     expect(html).toContain("Relecteur");
     expect(html).not.toContain("Relit les runs de l'équipe.");
     expect(html).toContain("Invité");
-    expect(html).toContain(i18n.t("settings:myAccess.orgRoleAdds.guest"));
+    expect(html).toContain(i18n.t("settings:orgSettings.roleHint.guest"));
   });
 });
 
@@ -234,6 +254,50 @@ describe("« Vos droits dans … »", () => {
     // The vocabulary is readable and not read yet: the matrix waits, drawing no row of the held set.
     expect(html).toContain('aria-busy="true"');
     expect(html).not.toContain(i18n.t("settings:permissions.label.agents.run"));
+  });
+
+  it("shows the refusal, not a silently thinner modal, when the vocabulary cannot be read", () => {
+    const queryClient = seeded(member, [defaultSpace]);
+    failed(
+      queryClient,
+      $api.queryOptions("get", "/api/roles/vocabulary", {
+        params: { header: { "X-Org-Id": member.id } },
+      }).queryKey,
+    );
+    const html = renderIn(
+      member,
+      <SpaceRights
+        space={defaultSpace}
+        orgRole={member.role}
+        orgPermissions={member.permissions}
+        catalogueReadable
+      />,
+      queryClient,
+    );
+    expect(html).toContain(i18n.t("common:error.generic"));
+    expect(html).not.toContain('aria-busy="true"');
+    expect(html).not.toContain(i18n.t("settings:permissions.label.agents.run"));
+  });
+
+  it("shows the refusal in place of a custom role's description when the catalogue cannot be read", () => {
+    const queryClient = seeded(member, [reviewSpace]);
+    failed(
+      queryClient,
+      $api.queryOptions("get", "/api/roles", { params: { header: { "X-Org-Id": member.id } } })
+        .queryKey,
+    );
+    const html = renderIn(
+      member,
+      <SpaceRights
+        space={reviewSpace}
+        orgRole={member.role}
+        orgPermissions={member.permissions}
+        catalogueReadable
+      />,
+      queryClient,
+    );
+    expect(html).toContain("Relecteur");
+    expect(html).toContain(i18n.t("common:apiError.forbidden"));
   });
 
   it("names a custom role and gives its catalogue description", () => {
@@ -340,8 +404,11 @@ describe("« Vos droits dans … »", () => {
     expect(html).toContain(i18n.t("settings:permissions.label.agents.run"));
     // Held (agents:read, agents:run) and not held (agents:write) both have a row.
     expect(html).toContain(i18n.t("settings:permissions.label.agents.write"));
-    expect(html.split(i18n.t("settings:roles.matrixGranted")).length - 1).toBeGreaterThanOrEqual(2);
-    // agents:write is not held, and the Studio row is shown held: at least one of each mark.
-    expect(html).toContain(i18n.t("settings:roles.matrixNotGranted"));
+    expect(markOf(html, i18n.t("settings:permissions.label.agents.run"))).toBe(
+      i18n.t("settings:roles.matrixGranted"),
+    );
+    expect(markOf(html, i18n.t("settings:permissions.label.agents.write"))).toBe(
+      i18n.t("settings:roles.matrixNotGranted"),
+    );
   });
 });
