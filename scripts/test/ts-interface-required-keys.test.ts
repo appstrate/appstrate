@@ -40,7 +40,6 @@ describe("getTypeShape — required / optional partition", () => {
       "modelId",
       "proxyId",
       "run_size",
-      "run_size_source",
     ]);
   });
 

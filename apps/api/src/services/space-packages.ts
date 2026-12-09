@@ -18,7 +18,6 @@ import {
   spacePackages,
   packages,
   packageDistTags,
-  orgPackageSettings,
   packageVersions,
   spaces,
 } from "@appstrate/db/schema";
@@ -56,7 +55,7 @@ import {
 } from "./package-placement.ts";
 import { oneSpaceAccessChange, type OneSpaceAccessChange } from "./package-org-offers.ts";
 import { getLatestVersionId } from "./package-versions.ts";
-import { assertRunSizeAllowed } from "./run-limits.ts";
+import { assertRunSizeAllowed, effectiveRunSize } from "./run-limits.ts";
 import {
   governingIntegrationManifest,
   readPublishedIntegrationManifests,
@@ -64,16 +63,9 @@ import {
 import { isAuthConnectable, readOAuthClientRegistrations } from "./reconnect-methods.ts";
 import { loadEffectiveToolCatalog } from "./integration-tool-catalog.ts";
 import {
-  orgLayerOf,
-  orgSettingsJoin,
-  readOrgLayer,
-  readPackageSettingLayers,
-  resolvePackageSettings,
-  scalarsInForce,
-  spaceLayerOf,
+  getPackageSettingsInForce,
   userConnectionsBlocked,
   type BlockLifts,
-  type OrgPackageSettings,
 } from "./package-settings.ts";
 import type { AfpsManifestAuth } from "./integration-manifest-helpers.ts";
 import {
@@ -288,17 +280,14 @@ export async function assertHasPublishedVersion(packageId: string, executor: DbO
 /** The placement as the wire names it, built from the rows just written (a re-read could describe another call's act); same shape as {@link spacePackageSelect}. */
 function spacePackageWire(
   row: typeof spacePackages.$inferSelect,
-  org: OrgPackageSettings | null,
   pkg: { type: PackageType; source: string | null; draftManifest: unknown },
 ) {
-  const inForce = scalarsInForce(spaceLayerOf(row), org);
   return {
     packageId: row.packageId,
     generation: row.generationConfig,
     modelId: row.modelId,
     proxyId: row.proxyId,
     run_size: row.runSize,
-    in_force: inForce,
     enabled: row.enabled,
     installed_at: row.installedAt,
     updatedAt: row.updatedAt,
@@ -355,7 +344,6 @@ export async function activatePackageWithin(
   },
 ): Promise<PackageActivation> {
   const pkg = await loadPlaceablePackage(tx, scope, packageId);
-  const org = await readOrgLayer(tx, scope.orgId, packageId);
   const existing = await currentPlacement(tx, packageId, scope.spaceId);
   // The activation rule, read before the write.
   const wasActive = isActiveHere(pkg, existing);
@@ -371,13 +359,13 @@ export async function activatePackageWithin(
       .where(and(eq(spacePackages.spaceId, scope.spaceId), eq(spacePackages.packageId, packageId)))
       .returning();
     if (!row) throw notPlacedHere(packageId);
-    return { placement: spacePackageWire(row, org, pkg), created, shared, wasActive };
+    return { placement: spacePackageWire(row, pkg), created, shared, wasActive };
   };
 
   if (existing) {
     if (opts?.keepExistingDecision) {
       return {
-        placement: spacePackageWire(existing, org, pkg),
+        placement: spacePackageWire(existing, pkg),
         created: false,
         shared: false,
         wasActive,
@@ -405,7 +393,7 @@ export async function activatePackageWithin(
       })
       .returning();
     if (!row) throw notPlacedHere(packageId);
-    return { placement: spacePackageWire(row, org, pkg), created: true, shared: false, wasActive };
+    return { placement: spacePackageWire(row, pkg), created: true, shared: false, wasActive };
   }
 
   if (!opts?.placeAs) throw notFound(`Package '${packageId}' not found in this organization`);
@@ -413,7 +401,7 @@ export async function activatePackageWithin(
   const placed = await placePackage(tx, pkg, scope.spaceId, { ...opts.placeAs, enabled: true });
   if (placed) {
     return {
-      placement: spacePackageWire(placed, org, pkg),
+      placement: spacePackageWire(placed, pkg),
       created: true,
       shared: true,
       wasActive,
@@ -521,28 +509,20 @@ export async function deactivatePackage(
 // Query
 // ---------------------------------------------------------------------------
 
-/**
- * The placement row, the organization's level beside it and the package: what
- * {@link spacePackageWire} builds the wire from. The stored input values are not on the wire: they are read via `AgentDetail.input`.
- */
+// `input_settings` is deliberately not projected: it is read via `AgentDetail.input`.
 const spacePackageSelect = {
-  row: spacePackages,
-  org: orgPackageSettings,
-  pkg: {
-    type: packages.type,
-    source: packages.source,
-    draftManifest: packages.draftManifest,
-  },
+  packageId: spacePackages.packageId,
+  generation: spacePackages.generationConfig,
+  modelId: spacePackages.modelId,
+  proxyId: spacePackages.proxyId,
+  run_size: spacePackages.runSize,
+  enabled: spacePackages.enabled,
+  installed_at: spacePackages.installedAt,
+  updatedAt: spacePackages.updatedAt,
+  package_type: packages.type,
+  package_source: packages.source,
+  draft_manifest: packages.draftManifest,
 };
-
-type SpacePackageRead = {
-  row: typeof spacePackages.$inferSelect;
-  org: typeof orgPackageSettings.$inferSelect | null;
-  pkg: { type: PackageType; source: string | null; draftManifest: unknown };
-};
-
-const spacePackageReadWire = ({ row, org, pkg }: SpacePackageRead) =>
-  spacePackageWire(row, org && orgLayerOf(org), pkg);
 
 /** Every placement row of a space — active and inactive alike. */
 export async function listSpacePackages(scope: SpaceScope, type?: PackageType) {
@@ -553,13 +533,11 @@ export async function listSpacePackages(scope: SpaceScope, type?: PackageType) {
     conditions.push(eq(packages.type, type));
   }
 
-  const rows = await db
+  return db
     .select(spacePackageSelect)
     .from(spacePackages)
     .innerJoin(packages, eq(packages.id, spacePackages.packageId))
-    .leftJoin(orgPackageSettings, orgSettingsJoin(spacePackages.packageId, scope.orgId))
     .where(and(...conditions));
-  return rows.map(spacePackageReadWire);
 }
 
 export async function getSpacePackage(scope: SpaceScope, packageId: string) {
@@ -568,7 +546,6 @@ export async function getSpacePackage(scope: SpaceScope, packageId: string) {
     .select(spacePackageSelect)
     .from(spacePackages)
     .innerJoin(packages, eq(packages.id, spacePackages.packageId))
-    .leftJoin(orgPackageSettings, orgSettingsJoin(spacePackages.packageId, scope.orgId))
     .where(
       and(
         eq(spacePackages.spaceId, scope.spaceId),
@@ -578,7 +555,7 @@ export async function getSpacePackage(scope: SpaceScope, packageId: string) {
     )
     .limit(1);
 
-  return row ? spacePackageReadWire(row) : null;
+  return row ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1054,16 +1031,13 @@ export async function getResolvedRunConfig(
     )
     .limit(1);
   if (!placed) return null;
-  const layers = await readPackageSettingLayers(scope, packageId);
-  const settings = resolvePackageSettings(layers.space, layers.organization);
-  const inForce = scalarsInForce(layers.space, layers.organization);
+  const settings = await getPackageSettingsInForce(scope, packageId);
   return {
     generation: settings.generationConfig,
     modelId: settings.modelId,
     proxyId: settings.proxyId,
-    // The size a launch gets (held under the operator ceiling) and the level that named it.
-    run_size: inForce.run_size.value,
-    run_size_source: inForce.run_size.source,
+    // The size a launch gets, held under the operator ceiling.
+    run_size: effectiveRunSize(settings.runSize),
     input: { values: settings.values, locked_fields: settings.locked },
   };
 }

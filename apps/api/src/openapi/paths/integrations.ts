@@ -32,12 +32,6 @@ const BLOCK_IN_FORCE = {
     type: "boolean",
     description: `Whether creating a connection of one's own to this integration is refused to THIS caller in this space (\`403 connection_blocked_by_admin\`): a level blocks it and the caller does not lift that level. Holders of \`integrations:configure\` here lift the space's, holders of ${ORG_WIDE_LIFT} the organization's. Read this, not \`block_user_connections\`, to decide whether to offer "connect my account".`,
   },
-  user_connections_blocked_by: {
-    type: ["string", "null"],
-    enum: ["space", "organization", null],
-    description:
-      "The level that blocks it for this caller (the space's first), `null` when none does.",
-  },
 } as const;
 
 /** The organization's level of an integration's settings, which every space inherits. */
@@ -1013,7 +1007,6 @@ const integrationDetailSchema = {
     "block_user_connections",
     "organization",
     "user_connections_blocked",
-    "user_connections_blocked_by",
     "platform_redirect_uri",
     "proxy_connection",
     "availability",

@@ -12,7 +12,6 @@ import {
   recordDroppedIntegrations,
   recordDroppedGenerationSettings,
   recordModelFallback,
-  recordProxyFallback,
   type DroppedGenerationSetting,
   ModelNotConfiguredError,
   ModelCredentialMissingError,
@@ -521,7 +520,6 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
   let unavailableTools: UnavailableSelectedTool[];
   let droppedGenerationSettings: DroppedGenerationSetting[];
   let unavailablePinnedModelId: string | null;
-  let unavailablePinnedProxyId: string | null;
   let contextMs: number;
   const contextStart = Date.now();
   try {
@@ -541,7 +539,6 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
       unavailableTools,
       droppedGenerationSettings,
       unavailablePinnedModelId,
-      unavailablePinnedProxyId,
     } = await runWithSpan("appstrate.run.context", { attributes: spanAttributes }, () =>
       buildRunContext({
         runId,
@@ -750,7 +747,6 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
   await recordRunUnavailableTools(orgId, runId, unavailableTools);
   await recordDroppedGenerationSettings({ orgId }, runId, modelLabel, droppedGenerationSettings);
   await recordModelFallback({ orgId }, runId, modelLabel, unavailablePinnedModelId);
-  await recordProxyFallback({ orgId }, runId, proxyLabel, unavailablePinnedProxyId);
 
   // --- Step 6: Fire-and-forget execution ---
   executeAgentInBackground({

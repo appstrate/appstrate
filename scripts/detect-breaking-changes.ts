@@ -28,7 +28,6 @@ import { buildOpenApiSpec } from "../apps/api/src/openapi/index.ts";
 import { collectModuleOpenApi, stripModuleContributions } from "./lib/module-openapi.ts";
 import { OPERATION_VERBS, resolveRef } from "./lib/openapi-pointer.ts";
 import { format, resolveConfig } from "prettier";
-import { parseAgainstArg, readBaselineAtRef } from "./lib/baseline-ref.ts";
 
 const BASELINE_PATH = resolve(import.meta.dir, "../apps/api/src/openapi/baseline.json");
 
@@ -424,19 +423,8 @@ function compareSpecs(baseline: Spec, current: Spec): Change[] {
 
 const updateBaseline = process.argv.includes("--update-baseline");
 
-let againstRef: string | null;
-try {
-  againstRef = parseAgainstArg(process.argv.slice(2));
-} catch (err) {
-  console.error(`\n  ${(err as Error).message}\n`);
-  process.exit(1);
-}
-if (againstRef !== null && updateBaseline) {
-  console.error(
-    `\n  --against reads a past baseline and writes nothing: drop --update-baseline.\n`,
-  );
-  process.exit(1);
-}
+const againstIndex = process.argv.indexOf("--against");
+const againstRef = againstIndex === -1 ? null : process.argv[againstIndex + 1];
 
 // Strip module-owned contributions (paths, schemas, tags) from the current spec —
 // the baseline tracks core API surface only, so disabling or removing a module is
@@ -466,13 +454,16 @@ if (updateBaseline) {
 
 // Read baseline: the file, or the one a git ref holds
 let baselineText: string;
-if (againstRef !== null) {
-  try {
-    baselineText = readBaselineAtRef(againstRef, resolve(import.meta.dir, ".."));
-  } catch (err) {
-    console.error(`\n  ${(err as Error).message}\n`);
+if (againstRef != null) {
+  const show = Bun.spawnSync(["git", "show", `${againstRef}:apps/api/src/openapi/baseline.json`], {
+    cwd: resolve(import.meta.dir, ".."),
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  if (show.exitCode !== 0) {
+    console.error(`\n  --against ${againstRef}: ${show.stderr.toString().trim()}\n`);
     process.exit(1);
   }
+  baselineText = show.stdout.toString();
 } else {
   const baselineFile = Bun.file(BASELINE_PATH);
   if (!(await baselineFile.exists())) {

@@ -1508,12 +1508,6 @@ export interface SpaceMember {
   createdAt: string | null;
 }
 
-/** A setting as a run in the space starts from it, and the level it comes from. */
-interface SettingInForce<T> {
-  value: T;
-  source: "space" | "organization" | "default";
-}
-
 /** Mirrored by an OpenAPI response schema and reached only by name — see
  * `OrganizationMember` above and `knip.config.ts`.
  *
@@ -1526,12 +1520,6 @@ export interface SpacePackage {
   proxyId: string | null;
   /** The run size chosen here; `null` inherits the organization's level, else the default size. */
   run_size: RunSize | null;
-  /** What a run here starts from, and the level each setting comes from. */
-  in_force: {
-    model: SettingInForce<{ modelId: string | null; generation: ModelGenerationSettings | null }>;
-    proxy: SettingInForce<string | null>;
-    run_size: SettingInForce<RunSize>;
-  };
   /** Whether the space RUNS it. The row and its settings survive a `false`. */
   enabled: boolean;
   /**
@@ -1572,8 +1560,6 @@ export interface ResolvedRunConfig {
   proxyId: string | null;
   /** The run size a launch gets: the one in force, held under the instance's ceiling. */
   run_size: RunSize;
-  /** The level that named it: the space, the organization, or neither (the default size). */
-  run_size_source: "space" | "organization" | "default";
   /**
    * `space_packages.input_settings` — layer 2 of the input resolution
    * (`apps/api/src/services/input-resolution.ts`), on the wire under the same

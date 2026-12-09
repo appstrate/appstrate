@@ -237,18 +237,8 @@ export async function listSettingOverrides(
 /** A space {@link resetSpaceSettings} wrote. */
 export interface ResetSpace {
   spaceId: string;
-  locked: string[];
   changes: Record<string, readonly [before: unknown, after: unknown]>;
 }
-
-/** The name an audit trail gives each column a reset clears. */
-const AUDITED_AS = {
-  modelId: "modelId",
-  generationConfig: "generation",
-  proxyId: "proxyId",
-  runSize: "runSize",
-  blockUserConnections: "blockUserConnections",
-} as const;
 
 /** What {@link resetSpaceSettings} returns to the organization's: a column setting, or one input value. */
 export type ResetTarget = { setting: ColumnSetting } | { setting: "value"; field: string };
@@ -302,7 +292,8 @@ export async function resetSpaceSettings(
         set = inherit;
         changes = Object.fromEntries(
           Object.entries(inherit).map(([column, inherited]) => [
-            AUDITED_AS[column as keyof typeof AUDITED_AS],
+            // The audit names `generationConfig` as the wire does.
+            column === "generationConfig" ? "generation" : column,
             [row[column as keyof typeof row], inherited],
           ]),
         );
@@ -311,7 +302,7 @@ export async function resetSpaceSettings(
         .update(spacePackages)
         .set({ ...set, updatedAt: new Date() })
         .where(and(eq(spacePackages.spaceId, row.spaceId), eq(spacePackages.packageId, packageId)));
-      written.push({ spaceId: row.spaceId, locked: inputs.locked, changes });
+      written.push({ spaceId: row.spaceId, changes });
     }
     return written;
   });

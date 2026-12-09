@@ -404,7 +404,7 @@ export interface paths {
         get: operations["getAgentProxy"];
         /**
          * Set agent proxy override
-         * @description Set a proxy override for this agent in this space. Pass a proxy ID, "none" to disable proxying, or null to inherit the organization's choice for this agent, else the org default. A proxy ID naming no proxy of the organization (or built-in one) is a 404, as on the organization's level. At run time a proxy that has become unavailable (disabled) is skipped to the organization's choice for the agent, then the default, and the run records it.
+         * @description Set a proxy override for this agent in this space. Pass a proxy ID, "none" to disable proxying, or null to inherit the organization's choice for this agent, else the org default. A proxy ID naming no proxy of the organization (or built-in one) is a 404, as on the organization's level. At run time a proxy that has become unavailable (disabled) is skipped to the organization's choice for the agent, then the default.
          */
         put: operations["setAgentProxy"];
         post?: never;
@@ -8749,35 +8749,10 @@ export interface components {
             /** @description Proxy override for this space */
             proxyId: string | null;
             /**
-             * @description Run size chosen for the agent in this space: the memory and CPU its runs get. `null` inherits the organization's size, else the default size (see `in_force.run_size`).
+             * @description Run size chosen for the agent in this space: the memory and CPU its runs get. `null` inherits the organization's size, else the default size.
              * @enum {string|null}
              */
             run_size: "s" | "m" | "l" | "xl" | null;
-            /** @description What a run of the package in this space starts from, and the level each setting comes from: the space's own value, else the organization's, else the default. The rule is the one a run applies (`resolvePackageSettings`). */
-            in_force: {
-                /** @description The model and its generation settings (those of the level that names the model). */
-                model: {
-                    value: {
-                        modelId: string | null;
-                        generation: components["schemas"]["ModelGenerationSettings"] | null;
-                    };
-                    /** @enum {string} */
-                    source: "space" | "organization" | "default";
-                };
-                /** @description The proxy id, `"none"` for no proxy, `null` when neither level names one (the organization default applies). */
-                proxy: {
-                    value: string | null;
-                    /** @enum {string} */
-                    source: "space" | "organization" | "default";
-                };
-                /** @description The size a run gets: the size of the level that names one, else the default, held under the instance's ceiling. */
-                run_size: {
-                    /** @enum {string} */
-                    value: "s" | "m" | "l" | "xl";
-                    /** @enum {string} */
-                    source: "space" | "organization" | "default";
-                };
-            };
             enabled: boolean;
             /** Format: date-time */
             installed_at: string;
@@ -15067,11 +15042,6 @@ export interface operations {
                             };
                             /** @description Whether creating a connection of one's own to this integration is refused to THIS caller in this space (`403 connection_blocked_by_admin`): a level blocks it and the caller does not lift that level. Holders of `integrations:configure` here lift the space's, holders of `org-integrations:configure` on a user credential unconfined to spaces the organization's. Read this, not `block_user_connections`, to decide whether to offer "connect my account". */
                             user_connections_blocked?: boolean;
-                            /**
-                             * @description The level that blocks it for this caller (the space's first), `null` when none does.
-                             * @enum {string|null}
-                             */
-                            user_connections_blocked_by?: "space" | "organization" | null;
                         }[];
                         total: number;
                         hasMore: boolean;
@@ -15920,11 +15890,6 @@ export interface operations {
                         };
                         /** @description Whether creating a connection of one's own to this integration is refused to THIS caller in this space (`403 connection_blocked_by_admin`): a level blocks it and the caller does not lift that level. Holders of `integrations:configure` here lift the space's, holders of `org-integrations:configure` on a user credential unconfined to spaces the organization's. Read this, not `block_user_connections`, to decide whether to offer "connect my account". */
                         user_connections_blocked: boolean;
-                        /**
-                         * @description The level that blocks it for this caller (the space's first), `null` when none does.
-                         * @enum {string|null}
-                         */
-                        user_connections_blocked_by: "space" | "organization" | null;
                         /** Format: uri */
                         platform_redirect_uri: string;
                         /** @description The connection an unnamed credential-proxy call outside a run (`/api/credential-proxy/proxy` with no `X-Run-Id` and no `X-Connection-Id`) gets for THIS caller in the current space: the same selection, under the caller's reach (`credential-proxy:call` reaches the connections usable in the space, `credential-proxy:call-own` alone the caller's own), with the space's org default applied. It is judged against this response's `manifest` — the latest published version, else the draft while nothing is published — which is what the proxy authorizes a call against once a version exists, and what the server sync of a never-published draft (`POST /api/integrations/{packageId}/discover`) authorizes against. A published integration whose draft changed its auths is judged on the published auths, so a sync of that draft may still answer otherwise. Unlike `auths[].ready`, it is the governed answer. A ready verdict identifies the selected account when it is listed in this response. The proxy also requires the integration to be active here (`active`), which this verdict does not repeat. */
@@ -17871,11 +17836,6 @@ export interface operations {
                         };
                         /** @description Whether creating a connection of one's own to this integration is refused to THIS caller in this space (`403 connection_blocked_by_admin`): a level blocks it and the caller does not lift that level. Holders of `integrations:configure` here lift the space's, holders of `org-integrations:configure` on a user credential unconfined to spaces the organization's. Read this, not `block_user_connections`, to decide whether to offer "connect my account". */
                         user_connections_blocked: boolean;
-                        /**
-                         * @description The level that blocks it for this caller (the space's first), `null` when none does.
-                         * @enum {string|null}
-                         */
-                        user_connections_blocked_by: "space" | "organization" | null;
                         /** Format: uri */
                         platform_redirect_uri: string;
                         /** @description The connection an unnamed credential-proxy call outside a run (`/api/credential-proxy/proxy` with no `X-Run-Id` and no `X-Connection-Id`) gets for THIS caller in the current space: the same selection, under the caller's reach (`credential-proxy:call` reaches the connections usable in the space, `credential-proxy:call-own` alone the caller's own), with the space's org default applied. It is judged against this response's `manifest` — the latest published version, else the draft while nothing is published — which is what the proxy authorizes a call against once a version exists, and what the server sync of a never-published draft (`POST /api/integrations/{packageId}/discover`) authorizes against. A published integration whose draft changed its auths is judged on the published auths, so a sync of that draft may still answer otherwise. Unlike `auths[].ready`, it is the governed answer. A ready verdict identifies the selected account when it is listed in this response. The proxy also requires the integration to be active here (`active`), which this verdict does not repeat. */
@@ -33119,7 +33079,6 @@ export interface operations {
                      *       "modelId": "claude-sonnet-4-6",
                      *       "proxyId": null,
                      *       "run_size": "m",
-                     *       "run_size_source": "default",
                      *       "input": {
                      *         "values": {
                      *           "dry_run": true
@@ -33139,11 +33098,6 @@ export interface operations {
                          * @enum {string}
                          */
                         run_size: "s" | "m" | "l" | "xl";
-                        /**
-                         * @description The level that named `run_size`: `space`, `organization`, or `default` when neither stores a size.
-                         * @enum {string}
-                         */
-                        run_size_source: "space" | "organization" | "default";
                         /** @description Stored input layer for this space — the editor's values and the fields it locked. A locally executed run applies `values` under the caller's input and refuses a caller value naming a locked field. */
                         input: components["schemas"]["AgentInputSettings"];
                     };

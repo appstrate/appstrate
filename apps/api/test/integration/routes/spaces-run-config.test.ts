@@ -63,7 +63,6 @@ describe("GET /api/spaces/:id/packages/:scope/:name/run-config", () => {
       modelId: "claude-sonnet",
       proxyId: null,
       run_size: "m",
-      run_size_source: "default",
     });
     // `input` carries the per-space layer, and it is NOT a second source
     // of truth. This endpoint feeds `appstrate run @scope/agent`, which fetches
@@ -158,7 +157,6 @@ describe("GET /api/spaces/:id/packages/:scope/:name/run-config", () => {
         modelId: null,
         proxyId: null,
         run_size: "m",
-        run_size_source: "default",
         input: { values: {}, locked_fields: [] },
       });
     });
@@ -178,22 +176,21 @@ describe("GET /api/spaces/:id/packages/:scope/:name/run-config", () => {
         { headers: authHeaders(ctx) },
       );
       expect(res.status).toBe(200);
-      const body = (await res.json()) as { run_size: string; run_size_source: string };
-      return [body.run_size, body.run_size_source];
+      return ((await res.json()) as { run_size: string }).run_size;
     };
     await db.insert(orgPackageSettings).values({
       orgId: ctx.orgId,
       packageId: "@testorg/agent",
       runSize: "s",
     });
-    expect(await sizeOf()).toEqual(["s", "organization"]);
+    expect(await sizeOf()).toBe("s");
     await db.insert(spacePackages).values({
       enabled: true,
       spaceId: ctx.defaultSpaceId,
       packageId: "@testorg/agent",
       runSize: "m",
     });
-    expect(await sizeOf()).toEqual(["m", "space"]);
+    expect(await sizeOf()).toBe("m");
   });
 
   it("returns 401 without authentication", async () => {

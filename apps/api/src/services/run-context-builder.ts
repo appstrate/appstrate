@@ -168,8 +168,6 @@ export async function buildRunContext(params: {
   droppedGenerationSettings: DroppedGenerationSetting[];
   /** The model pin this run fell back from — see {@link recordModelFallback}. */
   unavailablePinnedModelId: string | null;
-  /** The proxy pin this run fell back from — see {@link recordProxyFallback}. */
-  unavailablePinnedProxyId: string | null;
 }> {
   const { runId, agent, orgId, spaceId, actor, input, files } = params;
 
@@ -236,7 +234,7 @@ export async function buildRunContext(params: {
   const { bundle } = agentPackageResult;
 
   // Step 2: resolve the proxy with cascade (the model was resolved by the caller)
-  const { proxy: proxyResult, unavailableProxyId: unavailablePinnedProxyId } = await resolveProxy(
+  const proxyResult = await resolveProxy(
     orgId,
     agent.id,
     params.proxyIds ?? spaceSettings?.proxyIds ?? [],
@@ -383,7 +381,6 @@ export async function buildRunContext(params: {
     unavailableTools,
     droppedGenerationSettings,
     unavailablePinnedModelId,
-    unavailablePinnedProxyId,
   };
 }
 
@@ -512,28 +509,6 @@ export async function recordModelFallback(
     `the model set for this run ('${unavailablePinnedModelId}') is no longer usable — ` +
       `the run uses the model '${model}' instead`,
     { pinnedModelId: unavailablePinnedModelId, model, reason: "pinned_model_unavailable" },
-  );
-}
-
-const PROXY_FALLBACK_EVENT = "proxy_fallback";
-
-/** Same marker, for a proxy pin that no longer loads: the run goes through the next level's, or none. */
-export async function recordProxyFallback(
-  scope: OrgScope,
-  runId: string,
-  proxy: string | null,
-  unavailablePinnedProxyId: string | null,
-): Promise<void> {
-  if (!unavailablePinnedProxyId) return;
-  await appendDropMarker(
-    scope,
-    runId,
-    PROXY_FALLBACK_EVENT,
-    `the proxy set for this run ('${unavailablePinnedProxyId}') is no longer usable — ` +
-      (proxy
-        ? `the run goes through the proxy '${proxy}' instead`
-        : "the run goes through no proxy"),
-    { pinnedProxyId: unavailablePinnedProxyId, proxy, reason: "pinned_proxy_unavailable" },
   );
 }
 

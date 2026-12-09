@@ -676,14 +676,7 @@ export const spacesPaths = {
             "application/json": {
               schema: {
                 type: "object",
-                required: [
-                  "generation",
-                  "modelId",
-                  "proxyId",
-                  "run_size",
-                  "run_size_source",
-                  "input",
-                ],
+                required: ["generation", "modelId", "proxyId", "run_size", "input"],
                 properties: {
                   generation: NULLABLE_GENERATION,
                   modelId: { type: ["string", "null"] },
@@ -693,12 +686,6 @@ export const spacesPaths = {
                     enum: [...RUN_SIZES],
                     description:
                       "The run size a launch gets: the size in force (the space's, else the organization's, else the default size), held under the instance's ceiling.",
-                  },
-                  run_size_source: {
-                    type: "string",
-                    enum: ["space", "organization", "default"],
-                    description:
-                      "The level that named `run_size`: `space`, `organization`, or `default` when neither stores a size.",
                   },
                   input: {
                     type: "object",
@@ -713,7 +700,6 @@ export const spacesPaths = {
                 modelId: "claude-sonnet-4-6",
                 proxyId: null,
                 run_size: "m",
-                run_size_source: "default",
                 input: { values: { dry_run: true }, locked_fields: ["dry_run"] },
               },
             },

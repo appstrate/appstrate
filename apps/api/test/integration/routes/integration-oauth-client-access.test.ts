@@ -1410,9 +1410,6 @@ describe("client writes are audited in the integration's home", () => {
     expect(where("integration.oauth_client.access_changed")).toEqual([spaceB, spaceB]);
     expect(where("integration.oauth_client.deleted")).toEqual([spaceB]);
     expect(where("integration.oauth_client.space_entered")).toEqual([ctx.defaultSpaceId]);
-    // The access change leaves C; the delete leaves every space the client still reached but its home.
-    expect(where("integration.oauth_client.space_left").sort()).toEqual(
-      [spaceC, ctx.defaultSpaceId].sort(),
-    );
+    expect(where("integration.oauth_client.space_left")).toEqual([spaceC]);
   });
 });

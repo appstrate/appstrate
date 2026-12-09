@@ -203,40 +203,29 @@ export async function setDefaultProxy(orgId: string, proxyId: string | null): Pr
 
 // --- Resolution ---
 
-/** The proxy a run goes through, and the first candidate that was skipped as unavailable (`null`: none). */
-export interface ResolvedProxy {
-  proxy: { url: string; label: string } | null;
-  unavailableProxyId: string | null;
-}
-
 /**
  * `candidates`: the proxies the run asks for, in order (a per-run override, the space's, the
  * organization's: `PackageSettingsInForce.proxyIds`). `none` stops the search without a proxy. One
  * that is unknown or disabled is skipped to the NEXT candidate, never straight to the instance's
- * default, and reported as `unavailableProxyId` for the run to record.
+ * default.
  */
 export async function resolveProxy(
   orgId: string,
   packageId: string,
   candidates: readonly string[],
-): Promise<ResolvedProxy> {
-  let unavailableProxyId: string | null = null;
+): Promise<{ url: string; label: string } | null> {
   // 1. Explicit candidates (per-run, space, organization for this package)
   for (const proxyId of candidates) {
     if (!proxyId) continue;
-    if (proxyId === "none") return { proxy: null, unavailableProxyId };
+    if (proxyId === "none") return null;
     const result = await loadProxy(orgId, proxyId);
-    if (result) return { proxy: result, unavailableProxyId };
-    unavailableProxyId ??= proxyId;
+    if (result) return result;
     logger.warn("Proxy not usable, falling through to the next candidate", {
       packageId,
       proxyId,
     });
   }
-  return { proxy: await resolveDefaultProxy(orgId), unavailableProxyId };
-}
 
-async function resolveDefaultProxy(orgId: string): Promise<{ url: string; label: string } | null> {
   // 2. Org default — the pointer names a system proxy or a custom row; load it
   //    directly (loadProxy handles system lookup, enabled check, and decrypt). A
   //    stale pointer (deleted/disabled row) resolves to null and falls through to

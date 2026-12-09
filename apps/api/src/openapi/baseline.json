@@ -1239,7 +1239,7 @@
         "operationId": "setAgentProxy",
         "tags": ["Agents"],
         "summary": "Set agent proxy override",
-        "description": "Set a proxy override for this agent in this space. Pass a proxy ID, \"none\" to disable proxying, or null to inherit the organization's choice for this agent, else the org default. A proxy ID naming no proxy of the organization (or built-in one) is a 404, as on the organization's level. At run time a proxy that has become unavailable (disabled) is skipped to the organization's choice for the agent, then the default, and the run records it.",
+        "description": "Set a proxy override for this agent in this space. Pass a proxy ID, \"none\" to disable proxying, or null to inherit the organization's choice for this agent, else the org default. A proxy ID naming no proxy of the organization (or built-in one) is a 404, as on the organization's level. At run time a proxy that has become unavailable (disabled) is skipped to the organization's choice for the agent, then the default.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -7657,11 +7657,6 @@
                           "user_connections_blocked": {
                             "type": "boolean",
                             "description": "Whether creating a connection of one's own to this integration is refused to THIS caller in this space (`403 connection_blocked_by_admin`): a level blocks it and the caller does not lift that level. Holders of `integrations:configure` here lift the space's, holders of `org-integrations:configure` on a user credential unconfined to spaces the organization's. Read this, not `block_user_connections`, to decide whether to offer \"connect my account\"."
-                          },
-                          "user_connections_blocked_by": {
-                            "type": ["string", "null"],
-                            "enum": ["space", "organization", null],
-                            "description": "The level that blocks it for this caller (the space's first), `null` when none does."
                           }
                         }
                       }
@@ -9277,7 +9272,6 @@
                     "block_user_connections",
                     "organization",
                     "user_connections_blocked",
-                    "user_connections_blocked_by",
                     "platform_redirect_uri",
                     "proxy_connection",
                     "availability"
@@ -9699,11 +9693,6 @@
                     "user_connections_blocked": {
                       "type": "boolean",
                       "description": "Whether creating a connection of one's own to this integration is refused to THIS caller in this space (`403 connection_blocked_by_admin`): a level blocks it and the caller does not lift that level. Holders of `integrations:configure` here lift the space's, holders of `org-integrations:configure` on a user credential unconfined to spaces the organization's. Read this, not `block_user_connections`, to decide whether to offer \"connect my account\"."
-                    },
-                    "user_connections_blocked_by": {
-                      "type": ["string", "null"],
-                      "enum": ["space", "organization", null],
-                      "description": "The level that blocks it for this caller (the space's first), `null` when none does."
                     },
                     "platform_redirect_uri": {
                       "type": "string",
@@ -12960,7 +12949,6 @@
                     "block_user_connections",
                     "organization",
                     "user_connections_blocked",
-                    "user_connections_blocked_by",
                     "platform_redirect_uri",
                     "proxy_connection",
                     "availability"
@@ -13382,11 +13370,6 @@
                     "user_connections_blocked": {
                       "type": "boolean",
                       "description": "Whether creating a connection of one's own to this integration is refused to THIS caller in this space (`403 connection_blocked_by_admin`): a level blocks it and the caller does not lift that level. Holders of `integrations:configure` here lift the space's, holders of `org-integrations:configure` on a user credential unconfined to spaces the organization's. Read this, not `block_user_connections`, to decide whether to offer \"connect my account\"."
-                    },
-                    "user_connections_blocked_by": {
-                      "type": ["string", "null"],
-                      "enum": ["space", "organization", null],
-                      "description": "The level that blocks it for this caller (the space's first), `null` when none does."
                     },
                     "platform_redirect_uri": {
                       "type": "string",
@@ -33164,14 +33147,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "generation",
-                    "modelId",
-                    "proxyId",
-                    "run_size",
-                    "run_size_source",
-                    "input"
-                  ],
+                  "required": ["generation", "modelId", "proxyId", "run_size", "input"],
                   "properties": {
                     "generation": {
                       "oneOf": [
@@ -33194,11 +33170,6 @@
                       "enum": ["s", "m", "l", "xl"],
                       "description": "The run size a launch gets: the size in force (the space's, else the organization's, else the default size), held under the instance's ceiling."
                     },
-                    "run_size_source": {
-                      "type": "string",
-                      "enum": ["space", "organization", "default"],
-                      "description": "The level that named `run_size`: `space`, `organization`, or `default` when neither stores a size."
-                    },
                     "input": {
                       "type": "object",
                       "allOf": [
@@ -33218,7 +33189,6 @@
                   "modelId": "claude-sonnet-4-6",
                   "proxyId": null,
                   "run_size": "m",
-                  "run_size_source": "default",
                   "input": {
                     "values": {
                       "dry_run": true
@@ -41770,7 +41740,6 @@
                         "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                         "home_writable": true,
                         "home_deletable": true,
-                        "home_shareable": true,
                         "access": {
                           "all_personal_spaces": false,
                           "all_team_spaces": false,
@@ -41820,7 +41789,6 @@
                         "home_space_id": null,
                         "home_writable": false,
                         "home_deletable": false,
-                        "home_shareable": false,
                         "access": {
                           "all_personal_spaces": false,
                           "all_team_spaces": false,
@@ -41875,7 +41843,7 @@
         "operationId": "getSpaceLibrary",
         "tags": ["Library"],
         "summary": "One space's placements, and what the caller could still place there",
-        "description": "Accessible to readers of the target space. Every row carries its `placements`, narrowed to this space: a package homed here, holding a `space_packages` row here, or shipped with the platform, with `state` saying whether the space runs it — a placement switched off reads `inactive` and is switched on with `POST /api/spaces/{id}/packages` like any other activation. The rows also include what the caller could still PLACE here, so the listing never proposes a package that door would refuse: for a TEAM destination, a package whose home grants them the type's `share` permission (`home_shareable`, since activating then places it); for a PERSONAL destination, nothing beyond what is already placed — placing into somebody's own space is somebody else's act. Such a candidate carries an EMPTY `placements` array. Each package type requires read permission in the target space. Activation remains subject to the target space's permissions, waived in the caller's own personal space. Personal spaces remain private and API keys remain pinned to their space.",
+        "description": "Accessible to readers of the target space. Every row carries its `placements`, narrowed to this space: a package homed here, holding a `space_packages` row here, or shipped with the platform, with `state` saying whether the space runs it — a placement switched off reads `inactive` and is switched on with `POST /api/spaces/{id}/packages` like any other activation. The rows also include what the caller could still PLACE here, so the listing never proposes a package that door would refuse: for a TEAM destination, a package whose home grants them the type's `share` permission (`allowed_actions` holds `choose_spaces`, since activating then places it); for a PERSONAL destination, nothing beyond what is already placed — placing into somebody's own space is somebody else's act. Such a candidate carries an EMPTY `placements` array. Each package type requires read permission in the target space. Activation remains subject to the target space's permissions, waived in the caller's own personal space. Personal spaces remain private and API keys remain pinned to their space.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -41973,7 +41941,6 @@
                         "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                         "home_writable": true,
                         "home_deletable": true,
-                        "home_shareable": true,
                         "access": {
                           "all_personal_spaces": false,
                           "all_team_spaces": false,
@@ -42023,7 +41990,6 @@
                         "home_space_id": null,
                         "home_writable": false,
                         "home_deletable": false,
-                        "home_shareable": false,
                         "access": {
                           "all_personal_spaces": false,
                           "all_team_spaces": false,
@@ -43112,7 +43078,6 @@
           "modelId",
           "proxyId",
           "run_size",
-          "in_force",
           "enabled",
           "installed_at",
           "updatedAt",
@@ -43150,73 +43115,7 @@
           "run_size": {
             "type": ["string", "null"],
             "enum": ["s", "m", "l", "xl", null],
-            "description": "Run size chosen for the agent in this space: the memory and CPU its runs get. `null` inherits the organization's size, else the default size (see `in_force.run_size`)."
-          },
-          "in_force": {
-            "type": "object",
-            "required": ["model", "proxy", "run_size"],
-            "description": "What a run of the package in this space starts from, and the level each setting comes from: the space's own value, else the organization's, else the default. The rule is the one a run applies (`resolvePackageSettings`).",
-            "properties": {
-              "model": {
-                "type": "object",
-                "required": ["value", "source"],
-                "description": "The model and its generation settings (those of the level that names the model).",
-                "properties": {
-                  "value": {
-                    "type": "object",
-                    "required": ["modelId", "generation"],
-                    "properties": {
-                      "modelId": {
-                        "type": ["string", "null"]
-                      },
-                      "generation": {
-                        "oneOf": [
-                          {
-                            "$ref": "#/components/schemas/ModelGenerationSettings"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      }
-                    }
-                  },
-                  "source": {
-                    "type": "string",
-                    "enum": ["space", "organization", "default"]
-                  }
-                }
-              },
-              "proxy": {
-                "type": "object",
-                "required": ["value", "source"],
-                "description": "The proxy id, `\"none\"` for no proxy, `null` when neither level names one (the organization default applies).",
-                "properties": {
-                  "value": {
-                    "type": ["string", "null"]
-                  },
-                  "source": {
-                    "type": "string",
-                    "enum": ["space", "organization", "default"]
-                  }
-                }
-              },
-              "run_size": {
-                "type": "object",
-                "required": ["value", "source"],
-                "description": "The size a run gets: the size of the level that names one, else the default, held under the instance's ceiling.",
-                "properties": {
-                  "value": {
-                    "type": "string",
-                    "enum": ["s", "m", "l", "xl"]
-                  },
-                  "source": {
-                    "type": "string",
-                    "enum": ["space", "organization", "default"]
-                  }
-                }
-              }
-            }
+            "description": "Run size chosen for the agent in this space: the memory and CPU its runs get. `null` inherits the organization's size, else the default size."
           },
           "enabled": {
             "type": "boolean"
@@ -47140,7 +47039,6 @@
             "home_space_id",
             "home_writable",
             "home_deletable",
-            "home_shareable",
             "access",
             "allowed_actions",
             "active_by_default",
@@ -47179,10 +47077,6 @@
             "home_deletable": {
               "type": "boolean",
               "description": "Whether THIS caller holds the package type's `delete` in its home space — the exact predicate `DELETE` enforces, independent of `home_writable`. A member capped to `operator` may delete packages from their personal space even when they cannot edit them. `false` on a system package, which no principal may delete."
-            },
-            "home_shareable": {
-              "type": "boolean",
-              "description": "Whether THIS caller holds the package type's `share` in its home space — the exact predicate every act that widens the audience enforces: the share and the audience listing (`/shares`), plus the activation that has to create the placement first (`POST /api/spaces/{id}/packages` on a package this space does not yet hold). A withdrawal (`DELETE …/shares/{spaceId}`) accepts it too, or the target space's `deactivate` grant. Activating an ALREADY-placed package asks for no `share`. `share` decides who runs the package with whose credentials, so it is granted by the `admin` and `builder` presets and carried by no API key; a custom role may hold it without `write`, or `write` without it."
             },
             "access": {
               "$ref": "#/components/schemas/ReachAccess",

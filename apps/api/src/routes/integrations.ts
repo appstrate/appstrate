@@ -140,7 +140,7 @@ import {
 } from "../services/credential-proxy/access.ts";
 import {
   assertPackageMutationAccess,
-  blockInForce,
+  blockBindsCaller,
   callerBlockLifts,
   configuresOrgIntegrations,
   packageAccessSpaces,
@@ -179,13 +179,7 @@ import {
   updateIntegrationOAuthClient,
 } from "../services/oauth-clients.ts";
 import { reachAccessSchema, teamReachAccessSchema } from "../lib/reach-axes.ts";
-import {
-  loadReachSpaces,
-  reachAccessFromBody,
-  reachAccessWire,
-  reachDiff,
-  type ReachAccess,
-} from "../services/space-reach.ts";
+import { reachAccessFromBody, reachAccessWire } from "../services/space-reach.ts";
 import { resolveStrategy } from "../services/connect/registry.ts";
 import type {
   ConnectCompleteInput,
@@ -680,36 +674,6 @@ export function oauthClientListHandlers(
  * against the caller ({@link clientCaller}) by its integration's governance, and recorded under its
  * integration's home (the organization for a system integration), whatever space the request named.
  */
-/**
- * The `space_entered` (a client created) or `space_left` (a client deleted) of each space its access
- * reaches outside its home: the pair the whole-access door writes for the same transition.
- */
-async function recordOAuthClientReach(
-  c: Context<AppEnv>,
-  client: { access: ReachAccess; integrationHomeSpaceId: string | null },
-  resourceId: string,
-  transition: "space_entered" | "space_left",
-): Promise<void> {
-  const none: ReachAccess = { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [] };
-  const reachable = (await loadReachSpaces(c.get("orgId"), db)).filter(
-    (space) => space.id !== client.integrationHomeSpaceId,
-  );
-  const [from, to] = transition === "space_entered" ? [none, client.access] : [client.access, none];
-  const diff = reachDiff(from, to, reachable);
-  const spaceIds = transition === "space_entered" ? diff.entered : diff.left;
-  if (spaceIds.length === 0) return;
-  await recordAuditsFromContext(
-    c,
-    spaceIds.map((spaceId) => ({
-      action: `integration.oauth_client.${transition}`,
-      resourceType: "integration",
-      resourceId,
-      after: { spaceId },
-      spaceIdOverride: spaceId,
-    })),
-  );
-}
-
 const oauthClientWriteHandlers = {
   async create(c: Context<AppEnv>) {
     const packageId = c.req.param("packageId")!;
@@ -744,12 +708,6 @@ const oauthClientWriteHandlers = {
       after: { ...auditedClient(client), ...client.access },
       spaceIdOverride: client.integrationHomeSpaceId,
     });
-    await recordOAuthClientReach(
-      c,
-      client,
-      `${packageId}#${authKey}#${client.id}`,
-      "space_entered",
-    );
     return c.json(await publicClient(c.get("orgId"), client, governor, seen), 201);
   },
 
@@ -835,12 +793,6 @@ const oauthClientWriteHandlers = {
       after: { deletedConnections, disabledScheduleIds },
       spaceIdOverride: client.integrationHomeSpaceId,
     });
-    await recordOAuthClientReach(
-      c,
-      client,
-      `${packageId}#${client.auth_key}#${clientId}`,
-      "space_left",
-    );
     return c.body(null, 204);
   },
 };
@@ -1058,12 +1010,6 @@ async function beginHostedOAuth(
 // Router
 // ─────────────────────────────────────────────
 
-/** The block on members' own connections in force for THIS caller (`callerBlockLifts`), as the wire answers it. */
-function blockInForceFields(c: Context<AppEnv>, blocks: { space: boolean; organization: boolean }) {
-  const by = blockInForce(blocks, callerBlockLifts(c));
-  return { user_connections_blocked: by !== null, user_connections_blocked_by: by } as const;
-}
-
 async function integrationDetail(
   c: Context<AppEnv>,
   scope: SpaceScope,
@@ -1086,10 +1032,13 @@ async function integrationDetail(
     ...identity,
     active: availability.state === "active",
     availability,
-    ...blockInForceFields(c, {
-      space: status.block_user_connections,
-      organization: status.organization.block_user_connections,
-    }),
+    user_connections_blocked: blockBindsCaller(
+      {
+        space: status.block_user_connections,
+        organization: status.organization.block_user_connections,
+      },
+      callerBlockLifts(c),
+    ),
   };
 }
 
@@ -1205,7 +1154,6 @@ export function createIntegrationsRouter() {
     "block_user_connections",
     "organization",
     "user_connections_blocked",
-    "user_connections_blocked_by",
   ] as const;
 
   router.get("/", requirePermission("integrations", "read"), async (c) => {
@@ -1225,6 +1173,7 @@ export function createIntegrationsRouter() {
       summaries.map((s) => s.id),
       scope.spaceId,
     );
+    const lifts = callerBlockLifts(c);
     const enriched = summaries.map((s) => {
       const a = activations.get(s.id)!;
       return {
@@ -1232,10 +1181,10 @@ export function createIntegrationsRouter() {
         active: a.active,
         block_user_connections: a.blockUserConnections,
         organization: { block_user_connections: a.organizationBlocksUserConnections },
-        ...blockInForceFields(c, {
-          space: a.blockUserConnections,
-          organization: a.organizationBlocksUserConnections,
-        }),
+        user_connections_blocked: blockBindsCaller(
+          { space: a.blockUserConnections, organization: a.organizationBlocksUserConnections },
+          lifts,
+        ),
       };
     });
     const { page, total, hasMore } = paginate(enriched, pagination);

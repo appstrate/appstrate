@@ -119,7 +119,7 @@ export function resolvePackageSettings(
 /** Which level a setting in force comes from; `default`: neither names one. */
 export type SettingSource = "space" | "organization" | "default";
 
-/** A setting in force and where it comes from: the member every read of a space's settings carries. */
+/** A setting in force and where it comes from: the `in_force` of the agent's `/model`, `/proxy` and `/run-size` resources. */
 export interface InForce<T> {
   value: T;
   source: SettingSource;
@@ -143,25 +143,20 @@ const sourceOf = (space: unknown, org: unknown): SettingSource =>
 
 /**
  * {@link resolvePackageSettings} with the level behind each setting, run size held under the
- * operator ceiling as a run applies it: what every read of a space's settings shows as in force.
+ * operator ceiling as a run applies it.
  */
 export function scalarsInForce(
   space: SpacePackageSettings | null,
   org: OrgPackageSettings | null,
 ): ScalarsInForce {
   const settings = resolvePackageSettings(space, org);
-  const layer = modelLayerName(space, org) === "space" ? space : org;
   return {
     model: {
       value: { modelId: settings.modelId, generation: settings.generationConfig },
       source:
         settings.modelId == null && settings.generationConfig == null
           ? "default"
-          : named(settings.modelId)
-            ? sourceOf(space?.modelId, org?.modelId)
-            : layer === space
-              ? "space"
-              : "organization",
+          : modelLayerName(space, org),
     },
     proxy: { value: settings.proxyId, source: sourceOf(space?.proxyId, org?.proxyId) },
     run_size: {
@@ -338,39 +333,6 @@ export function orgLayerOf(row: {
     blockUserConnections: row.blockUserConnections === true,
     values: asRecord(row.inputValues),
   };
-}
-
-/** A `space_packages` row as the space's layer. */
-export function spaceLayerOf(row: {
-  modelId: string | null;
-  generationConfig: ModelGenerationSettings | null;
-  proxyId: string | null;
-  runSize: RunSize | null;
-  blockUserConnections: boolean | null;
-  inputSettings: unknown;
-}): SpacePackageSettings {
-  return {
-    modelId: row.modelId,
-    generationConfig: row.generationConfig,
-    proxyId: row.proxyId,
-    runSize: row.runSize,
-    blockUserConnections: row.blockUserConnections === true,
-    ...readInputSettings(row.inputSettings),
-  };
-}
-
-/** The organization's level of a package, `null` when it holds no row. */
-export async function readOrgLayer(
-  executor: DbOrTx,
-  orgId: string,
-  packageId: string,
-): Promise<OrgPackageSettings | null> {
-  const [row] = await executor
-    .select()
-    .from(orgPackageSettings)
-    .where(and(eq(orgPackageSettings.orgId, orgId), eq(orgPackageSettings.packageId, packageId)))
-    .limit(1);
-  return row ? orgLayerOf(row) : null;
 }
 
 /** {@link readPackageSettingLayers} with an absent row read as the level's defaults: what an editor shows. */

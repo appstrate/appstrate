@@ -284,7 +284,7 @@ const IN_FORCE_SOURCE = {
 } as const;
 
 /**
- * `in_force`, the member every read of a space's settings carries: the value a run in the space
+ * `in_force` of a space's settings: the value a run in the space
  * starts from (`resolvePackageSettings`, the rule a run applies) and the level it comes from.
  */
 export const inForce = (value: object, description: string) =>
@@ -951,7 +951,6 @@ export const schemas = {
       "modelId",
       "proxyId",
       "run_size",
-      "in_force",
       "enabled",
       "installed_at",
       "updatedAt",
@@ -968,34 +967,7 @@ export const schemas = {
       run_size: {
         ...NULLABLE_RUN_SIZE,
         description:
-          "Run size chosen for the agent in this space: the memory and CPU its runs get. `null` inherits the organization's size, else the default size (see `in_force.run_size`).",
-      },
-      in_force: {
-        type: "object",
-        required: ["model", "proxy", "run_size"],
-        description:
-          "What a run of the package in this space starts from, and the level each setting comes from: the space's own value, else the organization's, else the default. The rule is the one a run applies (`resolvePackageSettings`).",
-        properties: {
-          model: inForce(
-            {
-              type: "object",
-              required: ["modelId", "generation"],
-              properties: {
-                modelId: { type: ["string", "null"] },
-                generation: NULLABLE_GENERATION,
-              },
-            },
-            "The model and its generation settings (those of the level that names the model).",
-          ),
-          proxy: inForce(
-            { type: ["string", "null"] },
-            'The proxy id, `"none"` for no proxy, `null` when neither level names one (the organization default applies).',
-          ),
-          run_size: inForce(
-            { type: "string", enum: [...RUN_SIZES] },
-            "The size a run gets: the size of the level that names one, else the default, held under the instance's ceiling.",
-          ),
-        },
+          "Run size chosen for the agent in this space: the memory and CPU its runs get. `null` inherits the organization's size, else the default size.",
       },
       enabled: { type: "boolean" },
       installed_at: { type: "string", format: "date-time" },

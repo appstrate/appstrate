@@ -2,7 +2,7 @@
 
 /**
  * `block_user_connections` of an integration is the space's own block; the block in force for the
- * caller is `user_connections_blocked` / `user_connections_blocked_by`, on the list and the detail.
+ * caller is `user_connections_blocked`, on the list and the detail.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
@@ -87,19 +87,6 @@ describe("the block in force for the caller", () => {
         block_user_connections: false,
         organization: { block_user_connections: true },
         user_connections_blocked: true,
-        user_connections_blocked_by: "organization",
-      });
-    }
-  });
-
-  it("names the space's block first when both hold", async () => {
-    await setBlocks({ space: true, organization: true });
-    const member = await memberContext(ctx, "member", "viewer");
-    for (const body of await read(member)) {
-      expect(body).toMatchObject({
-        block_user_connections: true,
-        user_connections_blocked: true,
-        user_connections_blocked_by: "space",
       });
     }
   });
@@ -111,18 +98,16 @@ describe("the block in force for the caller", () => {
         block_user_connections: true,
         organization: { block_user_connections: true },
         user_connections_blocked: false,
-        user_connections_blocked_by: null,
       });
     }
   });
 
-  it("is false and null where nothing blocks", async () => {
+  it("is false where nothing blocks", async () => {
     await setBlocks({ space: false, organization: false });
     const member = await memberContext(ctx, "member", "viewer");
     for (const body of await read(member)) {
       expect(body).toMatchObject({
         user_connections_blocked: false,
-        user_connections_blocked_by: null,
       });
     }
   });

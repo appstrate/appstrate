@@ -1232,14 +1232,7 @@ describe("the setting in force, as every read of a space shows it", () => {
     const model = await read(`/api/agents/${AGENT}/model`);
     const proxy = await read(`/api/agents/${AGENT}/proxy`);
     const size = await read(`/api/agents/${AGENT}/run-size`);
-    const placement = await read(`/api/spaces/${ctx.defaultSpaceId}/packages/${AGENT}`);
     const detail = await read(`/api/packages/agents/${AGENT}`);
-    // One rule: the dedicated reads and the placement agree.
-    expect(placement.in_force).toEqual({
-      model: model.in_force,
-      proxy: proxy.in_force,
-      run_size: size.in_force,
-    });
     return {
       model: model.in_force,
       proxy: proxy.in_force,
@@ -1329,15 +1322,11 @@ describe("the setting in force, as every read of a space shows it", () => {
     }
   });
 
-  it("falls to the organization's proxy when the space's is disabled, and says which was skipped", async () => {
+  it("falls to the organization's proxy when the space's is disabled", async () => {
     const orgPx = await createOrgProxy(ctx.orgId, "Org", PROXY_URL, ctx.user.id);
     const spacePx = await createOrgProxy(ctx.orgId, "Space", PROXY_URL, ctx.user.id);
     await updateOrgProxy(ctx.orgId, spacePx, { enabled: false });
-    const resolved = await resolveProxy(ctx.orgId, AGENT, [spacePx, orgPx]);
-    expect(resolved.proxy?.label).toBe("Org");
-    expect(resolved.unavailableProxyId).toBe(spacePx);
-    // Nothing skipped: nothing reported.
-    expect((await resolveProxy(ctx.orgId, AGENT, [orgPx])).unavailableProxyId).toBeNull();
+    expect((await resolveProxy(ctx.orgId, AGENT, [spacePx, orgPx]))?.label).toBe("Org");
   });
 
   it("falls to the organization's model when the space's is unavailable, and says which was skipped", async () => {
