@@ -457,7 +457,9 @@ export const mePaths = {
         "(cookie session, CLI or instance token) it crosses orgs/spaces by " +
         "design — does NOT require `X-Org-Id`. For a delegated or end-user credential " +
         "the list is scoped to its bound organization, and to its space when it pins one — where a " +
-        "connection's shares, origin space and reuse count show that space only.",
+        "connection's shares, origin space and reuse count show that space only. A credential " +
+        "confined to spaces (a space API key, a space-bound token, the space-pinned MCP endpoint) " +
+        "lists only the connections of integrations one of those spaces runs.",
       responses: {
         "200": {
           description: "Connection groups",
@@ -1228,7 +1230,9 @@ export const mePaths = {
                   connections: {
                     type: "array",
                     description:
-                      "Integrations the caller holds a connection usable in this space for, active here or not (`active`).",
+                      "Integrations the caller holds a connection usable in this space for, active here or not (`active`). " +
+                      "A credential confined to spaces (a space API key, a space-bound token, the space-pinned MCP " +
+                      "endpoint) is answered the active ones alone.",
                     items: {
                       type: "object",
                       required: [

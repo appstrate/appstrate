@@ -68,7 +68,7 @@ import {
 } from "../services/me-connections.ts";
 import { meConnectionAuthorityFilter } from "../services/connection-reach.ts";
 import { actorFilter, getActor } from "../lib/actor.ts";
-import { connectionPrincipal } from "../lib/connection-principal.ts";
+import { boundSpacesOf, connectionPrincipal } from "../lib/connection-principal.ts";
 import { listCallerOrganizations } from "../lib/principal-permissions.ts";
 import { callerOrgRole, resolveListingViewAs } from "../lib/view-as.ts";
 import { callerPermissions } from "../lib/permissions.ts";
@@ -597,12 +597,17 @@ router.get("/context", optionalSpaceContext(), async (c) => {
   // Beside the connections: what a connect flow would make usable here, for a caller who may run
   // one, and the integrations that bind no connection, which no connection row can name.
   const none = { data: [], truncated: false, total: 0 };
+  // A credential confined to spaces (a space API key, a space-bound token, the space-pinned MCP
+  // endpoint) sees the space and nothing beside it: a connection of an integration the space does
+  // not run is no part of it. Any other caller is told what it holds but cannot use here
+  // (`active: false`), so it can switch the integration on.
+  const confined = boundSpacesOf(connectionPrincipal(c)) !== null;
   const integrationsRead = mayReadIntegrations
-    ? listUsableIntegrationsForActor(scope, actor).then(async (usable) => ({
-        usable,
+    ? listUsableIntegrationsForActor(scope, actor).then(async (held) => ({
+        usable: confined ? held.filter((entry) => entry.active) : held,
         ...(await listUnconnectedIntegrations(
           scope,
-          new Set(usable.map((entry) => entry.integration_package_id)),
+          new Set(held.map((entry) => entry.integration_package_id)),
           {
             canConnect: permissions.has("integrations:connect"),
             lifts: callerBlockLifts(c),
