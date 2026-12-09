@@ -7,6 +7,7 @@
  */
 
 import { Badge } from "@appstrate/ui/components/badge";
+import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
 
 /**
@@ -40,5 +41,19 @@ export function SkeletonBadge({ className }: { className?: string }) {
     <Badge variant="outline" className={cn(className, "bg-muted animate-pulse border-transparent")}>
       {"\u00a0"}
     </Badge>
+  );
+}
+
+/**
+ * A header deed's box (`h-8`, `className` its width). In « Tous les espaces » a deed that acts in
+ * the page's space is a split button (`split`): the box then ends with its space picker's tile.
+ */
+export function DeedSkeleton({ className, split = false }: { className: string; split?: boolean }) {
+  if (!split) return <Skeleton className={cn("h-8", className)} />;
+  return (
+    <div className="flex">
+      <Skeleton className={cn("h-8 rounded-r-none", className)} />
+      <Skeleton className="h-8 w-10 rounded-l-none max-sm:hidden" />
+    </div>
   );
 }

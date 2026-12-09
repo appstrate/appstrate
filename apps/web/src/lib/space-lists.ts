@@ -108,22 +108,6 @@ export function grantedForRow(
   );
 }
 
-/** An action naming no space: none eligible, one taken without asking, or the reader chooses. */
-type SpaceChoice = { kind: "none" } | { kind: "one"; spaceId: string } | { kind: "ask" };
-
-/** `preferred`, when eligible, is taken without asking: a row's action in the working space. */
-export function spaceChoice(
-  eligible: readonly { id: string }[],
-  preferred: string | null = null,
-): SpaceChoice {
-  if (eligible.length === 0) return { kind: "none" };
-  if (preferred && eligible.some((space) => space.id === preferred)) {
-    return { kind: "one", spaceId: preferred };
-  }
-  if (eligible.length === 1) return { kind: "one", spaceId: eligible[0]!.id };
-  return { kind: "ask" };
-}
-
 /** The « Tous les espaces » is offered from two spaces granting at least one list's own permissions. */
 export function overviewOffered(spaces: readonly ListedSpace[] | undefined): boolean {
   const admits: SpaceAdmits = (can) => SPACE_LISTS.some((list) => listAdmits(list)(can));

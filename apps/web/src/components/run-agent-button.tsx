@@ -7,10 +7,10 @@ import { defaultRunVersion } from "../lib/version-selector";
 import { useTranslation } from "react-i18next";
 import { Play } from "lucide-react";
 import { toast } from "sonner";
+import { ButtonGroup } from "@appstrate/ui/components/button-group";
 import { cn } from "@appstrate/ui/cn";
 import { DisabledReasonTooltip } from "./disabled-reason-tooltip";
-import { SpaceChoiceDropdown } from "./space-choice-menu";
-import { deedOfAction, spaceDeedLabels } from "./space-deed";
+import { PageSpacePicker } from "./page-space-picker";
 import { RunModal } from "./run-modal";
 import { RunLaunchRecovery } from "./run-launch-recovery";
 import { useRunLauncher } from "../hooks/use-mutations";
@@ -29,17 +29,17 @@ const NO_SPACES: readonly string[] = [];
 interface RunAgentButtonProps {
   packageId: string;
   /**
-   * The spaces the agent runs in, from its index row or its detail: a click enters the granting
-   * space before running; several granting it, the button opens their menu. Read in « Tous les
-   * espaces » only.
+   * The spaces the agent runs in, from its index row or its detail: in « Tous les espaces » a click
+   * enters the page's space (`usePageSpace`) before running, when it is among them. Read in the
+   * mode only.
    */
   spaceIds?: readonly string[];
   /**
-   * Whether the working space runs it without asking when it is among `spaceIds` (a row of it);
-   * `false` on the agent's page, which names no working space: the reader chooses. Defaults to
-   * `true`.
+   * The button is the left half of a split button whose right half picks the page's space, in
+   * « Tous les espaces »: the agent's page, which draws it in its header. Without it (a row's
+   * card) the button runs in the page's space, and is not drawn where that space cannot run it.
    */
-  preferWorkingSpace?: boolean;
+  picker?: boolean;
   /** When provided, skips the lazy fetch (detail page case). */
   detail?: AgentDetail;
   version?: string;
@@ -62,7 +62,7 @@ interface RunAgentButtonProps {
 export function RunAgentButton({
   packageId,
   spaceIds = NO_SPACES,
-  preferWorkingSpace = true,
+  picker = false,
   detail: providedDetail,
   version,
   disabled,
@@ -77,8 +77,9 @@ export function RunAgentButton({
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
   const workingSpaceId = useCurrentSpaceId();
-  const runAction = useAgentSpaceAction(packageId, "agents:run", spaceIds, { preferWorkingSpace });
-  const canRun = runAction.offered;
+  const runAction = useAgentSpaceAction(packageId, "agents:run", spaceIds);
+  // A row's button runs in the page's space or not at all; the page's own greys until it can.
+  const canRun = runAction.offered && (picker || runAction.ready);
   // A reader who runs agents somewhere sees a blocked button with its reason, even where this
   // agent runs in none of the spaces offered.
   const runsAgents = useSpacesFor({ permission: "agents:run" }).offered;
@@ -143,13 +144,7 @@ export function RunAgentButton({
     qc.fetchQuery(inTarget).then(startRun, () => toast.error(t("error.generic", { ns: "common" })));
   };
 
-  // In the mode the label names the space the click runs in, or asks it (the menu of them).
-  const runDeed = deedOfAction(
-    runAction,
-    spaceDeedLabels(t, "spaceChoice.run", "spaceChoice.runIn"),
-    start,
-  );
-  const runLabel = runDeed.label ?? t("detail.run");
+  const runLabel = t("detail.run");
 
   const neverPublished = isNeverPublishedForReader(detail);
   const inputShown = runInputOpens({
@@ -159,7 +154,7 @@ export function RunAgentButton({
     detail,
   });
   const isPending = isFetching || runAction.entering || launcher.isPending;
-  const isDisabled = disabled || isPending || neverPublished;
+  const isDisabled = disabled || isPending || neverPublished || !runAction.ready;
   const blockedTitle =
     disabled && disabledTitle
       ? disabledTitle
@@ -181,28 +176,37 @@ export function RunAgentButton({
     </span>
   ) : null;
 
+  const runButton = (
+    <DisabledReasonTooltip reason={blockedTitle}>
+      <PendingButton
+        variant={variant}
+        size={size}
+        className={cn("relative", className)}
+        onClick={handleClick}
+        pending={isPending}
+        disabled={isDisabled}
+        title={blockedTitle ? undefined : runLabel}
+        aria-label={showLabel ? undefined : runLabel}
+      >
+        {!isPending && (
+          <Play className={cn(showLabel && variant === "outline" && "text-primary")} />
+        )}
+        {showLabel && runLabel}
+        {warningDot}
+      </PendingButton>
+    </DisabledReasonTooltip>
+  );
+
   return (
     <>
-      <DisabledReasonTooltip reason={blockedTitle}>
-        <SpaceChoiceDropdown choice={isDisabled ? undefined : runDeed.inSpaces}>
-          <PendingButton
-            variant={variant}
-            size={size}
-            className={cn("relative", className)}
-            onClick={handleClick}
-            pending={isPending}
-            disabled={isDisabled}
-            title={blockedTitle ? undefined : runLabel}
-            aria-label={showLabel ? undefined : runLabel}
-          >
-            {!isPending && (
-              <Play className={cn(showLabel && variant === "outline" && "text-primary")} />
-            )}
-            {showLabel && runLabel}
-            {warningDot}
-          </PendingButton>
-        </SpaceChoiceDropdown>
-      </DisabledReasonTooltip>
+      {picker && runAction.on ? (
+        <ButtonGroup>
+          {runButton}
+          <PageSpacePicker variant={variant} size={size} className={className} />
+        </ButtonGroup>
+      ) : (
+        runButton
+      )}
 
       {detail && (
         <RunModal

@@ -2,19 +2,20 @@
 
 /**
  * A deed that acts in one space (an Actions menu entry, a page button). With a space selected it
- * acts there under its own label. In « Tous les espaces » it asks which space: one possible space
- * is one click labelled « X dans {space} », several open the menu of them (`SpaceChoiceSubmenu`,
- * `SpaceChoiceDropdown`) labelled « X dans… », none hides it.
+ * acts there. In « Tous les espaces » it acts in the page's space (`usePageSpace`), under its own
+ * label, and stays greyed until the reader has one. « Activer dans… » alone names its spaces:
+ * `deedInSpaces`, one click naming the only space or the menu of them (`SpaceChoiceDropdown`).
  */
 
 import type { TFunction } from "i18next";
 import type { MenuAction, SpaceChoiceMenu } from "../lib/menu-action";
 import { spaceLabel } from "../lib/space-label";
+import type { PageSpace } from "../hooks/use-page-space";
 import type { useSpaceAction } from "../hooks/use-space-action";
 
 type ChoiceSpace = SpaceChoiceMenu["spaces"][number];
 
-/** How a deed names its space in the mode: `menu` (« X dans… ») and `one(space)` (« X dans {space} »). */
+/** How a deed naming its spaces labels itself: `menu` (« X dans… ») and `one(space)` (« X dans {space} »). */
 export interface SpaceDeedLabels {
   menu: string;
   one: (space: ChoiceSpace) => string;
@@ -31,44 +32,56 @@ export function spaceDeedLabels(t: TFunction, menuKey: string, oneKey: string): 
 export interface SpaceDeed {
   /** Whether the entry shows at all. */
   offered: boolean;
-  /** The deed, its space known (the working one, or the only one). */
+  /** The deed, its space known (the working one, the page's, or the only one). */
   onSelect?: () => void;
-  /** The spaces to choose among: the entry opens their menu instead of acting. */
+  /** The spaces to choose among: the entry opens their menu instead of acting (« Activer dans… »). */
   inSpaces?: SpaceChoiceMenu;
-  /** In the mode, replaces the entry's own label: it names its space, or asks it. */
+  /** Replaces the entry's own label: it names its space, or asks it (« Activer dans… »). */
   label?: string;
-  /** Shown, not available now (an act already in flight, runs still going). */
+  /** Shown, not available now (an act already in flight, no space chosen yet). */
   disabled?: boolean;
 }
 
 /** `useSpaceAction`'s verdict as a deed: `act` performed in the space the action enters. */
 export function deedOfAction(
   action: ReturnType<typeof useSpaceAction>,
-  labels: SpaceDeedLabels,
   act: () => void,
 ): SpaceDeed {
-  const inSpaces = action.choose(labels.menu, act);
   return {
     offered: action.offered,
+    disabled: !action.ready,
     onSelect: () => action.run(act),
-    inSpaces,
-    label: !action.on
-      ? undefined
-      : inSpaces
-        ? labels.menu
-        : action.target
-          ? labels.one(action.target)
-          : undefined,
   };
 }
 
 /**
- * A deed acting on a named space without entering it, among `spaces`: with a space selected
- * (`on` false) the working space, the one `spaces` holds then; in the mode one click naming it, or
- * the menu of them with several.
+ * A deed acting on a named space without entering it, among `spaces` (where it may act). With a
+ * space selected the one `spaces` holds then; in the mode, the page's space when it is among them
+ * (greyed otherwise, while some space fits).
+ */
+export function deedInPageSpace(
+  page: PageSpace,
+  spaces: readonly ChoiceSpace[],
+  act: (spaceId: string) => void,
+): SpaceDeed {
+  if (!page.on) {
+    const [only] = spaces;
+    return only ? { offered: true, onSelect: () => act(only.id) } : { offered: false };
+  }
+  if (spaces.length === 0) return { offered: false };
+  const target = spaces.find((space) => space.id === page.spaceId);
+  return {
+    offered: true,
+    disabled: !target,
+    onSelect: target ? () => act(target.id) : undefined,
+  };
+}
+
+/**
+ * A deed acting on a named space without entering it, among `spaces`, which it names: one click
+ * naming the only space, or the menu of them with several.
  */
 export function deedInSpaces(
-  on: boolean,
   spaces: readonly ChoiceSpace[],
   labels: SpaceDeedLabels,
   act: (spaceId: string) => void,
@@ -78,7 +91,7 @@ export function deedInSpaces(
   if (spaces.length === 1) {
     return {
       offered: true,
-      label: on ? labels.one(only) : undefined,
+      label: labels.one(only),
       onSelect: () => act(only.id),
     };
   }

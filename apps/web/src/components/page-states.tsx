@@ -17,7 +17,6 @@ import { errorDetail } from "../lib/mutation-error";
 import { ApiError } from "../api/errors";
 import { emptyStateTestId, replacingNavigation, type MenuAction } from "../lib/menu-action";
 import { DisabledReasonTooltip } from "./disabled-reason-tooltip";
-import { SpaceChoiceDropdown } from "./space-choice-menu";
 
 /** The request failed, drawn like the empty state (a bare sentence would read as a rendering failure). Offers no Retry. */
 export function ErrorState({
@@ -166,13 +165,13 @@ export function SpaceFilterEmpty({ message, showAll }: { message: string; showAl
  * The way out of an empty collection: it does what the page's own entry does (one `MenuAction`,
  * handed to both). `onSelect` acts in place, `to` goes to an app route (`onSelect` replacing the
  * navigation when both are given); a `hidden` action renders nothing, a `disabled` one stays,
- * greyed, with its `reason` on it, and one asking for its space opens the menu of them. Drawn with
+ * greyed, with its `reason` on it. Drawn with
  * the action's icon, the creation `+` when it names none.
  */
 export function EmptyStateAction({
   action,
 }: {
-  action: Pick<MenuAction, "label" | "onSelect" | "hidden" | "inSpaces"> &
+  action: Pick<MenuAction, "label" | "onSelect" | "hidden"> &
     Partial<Pick<MenuAction, "icon" | "to" | "testId" | "disabled" | "reason">>;
 }) {
   if (action.hidden) return null;
@@ -192,7 +191,7 @@ export function EmptyStateAction({
         </Button>
       </DisabledReasonTooltip>
     );
-  if (action.to !== undefined && !action.inSpaces)
+  if (action.to !== undefined)
     return (
       <Button
         variant="outline"
@@ -204,17 +203,15 @@ export function EmptyStateAction({
       </Button>
     );
   return (
-    <SpaceChoiceDropdown choice={action.inSpaces}>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        data-testid={testId}
-        onClick={action.inSpaces ? undefined : action.onSelect}
-      >
-        {content}
-      </Button>
-    </SpaceChoiceDropdown>
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      data-testid={testId}
+      onClick={action.onSelect}
+    >
+      {content}
+    </Button>
   );
 }
 

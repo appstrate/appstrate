@@ -73,9 +73,14 @@ test("a fork from Tous les espaces keeps the destination until the copy opens th
   try {
     const page = await context.newPage();
     await page.goto(`/integrations/${SOURCE}`);
-    await page.getByRole("button", { name: "Actions", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Dupliquer dans…" }).hover();
+    // The copy goes to the page's space: pick the destination in the split button's picker.
+    await page
+      .getByRole("button", { name: /^Espace : / })
+      .first()
+      .click();
     await page.getByRole("menuitem", { name: target.name, exact: true }).click();
+    await page.getByRole("button", { name: "Actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Dupliquer", exact: true }).click();
 
     const dialog = page.getByRole("dialog", { name: "Dupliquer le package" });
     await expect(dialog.getByText(target.name, { exact: true })).toBeVisible();

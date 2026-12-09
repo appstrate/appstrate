@@ -45,7 +45,8 @@ import {
 } from "@appstrate/ui/components/table";
 import { rowSpace } from "../../lib/across-spaces";
 import { useCurrentSpaceId, useSpaceLink } from "../../hooks/use-current-space";
-import { deedEntry, deedInSpaces, spaceDeedLabels } from "../space-deed";
+import { deedEntry, deedInPageSpace } from "../space-deed";
+import { usePageSpace } from "../../hooks/use-page-space";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useSpacesFor } from "../../hooks/use-space-action";
 import { packagePermission } from "@appstrate/core/permissions";
@@ -99,12 +100,7 @@ export function ResourceSection({
     spanning ? rowSpace(item?.space_ids, workingSpaceId) : undefined;
   const writers = useSpacesFor({ permission: packagePermission(type, "write") });
   const [importSpaceId, setImportSpaceId] = useState<string | null>(null);
-  const importDeed = deedInSpaces(
-    spanning,
-    writers.targets,
-    spaceDeedLabels(t, "spaceChoice.import", "spaceChoice.importIn"),
-    setImportSpaceId,
-  );
+  const importDeed = deedInPageSpace(usePageSpace(), writers.targets, setImportSpaceId);
   const [picking, setPicking] = useState(false);
   const [toolsId, setToolsId] = useState<string | null>(null);
   const toolsEntry = selectedEntries.find((entry) => entry.id === toolsId);

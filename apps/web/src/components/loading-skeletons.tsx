@@ -23,7 +23,7 @@ import { PackageOverviewSkeleton } from "./package-detail/package-overview";
 import { IntegrationOverviewSkeleton } from "./package-detail/integration-overview";
 import { ScheduleOverviewSkeleton } from "./schedule-overview-skeleton";
 import { RunOverviewSkeleton } from "./run-detail/run-snapshot-inspector";
-import { SkeletonBadge, SkeletonLine } from "./skeleton-line";
+import { DeedSkeleton, SkeletonBadge, SkeletonLine } from "./skeleton-line";
 import { MODEL_ROW_ACTIONS, MODEL_ROW_ITEM, MODEL_ROW_MENUS } from "./model-configs/row-layout";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -102,15 +102,19 @@ export function TextSkeleton({ lines = 3, className }: { lines?: number; classNa
 function HeaderBlocks({
   breadcrumbs,
   deeds = 1,
+  inSpace = false,
   description = false,
 }: {
   breadcrumbs: BreadcrumbEntry[];
   /** The header's buttons: its primary deed and its « Actions » trigger (`PageActionsMenu`). */
   deeds?: 0 | 1 | 2;
+  /** The last button acts in the page's space: in « Tous les espaces » it is a split button (`PageActionsMenu`'s `inPageSpace`). */
+  inSpace?: boolean;
   /** The page draws one line under its title (`PageHeader`'s `description`). */
   description?: boolean;
 }) {
   usePageBreadcrumb(breadcrumbs);
+  const { on } = useOverviewMode();
   return (
     <div data-page-header className="mb-4">
       <div className="flex min-h-9 items-center justify-between gap-4">
@@ -119,7 +123,11 @@ function HeaderBlocks({
           <div className="flex shrink-0 gap-2">
             {/* On a phone each deed is a 32px icon square (`TOOLBAR_PHONE_ICON`). */}
             {Array.from({ length: deeds }, (_, i) => (
-              <Skeleton key={i} className="h-8 w-28 max-sm:w-8" />
+              <DeedSkeleton
+                key={i}
+                className="w-28 max-sm:w-8"
+                split={on && inSpace && i === deeds - 1}
+              />
             ))}
           </div>
         )}
@@ -157,10 +165,13 @@ export function DetailPageSkeleton({
   meta,
   spaces,
   actions,
+  split,
 }: {
   title?: string;
   trail?: readonly BreadcrumbEntry[];
   tabCount: number;
+  /** The action acts in the page's space: a split button in « Tous les espaces » (`DetailBarSkeleton`). */
+  split?: boolean;
   /** Whether the page draws an action at the bar's end (`DetailBarSkeleton`). */
   actions?: boolean;
   /** Whether the page draws a line under its title (`DetailBarSkeleton`). */
@@ -179,6 +190,7 @@ export function DetailPageSkeleton({
         meta={meta}
         spaces={spaces}
         actions={actions}
+        split={split}
       />
       {/* The first tab lays its blocks on the page, like `DetailTabPanel`: no frame around them. */}
       {panel ?? <CardBlocks count={3} />}
@@ -340,6 +352,8 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
       // A package's line opens with the spaces it is active in where the reader reaches one, as
       // most do: a package active nowhere they reach draws none, which only its detail says.
       spaces
+      // Its Actions menu (and an agent's « Lancer ») act in the page's space (`DetailBarSkeleton`'s `split`).
+      split
       panel={
         tab === "settings" ? (
           <RailPanelBlocks headingOnly={headingOnly} />
@@ -479,6 +493,7 @@ export function ListPageSkeleton({
   list,
   titleKey,
   deeds = 1,
+  inSpace = false,
   views = false,
 }: {
   list?: string;
@@ -486,13 +501,19 @@ export function ListPageSkeleton({
   titleKey?: string;
   /** The header's buttons (`HeaderBlocks`): `/files` has none, an index its catalogue and menu. */
   deeds?: 0 | 1 | 2;
+  /** The last deed acts in the page's space (`HeaderBlocks`). */
+  inSpace?: boolean;
   /** The bar ends with the cards-or-table switch. */
   views?: boolean;
 }) {
   const { t } = useTranslation(["common", "settings", "agents"]);
   return (
     <Waiting>
-      <HeaderBlocks breadcrumbs={titleKey ? [{ label: t(titleKey) }] : []} deeds={deeds} />
+      <HeaderBlocks
+        breadcrumbs={titleKey ? [{ label: t(titleKey) }] : []}
+        deeds={deeds}
+        inSpace={inSpace}
+      />
       {list ? <ViewedCollectionBlocks list={list} views={views} /> : <CollectionBlocks columns />}
     </Waiting>
   );

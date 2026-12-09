@@ -42,7 +42,6 @@ function ActivateAcross({ packageId }: { packageId: string }) {
   const access = useUrlModal(ACCESS_PARAM);
   if (!across.activatable) return null;
   const deed = deedInSpaces(
-    true,
     across.activatableIn,
     spaceDeedLabels(t, "spaceChoice.activate", "spaceChoice.activateIn"),
     (spaceId) => setActive.mutate({ spaceId, packageId, active: true }),

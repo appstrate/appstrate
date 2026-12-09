@@ -13,12 +13,15 @@ export function AgentRunButton({
   packageId,
   versionLabel,
   unsavedReason,
+  picker = false,
   ...look
 }: {
   packageId: string;
   versionLabel: string | undefined;
   /** Set while the page holds unsaved definition edits a run would not carry. */
   unsavedReason?: string;
+  /** Beside the page's space picker (the header's button; the empty runs list has none). */
+  picker?: boolean;
 } & Pick<ComponentProps<typeof RunAgentButton>, "variant" | "size" | "className">) {
   const { t } = useTranslation("agents");
   const { data: detail } = usePackageDetail("agent", packageId);
@@ -37,9 +40,9 @@ export function AgentRunButton({
     <RunAgentButton
       packageId={packageId}
       detail={detail}
-      // In « Tous les espaces » the reader picks the space among the agent's: the page names none.
+      // In « Tous les espaces » the page's space, among the agent's, with the picker beside it.
       spaceIds={detail.space_ids}
-      preferWorkingSpace={false}
+      picker={picker}
       version={versionLabel}
       disabled={blocker !== null || !!unsavedReason}
       disabledTitle={blocker ? t(blocker) : unsavedReason}

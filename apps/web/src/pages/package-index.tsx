@@ -7,8 +7,8 @@
  * filter and connection columns.
  *
  * In « Tous les espaces » it lists every space the reader reaches, each package
- * once naming its spaces. A row runs in one of its spaces; creating and
- * importing choose their space in their own menu (`useSpaceAction`).
+ * once naming its spaces. A row runs in the page's space; creating and
+ * importing act in it too (`useSpaceAction`).
  */
 
 import { useState } from "react";

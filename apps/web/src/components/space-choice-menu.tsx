@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The space an action naming no space acts in, chosen where the action is (`useSpaceAction`'s
- * `choose`): its own trigger opens a menu of the spaces it may act in, under a label naming the
- * deed (« Créer dans… »); an entry of a menu opens them as its sub-menu, which its own words name
- * (a level of the sheet on a phone). One click on a space acts; nothing else is asked.
+ * A choice among spaces, as a menu: the page's space picker (`PageSpacePicker`, `PageSpaceMenuHead`)
+ * and « Activer dans… », the one deed that names its spaces. A trigger opens the menu of them
+ * under a label; an entry of a menu opens them as its sub-menu, which its own words name (a level
+ * of the sheet on a phone). One click on a space picks it; nothing else is asked.
  */
 import type { ReactElement, ReactNode } from "react";
 import {
@@ -34,7 +34,7 @@ function SpaceChoiceItems({ choice }: { choice: SpaceChoiceMenu }) {
 
 /**
  * `children` (a button) as the trigger of the menu of spaces when there is a choice;
- * as they are otherwise. The trigger's own click does nothing then (`useSpaceAction`'s `run`).
+ * as they are otherwise. The trigger's own click does nothing then.
  */
 export function SpaceChoiceDropdown({
   choice,

@@ -2,21 +2,21 @@
 
 /**
  * Acting from « Tous les espaces »: a row's action runs in the row's space; an action naming no
- * space is offered where some space grants it, picked from a menu between several, and enters the
- * chosen space before continuing. Out of the mode it is the working space's action, unchanged.
+ * space acts in the page's space (`usePageSpace`) and enters it before continuing. Out of the mode
+ * it is the working space's action, unchanged.
  */
 
 import { useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { routeVerdict, type RoutePath } from "../lib/route-access";
-import type { SpaceChoiceMenu } from "../lib/menu-action";
-import { spaceChoice, spacesWhere, type SpaceGate } from "../lib/space-lists";
+import { spacesWhere, type SpaceGate } from "../lib/space-lists";
 import { useAppConfig } from "./use-app-config";
 import { useCanReach } from "./use-can-reach";
 import { useCurrentSpaceId, useSpaceSwitcher } from "./use-current-space";
 import { requestScopeChange } from "./use-unsaved-changes";
 import { spaceStore } from "../stores/space-store";
 import { useOverviewMode } from "./use-overview-mode";
+import { usePageSpace } from "./use-page-space";
 import { usePermissions } from "./use-permissions";
 import { useSpaces } from "./use-spaces";
 
@@ -77,10 +77,8 @@ export function useSpacesFor(need: SpaceNeed, among?: readonly string[]) {
   return { on, offered, anyOf, targets };
 }
 
-/** How {@link useSpaceAction} picks and enters a space. */
+/** How {@link useSpaceAction} enters a space. */
 interface SpaceActionOptions {
-  /** Whether the working space is taken without asking when it is among `among`. Defaults to whether `among` is given. */
-  preferWorkingSpace?: boolean;
   /**
    * Before entering another space, reads what the redrawn screen needs and resolves to the `act`
    * to run once entered; a failed read (it reports itself) runs nothing.
@@ -89,23 +87,22 @@ interface SpaceActionOptions {
 }
 
 /**
- * An action naming no space. `offered`: whether to show it. `run(act)`: performs `act` in the one
- * space granting `need` (out of the mode, the working space); between several it does nothing and
- * `choose(label, act)` is the menu of them (`undefined` otherwise). `target`: in the mode, the
- * space `run` acts in. `link(to)`: a link going to `to` the same way.
+ * An action naming no space. In « Tous les espaces » it acts in the page's space (`usePageSpace`)
+ * when that space grants `need`. `offered`: whether to show it (some space grants it). `ready`:
+ * whether it can act now (greyed otherwise: the page's space does not grant it, or is none yet).
+ * `run(act)`: performs `act` in the page's space, entering it first. `target`: that space.
+ * `link(to)`: a link going to `to` the same way.
  */
 export function useSpaceAction(
   need: SpaceNeed,
   among?: readonly string[],
-  { preferWorkingSpace = among !== undefined, prepare }: SpaceActionOptions = {},
+  { prepare }: SpaceActionOptions = {},
 ) {
-  const { on, targets, offered } = useSpacesFor(need, among);
+  const { on, targets, offered: grantedHere } = useSpacesFor(need, among);
+  const page = usePageSpace();
   const actInSpace = useActInSpace();
   const navigate = useNavigate();
-  const workingSpaceId = useCurrentSpaceId();
-  const choice = on ? spaceChoice(targets, preferWorkingSpace ? workingSpaceId : null) : null;
-  const target =
-    choice?.kind === "one" ? targets.find((space) => space.id === choice.spaceId) : undefined;
+  const target = on ? targets.find((space) => space.id === page.spaceId) : undefined;
 
   const actIn = (spaceId: string, act: () => void) => {
     if (!prepare || spaceId === spaceStore.getState().id) return actInSpace(spaceId, act);
@@ -116,20 +113,16 @@ export function useSpaceAction(
   };
 
   const run = (act: () => void) => {
-    if (!choice) return act();
-    if (choice.kind === "one") actIn(choice.spaceId, act);
+    if (!on) return act();
+    if (target) actIn(target.id, act);
   };
 
   return {
     on,
-    offered,
+    offered: on ? targets.length > 0 : grantedHere,
+    ready: !on || !!target,
     target,
     run,
-    /** The menu of the spaces to act in, labelled `label` (« Créer dans… »); `undefined` unless the reader must choose. */
-    choose: (label: string, act: () => void): SpaceChoiceMenu | undefined =>
-      choice?.kind === "ask"
-        ? { label, spaces: targets, onPick: (spaceId) => actIn(spaceId, act) }
-        : undefined,
     /** A link to `to`: plain out of the mode; in it, `onSelect` replaces the navigation with `run`. */
     link: (to: string): { to: string; onSelect?: () => void } => ({
       to,

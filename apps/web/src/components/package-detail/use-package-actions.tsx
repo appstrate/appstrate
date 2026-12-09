@@ -26,6 +26,7 @@ import { useAgentRunsInFlightAcross } from "../../hooks/use-paginated-runs";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useSpaceAction, useSpacesFor } from "../../hooks/use-space-action";
+import { usePageSpace } from "../../hooks/use-page-space";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
@@ -45,6 +46,7 @@ import { menuSections, type PackageMenuEntry } from "./package-menu";
 import { usePackageAcrossSpaces, usePackagePlacement } from "../../hooks/use-library";
 import {
   deedEntry,
+  deedInPageSpace,
   deedInSpaces,
   deedOfAction,
   spaceDeedLabels,
@@ -115,9 +117,10 @@ export interface PackageActionsDropdownProps {
 
 /**
  * The menu's sections and the dialogs its entries open. With a working space every deed acts
- * there; in « Tous les espaces » a deed naming no space asks it (`SpaceDeed`): switching the
- * package on or off acts in the space picked without entering it, « Gérer l'accès… » decides
- * where it is offered, and « Changer de propriétaire… » moves its home in either view.
+ * there; in « Tous les espaces » a deed naming no space acts in the page's space (`SpaceDeed`):
+ * switching the package off acts there without entering it, « Activer dans… » alone names its
+ * spaces, « Gérer l'accès… » decides where it is offered, and « Changer de propriétaire… » moves
+ * its home in either view.
  */
 export function usePackageActions({
   packageId,
@@ -180,9 +183,8 @@ export function usePackageActions({
   const canExport = readers.offered && !!downloadVersion && !!onDownload;
   // A run resolves an integration's published version in a space where it is active: the agent
   // using it is created in one of those that grants writing agents.
-  const useInAgent = useSpaceAction({ permission: "agents:write" }, spaceIds, {
-    preferWorkingSpace: false,
-  });
+  const useInAgent = useSpaceAction({ permission: "agents:write" }, spaceIds);
+  const page = usePageSpace();
   // An agent with runs in flight is not deleted: in « Tous les espaces », in any space.
   const inFlight = useAgentRunsInFlightAcross(packageId, {
     enabled: overview && type === "agent",
@@ -217,7 +219,6 @@ export function usePackageActions({
   const activate: SpaceDeed = overview
     ? {
         ...deedInSpaces(
-          true,
           across.activatableIn,
           spaceDeedLabels(t, "spaceChoice.activate", "spaceChoice.activateIn"),
           (target) => placement.setActive(target, true),
@@ -229,16 +230,9 @@ export function usePackageActions({
         onSelect: () => activation.activate(),
         disabled: activation.pending,
       };
+  const deactivateInPage = deedInPageSpace(page, across.deactivatableIn, askConfirm);
   const deactivate: SpaceDeed = overview
-    ? {
-        ...deedInSpaces(
-          true,
-          across.deactivatableIn,
-          spaceDeedLabels(t, "spaceChoice.deactivate", "spaceChoice.deactivateIn"),
-          askConfirm,
-        ),
-        disabled: placement.pending,
-      }
+    ? { ...deactivateInPage, disabled: deactivateInPage.disabled || placement.pending }
     : {
         offered: placement.deactivatable,
         onSelect: () => askConfirm(spaceId),
@@ -251,11 +245,7 @@ export function usePackageActions({
   };
 
   const useInAgentEntry = deedEntry(
-    deedOfAction(
-      useInAgent,
-      spaceDeedLabels(t, "spaceChoice.useInAgent", "spaceChoice.useInAgentIn"),
-      () => navigate(agentCreationWithIntegrationPath(packageId)),
-    ),
+    deedOfAction(useInAgent, () => navigate(agentCreationWithIntegrationPath(packageId))),
   );
   const forkEntry = deedEntry(fork.deed);
 

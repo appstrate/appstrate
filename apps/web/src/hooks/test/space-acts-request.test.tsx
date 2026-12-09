@@ -52,11 +52,15 @@ afterEach(() => {
   spaceStore.getState().setId("spc_a");
 });
 
-/** Renders `node` in Atelier, « Tous les espaces » on, with the space listing seeded. */
-function renderInMode(node: React.ReactElement): QueryClient {
+/** Renders `node` in Atelier, « Tous les espaces » on, with the space listing seeded and `picked` the page's space. */
+function renderInMode(node: React.ReactElement, picked = "spc_b"): QueryClient {
   spaceStore.getState().setId("spc_a");
   const qc = memberSpaceClient(SPACES);
-  renderInSpace(node, { overview: true, queryClient: qc });
+  renderInSpace(node, {
+    overview: true,
+    queryClient: qc,
+    pageSpace: { pathname: "/", spaceId: picked },
+  });
   return qc;
 }
 
@@ -86,19 +90,18 @@ describe("entering a space to act there", () => {
   });
   afterEach(() => get.mockRestore());
 
-  it("reads the agent from the CHOSEN space before entering it, and acts with that read", async () => {
+  it("reads the agent from the PAGE'S space before entering it, and acts with that read", async () => {
     const action = capture(() => useAgentSpaceAction(PACKAGE_ID, "agents:run", ["spc_b", "spc_c"]));
-    const qc = renderInMode(<action.Probe />);
+    const qc = renderInMode(<action.Probe />, "spc_c");
     let entered: unknown = "not run";
-    const menu = action.current!.choose("Lancer dans…", () => {
+    expect(action.current!.target?.id).toBe("spc_c");
+
+    action.current!.run(() => {
       entered = qc.getQueryData(
         packageDetailQueryOptions("agent", { orgId: "org_1", spaceId: "spc_c" }, PACKAGE_ID)
           .queryKey,
       );
     });
-    expect(menu?.spaces.map((s) => s.id)).toEqual(["spc_b", "spc_c"]);
-
-    menu!.onPick("spc_c");
     await until(() => entered !== "not run");
 
     expect(get.mock.calls).toHaveLength(1);
@@ -114,7 +117,7 @@ describe("entering a space to act there", () => {
     const action = capture(() => useAgentSpaceAction(PACKAGE_ID, "agents:run", ["spc_b", "spc_c"]));
     renderInMode(<action.Probe />);
     let ran = false;
-    action.current!.choose("Lancer dans…", () => (ran = true))!.onPick("spc_b");
+    action.current!.run(() => (ran = true));
     await Bun.sleep(5);
     expect(ran).toBe(false);
     expect(spaceStore.getState().id).toBe("spc_a");

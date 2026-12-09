@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { ChevronDown, MoreHorizontal } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
+import { ButtonGroup } from "@appstrate/ui/components/button-group";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,7 +17,20 @@ import { MenuActionItem } from "./menu-action";
 import { HeaderActionButton } from "./header-action-button";
 import { DisabledReasonTooltip } from "./disabled-reason-tooltip";
 import { SpaceChoiceDropdown } from "./space-choice-menu";
+import { PageSpaceMenuHead, PageSpacePicker } from "./page-space-picker";
+import { usePageSpace } from "../hooks/use-page-space";
 import { replacingNavigation, type MenuAction } from "../lib/menu-action";
+
+interface PageActionsMenuProps {
+  primary?: MenuAction;
+  filled?: boolean;
+  /** The part that acts in the page's space: split in « Tous les espaces ». */
+  inPageSpace?: "primary" | "menu";
+  actions?: readonly MenuAction[];
+  children?: ReactNode;
+  disabled?: boolean;
+  contentClassName?: string;
+}
 
 /**
  * A page's actions: its `primary` deed as a header button (`filled` for the bar's
@@ -26,35 +40,69 @@ import { replacingNavigation, type MenuAction } from "../lib/menu-action";
  * the trigger where it always is when the caller may not act (wrap it in a
  * `DisabledReasonTooltip`); `contentClassName` widens the menu. Both carry an icon (« … » for
  * the trigger) and shrink to it on a phone, the words kept as their accessible names.
+ *
+ * `inPageSpace` names the part that acts in the page's space: in « Tous les espaces » that part
+ * is a split button, its space picker (`PageSpacePicker`) on its right, and the menu opens on the
+ * space it acts in (`PageSpaceMenuHead`). Out of the mode it is the plain button.
  */
-export function PageActionsMenu({
+export function PageActionsMenu(props: PageActionsMenuProps) {
+  return props.inPageSpace ? <InPageSpace {...props} /> : <PageActions {...props} />;
+}
+
+/** The page's space is read only where a part of the menu acts in it. */
+function InPageSpace(props: PageActionsMenuProps) {
+  const page = usePageSpace();
+  return (
+    <PageActions
+      {...props}
+      split={
+        page.on && page.spaces.length > 0
+          ? { part: props.inPageSpace!, spaces: page.spaces.length }
+          : undefined
+      }
+    />
+  );
+}
+
+function PageActions({
   primary,
   filled = false,
   actions,
   children,
   disabled = false,
   contentClassName,
-}: {
-  primary?: MenuAction;
-  filled?: boolean;
-  actions?: readonly MenuAction[];
-  children?: ReactNode;
-  disabled?: boolean;
-  contentClassName?: string;
+  split,
+}: Omit<PageActionsMenuProps, "inPageSpace"> & {
+  split?: { part: "primary" | "menu"; spaces: number };
 }) {
   const { t } = useTranslation("common");
   const offered = (actions ?? []).filter((action) => !action.hidden);
   const hasChildren = Children.toArray(children).length > 0;
-  const button =
+  const splitMenu = split?.part === "menu";
+  const splitPrimary = split?.part === "primary";
+  const primaryButton =
     primary && !primary.hidden ? <PageActionButton action={primary} filled={filled} /> : null;
+  const button =
+    primaryButton && splitPrimary ? (
+      <ButtonGroup>
+        {primaryButton}
+        <PageSpacePicker primary={filled} />
+      </ButtonGroup>
+    ) : (
+      primaryButton
+    );
 
+  const empty = offered.length === 0 && !hasChildren;
+  // A split menu with nothing to offer in the page's space stays, greyed, while the picker may
+  // still lead to a space that offers something.
+  const keptEmpty = splitMenu && empty && split.spaces > 1;
   const trigger = (
     <Button
       type="button"
       variant="outline"
       size="sm"
       className={cn(TOOLBAR_ACTION, TOOLBAR_PHONE_ICON)}
-      disabled={disabled}
+      disabled={disabled || keptEmpty}
       data-page-actions-trigger
     >
       <MoreHorizontal />
@@ -62,26 +110,37 @@ export function PageActionsMenu({
       <ChevronDown className="max-sm:hidden" />
     </Button>
   );
-  const menu = disabled ? (
-    trigger
-  ) : offered.length === 0 && !hasChildren ? null : (
-    <DropdownMenu>
-      <DropdownMenuTrigger render={trigger} />
-      <DropdownMenuContent align="end" className={contentClassName}>
-        {offered.map((action) => (
-          <MenuActionItem key={action.id} action={action} pageAction />
-        ))}
-        {children}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
+  const menu =
+    disabled || keptEmpty ? (
+      trigger
+    ) : empty ? null : (
+      <DropdownMenu>
+        <DropdownMenuTrigger render={trigger} />
+        <DropdownMenuContent align="end" className={contentClassName}>
+          {splitMenu && <PageSpaceMenuHead />}
+          {offered.map((action) => (
+            <MenuActionItem key={action.id} action={action} pageAction />
+          ))}
+          {children}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  const menuButton =
+    menu && splitMenu && !disabled ? (
+      <ButtonGroup>
+        {menu}
+        <PageSpacePicker />
+      </ButtonGroup>
+    ) : (
+      menu
+    );
 
-  if (!button) return menu;
-  if (!menu) return button;
+  if (!button) return menuButton;
+  if (!menuButton) return button;
   return (
     <div className="flex items-center gap-2">
       {button}
-      {menu}
+      {menuButton}
     </div>
   );
 }
