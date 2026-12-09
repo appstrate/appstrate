@@ -11,8 +11,18 @@
 import type { TFunction } from "i18next";
 import { routeVerdict, ROUTE_ACCESS, type RoutePath } from "./route-access";
 
-/** « Mon accès »: the reader's role and rights in the working space, where a refusal points. */
-export const MY_ACCESS_PATH = "/workspace-settings/my-access" satisfies RoutePath;
+/** « Mon accès »: the reader's role in the organization and in each space they can enter. */
+export const MY_ACCESS_PATH = "/org-settings/my-access" satisfies RoutePath;
+
+/** The search parameter of « Mon accès » naming the space whose rights its modal shows. */
+export const MY_ACCESS_SPACE_PARAM = "space";
+
+/** « Mon accès », showing the rights of `spaceId` when one is named: where a refusal points. */
+export function myAccessPath(spaceId: string | null): string {
+  return spaceId === null
+    ? MY_ACCESS_PATH
+    : `${MY_ACCESS_PATH}?${new URLSearchParams({ [MY_ACCESS_SPACE_PARAM]: spaceId }).toString()}`;
+}
 
 /** What listing files asks of the role. */
 export const FILES_READ = ["files:read"] as const;
@@ -29,6 +39,8 @@ export interface RoleRefusalFacts {
   personal: boolean;
   /** The refusing space's label; null while it is not listed. */
   space: string | null;
+  /** The refusing space's id; null while it is not listed. */
+  spaceId: string | null;
   /** The refusing space is not the working one, or « Tous les espaces » is on: the text names it. */
   elsewhere: boolean;
   /** The reader holds a role in the listed space: there is a role to name. */
@@ -37,15 +49,12 @@ export interface RoleRefusalFacts {
   held: boolean;
 }
 
-/** The refusal is the role's: a known role lacking every permission the deed asks. */
-export const blamesRole = (facts: RoleRefusalFacts): boolean => facts.resolved && !facts.held;
-
 /**
- * A refusal by the reader's role in the working space points to « Mon accès », which shows that
- * space's role; another space's, or an unavailability, does not.
+ * The refusal is the role's: a known role lacking every permission the deed asks. Such a refusal,
+ * in any space, points to that space's rights in « Mon accès » (`myAccessPath(facts.spaceId)`):
+ * a role is known only once its space is listed, so its id is then too.
  */
-export const pointsToMyAccess = (facts: RoleRefusalFacts): boolean =>
-  blamesRole(facts) && !facts.elsewhere;
+export const blamesRole = (facts: RoleRefusalFacts): boolean => facts.resolved && !facts.held;
 
 /**
  * What `refusal` (a namespaced key taking `{{role}}`, written without its final stop) says: the

@@ -318,6 +318,8 @@ describe("the settings rail in « Tous les espaces »", () => {
     expect(html).toContain(
       "Votre rôle (Lecteur) dans Atelier ne donne pas accès à cette section. Demandez à un administrateur de l'espace.",
     );
+    // « Mon accès » lists every space: the link opens that space's rights.
+    expect(html).toContain('href="/org-settings/my-access?space=spc_a"');
   });
 
   it("never blames the role of a read-only placement that holds the setting's permission", () => {
@@ -344,6 +346,6 @@ describe("the settings rail in « Tous les espaces »", () => {
     expect(html).toContain(
       "Votre rôle (Lecteur) ne donne pas accès à cette section. Demandez à un administrateur de l'espace.",
     );
-    expect(html).toContain('href="/workspace-settings/my-access"');
+    expect(html).toContain('href="/org-settings/my-access?space=spc_a"');
   });
 });

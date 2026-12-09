@@ -323,7 +323,7 @@ describe("the tools step, resumed", () => {
     expect(html).toContain(
       "Votre rôle (Opérateur) ne permet pas de publier cette intégration. Demandez à un administrateur de l'espace.",
     );
-    expect(html).toContain('href="/workspace-settings/my-access"');
+    expect(html).toContain('href="/org-settings/my-access?space=spc_a"');
     expect(html).not.toContain(agentsFr["integrationWizard.tools.notWritable"]);
   });
 });
@@ -398,11 +398,11 @@ describe("the connect step, when the role refuses", () => {
     expect(html).toContain(
       "Votre rôle (Opérateur) ne permet pas de lire les outils du serveur avec votre compte. Demandez à un administrateur de l'espace.",
     );
-    expect(html).toContain('href="/workspace-settings/my-access"');
+    expect(html).toContain('href="/org-settings/my-access?space=spc_a"');
   });
 
   it("CONTROL: links nothing beside a blocker the role has no part in", () => {
-    expect(connect("proxy_closed")).not.toContain('href="/workspace-settings/my-access"');
+    expect(connect("proxy_closed")).not.toContain('href="/org-settings/my-access');
   });
 
   it("without the right to connect, says a member who may can finish the addition", () => {
@@ -420,7 +420,7 @@ describe("the connect step, when the role refuses", () => {
     const html = connect("not_permitted", holding);
     expect(html).toContain(agentsFr["integrationWizard.connect.blocker.notPermittedGeneric"]);
     expect(html).not.toContain("Indisponible");
-    expect(html).not.toContain('href="/workspace-settings/my-access"');
+    expect(html).not.toContain('href="/org-settings/my-access');
   });
 
   it("keeps its own sentence, with no dangling last one, where no role is known", () => {

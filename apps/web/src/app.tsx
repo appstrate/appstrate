@@ -193,6 +193,10 @@ const OrgSettingsSpacesPage = lazyPage(
   () => import("./pages/org-settings/spaces"),
   "OrgSettingsSpacesPage",
 );
+const OrgSettingsMyAccessPage = lazyPage(
+  () => import("./pages/org-settings/my-access"),
+  "OrgSettingsMyAccessPage",
+);
 const WorkspaceSettingsGeneralPage = chunkComponent(
   workspaceSettingsGeneralChunk,
   (m) => m.WorkspaceSettingsGeneralPage,
@@ -204,10 +208,6 @@ const WorkspaceSettingsMembersPage = lazyPage(
 const WorkspaceSettingsAuthPage = lazyPage(
   () => import("./pages/workspace-settings/auth"),
   "WorkspaceSettingsAuthPage",
-);
-const WorkspaceSettingsMyAccessPage = lazyPage(
-  () => import("./pages/workspace-settings/my-access"),
-  "WorkspaceSettingsMyAccessPage",
 );
 const WorkspaceSettingsOAuthPage = lazyPage(
   () => import("./pages/workspace-settings/oauth"),
@@ -326,6 +326,7 @@ const PAGES: Record<RoutePath, ReactNode> = {
   "/org-settings/oauth": <OrgSettingsOAuthPage />,
   "/org-settings/access-grants": <OrgSettingsAccessGrantsPage />,
   "/org-settings/billing": <OrgSettingsBillingPage />,
+  [MY_ACCESS_PATH]: <OrgSettingsMyAccessPage />,
   // Workspace settings are scoped by `X-Space-Id`, except webhooks, which also manages the org's own (`org-webhooks:read`).
   "/workspace-settings": <Outlet />,
   "/workspace-settings/general": <WorkspaceSettingsGeneralPage />,
@@ -336,7 +337,6 @@ const PAGES: Record<RoutePath, ReactNode> = {
   "/workspace-settings/end-users/sign-in-methods": <WorkspaceSettingsAuthPage />,
   "/workspace-settings/webhooks": <WebhooksPage />,
   "/workspace-settings/webhooks/:id": <WebhookDetailPage />,
-  [MY_ACCESS_PATH]: <WorkspaceSettingsMyAccessPage />,
 };
 
 const PATHS = Object.keys(PAGES) as RoutePath[];

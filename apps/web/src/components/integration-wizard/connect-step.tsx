@@ -11,12 +11,7 @@ import { connectBlocker, type ConnectBlocker } from "../../lib/integration-wizar
 import { usePermissions } from "../../hooks/use-permissions";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
-import {
-  blamesRole,
-  INTEGRATIONS_CONNECT,
-  pointsToMyAccess,
-  roleRefusalText,
-} from "../../lib/role-refusal";
+import { blamesRole, INTEGRATIONS_CONNECT, roleRefusalText } from "../../lib/role-refusal";
 import type { IntegrationDetailWire } from "../../hooks/use-integrations";
 import { packageDetailPath } from "../../lib/package-paths";
 import { integrationSettingsHref } from "../../lib/settings-section-href";
@@ -91,7 +86,7 @@ export function ConnectStep({
         <Alert
           variant="warning"
           data-testid="integration-wizard-connect-blocker"
-          action={blockerBlamesRole && pointsToMyAccess(blockerFacts) && <MyAccessLink />}
+          action={blockerBlamesRole && <MyAccessLink spaceId={blockerFacts.spaceId} />}
         >
           <AlertDescription>
             {blockerBlamesRole

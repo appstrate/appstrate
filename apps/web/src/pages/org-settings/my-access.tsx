@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * « Mon accès »: the reader's own standing, open to every member, in three blocks: the
- * organization role, one table of the role held in every space the reader can enter (the working
- * one marked « ici », except in « Tous les espaces »), then the rights the working space grants:
- * the one the settings' workspace selector shows. Read off what every member already holds:
- * the space listing (role and effective permissions in each space) and the organization listing
- * (org role). The role catalogue and its vocabulary are read only where the org role grants
- * `roles:read` (an org guest does not): a custom role's description and the matrix's full set of
- * rows come from there.
+ * « Mon accès »: the reader's own standing in the organization, open to every member: the
+ * organization role, then one table of the role held in every space the reader can enter, each row
+ * opening the rights that space grants in a modal (`?space=<id>`, where a refusal links). Read off
+ * what every member already holds: the space listing (role and effective permissions in each
+ * space) and the organization listing (org role). The role catalogue and its vocabulary are read
+ * only where the org role grants `roles:read` (an org guest does not): a custom role's description
+ * and the matrix's full set of rows come from there.
  */
 import { useTranslation } from "react-i18next";
 import { AppWindow } from "lucide-react";
@@ -16,17 +15,15 @@ import type { OrgRole } from "@appstrate/shared-types";
 import type { components } from "../../api/client";
 import { DataTable, type DataColumn } from "../../components/data-table";
 import { MyAccessSkeleton, PermissionMatrixSkeleton } from "../../components/loading-skeletons";
+import { Modal } from "../../components/modal";
 import { EmptyState, ErrorState } from "../../components/page-states";
-import { HereBadge } from "../../components/here-badge";
 import { usePermissionMatrixGroups } from "../../components/permission-matrix-groups";
 import { PermissionMatrix } from "../../components/permission-matrix";
 import { SettingsGroup } from "../../components/settings/setting-row";
 import { SkeletonLine } from "../../components/skeleton-line";
 import { SpaceName } from "../../components/space-name";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
-import { useHereSpaceId } from "../../hooks/use-overview-mode";
 import { useOrg } from "../../hooks/use-org";
-import { roleI18nKey, usePermissions } from "../../hooks/use-permissions";
+import { roleI18nKey } from "../../hooks/use-permissions";
 import {
   spaceRoleDescription,
   spaceRoleLabel,
@@ -35,7 +32,9 @@ import {
   type RoleObject,
 } from "../../hooks/use-roles";
 import { useSpaces } from "../../hooks/use-spaces";
+import { useUrlModalTarget } from "../../hooks/use-url-modal";
 import { hasFullOrgAccess } from "../../lib/org-role";
+import { MY_ACCESS_SPACE_PARAM } from "../../lib/role-refusal";
 import { isSpaceEnterable } from "../../lib/space-lists";
 import { spaceLabel } from "../../lib/space-label";
 
@@ -50,58 +49,105 @@ const ORG_ROLE_ADDS: Record<OrgRole, string> = {
   guest: "myAccess.orgRoleAdds.guest",
 };
 
-export function WorkspaceSettingsMyAccessPage() {
+export function OrgSettingsMyAccessPage() {
   const { t } = useTranslation(["settings", "common"]);
-  // The route asks no permission, so its gate does not wait for a space: the page does.
-  const { ready } = usePermissions();
-  const spaceId = useCurrentSpaceId();
-  const hereSpaceId = useHereSpaceId();
-  const { data: spaces, error } = useSpaces();
   const { currentOrg } = useOrg();
-  const space = spaces?.find((row) => row.id === spaceId);
+  const { data: spaces, error } = useSpaces();
+  // Spaces listed without being entered (a closed space not joined) carry no role: left out, and
+  // a link naming one opens nothing.
+  const enterable = spaces?.filter(isSpaceEnterable);
+  const rights = useUrlModalTarget(MY_ACCESS_SPACE_PARAM, enterable);
+  const opened = rights.target;
 
   if (error) return <ErrorState error={error} />;
-  if (!ready) return <MyAccessSkeleton />;
-  if (!space || !spaces) {
-    return <EmptyState message={t("spaces.noSpaceSelected")} icon={AppWindow} />;
-  }
+  if (!currentOrg || !enterable) return <MyAccessSkeleton />;
 
-  const catalogueReadable = currentOrg?.permissions.includes("roles:read") ?? false;
-  const roleLabel = spaceRoleLabel(space.role, t) ?? t("spaceMembers.noRole");
-  // Spaces listed without being entered (a closed space not joined) carry no role: left out.
-  const enterable = spaces.filter(isSpaceEnterable);
-  const matrix = { space, roleLabel, orgPermissions: currentOrg?.permissions ?? [] };
+  const catalogueReadable = currentOrg.permissions.includes("roles:read");
 
   return (
     <>
-      {currentOrg && (
-        <SettingsGroup title={t("myAccess.orgRoleTitle")}>
-          <p className="text-sm font-medium">{t(roleI18nKey(currentOrg.role))}</p>
-          <p className="text-muted-foreground mt-1 max-w-2xl text-sm leading-relaxed">
-            {t(ORG_ROLE_ADDS[currentOrg.role])}
-          </p>
-        </SettingsGroup>
-      )}
+      <SettingsGroup title={t("myAccess.orgRoleTitle")}>
+        <p className="text-sm font-medium">{t(roleI18nKey(currentOrg.role))}</p>
+        <p className="text-muted-foreground mt-1 max-w-2xl text-sm leading-relaxed">
+          {t(ORG_ROLE_ADDS[currentOrg.role])}
+        </p>
+      </SettingsGroup>
       <SpacesTable
         spaces={enterable}
-        hereSpaceId={hereSpaceId}
         catalogueReadable={catalogueReadable}
+        onOpen={(space) => rights.open(space.id)}
       />
-      <SettingsGroup title={t("myAccess.permissionsTitle", { space: spaceLabel(space, t) })}>
-        <GetMore space={space} orgRole={currentOrg?.role ?? null} />
-        {catalogueReadable ? (
-          <PermissionsWithVocabulary {...matrix} />
-        ) : (
-          <SpacePermissions {...matrix} />
-        )}
-      </SettingsGroup>
+      {opened && (
+        <Modal
+          onClose={rights.close}
+          title={t("myAccess.permissionsTitle", { space: spaceLabel(opened, t) })}
+          className="flex max-h-[85dvh] flex-col overflow-hidden sm:max-w-2xl"
+        >
+          <div className="min-h-0 overflow-y-auto">
+            <SpaceRights
+              space={opened}
+              orgRole={currentOrg.role}
+              orgPermissions={currentOrg.permissions}
+              catalogueReadable={catalogueReadable}
+            />
+          </div>
+        </Modal>
+      )}
     </>
   );
 }
 
 /**
+ * The rights one space grants the reader: the role (name and description), whom to ask for more,
+ * then the reader's column of the role matrix.
+ */
+export function SpaceRights({
+  space,
+  orgRole,
+  orgPermissions,
+  catalogueReadable,
+}: {
+  space: Space;
+  orgRole: OrgRole;
+  /** The org half of the reader's permissions (the org listing's), module grants included. */
+  orgPermissions: readonly string[];
+  catalogueReadable: boolean;
+}) {
+  const { t } = useTranslation(["settings", "common"]);
+  const matrix = { space, roleLabel: roleLabelOf(space, t), orgPermissions };
+  return (
+    <>
+      <div className="mb-4">
+        <RoleCell space={space} catalogueReadable={catalogueReadable} />
+      </div>
+      <GetMore space={space} orgRole={orgRole} />
+      {catalogueReadable ? (
+        <PermissionsWithVocabulary {...matrix} />
+      ) : (
+        <SpacePermissions {...matrix} />
+      )}
+    </>
+  );
+}
+
+function roleLabelOf(space: Space, t: (key: string) => string): string {
+  return spaceRoleLabel(space.role, t) ?? t("spaceMembers.noRole");
+}
+
+/** The role's name over its description, as a table row and the rights modal draw it. */
+function RoleCell({ space, catalogueReadable }: { space: Space; catalogueReadable: boolean }) {
+  const { t } = useTranslation(["settings", "common"]);
+  return (
+    <div className="min-w-0 py-1">
+      <p className="text-sm font-medium">{roleLabelOf(space, t)}</p>
+      <RoleDescription role={space.role} catalogueReadable={catalogueReadable} />
+    </div>
+  );
+}
+
+/**
  * A preset's sentence; a custom role's own description, from the catalogue when it is readable.
- * Drawn under the role's name in a table cell.
+ * Drawn under the role's name.
  */
 function RoleDescription({
   role,
@@ -133,7 +179,7 @@ function RoleDescription({
  * default or a per-member override), never the owner's; a space administrator holds every grant,
  * so there is nothing more to ask.
  */
-function GetMore({ space, orgRole }: { space: Space; orgRole: OrgRole | null }) {
+function GetMore({ space, orgRole }: { space: Space; orgRole: OrgRole }) {
   const { t } = useTranslation("settings");
   const role = space.role;
   const spaceAdmin = role !== null && "preset_role" in role && role.preset_role === "admin";
@@ -153,19 +199,15 @@ function GetMore({ space, orgRole }: { space: Space; orgRole: OrgRole | null }) 
   );
 }
 
-/**
- * The role held in every space the reader can enter, the working one included and marked « ici »
- * unless « Tous les espaces » hides it.
- */
+/** The role held in every space the reader can enter, in listing order; a row opens its rights. */
 function SpacesTable({
   spaces,
-  hereSpaceId,
   catalogueReadable,
+  onOpen,
 }: {
   spaces: Space[];
-  /** The space « ici » names: none in « Tous les espaces » (`useHereSpaceId`). */
-  hereSpaceId: string | null;
   catalogueReadable: boolean;
+  onOpen: (space: Space) => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const title = t("myAccess.spacesTitle");
@@ -174,26 +216,14 @@ function SpacesTable({
       id: "space",
       header: t("table.column.space", { ns: "common" }),
       width: 220,
-      cell: (row) => (
-        <span className="flex min-w-0 items-center gap-1.5">
-          <SpaceName space={row} />
-          {row.id === hereSpaceId && <HereBadge />}
-        </span>
-      ),
+      cell: (row) => <SpaceName space={row} />,
     },
     {
       id: "role",
       header: t("spaceMembers.colRole"),
       width: 320,
       elastic: true,
-      cell: (row) => (
-        <div className="min-w-0 py-1">
-          <p className="text-sm font-medium">
-            {spaceRoleLabel(row.role, t) ?? t("spaceMembers.noRole")}
-          </p>
-          <RoleDescription role={row.role} catalogueReadable={catalogueReadable} />
-        </div>
-      ),
+      cell: (row) => <RoleCell space={row} catalogueReadable={catalogueReadable} />,
     },
   ];
   return (
@@ -204,6 +234,9 @@ function SpacesTable({
         columns={columns}
         rows={spaces}
         rowKey={(row) => row.id}
+        rowAction={onOpen}
+        rowLabel={(row) => t("myAccess.openRights", { space: spaceLabel(row, t) })}
+        empty={<EmptyState message={t("myAccess.noSpaces")} icon={AppWindow} compact />}
       />
     </SettingsGroup>
   );

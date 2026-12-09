@@ -54,6 +54,7 @@ export function useRoleRefusal(
     needed: preset && catalogRoleLabel(preset, t),
     personal: space?.personal ?? false,
     space: space ? spaceLabel(space, t) : null,
+    spaceId: space?.id ?? null,
     elsewhere: overview || spaceId !== workingSpaceId,
     resolved,
     held,

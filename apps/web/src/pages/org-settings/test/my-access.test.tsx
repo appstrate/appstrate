@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it, spyOn } from "bun:test";
+import type { ReactElement } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import { $api, type components } from "../../../api/client.ts";
-import { WorkspaceSettingsMyAccessPage } from "../my-access.tsx";
-import { authStore } from "../../../stores/auth-store.ts";
+import { OrgSettingsMyAccessPage, SpaceRights } from "../my-access.tsx";
 import { orgStore } from "../../../stores/org-store.ts";
-import { spaceStore } from "../../../stores/space-store.ts";
 import { render } from "../../../test/render.tsx";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
@@ -74,23 +73,14 @@ const CUSTOM_ROLE: Role = {
   updatedAt: "2026-12-01T00:00:00Z",
 };
 
-/** The page with `current` as the working space of `org`, the listing holding `spaces`. */
-function renderPage(
+/** A query client holding the org listing, `spaces`, and the role catalogue and vocabulary when given. */
+function seeded(
   org: Org,
-  current: Space,
   spaces: Space[],
   catalogue?: Role[],
   vocabulary?: components["schemas"]["RoleVocabularyGroup"][],
-): string {
+): QueryClient {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
-  const orgSnapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: org.id,
-  });
-  const spaceSnapshot = spyOn(spaceStore, "getInitialState").mockReturnValue({
-    ...spaceStore.getInitialState(),
-    id: current.id,
-  });
   const header = { "X-Org-Id": org.id };
   queryClient.setQueryData(["orgs"], [org]);
   queryClient.setQueryData(
@@ -109,99 +99,144 @@ function renderPage(
       { object: "list", data: vocabulary, hasMore: false },
     );
   }
+  return queryClient;
+}
+
+/** `node` rendered in `org` (the server render reads the org store's initial state). */
+function renderIn(org: Org, node: ReactElement, queryClient: QueryClient) {
+  const orgSnapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
+    ...orgStore.getInitialState(),
+    id: org.id,
+  });
   try {
-    return render(<WorkspaceSettingsMyAccessPage />, { queryClient });
+    return render(node, { queryClient });
   } finally {
     orgSnapshot.mockRestore();
-    spaceSnapshot.mockRestore();
   }
 }
 
+/** The page, the listing holding `spaces`, with no space's rights addressed. */
+function renderPage(org: Org, spaces: Space[], catalogue?: Role[]): string {
+  return renderIn(org, <OrgSettingsMyAccessPage />, seeded(org, spaces, catalogue));
+}
+
+/**
+ * The rights modal's body for `space`. The server render cannot mount `<Modal>` (an addressed
+ * `?space=` would open it): the body is rendered on its own, as the page mounts it. Which space
+ * the address opens is `useUrlModalTarget`'s over the enterable spaces (its own tests, and the
+ * E2E).
+ */
+function renderRights(
+  org: Org,
+  space: Space,
+  catalogue?: Role[],
+  vocabulary?: components["schemas"]["RoleVocabularyGroup"][],
+): string {
+  return renderIn(
+    org,
+    <SpaceRights
+      space={space}
+      orgRole={org.role}
+      orgPermissions={org.permissions}
+      catalogueReadable={org.permissions.includes("roles:read")}
+    />,
+    seeded(org, [space], catalogue, vocabulary),
+  );
+}
+
+const defaultSpace = spaceFixture({
+  id: "spc_default",
+  name: "Default",
+  isDefault: true,
+  // The org half rides on the space's set: it is not the role's to show.
+  permissions: ["agents:read", "agents:run", "runs:read", ...MEMBER_ORG_PERMISSIONS],
+});
+const studio = spaceFixture({
+  id: "spc_studio",
+  name: "Studio",
+  role: { preset_role: "builder", name: "builder" },
+});
+const closed = spaceFixture({
+  id: "spc_closed",
+  name: "Coffre",
+  visibility: "closed",
+  access: "none",
+  role: null,
+});
+const reviewSpace = spaceFixture({
+  id: "spc_review",
+  name: "Revue",
+  role: { custom_role_id: CUSTOM_ROLE.id!, name: CUSTOM_ROLE.name },
+  permissions: ["runs:read-all"],
+});
+
 describe("« Mon accès »", () => {
-  const defaultSpace = spaceFixture({
-    id: "spc_default",
-    name: "Default",
-    isDefault: true,
-    // The org half rides on the space's set: it is not the role's to show.
-    permissions: ["agents:read", "agents:run", "runs:read", ...MEMBER_ORG_PERMISSIONS],
-  });
-  const studio = spaceFixture({
-    id: "spc_studio",
-    name: "Studio",
-    role: { preset_role: "builder", name: "builder" },
-  });
-  const closed = spaceFixture({
-    id: "spc_closed",
-    name: "Coffre",
-    visibility: "closed",
-    access: "none",
-    role: null,
+  const member = orgFixture("member", MEMBER_ORG_PERMISSIONS);
+
+  it("names the org role, then the role in every space the reader can enter, in no working space", () => {
+    const html = renderPage(member, [defaultSpace, studio, closed]);
+    // The org role and what it adds.
+    expect(html).toContain(i18n.t("settings:myAccess.orgRoleTitle"));
+    expect(html).toContain("Membre");
+    expect(html).toContain(i18n.t("settings:myAccess.orgRoleAdds.member"));
+    // Every space the reader can enter, with its role and what it is; a closed one not joined is left out.
+    expect(html).toContain(i18n.t("settings:myAccess.spacesTitle"));
+    expect(html).toContain("Default");
+    expect(html).toContain("Opérateur");
+    expect(html).toContain(i18n.t("settings:roles.presetDesc.operator"));
+    expect(html).toContain("Studio");
+    expect(html).toContain("Créateur");
+    expect(html).toContain(i18n.t("settings:roles.presetDesc.builder"));
+    expect(html).not.toContain("Coffre");
+    // No space is « ici », and no space's rights are drawn on the page itself.
+    expect(html).not.toContain(`>${i18n.t("settings:reach.here")}<`);
+    expect(html).not.toContain("Vos droits dans");
+    // Each row opens that space's rights.
+    expect(html).toContain('aria-label="Voir vos droits dans Default"');
+    expect(html).toContain('aria-label="Voir vos droits dans Studio"');
   });
 
-  it("names a preset role, says what it is, what it allows and whom to ask", () => {
-    const html = renderPage(orgFixture("member", MEMBER_ORG_PERMISSIONS), defaultSpace, [
-      defaultSpace,
-      studio,
-      closed,
-    ]);
-    expect(html).toContain(i18n.t("settings:myAccess.spacesTitle"));
-    expect(html).toContain("Vos droits dans Default");
+  it("says so when the reader can enter no space", () => {
+    const html = renderPage(member, [closed]);
+    expect(html).toContain(i18n.t("settings:myAccess.orgRoleTitle"));
+    expect(html).toContain(i18n.t("settings:myAccess.noSpaces"));
+    expect(html).not.toContain("Coffre");
+  });
+
+  it("names a custom role in its row and gives its catalogue description", () => {
+    const html = renderPage(member, [reviewSpace], [CUSTOM_ROLE]);
+    expect(html).toContain("Relecteur");
+    expect(html).toContain("Relit les runs de l'équipe.");
+  });
+
+  it("draws a guest's custom role without the catalogue it may not read", () => {
+    const guest = orgFixture("guest", GUEST_ORG_PERMISSIONS);
+    // The catalogue is cached, as if some other page had read it: the guest's page must not use it.
+    const html = renderPage(guest, [reviewSpace], [CUSTOM_ROLE]);
+    expect(html).toContain("Relecteur");
+    expect(html).not.toContain("Relit les runs de l'équipe.");
+    expect(html).toContain("Invité");
+    expect(html).toContain(i18n.t("settings:myAccess.orgRoleAdds.guest"));
+  });
+});
+
+describe("« Vos droits dans … »", () => {
+  const member = orgFixture("member", MEMBER_ORG_PERMISSIONS);
+
+  it("names a preset role, says what it is and whom to ask, the matrix waiting for its vocabulary", () => {
+    const html = renderRights(member, defaultSpace);
     expect(html).toContain("Opérateur");
     expect(html).toContain(i18n.t("settings:roles.presetDesc.operator"));
     expect(html).toContain("Pour obtenir davantage, demandez à un administrateur de l'espace.");
     // The vocabulary is readable and not read yet: the matrix waits, drawing no row of the held set.
     expect(html).toContain('aria-busy="true"');
     expect(html).not.toContain(i18n.t("settings:permissions.label.agents.run"));
-    // The org role and what it adds.
-    expect(html).toContain("Membre");
-    expect(html).toContain(i18n.t("settings:myAccess.orgRoleAdds.member"));
-    // Every space the reader can enter, the current one marked; a closed one not joined is left out.
-    expect(html).toContain("Default");
-    expect(html.split(`>${i18n.t("settings:reach.here")}<`).length - 1).toBe(1);
-    expect(html).toContain("Studio");
-    expect(html).toContain("Créateur");
-    expect(html).not.toContain("Coffre");
-  });
-
-  it("marks no space « ici » in « Tous les espaces », still naming the working space's rights", () => {
-    // A signed-in reader with no choice kept opens on the overview, offered by two listing spaces.
-    const listing = { ...studio, permissions: ["agents:read"] };
-    // The server render reads each store's initial state.
-    const authSnapshot = spyOn(authStore, "getInitialState").mockReturnValue({
-      ...authStore.getInitialState(),
-      user: { id: "usr_access" } as never,
-    });
-    try {
-      const html = renderPage(orgFixture("member", MEMBER_ORG_PERMISSIONS), defaultSpace, [
-        defaultSpace,
-        listing,
-      ]);
-      expect(html).toContain(i18n.t("settings:myAccess.spacesTitle"));
-      expect(html).not.toContain(`>${i18n.t("settings:reach.here")}<`);
-      expect(html).toContain("Vos droits dans Default");
-    } finally {
-      authSnapshot.mockRestore();
-    }
   });
 
   it("names a custom role and gives its catalogue description", () => {
-    const custom = spaceFixture({
-      id: "spc_review",
-      name: "Revue",
-      role: { custom_role_id: CUSTOM_ROLE.id!, name: CUSTOM_ROLE.name },
-      permissions: ["runs:read-all"],
-    });
-    const html = renderPage(
-      orgFixture("member", MEMBER_ORG_PERMISSIONS),
-      custom,
-      [custom],
-      [CUSTOM_ROLE],
-    );
+    const html = renderRights(member, reviewSpace, [CUSTOM_ROLE]);
     expect(html).toContain("Relecteur");
     expect(html).toContain("Relit les runs de l'équipe.");
-    // The role's description sits in the table row, and the only space is marked current.
-    expect(html).toContain(i18n.t("settings:myAccess.spacesTitle"));
-    expect(html.split(`>${i18n.t("settings:reach.here")}<`).length - 1).toBe(1);
   });
 
   it("says the personal space's role is the organization's to set, never claims admin", () => {
@@ -212,11 +247,7 @@ describe("« Mon accès »", () => {
       visibility: "private",
       role: { preset_role: "builder", name: "builder" },
     });
-    const html = renderPage(orgFixture("member", MEMBER_ORG_PERMISSIONS), personal, [
-      personal,
-      defaultSpace,
-    ]);
-    expect(html).toContain("Vos droits dans Mon espace");
+    const html = renderRights(member, personal);
     expect(html).toContain("Créateur");
     expect(html).toContain(
       "Ce rôle est fixé par l'organisation : demandez à un administrateur de l'organisation.",
@@ -232,30 +263,17 @@ describe("« Mon accès »", () => {
       visibility: "private",
       role: { preset_role: "admin", name: "admin" },
     });
-    const html = renderPage(orgFixture("member", MEMBER_ORG_PERMISSIONS), personal, [personal]);
+    const html = renderRights(member, personal);
     expect(html).toContain("Administrateur de l'espace");
     expect(html).toContain("Ce rôle est fixé par l'organisation.");
     expect(html).not.toContain("demandez à un administrateur");
   });
 
-  it("draws a guest's custom role without the catalogue it may not read", () => {
-    const custom = spaceFixture({
-      id: "spc_review",
-      name: "Revue",
-      role: { custom_role_id: CUSTOM_ROLE.id!, name: CUSTOM_ROLE.name },
-      permissions: ["runs:read-all", ...GUEST_ORG_PERMISSIONS],
-    });
-    // The catalogue is cached, as if some other page had read it: the guest's page must not use it.
-    const html = renderPage(
-      orgFixture("guest", GUEST_ORG_PERMISSIONS),
-      custom,
-      [custom],
-      [CUSTOM_ROLE],
-    );
+  it("draws a guest's held set without the catalogue or the vocabulary it may not read", () => {
+    const custom = { ...reviewSpace, permissions: ["runs:read-all", ...GUEST_ORG_PERMISSIONS] };
+    const html = renderRights(orgFixture("guest", GUEST_ORG_PERMISSIONS), custom, [CUSTOM_ROLE]);
     expect(html).toContain("Relecteur");
     expect(html).not.toContain("Relit les runs de l'équipe.");
-    expect(html).toContain("Invité");
-    expect(html).toContain(i18n.t("settings:myAccess.orgRoleAdds.guest"));
     // The held set, in the matrix's own words and groups, less the org half the org listing names.
     expect(html).toContain(i18n.t("settings:permissions.resource.runs"));
     expect(html).toContain(i18n.t("settings:permissions.label.runs.read-all"));
@@ -280,7 +298,7 @@ describe("« Mon accès »", () => {
     });
     for (const orgRole of ["owner", "admin"] as const) {
       for (const space of [team, personal]) {
-        const html = renderPage(orgFixture(orgRole, MEMBER_ORG_PERMISSIONS), space, [space]);
+        const html = renderRights(orgFixture(orgRole, MEMBER_ORG_PERMISSIONS), space);
         expect(html).toContain("Administrateur de l'espace");
         expect(html).toContain("Ce rôle vous vient de votre rôle dans l'organisation.");
         expect(html).not.toContain("demandez à un administrateur");
@@ -294,16 +312,15 @@ describe("« Mon accès »", () => {
       name: "Equipe",
       role: { preset_role: "admin", name: "admin" },
     });
-    const html = renderPage(orgFixture("member", MEMBER_ORG_PERMISSIONS), admin, [admin]);
+    const html = renderRights(member, admin);
     expect(html).toContain("Administrateur de l'espace");
     expect(html).not.toContain("Pour obtenir davantage");
   });
 
   it("lists the whole vocabulary when it is readable, marking what the role does not hold", () => {
-    const html = renderPage(
-      orgFixture("member", MEMBER_ORG_PERMISSIONS),
+    const html = renderRights(
+      member,
       defaultSpace,
-      [defaultSpace],
       [CUSTOM_ROLE],
       [
         {

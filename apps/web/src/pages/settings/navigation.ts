@@ -90,6 +90,9 @@ export function visibleSettingsSections(
         entry("/org-settings/oauth", KeyRound, "orgSettings.tabOauth"),
         entry("/org-settings/access-grants", Laptop, "orgSettings.tabAccessGrants"),
         entry("/org-settings/billing", CreditCard, "billing.tabTitle"),
+        // Every member's own role in the organization and its spaces: last, so the scope's index
+        // still opens on the first page the caller administers.
+        entry(MY_ACCESS_PATH, IdCard, "myAccess.tabTitle"),
       ],
     },
     {
@@ -103,9 +106,6 @@ export function visibleSettingsSections(
         // The people who sign in to the space's applications without being members of the
         // organization: their accounts, OAuth clients and sign-in methods, one tab each.
         tabbed("/workspace-settings/end-users", UserRound, "endUsers.title"),
-        // Every member's own role and rights here: last, so a scope's index still opens on
-        // the first page the caller administers.
-        entry(MY_ACCESS_PATH, IdCard, "myAccess.tabTitle"),
       ],
     },
     {

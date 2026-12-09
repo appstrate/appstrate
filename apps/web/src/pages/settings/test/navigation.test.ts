@@ -66,6 +66,7 @@ describe("unified settings navigation", () => {
       "/org-settings/spaces",
       "/org-settings/models",
       "/org-settings/proxies",
+      "/org-settings/my-access",
     ]);
 
     const member = orgEntries(
@@ -75,6 +76,7 @@ describe("unified settings navigation", () => {
       "/org-settings/general",
       "/org-settings/members",
       "/org-settings/roles",
+      "/org-settings/my-access",
     ]);
   });
 
@@ -151,21 +153,30 @@ describe("my access entry", () => {
   const OPERATOR = ["agents:read", "agents:run", "runs:read", "files:read", "schedules:read"];
   const VIEWER = ["agents:read", "runs:read", "files:read", "schedules:read"];
 
-  it("is listed to every member, whatever their role, in a team or a personal space", () => {
-    for (const granted of [[], OPERATOR, VIEWER, SPACE_ADMIN]) {
-      expect(destinations(NO_FEATURES, granted)).toContain("/workspace-settings/my-access");
-      expect(destinations(NO_FEATURES, granted, true)).toContain("/workspace-settings/my-access");
+  it("is listed to every member, guest included, whatever their role in the space", () => {
+    for (const granted of [[], GUEST, OPERATOR, VIEWER, SPACE_ADMIN]) {
+      expect(destinations(NO_FEATURES, granted)).toContain("/org-settings/my-access");
+      expect(destinations(NO_FEATURES, granted, true)).toContain("/org-settings/my-access");
     }
   });
 
-  it("is the workspace scope's only entry for an operator or a viewer", () => {
+  it("is the organization scope's last entry, so its index opens on what the caller administers", () => {
+    const organization = sectionsFor(ALL_FEATURES, GUEST).find(
+      (section) => section.scope === "organization",
+    );
+    const items = organization?.items ?? [];
+    expect(items[items.length - 1]?.to).toBe("/org-settings/my-access");
+    expect(firstSettingsPath(sectionsFor(ALL_FEATURES, GUEST), "organization")).toBe(
+      "/org-settings/general",
+    );
+  });
+
+  it("leaves no workspace entry to an operator or a viewer: the rail drops the scope", () => {
     for (const granted of [OPERATOR, VIEWER]) {
-      const workspace = sectionsFor(ALL_FEATURES, granted).find(
-        (section) => section.scope === "workspace",
-      );
-      expect(workspace?.items.map((item): string => item.to)).toEqual([
-        "/workspace-settings/my-access",
-      ]);
+      const sections = sectionsFor(ALL_FEATURES, granted);
+      expect(sections.map((section) => section.scope)).not.toContain("workspace");
+      // Its index then opens its General page, whose gate says why it is refused.
+      expect(firstSettingsPath(sections, "workspace")).toBe("/workspace-settings/general");
     }
   });
 });
@@ -187,7 +198,6 @@ describe("end users entry", () => {
       "orgSettings.tabApiKeys",
       "webhooks.pageTitle",
       "endUsers.title",
-      "myAccess.tabTitle",
     ]);
     expect(endUsers(SPACE_ADMIN)).toMatchObject({
       to: "/workspace-settings/end-users",
@@ -252,11 +262,6 @@ describe("settings index", () => {
     // The first entry the scope lists, not its General page.
     const reader = sectionsFor(ALL_FEATURES, ["api-keys:read"]);
     expect(firstSettingsPath(reader, "workspace")).toBe("/workspace-settings/api-keys");
-  });
-
-  it("opens a member who administers nothing in the space on their own access", () => {
-    const guest = sectionsFor(ALL_FEATURES, GUEST);
-    expect(firstSettingsPath(guest, "workspace")).toBe("/workspace-settings/my-access");
   });
 
   it("stays in its scope when the scope lists nothing: its General page says why", () => {

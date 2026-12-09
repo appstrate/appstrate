@@ -15,7 +15,7 @@ import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
 import { useRoleRefusal } from "../hooks/use-role-refusal";
-import { blamesRole, MY_ACCESS_PATH, pointsToMyAccess, roleRefusalText } from "../lib/role-refusal";
+import { blamesRole, myAccessPath, roleRefusalText } from "../lib/role-refusal";
 
 const NO_NEEDS: readonly string[] = [];
 
@@ -29,19 +29,19 @@ interface RoleRefusalAsk {
   then?: string;
 }
 
-/** « Voir mon accès », the action beside a refusal that `pointsToMyAccess`. */
-export function MyAccessLink() {
+/** « Voir mon accès », the action beside a refusal that `blamesRole`: the refusing space's rights. */
+export function MyAccessLink({ spaceId }: { spaceId: string | null }) {
   const { t } = useTranslation();
   return (
-    <Button variant="outline" size="sm" render={<Link to={MY_ACCESS_PATH} />}>
+    <Button variant="outline" size="sm" render={<Link to={myAccessPath(spaceId)} />}>
       {t("common:roleRefusal.seeMyAccess")}
     </Button>
   );
 }
 
 /**
- * `refusal` says it in the one form of a role refusal (`roleRefusalText`), with a link to « Mon
- * accès » when the space is the working one; `children` says a limit that names no role, and
+ * `refusal` says it in the one form of a role refusal (`roleRefusalText`), with a link to the
+ * refusing space's rights in « Mon accès »; `children` says a limit that names no role, and
  * stands in for `refusal` (its `then` too) when the role is unknown or holds the permission
  * (another cause).
  */
@@ -65,7 +65,7 @@ export function RoleLimitNotice({
       role="note"
       icon={Lock}
       className={className}
-      action={said && pointsToMyAccess(facts) && <MyAccessLink />}
+      action={said && blamesRole(facts) && <MyAccessLink spaceId={facts.spaceId} />}
     >
       <AlertDescription className="text-muted-foreground">
         {refusal && said ? roleRefusalText(t, refusal.refusal, facts, refusal.then) : children}

@@ -185,14 +185,14 @@ describe("routeVerdict", () => {
     for (const path of open) expect(routeVerdict(path, none, true, {}, false)).toBe("granted");
   });
 
-  it("opens « Mon accès » to every member of the space, personal space and no Studio included", () => {
+  it("opens « Mon accès » to every org role, guest included, whatever the space and its Studio", () => {
     const operator = studio("agents:read", "agents:run", "runs:read");
     const viewer = studio("agents:read", "runs:read");
     for (const can of [none, operator, viewer]) {
       for (const inPersonalSpace of [false, true]) {
         for (const showsStudio of [false, true]) {
           expect(
-            routeVerdict("/workspace-settings/my-access", can, showsStudio, {}, inPersonalSpace),
+            routeVerdict("/org-settings/my-access", can, showsStudio, {}, inPersonalSpace),
           ).toBe("granted");
         }
       }

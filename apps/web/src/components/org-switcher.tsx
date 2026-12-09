@@ -33,7 +33,6 @@ import {
 } from "../hooks/use-invitations";
 import { useViewer } from "../hooks/use-viewer";
 import { useOverviewMode } from "../hooks/use-overview-mode";
-import { usePageSpace } from "../hooks/use-page-space";
 import { useContextNames } from "../hooks/use-context-names";
 import { routeOf } from "../lib/route-match";
 import { holdsOverview, isSpaceEnterable, overviewOffered } from "../lib/space-lists";
@@ -287,7 +286,6 @@ export function OrgSwitcher() {
   const { isMobile, setOpenMobile } = useSidebar();
   const canCreateOrg = useCanCreateOrg();
   const overview = useOverviewMode();
-  const pageSpace = usePageSpace().space;
   const invitationCount = usePendingInvitationCount();
   const { pathname } = useLocation();
   const navigate = useNavigate();
@@ -299,10 +297,8 @@ export function OrgSwitcher() {
     contextLabel: currentContextLabel,
     names: contextNames,
   } = useContextNames();
-  // « Mon accès » speaks of the working space, or in « Tous les espaces » of the one the page is on
-  // (none when it has none). The trigger's role is the working space's alone: beside « Tous les
-  // espaces » it would read as a role over all of them.
-  const accessSpace = currentSpace ?? pageSpace;
+  // The trigger's role is the working space's alone: beside « Tous les espaces » it would read as a
+  // role over all of them.
   const accessRole = currentSpace?.role && spaceRoleLabel(currentSpace.role, t);
   const closeSwitcherAndSidebar = () => {
     setOpen(false);
@@ -618,23 +614,18 @@ export function OrgSwitcher() {
                   })}
                 </div>
               )}
-              {accessSpace && (
-                <FooterRow
-                  to={MY_ACCESS_PATH}
-                  icon={IdCard}
-                  label={t("switcher.myAccess")}
-                  onNavigate={closeSwitcherAndSidebar}
-                  onPick={settingsPick(MY_ACCESS_PATH, {
-                    orgId: currentOrg.id,
-                    spaceId: accessSpace.id,
-                  })}
-                />
-              )}
+              {/* The current organization's own settings page: its link opens it as is. */}
+              <FooterRow
+                to={MY_ACCESS_PATH}
+                icon={IdCard}
+                label={t("switcher.myAccess")}
+                onNavigate={closeSwitcherAndSidebar}
+              />
               {/* Adding a workspace happens in the current organization's settings. Creating is
                   `spaces:write`, an organization-level permission the org listing carries. */}
               {maySpaceWrite && (
                 <FooterRow
-                  divider={!accessSpace}
+                  divider={false}
                   to={NEW_SPACE_ADDRESS}
                   label={t("spaces.create", { ns: "settings" })}
                   onNavigate={closeSwitcherAndSidebar}

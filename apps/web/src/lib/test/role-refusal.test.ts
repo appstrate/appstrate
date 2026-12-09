@@ -3,6 +3,9 @@
 import { beforeAll, describe, expect, it } from "bun:test";
 import i18n, { i18nReady } from "../../i18n";
 import {
+  blamesRole,
+  MY_ACCESS_PATH,
+  myAccessPath,
   needPermissions,
   roleRefusalText,
   roleRefusedClause,
@@ -23,10 +26,27 @@ const facts = (over: Partial<RoleRefusalFacts>): RoleRefusalFacts => ({
   needed: null,
   personal: false,
   space: "Default",
+  spaceId: "spc_default",
   elsewhere: false,
   resolved: true,
   held: false,
   ...over,
+});
+
+describe("« Mon accès » from a refusal", () => {
+  it("opens the refusing space's rights, or the bare page when no space is named", () => {
+    expect(MY_ACCESS_PATH).toBe("/org-settings/my-access");
+    expect(myAccessPath("spc_default")).toBe("/org-settings/my-access?space=spc_default");
+    expect(myAccessPath("spc a&b")).toBe("/org-settings/my-access?space=spc+a%26b");
+    expect(myAccessPath(null)).toBe("/org-settings/my-access");
+  });
+
+  it("is where a refusal of a known role points, in the working space or another one", () => {
+    expect(blamesRole(facts({}))).toBe(true);
+    expect(blamesRole(facts({ elsewhere: true }))).toBe(true);
+    expect(blamesRole(facts({ held: true }))).toBe(false);
+    expect(blamesRole(facts({ resolved: false, space: null, spaceId: null }))).toBe(false);
+  });
 });
 
 describe("roleRefusalText", () => {

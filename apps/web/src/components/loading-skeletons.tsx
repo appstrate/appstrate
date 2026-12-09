@@ -771,10 +771,7 @@ export function SettingsTableSkeleton({
   );
 }
 
-/**
- * Settings › Mon accès: the role in the space (name, description, who to ask), the organization
- * role, the other spaces' table, then the permission matrix in its card.
- */
+/** Settings › Mon accès: the organization role, then the table of the role in each space. */
 export function MyAccessSkeleton() {
   const heading = <SkeletonLine className="mb-4 w-48 text-base font-semibold" />;
   const name = <SkeletonLine className="w-32 text-sm" />;
@@ -790,16 +787,11 @@ export function MyAccessSkeleton() {
         {heading}
         <TableBlocks framed={false} />
       </div>
-      <div className="mb-8">
-        {heading}
-        <SkeletonLine className="mb-4 w-96 max-w-full text-sm leading-relaxed" />
-        <TableBlocks framed />
-      </div>
     </Waiting>
   );
 }
 
-/** « Mon accès »'s matrix card alone, as `MyAccessSkeleton` draws it, while its vocabulary loads. */
+/** « Mon accès »'s permission matrix, in a space's rights modal, while its vocabulary loads. */
 export function PermissionMatrixSkeleton() {
   return (
     <Waiting>
