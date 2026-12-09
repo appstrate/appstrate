@@ -490,7 +490,8 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   member list would show the owner: nothing ties a person of one space to a person of another, so
   a total over several spaces is exact only when everyone is named or one space is reached, and
   otherwise an upper bound, « Jusqu'à N personnes ». In the popover each space says whom it holds
-  besides the owner (« N autres membres », « Tous les membres de l'organisation »), and
+  besides the owner, named as far as the owner may see them (« Alice, Bob et 2 autres »), else
+  counted (« N autres membres »), or « Tous les membres de l'organisation », and
   `AudienceLine`, under the list, says whom the DRAFT reaches and names the first of them; the
   narrowing confirmation adds who loses it (`audienceLeaving`), naming them only when that is
   certain. The audience is read when the popover opens, or at once for a connection shared

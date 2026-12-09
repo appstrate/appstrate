@@ -110,15 +110,19 @@ export function audienceNames(
   return new Intl.ListFormat(lng, { style: "long", type: "conjunction" }).format(items);
 }
 
-/** One row's line in the picker: the whole organization, or how many others reach the space. */
-export function spaceAudienceText(t: TFunction, space: AudienceSpace): string {
+/**
+ * One row's line in the picker: the whole organization, or whom the space holds besides the
+ * owner, named as far as the owner may see them (« Alice, Bob et 2 autres »), else counted.
+ */
+export function spaceAudienceText(t: TFunction, lng: string, space: AudienceSpace): string {
   if (space.open) return t("integration.connection.audience.spaceOpen", { ns: "settings" });
   if (!space.member_count)
     return t("integration.connection.audience.spaceEmpty", { ns: "settings" });
-  return t("integration.connection.audience.spaceMembers", {
-    ns: "settings",
-    count: space.member_count,
-  });
+  const one = { named: space.people, total: space.member_count, exact: true, wholeOrg: false };
+  return (
+    audienceNames(t, lng, one, 2) ??
+    t("integration.connection.audience.spaceMembers", { ns: "settings", count: space.member_count })
+  );
 }
 
 /** What a narrowing confirmation adds: who loses the connection, named when that is certain. */

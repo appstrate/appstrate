@@ -321,10 +321,10 @@ describe("ConnectionAccessForm — the people the draft reaches", () => {
       />,
     );
 
-  it("says who each space holds, the whole organization for an open one", () => {
+  it("names who each space holds, the whole organization for an open one", () => {
     const out = html({ all_team_spaces: false, space_ids: [] }, AUDIENCE);
     expect(out).toContain("Tous les membres de l'organisation");
-    expect(out).toContain("3 autres membres");
+    expect(out).toContain("Alice, Bob et 1 autre");
   });
 
   it("counts the draft's people once and names those the owner may see", () => {

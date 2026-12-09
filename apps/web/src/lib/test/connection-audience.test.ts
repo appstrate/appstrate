@@ -133,11 +133,20 @@ describe("the words", () => {
     );
   });
 
-  it("says each space's people", () => {
-    const [general, design] = audience.spaces;
-    expect(spaceAudienceText(t, general!)).toBe("Tous les membres de l'organisation");
-    expect(spaceAudienceText(t, design!)).toBe("2 autres membres");
-    expect(spaceAudienceText(t, { ...design!, member_count: 0, people: [] })).toBe(
+  it("says each space's people: named as far as the owner sees them, else counted", () => {
+    const [general, design, finance, ops] = audience.spaces;
+    expect(spaceAudienceText(t, "fr", general!)).toBe("Tous les membres de l'organisation");
+    expect(spaceAudienceText(t, "fr", design!)).toBe("Alice et Bob");
+    expect(spaceAudienceText(t, "fr", finance!)).toBe("Alice et 1 autre");
+    expect(spaceAudienceText(t, "fr", ops!)).toBe("3 autres membres");
+    expect(
+      spaceAudienceText(t, "fr", {
+        ...ops!,
+        member_count: 4,
+        people: [alice, bob, { id: "u_carol", name: "Carol" }],
+      }),
+    ).toBe("Alice, Bob et 2 autres");
+    expect(spaceAudienceText(t, "fr", { ...design!, member_count: 0, people: [] })).toBe(
       "Aucun autre membre",
     );
   });

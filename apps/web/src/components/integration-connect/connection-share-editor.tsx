@@ -294,7 +294,8 @@ export function ConnectionAccessForm({
   /** The people each space holds; absent while it is read, when the form says nothing of them. */
   audience?: ConnectionAudience;
 }) {
-  const { t } = useTranslation(["settings", "common"]);
+  const { t, i18n } = useTranslation(["settings", "common"]);
+  const lng = i18n.resolvedLanguage ?? i18n.language;
   // A stored share stays editable: withdrawing it, or keeping it, adds nothing.
   const refusedOf = (spaceId: string) =>
     !shareableSpaceIds.includes(spaceId) && !stored.space_ids.includes(spaceId);
@@ -315,7 +316,7 @@ export function ConnectionAccessForm({
             const refused = !draft.all_team_spaces && refusedOf(space.id);
             const people = audience?.spaces.find((entry) => entry.id === space.id);
             const lines = [
-              people && spaceAudienceText(t, people),
+              people && spaceAudienceText(t, lng, people),
               refused && t("integration.connection.share.notShareable"),
             ].filter((line): line is string => !!line);
             return {
