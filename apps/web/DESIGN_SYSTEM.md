@@ -376,7 +376,11 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   « Hériter de l’organisation (X) », X being the organization's choice for the package, else its
   default (`inheritOptionLabel`, `lib/setting-level.ts`, the one source of the wording); a space's
   empty input reads the organization's value as its placeholder, and a block the organization
-  set reads « Imposé par l’organisation », disabled.
+  set reads « Imposé par l’organisation », disabled. Overriding shows as one quiet note under the
+  setting (`levelNote`, same file): in « Tous les espaces » the spaces keeping their own value
+  (« Ventes garde sa propre valeur »; for the connection block, only while the organization does
+  not block), and in a space setting its own the value it would inherit (« Organisation : X »),
+  only when it differs. Under an input it shares the line with the author's default, cascade order.
 - **An auth's default OAuth client** (`DefaultClientField`,
   `integration-detail/default-client-field.tsx`): two select fields above the clients table,
   applied at once with `SaveFeedback`. The space's (« Client par défaut de cet espace »: its own

@@ -1349,6 +1349,8 @@
   "integration.admin.creation.members": "All workspace members",
   "integration.admin.creation.organization": "Set by the organization",
   "integration.admin.creation.organizationHint": "The organization keeps creating connections to its administrators in every space: this space cannot open it to its members.",
+  "integration.admin.creation.blockedBySpaces_one": "{{names}} already restricts creation to its administrators",
+  "integration.admin.creation.blockedBySpaces_other": "{{names}} already restrict creation to their administrators",
   "integration.admin.usage.choice": "User-selected connection",
   "integration.admin.usage.default": "Default connection + user-selected connection",
   "integration.admin.usage.forced": "Connection enforced for users",

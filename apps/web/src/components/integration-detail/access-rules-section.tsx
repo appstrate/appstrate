@@ -5,7 +5,12 @@ import { useTranslation } from "react-i18next";
 import { OptionSelect } from "@/components/app-ui/option-select";
 import { SaveFeedback } from "../settings/save-feedback";
 import { useUpdateIntegrationSettings } from "../../hooks/use-integrations";
-import { useSettingLevel, useUpdateOrgPackageSettings } from "../../hooks/use-org-package-settings";
+import {
+  useOrgPackageSettings,
+  useSettingLevel,
+  useUpdateOrgPackageSettings,
+} from "../../hooks/use-org-package-settings";
+import { overridingSpacesNote, spacesBlockingOnTheirOwn } from "../../lib/setting-level";
 import { OrgDefaultSection } from "./org-default-section";
 import { PinManagementSection } from "./pin-management-section";
 
@@ -89,7 +94,10 @@ function SpaceBlockToggle({
   );
 }
 
-/** The organization's block, read as text without `org-integrations:configure`. */
+/**
+ * The organization's block, read as text without `org-integrations:configure`. While it does not
+ * block, a note names the spaces blocking on their own.
+ */
 function OrgBlockToggle({
   packageId,
   blocked,
@@ -99,16 +107,23 @@ function OrgBlockToggle({
   blocked: boolean;
   canWrite: boolean;
 }) {
+  const { t, i18n } = useTranslation("settings");
   const update = useUpdateOrgPackageSettings(packageId, "integration");
+  const settings = useOrgPackageSettings(packageId);
   const shown = update.isPending
     ? (update.variables?.body.block_user_connections ?? blocked)
     : blocked;
+  const spaces = spacesBlockingOnTheirOwn(
+    shown,
+    settings.data?.overrides.block_user_connections ?? [],
+  );
   return (
     <BlockUserConnectionsField
       blocked={shown}
       imposed={false}
       canWrite={canWrite}
       mutation={update}
+      note={overridingSpacesNote(t, i18n.language, spaces, "block")}
       onChange={(next) => update.set({ block_user_connections: next })}
     />
   );
@@ -119,12 +134,14 @@ function BlockUserConnectionsField({
   imposed,
   canWrite,
   mutation,
+  note,
   onChange,
 }: {
   blocked: boolean;
   /** The organization blocks them: the space's own choice no longer counts. */
   imposed: boolean;
   canWrite: boolean;
+  note?: string | null;
   mutation: { isPending: boolean; isSuccess: boolean; isError: boolean };
   onChange: (blocked: boolean) => void;
 }) {
@@ -136,6 +153,11 @@ function BlockUserConnectionsField({
         label: t(`integration.admin.creation.${value}`),
       }));
   const value = imposed ? "organization" : blocked ? "admins" : "members";
+  const noteLine = note && (
+    <p className="text-muted-foreground mt-1.5 text-xs" data-testid="block-user-connections-note">
+      {note}
+    </p>
+  );
   return (
     <div className="grid gap-6 md:grid-cols-2" data-testid="block-user-connections-section">
       <div className="min-w-0">
@@ -158,6 +180,7 @@ function BlockUserConnectionsField({
                 {t("integration.admin.creation.organizationHint")}
               </p>
             )}
+            {noteLine}
             <div className="mt-1.5">
               <SaveFeedback
                 pending={mutation.isPending}
@@ -175,6 +198,7 @@ function BlockUserConnectionsField({
             {options.find((option) => option.value === value)?.label}
           </p>
         )}
+        {!canWrite && noteLine}
       </div>
     </div>
   );

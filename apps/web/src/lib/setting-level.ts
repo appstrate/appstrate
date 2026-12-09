@@ -21,13 +21,82 @@ export function inheritOptionLabel(
   level: SettingLevel,
   inherited: string | null,
 ): string {
-  const name = inherited ?? t("detail.configuration.inheritNothing", { ns: "agents" });
   return t(
     level === "space"
       ? "detail.configuration.inheritOrganization"
       : "detail.configuration.inheritDefault",
-    { ns: "agents", name },
+    { ns: "agents", name: inheritedName(t, inherited) },
   );
+}
+
+function inheritedName(t: TFunction, inherited: string | null): string {
+  return inherited ?? t("detail.configuration.inheritNothing", { ns: "agents" });
+}
+
+/** A space the caller may see, as the organization's settings read names it. */
+export interface NamedSpace {
+  id: string;
+  name: string;
+}
+
+/**
+ * Under a setting of the organization's level, the spaces keeping their own value
+ * (« Ventes et Marketing gardent leur propre valeur »), or their own block of members'
+ * connections. Null when no space does.
+ */
+export function overridingSpacesNote(
+  t: TFunction,
+  language: string,
+  spaces: readonly NamedSpace[],
+  setting: "value" | "block",
+): string | null {
+  if (spaces.length === 0) return null;
+  const names = new Intl.ListFormat(language, { style: "long", type: "conjunction" }).format(
+    spaces.map((space) => space.name),
+  );
+  return setting === "value"
+    ? t("detail.configuration.keptBySpaces", { ns: "agents", count: spaces.length, names })
+    : t("integration.admin.creation.blockedBySpaces", {
+        ns: "settings",
+        count: spaces.length,
+        names,
+      });
+}
+
+/** The spaces whose own block still counts: none once the organization blocks in every space. */
+export function spacesBlockingOnTheirOwn(
+  organizationBlocks: boolean,
+  spaces: readonly NamedSpace[],
+): readonly NamedSpace[] {
+  return organizationBlocks ? [] : spaces;
+}
+
+/**
+ * The quiet note under a setting: at the organization's level, the spaces keeping their own value;
+ * in a space setting its own, « Organisation : X », X what it would inherit (`inheritedLabel`, as
+ * its inherit option names it), only when that differs from its own. `inherited` undefined: the
+ * organization holds nothing to name.
+ */
+export function levelNote<T>(
+  t: TFunction,
+  language: string,
+  level: SettingLevel,
+  setting: {
+    overriding: readonly NamedSpace[];
+    own: T | null | undefined;
+    inherited: T | null | undefined;
+    inheritedLabel: string | null;
+    same?: (a: T, b: T | null) => boolean;
+  },
+): string | null {
+  if (level === "organization")
+    return overridingSpacesNote(t, language, setting.overriding, "value");
+  const { own, inherited, same = (a, b) => a === b } = setting;
+  if (own == null || inherited === undefined || same(own, inherited)) return null;
+  return t("detail.configuration.organizationValue", {
+    ns: "agents",
+    name: inheritedName(t, setting.inheritedLabel),
+  });
 }
 
 /**

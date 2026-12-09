@@ -5,7 +5,8 @@
  * `block_user_connections` switch alone (an enforced space default does not lock it), beside the
  * permission sets, the space default and the per-agent exceptions. A block the organization set
  * holds in the space; in « Tous les espaces » the switch is the organization's, and the default
- * and the exceptions are only said to be set in each space.
+ * and the exceptions are only said to be set in each space, with a note naming the spaces that
+ * block on their own while the organization does not.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -34,7 +35,14 @@ function renderSection(
     overview = false,
     blockedByOrganization = false,
     permissions = ["integrations:read", "integrations:configure"],
-  }: { overview?: boolean; blockedByOrganization?: boolean; permissions?: string[] } = {},
+    blockingSpaces = [],
+  }: {
+    overview?: boolean;
+    blockedByOrganization?: boolean;
+    permissions?: string[];
+    /** The organization read's spaces blocking on their own. */
+    blockingSpaces?: { id: string; name: string }[];
+  } = {},
 ): string {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
   const space = (id: string, isDefault: boolean) => ({
@@ -71,6 +79,30 @@ function renderSection(
       },
     }).queryKey,
     { integration_id: INTEGRATION, connection_ids: ["conn_1"], enforce: true },
+  );
+  queryClient.setQueryData(
+    $api.queryOptions("get", "/api/org-packages/{scope}/{name}/settings", {
+      params: {
+        path: { scope: "@acme", name: "gmail" },
+        header: { "X-Org-Id": ORG_ID },
+      },
+    }).queryKey,
+    {
+      packageId: INTEGRATION,
+      modelId: null,
+      generation_config: null,
+      proxyId: null,
+      run_size: null,
+      values: {},
+      block_user_connections: blockedByOrganization,
+      overrides: {
+        model: [],
+        proxy: [],
+        run_size: [],
+        block_user_connections: blockingSpaces,
+        values: {},
+      },
+    },
   );
   return renderInSpace(
     <AccessRulesSection
@@ -150,5 +182,40 @@ describe("the connection rules of each space", () => {
     expect(html).toContain(t("integration.config.connectionRulesPerSpace"));
     expect(html).not.toContain('data-testid="org-default-section"');
     expect(html).not.toContain('data-testid="pin-management-section"');
+  });
+});
+
+describe("the spaces blocking on their own, in « Tous les espaces »", () => {
+  const NOTE = 'data-testid="block-user-connections-note"';
+  const VENTES = { id: "spc_v", name: "Ventes" };
+  const MARKETING = { id: "spc_m", name: "Marketing" };
+  const ORG_CONFIGURES = ["integrations:read", "org-integrations:configure"];
+
+  it("are named while the organization does not block, in the singular or the plural", () => {
+    expect(
+      renderSection(false, undefined, {
+        overview: true,
+        permissions: ORG_CONFIGURES,
+        blockingSpaces: [VENTES],
+      }),
+    ).toContain("Ventes réserve déjà la création à ses administrateurs");
+    expect(
+      renderSection(false, undefined, { overview: true, blockingSpaces: [VENTES, MARKETING] }),
+    ).toContain("Ventes et Marketing réservent déjà la création à leurs administrateurs");
+  });
+
+  it("are not named once the organization blocks: their own flag no longer counts", () => {
+    const html = renderSection(false, undefined, {
+      overview: true,
+      permissions: ORG_CONFIGURES,
+      blockedByOrganization: true,
+      blockingSpaces: [VENTES],
+    });
+    expect(html).not.toContain(NOTE);
+  });
+
+  it("say nothing when no space blocks, nor in a space", () => {
+    expect(renderSection(false, undefined, { overview: true })).not.toContain(NOTE);
+    expect(renderSection(false, undefined, { blockingSpaces: [VENTES] })).not.toContain(NOTE);
   });
 });

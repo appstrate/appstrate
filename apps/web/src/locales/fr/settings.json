@@ -1350,6 +1350,8 @@
   "integration.admin.creation.members": "Tous les membres de l’espace",
   "integration.admin.creation.organization": "Imposé par l’organisation",
   "integration.admin.creation.organizationHint": "L’organisation réserve la création de connexions à ses administrateurs dans tous les espaces : cet espace ne peut pas l’ouvrir à ses membres.",
+  "integration.admin.creation.blockedBySpaces_one": "{{names}} réserve déjà la création à ses administrateurs",
+  "integration.admin.creation.blockedBySpaces_other": "{{names}} réservent déjà la création à leurs administrateurs",
   "integration.admin.usage.choice": "Connexion choisie par l’utilisateur",
   "integration.admin.usage.default": "Connexion par défaut + choisie par l’utilisateur",
   "integration.admin.usage.forced": "Connexion imposée à l’utilisateur",

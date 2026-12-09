@@ -108,7 +108,7 @@ export function formatInputValue(value: unknown): string {
 }
 
 /** Structural equality: values are arbitrary JSON, so `===` would freeze identical values onto the caller's layer. */
-function sameInputValue(a: unknown, b: unknown): boolean {
+export function sameInputValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
   if (Array.isArray(a) || Array.isArray(b)) {
