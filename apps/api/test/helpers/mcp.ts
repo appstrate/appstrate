@@ -133,7 +133,7 @@ const INSTANCE_REDIRECT_URI = "http://localhost:9917/callback";
  * A real MCP instance token for `ctx.user` in `ctx.orgId` (a DCR client, the authorization-code
  * flow, the org's MCP audience): the `user` principal an external MCP client holds.
  */
-async function mintMcpInstanceToken(app: TestAppLike, ctx: TestContext): Promise<string> {
+export async function mintMcpInstanceToken(app: TestAppLike, ctx: TestContext): Promise<string> {
   // The org's MCP audience row, as the module writes it when the org is created.
   await mcpModule.events!.onOrgCreate!(ctx.orgId, ctx.user.email);
   // `truncateAll` deleted the signing key the verifier cached: drop the cached key set, which it

@@ -7,7 +7,10 @@ import { listResponse } from "@appstrate/core/list-query";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { idempotency } from "../middleware/idempotency.ts";
 import { clearResolvedModelCache } from "../services/resolved-model-cache.ts";
-import { requireOrgWideCredential } from "../middleware/require-org-wide-credential.ts";
+import {
+  assertOrgWideCredential,
+  requireOrgWideCredential,
+} from "../middleware/require-org-wide-credential.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
 import { isSystemModel, getSystemModelProviderCredentials } from "../services/model-registry.ts";
 import { modelCostSchema, modelInputModalitySchema } from "@appstrate/core/module";
@@ -437,6 +440,8 @@ export function createModelsRouter() {
     const orgId = c.get("orgId");
     const user = c.get("user");
     const data = await readJsonBody(c, applyModelChoiceSchema);
+    // The default governs every space, as on `PUT /api/models/default`.
+    if (data.default_model_id !== undefined) assertOrgWideCredential(c);
     const config = await loadModelTargetConfig(orgId, data.config_id);
 
     // 1. Every model judged before any write, each refusal kept against its entry.
