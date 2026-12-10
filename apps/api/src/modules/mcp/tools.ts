@@ -2614,7 +2614,10 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
       "still wins); `via` (`home`, `shared`, `system`, `organization`: why it is placed here, " +
       "`null` when the caller holds a connection but it is not placed); `version` and " +
       "`default_tools`, present only when active; `needs_reconnection` (no healthy connection: " +
-      "its owner must reconnect it). " +
+      "its owner must reconnect it); `source_kind`, how its tools are reached (`source` says whose " +
+      "the connections are): `remote`, an MCP server over HTTP whose tools are callable from a run " +
+      "and outside one; `local`, an MCP server run in a sandbox, its tools callable from a run " +
+      "only; `none`, its `api_call` tools on the service's HTTP API. " +
       (surface.proxies
         ? "The tools of these integrations are listed by `search` (`integration_tool` kind), with " +
           "those of active integrations that need no connection; active ones that need one and " +

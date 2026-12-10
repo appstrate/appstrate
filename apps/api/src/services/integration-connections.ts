@@ -126,6 +126,7 @@ import {
   PLACEHOLDER_ACCOUNT_ID,
   displayAccountId,
   allowsUndeclaredTools,
+  getIntegrationSourceKind,
   isUnauthenticatedIntegration,
   partitionScopesByAuthCatalog,
   readDefaultTools,
@@ -2113,6 +2114,8 @@ interface UsableIntegration {
   integration_package_id: string;
   name: string;
   source: "own" | "shared" | "both";
+  /** How its tools are reached: `source.kind` of the governing manifest (AFPS default `none`). */
+  source_kind: "local" | "remote" | "none";
   /**
    * Whether the integration is active in the space. False: the actor holds a connection usable here
    * but a run could bind nothing of it until the integration is switched on (or offered) here.
@@ -2236,10 +2239,16 @@ export async function listUsableIntegrationsForActor(
     const { own, shared, healthy, connections } = acc.get(integrationId)!;
     const source: UsableIntegration["source"] = own && shared ? "both" : own ? "own" : "shared";
     const { active: isActive, via } = activations.get(integrationId)!;
+    const governing = governingIntegrationManifest(
+      integrationId,
+      published,
+      drafts.get(integrationId),
+    );
     return {
       integration_package_id: integrationId,
       name: nameMap.get(integrationId) ?? integrationId,
       source,
+      source_kind: (governing && getIntegrationSourceKind(governing)) ?? "none",
       active: isActive,
       via,
       // What a run would bind: nothing of an inactive integration.

@@ -27,6 +27,7 @@ const integrationEntry = z.looseObject({
   integration_package_id: z.string(),
   name: z.string(),
   source: z.enum(["own", "shared", "both"]),
+  source_kind: z.enum(["remote", "local", "none"]),
   active: z.boolean(),
   via: z.enum(["home", "shared", "system", "organization"]).nullable(),
   connections: z.array(connection),

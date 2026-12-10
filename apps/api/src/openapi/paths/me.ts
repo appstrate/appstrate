@@ -1268,6 +1268,7 @@ export const mePaths = {
                         "integration_package_id",
                         "name",
                         "source",
+                        "source_kind",
                         "active",
                         "via",
                         "connections",
@@ -1275,7 +1276,18 @@ export const mePaths = {
                       properties: {
                         integration_package_id: { type: "string" },
                         name: { type: "string" },
-                        source: { type: "string", enum: ["own", "shared", "both"] },
+                        source: {
+                          type: "string",
+                          enum: ["own", "shared", "both"],
+                          description:
+                            "Whose connections these are: the caller's own, shared into the space by a colleague, or both. Not how the integration is reached: that is `source_kind`.",
+                        },
+                        source_kind: {
+                          type: "string",
+                          enum: ["remote", "local", "none"],
+                          description:
+                            "How the integration's tools are reached, its manifest's `source.kind`. `remote`: an MCP server over HTTP; its tools are callable from a run and, outside a run, through `GET /api/credential-proxy/tools` and `POST /api/credential-proxy/tools/call` (never by sending JSON-RPC to its endpoint through `/api/credential-proxy/proxy`, which refuses it). `local`: an MCP server the platform runs in a sandbox for a run; its tools are callable from a run only. `none`: no MCP server; its `api_call` tools reach the service's HTTP API, from a run or through `/api/credential-proxy/proxy`. Whatever the kind, an auth that injects its credential over HTTP reaches the hosts its `authorized_uris` cover through `/api/credential-proxy/proxy`.",
+                        },
                         active: {
                           type: "boolean",
                           description:
@@ -1452,6 +1464,7 @@ export const mePaths = {
                     integration_package_id: "@appstrate/gmail",
                     name: "Gmail",
                     source: "own",
+                    source_kind: "none",
                     active: true,
                     via: "system",
                     connections: [
@@ -1468,6 +1481,7 @@ export const mePaths = {
                     integration_package_id: "@appstrate/clickup",
                     name: "ClickUp",
                     source: "shared",
+                    source_kind: "none",
                     active: true,
                     via: "organization",
                     connections: [

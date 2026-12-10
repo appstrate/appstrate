@@ -314,6 +314,7 @@ describe("readSpaceDetails", () => {
             integration_package_id: "@appstrate/gmail",
             name: "Gmail",
             source: "own",
+            source_kind: "none",
             active: true,
             via: "home",
             connections: [
@@ -411,6 +412,7 @@ describe("readSpaceDetails", () => {
             integration_package_id: "@appstrate/gmail",
             name: "Gmail",
             source: "own",
+            source_kind: "none",
             active: true,
             via: "home",
             connections: [],
