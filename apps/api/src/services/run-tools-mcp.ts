@@ -49,6 +49,7 @@ import {
   CHECKPOINT_KEY,
   MAX_MEMORY_CONTENT,
   MAX_PINNED_KEY_LENGTH,
+  MAX_PINNED_PER_SCOPE,
   PINNED_KEY_PATTERN,
   RECALL_LIMIT_DEFAULT,
   RECALL_LIMIT_MAX,
@@ -235,7 +236,8 @@ const RUN_TOOLS: RunTool[] = [
     title: "Pin a slot",
     description:
       "Upsert a named slot pinned into the system prompt on every run. Last-write-wins per (scope, key). " +
-      'Use key="checkpoint" for the carry-over checkpoint; other keys (e.g. "persona", "goals") create additional pinned blocks. ' +
+      'Use key="checkpoint" for the carry-over checkpoint; other keys (e.g. "persona", "goals") create additional pinned blocks, ' +
+      `at most ${MAX_PINNED_PER_SCOPE} per scope (checkpoint excluded): reuse a stable key rather than deriving one from a date or an id. ` +
       'Scope defaults to "actor" — scheduled runs, manual triggers, and different members each get their own copy. ' +
       'Pass scope="shared" when the slot tracks a resource shared across actors (synced repo, shared inbox, shared DB), ' +
       "otherwise the agent will desynchronise across triggers.",

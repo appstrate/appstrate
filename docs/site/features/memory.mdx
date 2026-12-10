@@ -28,6 +28,8 @@ To use them, declare the `@appstrate/platform` integration. Excerpt of the agent
 
 Pinned slots cost prompt tokens on every run. Keep them small and put long material in the archive or in files.
 
+At most **20 pinned slots** are kept per agent, space and scope, the `checkpoint` slot not counted. At the cap, `pin` refuses a new key with a tool error the agent reads; rewriting an existing key always succeeds. Reuse stable keys rather than deriving one from a date or an identifier.
+
 ## Archive memories
 
 `note` appends a memory of up to 2000 characters. Archive memories are **not** put in the prompt. The agent searches them with `recall_memory`, a case-insensitive substring search that returns the newest matches first (10 by default, at most 50).

@@ -20,7 +20,7 @@
  */
 
 import { likeContains } from "../../lib/like-pattern.ts";
-import { and, asc, count, desc, eq, ilike, isNull, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, isNull, ne, or, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { packagePersistence } from "@appstrate/db/schema";
@@ -31,8 +31,8 @@ import { invalidRequest } from "../../lib/errors.ts";
 
 /**
  * Validate a pinned slot's value against the shared Zod schema (JSON-safe +
- * soft 64 KB cap). Throws `invalidRequest` (400), the one error
- * `upsertPinned` raises for a refused value, so a caller can tell it from a
+ * soft 64 KB cap). Throws `invalidRequest` (400), the error `upsertPinned`
+ * raises for a refused value or a full scope, so a caller can tell it from a
  * database failure.
  */
 function assertValidContent(value: unknown, label: string): void {
@@ -43,11 +43,19 @@ function assertValidContent(value: unknown, label: string): void {
   }
 }
 
-// Per-entry char cap and per-scope row cap of archive memories. Pinned slots
-// have no row cap: the `pin` tool upserts one row per (scope, key), and the
-// number of keys is not bounded.
+// Per-entry char cap and per-scope row cap of archive memories.
 export const MAX_MEMORY_CONTENT = 2000;
 const MAX_MEMORIES_PER_SCOPE = 100;
+
+/**
+ * Per-scope cap on named pinned slots. Every slot is rendered into the system
+ * prompt of every run, and a run sees its own scope's slots plus the shared
+ * ones, so a prompt carries up to twice this many blocks. Archive memories
+ * stay out of the prompt and are recalled 50 at most; a pinned block costs on
+ * every run, hence the lower bound. The checkpoint slot is exempt: it is one
+ * reserved key per scope, surfaced through `run_history`, never a block.
+ */
+export const MAX_PINNED_PER_SCOPE = 20;
 
 /** Reserved storage key for the carry-over slot (`pin({ key: "checkpoint" })`). */
 export const CHECKPOINT_KEY = "checkpoint";
@@ -187,7 +195,8 @@ export async function getCheckpoint(
  * match the index byte-for-byte.
  *
  * `key === "checkpoint"` is the carry-over slot snapshotted onto runs.checkpoint;
- * every other key is a Letta-style named pinned block.
+ * every other key is a Letta-style named pinned block, bounded at
+ * {@link MAX_PINNED_PER_SCOPE} per `(package, space, scope)`.
  */
 export async function upsertPinned(
   packageId: string,
@@ -203,17 +212,46 @@ export async function upsertPinned(
   const { actorType, actorId } = storageActor(scope);
   const contentJson = sql`${JSON.stringify(toPgSafe(content ?? null))}::jsonb`;
 
-  await db.execute(sql`
-    INSERT INTO ${packagePersistence}
-      (package_id, space_id, org_id, key, pinned, actor_type, actor_id, content, run_id, created_at, updated_at)
-    VALUES
-      (${packageId}, ${spaceId}, ${orgId}, ${key}, true, ${actorType}, ${actorId}, ${contentJson}, ${runId}, NOW(), NOW())
-    ON CONFLICT (package_id, space_id, actor_type, (COALESCE(actor_id, '__shared__')), key) WHERE key IS NOT NULL
-    DO UPDATE SET
-      content    = EXCLUDED.content,
-      run_id     = EXCLUDED.run_id,
-      updated_at = NOW()
-  `);
+  await db.transaction(async (tx) => {
+    // Only creating a key counts against the cap; rewriting one always passes.
+    // The per-scope advisory lock serialises the check and the insert, so two
+    // concurrent new keys cannot both take the last free slot.
+    if (key !== CHECKPOINT_KEY) {
+      const lockKey = `package-pinned:${packageId}:${spaceId}:${actorType}:${actorId ?? ""}`;
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${lockKey})::bigint)`);
+      const keys = await tx
+        .select({ key: packagePersistence.key })
+        .from(packagePersistence)
+        .where(
+          and(
+            eq(packagePersistence.packageId, packageId),
+            eq(packagePersistence.spaceId, spaceId),
+            sql`${packagePersistence.key} IS NOT NULL`,
+            ne(packagePersistence.key, CHECKPOINT_KEY),
+            buildScopeFilter(scope),
+          ),
+        );
+      if (keys.length >= MAX_PINNED_PER_SCOPE && !keys.some((row) => row.key === key)) {
+        throw invalidRequest(
+          `the limit of ${MAX_PINNED_PER_SCOPE} pinned slots for this scope is reached; ` +
+            `rewrite an existing key instead of creating "${key}"`,
+          "key",
+        );
+      }
+    }
+
+    await tx.execute(sql`
+      INSERT INTO ${packagePersistence}
+        (package_id, space_id, org_id, key, pinned, actor_type, actor_id, content, run_id, created_at, updated_at)
+      VALUES
+        (${packageId}, ${spaceId}, ${orgId}, ${key}, true, ${actorType}, ${actorId}, ${contentJson}, ${runId}, NOW(), NOW())
+      ON CONFLICT (package_id, space_id, actor_type, (COALESCE(actor_id, '__shared__')), key) WHERE key IS NOT NULL
+      DO UPDATE SET
+        content    = EXCLUDED.content,
+        run_id     = EXCLUDED.run_id,
+        updated_at = NOW()
+    `);
+  });
 }
 
 /** Delete a single pinned slot row by id, scoped to (package, space). Covers any non-null key. */
