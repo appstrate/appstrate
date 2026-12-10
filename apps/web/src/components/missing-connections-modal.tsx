@@ -31,22 +31,27 @@ import { refusalMessage } from "../lib/mutation-error";
 
 interface MissingConnectionsModalProps {
   onClose: () => void;
-  /** The 409's items, one per refused integration (`integrations.{packageId}`). */
+  /** The refusal's items, one per refused integration (`integrations.{packageId}`). */
   errors: MissingIntegrationFieldError[];
-  /** The agent whose run 409'd; keys the server resolution each picker consumes. */
+  /** The refused agent; keys the server resolution each picker consumes. */
   agentPackageId: string;
-  /** The version the refused launch ran: `required` (and so "no connection") is that version's. */
+  /** The refused version: `required` (and so "no connection") is that version's. */
   version: string | undefined;
   /** The agent's tools/scopes per integration, so a new connection requests exactly those. */
   integrationEntries: AgentIntegrationEntry[] | undefined;
-  /** Replays the refused launch. */
+  /** Sends the refused launch. */
   onRetry: () => void;
   /** Disables the retry button while the new run is in flight. */
   retrying: boolean;
+  /** Raised from the readiness before any launch was sent: the button starts the run, it does not re-run it. */
+  beforeLaunch?: boolean;
+  /** The button opens the next step (the input form) and launches nothing yet. */
+  continuesToInput?: boolean;
 }
 
 /**
- * Recovery surface for the run-kickoff `409 missing_integration_connection`: one row per
+ * Recovery surface for a launch refused `missing_integration_connection` (the 409, or the
+ * readiness verdict before any request): one row per
  * `errors[]` entry. An actionable row embeds `IntegrationConnectionPicker`, which shows the
  * connection the agent's resolution binds and writes the member's pin for this agent, as the
  * Connexions tab does. "Re-run" replays the launch without its own pick for the refused
@@ -62,6 +67,8 @@ export function MissingConnectionsModal({
   integrationEntries,
   onRetry,
   retrying,
+  beforeLaunch = false,
+  continuesToInput = false,
 }: MissingConnectionsModalProps) {
   const { t } = useTranslation(["agents"]);
   // An administrator may repair the placement outside this dialog. Recheck on opening and
@@ -103,14 +110,26 @@ export function MissingConnectionsModal({
               disabled={!canRetry}
               data-testid="missing-connections-retry"
             >
-              {t("missingConnections.retry")}
+              {t(
+                continuesToInput
+                  ? "missingConnections.continue"
+                  : beforeLaunch
+                    ? "missingConnections.launch"
+                    : "missingConnections.retry",
+              )}
             </PendingButton>
           )}
         </div>
       }
     >
       <p className="text-muted-foreground mb-3 text-sm">
-        {t(allInactive ? "missingConnections.introInactive" : "missingConnections.intro")}
+        {t(
+          allInactive
+            ? "missingConnections.introInactive"
+            : beforeLaunch
+              ? "missingConnections.introBeforeLaunch"
+              : "missingConnections.intro",
+        )}
       </p>
       {/* Cap the list height so a long set of integrations scrolls inside the
           modal instead of overflowing past it (and pushing the footer out of

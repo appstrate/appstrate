@@ -31,7 +31,11 @@ import {
   seedSpace,
   seedSpacePackage,
 } from "../../helpers/seed.ts";
-import { addMemory, listPinnedSlots } from "../../../src/services/state/package-persistence.ts";
+import {
+  addMemory,
+  listPinnedSlots,
+  MAX_PINNED_PER_SCOPE,
+} from "../../../src/services/state/package-persistence.ts";
 import { signRunToken } from "../../../src/lib/run-token.ts";
 import { errorHandler } from "../../../src/middleware/error-handler.ts";
 import { createInternalRouter } from "../../../src/routes/internal.ts";
@@ -592,6 +596,69 @@ describe("run MCP server", () => {
       expect(result.isError).toBe(true);
       expect(result.content[0]!.text).toStartWith("pin: Invalid");
       expect(await listPinnedSlots(pkgId, ctx.defaultSpaceId)).toEqual([]);
+    });
+
+    /** Fill the run actor's scope with `n` pinned slots `k0`…`k<n-1>`. */
+    async function seedPinnedSlots(runId: string, n: number) {
+      await db.insert(packagePersistence).values(
+        Array.from({ length: n }, (_, i) => ({
+          packageId: pkgId,
+          spaceId: ctx.defaultSpaceId,
+          orgId: ctx.orgId,
+          key: `k${i}`,
+          pinned: true,
+          actorType: "user" as const,
+          actorId: ctx.user.id,
+          content: i,
+          runId,
+        })),
+      );
+    }
+
+    it("`pin` at the slot limit refuses a new key but rewrites an existing one and the checkpoint", async () => {
+      const run = await seedRunningRun();
+      await seedPinnedSlots(run.id, MAX_PINNED_PER_SCOPE);
+
+      const refused = await callTool(path, bearer(run.id), "pin", { key: "extra", content: 1 });
+      expect(refused.isError).toBe(true);
+      expect(refused.content[0]!.text).toStartWith(
+        `pin: the limit of ${MAX_PINNED_PER_SCOPE} pinned slots for this scope is reached`,
+      );
+
+      for (const [key, content] of [
+        ["k0", "rewritten"],
+        ["checkpoint", { cursor: 1 }],
+      ] as const) {
+        expect((await callTool(path, bearer(run.id), "pin", { key, content })).isError).toBe(
+          undefined,
+        );
+      }
+      // Another scope has its own budget.
+      const shared = await callTool(path, bearer(run.id), "pin", {
+        key: "extra",
+        content: 1,
+        scope: "shared",
+      });
+      expect(shared.isError).toBeUndefined();
+
+      const slots = await listPinnedSlots(pkgId, ctx.defaultSpaceId);
+      expect(slots).toHaveLength(MAX_PINNED_PER_SCOPE + 2);
+      expect(slots.find((s) => s.key === "k0")?.content).toBe("rewritten");
+      expect(slots.filter((s) => s.key === "extra").map((s) => s.actorType)).toEqual(["shared"]);
+    });
+
+    // The race itself runs on PostgreSQL (the integration job); PGlite serialises
+    // statements, so there it proves the count logic.
+    it("two concurrent `pin` calls on new keys one below the slot limit save exactly one", async () => {
+      const run = await seedRunningRun();
+      await seedPinnedSlots(run.id, MAX_PINNED_PER_SCOPE - 1);
+      const results = await Promise.all(
+        ["first", "second"].map((key) =>
+          callTool(path, bearer(run.id), "pin", { key, content: 1 }),
+        ),
+      );
+      expect(results.filter((r) => r.isError)).toHaveLength(1);
+      expect(await listPinnedSlots(pkgId, ctx.defaultSpaceId)).toHaveLength(MAX_PINNED_PER_SCOPE);
     });
 
     it("a thrown handler error reaches the model as a generic tool error", async () => {

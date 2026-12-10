@@ -2718,6 +2718,10 @@ describe("Packages API", () => {
       expect(res.status).toBe(201);
       const body = (await res.json()) as any;
       expect(body.packageId).toBe("@pkgorg/imported-agent");
+      // It declares no `@appstrate/platform`: its runs could not log, which the import says (#2125).
+      expect(body.warnings).toEqual([
+        expect.stringContaining("does not select the `log` tool of @appstrate/platform"),
+      ]);
 
       const auditRows = await db
         .select()

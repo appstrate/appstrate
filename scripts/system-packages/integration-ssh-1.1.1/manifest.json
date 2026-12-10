@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/ssh",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "SSH",
@@ -75,7 +75,7 @@
             "user": {
               "type": "string",
               "title": "Compte Unix sur la cible",
-              "description": "Le compte qui portera la clé : c'est LUI la frontière. Ce que l'agent peut faire, c'est exactement ce que ce compte peut faire. Un compte dédié et restreint par défaut (sudoers, groupes, shell restreint) ; root seulement en connaissance de cause. Il lui faut un shell POSIX : SSH passe toute commande par le shell de login, un compte en nologin n'exécuterait rien. Appstrate génère la paire de clés et vous donne ensuite le bloc qui l'installe sur ce compte.",
+              "description": "Le compte qui portera la clé : c'est LUI la frontière. Ce que l'agent peut faire, c'est exactement ce que ce compte peut faire. Un compte dédié et restreint par défaut (sudoers, groupes, shell restreint) ; root seulement en connaissance de cause. Il lui faut un shell POSIX : SSH passe toute commande par le shell de login, un compte en nologin n'exécuterait rien. Donnez-lui un uid qu'aucun autre processus n'utilise : l'agent peut signaler tout processus de cet uid, et useradd attribue souvent 1000 ou 1001, l'uid par défaut de nombreux conteneurs (le bloc d'installation vous avertit d'un uid déjà en usage). Appstrate génère la paire de clés et vous donne ensuite le bloc qui l'installe sur ce compte.",
               "pattern": "^[a-z_][a-z0-9_-]{0,31}$"
             },
             "host_key": {

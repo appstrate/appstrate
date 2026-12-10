@@ -116,6 +116,17 @@ function packageUpdateResponseSchema(detailRef: string) {
   };
 }
 
+/**
+ * An agent receives no platform tool it does not select (#2125). Stated on the authoring
+ * operations because their response is the bare resource (#657), which carries no warning.
+ */
+const AGENT_PROGRESS_TOOL_RULE =
+  " An agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) " +
+  "unless its manifest declares that integration: declared with no `tools` selection it gets the " +
+  "integration's `default_tools`, `log` included; a selection without `log` leaves the agent unable " +
+  "to write its own progress entries, whatever the prompt asks: the journal of its runs shows only " +
+  "its messages and tool calls. An import of such an agent answers a warning.";
+
 /** `GET /packages/{type}/.../versions` → the standard list envelope of versions. */
 function versionListResponseSchema() {
   return {
@@ -1602,7 +1613,8 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Create a user agent",
       description:
-        "Create a new user agent from manifest and content. Creates an initial version automatically.",
+        "Create a new user agent from manifest and content. Creates an initial version automatically." +
+        AGENT_PROGRESS_TOOL_RULE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1711,6 +1723,7 @@ export const packagesPaths = {
       summary: "Update a user agent",
       description:
         "Update manifest and content of a user agent, under its `If-Match`." +
+        AGENT_PROGRESS_TOOL_RULE +
         PACKAGE_MUTATION_AUTHORITY,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },

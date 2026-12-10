@@ -190,6 +190,14 @@ export function isStructuralCode(code: MissingIntegrationConnectionCode): boolea
   return STRUCTURAL_CODES.has(code);
 }
 
+/**
+ * Whether the recovery dialog can act on a refusal: a pick or a connect clears a non-structural
+ * item, and the dialog itself switches an inactive integration on. Nothing there clears the rest.
+ */
+export function recoverableInDialog(errors: readonly MissingIntegrationFieldError[]): boolean {
+  return errors.some((e) => !isStructuralCode(e.code) || e.code === "integration_not_active");
+}
+
 /** Which inactive rows a fresh readiness read now clears. Without that read, trust local activations. */
 export function stillActivated(
   errors: MissingIntegrationFieldError[],
