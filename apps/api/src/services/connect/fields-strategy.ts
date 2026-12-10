@@ -71,7 +71,11 @@ export class FieldsStrategy implements IntegrationConnectStrategy {
       );
     }
 
-    const { accountId, identityClaims } = extractIdentity(manifest, ctx.authKey, credentials);
+    const { accountId, identityLabel, identityClaims } = extractIdentity(
+      manifest,
+      ctx.authKey,
+      credentials,
+    );
     // No upstream identity → derive a recognisable label from the secret itself
     // (masked fingerprint, e.g. `fc****f10b`) rather than fall back to
     // "Connexion N". Only honoured on INSERT — the persist layer never touches
@@ -81,6 +85,7 @@ export class FieldsStrategy implements IntegrationConnectStrategy {
       packageId: ctx.integrationId,
       authKey: ctx.authKey,
       accountId,
+      identityLabel,
       credentials,
       identityClaims,
       actor: ctx.actor,

@@ -142,6 +142,7 @@ export class OrchestratedStrategy implements IntegrationConnectStrategy {
       credentials: bundle.outputs,
       ...(persistInputs ? { inputs: persistInputs } : {}),
       accountId: identity.accountId,
+      identityLabel: identity.identityLabel,
       identityClaims: { ...(bundle.identityClaims ?? {}), ...identity.identityClaims },
       scopesGranted: bundle.scopesGranted ?? [],
       expiresAt: bundle.expiresAt ? new Date(bundle.expiresAt) : null,

@@ -57,6 +57,26 @@ describe("extractIdentity", () => {
     expect(camel.identityClaims).toEqual({ accountId: "ada" });
   });
 
+  it("names the connection after a readable identity, never after the opaque `sub`", () => {
+    const subOnly = extractIdentity(manifestWith(), "primary", { sub: "CE5tGXJm4HqC9msnAb4pCw4" });
+    expect(subOnly.accountId).toBe("CE5tGXJm4HqC9msnAb4pCw4");
+    expect(subOnly.identityLabel).toBeUndefined();
+
+    const email = extractIdentity(manifestWith(), "primary", {
+      sub: "CE5tGXJm4HqC9msnAb4pCw4",
+      email: "ada@example.com",
+    });
+    expect(email.accountId).toBe("ada@example.com");
+    expect(email.identityLabel).toBe("ada@example.com");
+
+    const declared = extractIdentity(manifestWith({ account_id: "$.login" }), "primary", {
+      sub: "CE5tGXJm4HqC9msnAb4pCw4",
+      login: "ada",
+    });
+    expect(declared.accountId).toBe("ada");
+    expect(declared.identityLabel).toBe("ada");
+  });
+
   it("falls back to the 'default' account id when the provider exposed no identity", () => {
     const { accountId } = extractIdentity(manifestWith(), "primary", { access_token: "t" });
     expect(accountId).toBe("default");

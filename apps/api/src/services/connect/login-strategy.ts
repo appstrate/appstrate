@@ -114,6 +114,7 @@ export class LoginStrategy implements IntegrationConnectStrategy {
       packageId: ctx.integrationId,
       authKey: ctx.authKey,
       accountId: identity.accountId,
+      identityLabel: identity.identityLabel,
       credentials: outputs,
       identityClaims: { ...identityClaims, ...identity.identityClaims },
       expiresAt: expiresAt ? new Date(expiresAt) : null,
