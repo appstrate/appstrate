@@ -82,6 +82,7 @@ describe("AudienceOwner", () => {
     movable: true,
     owner: "spc_next",
     keep: false,
+    keptByOffer: false,
     onOwnerChange: () => {},
     onKeepChange: () => {},
   };
@@ -96,5 +97,10 @@ describe("AudienceOwner", () => {
     const html = render(<AudienceOwner {...props} keptByOffer />);
     expect(html).not.toContain('data-testid="move-home-keep"');
     expect(html).toContain("« Maison » le garde, avec ses réglages");
+  });
+
+  it("says why the owner is locked for a reader who may not move it", () => {
+    const html = render(<AudienceOwner {...props} owner={undefined} movable={false} />);
+    expect(html).toContain("peuvent en changer le propriétaire");
   });
 });

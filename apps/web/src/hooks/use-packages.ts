@@ -272,7 +272,6 @@ function useDeletePackage(type: PackageType) {
   });
 }
 
-/** `PUT /api/packages/{scope}/{name}/home`. The home authorizes later edits (RBAC §6.9) and is a read grant, so this invalidates the family, the agent catalog and the library, not just the detail row. */
 /** Moves `id`'s home (`PUT …/home`); `keepInPreviousHome` is sent explicitly: the server defaults it to `true`. */
 export async function movePackageHome(
   id: string,

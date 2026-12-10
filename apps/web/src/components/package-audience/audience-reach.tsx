@@ -113,6 +113,7 @@ export function AudienceReach({
   // A space the reader may not untick keeps the package beyond its owner.
   const stuck = !plan.chosen.all_team_spaces && homeOnlyBlocked(plan.rows);
   const own = plan.personal;
+  const ownRefusal = own && refusalText(own.switchRefusal);
   const ownRow = own &&
     personalSpace && {
       space: personalSpace,
@@ -123,7 +124,7 @@ export function AudienceReach({
       description: (
         <>
           {own.home && whoEdits && <span>{whoEdits}</span>}
-          {refusalText(own.switchRefusal) && <span>{refusalText(own.switchRefusal)}</span>}
+          {ownRefusal && <span>{ownRefusal}</span>}
         </>
       ),
       action: switchOf(own, spaceLabel(personalSpace, t), own.active, own.switchVerb),
@@ -139,6 +140,7 @@ export function AudienceReach({
               own: plan.ownShown
                 ? {
                     label: t("audience.ownerOnly"),
+                    help: t("audience.ownerOnlyHelp"),
                     blocked: stuck ? t("reach.mode.ownBlocked") : undefined,
                   }
                 : undefined,

@@ -88,7 +88,7 @@ export function AudienceOwner({
   movable,
   owner,
   keep,
-  keptByOffer = false,
+  keptByOffer,
   disabled,
   onOwnerChange,
   onKeepChange,
@@ -105,7 +105,7 @@ export function AudienceOwner({
   owner: string | undefined;
   keep: boolean;
   /** The organization's offer keeps it in the team home it leaves: « Laisser en place » is moot. */
-  keptByOffer?: boolean;
+  keptByOffer: boolean;
   disabled?: boolean;
   onOwnerChange: (spaceId: string) => void;
   onKeepChange: (keep: boolean) => void;
@@ -137,18 +137,18 @@ export function AudienceOwner({
         hint={
           moving
             ? t("packages.moveHomePublisher")
-            : movable && destinations.length === 0
-              ? t("packages.moveHomeEmpty")
-              : undefined
+            : !movable
+              ? t("audience.ownerLocked")
+              : destinations.length === 0
+                ? t("packages.moveHomeEmpty")
+                : undefined
         }
       >
         <OptionSelect
-          id="audience-owner-select"
           value={owner ?? home?.id}
           onValueChange={onOwnerChange}
           disabled={disabled || !movable || destinations.length === 0}
           className="h-9 w-full"
-          aria-label={t("audience.owner")}
           options={options}
         />
       </FormItem>

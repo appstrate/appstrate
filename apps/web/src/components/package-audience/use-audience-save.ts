@@ -9,7 +9,7 @@ import {
   useSetPackageActive,
   type LibraryPackageItem,
 } from "../../hooks/use-library";
-import { invalidateAfterMove, movePackageHome, type PackageType } from "../../hooks/use-packages";
+import { invalidateAfterMove, movePackageHome } from "../../hooks/use-packages";
 import { invalidateSchedules } from "../../hooks/use-schedules";
 import { removePackageFromSpace } from "../../hooks/use-package-shares";
 import type { SaveStep } from "../../lib/audience-spaces";
@@ -42,17 +42,15 @@ export interface AudienceSave {
 export function useAudienceSave(
   packageId: string,
   {
-    type,
     row,
     reload,
     beforeActivate,
     onMoved,
     onOffered,
   }: {
-    type: PackageType;
     /** The library row the dialog plans on. */
     row: LibraryPackageItem | undefined;
-    /** Reads the library row again from the server. */
+    /** Reads the library row again from the server; rejects when it cannot. */
     reload: () => Promise<LibraryPackageItem | undefined>;
     beforeActivate?: (spaceId: string) => Promise<boolean>;
     onMoved?: () => void;
@@ -100,7 +98,7 @@ export function useAudienceSave(
         }
         return offered;
       } finally {
-        if (moved) invalidateAfterMove(qc, type);
+        if (moved && row) invalidateAfterMove(qc, row.type);
         // A narrowed offer or a removed placement disables the schedules it served.
         invalidateSchedules(qc);
         await invalidatePackageActivation(qc);

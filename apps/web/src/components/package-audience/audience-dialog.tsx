@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // « Accès à « {{name}} »»: who owns the package, which team spaces have access, and whether it runs
-// in each. A save writes in order (`useAudienceSave`): the move of the owner (`PUT …/home`), then,
-// planned on the row it leaves (`audiencePlan`), the access in one `PUT …/access` and one switch at
-// a time; a refusal stays here, saying what already stands. A save that narrows the reach asks
-// first.
+// in each. One save (`useAudienceSave`); a refusal stays here, a narrowing asks first.
 
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -81,9 +78,9 @@ export function PackageAudienceDialog({
   // A written move stays said when a later step is refused.
   const [moved, setMoved] = useState(false);
   const save = useAudienceSave(item.id, {
-    type: loaded?.type ?? "agent",
     row: loaded,
-    reload: async () => libraryRow((await library.refetch()).data, item.id),
+    // A failed read refuses the save: the rest of it is planned on that row.
+    reload: async () => libraryRow((await library.refetch({ throwOnError: true })).data, item.id),
     beforeActivate,
     onMoved: () => setMoved(true),
     onOffered: setOffered,
@@ -94,8 +91,7 @@ export function PackageAudienceDialog({
   const homeListed = listing.data?.find((space) => space.id === homeId);
   const personalListed = listing.data?.find(isOwnPersonalSpace);
   const grants = useRowSpaceGrants();
-  const movable =
-    !!loaded && mayMoveHome(loaded, (spaceId, permission) => grants(spaceId, permission));
+  const movable = !!loaded && mayMoveHome(loaded, grants);
   const destinations = loaded ? writableDestinations(listing.data, loaded.type, homeId) : [];
   // An agent names, under each space it will run in, the integrations still off there.
   const missingIn = useAgentMissingIn(item.id);
@@ -198,9 +194,8 @@ export function PackageAudienceDialog({
   };
 
   // The members page edits the current space: reaching the home's means standing in it.
-  const homeSpaceId = loaded?.home_space_id;
   const manageMembers =
-    homeSpaceId &&
+    homeId &&
     homeListed &&
     isSpaceEnterable(homeListed) &&
     grantsRoute(
@@ -208,7 +203,7 @@ export function PackageAudienceDialog({
       (permission) => homeListed.permissions.includes(permission),
       homeListed.shows_studio,
     )
-      ? () => switchSpace(homeSpaceId)
+      ? () => switchSpace(homeId)
       : undefined;
 
   return (

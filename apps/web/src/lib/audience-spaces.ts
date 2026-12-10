@@ -43,37 +43,42 @@ type SpaceVerb = "activate" | "share" | "deactivate" | "remove";
  */
 type SpaceAfter = "viaOffer" | "active" | "off" | "awaitingMembers" | "absent";
 
-export type AudienceSpaceRow = AudienceSpace & {
-  /** The owner a move in the draft leaves, kept in place. */
-  previous: boolean;
-  /** The package runs there once saved: the switch. */
+/** A space's switch, from whether the package runs there once the access is written. */
+interface SpaceSwitch {
+  /** The package runs there once saved. */
   active: boolean;
-  /** The write flipping the switch from where the access leaves it; `null` locks it. */
+  /** The write flipping the switch; `null` locks it. */
   switchVerb: "activate" | "deactivate" | null;
   /** Why the switch is locked, when the server names it. */
   switchRefusal: ActivationRefusal | null;
-  after: SpaceAfter;
-  /** The write a tick away from what the offer leaves sends; `null` locks the checkbox. */
-  verb: SpaceVerb | null;
-  refusal: ActivationRefusal | null;
-  /** The write this row's tick adds to the save. */
-  write: SpaceVerb | null;
-  /** The switch step this row adds after the access, when the reader moved its switch. */
+  /** The switch step this space adds to the save, when the reader moved its switch. */
   flip: "activate" | "deactivate" | null;
-  /**
-   * The access places it: a share, or a switch-on where it holds no placement yet (`PUT …/access`
-   * lands it on where the reader may activate).
-   */
-  joins: boolean;
-  /** A placement the reader may take away by unticking it, whatever its state. */
-  removable: boolean;
-  /** The working space, marked « ici ». */
-  here: boolean;
-  /** The package's home: its owner space. */
-  home: boolean;
-  /** The checkbox is ticked: the package is there once saved (on, off, or waiting for members). */
-  checked: boolean;
-};
+}
+
+export type AudienceSpaceRow = AudienceSpace &
+  SpaceSwitch & {
+    /** The owner a move in the draft leaves, kept in place. */
+    previous: boolean;
+    after: SpaceAfter;
+    /** The write a tick away from what the offer leaves sends; `null` locks the checkbox. */
+    verb: SpaceVerb | null;
+    refusal: ActivationRefusal | null;
+    /** The write this row's tick adds to the save. */
+    write: SpaceVerb | null;
+    /**
+     * The access places it: a share, or a switch-on where it holds no placement yet (`PUT …/access`
+     * lands it on where the reader may activate).
+     */
+    joins: boolean;
+    /** A placement the reader may take away by unticking it, whatever its state. */
+    removable: boolean;
+    /** The working space, marked « ici ». */
+    here: boolean;
+    /** The package's home: its owner space. */
+    home: boolean;
+    /** The checkbox is ticked: the package is there once saved (on, off, or waiting for members). */
+    checked: boolean;
+  };
 
 /**
  * The placement's own state: an inactive one is off. `keptOffAxis` false: a team space the access
@@ -135,8 +140,23 @@ function accessVerb(
   return { verb: removable ? "remove" : null, refusal: null };
 }
 
-/** The switch's write from a state: on switches off, off switches on. */
-const flipVerb = (after: SpaceAfter) => (runs(after) ? "deactivate" : "activate");
+function spaceSwitch(
+  row: LibraryPackageItem,
+  spaceId: string,
+  running: boolean,
+  switchable: boolean,
+  wanted: boolean | undefined,
+): SpaceSwitch {
+  const gate = activationGate(row, spaceId, !running);
+  const switchVerb = switchable && gate.allowed ? (running ? "deactivate" : "activate") : null;
+  const flip = switchVerb && wanted !== undefined && wanted !== running ? switchVerb : null;
+  return {
+    active: flip ? !running : running,
+    switchVerb,
+    switchRefusal: switchable && !gate.allowed ? gate.refusal : null,
+    flip,
+  };
+}
 
 /** What a save writes: the access once, then one space at a time. */
 export type SaveStep =
@@ -220,27 +240,27 @@ export function audiencePlan(
     const accessAfter = write ? AFTER_VERB[write] : projected;
     // The switch, where the access leaves the package: a share waiting for its members has none.
     const switchable = byAccess && held(accessAfter) && accessAfter !== "awaitingMembers";
-    const switchGate = activationGate(row, space.id, !runs(accessAfter));
-    const switchVerb = switchable && switchGate.allowed ? flipVerb(accessAfter) : null;
-    const wanted = input.switches?.[space.id];
-    const moved = !!switchVerb && wanted !== undefined && wanted !== runs(accessAfter);
-    const after: SpaceAfter = moved ? (wanted ? "active" : "off") : accessAfter;
+    const switched = spaceSwitch(
+      row,
+      space.id,
+      runs(accessAfter),
+      switchable,
+      input.switches?.[space.id],
+    );
+    const after: SpaceAfter = switched.flip ? (switched.active ? "active" : "off") : accessAfter;
     return {
       ...space,
       after,
       verb,
       refusal,
       write,
-      flip: moved ? switchVerb : null,
       joins,
       removable,
       here: space.id === input.workingSpaceId,
       home: space.id === row.home_space_id,
       previous,
       checked: byAccess ? held(after) : runs(after) || after === "awaitingMembers",
-      active: runs(after),
-      switchVerb,
-      switchRefusal: switchable && !switchGate.allowed ? switchGate.refusal : null,
+      ...switched,
     };
   });
   // The access names the team spaces chosen one by one: those it has, the ones a save adds or
@@ -331,13 +351,14 @@ export function audiencePlan(
 
 export type AudiencePlan = ReturnType<typeof audiencePlan>;
 
+/** A team space beyond the owner and the owner a move keeps in place: what the mode is about. */
+const beyondOwner = (row: Pick<AudienceSpaceRow, "home" | "previous">) =>
+  !row.home && !row.previous;
+
 /**
  * Where the team spaces stand: the offer, else the spaces beyond the home ticked, else its home
  * alone.
  */
-/** A team space beyond the owner and the owner a move keeps in place: what the mode is about. */
-const beyondOwner = (row: Pick<AudienceSpaceRow, "home" | "previous">) =>
-  !row.home && !row.previous;
 
 export function packageMode(plan: Pick<AudiencePlan, "chosen" | "rows">): ReachMode {
   if (plan.chosen.all_team_spaces) return "all";
@@ -357,16 +378,10 @@ export const homeOnlyBlocked = (rows: readonly AudienceSpaceRow[]) =>
   rows.some((row) => beyondOwner(row) && row.checked && !row.verb);
 
 /** The switch of the reader's own personal space, which takes no access: there when the package is. */
-export interface PersonalSpaceRow {
+export interface PersonalSpaceRow extends SpaceSwitch {
   id: string;
   /** The package's home. */
   home: boolean;
-  /** The package runs there once saved. */
-  active: boolean;
-  /** `null` locks the switch. */
-  switchVerb: "activate" | "deactivate" | null;
-  switchRefusal: ActivationRefusal | null;
-  flip: "activate" | "deactivate" | null;
 }
 
 function personalRow(row: LibraryPackageItem, input: AudienceInput): PersonalSpaceRow | null {
@@ -374,18 +389,10 @@ function personalRow(row: LibraryPackageItem, input: AudienceInput): PersonalSpa
   if (!id) return null;
   const placement = row.placements.find((entry) => entry.space_id === id);
   if (!placement || placement.state === "none") return null;
-  const running = placement.state === "active";
-  const gate = activationGate(row, id, !running);
-  const switchVerb = gate.allowed ? (running ? "deactivate" : "activate") : null;
-  const wanted = input.switches?.[id];
-  const moved = !!switchVerb && wanted !== undefined && wanted !== running;
   return {
     id,
     home: id === row.home_space_id,
-    active: moved ? !!wanted : running,
-    switchVerb,
-    switchRefusal: gate.allowed ? null : gate.refusal,
-    flip: moved ? switchVerb : null,
+    ...spaceSwitch(row, id, placement.state === "active", true, input.switches?.[id]),
   };
 }
 

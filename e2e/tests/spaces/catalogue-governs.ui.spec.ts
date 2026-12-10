@@ -82,6 +82,8 @@ test("a package page leads to the catalogue, which switches it off and moves its
     await move.getByTestId("audience-submit").click();
     const res = await moved;
     expect(res.status(), await res.text()).toBe(200);
+    // The save ends after the move: the context closes once it has.
+    await expect(move).toHaveCount(0);
     const detail = await apiClient.get(`/packages/agents/${scope}/${name}`);
     expect((await detail.json()).home_space_id).toBe(sales.id);
   } finally {

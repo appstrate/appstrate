@@ -145,6 +145,12 @@ describe("ReachEditor team modes", () => {
     expect(
       html({ team: { ...blocked.team, modes: { ...blocked.team.modes!, value: "own" } } }),
     ).toContain("Pas ici");
+    // Closed on another mode, the select still says it: a disabled item cannot be focused.
+    expect(
+      controls(withModes({ value: "chosen", own: blocked.team.modes!.own })).has(
+        "pick-own-blocked",
+      ),
+    ).toBe(true);
     expect(controls(withModes({ own: undefined })).has("pick-own")).toBe(false);
   });
 

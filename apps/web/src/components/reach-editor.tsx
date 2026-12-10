@@ -59,8 +59,6 @@ interface ReachModes {
   own?: { label: string; help?: string; blocked?: string };
   /** What « Toute l'organisation » means for this subject, one sentence. */
   allHelp: string;
-  /** Under « Toute l'organisation » once it stands: what it leaves aside (spaces switched off). */
-  allDetail?: ReactNode;
   /** The reader may not turn « Toute l'organisation » on or off: it stays where it stands. */
   allLocked?: boolean;
 }
@@ -151,7 +149,7 @@ export function ReachEditor({
   const [picked, setPicked] = useState(modes?.value === "chosen");
   const mode = modes && (modes.value === "own" && (picked || !modes.own) ? "chosen" : modes.value);
   // Under its own reach the list is the rows always listed alone.
-  const listed = !mode || mode !== "own";
+  const listed = mode !== "own";
   const needle = listed ? query.trim().toLocaleLowerCase() : "";
   // The owner row stays whatever the query: the subject always reaches it.
   const shown = rows.filter(
@@ -252,7 +250,7 @@ function ModeChoice({
   onPick: (mode: ReachMode) => void;
 }) {
   const { t } = useTranslation("settings");
-  const { own, allHelp, allDetail, allLocked = false, value } = modes;
+  const { own, allHelp, allLocked = false, value } = modes;
   const options: { mode: ReachMode; label: string; help?: string; off: boolean }[] = [
     ...(own
       ? [
@@ -282,6 +280,7 @@ function ModeChoice({
         onValueChange={onPick}
         disabled={locked}
         items={options.map((option) => ({ value: option.mode, label: option.label }))}
+        // The root renders no element: this id is the SSR walker's handle on value and onValueChange.
         {...{ "data-testid": `${testId}-axis` }}
       >
         <SelectTrigger
@@ -316,7 +315,12 @@ function ModeChoice({
           {current.help}
         </p>
       )}
-      {mode === "all" && allDetail}
+      {/* A disabled item cannot be focused: why the owner's reach is out of reach stays in view. */}
+      {mode !== "own" && own?.blocked && (
+        <p className="text-muted-foreground text-xs" data-testid={`${testId}-own-blocked`}>
+          {own.blocked}
+        </p>
+      )}
     </div>
   );
 }
