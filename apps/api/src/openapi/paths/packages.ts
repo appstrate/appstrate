@@ -123,9 +123,9 @@ function packageUpdateResponseSchema(detailRef: string) {
 const AGENT_PROGRESS_TOOL_RULE =
   " An agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) " +
   "unless its manifest declares that integration: declared with no `tools` selection it gets the " +
-  "integration's `default_tools`, `log` included; a selection without `log` leaves its runs unable " +
-  "to report progress, and their journal empty, whatever the prompt asks. An import of such an " +
-  "agent answers a warning.";
+  "integration's `default_tools`, `log` included; a selection without `log` leaves the agent unable " +
+  "to write its own progress entries, whatever the prompt asks: the journal of its runs shows only " +
+  "its messages and tool calls. An import of such an agent answers a warning.";
 
 /** `GET /packages/{type}/.../versions` → the standard list envelope of versions. */
 function versionListResponseSchema() {

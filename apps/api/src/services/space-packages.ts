@@ -40,10 +40,12 @@ import {
 import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
 import { asRecord } from "@appstrate/core/safe-json";
 import {
+  getIntegrationSourceKind,
   isRuntimeBoundIntegration,
   isUnauthenticatedIntegration,
   readDefaultTools,
   type IntegrationManifest,
+  type IntegrationSourceKind,
 } from "@appstrate/core/integration";
 import type { PackageType } from "@appstrate/core/validation";
 import type { ResolvedRunConfig } from "@appstrate/shared-types";
@@ -1129,6 +1131,8 @@ export async function updateSpacePackage(
 interface UnauthenticatedIntegration {
   integration_package_id: string;
   name: string;
+  /** How its tools are reached: `source.kind` of the governing manifest (AFPS default `none`). */
+  source_kind: IntegrationSourceKind;
   /** False: no published version, so only a run of a draft reaches it and no tool is called outside a run. */
   published: boolean;
   /** The governing manifest's version, so a caller pins a satisfiable range. */
@@ -1217,6 +1221,7 @@ export async function listUnconnectedIntegrations(
     return {
       integration_package_id: row.id,
       name: getPackageDisplayName(row),
+      source_kind: getIntegrationSourceKind(manifest) ?? "none",
       published: published.manifests.has(row.id),
       ...(typeof manifest.version === "string" ? { version: manifest.version } : {}),
       ...(defaultTools !== undefined ? { default_tools: defaultTools } : {}),

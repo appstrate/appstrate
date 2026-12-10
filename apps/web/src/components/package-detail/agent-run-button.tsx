@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { RunAgentButton } from "../run-agent-button";
 import { usePackageDetail } from "../../hooks/use-packages";
 import { useAgentRunBlocker } from "../../hooks/use-agent-readiness";
-import { blockingIntegrationIds, useAgentConnectionReadiness } from "../../hooks/use-integrations";
+import { useAgentConnectionReadiness } from "../../hooks/use-integrations";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { readinessRefusal } from "../../lib/run-launch";
 
@@ -35,7 +35,7 @@ export function AgentRunButton({
     spanning ? undefined : packageId,
     versionLabel,
   );
-  const connectionGap = connections ? blockingIntegrationIds(connections).length > 0 : false;
+  const refusal = readinessRefusal(connections, versionLabel);
 
   if (!detail) return null;
 
@@ -49,8 +49,7 @@ export function AgentRunButton({
       disabled={blocker !== null || !!unsavedReason}
       disabledTitle={blocker ? t(blocker) : unsavedReason}
       // A connection gap warns, it does not block: the click opens its 409 modal before posting.
-      connectionWarning={blocker === null && connectionGap}
-      knownRefusal={blocker === null ? readinessRefusal(connections, versionLabel) : null}
+      knownRefusal={blocker === null ? refusal : null}
       showLabel
       {...look}
     />

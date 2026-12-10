@@ -50,6 +50,8 @@ import {
   getLocalServerEnv,
   type LocalServer,
   PLATFORM_META_KEY,
+  PLATFORM_INTEGRATION_ID,
+  selectsPlatformLog,
   isRuntimeBoundIntegration,
   findRuntimeBinding,
   getIntegrationSourceKind,
@@ -3298,5 +3300,33 @@ describe("source accessors", () => {
     ["a non-remote kind", remote("https://x/mcp", "sse", "local"), null],
   ])("getRemoteSource with %s", (_, source, expected) => {
     expect(getRemoteSource(source)).toEqual(expected);
+  });
+});
+
+describe("selectsPlatformLog", () => {
+  const entry = (tools?: string[] | "*") => [
+    { id: PLATFORM_INTEGRATION_ID, ...(tools === undefined ? {} : { tools }) },
+  ];
+
+  it("is false when the platform integration is not declared", () => {
+    expect(selectsPlatformLog([])).toBe(false);
+    expect(selectsPlatformLog([{ id: "@acme/gmail" }])).toBe(false);
+  });
+
+  it("is true when the entry has no tools selection (it inherits default_tools)", () => {
+    expect(selectsPlatformLog(entry())).toBe(true);
+  });
+
+  it("is true for the wildcard selection", () => {
+    expect(selectsPlatformLog(entry("*"))).toBe(true);
+  });
+
+  it("is true when the selection names `log`", () => {
+    expect(selectsPlatformLog(entry(["note", "log"]))).toBe(true);
+  });
+
+  it("is false when the selection does not name `log`", () => {
+    expect(selectsPlatformLog(entry(["note", "pin"]))).toBe(false);
+    expect(selectsPlatformLog(entry([]))).toBe(false);
   });
 });

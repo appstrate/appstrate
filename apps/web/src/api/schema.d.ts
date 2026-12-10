@@ -4310,7 +4310,7 @@ export interface paths {
         put?: never;
         /**
          * Create a user agent
-         * @description Create a new user agent from manifest and content. Creates an initial version automatically. An agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration: declared with no `tools` selection it gets the integration's `default_tools`, `log` included; a selection without `log` leaves its runs unable to report progress, and their journal empty, whatever the prompt asks. An import of such an agent answers a warning.
+         * @description Create a new user agent from manifest and content. Creates an initial version automatically. An agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration: declared with no `tools` selection it gets the integration's `default_tools`, `log` included; a selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.
          */
         post: operations["createAgent"];
         delete?: never;
@@ -4342,7 +4342,7 @@ export interface paths {
         head?: never;
         /**
          * Update a user agent
-         * @description Update manifest and content of a user agent, under its `If-Match`. An agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration: declared with no `tools` selection it gets the integration's `default_tools`, `log` included; a selection without `log` leaves its runs unable to report progress, and their journal empty, whatever the prompt asks. An import of such an agent answers a warning. **Authority is the package's HOME space** (`packages.home_space_id`, RBAC spec §6.9): this route requires the package type's `write` (`delete` for a delete) THERE and nowhere else — not in the space the request is made from, which merely consumes a placement and has no say over the draft, the versions or the identity. Every package of the organization has a home; one that belongs to no team is homed in the organization's default space, which owners and admins reach like any other. An id the caller cannot READ at all answers 404 rather than 403, so this is not an existence oracle. Move the home with `PUT /api/packages/{scope}/{name}/home`.
+         * @description Update manifest and content of a user agent, under its `If-Match`. An agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration: declared with no `tools` selection it gets the integration's `default_tools`, `log` included; a selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning. **Authority is the package's HOME space** (`packages.home_space_id`, RBAC spec §6.9): this route requires the package type's `write` (`delete` for a delete) THERE and nowhere else — not in the space the request is made from, which merely consumes a placement and has no say over the draft, the versions or the identity. Every package of the organization has a home; one that belongs to no team is homed in the organization's default space, which owners and admins reach like any other. An id the caller cannot READ at all answers 404 rather than 403, so this is not an existence oracle. Move the home with `PUT /api/packages/{scope}/{name}/home`.
          */
         patch: operations["updateAgent"];
         trace?: never;
@@ -20288,6 +20288,7 @@ export interface operations {
                      *           {
                      *             "integration_package_id": "@acme/public-docs",
                      *             "name": "Public docs",
+                     *             "source_kind": "remote",
                      *             "published": true,
                      *             "version": "1.0.0"
                      *           }
@@ -20375,6 +20376,11 @@ export interface operations {
                             data: {
                                 integration_package_id: string;
                                 name: string;
+                                /**
+                                 * @description How the integration's tools are reached, its manifest's `source.kind` (see `connections[].source_kind`). `remote`: an MCP server over HTTP, its tools callable from a run and outside one. `local`: an MCP server the platform runs in a sandbox, its tools callable from a run only. `none`: no MCP server; its `api_call` tools reach the service's HTTP API.
+                                 * @enum {string}
+                                 */
+                                source_kind: "remote" | "local" | "none";
                                 /** @description False: the integration has no published version, so only a run of a draft reaches it and none of its tools is called outside a run. */
                                 published: boolean;
                                 /** @description The version of the manifest that governs it: the published one, the draft's while none is published. */

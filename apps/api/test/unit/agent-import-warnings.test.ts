@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it } from "bun:test";
+import { join } from "node:path";
 import { AGENT_UI_META_KEY } from "@appstrate/core/validation";
 import { collectAgentImportWarnings as collectAll } from "../../src/services/agent-import-warnings.ts";
 import { _setRunLimitsForTesting } from "../../src/services/run-limits.ts";
@@ -61,8 +62,8 @@ describe("collectAgentImportWarnings", () => {
   describe("an agent that cannot report progress", () => {
     const NO_LOG =
       "integrations_configuration: the agent does not select the `log` tool of @appstrate/platform, " +
-      "so its runs cannot report progress and their journal stays empty. Declare the integration " +
-      "and select `log` to let the user follow a run.";
+      "so it cannot write its own progress entries; the journal of its runs shows only its messages and " +
+      "tool calls. Declare the integration and select `log` to let the user follow a run.";
     const platform = (config?: Record<string, unknown>) => ({
       type: "agent",
       dependencies: { integrations: { "@appstrate/platform": "^1.0.0" } },
@@ -91,5 +92,18 @@ describe("collectAgentImportWarnings", () => {
     ])("stays silent when it %s", (_label, manifest) => {
       expect(collectAll(manifest)).toEqual([]);
     });
+  });
+});
+
+describe("the platform integration's default tools", () => {
+  // `selectsPlatformLog` treats an entry with no `tools` selection as selecting `log`: that holds
+  // only while the packaged platform integration lists `log` in its `default_tools`.
+  it("list `log`", async () => {
+    const manifestPath = join(
+      import.meta.dir,
+      "../../../../scripts/system-packages/integration-platform-1.0.0/manifest.json",
+    );
+    const manifest = (await Bun.file(manifestPath).json()) as { default_tools: string[] };
+    expect(manifest.default_tools).toContain("log");
   });
 });

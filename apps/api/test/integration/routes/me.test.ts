@@ -1247,6 +1247,7 @@ describe("Me API (/api/me)", () => {
       type Entry = {
         integration_package_id: string;
         name: string;
+        source_kind: "remote" | "local" | "none";
         published: boolean;
         version?: string;
         default_tools?: string[] | "*";
@@ -1303,6 +1304,7 @@ describe("Me API (/api/me)", () => {
             {
               integration_package_id: "@ctx/open-draft",
               name: "Open draft",
+              source_kind: "none",
               published: false,
               version: "0.1.0",
               default_tools: "*",
@@ -1310,6 +1312,7 @@ describe("Me API (/api/me)", () => {
             {
               integration_package_id: "@ctx/open-pub",
               name: "@ctx/open-pub",
+              source_kind: "local",
               published: true,
               version: "1.2.0",
               default_tools: ["search"],

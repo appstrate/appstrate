@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * What a click on the run button does with a refusal the readiness already holds. The modal can
+ * act on a refusal with a fixable item: the click raises it and sends nothing. When every item is
+ * structural the modal has nothing to offer and a held verdict may be stale: the click launches,
+ * so the server answers with a fresh verdict.
+ *
+ * No DOM: the button's handler is read off the element tree and called by hand, the typed
+ * client's POST is stubbed. A launch that goes out is the observable difference between the
+ * cases: the modal itself opens in component state a static render cannot show.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { installFakeStorage } from "../../test/fake-storage.ts";
+import type { LaunchRefusal } from "../../lib/run-launch.ts";
+
+installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
+
+const { client } = await import("../../api/client.ts");
+const { RunAgentButton } = await import("../run-agent-button.tsx");
+const { spaceStore } = await import("../../stores/space-store.ts");
+const { renderInSpace, memberSpaceClient, testSpace } = await import("../../test/space-context.ts");
+const { elementsByTestId } = await import("../../test/testid-walker.tsx");
+const { reporter } = await import("../../test/agent-detail.ts");
+
+const AGENT = "@acme/reporter";
+
+const refusalOf = (code: string): LaunchRefusal => ({
+  errors: [{ field: "integrations.@acme/crm", code, message: "refused" }] as never,
+  version: undefined,
+});
+const FIXABLE = refusalOf("not_connected");
+const STRUCTURAL = refusalOf("integration_not_active");
+
+/** The run button's click handler, read from one render of the button in the working space. */
+function clickHandler(knownRefusal?: LaunchRefusal | null): () => void {
+  let onClick: ((e: unknown) => void) | undefined;
+  function Probe() {
+    const found = elementsByTestId(
+      <RunAgentButton
+        packageId={AGENT}
+        detail={reporter({ space_ids: ["spc_a"], home_space_id: "spc_a" })}
+        knownRefusal={knownRefusal}
+      />,
+    );
+    onClick = found.get("run-agent-button")?.onClick as typeof onClick;
+    return null;
+  }
+  renderInSpace(<Probe />, {
+    queryClient: memberSpaceClient([testSpace("spc_a", ["agents:run"])]),
+    overview: false,
+  });
+  expect(onClick).toBeDefined();
+  return () => onClick!({ preventDefault() {}, stopPropagation() {} });
+}
+
+let post: ReturnType<typeof spyOn>;
+let stubs: { mockRestore: () => void }[];
+let workingSpace: string | null;
+beforeEach(() => {
+  post = spyOn(client, "POST").mockResolvedValue({ data: { id: "run_1", warnings: [] } });
+  stubs = [post, spyOn(console, "warn").mockImplementation(() => {})];
+  // The click reads the working space from the store, not from the render's snapshot.
+  workingSpace = spaceStore.getState().id;
+  spaceStore.setState({ id: "spc_a" });
+});
+afterEach(() => {
+  spaceStore.setState({ id: workingSpace });
+  for (const s of stubs) s.mockRestore();
+});
+
+describe("RunAgentButton — a refusal known before the click", () => {
+  it("sends nothing when the refusal holds a fixable item: the recovery modal is asked", async () => {
+    clickHandler(FIXABLE)();
+    await Bun.sleep(1);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("launches when every item is structural: the server answers with a fresh verdict", async () => {
+    clickHandler(STRUCTURAL)();
+    await Bun.sleep(1);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("launches when no refusal is known", async () => {
+    clickHandler(null)();
+    await Bun.sleep(1);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+});

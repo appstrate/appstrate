@@ -8,6 +8,7 @@
  */
 
 import { z } from "zod";
+import { INTEGRATION_SOURCE_KINDS } from "./integration.ts";
 import { SPACE_ACTS } from "./mcp-spaces.ts";
 import { ORG_ROLES } from "./permissions.ts";
 
@@ -27,7 +28,7 @@ const integrationEntry = z.looseObject({
   integration_package_id: z.string(),
   name: z.string(),
   source: z.enum(["own", "shared", "both"]),
-  source_kind: z.enum(["remote", "local", "none"]),
+  source_kind: z.enum(INTEGRATION_SOURCE_KINDS),
   active: z.boolean(),
   via: z.enum(["home", "shared", "system", "organization"]).nullable(),
   connections: z.array(connection),
@@ -40,6 +41,7 @@ const integrationEntry = z.looseObject({
 const unauthenticatedIntegration = z.looseObject({
   integration_package_id: z.string(),
   name: z.string(),
+  source_kind: z.enum(INTEGRATION_SOURCE_KINDS),
   published: z.boolean(),
   version: z.string().optional(),
   default_tools: z.union([z.array(z.string()), z.literal("*")]).optional(),

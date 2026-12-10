@@ -45,6 +45,8 @@ interface MissingConnectionsModalProps {
   retrying: boolean;
   /** Raised from the readiness before any launch was sent: the button starts the run, it does not re-run it. */
   beforeLaunch?: boolean;
+  /** The button opens the next step (the input form) and launches nothing yet. */
+  continuesToInput?: boolean;
 }
 
 /**
@@ -66,6 +68,7 @@ export function MissingConnectionsModal({
   onRetry,
   retrying,
   beforeLaunch = false,
+  continuesToInput = false,
 }: MissingConnectionsModalProps) {
   const { t } = useTranslation(["agents"]);
   // An administrator may repair the placement outside this dialog. Recheck on opening and
@@ -107,7 +110,13 @@ export function MissingConnectionsModal({
               disabled={!canRetry}
               data-testid="missing-connections-retry"
             >
-              {t(beforeLaunch ? "missingConnections.launch" : "missingConnections.retry")}
+              {t(
+                continuesToInput
+                  ? "missingConnections.continue"
+                  : beforeLaunch
+                    ? "missingConnections.launch"
+                    : "missingConnections.retry",
+              )}
             </PendingButton>
           )}
         </div>

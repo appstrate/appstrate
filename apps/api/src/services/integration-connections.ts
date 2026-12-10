@@ -132,6 +132,7 @@ import {
   readDefaultTools,
   type ConnectionCandidate,
   type ConnectionOverrides,
+  type IntegrationSourceKind,
   type ConnectionResolutionError,
   type IntegrationManifest,
 } from "@appstrate/core/integration";
@@ -2115,7 +2116,7 @@ interface UsableIntegration {
   name: string;
   source: "own" | "shared" | "both";
   /** How its tools are reached: `source.kind` of the governing manifest (AFPS default `none`). */
-  source_kind: "local" | "remote" | "none";
+  source_kind: IntegrationSourceKind;
   /**
    * Whether the integration is active in the space. False: the actor holds a connection usable here
    * but a run could bind nothing of it until the integration is switched on (or offered) here.

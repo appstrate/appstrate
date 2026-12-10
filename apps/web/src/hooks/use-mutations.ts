@@ -117,17 +117,18 @@ export function useRunLauncher(packageId: string) {
   const runAgent = useRunAgent(packageId);
   const navigate = useNavigate();
   const [refusal, setRefusal] = useState<
-    (LaunchRefusal & { attempt: number; beforeLaunch: boolean }) | null
+    (LaunchRefusal & { attempt: number; beforeLaunch: boolean; resumes: boolean }) | null
   >(null);
   const replay = useRef<RunLaunch>({});
   const resume = useRef<(() => void) | null>(null);
   const [isPending, setIsPending] = useState(false);
   const [flight] = useState(() => launchFlight(setIsPending));
 
-  const raise = (refused: LaunchRefusal, beforeLaunch: boolean) =>
+  const raise = (refused: LaunchRefusal, beforeLaunch: boolean, resumes = false) =>
     setRefusal((previous) => ({
       ...refused,
       beforeLaunch,
+      resumes,
       attempt: (previous?.attempt ?? 0) + 1,
     }));
 
@@ -153,6 +154,8 @@ export function useRunLauncher(packageId: string) {
   return {
     isPending,
     refusal,
+    /** The answer to the pending question is a step before the launch (the input form), not the launch. */
+    resumes: refusal?.resumes ?? false,
     launch: send,
     ask: (known: LaunchRefusal, next: RunLaunch | (() => void)) => {
       if (typeof next === "function") {
@@ -161,7 +164,7 @@ export function useRunLauncher(packageId: string) {
         resume.current = null;
         replay.current = retryLaunch(next, known.errors);
       }
-      raise(known, true);
+      raise(known, true, typeof next === "function");
     },
     retry: () => {
       const next = resume.current;

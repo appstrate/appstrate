@@ -25,6 +25,7 @@ import { isNeverPublishedForReader } from "../hooks/use-agent-readiness";
 import type { AgentDetail } from "@appstrate/shared-types";
 import { agentHasInput, runInputOpens } from "../lib/run-input";
 import type { LaunchRefusal } from "../lib/run-launch";
+import { retryDecision } from "../lib/connection-choice";
 
 const NO_SPACES: readonly string[] = [];
 
@@ -44,14 +45,11 @@ interface RunAgentButtonProps {
   className?: string;
   showLabel?: boolean;
   /**
-   * Render a non-blocking orange badge on the button when the agent's
-   * integration connections are not ready for a run. Iso with the run-kickoff
-   * 409 / MissingConnectionsModal (same server resolver), read from the
-   * agent's diagnostics. Does NOT disable the button: the user can
+   * The refusal the working space's readiness already gives (`readinessRefusal`): asked before
+   * posting, and drawn as a non-blocking badge on the button. Iso with the run-kickoff 409 /
+   * MissingConnectionsModal (same server resolver). It does not disable the button: the user can
    * still click Run and recover through the modal.
    */
-  connectionWarning?: boolean;
-  /** The refusal the working space's readiness already gives (`readinessRefusal`): asked before posting. */
   knownRefusal?: LaunchRefusal | null;
 }
 
@@ -67,7 +65,6 @@ export function RunAgentButton({
   size = "default",
   className,
   showLabel = false,
-  connectionWarning = false,
   knownRefusal = null,
 }: RunAgentButtonProps) {
   const { t } = useTranslation(["agents", "common"]);
@@ -114,7 +111,10 @@ export function RunAgentButton({
     }
     const plain = !agentHasInput(agentDetail);
     const launch = { version: version ?? defaultRunVersion(agentDetail.home_writable) };
-    if (refused) {
+    // The held verdict is raised only where the modal can act on it. When nothing in it is
+    // fixable there (every refusal is structural) the launch goes out, so the server answers with
+    // a fresh verdict and its 409 opens the same modal.
+    if (refused && retryDecision(refused.errors, false, undefined).showRetry) {
       launcher.ask(refused, plain ? launch : () => setInputOpen(true));
       return;
     }
@@ -172,15 +172,16 @@ export function RunAgentButton({
 
   // Non-blocking warning dot — surfaced when integration connections aren't
   // ready, but the button stays clickable (recovery via MissingConnectionsModal).
-  const warningDot = connectionWarning ? (
-    <span
-      className="absolute -top-1 -right-1 flex size-3"
-      data-testid="run-connection-warning"
-      title={t("detail.connectionWarning")}
-    >
-      <span className="bg-warning ring-background size-3 rounded-full ring-2" />
-    </span>
-  ) : null;
+  const warningDot =
+    knownRefusal !== null ? (
+      <span
+        className="absolute -top-1 -right-1 flex size-3"
+        data-testid="run-connection-warning"
+        title={t("detail.connectionWarning")}
+      >
+        <span className="bg-warning ring-background size-3 rounded-full ring-2" />
+      </span>
+    ) : null;
 
   const runButton = (
     <DisabledReasonTooltip reason={blockedTitle}>
@@ -188,6 +189,7 @@ export function RunAgentButton({
         variant={variant}
         size={size}
         className={cn("relative", className)}
+        data-testid="run-agent-button"
         onClick={handleClick}
         pending={isPending}
         disabled={isDisabled}

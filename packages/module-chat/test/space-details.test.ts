@@ -330,7 +330,14 @@ describe("readSpaceDetails", () => {
         ],
         connectable_integrations: { data: ["@appstrate/slack"], truncated: false, total: 1 },
         unauthenticated_integrations: {
-          data: [{ integration_package_id: "@acme/docs", name: "Docs", published: true }],
+          data: [
+            {
+              integration_package_id: "@acme/docs",
+              name: "Docs",
+              source_kind: "remote",
+              published: true,
+            },
+          ],
           truncated: false,
           total: 1,
         },

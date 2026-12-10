@@ -2633,7 +2633,7 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
       "`connectable_integrations.total`; `search` finds them by keyword. " +
       "`unauthenticated_integrations` names the integrations active in THIS space that declare no " +
       "authentication: they bind no connection, so neither list above names them, and an agent " +
-      "uses one as it is (`integration_package_id`, `name`, `version`, `default_tools`; " +
+      "uses one as it is (`integration_package_id`, `name`, `source_kind` (as on `connections`), `version`, `default_tools`; " +
       "`published` false: it has no published version, so only a run of a draft reaches it). " +
       "A remote one carries `tools`, read from its server's last stored listing without " +
       "contacting it: `available` tools offered here, `pending_approval` tools waiting for " +

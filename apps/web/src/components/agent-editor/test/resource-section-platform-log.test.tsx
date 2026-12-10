@@ -2,7 +2,7 @@
 
 /**
  * The platform integration's row says when the agent does not reach its `log` tool: runs of such
- * an agent report no progress, whatever the prompt asks (#2125). The rule is core's
+ * an agent cannot write its own progress entries, whatever the prompt asks (#2125). The rule is core's
  * `selectsPlatformLog`; this pins that the row reads it.
  */
 
@@ -55,8 +55,8 @@ describe("ResourceSection — the platform row and its `log` tool", () => {
     expect(renderSection([entry])).not.toContain("platform-no-log");
   });
 
-  it("warns on no other integration's row", () => {
-    const html = renderSection([platform(["log"]), { id: "@acme/gmail", version: "^1.0.0" }]);
-    expect(html).not.toContain("platform-no-log");
+  it("warns on the platform row only, not on another integration's row", () => {
+    const html = renderSection([platform(["note"]), { id: "@acme/gmail", version: "^1.0.0" }]);
+    expect(html.match(/data-testid="platform-no-log"/g)).toHaveLength(1);
   });
 });

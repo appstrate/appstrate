@@ -52,15 +52,16 @@ function collectUnreadMetaWarnings(manifest: Record<string, unknown>): string[] 
 }
 
 /**
- * An agent selects no runtime tool unless it says so: one that does not reach `log` runs with an
- * empty progress journal, a prompt asking it to log notwithstanding (#2125).
+ * An agent selects no runtime tool unless it says so: one that does not reach `log` cannot write
+ * its own progress entries, a prompt asking it to log notwithstanding. The run's journal still
+ * records its messages and tool calls.
  */
 function collectProgressLogWarnings(manifest: Record<string, unknown>): string[] {
   if (selectsPlatformLog(parseManifestIntegrations(manifest))) return [];
   return [
     `integrations_configuration: the agent does not select the \`log\` tool of ${PLATFORM_INTEGRATION_ID}, ` +
-      "so its runs cannot report progress and their journal stays empty. Declare the integration " +
-      "and select `log` to let the user follow a run.",
+      "so it cannot write its own progress entries; the journal of its runs shows only its messages and " +
+      "tool calls. Declare the integration and select `log` to let the user follow a run.",
   ];
 }
 

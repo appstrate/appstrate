@@ -237,7 +237,7 @@ const RUN_TOOLS: RunTool[] = [
     description:
       "Upsert a named slot pinned into the system prompt on every run. Last-write-wins per (scope, key). " +
       'Use key="checkpoint" for the carry-over checkpoint; other keys (e.g. "persona", "goals") create additional pinned blocks, ' +
-      `at most ${MAX_PINNED_PER_SCOPE} per scope (checkpoint excluded): reuse a stable key rather than deriving one from a date or an id. ` +
+      `a scope that holds ${MAX_PINNED_PER_SCOPE} keys (checkpoint excluded) refuses a new key and evicts nothing: reuse a stable key rather than deriving one from a date or an id. ` +
       'Scope defaults to "actor" — scheduled runs, manual triggers, and different members each get their own copy. ' +
       'Pass scope="shared" when the slot tracks a resource shared across actors (synced repo, shared inbox, shared DB), ' +
       "otherwise the agent will desynchronise across triggers.",
