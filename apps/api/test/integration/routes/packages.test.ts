@@ -2582,7 +2582,8 @@ describe("Packages API", () => {
 
       expect(res.status).toBe(404);
       const body = (await res.json()) as { detail: string };
-      expect(body.detail).toBe("Agent '@pkgorg/no-such-agent' not found");
+      // The answer of an id the caller may not read (`assertCatalogPackageRead`), word for word.
+      expect(body.detail).toBe("Package '@pkgorg/no-such-agent' not found");
     });
 
     it("returns 401 without authentication", async () => {
@@ -3245,7 +3246,7 @@ describe("Packages API", () => {
 
       expect(res.status).toBe(404);
       const body = (await res.json()) as { detail: string };
-      expect(body.detail).toBe("Agent '@pkgorg/ghost' not found");
+      expect(body.detail).toBe("Package '@pkgorg/ghost' not found");
     });
   });
 

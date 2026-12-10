@@ -26,11 +26,16 @@ export function isOrgWideCredentialGuard(handler: unknown): boolean {
  */
 export function requireOrgWideCredential() {
   return markHandler(async (c: Context<AppEnv>, next: Next) => {
-    if (!callerActsOrgWide(c)) {
-      throw forbidden(
-        "Writing a level that governs every space requires a user credential unconfined to spaces.",
-      );
-    }
+    assertOrgWideCredential(c);
     return next();
   }, ORG_WIDE_CREDENTIAL);
+}
+
+/** The same refusal inside a handler, for a route whose body decides whether it writes such a level. */
+export function assertOrgWideCredential(c: Context<AppEnv>): void {
+  if (!callerActsOrgWide(c)) {
+    throw forbidden(
+      "Writing a level that governs every space requires a user credential unconfined to spaces.",
+    );
+  }
 }

@@ -2,9 +2,9 @@
 
 /**
  * The organization's defaults govern every space, so a credential confined to a space (the chat's
- * loopback bearer limited to one space, as a pinned MCP endpoint's) is refused on every write of
- * them: the model and proxy defaults, the default OAuth client and the scope sets. The same
- * caller unconfined reaches the handler. The default OAuth client of an integration homed in
+ * loopback bearer, bound to the conversation's spaces whether or not the person limited it, as a
+ * pinned MCP endpoint's) is refused on every write of them: the model and proxy defaults, the
+ * default OAuth client and the scope sets. The same person's session reaches the handler. The default OAuth client of an integration homed in
  * another member's personal space is a 404, as its client list is.
  */
 
@@ -51,12 +51,13 @@ const manifest = {
 
 let ctx: TestContext;
 
-/** The org owner's loopback bearer, optionally limited to `spaceIds`. */
-const owner = (spaceIds?: string[]) =>
+/** The org owner's chat bearer for a conversation in the default space, `restricted` to it or not. */
+const chat = (restricted: boolean) =>
   loopbackHeaders(ctx, ctx.orgId, {
     orgRole: "owner",
     permissions: [...orgPermissions("owner"), ...presetPermissions("admin")],
-    spaceIds,
+    spaceIds: [ctx.defaultSpaceId],
+    restricted,
   });
 
 const put = (path: string, headers: Record<string, string>, body: unknown) =>
@@ -81,6 +82,15 @@ describe("a credential confined to a space writes no organization default", () =
   const writes = (headers: Record<string, string>) =>
     [
       ["PUT /api/models/default", () => put("/api/models/default", headers, { modelId: null })],
+      [
+        "POST /api/models/apply (default_model_id)",
+        () =>
+          app.request("/api/models/apply", {
+            method: "POST",
+            headers: { ...headers, "Content-Type": "application/json" },
+            body: JSON.stringify({ config_id: crypto.randomUUID(), default_model_id: "m" }),
+          }),
+      ],
       ["PUT /api/proxies/default", () => put("/api/proxies/default", headers, { proxyId: null })],
       [
         "PUT …/default-client",
@@ -100,15 +110,17 @@ describe("a credential confined to a space writes no organization default", () =
       ],
     ] as const;
 
-  it("refuses each door with 403 when the bearer is limited to one space", async () => {
-    for (const [label, call] of writes(owner([ctx.defaultSpaceId]))) {
-      const res = await call();
-      expect([label, res.status]).toEqual([label, 403]);
+  it("refuses each door with 403 to the chat's bearer, limited or not", async () => {
+    for (const restricted of [true, false]) {
+      for (const [label, call] of writes(chat(restricted))) {
+        const res = await call();
+        expect([restricted, label, res.status]).toEqual([restricted, label, 403]);
+      }
     }
   });
 
-  it("does not refuse the same caller unconfined", async () => {
-    for (const [label, call] of writes(owner())) {
+  it("does not refuse the same person's session", async () => {
+    for (const [label, call] of writes(orgOnlyHeaders(ctx))) {
       const res = await call();
       expect([label, res.status === 403]).toEqual([label, false]);
     }

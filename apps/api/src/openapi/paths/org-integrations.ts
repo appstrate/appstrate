@@ -34,7 +34,7 @@ const PERMISSION_NOTE =
   "Requires `org-integrations:configure`, which is never granted to an API key.";
 
 const ORG_WIDE_NOTE =
-  "Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space and for any call through the space-pinned MCP endpoint).";
+  "Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces).";
 
 const packageParams = [
   { $ref: "#/components/parameters/XOrgId" },

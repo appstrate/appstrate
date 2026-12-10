@@ -4,7 +4,7 @@
  * A read that crosses into ANOTHER organization is answered by the caller's
  * standing THERE (RBAC spec §6.9).
  *
- * `packageAccessSpaces` and `assertCatalogPackageAccess` both default their org
+ * `packageAccessSpaces` and `assertCatalogPackageRead` both default their org
  * to the one the request is scoped to. A fork is the one read that crosses, and
  * it has to name the other organization — at which point the role becomes the
  * load-bearing half: `callerOrgRole` falls back to `c.get("orgRole")` when an
@@ -22,13 +22,12 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import type { Context } from "hono";
+import { eq } from "drizzle-orm";
+import { spaceMembers } from "@appstrate/db/schema";
 import { ApiError } from "@appstrate/core/api-errors";
-import {
-  assertCatalogPackageAccess,
-  packageAccessSpaces,
-} from "../../../src/lib/package-access.ts";
+import { assertCatalogPackageRead, packageAccessSpaces } from "../../../src/lib/package-access.ts";
 import type { AppEnv } from "../../../src/types/index.ts";
-import { truncateAll } from "../../helpers/db.ts";
+import { db, truncateAll } from "../../helpers/db.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import {
   addOrgMember,
@@ -36,7 +35,7 @@ import {
   createTestContext,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedPackage, seedSpace } from "../../helpers/seed.ts";
+import { seedPackage, seedSpace, seedSpaceMember } from "../../helpers/seed.ts";
 
 const app = getTestApp();
 
@@ -91,7 +90,7 @@ beforeEach(async () => {
 
 describe("the standing that reaches a foreign organization is the role held THERE", () => {
   it("hides a package homed in a private space of the source org from a plain member", async () => {
-    const refused = await assertCatalogPackageAccess(caller(), AGENT, {
+    const refused = await assertCatalogPackageRead(caller(), AGENT, {
       orgId: source.orgId,
       orgRole: "member",
     }).then(
@@ -106,7 +105,7 @@ describe("the standing that reaches a foreign organization is the role held THER
     // The POSITIVE control of the pair. Nothing about the caller changed — only
     // the role inside the standing — so this passing while the case above fails
     // is what proves the role is read rather than replaced by the current org's.
-    const pkg = await assertCatalogPackageAccess(caller(), AGENT, {
+    const pkg = await assertCatalogPackageRead(caller(), AGENT, {
       orgId: source.orgId,
       orgRole: "admin",
     });
@@ -128,7 +127,7 @@ describe("the fork route reads the source org under that same standing", () => {
   it("404s on a package homed in a source-org space the caller cannot reach", async () => {
     // End to end, because the chain is what a future caller would break:
     // `assertForkSourceAccess` reads the membership, and hands the standing to
-    // both `packageAccessSpaces` and `assertCatalogPackageAccess`. A break
+    // both `packageAccessSpaces` and `assertCatalogPackageRead`. A break
     // anywhere in it surfaces here as the fork getting PAST the gate — it then
     // answers `400 invalid_request` on the missing published version, which is
     // a different refusal and a failure of this test.
@@ -139,5 +138,23 @@ describe("the fork route reads the source org under that same standing", () => {
     });
     expect(res.status).toBe(404);
     expect(((await res.json()) as { code?: string }).code).toBe("not_found");
+  });
+
+  it("404s for a runner of the source space, who launches the agent and reads none of it", async () => {
+    const fork = () =>
+      app.request("/api/packages/%40crossorg/hidden-agent/fork", {
+        method: "POST",
+        headers: authHeaders(home, { "Content-Type": "application/json" }),
+        body: JSON.stringify({}),
+      });
+    await seedSpaceMember({ spaceId: hiddenSpaceId, userId: home.user.id, presetRole: "runner" });
+    expect((await fork()).status).toBe(404);
+
+    // CONTROL: an operator reads it there, so the fork gets past the gate, to the missing version.
+    await db
+      .update(spaceMembers)
+      .set({ presetRole: "operator" })
+      .where(eq(spaceMembers.userId, home.user.id));
+    expect((await fork()).status).toBe(400);
   });
 });

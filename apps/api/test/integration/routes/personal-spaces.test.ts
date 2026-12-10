@@ -247,7 +247,7 @@ describe("personal spaces — nobody else reaches one", () => {
     await seedSpacePackage(personalId, SECRET);
   });
 
-  it("lists a team package active in a team the member runs agents in, derived and not placed", async () => {
+  it("lists a team package active in a team where the member runs agents and reads it, derived and not placed", async () => {
     const teamPackage = "@private/team-only";
     await seedPackage({
       id: teamPackage,
@@ -281,6 +281,64 @@ describe("personal spaces — nobody else reaches one", () => {
     ]);
     expect(body.packages.skill.map((pkg) => pkg.id)).toContain(SECRET);
     expect(body.packages.skill.map((pkg) => pkg.id)).toContain(teamPackage);
+  });
+
+  it("derives from a team only what the member reads there: a runner gets neither its agents nor its skills", async () => {
+    const TEAM = { agent: "@private/team-agent", skill: "@private/team-skill" } as const;
+    const INTEGRATION = "@private/team-integration";
+    for (const [type, id] of [
+      ["agent", TEAM.agent],
+      ["skill", TEAM.skill],
+      ["integration", INTEGRATION],
+    ] as const) {
+      await seedPackage({ id, orgId: owner.orgId, type, homeSpaceId: owner.defaultSpaceId });
+      await seedSpacePackage(owner.defaultSpaceId, id);
+    }
+    await seedSpaceMember({
+      spaceId: owner.defaultSpaceId,
+      userId: member.user.id,
+      presetRole: "runner",
+    });
+    const personal = headersFor(member, personalId);
+    const library = async () => {
+      const res = await app.request(`/api/spaces/${personalId}/library`, { headers: personal });
+      expect(res.status, await res.clone().text()).toBe(200);
+      const body = (await res.json()) as { packages: Record<string, { id: string }[]> };
+      return Object.values(body.packages)
+        .flat()
+        .map((pkg) => pkg.id);
+    };
+    const agentDetail = () =>
+      app.request(`/api/packages/agents/${TEAM.agent}`, { headers: personal });
+
+    // At home the member's role reads everything placed there.
+    const asRunner = await library();
+    expect(asRunner).not.toContain(TEAM.agent);
+    expect(asRunner).not.toContain(TEAM.skill);
+    expect(asRunner).toContain(INTEGRATION);
+    await expectProblem(await agentDetail(), 404);
+    await expectProblem(
+      await app.request(`/api/packages/skills/${TEAM.skill}`, { headers: personal }),
+      404,
+    );
+    const inTeam = await app.request(`/api/packages/agents/${TEAM.agent}`, {
+      headers: headersFor(member, owner.defaultSpaceId),
+    });
+    expect(inTeam.status, await inTeam.clone().text()).toBe(200);
+
+    // CONTROL: the same member as an operator, who reads both in the team.
+    await db
+      .update(spaceMembers)
+      .set({ presetRole: "operator" })
+      .where(
+        and(
+          eq(spaceMembers.spaceId, owner.defaultSpaceId),
+          eq(spaceMembers.userId, member.user.id),
+        ),
+      );
+    const asOperator = await library();
+    expect(asOperator).toEqual(expect.arrayContaining([TEAM.agent, TEAM.skill, INTEGRATION]));
+    expect((await agentDetail()).status).toBe(200);
   });
 
   it("lists it to its owner and to nobody else", async () => {

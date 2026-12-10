@@ -192,11 +192,19 @@ export async function isPackageReadableInSpace(
   return !!row;
 }
 
+/** What a door asks where the package is placed: to know it exists, or to read its content. */
+type PackageReachLevel = "sight" | "read";
+
 /** The permission half of package reach, shared by the catalog, home and typed detail. */
-function spaceIdsWithSight(type: PackageType, accessible: readonly PackageAccessSpace[]) {
-  const sight = packageSightPermissions(type);
+function spaceIdsWithReach(
+  type: PackageType,
+  accessible: readonly PackageAccessSpace[],
+  level: PackageReachLevel,
+) {
+  const opens =
+    level === "read" ? [packagePermission(type, "read")] : packageSightPermissions(type);
   return accessible
-    .filter((space) => sight.some((permission) => space.permissions.has(permission)))
+    .filter((space) => opens.some((permission) => space.permissions.has(permission)))
     .map((space) => space.id);
 }
 
@@ -210,7 +218,7 @@ export async function packageDetailSpaces(
   const rows = await packagePlacementsInSpaces(
     orgId,
     packageId,
-    spaceIdsWithSight(type, accessible),
+    spaceIdsWithReach(type, accessible, "sight"),
     type,
   );
   return {
@@ -277,9 +285,14 @@ export async function agentExecutionBlock(
   return null;
 }
 
+/** Catalog reachability: the caller may know this id exists, never guess a private one. */
+export async function assertCatalogPackageAccess(c: Context<AppEnv>, packageId: string) {
+  return assertPackageReachable(c, packageId, packageAccessSpaces, "sight");
+}
+
 /**
- * Catalog reachability permits copying between accessible spaces, never guessing
- * a private id.
+ * {@link assertCatalogPackageAccess} for a door handing over content (versions, a fork):
+ * `<type>:read` where the package is placed, which the request's space need not be.
  *
  * `source` names ANOTHER organization, and carries the caller's role in it: a
  * fork may cross organizations, and the reachability it asks about is
@@ -288,17 +301,17 @@ export async function agentExecutionBlock(
  * under `c.get("orgRole")` hands the caller their current standing over
  * somebody else's spaces, silently and open.
  */
-export async function assertCatalogPackageAccess(
+export async function assertCatalogPackageRead(
   c: Context<AppEnv>,
   packageId: string,
   source?: ForeignOrgStanding,
 ) {
-  return assertPackageReachable(c, packageId, packageAccessSpaces, source);
+  return assertPackageReachable(c, packageId, packageAccessSpaces, "read", source);
 }
 
 /** {@link assertCatalogPackageAccess} over {@link placementAccessSpaces}: the activation door, which may place. */
 export async function assertPackageReachableForPlacement(c: Context<AppEnv>, packageId: string) {
-  return assertPackageReachable(c, packageId, placementAccessSpaces);
+  return assertPackageReachable(c, packageId, placementAccessSpaces, "sight");
 }
 
 /** The one reachability read; the callers differ only in the spaces the credential reaches. */
@@ -306,6 +319,7 @@ async function assertPackageReachable(
   c: Context<AppEnv>,
   packageId: string,
   reach: (c: Context<AppEnv>, source?: ForeignOrgStanding) => Promise<PackageAccessSpace[]>,
+  level: PackageReachLevel,
   source?: ForeignOrgStanding,
 ) {
   const sourceOrgId = source?.orgId ?? c.get("orgId");
@@ -314,7 +328,7 @@ async function assertPackageReachable(
     reach(c, source),
     placedSpaceIds(sourceOrgId, packageId),
   ]);
-  assertPackageIsReachable(packageId, pkg, placedIn, accessible);
+  assertPackageIsReachable(packageId, pkg, placedIn, accessible, level);
   return pkg;
 }
 
@@ -353,8 +367,7 @@ async function loadPackageRow(packageId: string, orgId: string) {
 }
 
 /**
- * 404 unless the caller may know this id exists — {@link placementGrantsRead}
- * + `<type>:read`.
+ * 404 unless the caller reaches this id at `level` ({@link placementGrantsRead}).
  *
  * PLACEMENT is the whole rule, with no exception beside it. A package of the
  * organization is always homed in one of its spaces
@@ -369,8 +382,9 @@ function assertPackageIsReachable(
   pkg: PackageAccessRow,
   placedIn: readonly string[],
   accessible: Awaited<ReturnType<typeof packageAccessSpaces>>,
+  level: PackageReachLevel,
 ): void {
-  const readable = new Set(spaceIdsWithSight(pkg.type, accessible));
+  const readable = new Set(spaceIdsWithReach(pkg.type, accessible, level));
   if (
     !(isSystemPackageRow(pkg) ? readable.size > 0 : placementGrantsRead(pkg, placedIn, readable))
   ) {
@@ -742,6 +756,7 @@ export async function assertPlacementRemovalAccess(
       pkg,
       await placedSpaceIds(c.get("orgId"), packageId),
       accessible,
+      "sight",
     );
   } else if (authority === null) {
     await refuseHomeAuthority(
@@ -829,6 +844,7 @@ async function refuseHomeAuthority(
     pkg,
     await placedSpaceIds(c.get("orgId"), packageId),
     accessible,
+    "sight",
   );
   reportPermissionDenial(c, permission);
   throw forbidden(detail);
@@ -1034,7 +1050,7 @@ export async function assertForkSourceAccess(c: Context<AppEnv>, packageId: stri
   if (!pkg.orgId || pkg.orgId === c.get("orgId")) {
     const orgId = c.get("orgId");
     const accessible = await packageAccessSpaces(c);
-    const source = await assertCatalogPackageAccess(c, packageId);
+    const source = await assertCatalogPackageRead(c, packageId);
     await assertPackageCopyAllowed(c, source, { orgId, accessible });
     return source;
   }
@@ -1046,7 +1062,7 @@ export async function assertForkSourceAccess(c: Context<AppEnv>, packageId: stri
   if (!membership) throw notFound(`Package '${packageId}' not found`);
   const standing = { orgId: pkg.orgId, orgRole: membership.role };
   const accessible = await packageAccessSpaces(c, standing);
-  const source = await assertCatalogPackageAccess(c, packageId, standing);
+  const source = await assertCatalogPackageRead(c, packageId, standing);
   await assertPackageCopyAllowed(c, source, { orgId: pkg.orgId, accessible });
   return source;
 }

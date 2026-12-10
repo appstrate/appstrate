@@ -297,4 +297,27 @@ describe("POST /api/models/apply", () => {
     const refused = await apply({ config_id: configA, default_model_id: "absent" });
     expect(refused.status).toBe(400);
   });
+
+  it("refuses the default to a space API key, writing nothing: it governs every space", async () => {
+    // The same key writes without `default_model_id` (the API-key test above).
+    const configId = await gatewayConfig();
+    const key = await seedApiKey({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      createdBy: ctx.user.id,
+      scopes: ["models:write"],
+    });
+    const res = await app.request("/api/models/apply", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key.rawKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        config_id: configId,
+        add: [{ modelId: "alpha" }],
+        default_model_id: "alpha",
+      }),
+    });
+    expect(res.status, await res.clone().text()).toBe(403);
+    expect(await modelsOf()).toEqual([]);
+    expect(await defaultOf()).toBeNull();
+  });
 });

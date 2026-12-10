@@ -3,7 +3,8 @@
 /**
  * ONE rule for "does subject X (an offer, an OAuth client, a connection) reach space S": a team
  * space by its home, the team axis or a choice; a personal space by its home or, through
- * `personalVia`, a team space of its owner (`agents:run`) that X reaches. Derived, never stored.
+ * `personalVia`, a team space of its owner (`agents:run`, plus what X asks of the owner there)
+ * that X reaches. Derived, never stored.
  */
 
 import { asc, eq, sql, type SQL, type SQLWrapper } from "drizzle-orm";
@@ -17,6 +18,7 @@ import {
   type ApiError,
   type ValidationFieldError,
 } from "../lib/errors.ts";
+import type { Permission } from "../lib/permissions.ts";
 import { teamSpacePermissionSql } from "../lib/space-role.ts";
 import type { ReachAccessWire } from "@appstrate/shared-types";
 
@@ -173,25 +175,30 @@ interface SqlReachSubject {
   team: SQLWrapper;
   /** The explicit per-space rows: does the subject hold one for `space`? */
   chosen?: (space: SQL) => SQL;
-  /** Does the subject reach (a package: is it active in) the team space `teamSpace`? Absent: no personal space but its home. */
-  personalVia?: (teamSpace: SQL) => SQL;
+  /** Does the subject reach (a package: is it active in) the team space `teamSpace`, its owner holding there what it asks (`holds`)? Absent: no personal space but its home. */
+  personalVia?: (teamSpace: SQL, holds: OwnerHolds) => SQL;
 }
 
-function personalDerivedSql(via: (teamSpace: SQL) => SQL): SQL {
+/** Does the personal space's owner hold `permission` in the team space being derived through? */
+export type OwnerHolds = (permission: Permission) => SQL;
+
+function personalDerivedSql(via: NonNullable<SqlReachSubject["personalVia"]>): SQL {
   const t = (column: string) => sql.raw(`derive_team.${column}`);
+  const holds: OwnerHolds = (permission) =>
+    teamSpacePermissionSql(
+      sql`reach_space.owner_user_id`,
+      {
+        id: t("id"),
+        orgId: t("org_id"),
+        visibility: t("visibility"),
+        defaultRole: t("default_role"),
+      },
+      permission,
+    );
   return sql`EXISTS (SELECT 1 FROM ${spaces} derive_team
     WHERE derive_team.org_id = reach_space.org_id AND derive_team.owner_user_id IS NULL
-      AND ${teamSpacePermissionSql(
-        sql`reach_space.owner_user_id`,
-        {
-          id: t("id"),
-          orgId: t("org_id"),
-          visibility: t("visibility"),
-          defaultRole: t("default_role"),
-        },
-        "agents:run",
-      )}
-      AND ${via(sql`derive_team.id`)})`;
+      AND ${holds("agents:run")}
+      AND ${via(sql`derive_team.id`, holds)})`;
 }
 
 /** Does the subject reach `spaceId` (a value, or a column of the outer query)? Correlated. */

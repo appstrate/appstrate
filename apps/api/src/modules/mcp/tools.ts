@@ -2606,7 +2606,7 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
       "one of them runs. On the " +
       "integration entry, not on a connection: `active` (`false`: the integration is switched off " +
       "in this space, so a run there cannot use it until it is activated — `activatePackage` (your " +
-      "personal space has what your teams use: an integration active in a team space where you may run " +
+      "personal space has what your teams use: an integration active in a team space where you may run agents and read it " +
       "is active in it without activation, and a package is never placed in a personal space), or " +
       "for an organization owner or admin offered to the organization: from chat, in the " +
       "organization catalog; otherwise `setPackageAccess` with an unconfined user credential. An " +

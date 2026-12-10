@@ -255,7 +255,7 @@ describe("package indexes across the organization's spaces", () => {
       // Active in three spaces, read in two of them: its home, Deux, is not named.
       s4: await inListingOrder(member, [s.un, s.trois]),
     });
-    // `i1` is active in Un, where the member may run agents: their personal space reaches it too.
+    // `i1` is active in Un, where the member runs agents and reads it: their personal space reaches it too.
     const listing = await app.request("/api/spaces", {
       headers: { Cookie: member.cookie, "X-Org-Id": owner.orgId },
     });
