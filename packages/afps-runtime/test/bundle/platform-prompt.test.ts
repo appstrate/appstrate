@@ -29,6 +29,14 @@ describe("renderPlatformPrompt", () => {
     expect(out).toContain("no `pip install` needed");
   });
 
+  it("advertises the baked poppler PDF tools (#1653)", () => {
+    // Must stay in sync with the `poppler-utils` apk package in runtime-pi/Dockerfile.
+    const out = renderPlatformPrompt({ template: "TEMPLATE", context: ctx() });
+    expect(out).toContain(
+      "`pdftotext`, `pdfinfo`, `pdftoppm` and `pdfimages` (poppler) are installed",
+    );
+  });
+
   it("emits a Communication section forbidding free-text replies to the user", () => {
     const out = renderPlatformPrompt({ template: "TEMPLATE", context: ctx() });
     expect(out).toContain("### Communication");

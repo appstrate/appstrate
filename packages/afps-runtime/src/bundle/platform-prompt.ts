@@ -206,6 +206,13 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
       "(`openpyxl`, `pandas`, `requests`, `PyPDF2`). Import them directly — no `pip install` needed. " +
       "Other packages can be added with `pip install` (the environment is discarded when the run ends).",
   );
+  // Baked native PDF tools (#1653): a binary the sandbox cannot install
+  // itself, so the model must know it is there rather than fall back to a
+  // pure-Python reader that splits words.
+  sections.push(
+    "- **PDF tools**: `pdftotext`, `pdfinfo`, `pdftoppm` and `pdfimages` (poppler) are installed. " +
+      "Prefer `pdftotext` to extract the text of a PDF.",
+  );
   if (opts.timeoutSeconds) {
     sections.push(
       `- **Timeout**: You have ${opts.timeoutSeconds} seconds to complete this task. ` +

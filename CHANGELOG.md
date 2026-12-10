@@ -68,6 +68,7 @@ Upgrading applies drizzle `0126` to `0131`. `0128` is one-way: once it has appli
 - Importing an agent whose manifest holds a `_meta["dev.appstrate/*"]` key this version does not read answers a warning naming the key (such keys were ignored silently, so an agent that asked for more memory through the retired resources key now says so).
 - `GET /api/packages/{scope}/{name}/shares` lists only the spaces the caller can name, the set `access.space_ids` lists.
 - A schedule disabled because the OAuth client of a connection it names no longer reaches the space carries `disabled_reason: connection_out_of_client_reach` (`connection_unshared` stays the withdrawal of a share and a member's departure).
+- The agent image bakes `poppler-utils`: `pdftotext`, `pdfinfo`, `pdftoppm` and `pdfimages` are on the sandbox `PATH`, and the platform prompt names them. A skill can extract a PDF's text with `pdftotext`, which the unprivileged `pi` user cannot install at run time (#1653).
 
 ### MCP clients
 
