@@ -190,7 +190,7 @@ export async function listConfigs(
 }
 
 /** The model `seedModel` adds unless told otherwise (a catalog id of Anthropic). */
-const DEFAULT_SEED_MODEL = "claude-sonnet-4-5-20250929";
+const DEFAULT_SEED_MODEL = "claude-opus-4-5-20251101";
 
 /**
  * Anthropic's configuration, an organization key under it and one of its models, so « Lancer »

@@ -684,7 +684,7 @@ describe("DELETE /api/model-configs/:id — scope of the removal", () => {
 
   it("keeps a default that names a model of another configuration", async () => {
     const doomed = await configWithModel("openai", "gpt-5.5");
-    const kept = await configWithModel("anthropic", "claude-sonnet-4-5");
+    const kept = await configWithModel("anthropic", "claude-opus-4-5");
     expect((await send("PUT", "/api/models/default", { modelId: kept.model.id })).status).toBe(200);
 
     expect((await send("DELETE", `${CONFIGS}/${doomed.config.id}`)).status).toBe(204);

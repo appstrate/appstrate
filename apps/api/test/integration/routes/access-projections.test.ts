@@ -109,7 +109,7 @@ describe("serves_model_ids", () => {
     const inCatalog = await seedOrgModel({
       orgId: owner.orgId,
       configId,
-      modelId: "claude-sonnet-4-5",
+      modelId: "claude-opus-4-5",
     });
     const offCatalog = await seedOrgModel({
       orgId: owner.orgId,

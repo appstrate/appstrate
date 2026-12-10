@@ -46,11 +46,11 @@ const PROVIDER = "Anthropic";
  * disappear when the list is searched. Both come from the catalog itself, so
  * no request describes them.
  */
-const MODEL_ID = "claude-sonnet-4-5-20250929";
+const MODEL_ID = "claude-opus-4-5-20251101";
 /** Unique as a substring, so the row locator matches exactly one checkbox. */
 const OTHER_MODEL_ID = "claude-opus-4-7";
 
-const NEW_LABEL = "Sonnet de l'équipe";
+const NEW_LABEL = "Opus de l'équipe";
 
 /** The four the capabilities toggle owns — an "auto" row sends none of them. */
 const CATALOG_DERIVABLE = ["input", "contextWindow", "maxTokens", "reasoning"] as const;
@@ -114,7 +114,7 @@ test.describe("Catalogued model — UI", () => {
     await expect(modelRow(dialog, MODEL_ID)).toBeVisible();
     await expect(modelRow(dialog, OTHER_MODEL_ID)).toHaveCount(1);
 
-    await dialog.locator("#mdl-modelSearch").fill("sonnet-4-5-2025");
+    await dialog.locator("#mdl-modelSearch").fill("opus-4-5-2025");
     await expect(modelRow(dialog, OTHER_MODEL_ID)).toHaveCount(0);
     await expect(modelRow(dialog, MODEL_ID)).toBeVisible();
 

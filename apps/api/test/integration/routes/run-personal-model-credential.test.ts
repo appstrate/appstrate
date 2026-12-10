@@ -421,7 +421,7 @@ describe("run payer — personal model credentials", () => {
     const personalOnlyId = await createOrgModel(
       ctx.orgId,
       "Claude",
-      "claude-sonnet-4-5",
+      "claude-opus-4-5",
       ctx.user.id,
       anthropicConfig,
     );
