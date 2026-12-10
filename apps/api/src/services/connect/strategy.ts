@@ -134,10 +134,9 @@ export function assertCredentialsMatchSchema(
       result.errors.map(({ field, message }) => ({
         // An uncompilable schema blames no field: the bag as a whole.
         field: field ? `credentials.${field}` : "credentials",
-        code:
-          required.has(field) && (credentials[field] ?? "") === ""
-            ? "required"
-            : "invalid_credential",
+        ...(required.has(field) && (credentials[field] ?? "") === ""
+          ? { code: "required" }
+          : { code: "invalid_credential" }),
         title: "Invalid Credential",
         message,
       })),
