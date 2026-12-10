@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `OrchestratorRegistration` (`@appstrate/core/platform-types`) accepts `runsInAgentImage`: a backend declares that its agent workload executes inside the agent runtime image, and only then does the platform prompt name the tools that image bakes (the Python data libraries, the poppler PDF tools). A backend that omits it gets neither line.
 - `_meta["dev.appstrate/oauth"]` of an oauth2 auth accepts `new_connection_params`, a map of strings read through `getAppstrateOAuthMeta`: the authorize parameters a platform sends when the flow creates a connection and never on a reconnect (for example `{ "prompt": "select_account" }`).
 - `@appstrate/core/permissions` gains the permission resource `org-agents` (`configure`), the right to edit an agent's organization-level settings (`PATCH /api/org-packages/{scope}/{name}/settings`): owner and admin only, never granted to an API key, as `org-integrations:configure` is.
 - `@appstrate/core/validation` exports `AGENT_READ_META_KEYS`: the `_meta["dev.appstrate/*"]` keys of an agent manifest the platform reads; an import warns on any other key of that namespace.
