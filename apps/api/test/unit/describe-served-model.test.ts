@@ -29,7 +29,7 @@ import { seedTestModelProviders } from "../helpers/model-providers.ts";
  * levels them fails there instead of passing blind.
  */
 const PROVIDER = "together-ai";
-const SHARED_ID = "deepseek-ai/DeepSeek-V4.1-Flash";
+const SHARED_ID = "deepseek-ai/DeepSeek-V4.1-Flash-1017";
 /** Deliberately never registered — exercises the cross-provider fallback. */
 const UNKNOWN_PROVIDER = "test-describe-unregistered";
 
