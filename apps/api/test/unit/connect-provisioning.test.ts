@@ -673,6 +673,7 @@ ${ps}
   const QUIET: Array<[string, string | null, string]> = [
     ["no process runs under the uid", "1002", PS_1001],
     ["the account is unknown to id", null, PS_1001],
+    ["the account is root, whose uid always has processes", "0", "printf '  1\\n'; exit 0"],
     ["ps cannot filter by uid (busybox)", "1001", "echo 'ps: unrecognized option: u' >&2; exit 1"],
   ];
 

@@ -48,12 +48,8 @@ export const MAX_MEMORY_CONTENT = 2000;
 const MAX_MEMORIES_PER_SCOPE = 100;
 
 /**
- * Per-scope cap on named pinned slots. Every slot is rendered into the system
- * prompt of every run, and a run sees its own scope's slots plus the shared
- * ones, so a prompt carries up to twice this many blocks. Archive memories
- * stay out of the prompt and are recalled 50 at most; a pinned block costs on
- * every run, hence the lower bound. The checkpoint slot is exempt: it is one
- * reserved key per scope, surfaced through `run_history`, never a block.
+ * Per-scope cap on named pinned slots: each is a block of every run's prompt (own scope plus
+ * shared, so twice this). The checkpoint slot is exempt: it is never a block.
  */
 export const MAX_PINNED_PER_SCOPE = 20;
 

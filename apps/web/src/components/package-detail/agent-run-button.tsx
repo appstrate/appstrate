@@ -50,9 +50,8 @@ export function AgentRunButton({
       version={versionLabel}
       disabled={blocker !== null || !!unsavedReason}
       disabledTitle={blocker ? t(blocker) : unsavedReason}
-      // A connection gap warns, it does not block: the launch answers it (409 modal).
+      // A connection gap warns, it does not block: the click opens its 409 modal before posting.
       connectionWarning={blocker === null && connectionGap}
-      // …and its items are the question the click asks before posting.
       knownRefusal={blocker === null ? readinessRefusal(connections, versionLabel) : null}
       showLabel
       {...look}
