@@ -63,7 +63,7 @@ After the connection is created, the page shows a block to paste on the server a
 </Step>
 </Steps>
 
-The server must run OpenSSH 7.2 or later. An older `sshd` rejects the `restrict` option, so the block reads the `sshd` version first and stops before writing anything if it is older. On an account with a locked password, the block warns unless `sshd -T` reports `usepam yes`.
+The server must run OpenSSH 7.2 or later. An older `sshd` rejects the `restrict` option, so the block reads the `sshd` version first and stops before writing anything if it is older. On an account with a locked password, the block warns unless `sshd -T` reports `usepam yes`. It also warns when processes already run under the account's uid: the agent could signal them. `useradd` often hands out uid 1000 or 1001, the default user of many container images, so give a dedicated account a uid nothing else uses (`usermod -u <free uid> <account>`).
 
 The same page shows a second block that removes the key from the server. Keep it. Deleting the connection destroys the private key held by Appstrate but cannot reach your server to remove the line from `authorized_keys`, and once the connection is deleted Appstrate can no longer show the block.
 

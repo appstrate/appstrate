@@ -1247,7 +1247,7 @@ export async function editFileTool(
 
 // ─────────────────────── MCP stdio JSON-RPC loop ─────────────────────
 
-export const SERVER_VERSION = "1.1.0";
+export const SERVER_VERSION = "1.1.1";
 /** Newest first; [0] is answered to a client asking for anything else. */
 export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2024-11-05"] as const;
 /** A quarter of the MCP SDK's 60 s default request timeout. */
