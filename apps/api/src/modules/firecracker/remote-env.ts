@@ -100,7 +100,7 @@ const remoteEnvSchema = z.object({
   // plus per-run credentials (RUN_TOKEN, APPSTRATE_SINK_SECRET,
   // CONNECT_LOGIN_JSON), so plaintext http:// to a NON-loopback daemon is
   // an on-path capture + replay exposure. SECURE BY DEFAULT: a non-loopback
-  // http:// runner URL is REFUSED at boot. The only escape is an explicit
+  // http:// runner URL is REFUSED on the first read. The only escape is an explicit
   // `=0`/`false` — set it for a trusted private link (VPN, WireGuard, same
   // rack) where TLS is not yet terminated. Loopback http:// is always
   // allowed; https:// is always allowed.

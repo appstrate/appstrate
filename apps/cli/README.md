@@ -602,9 +602,9 @@ appstrate openapi list --path '/api/runs/*'         # filter by path glob
 appstrate openapi list --search "create run"        # fuzzy match on id / summary / path
 appstrate openapi list --json                       # machine-readable index
 
-appstrate openapi show createRun                    # by operationId
+appstrate openapi show runAgent                     # by operationId
 appstrate openapi show GET /api/runs                # by METHOD + path
-appstrate openapi show createRun --json             # full dereferenced object (agent input)
+appstrate openapi show runAgent --json              # full dereferenced object (agent input)
 
 appstrate openapi export                            # dump raw schema to stdout
 appstrate openapi export -o schema.json             # dump to file
@@ -980,8 +980,6 @@ email = "dev@example.com"
 
 `orgId` and `spaceId` are both optional — when set, every `apiFetch` request sends `X-Org-Id: <orgId>` (and `X-Space-Id: <spaceId>`) so the instance scopes requests correctly. Unset `orgId` means the user's default org applies server-side; unset `spaceId` means space-scoped routes (`/api/agents`, `/api/runs`, …) return `400 Space context required` and the caller must pass `-H X-Space-Id: …` manually.
 
-A profile written by an older CLI carries an `applicationId` key instead of `spaceId`. That name is retired: the CLI refuses to run rather than silently dropping the value on the next write. Delete the line and re-pin with `appstrate space switch` — the old value was an `app_…` id and spaces are `spc_…`, so it could not have been carried over anyway.
-
 ## Troubleshooting
 
 **`Unauthorized — your session may have been revoked`**
@@ -992,9 +990,6 @@ The pinned profile has no `spaceId`. Either the cascade at login skipped it (`--
 
 **`Space '<id>' not found in this organization`**
 The pinned `spaceId` belongs to a different org than the currently pinned `orgId`. Happens when something mutates `config.toml` between an `org switch` and the next API call, or after a manual hand-edit. Run `appstrate space switch` to re-pin a valid space under the current org.
-
-**`Profile "<name>" in <path> was written by an older Appstrate CLI: it pins the retired key "applicationId" …`**
-The key is `spaceId`. `applicationId` is refused rather than read, so the pin is never silently erased from `config.toml`. Delete the `applicationId = …` line from the profile section, then run `appstrate space switch` to re-pin. The refusal fires on any profile in the file, not just the active one — every command reads the whole config.
 
 **`This CLI is not registered on the target instance. The platform may be running an incompatible version.`**
 The instance's `appstrate-cli` OAuth client is missing. Boot the platform — `ensureCliClient()` auto-provisions it on startup. If the instance is much older than the CLI (pre-Phase-1 device flow), the CLI binary is incompatible — downgrade via `APPSTRATE_VERSION=<older-tag> curl get.appstrate.dev | bash`.

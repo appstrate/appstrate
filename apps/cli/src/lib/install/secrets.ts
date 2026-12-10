@@ -15,6 +15,7 @@
 import { randomBytes } from "node:crypto";
 import { resolveDockerImageTag } from "../version.ts";
 import { CODE_DEFAULTS } from "../compose-defaults.ts";
+import { isLoopback } from "../instance-url.ts";
 
 /**
  * `MODULES` value written when the Firecracker execution backend is
@@ -123,9 +124,9 @@ export interface RunBackendEnv {
   runnerToken?: string;
   /**
    * Operator explicitly accepted a plaintext `http://` runner URL to a
-   * non-loopback host. The platform refuses that transport at boot by
-   * default, so the install writes `FIRECRACKER_RUNNER_TLS_REQUIRED=0`
-   * alongside — otherwise the generated `.env` would not boot.
+   * non-loopback host. The platform refuses that transport by default (it
+   * boots, but its agent runtime stays degraded and every run fails), so
+   * the install writes `FIRECRACKER_RUNNER_TLS_REQUIRED=0` alongside.
    */
   plaintextOptIn?: boolean;
 }
@@ -203,9 +204,7 @@ export function parseAppUrl(raw: string): string {
  */
 export function isRemoteAppUrl(appUrl: string): boolean {
   const url = new URL(appUrl);
-  if (url.protocol === "https:") return true;
-  const host = url.hostname;
-  return host !== "localhost" && host !== "127.0.0.1" && host !== "[::1]";
+  return url.protocol === "https:" || !isLoopback(url.hostname);
 }
 
 /**
@@ -294,9 +293,9 @@ export function generateEnvForTier(
     if (runBackend.runnerUrl) env.FIRECRACKER_RUNNER_URL = runBackend.runnerUrl;
     if (runBackend.runnerToken) env.FIRECRACKER_RUNNER_TOKEN = runBackend.runnerToken;
     // Plaintext http:// to a non-loopback daemon is REFUSED by the platform
-    // at boot unless this escape hatch is set — the operator opted in during
-    // the install (VPN/WireGuard link), so write it or the install ships a
-    // `.env` that never boots.
+    // unless this escape hatch is set — the operator opted in during the
+    // install (VPN/WireGuard link), so write it or the install ships a
+    // platform whose runtime stays degraded and fails every run.
     if (runBackend.plaintextOptIn) env.FIRECRACKER_RUNNER_TLS_REQUIRED = "0";
     // UDS transport: the compose templates mount
     // ${APPSTRATE_RUNNER_SOCKET_DIR:-./data/appstrate-runner} at

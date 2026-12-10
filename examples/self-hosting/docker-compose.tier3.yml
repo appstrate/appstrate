@@ -278,6 +278,8 @@ services:
       # RUN_ADAPTER=firecracker selects the runner orchestrator.
       - FIRECRACKER_RUNNER_URL
       - FIRECRACKER_RUNNER_TOKEN
+      # `0` only when `appstrate install` accepted a plaintext http:// runner URL.
+      - FIRECRACKER_RUNNER_TLS_REQUIRED
       # Live model catalog channel, or `off` (docs/ENV.md). Passthrough: the schema owns the default.
       - MODEL_CATALOG_URL
       - SYSTEM_PROVIDER_KEYS

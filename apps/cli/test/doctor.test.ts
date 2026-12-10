@@ -648,7 +648,7 @@ describe("defaultProbeFirecracker — unix:// runner URL (UDS transport, #868)",
 
   it("refuses the two-slash unix typo instead of probing the wrong socket", async () => {
     // unix://var/run/x.sock parses "var" as a hostname — probing
-    // /run/x.sock would contradict the platform's boot refusal of the
+    // /run/x.sock would contradict the platform's refusal of the
     // same URL. No fetch must happen.
     const { calls, fetchImpl } = capturingFetch(200);
     const health = await defaultProbeFirecracker(
