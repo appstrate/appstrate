@@ -239,6 +239,52 @@ describe("hosted connect portal — dispatch + submit", () => {
     expect(rows).toHaveLength(1);
   });
 
+  it("refuses a credential the schema rejects per field, with a code a form can word (issue #2061)", async () => {
+    const manifest = apiKeyManifest("@myorg/mapshare");
+    const auth = (manifest.auths as Record<string, { credentials: unknown }>).api!;
+    auth.credentials = {
+      schema: {
+        type: "object",
+        properties: {
+          api_key: { type: "string" },
+          mapshare_id: { type: "string", title: "Nom du lien MapShare", pattern: "^[^/?#\\s]+$" },
+        },
+        required: ["api_key", "mapshare_id"],
+      },
+    };
+    await seedIntegration(ctx.orgId, manifest);
+    const token = await mintSession(ctx, "@myorg/mapshare", "api");
+    const start = await app.request(
+      `/api/integrations/connect/start?token=${encodeURIComponent(token)}`,
+      { redirect: "manual" },
+    );
+    const cookie = `appstrate_connect=${readSetCookie(start)}`;
+    const { csrf } = (await (
+      await app.request("/api/integrations/connect/context", { headers: { Cookie: cookie } })
+    ).json()) as { csrf: string };
+
+    const submit = (credentials: Record<string, string>) =>
+      app.request("/api/integrations/connect/submit", {
+        method: "POST",
+        headers: { Cookie: cookie, "Content-Type": "application/json", "x-connect-csrf": csrf },
+        body: JSON.stringify({ credentials }),
+      });
+    const refused = await submit({ api_key: "", mapshare_id: "https://share.garmin.com/ada" });
+    expect(refused.status).toBe(400);
+    const problem = (await refused.json()) as {
+      code: string;
+      errors: { field: string; code: string }[];
+    };
+    expect(problem.code).toBe("validation_failed");
+    expect(problem.errors.map(({ field, code }) => ({ field, code }))).toEqual([
+      { field: "credentials.api_key", code: "required" },
+      { field: "credentials.mapshare_id", code: "invalid_credential" },
+    ]);
+
+    // The form is offered again, and a corrected value is stored.
+    expect((await submit({ api_key: "k", mapshare_id: "ada" })).status).toBe(200);
+  });
+
   it("rejects a submit without the CSRF header", async () => {
     const token = await mintSession(ctx, "@myorg/gmail", "api");
     const start = await app.request(
@@ -973,7 +1019,11 @@ describe("hosted connect portal — the same manifest under another package id",
     // here nothing fills `private_key`, so `required` refuses it.
     const res = await submitConnectForm(ctx, "@myorg/ssh-fork", "primary", SSH_FORM_FIELDS);
     expect(res.status).toBe(400);
-    expect(JSON.stringify(await res.json())).toMatch(/declared schema:.*private_key/);
+    const problem = (await res.json()) as { code: string; errors: unknown[] };
+    expect(problem.code).toBe("validation_failed");
+    expect(problem.errors).toContainEqual(
+      expect.objectContaining({ field: "credentials.private_key", code: "required" }),
+    );
 
     const rows = await db.select().from(integrationConnections);
     expect(rows).toHaveLength(0);

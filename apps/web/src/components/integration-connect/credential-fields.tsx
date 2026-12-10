@@ -6,7 +6,7 @@ import { cn } from "@appstrate/ui/cn";
 import { FormItem } from "../app-ui/form-item";
 import { Textarea } from "@appstrate/ui/components/textarea";
 import type { IntegrationManifestAuth } from "../../hooks/use-integrations";
-import { deriveFieldNames, fieldSchemas } from "./credential-schema";
+import { credentialFieldLabels, deriveFieldNames, fieldSchemas } from "./credential-schema";
 
 // Multi-line by nature (PEM certs/keys), detected by name. No generic `*_key` suffix: it would
 // also match single-line secrets like `api_key`. Masking is the manifest's to say.
@@ -16,23 +16,25 @@ interface CredentialFieldsProps {
   auth: IntegrationManifestAuth;
   values: Record<string, string>;
   onChange: (next: Record<string, string>) => void;
+  /** Per-field refusal, already a sentence, shown under its input. */
+  errors?: Record<string, string>;
 }
 
-export function CredentialFields({ auth, values, onChange }: CredentialFieldsProps) {
+export function CredentialFields({ auth, values, onChange, errors }: CredentialFieldsProps) {
   const { t } = useTranslation("settings");
   const fields = deriveFieldNames(auth);
   const schemas = fieldSchemas(auth);
+  const labels = credentialFieldLabels(auth, t);
 
   return (
     <>
       {fields.map((field) => {
         const isMultiline = MULTILINE_FIELD_PATTERN.test(field);
         const schema = schemas[field];
-        // The manifest's `title` (the author's words), then a localized label for a
-        // conventional field name, then the raw name.
-        const labelText =
-          schema?.title ?? t(`integration.connect.fields.${field}.label`, { defaultValue: field });
+        const labelText = labels[field] ?? field;
         const description = schema?.description;
+        const error =
+          errors && Object.prototype.hasOwnProperty.call(errors, field) ? errors[field] : undefined;
         // Defaults reach the input through `initialCredentialValues`, which also submits them.
         const value = values[field] ?? "";
         return (
@@ -48,6 +50,7 @@ export function CredentialFields({ auth, values, onChange }: CredentialFieldsPro
                 </span>
               ) : undefined
             }
+            error={error ? <span data-testid={`field-error-${field}`}>{error}</span> : undefined}
           >
             {isMultiline ? (
               <Textarea

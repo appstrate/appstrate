@@ -48,6 +48,23 @@ function inputTag(markup: string, field: string): string | null {
   return m ? m[0] : null;
 }
 
+describe("CredentialFields — a refused value", () => {
+  it("shows its refusal under the field it names, and marks that input invalid", () => {
+    const markup = render(
+      <CredentialFields
+        auth={SSH_AUTH}
+        values={{}}
+        onChange={noop}
+        errors={{ host: "Valeur invalide pour « Hôte »." }}
+      />,
+    );
+    expect(markup).toContain('data-testid="field-error-host"');
+    expect(markup).toContain("Valeur invalide pour « Hôte ».");
+    expect(inputTag(markup, "host")).toContain('aria-invalid="true"');
+    expect(inputTag(markup, "user")).not.toContain("aria-invalid");
+  });
+});
+
 describe("CredentialFields — the served schema, verbatim", () => {
   it("renders an input for every field the auth declares", () => {
     const markup = html(SSH_AUTH);

@@ -156,6 +156,7 @@
   "apiError.unrenderable_authorized_uri": "Field \"{{field}}\": the value does not yield a valid address for this integration ({{message}})",
   "apiError.variables_not_declared": "This integration declares no connection variables.",
   "apiError.unknown_variable": "The variable \"{{field}}\" is not declared by this integration.",
+  "apiError.invalid_credential": "Invalid value for \"{{field}}\".",
   "apiError.invalid_variable": "Field \"{{field}}\": invalid value ({{message}})",
   "apiError.unrenderable_variable": "Field \"{{field}}\": the value does not yield a valid address for this integration ({{message}})",
   "apiError.egress_blocked": "Field \"{{field}}\": this platform does not reach the resulting address ({{message}})",

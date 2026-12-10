@@ -22,7 +22,7 @@ import type {
   ReconnectTarget,
 } from "../integration-connections.ts";
 import type { JSONSchemaObject } from "@appstrate/core/form";
-import { ApiError, invalidRequest } from "../../lib/errors.ts";
+import { ApiError, invalidRequest, validationFailed } from "../../lib/errors.ts";
 import { validateConnectionCredentials } from "../schema.ts";
 
 export type { CredentialBundle };
@@ -116,18 +116,30 @@ export function requireNonEmptyCredentials(credentials: Record<string, unknown>)
   }
 }
 
-/** The credentials checked against `credentials.schema` (else a 400) and typed by it. */
+/**
+ * The credentials checked against `credentials.schema` and typed by it. A mismatch is a 400
+ * `validation_failed` with one item per `credentials.<field>`: `required` for a value left empty,
+ * `invalid_credential` otherwise, so a form words it beside its input; the validator's own
+ * message (a regex, in English) stays in `message`.
+ */
 export function assertCredentialsMatchSchema(
   schema: unknown,
   credentials: Record<string, unknown>,
 ): Record<string, unknown> {
   const result = validateConnectionCredentials(schema as JSONSchemaObject | undefined, credentials);
   if (!result.valid) {
-    throw invalidRequest(
-      `Credentials do not match the integration's declared schema: ${result.errors
-        .map((e) => `${e.field} ${e.message}`)
-        .join("; ")}`,
-      "credentials",
+    throw validationFailed(
+      result.errors.map(({ field, message }) => {
+        const value = field ? credentials[field] : undefined;
+        const missing = field !== "" && (value === undefined || value === null || value === "");
+        return {
+          // An uncompilable schema blames no field: the bag as a whole.
+          field: field ? `credentials.${field}` : "credentials",
+          ...(missing ? { code: "required" } : { code: "invalid_credential" }),
+          title: "Invalid Credential",
+          message,
+        };
+      }),
     );
   }
   return result.data ?? credentials;

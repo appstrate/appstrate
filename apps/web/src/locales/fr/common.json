@@ -156,6 +156,7 @@
   "apiError.unrenderable_authorized_uri": "Champ « {{field}} » : la valeur ne donne pas une adresse valide pour cette intégration ({{message}})",
   "apiError.variables_not_declared": "Cette intégration ne déclare aucune variable de connexion.",
   "apiError.unknown_variable": "La variable « {{field}} » n'est pas déclarée par cette intégration.",
+  "apiError.invalid_credential": "Valeur invalide pour « {{field}} ».",
   "apiError.invalid_variable": "Champ « {{field}} » : valeur invalide ({{message}})",
   "apiError.unrenderable_variable": "Champ « {{field}} » : la valeur ne donne pas une adresse valide pour cette intégration ({{message}})",
   "apiError.egress_blocked": "Champ « {{field}} » : cette plateforme ne joint pas l'adresse obtenue ({{message}})",

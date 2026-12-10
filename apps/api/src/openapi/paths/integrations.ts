@@ -1205,6 +1205,9 @@ const connectRunResponses = {
   },
 } as const;
 
+/** How credentials the auth's `credentials.schema` refuses are refused, on both connect surfaces. */
+const CREDENTIALS_SCHEMA_400 =
+  "Credentials the auth's `credentials.schema` refuses are `validation_failed`, with one `errors[]` entry per `credentials.<field>`: `required` for a value left empty, `invalid_credential` otherwise, the validator's own wording in its `message`.";
 /** How a declarative `connect.login` (AFPS §7.7) refuses, on both connect surfaces. */
 const CONNECT_LOGIN_400 =
   "A login the service refused is `login_rejected` on `credentials`; on an oauth2 auth, that is a token endpoint answering `invalid_grant`. A malformed OAuth request, unsupported grant type or invalid scope is a configuration refusal (`connection_not_ready`); a transient provider failure asks for a retry. A `login_rejected` says what was refused in the extension member `login_refusal`: `grant` for an oauth2 token request, `integration` for an integration's login tool (a connect-run), whose own untranslated text, if any, is `integration_diagnostic`; it is absent when the service refused the submitted credentials. A credential value the declarative login request cannot carry where it is placed, a `null` included, is `login_input_unencodable` on `credentials.<field>`, and a submitted base URL it may not reach `login_url_refused`, with one `errors[]` entry per `credentials.<field>` the address comes from. None echoes a credential value nor the service's answer. oauth2 declaring `connect.login` and an `issuer`: a `token_endpoint` the issuer's metadata contradicts is `invalid_request`, before anything is sent.";
@@ -2627,7 +2630,7 @@ export const integrationsPaths = {
         },
         "400": {
           $ref: "#/components/responses/ValidationError",
-          description: `Invalid body or credentials. ${CONNECT_LOGIN_400}`,
+          description: `Invalid body or credentials. ${CREDENTIALS_SCHEMA_400} ${CONNECT_LOGIN_400}`,
         },
         "403": {
           $ref: "#/components/responses/Forbidden",
@@ -2997,7 +3000,7 @@ export const integrationsPaths = {
         },
         "400": {
           $ref: "#/components/responses/ValidationError",
-          description: `Invalid body, CSRF token, credentials or variables. oauth2: any other 400 refusal of the flow is \`connection_not_ready\`, with a generic detail. ${CONNECT_LOGIN_400} The page session survives and the form can be submitted again, unless an oauth2 \`connect.login\` token request was sent (a \`login_rejected\` from the token endpoint, a refusal after it).`,
+          description: `Invalid body, CSRF token, credentials or variables. ${CREDENTIALS_SCHEMA_400} oauth2: any other 400 refusal of the flow is \`connection_not_ready\`, with a generic detail. ${CONNECT_LOGIN_400} The page session survives and the form can be submitted again, unless an oauth2 \`connect.login\` token request was sent (a \`login_rejected\` from the token endpoint, a refusal after it).`,
         },
         "403": {
           description:

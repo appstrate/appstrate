@@ -16,7 +16,7 @@ import {
   missingVariables,
   submitHostedConnect,
   usesAuthorizationFlow,
-  variableFieldErrors,
+  formFieldErrors,
 } from "../hosted-connect-submit.ts";
 
 await i18nReady;
@@ -144,8 +144,8 @@ function problem(body: Record<string, unknown>): Promise<Error> {
   );
 }
 
-describe("variableFieldErrors", () => {
-  const LABELS = { base_url: "URL de l'instance" };
+describe("formFieldErrors", () => {
+  const LABELS = { variables: { base_url: "URL de l'instance" }, credentials: {} };
 
   it("puts each variables.<name> refusal beside its input, named by its label", async () => {
     const err = await problem({
@@ -161,10 +161,10 @@ describe("variableFieldErrors", () => {
         { field: "variables.base_url", code: "unrenderable_variable", message: "second" },
       ],
     });
-    const { byName, complete } = variableFieldErrors(err, LABELS);
+    const { byField, complete } = formFieldErrors(err, LABELS);
     expect(complete).toBe(true);
     // First refusal per variable.
-    expect(byName).toEqual({
+    expect(byField.variables).toEqual({
       base_url:
         "Champ « URL de l'instance » : cette plateforme ne joint pas l'adresse obtenue (renders https://10.0.0.1/mcp, which this platform does not reach)",
     });
@@ -183,20 +183,64 @@ describe("variableFieldErrors", () => {
         },
       ],
     });
-    const { byName, complete } = variableFieldErrors(err, LABELS);
+    const { byField, complete } = formFieldErrors(err, LABELS);
     expect(complete).toBe(false);
-    expect(byName).toEqual({
+    expect(byField.variables).toEqual({
       base_url: 'Champ « URL de l\'instance » : valeur invalide (must match "^https?://")',
     });
   });
 
+  // Issue #2061: a credential the schema refuses is named by its title, in the reader's language,
+  // without the validator's English (a regex).
+  it("puts each credentials.<name> refusal beside its input, without the validator's wording", async () => {
+    const err = await problem({
+      code: "validation_failed",
+      detail: 'credentials.mapshare_id: must match pattern "^[^/?#\\s]+$"',
+      errors: [
+        { field: "credentials.api_key", code: "required", message: "must have required property" },
+        {
+          field: "credentials.mapshare_id",
+          code: "invalid_credential",
+          message: 'must match pattern "^[^/?#\\s]+$"',
+        },
+      ],
+    });
+    const labels = {
+      variables: {},
+      credentials: { api_key: "Clé d'API", mapshare_id: "Nom du lien MapShare" },
+    };
+    try {
+      for (const [lng, expected] of [
+        [
+          "fr",
+          {
+            api_key: "Le champ « Clé d'API » est obligatoire.",
+            mapshare_id: "Valeur invalide pour « Nom du lien MapShare ».",
+          },
+        ],
+        [
+          "en",
+          {
+            api_key: 'The field "Clé d\'API" is required.',
+            mapshare_id: 'Invalid value for "Nom du lien MapShare".',
+          },
+        ],
+      ] as const) {
+        await i18n.changeLanguage(lng);
+        const { byField, complete } = formFieldErrors(err, labels);
+        expect(complete).toBe(true);
+        expect(byField.credentials).toEqual(expected);
+      }
+    } finally {
+      await i18n.changeLanguage("fr");
+    }
+  });
+
   it("maps nothing from a refusal that is not a validation failure", async () => {
     const err = await problem({ code: "forbidden", status: 403, detail: "no" });
-    expect(variableFieldErrors(err, LABELS)).toEqual({ byName: {}, complete: false });
-    expect(variableFieldErrors(new Error("offline"), LABELS)).toEqual({
-      byName: {},
-      complete: false,
-    });
+    const none = { byField: { variables: {}, credentials: {} }, complete: false };
+    expect(formFieldErrors(err, LABELS)).toEqual(none);
+    expect(formFieldErrors(new Error("offline"), LABELS)).toEqual(none);
   });
 });
 
@@ -229,6 +273,7 @@ describe("hostedConnectErrorMessage", () => {
 });
 
 describe("hostedConnectFailure", () => {
+  const NO_LABELS = { variables: {}, credentials: {} };
   const refusal = (status: number, code: string, extensions: Record<string, unknown>) =>
     toApiError(
       new Response(
@@ -242,7 +287,7 @@ describe("hostedConnectFailure", () => {
       connect_session_ended: true,
       grant_may_be_redeemed: true,
     });
-    expect(hostedConnectFailure(err, {})).toEqual({
+    expect(hostedConnectFailure(err, NO_LABELS)).toEqual({
       kind: "ended",
       message:
         "Le service n'a pas pu terminer la connexion. Réessayez plus tard. " +
@@ -255,7 +300,7 @@ describe("hostedConnectFailure", () => {
       connect_session_ended: true,
       login_refusal: "grant",
     });
-    expect(hostedConnectFailure(err, {})).toEqual({
+    expect(hostedConnectFailure(err, NO_LABELS)).toEqual({
       kind: "ended",
       message:
         "Le service a refusé le jeton saisi : il est invalide, expiré ou déjà utilisé. Obtenez-en un nouveau.",
@@ -271,7 +316,7 @@ describe("hostedConnectFailure", () => {
     try {
       for (const lng of ["fr", "en"]) {
         await i18n.changeLanguage(lng);
-        const failure = hostedConnectFailure(err, {});
+        const failure = hostedConnectFailure(err, NO_LABELS);
         expect(failure).toEqual({ kind: "ended", message: i18n.t(`apiError.${code}`) });
         expect(failure.message).not.toBe(i18n.t("apiError.connection_not_ready"));
         expect(failure.message).not.toContain("English server detail");
@@ -283,9 +328,9 @@ describe("hostedConnectFailure", () => {
 
   it("offers the form again when the session survives", async () => {
     const err = await refusal(400, "login_rejected", {});
-    expect(hostedConnectFailure(err, {})).toEqual({
+    expect(hostedConnectFailure(err, NO_LABELS)).toEqual({
       kind: "retry",
-      fieldErrors: {},
+      fieldErrors: { variables: {}, credentials: {} },
       message: "Le service a refusé les identifiants saisis. Vérifiez-les et réessayez.",
     });
   });
