@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.0-beta.75] - 2026-12-10
+
 ### Operators
 
 Upgrading applies drizzle `0126` to `0131`. `0128` is one-way: once it has applied, going back to beta.74 means restoring the dump of step 1. **Upgrade floor: `v1.0.0-beta.74`**, with its data scripts run: scripts `0041`, `0043`, `0044`, `0045`, `0051`, `0059` and `0065` are deleted (the code that ran is at tag `v1.0.0-beta.74`; `0069` runs `0051`'s one statement), and the boot guards of `0011`, `0044`, `0058`, `0059`, `0060`, `0063`, `0064` and `0065` are removed. What each script does, what `0128` refuses and how to roll back: `scripts/migration/README.md`, the Detail sections of `0069` and `0070`.
