@@ -125,6 +125,9 @@ ENV NODE_ENV=production
 #   - python3, py3-pip tool compatibility for Python-based agent tools
 #   - poppler-utils    `pdftotext` & co: PDF text extraction the `pi` user
 #                      cannot install at run time (no root)
+#   - file, zip        file-type detection and archive creation: the two
+#                      commands agents most often reach for and miss (busybox
+#                      ships `unzip` but neither of these); same no-root reason
 #
 # Python isolation via virtualenv (/opt/agent-venv on PATH). Solves three
 # overlapping problems in one move:
@@ -148,13 +151,20 @@ ENV NODE_ENV=production
 #   - pypdf2     PDF read/split/merge (PyPDF2 3.0.1 is the final release —
 #                superseded by pypdf, but skills and LLMs still
 #                `import PyPDF2` by that name, so we ship what they import)
-# Pre-installing costs ~150 MB uncompressed (pandas + numpy dominate;
-# the other three total <10 MB) but removes a cold `pip install`
-# (5-15 s) plus a ModuleNotFoundError retry loop from every run that
-# touches spreadsheets or PDFs. Versions are deliberately
+#   - pypdf      its maintained successor, imported under that name by
+#                current code
+#   - pyyaml     `import yaml` — config and front-matter parsing
+#   - beautifulsoup4  `import bs4` — HTML parsing of fetched pages
+# Pre-installing costs ~160 MB uncompressed (pandas + numpy dominate;
+# the other six total <20 MB) but removes a cold `pip install` plus a
+# ModuleNotFoundError retry loop from every run that touches spreadsheets,
+# PDFs, YAML or HTML. The bar for this list: small, and missed by runs of
+# several organizations. Heavier libraries (pillow, cryptography,
+# pdfplumber, python-docx: 15-25 MB each) stay out — the agent installs them
+# in a few seconds when a run needs one. Versions are deliberately
 # unpinned: they resolve at image build time and the image is immutable
 # per release tag, so runs are reproducible without a pin list to
-# maintain. All four ship pure-python or musllinux wheels — no build
+# maintain. All of them ship pure-python or musllinux wheels — no build
 # toolchain (gcc, musl-dev) is needed in the image.
 #
 # Create the unprivileged `pi` user in the same layer.
@@ -162,15 +172,17 @@ RUN apk add --no-cache \
         bash \
         ca-certificates \
         curl \
+        file \
         git \
         poppler-utils \
         python3 \
         py3-pip \
+        zip \
  && addgroup -g 1001 pi \
  && adduser  -D -u 1001 -G pi -s /bin/bash pi \
  && python3 -m venv /opt/agent-venv \
  && /opt/agent-venv/bin/pip install --no-cache-dir --upgrade pip \
- && /opt/agent-venv/bin/pip install --no-cache-dir openpyxl pandas requests pypdf2 \
+ && /opt/agent-venv/bin/pip install --no-cache-dir openpyxl pandas requests pypdf2 pypdf pyyaml beautifulsoup4 \
  && chown -R pi:pi /opt/agent-venv
 
 # Put the venv first on PATH so `python3` and `pip` resolve to the venv

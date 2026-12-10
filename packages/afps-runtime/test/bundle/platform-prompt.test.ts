@@ -28,8 +28,18 @@ describe("renderPlatformPrompt", () => {
       context: ctx(),
       runsInAgentImage: true,
     });
-    expect(out).toContain("`openpyxl`, `pandas`, `requests`, `PyPDF2`");
+    expect(out).toContain("`openpyxl`, `pandas`, `requests`, `pypdf`, `PyPDF2`, `yaml`, `bs4`");
     expect(out).toContain("no `pip install` needed");
+    expect(out).toContain("run `pip install` before the first import");
+  });
+
+  it("advertises the baked shell tools in the agent image", () => {
+    const out = renderPlatformPrompt({
+      template: "TEMPLATE",
+      context: ctx(),
+      runsInAgentImage: true,
+    });
+    expect(out).toContain("`file`, `zip`, `unzip`, `git` and `curl` are installed");
   });
 
   it("advertises the baked poppler PDF tools in the agent image (#1653)", () => {
@@ -47,14 +57,19 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({ template: "TEMPLATE", context: ctx() });
     expect(out).not.toContain("**Python**");
     expect(out).not.toContain("**PDF tools**");
+    expect(out).not.toContain("**Shell tools**");
   });
 
   it("names only tools the agent image installs", async () => {
     const dockerfile = await Bun.file(
       `${import.meta.dir}/../../../../runtime-pi/Dockerfile`,
     ).text();
-    expect(dockerfile).toMatch(/pip install [^\n]*\bopenpyxl pandas requests pypdf2\b/);
-    expect(dockerfile).toMatch(/^\s+poppler-utils \\$/m);
+    expect(dockerfile).toMatch(
+      /pip install [^\n]*\bopenpyxl pandas requests pypdf2 pypdf pyyaml beautifulsoup4\b/,
+    );
+    for (const pkg of ["poppler-utils", "file", "zip", "git", "curl"]) {
+      expect(dockerfile).toMatch(new RegExp(`^\\s+${pkg} \\\\$`, "m"));
+    }
   });
 
   it("emits a Communication section forbidding free-text replies to the user", () => {
