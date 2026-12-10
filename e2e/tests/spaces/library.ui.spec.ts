@@ -7,12 +7,13 @@
  *   - ticking a package ON in a space it never reached names it in the one access write, which
  *     places it there switched on;
  *   - unticking it in « Accès », once saved, revokes the share and the cell falls back to « — »;
- *   - switching a package off at home (the catalogue's « Gérer l'activation… ») keeps the row and everything on it;
+ *   - switching a package off at home (its switch in the catalogue's « Gérer l'accès… ») keeps the row and everything on it;
  *   - moving the home moves the Provenance column and leaves the source space reading it.
  */
 
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { chooseReachMode, reachTrigger } from "../../helpers/reach.ts";
 import { createAgent, createSpace } from "../../helpers/seed.ts";
 import { seedModel } from "../../helpers/models.ts";
 import { openCatalogueSheet, sheetAction } from "../../helpers/catalogue.ts";
@@ -41,7 +42,7 @@ async function openAccess(page: Page, row: Locator, displayName: string) {
 async function toggleSpace(page: Page, row: Locator, displayName: string, spaceId: string) {
   await openAccess(page, row, displayName);
   // The spaces are listed under « Espaces choisis », whichever mode the package stands in.
-  await page.getByTestId("audience-space-chosen").click();
+  await chooseReachMode(page, "audience-space", "chosen");
   await page.getByTestId(`audience-space-${spaceId}`).click();
   await page.getByTestId("audience-submit").click();
   await expect(page.getByTestId("audience-submit")).toHaveCount(0);
@@ -142,11 +143,11 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
       response.url().includes(`/spaces/${browserCtx.org.defaultSpaceId}/packages/${scope}/${name}`),
   );
   await openCatalogueSheet(page, "agent", `${scope}/${name}`);
-  await sheetAction(page, "Gérer l'activation…");
-  await page
-    .getByRole("dialog")
-    .getByTestId(`activation-switch-${browserCtx.org.defaultSpaceId}`)
-    .click();
+  await sheetAction(page, "Gérer l'accès…");
+  const homeSwitch = page.getByTestId(`audience-switch-${browserCtx.org.defaultSpaceId}`);
+  await expect(homeSwitch).toBeChecked();
+  await homeSwitch.click();
+  await page.getByTestId("audience-submit").click();
   expect((await deactivated).status()).toBe(204);
   // The row is still on the map, its cell now reads « Inactif ».
   await page.goto("/catalogue/agent?view=spaces");
@@ -168,8 +169,8 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
   await page.goto(`/agents/${scope}/${name}`);
   await page.getByRole("button", { name: /^(Activer|Activate)$/ }).click();
   const access = page.getByRole("dialog", { name: /Accès à|Access to/ });
-  // Its home alone: « Accès » lists no row, the save switches the home on.
-  await expect(access.getByTestId("audience-space-own")).toBeChecked();
+  // Its owner alone: « Accès » lists its row only, the save switches the home on.
+  await expect(reachTrigger(page, "audience-space")).toHaveAttribute("data-value", "own");
   await access.getByTestId("audience-submit").click();
   // 201 says THIS call turned it on — the status reports the state change, not
   // whether a row was created; the row never went away.
@@ -319,8 +320,8 @@ test("a switched-off agent leaves the index, stays in the library, and is switch
   );
   await page.getByRole("button", { name: /^(Activer|Activate)$/ }).click();
   const access = page.getByRole("dialog", { name: /Accès à|Access to/ });
-  // Its home alone: « Accès » lists no row, the save switches the home on.
-  await expect(access.getByTestId("audience-space-own")).toBeChecked();
+  // Its owner alone: « Accès » lists its row only, the save switches the home on.
+  await expect(reachTrigger(page, "audience-space")).toHaveAttribute("data-value", "own");
   await access.getByTestId("audience-submit").click();
   // 201: this call is what turned it on.
   expect((await activated).status()).toBe(201);

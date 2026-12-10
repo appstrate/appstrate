@@ -252,10 +252,12 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    decides every space at once: under « Toute l'organisation » it keeps the list, each space
    switched on or off there, with no add nor remove. A reader without the home's share acts per
    space: their « Retirer » withdraws that one placement (`DELETE …/shares/{spaceId}`), never
-   through the access. That dialog opens on the package's owner, read-only (its home space and
-   who may edit it), then who uses it; « Changer de propriétaire… » in the « Actions » menu, for a
-   reader who may move it, opens `MoveHomeSpaceDialog`. A space is named with `SpaceName`/`SpaceNameOf`, several with
-   `SpaceTileStack`; the integrations an agent connects to, on its card, its row or a run's line in the chat, with
+   through the access. That dialog decides the three questions in one save: its owner (a select
+   of the spaces the reader may move it to, with « Laisser en place » and what the move does),
+   who has access (« Propriétaire uniquement », « Toute l'organisation », « Espaces choisis ») and,
+   on each space's row, the « Activé » switch.
+
+   A space is named with `SpaceName`/`SpaceNameOf`, several with `SpaceTileStack`; the integrations an agent connects to, on its card, its row or a run's line in the chat, with
    `IntegrationLogoStack` (`@appstrate/ui/components/integration-logo-stack`). Both are `TileStack`
    (`@appstrate/ui/components/tile-stack`), the one overlapping
    stack: a new kind of stacked tile renders through it, never a stack of its own. A package's
@@ -268,6 +270,7 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    the skeleton draws an agent's connections as their heading alone). So are an integration's
    OAuth clients for a reader without `org-integrations:configure`. An integration's tool review in the mode is the
    organization's own policy, not a space's decisions.
+
 3. **The band** between the header and the tabs, for a **present state that
    blocks and asks for an act** only: a model missing, an agent switched off
    here (`AgentInactiveAlert`), a schedule the platform disabled. An `Alert`

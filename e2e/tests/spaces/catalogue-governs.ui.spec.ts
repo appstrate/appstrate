@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Where a package goes is the catalogue's (#2611). Its page governs nothing: no access, activation
- * or owner entry in its Actions menu, the audience read-only. « Gérer dans le catalogue » opens the
- * package's sheet, whose Actions menu switches it off in a space and moves its home.
+ * Where a package goes is the catalogue's (#2611). Its page governs nothing: no « Gérer l'accès… »
+ * in its Actions menu, the audience read-only. « Gérer dans le catalogue » opens the package's
+ * sheet, whose « Accès » switches it off in a space and moves its home (#2640).
  */
 
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
@@ -41,13 +41,9 @@ test("a package page leads to the catalogue, which switches it off and moves its
     await page.getByRole("button", { name: "Actions", exact: true }).first().click();
     const menu = page.getByRole("menu");
     await expect(menu.getByRole("menuitem").first()).toBeVisible();
-    for (const deed of [
-      /Gérer l'accès…|Manage access…/,
-      /Gérer l'activation…|Manage activation…/,
-      /Changer de propriétaire…|Change owner…/,
-    ]) {
-      await expect(menu.getByRole("menuitem", { name: deed })).toHaveCount(0);
-    }
+    await expect(menu.getByRole("menuitem", { name: /Gérer l'accès…|Manage access…/ })).toHaveCount(
+      0,
+    );
     await page.keyboard.press("Escape");
 
     // The audience, read-only, and the way to the catalogue.
@@ -59,10 +55,11 @@ test("a package page leads to the catalogue, which switches it off and moves its
       .click();
     await expect(page).toHaveURL(/\/catalogue\/agent\?.*package=/);
 
-    // Switched off in Sales from the sheet.
-    await sheetAction(page, /Gérer l'activation…|Manage activation…/);
-    const activation = page.getByRole("dialog", { name: /Activation de|Activation of/ });
-    const toggle = activation.getByTestId(`activation-switch-${sales.id}`);
+    // Switched off in Sales from the sheet's « Accès ».
+    const accessDialog = () => page.getByRole("dialog", { name: /Accès à|Access to/ });
+    await sheetAction(page, /Gérer l'accès…|Manage access…/);
+    const activation = accessDialog();
+    const toggle = activation.getByTestId(`audience-switch-${sales.id}`);
     await expect(toggle).toBeChecked();
     const off = page.waitForResponse(
       (r) =>
@@ -70,22 +67,23 @@ test("a package page leads to the catalogue, which switches it off and moves its
         r.url().endsWith(`/spaces/${sales.id}/packages/${scope}/${name}`),
     );
     await toggle.click();
+    await activation.getByTestId("audience-submit").click();
     expect((await off).status()).toBe(204);
-    await expect(toggle).not.toBeChecked();
-    await page.keyboard.press("Escape");
     await expect(activation).toHaveCount(0);
 
     // Its home moved to Sales from the same sheet.
-    await sheetAction(page, /Changer de propriétaire…|Change owner…/);
-    const move = page.getByRole("dialog", { name: /Changer de propriétaire|Change owner/ });
-    await move.getByRole("combobox").click();
-    await page.getByRole("option", { name: `Sales${stamp}` }).click();
+    await sheetAction(page, /Gérer l'accès…|Manage access…/);
+    const move = accessDialog();
+    await move.locator("#audience-owner-select").click();
+    await page.getByRole("option", { name: new RegExp(`Sales${stamp}`) }).click();
     const moved = page.waitForResponse(
       (r) => r.request().method() === "PUT" && new URL(r.url()).pathname.endsWith("/home"),
     );
-    await move.getByRole("button", { name: /^(Transférer|Transfer)$/ }).click();
+    await move.getByTestId("audience-submit").click();
     const res = await moved;
     expect(res.status(), await res.text()).toBe(200);
+    // The save ends after the move: the context closes once it has.
+    await expect(move).toHaveCount(0);
     const detail = await apiClient.get(`/packages/agents/${scope}/${name}`);
     expect((await detail.json()).home_space_id).toBe(sales.id);
   } finally {

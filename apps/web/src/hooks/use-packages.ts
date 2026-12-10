@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -26,6 +26,7 @@ import {
   packageKeys,
   agentsKeys,
   invalidatePackageCaches,
+  invalidatePackageFiles,
   invalidatePaths,
   invalidateVersionCaches,
   invalidateVersionInfo,
@@ -271,36 +272,29 @@ function useDeletePackage(type: PackageType) {
   });
 }
 
-/** `PUT /api/packages/{scope}/{name}/home`. The home authorizes later edits (RBAC §6.9) and is a read grant, so this invalidates the family, the agent catalog and the library, not just the detail row. */
-function useMovePackageHome(type: PackageType) {
-  const qc = useQueryClient();
-  return useMutation({
-    // The move dialog shows a refusal under its fields.
-    meta: { errorHandledByCaller: true },
-    mutationFn: async ({
-      id,
-      homeSpaceId,
-      keepInPreviousHome,
-    }: {
-      id: string;
-      homeSpaceId: string;
-      /** Does the space being left keep the package? Sent explicitly — the server defaults it to `true`. */
-      keepInPreviousHome: boolean;
-    }) => {
-      await client.PUT("/api/packages/{scope}/{name}/home", {
-        params: { path: splitPackageRef(id) },
-        body: { home_space_id: homeSpaceId, keep_in_previous_home: keepInPreviousHome },
-      });
-    },
-    onSuccess: () => {
-      invalidatePackageCaches(qc);
-      void invalidateLibraries(qc);
-      // `keepInPreviousHome: false` withdraws the old space's placement, so its own listing is stale too.
-      void invalidatePaths(qc, ["/api/spaces/{id}/packages"]);
-      // An integration's OAuth clients follow its home: their reach, connections and schedules move.
-      if (type === "integration") invalidateClientConnections(qc);
-    },
+/** Moves `id`'s home (`PUT …/home`); `keepInPreviousHome` is sent explicitly: the server defaults it to `true`. */
+export async function movePackageHome(
+  id: string,
+  homeSpaceId: string,
+  keepInPreviousHome: boolean,
+): Promise<void> {
+  await client.PUT("/api/packages/{scope}/{name}/home", {
+    params: { path: splitPackageRef(id) },
+    body: { home_space_id: homeSpaceId, keep_in_previous_home: keepInPreviousHome },
   });
+}
+
+/**
+ * What a home move leaves stale beyond what an activation change does (`invalidatePackageActivation`,
+ * which the save that moves it runs too): the package's files, the old space's listing, an
+ * integration's clients.
+ */
+export function invalidateAfterMove(qc: QueryClient, type: PackageType): void {
+  invalidatePackageFiles(qc);
+  // `keepInPreviousHome: false` withdraws the old space's placement, so its own listing is stale too.
+  void invalidatePaths(qc, ["/api/spaces/{id}/packages"]);
+  // An integration's OAuth clients follow its home: their reach, connections and schedules move.
+  if (type === "integration") invalidateClientConnections(qc);
 }
 
 // Re-export factory hooks for direct use
@@ -310,7 +304,6 @@ export {
   usePackageList,
   usePackageDetail,
   useDeletePackage,
-  useMovePackageHome,
   type PackageType,
 };
 

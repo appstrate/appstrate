@@ -11,7 +11,7 @@ installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 const { client } = await import("../../api/client.ts");
 const { render } = await import("../../test/render.tsx");
 const hooks = await import("../use-integrations.ts");
-const { useMovePackageHome } = await import("../use-packages.ts");
+const { invalidateAfterMove } = await import("../use-packages.ts");
 
 const stubs = (["POST", "PUT", "DELETE"] as const).map((method) =>
   spyOn(client, method).mockResolvedValue({ data: {}, response: new Response() }),
@@ -75,13 +75,13 @@ describe("OAuth client writes", () => {
 });
 
 describe("an integration's move of home", () => {
-  it("refreshes its clients' organization list and the schedules naming their connections", async () => {
-    const vars = { id: "@acme/gmail", homeSpaceId: "spc_b", keepInPreviousHome: false };
-    expect(await staleAfter(() => useMovePackageHome("integration"), vars)).toEqual([
-      "connections",
-      "orgClients",
-      "readiness",
-      "schedules",
-    ]);
+  it("refreshes its clients' organization list and the schedules naming their connections", () => {
+    const qc = new QueryClient();
+    for (const key of Object.values(KEYS)) qc.setQueryData(key, {});
+    invalidateAfterMove(qc, "integration");
+    const stale = Object.entries(KEYS)
+      .filter(([, key]) => qc.getQueryState(key)?.isInvalidated)
+      .map(([name]) => name);
+    expect(stale).toEqual(["connections", "orgClients", "readiness", "schedules"]);
   });
 });

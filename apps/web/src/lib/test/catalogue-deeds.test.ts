@@ -2,13 +2,14 @@
 
 /**
  * The catalogue's deeds on a package: everything that decides where it goes. « Accès » opens for a
- * sharer, a reader who may set the offer, or a holder of any placement deed; « Activation » for a
- * reader who may flip a switch somewhere; the owner moves for a writer in its home.
+ * sharer, a reader who may set the offer, a holder of any placement deed, a reader who may flip a
+ * switch somewhere, or a writer in its home who may move its owner.
  */
 
 import { describe, expect, it } from "bun:test";
 import {
   catalogueDeeds,
+  maySwitchSomewhere,
   NO_CATALOGUE_DEEDS,
   type CatalogueDeedContext,
 } from "../catalogue-deeds.ts";
@@ -72,8 +73,6 @@ describe("catalogueDeeds", () => {
   it("offers the access dialog to a reader with the home's authority", () => {
     expect(catalogueDeeds(sharer(), ctx("spc_home"))).toEqual({
       audience: true,
-      activation: false,
-      moveHome: true,
       revokeHere: false,
     });
   });
@@ -117,34 +116,45 @@ describe("catalogueDeeds", () => {
     expect(catalogueDeeds(sharer(), ctx(null)).revokeHere).toBe(false);
     expect(catalogueDeeds(recipient, ctx(null)).revokeHere).toBe(false);
   });
-  it("offers « Gérer l'activation… » where a space holding it lets the reader flip its switch", () => {
+  it("opens « Accès » where a space holding it lets the reader flip its switch, and only there", () => {
     const switchable = packageRow("agent", placements, {
       activation: [{ spaceId: "spc_guest", activate: "allowed", deactivate: "forbidden" }],
     });
-    expect(catalogueDeeds(switchable, ctx(null)).activation).toBe(true);
+    expect(catalogueDeeds(switchable, ctx(null)).audience).toBe(true);
     // CONTROL: the same verdict in a space the reader does not list.
-    expect(catalogueDeeds(switchable, ctx(null, [])).activation).toBe(false);
-    // CONTROL: no space lets them flip it.
-    expect(catalogueDeeds(sharer(), ctx(null)).activation).toBe(false);
+    expect(maySwitchSomewhere(switchable, [])).toBe(false);
+    // CONTROL: a space without the package allows nothing to flip.
+    const elsewhere = packageRow("agent", [placement("spc_guest", "system", "none")], {
+      activation: [{ spaceId: "spc_guest", activate: "allowed", deactivate: "allowed" }],
+    });
+    expect(maySwitchSomewhere(elsewhere, LISTED_SPACES)).toBe(false);
   });
 
-  it("offers « Changer de propriétaire… » to a writer of the package in its home, never for a system one", () => {
-    expect(catalogueDeeds(sharer(), ctx(null)).moveHome).toBe(true);
-    expect(catalogueDeeds(sharer({ home_writable: false }), ctx(null)).moveHome).toBe(false);
-    expect(catalogueDeeds(sharer({ source: "system" }), ctx(null)).moveHome).toBe(false);
+  it("judges each switch by the flip it would make: on asks to switch off", () => {
+    const on = packageRow("agent", [placement("spc_other", "shared", "active")], {
+      activation: [{ spaceId: "spc_other", activate: "allowed", deactivate: "forbidden" }],
+    });
+    expect(maySwitchSomewhere(on, LISTED_SPACES)).toBe(false);
+  });
+
+  it("opens « Accès » to a writer of the package in its home, who may move its owner", () => {
+    const writer = packageRow("agent", [], { home_space_id: "spc_home", home_writable: true });
+    expect(catalogueDeeds(writer, ctx(null)).audience).toBe(true);
+    expect(catalogueDeeds({ ...writer, home_writable: false }, ctx(null)).audience).toBe(false);
+    expect(catalogueDeeds({ ...writer, source: "system" }, ctx(null)).audience).toBe(false);
   });
 
   it("moves an integration's home only where that home also grants `integrations:configure`", () => {
-    const integration = packageRow("integration", placements, {
+    const integration = packageRow("integration", [], {
       home_space_id: "spc_home",
       home_writable: true,
     });
-    expect(catalogueDeeds(integration, ctx(null)).moveHome).toBe(false);
+    expect(catalogueDeeds(integration, ctx(null)).audience).toBe(false);
     const configuring = ctx(
       null,
       LISTED_SPACES,
       (space, permission) => space === "spc_home" && permission === "integrations:configure",
     );
-    expect(catalogueDeeds(integration, configuring).moveHome).toBe(true);
+    expect(catalogueDeeds(integration, configuring).audience).toBe(true);
   });
 });

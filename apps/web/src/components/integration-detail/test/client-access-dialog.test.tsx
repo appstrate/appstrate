@@ -230,9 +230,9 @@ describe("ClientAccessForm", () => {
     expect(rows(chosen).get(ROW(HOME))).toMatchObject({ checked: true, disabled: true });
   });
 
-  it("stands on « {home} uniquement » with no team space chosen, listing no row", () => {
+  it("stands on « {home} uniquement » with no team space chosen, listing its home alone", () => {
     const html = page(client());
-    expect(html).not.toContain(ROW(HOME));
+    expect(html).toContain(ROW(HOME));
     expect(html).not.toContain(ROW("spc_b"));
     expect(rows(client()).get("oauth-client-access-team-icl_1-axis")?.value).toBe("own");
     expect(html).toContain(" uniquement");
@@ -266,12 +266,13 @@ describe("ClientAccessForm", () => {
     expect(drafts).toEqual([access(["spc_b", "spc_c"])]);
   });
 
-  it("lists no row under « Toute l'organisation », the home's neither", () => {
+  it("lists every team space under « Toute l'organisation », ticked and locked, the home first", () => {
     const html = page(client({ all_team_spaces: true }));
-    expect(html).not.toContain(OWNER);
+    expect(html).toContain(OWNER);
     const found = rows(client({ all_team_spaces: true }));
     expect(found.get("oauth-client-access-team-icl_1-axis")?.value).toBe("all");
-    for (const id of [HOME, "spc_b", "spc_c", "spc_hidden"]) expect(found.has(ROW(id))).toBe(false);
+    for (const id of [HOME, "spc_b", "spc_c"])
+      expect(found.get(ROW(id))).toMatchObject({ checked: true, disabled: true });
   });
 
   it("leaves every team space to the integration's governor, with no grant asked there", () => {
@@ -294,7 +295,7 @@ describe("ClientAccessForm", () => {
   });
 
   it("leaves the axis to the org's integration administrators, and says so", () => {
-    const html = page(client(), cache({ orgOwner: false }));
+    const html = page(client({ all_team_spaces: true }), cache({ orgOwner: false }));
     expect(html).toContain(settingsFr["integration.clients.accessDialog.orgAxisNote"]);
     const found = rows(client(), cache({ orgOwner: false }));
     expect(found.get("oauth-client-access-team-icl_1-all")?.disabled).toBe(true);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { chooseReachMode } from "../../helpers/reach.ts";
 import { createIntegration } from "../../helpers/seed.ts";
 
 test("an owner shares a connection with every team space from their connections page, then saves", async ({
@@ -23,7 +24,7 @@ test("an owner shares a connection with every team space from their connections 
       r.request().method() === "PUT" &&
       new URL(r.url()).pathname === `/api/me/connections/${connectionId}/access`,
   );
-  await page.getByTestId(`share-target-${connectionId}-all`).click();
+  await chooseReachMode(page, `share-target-${connectionId}`, "all");
   // The dialog edits a draft: nothing is written until « Enregistrer ».
   await page.getByTestId(`share-save-${connectionId}`).click();
   const response = await shared;

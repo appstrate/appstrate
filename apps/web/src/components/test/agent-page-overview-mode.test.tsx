@@ -254,7 +254,7 @@ describe("the Actions menu", () => {
           })),
         },
       );
-    // Placement deeds in Studio and Atelier: « Accès » and « Activation » are theirs.
+    // Placement deeds in Studio and Atelier: « Gérer l'accès… » is theirs.
     expect(entry(renderIn(true, <MenuProbe />, readsSpaces), "catalogue")).toBe(
       "Gérer dans le catalogue|",
     );

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The one editor of « where does this reach »: the team spaces in three modes, the way a drive
- * shares a file: its own (« Vous uniquement », « Studio uniquement »), « Toute l'organisation »
- * (the team axis) or « Espaces choisis », whose list shows under that mode alone, the subject's
- * owner space first when it has one. A package's
+ * The one editor of « where does this reach »: the team spaces in three modes, picked in one
+ * select, the way a drive shares a file: its own (« Vous uniquement », « Propriétaire
+ * uniquement »), « Toute l'organisation » (the team axis) or « Espaces choisis ». The list shows
+ * under « Espaces choisis », and under « Toute l'organisation » too, where the caller ticks and
+ * locks what the axis covers; under its own reach only the rows always listed (the owner). A row
+ * may carry a control at its end (a switch), under a column header the caller names. A package's
  * audience, an OAuth client's access and a connection's sharing each hand it their own data,
  * permissions and sentences; it reports and owns no state of theirs.
  */
@@ -13,7 +15,13 @@ import { useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@appstrate/ui/cn";
 import { Input } from "@appstrate/ui/components/input";
-import { RadioGroup, RadioGroupItem } from "@appstrate/ui/components/radio-group";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@appstrate/ui/components/select";
 import { CheckboxField } from "./app-ui/checkbox-field";
 import { TextSkeleton } from "./loading-skeletons";
 import { SpaceName } from "./space-name";
@@ -27,8 +35,10 @@ interface ReachRow {
   checked: boolean;
   /** This row alone cannot be changed (a space the reader may not act in). */
   disabled?: boolean;
-  /** The subject's owner space: « Espace propriétaire » under the name, kept by the search. */
+  /** The subject's owner space: « Espace propriétaire » under the name, listed in every mode and kept by the search. */
   owner?: boolean;
+  /** Listed in every mode and kept by the search, like the owner (a previous owner kept in place). */
+  pinned?: boolean;
   /** Follows the name (« Ici »). */
   marker?: ReactNode;
   /** Under the name, each child one line. */
@@ -49,8 +59,6 @@ interface ReachModes {
   own?: { label: string; help?: string; blocked?: string };
   /** What « Toute l'organisation » means for this subject, one sentence. */
   allHelp: string;
-  /** Under « Toute l'organisation » once it stands: what it leaves aside (spaces switched off). */
-  allDetail?: ReactNode;
   /** The reader may not turn « Toute l'organisation » on or off: it stays where it stands. */
   allLocked?: boolean;
 }
@@ -66,6 +74,8 @@ interface ReachTeam {
   disabled?: boolean;
   /** Under the modes (a warning). */
   note?: ReactNode;
+  /** A header over the list naming its two columns: the tick and the rows' `action`. */
+  columns?: { tick: string; action: string };
   /**
    * Prefixes the rows' test ids (`<testId>-<spaceId>`), the modes' (`<testId>-axis`, `-own`,
    * `-all`, `-chosen`), the search field's (`-search`) and the empty sentence's (`-empty`).
@@ -124,8 +134,11 @@ function ReachRowItem({
   );
 }
 
+/** A row listed whatever the mode and the search. */
+const pinnedRow = (row: ReachRow) => !!(row.owner || row.pinned);
+
 export function ReachEditor({
-  team: { modes, rows, onToggle, loading = false, disabled = false, note, testId },
+  team: { modes, rows, onToggle, loading = false, disabled = false, note, columns, testId },
 }: {
   team: ReachTeam;
 }) {
@@ -135,21 +148,30 @@ export function ReachEditor({
   // still stands as `own`, the list stays open. A subject with no reach of its own is never there.
   const [picked, setPicked] = useState(modes?.value === "chosen");
   const mode = modes && (modes.value === "own" && (picked || !modes.own) ? "chosen" : modes.value);
-  const listed = !mode || mode === "chosen";
+  // Under its own reach the list is the rows always listed alone.
+  const listed = mode !== "own";
   const needle = listed ? query.trim().toLocaleLowerCase() : "";
-  // Listed, the owner row stays whatever the query: the subject always reaches it.
-  const shown = listed
-    ? rows.filter(
-        (row) =>
-          row.owner || !needle || spaceLabel(row.space, t).toLocaleLowerCase().includes(needle),
-      )
-    : [];
-  const empty = listed && (needle ? shown.every((row) => row.owner) : shown.length === 0);
+  // The owner row stays whatever the query: the subject always reaches it.
+  const shown = rows.filter(
+    (row) =>
+      pinnedRow(row) ||
+      (listed && (!needle || spaceLabel(row.space, t).toLocaleLowerCase().includes(needle))),
+  );
+  const empty = listed && (needle ? shown.every(pinnedRow) : shown.length === 0);
   const list = shown.length > 0 && (
     <ul
-      aria-label={t("reach.mode.chosen")}
-      className="divide-border max-h-[min(15rem,30svh)] divide-y overflow-y-auto rounded-lg border"
+      aria-label={t("reach.team.list")}
+      className="divide-border max-h-[min(18rem,36svh)] divide-y overflow-y-auto rounded-lg border"
     >
+      {columns && (
+        <li
+          aria-hidden
+          className="bg-muted/40 text-muted-foreground sticky top-0 z-10 flex justify-between gap-2 px-3 py-1.5 text-xs font-medium backdrop-blur"
+        >
+          <span>{columns.tick}</span>
+          <span>{columns.action}</span>
+        </li>
+      )}
       {shown.map((row) => (
         <ReachRowItem
           key={row.space.id}
@@ -213,7 +235,7 @@ export function ReachEditor({
   );
 }
 
-/** The three modes as one radio; each option says what it means under its name. */
+/** The three modes as one select; the chosen one's sentence under it. */
 function ModeChoice({
   modes,
   mode,
@@ -228,15 +250,8 @@ function ModeChoice({
   onPick: (mode: ReachMode) => void;
 }) {
   const { t } = useTranslation("settings");
-  const idPrefix = useId();
-  const { own, allHelp, allDetail, allLocked = false, value } = modes;
-  const options: {
-    mode: ReachMode;
-    label: string;
-    help?: string;
-    detail?: ReactNode;
-    off: boolean;
-  }[] = [
+  const { own, allHelp, allLocked = false, value } = modes;
+  const options: { mode: ReachMode; label: string; help?: string; off: boolean }[] = [
     ...(own
       ? [
           {
@@ -248,50 +263,64 @@ function ModeChoice({
           },
         ]
       : []),
+    { mode: "all", label: t("reach.mode.all"), help: allHelp, off: allLocked && value !== "all" },
     {
-      mode: "all",
-      label: t("reach.mode.all"),
-      help: allHelp,
-      detail: mode === "all" ? allDetail : undefined,
-      off: allLocked && value !== "all",
+      mode: "chosen",
+      label: t("reach.mode.chosen"),
+      help: t("reach.mode.chosenHelp"),
+      off: allLocked && value === "all",
     },
-    { mode: "chosen", label: t("reach.mode.chosen"), off: allLocked && value === "all" },
   ];
   const locked = disabled || !modes.onChange;
+  const current = options.find((option) => option.mode === mode);
   return (
-    <RadioGroup
-      aria-label={t("reach.team.title")}
-      className="flex flex-col gap-2"
-      value={mode}
-      onValueChange={(next) => onPick(next as ReachMode)}
-      disabled={locked}
-      data-testid={`${testId}-axis`}
-    >
-      {options.map((option) => {
-        const off = locked || option.off;
-        return (
-          <div key={option.mode} className="flex items-start gap-2">
-            <RadioGroupItem
-              id={`${idPrefix}-${option.mode}`}
+    <div className="flex flex-col gap-1.5">
+      <Select<ReachMode>
+        value={mode}
+        onValueChange={onPick}
+        disabled={locked}
+        items={options.map((option) => ({ value: option.mode, label: option.label }))}
+        // The root renders no element: this id is the SSR walker's handle on value and onValueChange.
+        {...{ "data-testid": `${testId}-axis` }}
+      >
+        <SelectTrigger
+          aria-label={t("reach.team.title")}
+          className={cn("h-9", locked ? "cursor-not-allowed" : "cursor-pointer")}
+          data-testid={`${testId}-axis-trigger`}
+          data-value={mode}
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map((option) => (
+            <SelectItem
+              key={option.mode}
               value={option.mode}
+              label={option.label}
               disabled={option.off}
-              className="mt-0.5"
               data-testid={`${testId}-${option.mode}`}
-            />
-            <label
-              htmlFor={`${idPrefix}-${option.mode}`}
-              className={cn(
-                "grid gap-1 leading-none",
-                off ? "cursor-not-allowed opacity-70" : "cursor-pointer",
-              )}
             >
-              <span className="text-sm font-medium">{option.label}</span>
-              {option.help && <span className="text-muted-foreground text-xs">{option.help}</span>}
-              {option.detail}
-            </label>
-          </div>
-        );
-      })}
-    </RadioGroup>
+              <span className="grid gap-0.5">
+                <span>{option.label}</span>
+                {option.help && (
+                  <span className="text-muted-foreground text-xs">{option.help}</span>
+                )}
+              </span>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {current?.help && (
+        <p className="text-muted-foreground text-xs" data-testid={`${testId}-help`}>
+          {current.help}
+        </p>
+      )}
+      {/* A disabled item cannot be focused: why the owner's reach is out of reach stays in view. */}
+      {mode !== "own" && own?.blocked && (
+        <p className="text-muted-foreground text-xs" data-testid={`${testId}-own-blocked`}>
+          {own.blocked}
+        </p>
+      )}
+    </div>
   );
 }

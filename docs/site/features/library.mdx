@@ -17,7 +17,7 @@ A **personal space** is its member's private workshop and never receives a share
 
 ## Home
 
-The space where you create a package becomes its **home**. Every organization package has one, and a package that belongs to no team lives in the default space. The dashboard words it as ownership: « Appartient à l'organisation » (default space), « Appartient à l'équipe X » or « Vous appartient ». « Gérer l'accès… » opens the package's access dialog, which shows the owner read-only; the Actions entry « Changer de propriétaire… » moves it. The API fields stay `home_*`.
+The space where you create a package becomes its **home**. Every organization package has one, and a package that belongs to no team lives in the default space. The dashboard words it as ownership: « Appartient à l'organisation » (default space), « Appartient à l'équipe X » or « Vous appartient ». « Gérer l'accès… » opens the package's access dialog, where its owner is a select: picking another space moves the package there on « Enregistrer », with « Laisser en place » to keep it in the team space it leaves, its state there unchanged (an offer to every team space keeps it there anyway). The API fields stay `home_*`.
 
 - Only people who can write in the home space edit its draft, publish or restore versions, or delete it. Being in another space that uses it grants nothing.
 - Outside its home, a package runs its **latest published version**. The draft runs only for people who can write it.

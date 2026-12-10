@@ -6,6 +6,7 @@ import {
   homeOnlyBlocked,
   homeOnlyUnticks,
   packageMode,
+  projectMove,
   type AudienceInput,
   type AudienceSpace,
 } from "../audience-spaces.ts";
@@ -82,14 +83,16 @@ describe("the team spaces' rows", () => {
     ]);
     expect(rows[0]).toMatchObject({ removable: false, verb: null, checked: true });
   });
-  it("ticks every space the offer places, switched on or off, naming those switched off", () => {
+  it("ticks every space the offer places, switched on or off", () => {
     const plan = planOf(offeredToTeams(), { choice: TEAMS, workingSpaceId: ON });
     expect(plan.rows.map((entry) => [entry.id, entry.here, entry.checked])).toEqual([
       [ON, true, true],
       [OFF, false, true],
       [NEW, false, true],
     ]);
-    expect(plan.switchedOff.map((entry) => entry.id)).toEqual([OFF]);
+    expect(plan.rows.filter((entry) => entry.after === "off").map((entry) => entry.id)).toEqual([
+      OFF,
+    ]);
   });
   it("shows what the chosen offer leaves before it is saved", () => {
     expect(afters(offeredToTeams(), { choice: TEAMS })).toEqual(["viaOffer", "off", "viaOffer"]);
@@ -400,5 +403,134 @@ describe("the team spaces' mode", () => {
     const unticks = homeOnlyUnticks(planOf(SHARED_ON).rows);
     expect(unticks).toEqual([ON]);
     expect(packageMode(planOf(SHARED_ON, { ticks: { spc_on: false } }))).toBe("own");
+  });
+});
+
+describe("a space's switch", () => {
+  const activate = (spaceId: string) => ({ kind: "space", spaceId, verb: "activate" }) as const;
+
+  it("switches a space the offer reaches off, or back on, without touching the access", () => {
+    const plan = planOf(offeredToTeams(), {
+      choice: null,
+      switches: { spc_on: false, spc_off: true },
+    });
+    expect(plan.steps).toEqual([deactivate(ON), activate(OFF)]);
+    expect(plan.rows.map((entry) => [entry.id, entry.active, entry.checked])).toEqual([
+      [ON, false, true],
+      [OFF, true, true],
+      [NEW, true, true],
+    ]);
+  });
+
+  it("writes nothing for a switch put back where it stands", () => {
+    expect(planOf(offeredToTeams(), { choice: null, switches: { spc_on: true } }).steps).toEqual(
+      [],
+    );
+  });
+
+  it("switches a space the access joins off after the access places it on", () => {
+    const plan = planOf(pkg(), { ticks: { spc_new: true }, switches: { spc_new: false } });
+    expect(plan.steps).toEqual([access(NONE, [NEW]), deactivate(NEW)]);
+    expect(
+      rowOf(pkg(), NEW, { ticks: { spc_new: true }, switches: { spc_new: false } }),
+    ).toMatchObject({ after: "off", checked: true, active: false });
+  });
+
+  it("locks the switch of a space without access, of a share waiting for its members, and says why it is refused", () => {
+    expect(rowOf(pkg(), NEW)).toMatchObject({ switchVerb: null, switchRefusal: null });
+    const shareOnly = pkg({ activation: [] });
+    expect(rowOf(shareOnly, NEW, { ticks: { spc_new: true } }).switchVerb).toBeNull();
+    const forbidden = pkg({
+      access: stands(NONE, [ON]),
+      placements: [at(ON, "shared", "active")],
+      activation: [may(ON, "allowed", "forbidden")],
+    });
+    expect(rowOf(forbidden, ON, { switches: { spc_on: false } })).toMatchObject({
+      switchVerb: null,
+      switchRefusal: "deactivate",
+      active: true,
+    });
+    expect(planOf(forbidden, { switches: { spc_on: false } }).steps).toEqual([]);
+  });
+
+  it("switches the reader's personal space, which has no tick, when the package is there", () => {
+    const mine = pkg({
+      placements: [at("spc_me", "organization", "active")],
+      activation: [may("spc_me", "allowed", "allowed")],
+    });
+    const plan = planOf(mine, { personalSpaceId: "spc_me", switches: { spc_me: false } });
+    expect(plan.personal).toMatchObject({ id: "spc_me", active: false, flip: "deactivate" });
+    expect(plan.steps).toEqual([deactivate("spc_me")]);
+    expect(planOf(pkg(), { personalSpaceId: "spc_me" }).personal).toBeNull();
+  });
+});
+
+describe("planning on a move of the owner", () => {
+  const homed = pkg({
+    home_space_id: ON,
+    access: stands(NONE, [NEW]),
+    placements: [at(ON, "home", "active"), at(NEW, "shared", "inactive")],
+  });
+
+  it("makes the new owner the home, switched on, and keeps the space left as a chosen space", () => {
+    const moved = projectMove(homed, { spaceId: OFF, keep: true, leavingTeam: true });
+    expect(moved.home_space_id).toBe(OFF);
+    expect(moved.access.space_ids).toEqual([NEW, ON]);
+    expect(moved.placements).toEqual([
+      at(ON, "shared", "active"),
+      at(NEW, "shared", "inactive"),
+      at(OFF, "home", "active"),
+    ]);
+    // Planned on it, the save writes no access: the move wrote it.
+    expect(planOf(moved, { choice: null }).steps).toEqual([]);
+  });
+
+  it("withdraws the space left unless it is kept, and keeps a new home that had switched it off", () => {
+    const offHere = pkg({
+      ...homed,
+      placements: [...homed.placements, at(OFF, "shared", "inactive")],
+    });
+    const moved = projectMove(offHere, { spaceId: OFF, keep: false, leavingTeam: true });
+    expect(moved.placements).toEqual([at(NEW, "shared", "inactive"), at(OFF, "home", "inactive")]);
+    expect(moved.access.space_ids).toEqual([NEW]);
+  });
+
+  it("turns the space left into an offer row where the team axis reaches it", () => {
+    const offered = pkg({
+      ...homed,
+      access: stands(TEAMS),
+      placements: [at(ON, "home", "active")],
+    });
+    const moved = projectMove(offered, { spaceId: NEW, keep: false, leavingTeam: true });
+    expect(moved.placements).toEqual([at(ON, "organization", "active"), at(NEW, "home", "active")]);
+    expect(moved.access.space_ids).toEqual([]);
+  });
+
+  it("leaves the row as it is without a move", () => {
+    expect(projectMove(homed, null)).toBe(homed);
+    expect(projectMove(homed, { spaceId: ON, keep: true, leavingTeam: true })).toBe(homed);
+  });
+});
+
+describe("the owner a move keeps in place", () => {
+  const homed = pkg({
+    home_space_id: ON,
+    access: stands(NONE),
+    placements: [at(ON, "home", "active")],
+  });
+  const moved = projectMove(homed, { spaceId: OFF, keep: true, leavingTeam: true });
+
+  it("is listed after the new home, ticked and locked, and leaves the mode on the owner alone", () => {
+    const plan = planOf(moved, { choice: null, keptSpaceId: ON });
+    expect(plan.rows.map((entry) => [entry.id, entry.home, entry.previous])).toEqual([
+      [OFF, true, false],
+      [ON, false, true],
+      [NEW, false, false],
+    ]);
+    expect(plan.rows[1]).toMatchObject({ checked: true, verb: null });
+    expect(packageMode(plan)).toBe("own");
+    expect(homeOnlyUnticks(plan.rows)).toEqual([]);
+    expect(homeOnlyBlocked(plan.rows)).toBe(false);
+    expect(plan.steps).toEqual([]);
   });
 });

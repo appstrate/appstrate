@@ -30,7 +30,7 @@ export function writableDestinations<T extends SpaceOption>(
 }
 
 /**
- * Whether « Changer de propriétaire… » is the reader's: they write the package in its home
+ * Whether the owner select of « Accès » is the reader's: they write the package in its home
  * (`home_writable`), it is not a system package, and an integration's home also grants
  * `integrations:configure` (its OAuth clients move with it). The destinations are
  * {@link writableDestinations}.
