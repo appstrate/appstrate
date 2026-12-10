@@ -90,6 +90,7 @@ interface SpaceActionOptions {
  * its `reason`: the role refusal when the page's space holds the object and only the role there
  * refuses, else that the page's space cannot serve).
  * `run(act)`: performs `act` in the page's space, entering it first.
+ * `runIn(spaceId, act)`: the same in one of `targets`, for a deed that names its own space.
  */
 export function useSpaceAction(
   need: SpaceNeed,
@@ -115,11 +116,17 @@ export function useSpaceAction(
     if (target) actIn(target.id, act);
   };
 
+  const runIn = (spaceId: string, act: () => void) => {
+    if (targets.some((space) => space.id === spaceId)) actIn(spaceId, act);
+  };
+
   return {
     on,
     offered,
+    targets,
     ready: !on || !!target,
     reason,
     run,
+    runIn,
   };
 }

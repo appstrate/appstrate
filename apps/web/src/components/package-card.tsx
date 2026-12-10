@@ -56,6 +56,7 @@ export function PackageCard({
   meta,
   showSpace = false,
   showRun = true,
+  runAsksSpace = false,
   onOpen,
   headingLevel = 2,
 }: CardItem & {
@@ -67,6 +68,8 @@ export function PackageCard({
    * make those cards a row taller than the rest.
    */
   showRun?: boolean;
+  /** The run names its own space (`RunAgentButton`'s `asksSpace`): the dashboard's cards. */
+  runAsksSpace?: boolean;
   /** Read it in place instead of navigating — what the catalogue's rows do. */
   onOpen?: () => void;
   /** 3 where the cards sit under a section's `<h2>` (the dashboard). */
@@ -142,6 +145,7 @@ export function PackageCard({
                 <RunAgentButton
                   packageId={id}
                   spaceIds={spaceIds}
+                  asksSpace={runAsksSpace}
                   variant="ghost"
                   size="icon-sm"
                   className="text-muted-foreground hover:text-primary desktop-pointer:size-7"

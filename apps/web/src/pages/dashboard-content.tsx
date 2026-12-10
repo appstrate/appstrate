@@ -16,7 +16,6 @@ import { ChoiceCard } from "../components/choice-card";
 import { Modal } from "../components/modal";
 import { PageHeader } from "../components/page-header";
 import { PageActionsMenu } from "../components/page-actions-menu";
-import { PageSpacePicker } from "../components/page-space-picker";
 import { ScheduleStateBadges } from "../components/schedule-status-badge";
 import { PackageCard } from "../components/package-card";
 import { CardList } from "../components/card-list";
@@ -137,17 +136,14 @@ export function DashboardHeader({
           )
         }
         actions={
-          <>
-            <PageSpacePicker />
-            <PageActionsMenu
-              primary={{
-                id: "ask-ai",
-                label: t("dashboard.askAi.title"),
-                icon: Sparkles,
-                onSelect: () => setAssistOpen(true),
-              }}
-            />
-          </>
+          <PageActionsMenu
+            primary={{
+              id: "ask-ai",
+              label: t("dashboard.askAi.title"),
+              icon: Sparkles,
+              onSelect: () => setAssistOpen(true),
+            }}
+          />
         }
       />
 
@@ -215,9 +211,9 @@ function RecentAgents({ agents, spanning }: { agents: AgentListItem[]; spanning:
       {agents.map((agent) => {
         const item = agentCardItem(agent);
         return (
-          // Spanning, a card names its spaces; its run acts in one of them.
+          // Spanning, a card names its spaces; its run acts in one of them, asked where several do.
           <div key={item.id} className="w-[19rem] shrink-0">
-            <PackageCard {...item} showSpace={spanning} headingLevel={3} />
+            <PackageCard {...item} showSpace={spanning} runAsksSpace headingLevel={3} />
           </div>
         );
       })}

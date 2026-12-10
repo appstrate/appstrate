@@ -115,6 +115,58 @@ test("in « Tous les espaces », « Lancer » launches in the space its picker n
   }
 });
 
+test("on the dashboard in « Tous les espaces », a card's « Lancer » asks which space and launches there", async ({
+  browser,
+  browserCtx,
+  apiClient,
+  orgOnlyClient,
+}) => {
+  const scope = `@${browserCtx.org.orgSlug}`;
+  const name = `card-${Date.now().toString(36)}`;
+  const alpha = await createSpace(orgOnlyClient, `Alpha ${Date.now()}`);
+  const beta = await createSpace(orgOnlyClient, `Beta ${Date.now()}`);
+  await createAgent(apiClient.withSpace(alpha.id), scope, name);
+  await activatePackageInSpace(orgOnlyClient, beta.id, `${scope}/${name}`);
+  await seedModel(apiClient);
+  const launchPath = `/api/agents/${scope}/${name}/run`;
+
+  const context = await createOverviewContext(
+    browser,
+    browserCtx.auth,
+    browserCtx.org.orgId,
+    browserCtx.org.defaultSpaceId,
+  );
+  const page = await context.newPage();
+  try {
+    const launches = recordRequests(page, "POST", launchPath);
+    await page.goto("/dashboard");
+    await expect(page.getByText(`Test Agent ${name}`, { exact: true }).first()).toBeVisible();
+    // The page has no space of its own: no picker in its header.
+    await expect(page.getByRole("button", { name: /^Espace : |^Choisir un espace$/ })).toHaveCount(
+      0,
+    );
+
+    // The card's run opens the spaces the agent runs in, the reader's personal one first.
+    const card = page
+      .getByRole("heading", { name: `Test Agent ${name}`, exact: true })
+      .locator("xpath=ancestor::*[.//button[@aria-label='Lancer']][1]");
+    await card.getByRole("button", { name: "Lancer", exact: true }).click();
+    const entries = page.getByRole("menu").getByRole("menuitem");
+    await expect(entries).toHaveCount(3);
+    await expect(entries.first()).toContainText("Mon espace");
+    expect(launches).toHaveLength(0);
+
+    const launched = page.waitForRequest(
+      (request) => request.method() === "POST" && pathOf(request) === launchPath,
+    );
+    await entries.filter({ hasText: beta.name }).click();
+    expect(spaceOf(await launched)).toBe(beta.id);
+    expect(launches).toHaveLength(1);
+  } finally {
+    await context.close();
+  }
+});
+
 test("with a space selected, « Lancer » launches there at once, asking nothing", async ({
   browser,
   browserCtx,
