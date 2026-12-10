@@ -109,14 +109,29 @@ function useRunAgent(packageId: string) {
  * The one way the SPA launches a run. A `409 missing_integration_connection` is a question: the
  * launcher keeps the refused launch and errors for `RunLaunchRecovery`, and `retry` replays it
  * without its own connection pick for the refused integrations (`retryLaunch`).
+ *
+ * `ask` raises the same question before any request, from a readiness verdict the page already
+ * holds (`readinessRefusal`); `next` is what answering it does: send that launch, or reopen the
+ * step before it (the input form). The server still judges the launch: a stale verdict ends in
+ * the 409 above.
  */
 export function useRunLauncher(packageId: string) {
   const runAgent = useRunAgent(packageId);
   const navigate = useNavigate();
-  const [refusal, setRefusal] = useState<(LaunchRefusal & { attempt: number }) | null>(null);
+  const [refusal, setRefusal] = useState<
+    (LaunchRefusal & { attempt: number; beforeLaunch: boolean }) | null
+  >(null);
   const replay = useRef<RunLaunch>({});
+  const resume = useRef<(() => void) | null>(null);
   const [isPending, setIsPending] = useState(false);
   const [flight] = useState(() => launchFlight(setIsPending));
+
+  const raise = (refused: LaunchRefusal, beforeLaunch: boolean) =>
+    setRefusal((previous) => ({
+      ...refused,
+      beforeLaunch,
+      attempt: (previous?.attempt ?? 0) + 1,
+    }));
 
   const send = (launch: RunLaunch) => {
     flight.run(
@@ -130,7 +145,7 @@ export function useRunLauncher(packageId: string) {
         onError: (err) => {
           const refused = launchRefusal(err);
           if (!refused) return;
-          setRefusal((previous) => ({ ...refused, attempt: (previous?.attempt ?? 0) + 1 }));
+          raise(refused, false);
           replay.current = retryLaunch(launch, refused.errors);
         },
       },
@@ -141,10 +156,29 @@ export function useRunLauncher(packageId: string) {
     isPending,
     refusal,
     launch: send,
-    retry: () => send(replay.current),
+    ask: (known: LaunchRefusal, next: RunLaunch | (() => void)) => {
+      if (typeof next === "function") {
+        resume.current = next;
+      } else {
+        resume.current = null;
+        replay.current = next;
+      }
+      raise(known, true);
+    },
+    retry: () => {
+      const next = resume.current;
+      if (!next) {
+        send(replay.current);
+        return;
+      }
+      resume.current = null;
+      setRefusal(null);
+      next();
+    },
     dismiss: () => {
       // A retry still in flight must not reopen the modal.
       flight.forget();
+      resume.current = null;
       setRefusal(null);
     },
   };

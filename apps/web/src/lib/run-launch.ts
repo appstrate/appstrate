@@ -82,6 +82,19 @@ export interface LaunchRefusal {
   version: string | undefined;
 }
 
+/**
+ * The refusal a plain launch would answer, read from the readiness verdict the page holds: its
+ * run-blocking integration items (the agent's own switch is the run button's blocker, not a
+ * connection question). `null` when nothing blocks. Same resolver, same items as the 409.
+ */
+export function readinessRefusal(
+  readiness: { errors: readonly { field: string }[] } | undefined,
+  version: string | undefined,
+): LaunchRefusal | null {
+  const errors = (readiness?.errors ?? []).filter((e) => e.field.startsWith("integrations."));
+  return errors.length > 0 ? { errors: errors as MissingIntegrationFieldError[], version } : null;
+}
+
 /** The `409 missing_integration_connection` of a launch; `null` for any other error. */
 export function launchRefusal(err: unknown): LaunchRefusal | null {
   const errors = missingConnectionErrors(err);

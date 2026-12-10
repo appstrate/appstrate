@@ -24,6 +24,7 @@ import { spaceStore } from "../stores/space-store";
 import { isNeverPublishedForReader } from "../hooks/use-agent-readiness";
 import type { AgentDetail } from "@appstrate/shared-types";
 import { agentHasInput, runInputOpens } from "../lib/run-input";
+import type { LaunchRefusal } from "../lib/run-launch";
 
 const NO_SPACES: readonly string[] = [];
 
@@ -50,6 +51,12 @@ interface RunAgentButtonProps {
    * still click Run and recover through the modal.
    */
   connectionWarning?: boolean;
+  /**
+   * The refusal a launch in the working space would answer, already known from its readiness
+   * (`readinessRefusal`). A click opens the recovery with it, before the input form and without
+   * posting; answering it carries on. Absent where no verdict was read: the launch asks.
+   */
+  knownRefusal?: LaunchRefusal | null;
 }
 
 export function RunAgentButton({
@@ -65,6 +72,7 @@ export function RunAgentButton({
   className,
   showLabel = false,
   connectionWarning = false,
+  knownRefusal = null,
 }: RunAgentButtonProps) {
   const { t } = useTranslation(["agents", "common"]);
   const qc = useQueryClient();
@@ -99,8 +107,11 @@ export function RunAgentButton({
   // else — see `defaultRunVersion`.
   const runVersion = version ?? defaultRunVersion(detail?.home_writable);
 
-  /** Start the run: open the input modal when the agent declares input, else fire directly. */
-  const startRun = (agentDetail: AgentDetail) => {
+  /**
+   * Start the run: open the input modal when the agent declares input, else fire directly.
+   * `refused`: the verdict known for this space, asked first and carried on once answered.
+   */
+  const startRun = (agentDetail: AgentDetail, refused: LaunchRefusal | null = null) => {
     // The deferred-fetch path reaches here with a detail the disabled state
     // never saw (list pages render this button without one). Same verdict,
     // said the same way, rather than a 404 toast that names no cause.
@@ -108,8 +119,14 @@ export function RunAgentButton({
       toast.error(t("detail.titleNeverPublished"));
       return;
     }
-    if (!agentHasInput(agentDetail)) {
-      launcher.launch({ version: version ?? defaultRunVersion(agentDetail.home_writable) });
+    const plain = !agentHasInput(agentDetail);
+    const launch = { version: version ?? defaultRunVersion(agentDetail.home_writable) };
+    if (refused) {
+      launcher.ask(refused, plain ? launch : () => setInputOpen(true));
+      return;
+    }
+    if (plain) {
+      launcher.launch(launch);
       return;
     }
     setInputOpen(true);
@@ -130,7 +147,8 @@ export function RunAgentButton({
     const known =
       target === workingSpaceId ? detail : qc.getQueryData<AgentDetail>(inTarget.queryKey);
     if (known) {
-      startRun(known);
+      // The known verdict was read in the working space: a click entering another asks the launch.
+      startRun(known, target === workingSpaceId ? knownRefusal : null);
       return;
     }
     // Deferred fetch, on the key the detail query reads in the target space — `isFetching`

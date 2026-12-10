@@ -43,6 +43,8 @@ interface MissingConnectionsModalProps {
   onRetry: () => void;
   /** Disables the retry button while the new run is in flight. */
   retrying: boolean;
+  /** Raised from the readiness before any launch was sent: the button starts the run, it does not re-run it. */
+  beforeLaunch?: boolean;
 }
 
 /**
@@ -62,6 +64,7 @@ export function MissingConnectionsModal({
   integrationEntries,
   onRetry,
   retrying,
+  beforeLaunch = false,
 }: MissingConnectionsModalProps) {
   const { t } = useTranslation(["agents"]);
   // An administrator may repair the placement outside this dialog. Recheck on opening and
@@ -103,14 +106,20 @@ export function MissingConnectionsModal({
               disabled={!canRetry}
               data-testid="missing-connections-retry"
             >
-              {t("missingConnections.retry")}
+              {t(beforeLaunch ? "missingConnections.launch" : "missingConnections.retry")}
             </PendingButton>
           )}
         </div>
       }
     >
       <p className="text-muted-foreground mb-3 text-sm">
-        {t(allInactive ? "missingConnections.introInactive" : "missingConnections.intro")}
+        {t(
+          allInactive
+            ? "missingConnections.introInactive"
+            : beforeLaunch
+              ? "missingConnections.introBeforeLaunch"
+              : "missingConnections.intro",
+        )}
       </p>
       {/* Cap the list height so a long set of integrations scrolls inside the
           modal instead of overflowing past it (and pushing the footer out of

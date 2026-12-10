@@ -52,6 +52,7 @@ export function RunLaunchRecovery({
         version={refusal.version}
         integrationEntries={integrationEntries}
         retrying={launcher.isPending}
+        beforeLaunch={refusal.beforeLaunch}
         // The modal stays open until the retry lands, so the pickers are still
         // there if the server answers a fresh 409.
         onRetry={launcher.retry}

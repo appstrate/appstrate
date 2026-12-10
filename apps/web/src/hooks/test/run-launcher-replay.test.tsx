@@ -13,6 +13,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { installFakeStorage } from "../../test/fake-storage.ts";
+import type { LaunchRefusal } from "../../lib/run-launch.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
@@ -99,5 +100,63 @@ describe("useRunLauncher — replaying a refused launch", () => {
     launch.retry();
     await settled();
     expect(sentPicks()).toEqual([{ [CRM]: ["c_gone"] }, undefined]);
+  });
+});
+
+describe("useRunLauncher — a refusal known before the launch", () => {
+  const known: LaunchRefusal = {
+    errors: [{ field: `integrations.${CRM}`, code: "not_connected", message: "refused" }],
+    version: undefined,
+  };
+
+  it("posts nothing until the question is answered, then sends the launch once", async () => {
+    post.mockResolvedValue({ data: { id: "run_1", warnings: [] } });
+    const launch = launcher();
+    launch.ask(known, { version: "draft" });
+    await settled();
+    expect(post).not.toHaveBeenCalled();
+
+    launch.retry();
+    await settled();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("a stale verdict still ends in the 409 path: the next answer replays the refused launch", async () => {
+    post
+      .mockRejectedValueOnce(refusal(CRM, "override_outranked"))
+      .mockResolvedValue({ data: { id: "run_1", warnings: [] } });
+    const launch = launcher();
+    launch.ask(known, { connectionOverrides: { [CRM]: ["c_out"], [MAIL]: ["c_m"] } });
+    launch.retry();
+    await settled();
+    launch.retry();
+    await settled();
+    expect(sentPicks()).toEqual([{ [CRM]: ["c_out"], [MAIL]: ["c_m"] }, { [MAIL]: ["c_m"] }]);
+  });
+
+  it("carries on with the step before the launch (the input form) instead of posting", async () => {
+    const launch = launcher();
+    let resumed = 0;
+    launch.ask(known, () => resumed++);
+    launch.retry();
+    await settled();
+    expect(resumed).toBe(1);
+    expect(post).not.toHaveBeenCalled();
+    // Answered once: a later retry is the 409 path's, not this step again.
+    post.mockResolvedValue({ data: { id: "run_1", warnings: [] } });
+    launch.retry();
+    await settled();
+    expect(resumed).toBe(1);
+  });
+
+  it("forgets the step when the question is dismissed", async () => {
+    post.mockResolvedValue({ data: { id: "run_1", warnings: [] } });
+    const launch = launcher();
+    let resumed = 0;
+    launch.ask(known, () => resumed++);
+    launch.dismiss();
+    launch.retry();
+    await settled();
+    expect(resumed).toBe(0);
   });
 });
