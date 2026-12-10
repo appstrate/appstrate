@@ -31,7 +31,7 @@ export function requireOrgWideCredential() {
   }, ORG_WIDE_CREDENTIAL);
 }
 
-/** The same refusal, for a route that writes such a level only when its body names it. */
+/** The same refusal inside a handler, for a route whose body decides whether it writes such a level. */
 export function assertOrgWideCredential(c: Context<AppEnv>): void {
   if (!callerActsOrgWide(c)) {
     throw forbidden(

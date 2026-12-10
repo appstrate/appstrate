@@ -20,7 +20,7 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
-import { packages, spaceMembers, spacePackages } from "@appstrate/db/schema";
+import { packages, spaceMembers, spacePackages, spaceRoles } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
@@ -31,6 +31,7 @@ import {
   seedSpace,
   seedSpaceMember,
   seedSpacePackage,
+  seedSpaceRole,
 } from "../../helpers/seed.ts";
 import {
   activeHereSql,
@@ -169,7 +170,7 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
       if (offered) await seedOrgOffer(ctx.orgId, id);
       for (const [space, spaceId] of Object.entries(spaces)) {
         // A team space is reached by the offer, a personal one derives it through the default
-        // team space, where its owner may run.
+        // team space, where its owner runs agents and reads it.
         const reaches = offered;
         const pkg = {
           id,
@@ -401,6 +402,39 @@ describe("a personal space derives from the teams where its owner may run and re
       await db.update(spaceMembers).set({ presetRole }).where(eq(spaceMembers.spaceId, team));
       expect([presetRole, await ask(null)]).toEqual([presetRole, unreached]);
     }
+  });
+
+  it("asks the read of the package's own type, whatever else the owner reads", async () => {
+    const BY_TYPE = {
+      agent: "@parity/derived-agent",
+      skill: "@parity/derived-skill",
+      integration: "@parity/derived-integration",
+    } as const;
+    for (const [type, id] of Object.entries(BY_TYPE) as [PackageType, string][]) {
+      await seedPackage({ id, orgId: ctx.orgId, type, homeSpaceId: elsewhere });
+      await seedSpacePackage(team, id);
+    }
+    const role = await seedSpaceRole({ orgId: ctx.orgId, permissions: [] });
+    await seedSpaceMember({
+      spaceId: team,
+      userId: owner,
+      presetRole: null,
+      customRoleId: role.id,
+    });
+    const derivedWith = async (read: string[]) => {
+      await db
+        .update(spaceRoles)
+        .set({ permissions: ["agents:run", ...read] })
+        .where(eq(spaceRoles.id, role.id));
+      const ids = Object.values(BY_TYPE);
+      const reached = (await reachesHereFor(ids, [personal])).get(personal);
+      return ids.filter((id) => reached?.has(id));
+    };
+
+    expect(await derivedWith([])).toEqual([]);
+    expect(await derivedWith(["agents:read"])).toEqual([BY_TYPE.agent]);
+    expect(await derivedWith(["skills:read"])).toEqual([BY_TYPE.skill]);
+    expect(await derivedWith(["integrations:read"])).toEqual([BY_TYPE.integration]);
   });
 
   it("lets the owner switch the derived package off at home", async () => {

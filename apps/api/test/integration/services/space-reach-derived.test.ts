@@ -53,8 +53,7 @@ function team(visibility: SpaceVisibility = "open", defaultRole: SpaceRolePreset
 async function reaches(
   personalId: string,
   via: string | string[] | null,
-  home?: string,
-  asks?: Permission,
+  { home, asks }: { home?: string; asks?: Permission } = {},
 ): Promise<boolean> {
   const vias = via === null ? [] : [via].flat();
   const subject = {
@@ -77,7 +76,7 @@ async function reaches(
   return hit!.ok;
 }
 
-describe("a personal space derives through a team space where its owner can run", () => {
+describe("a personal space derives through a team space where its owner runs agents and holds what the subject asks", () => {
   it("a member with a preset granting agents:run in T: derived", async () => {
     const u = await seedUser("member");
     const t = await team("closed");
@@ -98,17 +97,17 @@ describe("a personal space derives through a team space where its owner can run"
     await seedSpaceMember({ spaceId: t.id, userId: u, presetRole: "runner" });
     const p = await personalOf(u);
     expect(await reaches(p, t.id)).toBe(true);
-    expect(await reaches(p, t.id, undefined, "agents:read")).toBe(false);
-    expect(await reaches(p, t.id, undefined, "skills:read")).toBe(false);
+    expect(await reaches(p, t.id, { asks: "agents:read" })).toBe(false);
+    expect(await reaches(p, t.id, { asks: "skills:read" })).toBe(false);
     // What a runner reads in T still derives.
-    expect(await reaches(p, t.id, undefined, "integrations:read")).toBe(true);
+    expect(await reaches(p, t.id, { asks: "integrations:read" })).toBe(true);
   });
 
   it("a team space open to members as runners derives no more than the explicit role", async () => {
     const t = await team("open", "runner");
     const p = await personalOf(await seedUser("member"));
     expect(await reaches(p, t.id)).toBe(true);
-    expect(await reaches(p, t.id, undefined, "agents:read")).toBe(false);
+    expect(await reaches(p, t.id, { asks: "agents:read" })).toBe(false);
   });
 
   it("a custom role derives what it both runs and reads", async () => {
@@ -116,21 +115,21 @@ describe("a personal space derives through a team space where its owner can run"
       const u = await seedUser("member");
       const t = await team("closed");
       await seedSpaceGrant({ orgId: ctx.orgId, spaceId: t.id, userId: u, permissions });
-      return reaches(await personalOf(u), t.id, undefined, "agents:read");
+      return reaches(await personalOf(u), t.id, { asks: "agents:read" });
     };
     expect(await grant(["agents:run", "runs:read"])).toBe(false);
     expect(await grant(["agents:read"])).toBe(false);
     expect(await grant(["agents:run", "runs:read", "agents:read"])).toBe(true);
   });
 
-  it("what the subject asks is judged in the team space it reaches, not in another", async () => {
+  it("the run and what the subject asks are held in one team space, not one in each", async () => {
     const u = await seedUser("member");
     const reads = await team("closed");
     const runs = await team("closed");
     await seedSpaceMember({ spaceId: reads.id, userId: u, presetRole: "viewer" });
     await seedSpaceMember({ spaceId: runs.id, userId: u, presetRole: "runner" });
     const p = await personalOf(u);
-    expect(await reaches(p, [reads.id, runs.id], undefined, "agents:read")).toBe(false);
+    expect(await reaches(p, [reads.id, runs.id], { asks: "agents:read" })).toBe(false);
   });
 
   it("one admissible team space among those the subject reaches is enough", async () => {
@@ -166,6 +165,6 @@ describe("a personal space derives through a team space where its owner can run"
   it("the home is always reached, with or without a derivation", async () => {
     const u = await seedUser("member");
     const p = await personalOf(u);
-    expect(await reaches(p, null, p)).toBe(true);
+    expect(await reaches(p, null, { home: p })).toBe(true);
   });
 });

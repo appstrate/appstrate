@@ -118,7 +118,7 @@ export const proxiesPaths = {
       tags: ["Proxies"],
       summary: "Set the organization default proxy",
       description:
-        "Set or unset the default proxy for the organization. Pass null to remove the default. Requires a user credential unconfined to spaces (403 for a token pinned to a space and for any call through the space-pinned MCP endpoint): the default governs every space.",
+        "Set or unset the default proxy for the organization. Pass null to remove the default. Requires a user credential unconfined to spaces (`403` for an API key, a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces): the default governs every space.",
       parameters: [{ $ref: "#/components/parameters/XOrgId" }],
       requestBody: {
         required: true,

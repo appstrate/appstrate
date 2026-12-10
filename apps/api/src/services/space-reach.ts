@@ -175,11 +175,7 @@ interface SqlReachSubject {
   team: SQLWrapper;
   /** The explicit per-space rows: does the subject hold one for `space`? */
   chosen?: (space: SQL) => SQL;
-  /**
-   * Does the subject reach (a package: is it active in) the team space `teamSpace`, its owner
-   * holding there (`holds`) what the subject asks beside `agents:run` (a package: reading it)?
-   * Absent: no personal space but its home.
-   */
+  /** Does the subject reach (a package: is it active in) the team space `teamSpace`, its owner holding there what it asks (`holds`)? Absent: no personal space but its home. */
   personalVia?: (teamSpace: SQL, holds: OwnerHolds) => SQL;
 }
 

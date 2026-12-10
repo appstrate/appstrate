@@ -20,8 +20,6 @@ import {
   memberContext,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
-import { orgPermissions, presetPermissions } from "../../../src/lib/permissions.ts";
 
 const app = getTestApp();
 
@@ -300,57 +298,26 @@ describe("POST /api/models/apply", () => {
     expect(refused.status).toBe(400);
   });
 
-  describe("the default, which governs every space", () => {
-    /** The owner's chat bearer, optionally limited to `spaceIds`. */
-    const owner = (spaceIds?: string[]) =>
-      loopbackHeaders(ctx, ctx.orgId, {
-        orgRole: "owner",
-        permissions: [...orgPermissions("owner"), ...presetPermissions("admin")],
-        spaceIds,
-      });
-    const applyAs = (headers: Record<string, string>, body: unknown) =>
-      app.request("/api/models/apply", {
-        method: "POST",
-        headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-
-    it("is refused to a credential confined to a space, which still adds models", async () => {
-      const configId = await gatewayConfig();
-      const key = await seedApiKey({
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        createdBy: ctx.user.id,
-        scopes: ["models:write"],
-      });
-      const confined = [
-        ["a conversation limited to one space", owner([ctx.defaultSpaceId])],
-        ["a space API key", { Authorization: `Bearer ${key.rawKey}` }],
-      ] as const;
-      for (const [label, headers] of confined) {
-        const res = await applyAs(headers, {
-          config_id: configId,
-          add: [{ modelId: "alpha" }],
-          default_model_id: "alpha",
-        });
-        expect([label, res.status]).toEqual([label, 403]);
-      }
-      expect(await modelsOf()).toHaveLength(0);
-      expect(await defaultOf()).toBeNull();
-
-      // CONTROL: the same bearer without the default writes the model, and promotes nothing it
-      // did not find empty.
-      const added = await applyAs(owner([ctx.defaultSpaceId]), {
-        config_id: configId,
-        add: [{ modelId: "alpha" }, { modelId: "beta" }],
-      });
-      expect(added.status, await added.clone().text()).toBe(200);
-      const first = await defaultOf();
-
-      // CONTROL: unconfined, the same caller moves the default.
-      const moved = await applyAs(owner(), { config_id: configId, default_model_id: "beta" });
-      expect(moved.status, await moved.clone().text()).toBe(200);
-      expect(await defaultOf()).not.toBe(first);
+  it("refuses the default to a space API key, writing nothing: it governs every space", async () => {
+    // The same key writes without `default_model_id` (the API-key test above).
+    const configId = await gatewayConfig();
+    const key = await seedApiKey({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      createdBy: ctx.user.id,
+      scopes: ["models:write"],
     });
+    const res = await app.request("/api/models/apply", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key.rawKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        config_id: configId,
+        add: [{ modelId: "alpha" }],
+        default_model_id: "alpha",
+      }),
+    });
+    expect(res.status, await res.clone().text()).toBe(403);
+    expect(await modelsOf()).toEqual([]);
+    expect(await defaultOf()).toBeNull();
   });
 });

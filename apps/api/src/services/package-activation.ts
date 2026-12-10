@@ -136,7 +136,6 @@ function offeredToSql(spaceId: SpaceRef) {
   );
 }
 
-/** Does the owner read the outer package's type (`<type>:read`) in the team space derived through? */
 function ownerReadsPackageSql(holds: OwnerHolds): SQL {
   return or(
     ...packageTypeEnum.options.map((type) =>
@@ -145,11 +144,7 @@ function ownerReadsPackageSql(holds: OwnerHolds): SQL {
   )!;
 }
 
-/**
- * Does the outer package reach the space? A team space: the offer exists; a personal one: it is
- * active in a team space where its owner also reads it (`derived`, off inside that step). The
- * owner's role in their personal space reads all that is placed there, a team's role may not.
- */
+/** Does the outer package reach the space? A team space: the offer exists; a personal one: it is active in a team space where its owner reads it (`derived`, off inside that step). */
 export function packageReachesSpaceSql(spaceId: SpaceRef, { derived = true } = {}) {
   return reachesSpaceSql(spaceId, {
     org: sql`(SELECT reach_org.org_id FROM ${spaces} reach_org WHERE reach_org.id = ${spaceId})`,

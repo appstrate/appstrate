@@ -14336,7 +14336,7 @@
         },
         "tags": ["Integrations"],
         "summary": "Set the organization default OAuth client of an integration auth",
-        "description": "Flags a manual client reaching every space (`access.all_team_spaces` true) the organization default, which every space that has not chosen its own default inherits. The default cannot be cleared. Any other `client_ref` is a 400. Returns the refreshed client list. Requires `org-integrations:configure`, which is never granted to an API key. Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space and for any call through the space-pinned MCP endpoint).",
+        "description": "Flags a manual client reaching every space (`access.all_team_spaces` true) the organization default, which every space that has not chosen its own default inherits. The default cannot be cleared. Any other `client_ref` is a 400. Returns the refreshed client list. Requires `org-integrations:configure`, which is never granted to an API key. Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces).",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -14656,7 +14656,7 @@
         },
         "tags": ["Integrations"],
         "summary": "Create a scope set for an integration auth",
-        "description": "Refused with 400 unless the auth is `oauth2` with a `scope_catalog` and every scope is a catalog value; 409 `scope_set_name_taken` for a duplicate name, 409 `scope_sets_limit` past 50 sets per auth. Requires `org-integrations:configure`, which is never granted to an API key. Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space and for any call through the space-pinned MCP endpoint).",
+        "description": "Refused with 400 unless the auth is `oauth2` with a `scope_catalog` and every scope is a catalog value; 409 `scope_set_name_taken` for a duplicate name, 409 `scope_sets_limit` past 50 sets per auth. Requires `org-integrations:configure`, which is never granted to an API key. Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces).",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -14769,7 +14769,7 @@
         },
         "tags": ["Integrations"],
         "summary": "Update a scope set",
-        "description": "Merges the fields sent; absent is unchanged, `description: null` clears it. Only a change of `scopes` is checked against the catalog; it also notifies again the recipients of the set's connection requests it leaves uncovered. Requires `org-integrations:configure`, which is never granted to an API key. Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space and for any call through the space-pinned MCP endpoint).",
+        "description": "Merges the fields sent; absent is unchanged, `description: null` clears it. Only a change of `scopes` is checked against the catalog; it also notifies again the recipients of the set's connection requests it leaves uncovered. Requires `org-integrations:configure`, which is never granted to an API key. Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces).",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -14880,7 +14880,7 @@
         },
         "tags": ["Integrations"],
         "summary": "Delete a scope set",
-        "description": "Refused with a 409 `scope_set_in_use` while an open connection request (a recipient has neither declined nor been fulfilled) uses the set: the body lists them in `requests` (`id`, `spaceId`). Closed requests are deleted with the set. Requires `org-integrations:configure`, which is never granted to an API key. Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space and for any call through the space-pinned MCP endpoint).",
+        "description": "Refused with a 409 `scope_set_in_use` while an open connection request (a recipient has neither declined nor been fulfilled) uses the set: the body lists them in `requests` (`id`, `spaceId`). Closed requests are deleted with the set. Requires `org-integrations:configure`, which is never granted to an API key. Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces).",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -16950,7 +16950,7 @@
         },
         "tags": ["Models"],
         "summary": "Apply a configuration's model choice in one transaction",
-        "description": "One write for a configuration's model choice (`config_id`): the models to create (`add`), the ones to switch on (`enable`) and off (`disable`), and the default (`default_model_id`, the `modelId` of a model of this configuration). Applied in that order — the models, the switches on, the default, the switches off — inside ONE transaction: either all of it is written or none. Every entry is checked as its own route would check it (`POST /api/models`, `PATCH /api/models/{id}`, `PUT /api/models/default`); refusals come back together as `400 validation_failed` with one `errors[]` item per entry (`field`: `add.<i>`, `enable.<i>`, `disable.<i>`, `default_model_id`; `code`: that route's own, or `model_not_in_choice` for a model of another configuration), and nothing is written. Connections are added on their own route (`POST /api/model-provider-credentials`, the pairing flow). Requires `models:write`; a body carrying `default_model_id` also requires a user credential unconfined to spaces, as `PUT /api/models/default` does (`403` for an API key, a token pinned to a space and any call through the space-pinned MCP endpoint, nothing written). Accepts `Idempotency-Key`: a retry with the same key and body replays the first response.",
+        "description": "One write for a configuration's model choice (`config_id`): the models to create (`add`), the ones to switch on (`enable`) and off (`disable`), and the default (`default_model_id`, the `modelId` of a model of this configuration). Applied in that order — the models, the switches on, the default, the switches off — inside ONE transaction: either all of it is written or none. Every entry is checked as its own route would check it (`POST /api/models`, `PATCH /api/models/{id}`, `PUT /api/models/default`); refusals come back together as `400 validation_failed` with one `errors[]` item per entry (`field`: `add.<i>`, `enable.<i>`, `disable.<i>`, `default_model_id`; `code`: that route's own, or `model_not_in_choice` for a model of another configuration), and nothing is written. Connections are added on their own route (`POST /api/model-provider-credentials`, the pairing flow). Requires `models:write`; a body carrying `default_model_id` also requires a user credential unconfined to spaces, as `PUT /api/models/default` does (`403` for an API key, a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces, nothing written). Accepts `Idempotency-Key`: a retry with the same key and body replays the first response.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -17138,7 +17138,7 @@
         },
         "tags": ["Models"],
         "summary": "Set the organization default model",
-        "description": "Set or unset the default model for the organization. Pass null to remove the default. Requires a user credential unconfined to spaces (403 for a token pinned to a space and for any call through the space-pinned MCP endpoint): the default governs every space.",
+        "description": "Set or unset the default model for the organization. Pass null to remove the default. Requires a user credential unconfined to spaces (`403` for an API key, a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces): the default governs every space.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -19544,7 +19544,7 @@
         },
         "tags": ["Proxies"],
         "summary": "Set the organization default proxy",
-        "description": "Set or unset the default proxy for the organization. Pass null to remove the default. Requires a user credential unconfined to spaces (403 for a token pinned to a space and for any call through the space-pinned MCP endpoint): the default governs every space.",
+        "description": "Set or unset the default proxy for the organization. Pass null to remove the default. Requires a user credential unconfined to spaces (`403` for an API key, a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces): the default governs every space.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"

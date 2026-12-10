@@ -339,7 +339,7 @@ beforeEach(async () => {
   guest = await principal({ orgRole: "guest" });
   admin = await principal({ orgRole: "admin" });
   teamMember = await principal({ orgRole: "member", space: { id: teamId, preset: "operator" } });
-  // A personal space reaches what a team space its owner may run agents in and reads has active.
+  // A personal space derives what is active in a team space where its owner runs agents and reads it.
   for (const who of [viewer, recipient, guest]) {
     await seedSpaceMember({ spaceId: openId, userId: who.userId, presetRole: "operator" });
   }
@@ -1044,12 +1044,20 @@ describe("a personal space takes only the offer", () => {
     expect((await takeUpOffer(recipient.headers(), CATALOGUE)).status).toBe(200);
   });
 
-  it("is active in the personal space of a member who may run agents in a team space, and in no other", async () => {
+  it("is active in the personal space of a member who runs agents in a team space and reads it there, and in no other", async () => {
     expect((await offerToOrg(CATALOGUE)).status).toBe(200);
     expect(await activeByRule(recipient.personalSpaceId, CATALOGUE)).toBe(true);
     // A guest holds no role in any team space but the ones it is given.
     const outsider = await principal({ orgRole: "guest" });
     expect(await activeByRule(outsider.personalSpaceId, CATALOGUE)).toBe(false);
+
+    // A runner reads a team's integrations and none of its agents.
+    expect((await offerToOrg(AGENT)).status).toBe(200);
+    const runner = await principal({ orgRole: "guest" });
+    await seedSpaceMember({ spaceId: openId, userId: runner.userId, presetRole: "runner" });
+    expect(await activeByRule(runner.personalSpaceId, CATALOGUE)).toBe(true);
+    expect(await activeByRule(runner.personalSpaceId, AGENT)).toBe(false);
+    expect(await activeByRule(recipient.personalSpaceId, AGENT)).toBe(true);
   });
 
   it("takes a package homed in the personal space itself", async () => {
