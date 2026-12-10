@@ -14,6 +14,7 @@ import {
   orchestratorIsolatesWorkloads,
   orchestratorAgentResources,
   orchestratorSupportsSidecarOnly,
+  orchestratorRunsInAgentImage,
   isolatingOrchestratorIds,
   registerOrchestrator,
   selectOrchestrator,
@@ -48,6 +49,12 @@ describe("orchestrator registry capabilities", () => {
   it("docker declares hard resource limits; process declares no resource semantics", () => {
     expect(orchestratorAgentResources("docker")).toEqual({ semantics: "limits" });
     expect(orchestratorAgentResources("process")).toBeUndefined();
+  });
+
+  it("docker runs the agent in the runtime image; process runs it on the host", () => {
+    expect(orchestratorRunsInAgentImage("docker")).toBe(true);
+    expect(orchestratorRunsInAgentImage("process")).toBe(false);
+    expect(orchestratorRunsInAgentImage("no-such-backend")).toBe(false);
   });
 
   it("unknown ids degrade fail-closed (no capability)", () => {

@@ -35,9 +35,10 @@ import type { Actor } from "../lib/actor.ts";
  * The verdicts about the schedule's own connection choice: an open choice, an unreachable pick, an
  * addition to an imposed set that allows none, and — when the schedule's OWN set decided it — a
  * pick on an auth serving no selected tool, no pick at all for a required integration, or
- * additions taking the imposed set past the cap. The write refuses them and a fire meeting one
- * disables the schedule: it reads the resolver's error (the write) and the 409 item translated
- * from it (the fire) alike.
+ * additions taking the imposed set past the cap. A fire meeting one disables the schedule; the
+ * write refuses them for a schedule run as its own writer, while a write for another member
+ * accepts an open `must_choose_connection` (see {@link assertScheduleConnectionsChosen}). It reads
+ * the resolver's error (the write) and the 409 item translated from it (the fire) alike.
  */
 export function isScheduleOwned(e: Pick<ResolutionFieldError, "code" | "source">): boolean {
   switch (e.code) {
@@ -133,7 +134,7 @@ export function sameRecord<T>(
 /**
  * The set an armed schedule stores once its fallback is named: for each integration no pick of
  * the set covers, the connection the actor's fallback binds (their one own connection serving
- * the selection, `fallback_auto`), whatever its health. A fire takes no fallback
+ * the selection, `fallback_auto`), whatever its health. The write's judgment takes no fallback
  * ({@link assertScheduleConnectionsChosen}), so the write names it — on the server, from the
  * actor's real reach, rather than every client re-deriving it from its cache.
  *
@@ -181,11 +182,15 @@ export async function withScheduleFallback(params: {
 /**
  * Refuse arming a schedule whose fire would fail on its own connection choice: an unattended run
  * cannot ask, so the choice is made at write time. The fallback is one too (`noFallback`: a second
- * connection opens it), except to a writer for another member, who cannot name the actor's own.
- * The fire's readiness, keeping only {@link isScheduleOwned} verdicts (the rest stay failed runs
- * at the tick); non-throwing, so no `onRunConnectionMissing` fires for a run nobody launched.
- * Worded for whoever writes ({@link scheduleWriteFor}). Returns the fire's warnings, or `null` to
- * a caller writing for another member, who must not learn how many connections the actor holds.
+ * connection opens it). The fire's readiness, keeping only {@link isScheduleOwned} verdicts (the
+ * rest stay failed runs at the tick); non-throwing, so no `onRunConnectionMissing` fires for a run
+ * nobody launched. Worded for whoever writes ({@link scheduleWriteFor}).
+ *
+ * For another member's schedule the write does not depend on what the actor holds, so it does not
+ * tell it: an open choice is never refused to the writer and their warnings are `null`; the choice
+ * stays the actor's. The first fire does tell it, to whoever reads the schedule and its runs: over
+ * several own connections and no pin it records a failed run and disables the schedule
+ * (`disabled_reason: connection_choice_invalid`).
  */
 export async function assertScheduleConnectionsChosen(params: {
   /** The agent at the version the schedule fires (`version_override` resolved). */
@@ -208,16 +213,18 @@ export async function assertScheduleConnectionsChosen(params: {
     spaceId: params.spaceId,
     actor: params.actor,
     launchOverrides: toLaunchOverrides(params.connectionOverrides, "schedule_override"),
-    noFallback: writeFor !== "member",
+    noFallback: true,
     manifestCache,
   });
-  const unchosen = resolutionErrors.filter(isScheduleOwned);
+  const unchosen = resolutionErrors.filter(
+    (e) => isScheduleOwned(e) && !(writeFor === "member" && e.code === "must_choose_connection"),
+  );
   if (unchosen.length === 0) return writeFor === "member" ? null : warnings;
   switch (writeFor) {
     case "self":
       throw missingIntegrationConnection(unchosen.map(translateResolutionError));
     case "member":
-      throw missingIntegrationConnection(await withSharedCandidatesOnly(unchosen, params.spaceId));
+      throw missingIntegrationConnection(await withUnsharedRowsMasked(unchosen, params.spaceId));
     case "end_user":
       throw missingIntegrationConnection(
         unchosen.map((e) =>
@@ -235,39 +242,27 @@ export async function assertScheduleConnectionsChosen(params: {
 }
 
 /**
- * The refusal as a caller acting for another member may read it: a choice lists only shared
- * candidates, and an item about an unshared connection names no label or account — only its id,
- * which the schedule's own set already holds.
+ * The refusal as a caller acting for another member may read it: an item about an unshared
+ * connection names no label or account — only its id, which the schedule's own set already holds.
  */
-async function withSharedCandidatesOnly(
+async function withUnsharedRowsMasked(
   errors: ConnectionResolutionError[],
   spaceId: string,
 ): Promise<ResolutionFieldError[]> {
   const shared = await sharedConnections(
     spaceId,
-    errors.flatMap((e) => [
-      ...(e.candidateConnections ?? []).map((c) => c.id),
-      ...(e.connectionId ? [e.connectionId] : []),
-    ]),
+    errors.flatMap((e) => (e.connectionId ? [e.connectionId] : [])),
   );
-  return errors.map((e) => {
-    if (e.code !== "must_choose_connection") {
-      if (!e.connectionId || shared.has(e.connectionId)) return translateResolutionError(e);
-      return translateResolutionError({
-        ...e,
-        message: `A connection in the schedule's set for ${e.integrationId} cannot serve this run (${e.code}) — only the schedule's actor can see it; remove it from the set or ask them.`,
-      });
-    }
-    const candidates = (e.candidateConnections ?? []).filter((c) => shared.has(c.id));
-    return translateResolutionError({
-      ...e,
-      candidateConnections: candidates,
-      message:
-        candidates.length > 0
-          ? `Integration '${e.integrationId}' needs a connection choice for the schedule's actor: pick one of the shared connections, or the actor pins one of their own for this agent.`
-          : `Integration '${e.integrationId}' needs a connection choice only the schedule's actor can make (a member pin of their own for this agent) or an admin can make (an admin pin).`,
-    });
-  });
+  return errors.map((e) =>
+    translateResolutionError(
+      !e.connectionId || shared.has(e.connectionId)
+        ? e
+        : {
+            ...e,
+            message: `A connection in the schedule's set for ${e.integrationId} cannot serve this run (${e.code}) — only the schedule's actor can see it; remove it from the set or ask them.`,
+          },
+    ),
+  );
 }
 
 /**

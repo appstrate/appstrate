@@ -333,14 +333,14 @@ describe("generateEnvForTier — Firecracker backend (#819)", () => {
     expect(env.FIRECRACKER_RUNNER_TOKEN).toBe("tok-abcdef1234567890");
     // TCP transport — the compose socket-dir mount keeps its harmless default.
     expect(env.APPSTRATE_RUNNER_SOCKET_DIR).toBeUndefined();
-    // No plaintext opt-in flag → the fail-closed boot guard stays armed.
+    // No plaintext opt-in flag → the fail-closed transport guard stays armed.
     expect(env.FIRECRACKER_RUNNER_TLS_REQUIRED).toBeUndefined();
   });
 
   it("writes the TLS escape hatch when the operator opted in to plaintext http", () => {
-    // Without this key the platform REFUSES the http://<lan-ip> URL at boot
-    // (assertRunnerTransportSecurity) and the install ships a .env that
-    // never boots — warn-only was the PR #874 review's P1.
+    // Without this key the platform REFUSES the http://<lan-ip> URL
+    // (assertRunnerTransportSecurity): its runtime stays degraded and every
+    // run fails.
     const env = generateEnvForTier(
       3,
       "http://localhost:3000",
@@ -456,6 +456,7 @@ describe("parseAppUrl (issue #822)", () => {
 describe("isRemoteAppUrl (issue #822)", () => {
   it("localhost / 127.0.0.1 / [::1] over http are local", () => {
     expect(isRemoteAppUrl("http://localhost:3000")).toBe(false);
+    expect(isRemoteAppUrl("http://c1.localhost:3000")).toBe(false);
     expect(isRemoteAppUrl("http://localhost")).toBe(false);
     expect(isRemoteAppUrl("http://127.0.0.1:3000")).toBe(false);
     expect(isRemoteAppUrl("http://[::1]:3000")).toBe(false);

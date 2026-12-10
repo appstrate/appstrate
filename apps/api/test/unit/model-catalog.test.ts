@@ -114,7 +114,7 @@ describe("toCatalogEntry", () => {
   });
 
   it("keeps temperature on a Claude that accepts it, never alongside thinking", () => {
-    const entry = toCatalogEntry(record("anthropic", "claude-sonnet-4-5", "anthropic-messages"));
+    const entry = toCatalogEntry(record("anthropic", "claude-opus-4-5", "anthropic-messages"));
     expect(entry.generation?.temperature).toBe("supported");
     expect(entry.generation?.reasoning.temperature_compatible).toBe("unsupported");
     expect(entry.generation?.reasoning.adaptive).toBe(false);

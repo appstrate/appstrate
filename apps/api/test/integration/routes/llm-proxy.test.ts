@@ -702,7 +702,7 @@ describe("POST /api/llm-proxy/anthropic-messages/v1/messages", () => {
       providerId: "anthropic-compatible",
       apiShape: "anthropic-messages",
       baseUrl: "https://api.anthropic.test",
-      modelId: "claude-sonnet-4-5-20250929",
+      modelId: "claude-opus-4-5-20251101",
       upstreamKey: "sk-ant-42",
     });
 
@@ -757,7 +757,7 @@ describe("POST /api/llm-proxy/anthropic-messages/v1/messages", () => {
     expect(captured!.headers.get("x-api-key")).toBe("sk-ant-42");
     expect(captured!.headers.get("anthropic-version")).toBe("2024-10-01");
     const forwardedBody = JSON.parse(new TextDecoder().decode(captured!.bodyBytes));
-    expect(forwardedBody.model).toBe("claude-sonnet-4-5-20250929");
+    expect(forwardedBody.model).toBe("claude-opus-4-5-20251101");
 
     // SSE tap is genuinely async: the response stream is tee'd, and the
     // metering insert only runs once the tap copy has been fully drained
@@ -1114,7 +1114,7 @@ describe("POST /api/llm-proxy/* — response cache", () => {
     const h = await buildHarness({
       apiShape: "anthropic-messages",
       baseUrl: "https://api.anthropic.test",
-      modelId: "claude-sonnet-4-5-20250929",
+      modelId: "claude-opus-4-5-20251101",
       upstreamKey: "sk-ant-42",
     });
 

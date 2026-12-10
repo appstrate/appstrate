@@ -24,7 +24,7 @@ import { loadTokens, saveTokens, deleteTokens, type Tokens } from "./keyring.ts"
 import { getConfigDir, getProfile, resolveActiveProfileOrNull, type Profile } from "./config.ts";
 import { withFileLock } from "./file-lock.ts";
 import { classifyNetworkErrorKind } from "./http-classify.ts";
-import { normalizeInstance } from "./instance-url.ts";
+import { instanceFetch, normalizeInstance } from "./instance-url.ts";
 import { CLI_USER_AGENT } from "./version.ts";
 import { refreshCliTokens, DeviceFlowError } from "./device-flow.ts";
 import { CLI_CLIENT_ID } from "./cli-client.ts";
@@ -348,7 +348,10 @@ export async function apiFetchRaw(
     if (profile.orgId) headers["X-Org-Id"] = profile.orgId;
     const spaceId = explicitSpaceId ?? profile.spaceId;
     if (spaceId) headers["X-Space-Id"] = spaceId;
-    return fetch(`${normalizeInstance(profile.instance)}${path}`, { ...requestInit, headers });
+    return instanceFetch(`${normalizeInstance(profile.instance)}${path}`, {
+      ...requestInit,
+      headers,
+    });
   };
 
   const res = await doFetch(token);

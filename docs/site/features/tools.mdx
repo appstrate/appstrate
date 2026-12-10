@@ -16,7 +16,7 @@ Platform and integration tools are delivered over [MCP](https://modelcontextprot
 
 ## Sandbox tools
 
-The agent runs on the Pi coding agent, which gives the model file and shell tools inside its workspace: `read`, `write`, `edit`, `bash`, plus `grep`, `find` and `ls`. The model uses them to read input files, run scripts shipped by [skills](/features/skills), process data, and write deliverables under `./outputs/` (see [Files](/features/files)). `python3` is available with `openpyxl`, `pandas`, `requests` and `PyPDF2` preinstalled.
+The agent runs on the Pi coding agent, which gives the model file and shell tools inside its workspace: `read`, `write`, `edit`, `bash`, plus `grep`, `find` and `ls`. The model uses them to read input files, run scripts shipped by [skills](/features/skills), process data, and write deliverables under `./outputs/` (see [Files](/features/files)). The agent image ships `python3` with `openpyxl`, `pandas`, `requests` and `PyPDF2` preinstalled, and the poppler PDF tools (`pdftotext`, `pdfinfo`, `pdftoppm`, `pdfimages`). They are there when the run executes in that image (`RUN_ADAPTER=docker` or `firecracker`), and the agent is told so. A run on the `process` backend, or one started with `appstrate run`, uses whatever the host has installed and is told nothing about these tools.
 
 These tools act inside the sandbox only. Anything that reaches the outside world on the agent's behalf goes through the sidecar. Raw credentials are never in the sandbox.
 

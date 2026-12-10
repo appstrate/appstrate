@@ -234,7 +234,7 @@ describe("0062 — model configurations", () => {
     // Org B never set the policy: its configuration allows personal connections.
     ids.claudeKey = await connection(b, "anthropic", { minute: 1 });
     ids.claude = await model(b, {
-      modelId: "claude-sonnet-4-5",
+      modelId: "claude-opus-4-5",
       providerId: "anthropic",
       minute: 1,
     });
@@ -307,7 +307,7 @@ describe("0062 — model configurations", () => {
     // The report: org B's `claude` model was unbound and is now served by its org key; nothing
     // else changes, nothing was created that nobody chose, no merge lost a field.
     expect(lines).toContain(
-      `  [${b.orgId}] serving changes: model ${ids.claude} (claude-sonnet-4-5) unbound -> ${ids.claudeKey}`,
+      `  [${b.orgId}] serving changes: model ${ids.claude} (claude-opus-4-5) unbound -> ${ids.claudeKey}`,
     );
     expect(lines.filter((l) => l.includes("serving changes:"))).toHaveLength(1);
     expect(lines).toContain("models whose serving organization connection changes: 1");

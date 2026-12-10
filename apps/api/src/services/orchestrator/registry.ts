@@ -101,6 +101,8 @@ function registerCoreOrchestrators(): void {
       // tmpfs driver options sized from `WORKSPACE_TMPFS_SIZE_MB` (0 = plain
       // disk-backed volume, and the accessor reports the 0 verbatim).
       appliesWorkspaceTmpfsCap: true,
+      // The agent container is started from `PI_IMAGE`.
+      runsInAgentImage: true,
       create: () => new DockerOrchestrator(),
     },
     "core",
@@ -167,6 +169,15 @@ export function orchestratorAgentResources(
  */
 export function orchestratorAppliesWorkspaceTmpfsCap(id: ExecutionMode): boolean {
   return ORCHESTRATORS.get(id)?.appliesWorkspaceTmpfsCap ?? false;
+}
+
+/**
+ * Whether the backend registered under `id` runs the agent inside the agent
+ * runtime image. Fail-closed: an unknown or undeclared backend answers
+ * `false`, so the prompt names no tool the host may not have.
+ */
+export function orchestratorRunsInAgentImage(id: ExecutionMode): boolean {
+  return ORCHESTRATORS.get(id)?.runsInAgentImage ?? false;
 }
 
 /** Ids of the backends that provide per-run isolation (sorted). */

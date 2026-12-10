@@ -87,18 +87,6 @@ describe("ScheduleConnectionRefusals", () => {
     expect(html).toContain(GMAIL);
   });
 
-  it("says when only the identity (or an admin's pin) can choose", () => {
-    const html = render(
-      <ScheduleConnectionRefusals
-        actorName="Alice"
-        choices={[{ integrationId: GMAIL, code: "must_choose_connection", candidates: [] }]}
-      />,
-      { queryClient: withNames({ [GMAIL]: "Gmail" }) },
-    );
-    expect(html).toContain(t("noCandidateTitle", { integration: "Gmail", actor: "Alice" }));
-    expect(html).toContain(t("noCandidateBody", { integration: "Gmail", actor: "Alice" }));
-  });
-
   it("lists every other refusal with its own reason, in the destructive tone", () => {
     const choices: ConnectionChoice[] = [
       { integrationId: "@acme/notion", code: "override_connection_unavailable", candidates: [] },

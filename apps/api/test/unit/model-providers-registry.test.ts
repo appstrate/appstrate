@@ -322,7 +322,7 @@ describe("model-providers runtime registry", () => {
         fakeDef("public-ok", {
           publicModelListing: true,
           catalogProviderId: CATALOG,
-          featuredModels: ["kimi-k2.7-code"],
+          featuredModels: ["kimi-k3.1-pro"],
         }),
       );
       expect(getModelProvider("public-ok")?.publicModelListing).toBe(true);

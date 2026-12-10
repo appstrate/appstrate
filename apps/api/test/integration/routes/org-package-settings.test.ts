@@ -587,7 +587,7 @@ describe("every space inherits the organization's level", () => {
     const modelC = await createOrgModel(
       ctx.orgId,
       "Doomed",
-      "claude-sonnet-4-5",
+      "claude-opus-4-5",
       ctx.user.id,
       configId,
     );
