@@ -30,9 +30,7 @@ export function AgentRunButton({
   // space is hidden, so only what holds in every space blocks, and the launch answers the rest.
   const { on: spanning } = useOverviewMode();
   const blocker = useAgentRunBlocker(packageId, detail, { spanning });
-  // The same server resolver as the launch's 409, in the space the page reads, for the version
-  // the button launches. Each integration says whether it blocks the run, so a switched-off agent
-  // is not read as a connection gap.
+  // Same resolver as the launch's 409, for the version the button launches.
   const { data: connections } = useAgentConnectionReadiness(
     spanning ? undefined : packageId,
     versionLabel,

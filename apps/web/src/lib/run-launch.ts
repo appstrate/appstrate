@@ -82,11 +82,7 @@ export interface LaunchRefusal {
   version: string | undefined;
 }
 
-/**
- * The refusal a plain launch would answer, read from the readiness verdict the page holds: its
- * run-blocking integration items (the agent's own switch is the run button's blocker, not a
- * connection question). `null` when nothing blocks. Same resolver, same items as the 409.
- */
+/** The integration items of a readiness verdict, as the launch's 409 would answer them; `null` when none. */
 export function readinessRefusal(
   readiness: { errors: readonly { field: string }[] } | undefined,
   version: string | undefined,

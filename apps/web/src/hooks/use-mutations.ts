@@ -110,10 +110,8 @@ function useRunAgent(packageId: string) {
  * launcher keeps the refused launch and errors for `RunLaunchRecovery`, and `retry` replays it
  * without its own connection pick for the refused integrations (`retryLaunch`).
  *
- * `ask` raises the same question before any request, from a readiness verdict the page already
- * holds (`readinessRefusal`); `next` is what answering it does: send that launch, or reopen the
- * step before it (the input form). The server still judges the launch: a stale verdict ends in
- * the 409 above.
+ * `ask` raises it before any request from a held readiness verdict; `next` is what answering does.
+ * The server still judges the launch: a stale verdict ends in the 409 above.
  */
 export function useRunLauncher(packageId: string) {
   const runAgent = useRunAgent(packageId);

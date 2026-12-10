@@ -177,10 +177,8 @@ export interface ToolIntegration {
 export const PLATFORM_INTEGRATION_RANGE = "^1.0.0";
 
 /**
- * Whether an agent reaches the platform's `log` tool, given its integration entries: the only
- * tool that writes a run's progress journal, so without it the journal of every run stays empty
- * whatever the prompt asks. An entry with no `tools` selection inherits the integration's
- * `default_tools`, which list `log`.
+ * Whether an agent's integration entries reach the platform's `log` tool, the one writer of a
+ * run's progress journal. No `tools` selection inherits `default_tools`, which list it.
  */
 export function selectsPlatformLog(
   entries: readonly Pick<ManifestIntegrationEntry, "id" | "tools">[],

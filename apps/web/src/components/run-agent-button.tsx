@@ -51,11 +51,7 @@ interface RunAgentButtonProps {
    * still click Run and recover through the modal.
    */
   connectionWarning?: boolean;
-  /**
-   * The refusal a launch in the working space would answer, already known from its readiness
-   * (`readinessRefusal`). A click opens the recovery with it, before the input form and without
-   * posting; answering it carries on. Absent where no verdict was read: the launch asks.
-   */
+  /** The refusal the working space's readiness already gives (`readinessRefusal`): asked before posting. */
   knownRefusal?: LaunchRefusal | null;
 }
 
@@ -107,10 +103,7 @@ export function RunAgentButton({
   // else — see `defaultRunVersion`.
   const runVersion = version ?? defaultRunVersion(detail?.home_writable);
 
-  /**
-   * Start the run: open the input modal when the agent declares input, else fire directly.
-   * `refused`: the verdict known for this space, asked first and carried on once answered.
-   */
+  /** Start the run: the input modal when the agent declares input, else fire directly. */
   const startRun = (agentDetail: AgentDetail, refused: LaunchRefusal | null = null) => {
     // The deferred-fetch path reaches here with a detail the disabled state
     // never saw (list pages render this button without one). Same verdict,
