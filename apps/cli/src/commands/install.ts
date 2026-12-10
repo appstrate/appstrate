@@ -1079,11 +1079,12 @@ function parseRunnerHttpUrl(raw: string): { url: string; protocol: string; host:
 
 /**
  * The platform refuses a plaintext `http://` runner URL to a non-loopback
- * host at boot (fail-closed, see the firecracker module's
- * assertRunnerTransportSecurity). When the operator opts in anyway, the
+ * host (fail-closed, see the firecracker module's
+ * assertRunnerTransportSecurity): it boots, but its agent runtime stays
+ * degraded and every run fails. When the operator opts in anyway, the
  * install must ALSO write `FIRECRACKER_RUNNER_TLS_REQUIRED=0` — warning
- * without writing the escape hatch would ship a `.env` the platform
- * rejects at boot, a broken install until hand-edited.
+ * without writing the escape hatch would ship a broken install until
+ * hand-edited.
  */
 function isPlaintextNonLoopback(parsed: { protocol: string; host: string }): boolean {
   return parsed.protocol === "http:" && !LOOPBACK_RUNNER_HOSTNAMES.has(parsed.host);

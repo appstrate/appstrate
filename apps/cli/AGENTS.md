@@ -61,14 +61,15 @@ echo '{"input": {"query": "hello"}}' \
   | appstrate api POST '/api/agents/@acme/email-sorter/run' -d @-
 ```
 
-**That POST is fire-and-forget**: it returns `201` with the created run resource as JSON (`id`, `status`, `model_label`, …) and nothing streams from it. Progress is a separate GET on the realtime endpoint:
+**That POST is fire-and-forget**: it returns `201` with the created run resource as JSON (`id`, `status`, `model_label`, …) and nothing streams from it. Wait for the outcome with a long-poll on the run:
 
 ```sh
-# SSE stream — one JSON event per "data:" line, until the run finishes.
-# `appstrate api` writes response chunks through as they arrive; there is
-# no buffering flag to disable.
-appstrate api GET /api/realtime/runs/run_cm1abc123def456
+# Holds the request until the run is terminal, at most 55 s. A non-terminal
+# `status` in the reply means the wait ran out: issue the same call again.
+appstrate api GET '/api/runs/run_cm1abc123def456?wait=true'
 ```
+
+The realtime SSE stream (`GET /api/realtime/runs/{id}`) is not reachable from the CLI: it authenticates with a browser cookie or an API key in `?token=`, never with the bearer the CLI sends. Read logs with `GET /api/runs/{id}/logs` instead (recipe below).
 
 ## Rules of engagement
 
@@ -81,7 +82,7 @@ appstrate api GET /api/realtime/runs/run_cm1abc123def456
 
 ## Curl → appstrate api mapping (cheat sheet)
 
-Most curl flags work identically (there is no `-N`, see below). Highlights:
+Most curl flags work identically (there is no `-N`: response chunks are written through as they arrive). Highlights:
 
 | You want                  | Write                                              |
 | ------------------------- | -------------------------------------------------- |
@@ -192,11 +193,12 @@ appstrate api GET /api/credential-proxy/proxy \
 appstrate api GET '/api/runs?status=success&limit=20' | jq '.data[]'
 ```
 
-**Tail run logs (SSE):**
+**Tail run logs:**
 
 ```sh
-appstrate api GET /api/runs/run_xyz/events \
-  -H 'Accept: text/event-stream'    # the CLI adds no buffering, there is no -N
+appstrate api GET '/api/runs/run_xyz/logs?level=info' | jq '.data[]'
+# Next poll: only the entries after the last `id` you printed.
+appstrate api GET '/api/runs/run_xyz/logs?level=info&since=<last-id>' | jq '.data[]'
 ```
 
 **Rotate an API key:**
@@ -218,7 +220,6 @@ If you hit any of the following, stop and surface the issue to the human instead
   - `403 call_permission_required`: the role holds `credential-proxy:call-own` without `credential-proxy:call` and an enforced org default governs the integration; ask a space admin for `credential-proxy:call`, or launch the agent on the platform.
 - `400 Space context required` — the profile has no `spaceId` pinned. Run `appstrate space current` to check, then `appstrate space switch` (or surface the error — the cascade at login should have handled this).
 - `404 Space '<id>' not found in this organization` — stale space pin from a previous org. Run `appstrate space switch` under the current org.
-- `Profile "<name>" … pins the retired key "applicationId"` — the profile on disk predates the space rename. Every command is blocked until the human deletes that line from `config.toml` and re-pins with `appstrate space switch`. Surface this to the human; do not edit their config yourself.
 - `404 not found` on an operationId that `openapi list` shows — the instance version is older than the CLI. Ask the human to upgrade.
 - `This CLI is not registered on the target instance` — version incompatibility; do not patch around it.
 

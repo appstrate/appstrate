@@ -3,7 +3,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { generateEnvForTier, type Tier } from "../src/lib/install/secrets.ts";
+import { generateEnvForTier, type RunBackendEnv, type Tier } from "../src/lib/install/secrets.ts";
 
 /**
  * Distribution lockstep guard (issue #905).
@@ -49,6 +49,33 @@ const TIER_TEMPLATES: Record<Exclude<Tier, 0>, string> = {
  */
 const FULL_STACK_TEMPLATES = ["docker-compose.yml", "examples/self-hosting/docker-compose.yml"];
 
+/**
+ * Every key the installer can write for a tier: the default Docker backend,
+ * plus the Firecracker backend over a plaintext TCP opt-in and over a socket.
+ */
+function allGeneratedKeys(tier: Tier): string[] {
+  const firecracker: RunBackendEnv[] = [
+    {
+      adapter: "firecracker",
+      runnerUrl: "http://10.0.0.5:3100",
+      runnerToken: "x".repeat(32),
+      plaintextOptIn: true,
+    },
+    {
+      adapter: "firecracker",
+      runnerUrl: "unix:///run/appstrate-runner/runner.sock",
+      runnerToken: "x".repeat(32),
+    },
+  ];
+  const keys = new Set(Object.keys(generateEnvForTier(tier)));
+  for (const runBackend of firecracker) {
+    for (const key of Object.keys(generateEnvForTier(tier, undefined, {}, {}, runBackend))) {
+      keys.add(key);
+    }
+  }
+  return [...keys];
+}
+
 function readTemplate(relPath: string): string {
   return readFileSync(join(REPO_ROOT, relPath), "utf8");
 }
@@ -74,7 +101,7 @@ describe("installer ↔ compose template secret lockstep (issue #905)", () => {
   for (const [tier, relPath] of Object.entries(TIER_TEMPLATES)) {
     it(`tier ${tier}: every generated .env key is referenced by ${relPath}`, () => {
       const template = readTemplate(relPath);
-      const missing = Object.keys(generateEnvForTier(Number(tier) as Tier)).filter(
+      const missing = allGeneratedKeys(Number(tier) as Tier).filter(
         (key) => !new RegExp(`\\b${key}\\b`).test(template),
       );
       expect(missing).toEqual([]);

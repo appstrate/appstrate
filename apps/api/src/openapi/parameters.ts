@@ -91,9 +91,9 @@ export const parameters = {
   SseOrgId: {
     name: "orgId",
     in: "query" as const,
-    required: true,
+    required: false,
     description:
-      "Organization ID. Required for SSE auth (cookies cannot carry X-Org-Id header on EventSource).",
+      "Organization ID. Required for cookie auth (EventSource cannot send X-Org-Id header). Not needed for API key auth (org resolved from key).",
     schema: { type: "string", format: "uuid" },
   },
   Verbose: {
