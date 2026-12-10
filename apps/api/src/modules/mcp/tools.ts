@@ -2614,7 +2614,10 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
       "still wins); `via` (`home`, `shared`, `system`, `organization`: why it is placed here, " +
       "`null` when the caller holds a connection but it is not placed); `version` and " +
       "`default_tools`, present only when active; `needs_reconnection` (no healthy connection: " +
-      "its owner must reconnect it). " +
+      "its owner must reconnect it); `source_kind`, how its tools are reached (`source` says whose " +
+      "the connections are): `remote`, an MCP server over HTTP whose tools are callable from a run " +
+      "and outside one; `local`, an MCP server run in a sandbox, its tools callable from a run " +
+      "only; `none`, its `api_call` tools on the service's HTTP API. " +
       (surface.proxies
         ? "The tools of these integrations are listed by `search` (`integration_tool` kind), with " +
           "those of active integrations that need no connection; active ones that need one and " +
@@ -2630,7 +2633,7 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
       "`connectable_integrations.total`; `search` finds them by keyword. " +
       "`unauthenticated_integrations` names the integrations active in THIS space that declare no " +
       "authentication: they bind no connection, so neither list above names them, and an agent " +
-      "uses one as it is (`integration_package_id`, `name`, `version`, `default_tools`; " +
+      "uses one as it is (`integration_package_id`, `name`, `source_kind` (as on `connections`), `version`, `default_tools`; " +
       "`published` false: it has no published version, so only a run of a draft reaches it). " +
       "A remote one carries `tools`, read from its server's last stored listing without " +
       "contacting it: `available` tools offered here, `pending_approval` tools waiting for " +

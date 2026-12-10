@@ -528,9 +528,29 @@ describe("authorization server chosen per connection (AFPS §7.3)", () => {
     forge.pkce = false;
     const { res } = await beginHosted(base);
     expect(res.status).toBe(403);
-    expect(((await res.json()) as { code: string }).code).toBe("connection_not_ready");
+    // Named, not the generic `connection_not_ready`: the portal words it by code (issue #2109).
+    const problem = (await res.json()) as { code: string; detail: string };
+    expect(problem.code).toBe("authorization_server_pkce_unsupported");
+    // The service's detail names the issuer and the package: it stays on the log.
+    expect(problem.detail).not.toContain(base);
     expect(forge.registrations).toHaveLength(0);
     expect(await db.select().from(integrationOauthClients)).toEqual([]);
+  });
+
+  it("names an authorization server that does not answer on the hosted form, not a generic 502", async () => {
+    forge.metadataStatus = 503;
+    const { res } = await beginHosted(base);
+    expect(res.status).toBe(503);
+    const problem = (await res.json()) as {
+      code: string;
+      detail: string;
+      connect_session_ended?: boolean;
+    };
+    expect(problem.code).toBe("authorization_server_unreachable");
+    expect(problem.detail).not.toContain(base);
+    // An auto-provisioned client's attempt spends the session, as any of its refusals does.
+    expect(problem.connect_session_ended).toBe(true);
+    expect(forge.registrations).toHaveLength(0);
   });
 
   it("registers a server's client once for the org: another space reuses it", async () => {

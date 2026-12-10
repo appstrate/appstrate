@@ -22,11 +22,39 @@ describe("renderPlatformPrompt", () => {
     expect(out).toContain("Ephemeral container");
   });
 
-  it("advertises the pre-installed Python data libraries (#628)", () => {
-    // Must stay in sync with the venv install line in runtime-pi/Dockerfile.
-    const out = renderPlatformPrompt({ template: "TEMPLATE", context: ctx() });
+  it("advertises the pre-installed Python data libraries in the agent image (#628)", () => {
+    const out = renderPlatformPrompt({
+      template: "TEMPLATE",
+      context: ctx(),
+      runsInAgentImage: true,
+    });
     expect(out).toContain("`openpyxl`, `pandas`, `requests`, `PyPDF2`");
     expect(out).toContain("no `pip install` needed");
+  });
+
+  it("advertises the baked poppler PDF tools in the agent image (#1653)", () => {
+    const out = renderPlatformPrompt({
+      template: "TEMPLATE",
+      context: ctx(),
+      runsInAgentImage: true,
+    });
+    expect(out).toContain(
+      "`pdftotext`, `pdfinfo`, `pdftoppm` and `pdfimages` (poppler) are installed",
+    );
+  });
+
+  it("names no image tool where the run does not execute in the agent image", () => {
+    const out = renderPlatformPrompt({ template: "TEMPLATE", context: ctx() });
+    expect(out).not.toContain("**Python**");
+    expect(out).not.toContain("**PDF tools**");
+  });
+
+  it("names only tools the agent image installs", async () => {
+    const dockerfile = await Bun.file(
+      `${import.meta.dir}/../../../../runtime-pi/Dockerfile`,
+    ).text();
+    expect(dockerfile).toMatch(/pip install [^\n]*\bopenpyxl pandas requests pypdf2\b/);
+    expect(dockerfile).toMatch(/^\s+poppler-utils \\$/m);
   });
 
   it("emits a Communication section forbidding free-text replies to the user", () => {

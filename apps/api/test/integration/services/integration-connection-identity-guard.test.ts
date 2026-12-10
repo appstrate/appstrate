@@ -39,6 +39,7 @@ describe("integration connection — identity guard on reconnect/upgrade", () =>
       packageId: INTEGRATION,
       authKey: "oauth",
       accountId,
+      identityLabel: accountId,
       credentials: { access_token: "tok" },
       identityClaims: { email: accountId },
       actor,
@@ -48,7 +49,7 @@ describe("integration connection — identity guard on reconnect/upgrade", () =>
 
   it("allows a same-account reconnect (scope upgrade)", async () => {
     const created = await connect("alice@example.com");
-    // Label is set at creation to the extracted identity (accountId).
+    // Label is set at creation to the extracted readable identity.
     expect(created.label).toBe("alice@example.com");
     const updated = await connect("alice@example.com", created.id);
     expect(updated.id).toBe(created.id);

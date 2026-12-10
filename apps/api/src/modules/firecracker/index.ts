@@ -104,6 +104,9 @@ const firecrackerModule: AppstrateModule = {
           maxAgentCpu: 7,
           writableRootTmpfsPercent: 50,
         },
+        // The guest root filesystem is built from the agent image
+        // (`scripts/Dockerfile.rootfs`).
+        runsInAgentImage: true,
         // Wire the phase-4 observability hooks: boot-phase liveness (the
         // watchdog-safe synthetic heartbeat) and abnormal-exit console
         // surfacing. Both are inert unless provided — this is the only

@@ -301,7 +301,7 @@ export function registerOpenapiCommand(
       .command("show <identifier> [path]")
       .description(
         "Show one operation by `operationId` OR `METHOD /path`.\n" +
-          "Examples: appstrate openapi show createRun\n" +
+          "Examples: appstrate openapi show runAgent\n" +
           "          appstrate openapi show GET /api/runs",
       )
       .option("--json", "Emit the full dereferenced operation as JSON."),

@@ -277,6 +277,24 @@ describe("buildEnrichedPrompt — core structure", () => {
   });
 });
 
+// ─── Tools baked into the agent image ──────────────────────
+
+describe("buildEnrichedPrompt — agent image tools", () => {
+  it("names the image's Python libraries and PDF tools on the docker backend", () => {
+    const prompt = promptWithEnv("docker");
+    expect(prompt).toContain("**Python**");
+    expect(prompt).toContain("**PDF tools**");
+  });
+
+  it("names neither where the agent runs on the host or the backend declares nothing", () => {
+    for (const adapter of ["process", "module-backend"]) {
+      const prompt = promptWithEnv(adapter);
+      expect(prompt).not.toContain("**Python**");
+      expect(prompt).not.toContain("**PDF tools**");
+    }
+  });
+});
+
 // ─── Workspace disk cap (issue #1019) ──────────────────────
 
 describe("buildEnrichedPrompt — workspace disk cap", () => {

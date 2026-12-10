@@ -298,6 +298,15 @@ export interface OrchestratorRegistration {
    * {@link OrchestratorAgentResourceCapabilities.writableRootTmpfsPercent}.
    */
   readonly appliesWorkspaceTmpfsCap?: boolean;
+  /**
+   * Whether the agent workload executes inside the agent runtime image
+   * (`PI_IMAGE`, or a guest root filesystem built from it). Only backends that
+   * declare it get the image's baked tools (the Python data libraries, the
+   * poppler PDF tools) stated in the agent's system prompt: a backend that
+   * runs the agent on the host has whatever the host has. Absence fails
+   * closed (silent).
+   */
+  readonly runsInAgentImage?: boolean;
   /** Build a fresh orchestrator instance. Called once per process (singleton held by the registry consumer). */
   readonly create: () => RunOrchestrator;
 }

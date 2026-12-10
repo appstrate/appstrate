@@ -126,11 +126,13 @@ import {
   PLACEHOLDER_ACCOUNT_ID,
   displayAccountId,
   allowsUndeclaredTools,
+  getIntegrationSourceKind,
   isUnauthenticatedIntegration,
   partitionScopesByAuthCatalog,
   readDefaultTools,
   type ConnectionCandidate,
   type ConnectionOverrides,
+  type IntegrationSourceKind,
   type ConnectionResolutionError,
   type IntegrationManifest,
 } from "@appstrate/core/integration";
@@ -936,13 +938,19 @@ export async function assertIntegrationActive(packageId: string, spaceId: string
 
 /**
  * Apply the AFPS `identity_claims` JSONPaths to a source (an unsupported path is `invalid_config`).
- * `accountId`: the `account_id` claim, else `email`/`account_email`/`sub`, else `"default"`.
+ * `identityLabel`: the `account_id` claim, else `email`/`account_email`, the readable identity a
+ * new connection is named after. `accountId`: that identity, else the opaque `sub` (it keys the
+ * account but names nothing), else `"default"`.
  */
 export function extractIdentity(
   manifest: IntegrationManifest,
   authKey: string,
   source: Record<string, unknown>,
-): { accountId: string; identityClaims: Record<string, unknown> } {
+): {
+  accountId: string;
+  identityLabel: string | undefined;
+  identityClaims: Record<string, unknown>;
+} {
   const auth = lookupAuth(manifest, authKey) as AfpsManifestAuth;
   const mapping = auth.identity_claims ?? {};
   const claims: Record<string, unknown> = {};
@@ -950,13 +958,14 @@ export function extractIdentity(
     const value = evaluateIdentityPath(source, path, authKey, outKey);
     if (value !== undefined) claims[outKey] = value;
   }
-  const accountId =
+  const identityLabel =
     (typeof claims.account_id === "string" && claims.account_id) ||
     (typeof source.email === "string" && source.email) ||
     (typeof source.account_email === "string" && source.account_email) ||
-    (typeof source.sub === "string" && source.sub) ||
-    PLACEHOLDER_ACCOUNT_ID;
-  return { accountId, identityClaims: claims };
+    undefined;
+  const accountId =
+    identityLabel || (typeof source.sub === "string" && source.sub) || PLACEHOLDER_ACCOUNT_ID;
+  return { accountId, identityLabel, identityClaims: claims };
 }
 
 function evaluateIdentityPath(
@@ -1044,6 +1053,8 @@ interface StoreConnectionInput {
   actor: Actor;
   /** Update this row (reconnect, scope upgrade), owner predicate applied; omitted: insert. */
   connectionId?: string;
+  /** See {@link PersistCredentialInput}. */
+  identityLabel?: string;
   /** Insert-only label seed when no identity was extracted (a masked API-key fingerprint). */
   labelHint?: string;
   /** The minting client's flat id, pinned so refresh resolves it; absent for non-oauth2. */
@@ -1098,6 +1109,8 @@ interface PersistCredentialInput {
   accountId?: string;
   identityClaims?: Record<string, unknown>;
   scopesGranted?: string[];
+  /** Insert-only: the readable identity the new row is named after (never the opaque `sub`). */
+  identityLabel?: string;
   /** Insert-only label seed (a masked secret fingerprint), after identity, before "Connexion N". */
   labelHint?: string;
   /** INSERT only — the `(packageId, authKey)` the new row belongs to. */
@@ -1432,7 +1445,7 @@ export async function persistCredentialBundle(
     // An actor may hold N connections across any mix of auths. Label: identity or `labelHint`
     // (" (n)"-suffixed when taken), else "Connexion N" past the owner's highest N — unique per
     // owner in the scope under the advisory lock.
-    const namedLabel = [displayAccountId(input.accountId), input.labelHint]
+    const namedLabel = [input.identityLabel, input.labelHint]
       .map((raw) => (raw ? toMintedLabel(raw) : ""))
       .find((label) => label.length > 0);
     const row = await db.transaction(async (tx) => {
@@ -1991,6 +2004,7 @@ export async function saveIntegrationConnection(
     identityClaims: input.identityClaims ?? {},
     scopesGranted: input.scopesGranted ?? [],
     expiresAt: input.expiresAt ?? null,
+    identityLabel: input.identityLabel,
     ...(input.labelHint ? { labelHint: input.labelHint } : {}),
     ...(input.clientRef !== undefined ? { clientRef: input.clientRef } : {}),
     variables: input.variables ?? null,
@@ -2113,6 +2127,8 @@ interface UsableIntegration {
   integration_package_id: string;
   name: string;
   source: "own" | "shared" | "both";
+  /** How its tools are reached: `source.kind` of the governing manifest (AFPS default `none`). */
+  source_kind: IntegrationSourceKind;
   /**
    * Whether the integration is active in the space. False: the actor holds a connection usable here
    * but a run could bind nothing of it until the integration is switched on (or offered) here.
@@ -2236,10 +2252,16 @@ export async function listUsableIntegrationsForActor(
     const { own, shared, healthy, connections } = acc.get(integrationId)!;
     const source: UsableIntegration["source"] = own && shared ? "both" : own ? "own" : "shared";
     const { active: isActive, via } = activations.get(integrationId)!;
+    const governing = governingIntegrationManifest(
+      integrationId,
+      published,
+      drafts.get(integrationId),
+    );
     return {
       integration_package_id: integrationId,
       name: nameMap.get(integrationId) ?? integrationId,
       source,
+      source_kind: (governing && getIntegrationSourceKind(governing)) ?? "none",
       active: isActive,
       via,
       // What a run would bind: nothing of an inactive integration.

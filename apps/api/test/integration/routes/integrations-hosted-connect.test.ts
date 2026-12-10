@@ -12,7 +12,7 @@
  * OAuth dispatch internals are covered by the existing `/connect/oauth2` tests;
  * here we assert only that mint works for an oauth2 auth.
  */
-import { describe, it, expect, beforeEach, beforeAll, afterAll } from "bun:test";
+import { describe, it, expect, beforeEach, beforeAll, afterAll, spyOn } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll, db } from "../../helpers/db.ts";
 import {
@@ -37,6 +37,8 @@ import {
   buildConnectUrl,
   connectClaimsFor,
 } from "../../../src/services/connect/connect-session.ts";
+import { ApiError } from "../../../src/lib/errors.ts";
+import { OAuth2Strategy } from "../../../src/services/connect/oauth2-strategy.ts";
 import { generateOpenSshEd25519PrivateKey } from "../../../src/lib/openssh-key.ts";
 import {
   _setSystemPackagesForTesting,
@@ -236,6 +238,59 @@ describe("hosted connect portal — dispatch + submit", () => {
       .from(integrationConnections)
       .where(eq(integrationConnections.id, result.connection.id));
     expect(rows).toHaveLength(1);
+  });
+
+  it("refuses a credential the schema rejects per field, with a code a form can word (issue #2061)", async () => {
+    const manifest = apiKeyManifest("@myorg/mapshare");
+    const auth = (manifest.auths as Record<string, { credentials: unknown }>).api!;
+    auth.credentials = {
+      schema: {
+        type: "object",
+        properties: {
+          api_key: { type: "string" },
+          mapshare_id: { type: "string", title: "Nom du lien MapShare", pattern: "^[^/?#\\s]+$" },
+          region: { type: "string", pattern: "^[a-z]+$" },
+        },
+        required: ["api_key", "mapshare_id"],
+      },
+    };
+    await seedIntegration(ctx.orgId, manifest);
+    const token = await mintSession(ctx, "@myorg/mapshare", "api");
+    const start = await app.request(
+      `/api/integrations/connect/start?token=${encodeURIComponent(token)}`,
+      { redirect: "manual" },
+    );
+    const cookie = `appstrate_connect=${readSetCookie(start)}`;
+    const { csrf } = (await (
+      await app.request("/api/integrations/connect/context", { headers: { Cookie: cookie } })
+    ).json()) as { csrf: string };
+
+    const submit = (credentials: Record<string, string>) =>
+      app.request("/api/integrations/connect/submit", {
+        method: "POST",
+        headers: { Cookie: cookie, "Content-Type": "application/json", "x-connect-csrf": csrf },
+        body: JSON.stringify({ credentials }),
+      });
+    const refused = await submit({
+      api_key: "",
+      mapshare_id: "https://share.garmin.com/ada",
+      region: "",
+    });
+    expect(refused.status).toBe(400);
+    const problem = (await refused.json()) as {
+      code: string;
+      errors: { field: string; code: string }[];
+    };
+    expect(problem.code).toBe("validation_failed");
+    expect(problem.errors.map(({ field, code }) => ({ field, code }))).toEqual([
+      { field: "credentials.api_key", code: "required" },
+      // Empty but optional: refused by its pattern, not as a missing value.
+      { field: "credentials.region", code: "invalid_credential" },
+      { field: "credentials.mapshare_id", code: "invalid_credential" },
+    ]);
+
+    // The form is offered again, and a corrected value is stored.
+    expect((await submit({ api_key: "k", mapshare_id: "ada", region: "eu" })).status).toBe(200);
   });
 
   it("rejects a submit without the CSRF header", async () => {
@@ -473,11 +528,14 @@ describe("hosted connect portal — oauth2 dispatch without a client (issues #12
   it("keeps the auto-provisioning failure's own prose off a remote MCP popup", async () => {
     await seedIntegration(ctx.orgId, remoteMcpManifest("@myorg/remote-mcp"));
     const token = await mintSession(ctx, "@myorg/remote-mcp", "oauth");
-    // Its `.invalid` authorization server does not answer: an outage, not a refusal (502).
+    // Its `.invalid` authorization server does not answer: an outage, named as such (issue #2109).
     const res = await startConnect(token);
-    expect(res.status).toBe(502);
+    expect(res.status).toBe(503);
     const html = await res.text();
-    expect(html).toContain("Could not start the connection");
+    expect(html).toContain("authorization server is not answering");
+    // The attempt spent the link: never "try again" with it.
+    expect(html).toContain("This link is used up");
+    expect(html).not.toContain("try again");
     // This `detail` embeds the authorization server's OWN message verbatim
     // (the provisioning refusal renders the failing step's reason as-is), so
     // it is upstream-controlled text on a session-less page. Log only.
@@ -494,11 +552,60 @@ describe("hosted connect portal — oauth2 dispatch without a client (issues #12
     // that on every click, for its whole TTL, on a route with no session.
     await seedIntegration(ctx.orgId, remoteMcpManifest("@myorg/remote-mcp"));
     const token = await mintSession(ctx, "@myorg/remote-mcp", "oauth");
-    expect((await startConnect(token)).status).toBe(502);
+    expect((await startConnect(token)).status).toBe(503);
 
     const again = await startConnect(token);
     expect(again.status).toBe(410);
     expect(await again.text()).toContain("already been used");
+  });
+
+  it("says a link spent by an upstream failure is used up, never to try again (issue #2109)", async () => {
+    await app.request("/api/integrations/@myorg/gsuite/auths/google/oauth-clients", {
+      method: "POST",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({ client_id: "abc", client_secret: "shh" }),
+    });
+    const begin = spyOn(OAuth2Strategy.prototype, "begin").mockImplementationOnce(async () => {
+      throw new Error("upstream reset");
+    });
+    try {
+      const token = await mintSession(ctx, "@myorg/gsuite", "google");
+      const res = await startConnect(token);
+      expect(res.status).toBe(502);
+      const html = await res.text();
+      expect(html).toContain("This link is used up");
+      expect(html).not.toContain("try again");
+      // …and it is: the next click is the spent-link page.
+      expect((await startConnect(token)).status).toBe(410);
+    } finally {
+      begin.mockRestore();
+    }
+  });
+
+  it("names a PKCE-less server on a reusable link without inviting a reopen", async () => {
+    await app.request("/api/integrations/@myorg/gsuite/auths/google/oauth-clients", {
+      method: "POST",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({ client_id: "abc", client_secret: "shh" }),
+    });
+    const begin = spyOn(OAuth2Strategy.prototype, "begin").mockImplementationOnce(async () => {
+      throw new ApiError({
+        status: 403,
+        code: "authorization_server_pkce_unsupported",
+        title: "Refused",
+        detail: "operator detail",
+      });
+    });
+    try {
+      const res = await startConnect(await mintSession(ctx, "@myorg/gsuite", "google"));
+      expect(res.status).toBe(403);
+      const html = await res.text();
+      expect(html).toContain("does not support PKCE");
+      expect(html).not.toContain("This link can be opened again.");
+      expect(html).not.toContain("This link is used up");
+    } finally {
+      begin.mockRestore();
+    }
   });
 
   it("never names the row or the env var when a client_secret cannot be decrypted", async () => {
@@ -946,7 +1053,11 @@ describe("hosted connect portal — the same manifest under another package id",
     // here nothing fills `private_key`, so `required` refuses it.
     const res = await submitConnectForm(ctx, "@myorg/ssh-fork", "primary", SSH_FORM_FIELDS);
     expect(res.status).toBe(400);
-    expect(JSON.stringify(await res.json())).toMatch(/declared schema:.*private_key/);
+    const problem = (await res.json()) as { code: string; errors: unknown[] };
+    expect(problem.code).toBe("validation_failed");
+    expect(problem.errors).toContainEqual(
+      expect.objectContaining({ field: "credentials.private_key", code: "required" }),
+    );
 
     const rows = await db.select().from(integrationConnections);
     expect(rows).toHaveLength(0);

@@ -78,8 +78,17 @@ export function retryLaunch(
 
 export interface LaunchRefusal {
   errors: MissingIntegrationFieldError[];
-  /** The 409's `version_ref` — an omitted `?version=` launches what readiness would not read. */
+  /** The refused version (the 409's `version_ref`, or the one the page reads readiness for). */
   version: string | undefined;
+}
+
+/** The integration items of a readiness verdict, as the launch's 409 would answer them; `null` when none. */
+export function readinessRefusal(
+  readiness: { errors: readonly { field: string }[] } | undefined,
+  version: string | undefined,
+): LaunchRefusal | null {
+  const errors = (readiness?.errors ?? []).filter((e) => e.field.startsWith("integrations."));
+  return errors.length > 0 ? { errors: errors as MissingIntegrationFieldError[], version } : null;
 }
 
 /** The `409 missing_integration_connection` of a launch; `null` for any other error. */

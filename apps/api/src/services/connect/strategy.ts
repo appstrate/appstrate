@@ -22,7 +22,7 @@ import type {
   ReconnectTarget,
 } from "../integration-connections.ts";
 import type { JSONSchemaObject } from "@appstrate/core/form";
-import { ApiError, invalidRequest } from "../../lib/errors.ts";
+import { ApiError, invalidRequest, validationFailed } from "../../lib/errors.ts";
 import { validateConnectionCredentials } from "../schema.ts";
 
 export type { CredentialBundle };
@@ -116,18 +116,31 @@ export function requireNonEmptyCredentials(credentials: Record<string, unknown>)
   }
 }
 
-/** The credentials checked against `credentials.schema` (else a 400) and typed by it. */
+/**
+ * The credentials checked against `credentials.schema` and typed by it. A mismatch is a 400
+ * `validation_failed` with one item per `credentials.<field>`: `required` for a required value
+ * missing or left empty, `invalid_credential` otherwise, so a form words it beside its input; the
+ * validator's own message (a regex, in English) stays in `message`.
+ */
 export function assertCredentialsMatchSchema(
   schema: unknown,
   credentials: Record<string, unknown>,
 ): Record<string, unknown> {
-  const result = validateConnectionCredentials(schema as JSONSchemaObject | undefined, credentials);
+  const declared = schema as JSONSchemaObject | undefined;
+  const result = validateConnectionCredentials(declared, credentials);
   if (!result.valid) {
-    throw invalidRequest(
-      `Credentials do not match the integration's declared schema: ${result.errors
-        .map((e) => `${e.field} ${e.message}`)
-        .join("; ")}`,
-      "credentials",
+    throw validationFailed(
+      result.errors.map(({ field, message, keyword }) => {
+        const item = {
+          // An error at the root (or an uncompilable schema) blames the bag as a whole.
+          field: field ? `credentials.${field}` : "credentials",
+          title: "Invalid Credential",
+          message,
+        };
+        return keyword === "required"
+          ? { ...item, code: "required" }
+          : { ...item, code: "invalid_credential" };
+      }),
     );
   }
   return result.data ?? credentials;

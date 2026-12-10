@@ -179,15 +179,6 @@ describe("ScheduleActorConnectionChoice", () => {
     expect(html).toContain(i18n.t("agents:connectionOverrides.clearChoice"));
   });
 
-  it("with nothing the viewer may name, offers no connection to tick", () => {
-    const items = itemsOf(
-      {},
-      [{ id: GMAIL, required: true }],
-      [{ integrationId: GMAIL, code: "must_choose_connection", candidates: [] }],
-    );
-    expect([...items.keys()].some((id) => id.startsWith("sched-choice-pick-option-"))).toBe(false);
-  });
-
   it("offers 'no connection' for each integration the agent does not require, refused or not", () => {
     const items = itemsOf({}, [{ id: GMAIL }, { id: NOTION, required: true }, { id: SLACK }]);
     // Under the candidates of a refused optional integration, and on its own row otherwise.

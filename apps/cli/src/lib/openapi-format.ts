@@ -290,7 +290,7 @@ export function toListJson(entries: OperationEntry[]): ListJsonEntry[] {
 
 /**
  * Lookup a single operation. Accepts either:
- *   - an operationId (e.g. `createRun`), or
+ *   - an operationId (e.g. `runAgent`), or
  *   - a `METHOD /path` pair (case-insensitive method).
  *
  * Returns `null` when nothing matches; ambiguity (two operations

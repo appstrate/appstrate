@@ -173,8 +173,25 @@ export interface ToolIntegration {
   title?: string;
 }
 
+/** How an integration's tools are reached: `source.kind` of its manifest (AFPS default `none`). */
+export const INTEGRATION_SOURCE_KINDS = ["remote", "local", "none"] as const;
+export type IntegrationSourceKind = (typeof INTEGRATION_SOURCE_KINDS)[number];
+
 /** The range under which the platform declares {@link PLATFORM_INTEGRATION_ID} on an author's behalf. */
 export const PLATFORM_INTEGRATION_RANGE = "^1.0.0";
+
+/**
+ * Whether an agent's integration entries reach the platform's `log` tool, the only way an agent
+ * writes its own progress entries (its messages and tool calls are journaled regardless). No
+ * `tools` selection inherits `default_tools`, which list it.
+ */
+export function selectsPlatformLog(
+  entries: readonly Pick<ManifestIntegrationEntry, "id" | "tools">[],
+): boolean {
+  const entry = entries.find((candidate) => candidate.id === PLATFORM_INTEGRATION_ID);
+  if (!entry) return false;
+  return entry.tools === undefined || isToolsWildcard(entry.tools) || entry.tools.includes("log");
+}
 
 /**
  * Is this integration bound to the runtime ({@link PLATFORM_META_KEY})? THE predicate: the spawn
@@ -981,7 +998,7 @@ export function getLocalServerTools(
 
 export function getIntegrationSourceKind(
   manifest: IntegrationManifest,
-): "local" | "remote" | "none" | undefined {
+): IntegrationSourceKind | undefined {
   const kind = manifest.source?.kind;
   return kind === "local" || kind === "remote" || kind === "none" ? kind : undefined;
 }

@@ -218,7 +218,11 @@ describe("declarative connect.login at the route boundary", () => {
 
     expect(res.status).toBe(400);
     const raw = await res.text();
-    expect((JSON.parse(raw) as ProblemBody).param).toBe("credentials");
+    const problem = JSON.parse(raw) as ProblemBody & { errors?: unknown[] };
+    expect(problem.code).toBe("validation_failed");
+    expect(problem.errors).toEqual([
+      expect.objectContaining({ field: "credentials.password", code: "invalid_credential" }),
+    ]);
     expect(raw).not.toContain(PASSWORD);
     expect(received).toEqual([]);
   });

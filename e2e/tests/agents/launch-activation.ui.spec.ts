@@ -3,7 +3,7 @@
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { seedModel } from "../../helpers/models.ts";
 
-test("a refused launch picks up an external activation when its tab regains visibility", async ({
+test("a launch the page knows is blocked asks first, and picks up an external activation", async ({
   authedPage: page,
   apiClient,
   browserCtx,
@@ -46,14 +46,19 @@ test("a refused launch picks up an external activation when its tab regains visi
   expect((await apiClient.delete(`${placements}/${integration}`)).ok()).toBe(true);
 
   await page.goto(`/agents/${agent}`);
-  const refused = page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/run"),
-  );
+  // The page's readiness already says the run is blocked (the warning dot): a click opens the
+  // recovery from that verdict and sends no launch the server would refuse (#1934).
+  const launches: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/run")) {
+      launches.push(request.url());
+    }
+  });
+  await expect(page.getByTestId("run-connection-warning")).toBeVisible();
   await page.getByRole("button", { name: "Lancer", exact: true }).first().click();
-  expect((await refused).status()).toBe(409);
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByTestId(`integration-activate-${integration}`)).toBeEnabled();
+  expect(launches).toEqual([]);
 
   // Another session fixes the placement while the launcher keeps the refusal open.
   // Deliver the visibility event explicitly: headless Chromium keeps background pages visible.
@@ -62,5 +67,7 @@ test("a refused launch picks up an external activation when its tab regains visi
   await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
   await expect(dialog.getByText("Intégration prête", { exact: true })).toBeVisible();
   await expect(dialog.getByTestId("missing-connections-retry")).toBeEnabled();
+  await expect(dialog.getByTestId("missing-connections-retry")).toHaveText("Lancer le run");
   await expect(dialog.getByRole("button", { name: /connecter/i })).toHaveCount(0);
+  expect(launches).toEqual([]);
 });

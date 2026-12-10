@@ -181,7 +181,7 @@ export const INLINE_MANIFEST_RULE =
   "`dependencies.integrations` or `integrations_configuration` names it (the dependency alone " +
   "keeps its `default_tools`). It never changes your entries: leave `@appstrate/platform` out " +
   "of both tables unless the run needs another of its tools, and then list `log` with them — a " +
-  "run whose selection omits `log` cannot report progress, whatever its `prompt` asks. " +
+  "run whose selection omits `log` cannot write its own progress entries, whatever its `prompt` asks. " +
   "A complete deterministic manifest may override every field, including " +
   "a strict `output.schema`; the run has the `output` tool exactly when its manifest declares " +
   "a non-empty `output.schema`.";

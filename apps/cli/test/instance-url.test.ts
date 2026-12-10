@@ -13,6 +13,9 @@ import {
   stripTrailingSlash,
   isInsecureOptIn,
   InsecureInstanceError,
+  assertSafeVerificationUrl,
+  allLoopback,
+  instanceFetch,
 } from "../src/lib/instance-url.ts";
 
 const originalEnv = process.env.APPSTRATE_INSECURE;
@@ -61,6 +64,11 @@ describe("normalizeInstance", () => {
     it("accepts http://localhost", () => {
       expect(normalizeInstance("http://localhost:3000")).toBe("http://localhost:3000");
     });
+    it("accepts http://<name>.localhost (RFC 6761 loopback)", () => {
+      expect(normalizeInstance("http://c1.localhost:3201")).toBe("http://c1.localhost:3201");
+      expect(normalizeInstance("http://A.B.LocalHost:3201")).toBe("http://A.B.LocalHost:3201");
+      expect(normalizeInstance("http://c1.localhost.:3201")).toBe("http://c1.localhost.:3201");
+    });
     it("accepts http://127.0.0.1", () => {
       expect(normalizeInstance("http://127.0.0.1:3000")).toBe("http://127.0.0.1:3000");
     });
@@ -83,6 +91,12 @@ describe("normalizeInstance", () => {
     });
     it("throws on http://192.168.1.10", () => {
       expect(() => normalizeInstance("http://192.168.1.10")).toThrow(InsecureInstanceError);
+    });
+    it("throws on hosts that only contain localhost as a label", () => {
+      expect(() => normalizeInstance("http://localhost.example.com")).toThrow(
+        InsecureInstanceError,
+      );
+      expect(() => normalizeInstance("http://evillocalhost")).toThrow(InsecureInstanceError);
     });
   });
 
@@ -113,5 +127,33 @@ describe("normalizeInstance", () => {
     it("throws on non-http(s) schemes even via loopback", () => {
       expect(() => normalizeInstance("ftp://localhost")).toThrow();
     });
+  });
+});
+
+describe("assertSafeVerificationUrl", () => {
+  it("accepts an http:// verification URL on a *.localhost instance", () => {
+    expect(
+      assertSafeVerificationUrl(
+        "http://c1.localhost:3201/activate?user_code=ABCD",
+        "http://c1.localhost:3201",
+      ).pathname,
+    ).toBe("/activate");
+  });
+});
+
+describe("a *.localhost name is loopback only if it resolves there", () => {
+  it("requires every resolved address to be loopback", () => {
+    expect(allLoopback([{ address: "127.0.0.1" }, { address: "::1" }])).toBe(true);
+    expect(allLoopback([])).toBe(false);
+    expect(allLoopback([{ address: "127.0.0.1" }, { address: "203.0.113.7" }])).toBe(false);
+    expect(allLoopback([{ address: "127.0.0.2" }])).toBe(false);
+  });
+
+  it("sends a request to a name the resolver maps to loopback", async () => {
+    delete process.env.APPSTRATE_INSECURE;
+    // Port 1 is closed: the connection fails, the policy does not refuse.
+    const failure = await instanceFetch("http://c1.localhost:1/").catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toBeInstanceOf(InsecureInstanceError);
   });
 });

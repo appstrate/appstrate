@@ -317,20 +317,22 @@ Reference package: `@appstrate/garmin-connect`.
 ### `identity_claims` — naming the connected account
 
 `identity_claims` maps AFPS keys onto accessors into the identity payload. The
-platform reads it to derive an **account key**, which is both the connection's
-display label and the value that distinguishes two accounts of the same
-provider. Resolution, in order:
+platform reads it to derive an **account key**, the value that distinguishes two
+accounts of the same provider. Resolution, in order:
 
 1. the `account_id` key of your `identity_claims` map (keys are snake_case:
    creating, saving, publishing or importing a manifest that declares any
    other key — `accountId`, `avatarUrl` — is refused);
-2. a top-level `email`, `account_email` or `sub` in the payload;
-3. the literal `"default"`.
+2. a top-level `email` or `account_email` in the payload;
+3. a top-level `sub`;
+4. the literal `"default"`.
 
-Landing on `"default"` is not an error and nothing is logged: the connection is
-simply labelled `Connexion 1`, `Connexion 2`, … and every connection on that
-provider shares one account key, so a member holding two accounts cannot tell
-them apart. **Declare `account_id` explicitly.** Choose the most human-readable
+Only the first two are readable, so only they name a new connection. An opaque
+`sub` still keys the account, but the connection is labelled `Connexion 1`,
+`Connexion 2`, … Landing on `"default"` is not an error and nothing is logged:
+the connection is labelled the same way and every connection on that provider
+shares one account key, so a member holding two accounts cannot tell them
+apart. **Declare `account_id` explicitly.** Choose the most human-readable
 value that is _unique per account_ — email, else a unique handle, else an opaque
 id. A display name that two accounts can share is the wrong choice even though
 it reads better.
@@ -708,11 +710,14 @@ Referencing a bootstrap login secret like `{$credential.password}` directly in
 `delivery.http.value` is a manifest error — the platform decouples acquisition from
 delivery.
 
-A login connection is named by its identity (`identity_outputs`, `identity_claims`), else,
-like a pasted credential, by the one required string field of `credentials.schema` that
-is not a secret, masked (`al****.com`), else, when the only required string field is one
-secret that is not `format: "password"`, by that key, masked (`fc****f10b`), else
-`Connexion N`.
+A login connection is named by its readable identity, read from the login's outputs and
+the outputs promoted by `identity_outputs`: the `account_id` key of its `identity_claims`
+map, else an `email` or `account_email` value. An opaque `sub` (as in the
+`identity_outputs: ["sub"]` example above) keys the account but does not name the
+connection. Without a readable identity, like a pasted credential, it is named by the one
+required string field of `credentials.schema` that is not a secret, masked (`al****.com`),
+else, when the only required string field is one secret that is not `format: "password"`,
+by that key, masked (`fc****f10b`), else `Connexion N`.
 
 **Mark every secret field `writeOnly: true`** (an API key, a token) or
 `format: "password"` (a password a human chose, which never names a connection). It is

@@ -29,6 +29,7 @@ import { HttpSink, runServiceUrl, sameOriginRunUrl } from "@appstrate/afps-runti
 import { UNAVAILABLE_INTEGRATION_REASONS, type Bundle } from "@appstrate/afps-runtime/bundle";
 import { parseScopedName } from "@appstrate/core/naming";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
+import { instanceFetch } from "../../lib/instance-url.ts";
 import { connectionRefusalLines, parseLaunchItems, type LaunchItem } from "./launch-warnings.ts";
 
 export type ReportMode = "auto" | "true" | "false";
@@ -183,7 +184,7 @@ export async function startReportSession(
     };
   }
 
-  const res = await fetch(url, {
+  const res = await instanceFetch(url, {
     method: "POST",
     headers,
     body: JSON.stringify(body),

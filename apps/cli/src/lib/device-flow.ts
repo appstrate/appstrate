@@ -24,7 +24,7 @@
 
 import { setTimeout as delay } from "node:timers/promises";
 import { hostname } from "node:os";
-import { assertSafeVerificationUrl, normalizeInstance } from "./instance-url.ts";
+import { assertSafeVerificationUrl, instanceFetch, normalizeInstance } from "./instance-url.ts";
 import { CLI_USER_AGENT } from "./version.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 
@@ -133,7 +133,7 @@ export async function startDeviceFlow(
 ): Promise<DeviceCodeResponse> {
   const normalizedInstance = normalizeInstance(instance);
   const body = new URLSearchParams({ client_id: clientId, scope });
-  const res = await fetch(`${normalizedInstance}/api/auth/device/code`, {
+  const res = await instanceFetch(`${normalizedInstance}/api/auth/device/code`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: body.toString(),
@@ -254,7 +254,7 @@ export async function pollDeviceFlow(
       throw new DeviceFlowError("access_denied", "Polling aborted by caller.", 0);
     }
 
-    const res = await fetch(`${normalizeInstance(instance)}/api/auth/cli/token`, {
+    const res = await instanceFetch(`${normalizeInstance(instance)}/api/auth/cli/token`, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -327,7 +327,7 @@ export async function refreshCliTokens(
     refresh_token: refreshToken,
     client_id: clientId,
   }).toString();
-  const res = await fetch(`${normalizeInstance(instance)}/api/auth/cli/token`, {
+  const res = await instanceFetch(`${normalizeInstance(instance)}/api/auth/cli/token`, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
@@ -379,7 +379,7 @@ export async function revokeCliRefreshToken(
     token: refreshToken,
     client_id: clientId,
   }).toString();
-  const res = await fetch(`${normalizeInstance(instance)}/api/auth/cli/revoke`, {
+  const res = await instanceFetch(`${normalizeInstance(instance)}/api/auth/cli/revoke`, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",

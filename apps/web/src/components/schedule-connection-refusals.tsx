@@ -64,8 +64,7 @@ function RefusalItem({ choice }: { choice: ConnectionRefusal }) {
 
 /**
  * A connection the schedule cannot settle by itself: it runs alone, nobody is there to be asked
- * which to use. With candidates the viewer picks one below; with none, only the actor (or an
- * admin's pin) can.
+ * which to use, so the viewer picks one of the candidates below.
  */
 function ChoiceRequest({
   choice,
@@ -77,25 +76,17 @@ function ChoiceRequest({
   const { t } = useTranslation(["agents"]);
   const integration = useIntegrationName(choice.integrationId);
   const actor = actorName ?? t("schedule.connectionOverrides.actorFallback");
-  const hasCandidates = choice.candidates.length > 0;
   return (
-    <Alert
-      variant={hasCandidates ? "info" : "warning"}
-      data-testid={`schedule-connection-request-${choice.integrationId}`}
-    >
+    <Alert variant="info" data-testid={`schedule-connection-request-${choice.integrationId}`}>
       <AlertTitle>
-        {hasCandidates
-          ? t("schedule.connectionOverrides.choiceTitle", { integration, actor })
-          : t("schedule.connectionOverrides.noCandidateTitle", { integration, actor })}
+        {t("schedule.connectionOverrides.choiceTitle", { integration, actor })}
       </AlertTitle>
       <AlertDescription>
-        {hasCandidates
-          ? t("schedule.connectionOverrides.choiceBody", {
-              integration,
-              actor,
-              count: choice.candidates.length,
-            })
-          : t("schedule.connectionOverrides.noCandidateBody", { integration, actor })}
+        {t("schedule.connectionOverrides.choiceBody", {
+          integration,
+          actor,
+          count: choice.candidates.length,
+        })}
       </AlertDescription>
     </Alert>
   );

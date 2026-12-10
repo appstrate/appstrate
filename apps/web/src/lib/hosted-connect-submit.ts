@@ -65,32 +65,46 @@ export async function submitHostedConnect(
   return { kind: "stored", handoffSteps: data?.handoff_steps ?? [] };
 }
 
-/** First refusal per `variables.<name>`; `complete` when every item landed beside an input, so the form needs no message of its own. */
-export function variableFieldErrors(
+/** The form's inputs a refusal can land beside: `variables.<name>` and `credentials.<name>`. */
+type FieldRoot = "variables" | "credentials";
+export type FormFieldLabels = Readonly<Record<FieldRoot, Readonly<Record<string, string>>>>;
+export type FormFieldErrors = Record<FieldRoot, Record<string, string>>;
+
+function rootOf(field: string | undefined): { root: FieldRoot; name: string } | undefined {
+  const dot = field?.indexOf(".") ?? -1;
+  const root = field?.slice(0, dot);
+  if (dot < 0 || (root !== "variables" && root !== "credentials")) return undefined;
+  return { root, name: field!.slice(dot + 1) };
+}
+
+/** First refusal per input, named by its label; `complete` when every item landed beside an input, so the form needs no message of its own. */
+export function formFieldErrors(
   err: unknown,
-  labels: Readonly<Record<string, string>>,
-): { byName: Record<string, string>; complete: boolean } {
+  labels: FormFieldLabels,
+): { byField: FormFieldErrors; complete: boolean } {
   const items = validationFieldErrors(err);
-  const byName: Record<string, string> = {};
+  const byField: FormFieldErrors = { variables: {}, credentials: {} };
   let complete = items.length > 0;
   for (const item of items) {
-    const name = item.field?.startsWith("variables.")
-      ? item.field.slice("variables.".length)
-      : undefined;
-    const label = name === undefined ? undefined : labels[name];
-    if (name === undefined || label === undefined) {
+    const input = rootOf(item.field);
+    const label =
+      input && Object.prototype.hasOwnProperty.call(labels[input.root], input.name)
+        ? labels[input.root][input.name]
+        : undefined;
+    if (!input || label === undefined) {
       complete = false;
       continue;
     }
-    if (byName[name] !== undefined) continue;
+    const errors = byField[input.root];
+    if (errors[input.name] !== undefined) continue;
     const sentence = refusalMessage({ code: item.code, field: label, message: item.message });
     if (sentence === null && !item.message) {
       complete = false;
       continue;
     }
-    byName[name] = sentence ?? item.message!;
+    errors[input.name] = sentence ?? item.message!;
   }
-  return { byName, complete };
+  return { byField, complete };
 }
 
 /**
@@ -106,22 +120,19 @@ export function hostedConnectErrorMessage(err: unknown): string {
 
 type HostedConnectFailure =
   /** The form stays: field errors beside their inputs, and a message unless they say it all. */
-  | { kind: "retry"; fieldErrors: Record<string, string>; message: string | null }
+  | { kind: "retry"; fieldErrors: FormFieldErrors; message: string | null }
   /** The server ended the page session (`connect_session_ended`): a resubmission would be a 404. */
   | { kind: "ended"; message: string };
 
 /** What the page does after a failed submit: offer the form again, or end on the spent link. */
-export function hostedConnectFailure(
-  err: unknown,
-  labels: Readonly<Record<string, string>>,
-): HostedConnectFailure {
+export function hostedConnectFailure(err: unknown, labels: FormFieldLabels): HostedConnectFailure {
   if (err instanceof ApiError && err.details?.connect_session_ended === true) {
     return { kind: "ended", message: hostedConnectErrorMessage(err) };
   }
-  const { byName, complete } = variableFieldErrors(err, labels);
+  const { byField, complete } = formFieldErrors(err, labels);
   return {
     kind: "retry",
-    fieldErrors: byName,
+    fieldErrors: byField,
     message: complete ? null : hostedConnectErrorMessage(err),
   };
 }

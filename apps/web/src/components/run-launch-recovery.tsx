@@ -8,8 +8,8 @@ import type { RunLauncher } from "../hooks/use-mutations";
 import { TextSkeleton } from "./loading-skeletons";
 
 /**
- * 409 recovery surface — lazy because it is a modal that only ever opens on a
- * failed run kickoff, while launch buttons sit in the eager entry graph (agent
+ * Launch-refusal recovery — lazy because it is a modal that only opens on a
+ * refused launch (a 409, or a readiness verdict before any request), while launch buttons sit in the eager entry graph (agent
  * list → card → button). Its subtree reaches `IntegrationConnectionPicker` →
  * `@appstrate/core/integration` → `@afps-spec/schema`, which instantiates AJV
  * at module scope; a static edge shipped AJV + semver (~144 kB raw) to every
@@ -19,7 +19,7 @@ const MissingConnectionsModal = lazy(() =>
   import("./missing-connections-modal").then((m) => ({ default: m.MissingConnectionsModal })),
 );
 
-/** The recovery modal of a `useRunLauncher` launch refused with a 409 — renders nothing otherwise. */
+/** The recovery modal of a refused `useRunLauncher` launch — renders nothing otherwise. */
 export function RunLaunchRecovery({
   launcher,
   packageId,
@@ -34,7 +34,7 @@ export function RunLaunchRecovery({
   const refusal = launcher.refusal;
   if (refusal === null) return null;
   return (
-    // Mounted only while the 409 modal is open — that mount is what triggers
+    // Mounted only while the modal is open — that mount is what triggers
     // the dynamic import. The fallback keeps the same modal frame so the
     // dialog appears immediately and only its body swaps.
     <Suspense
@@ -52,6 +52,8 @@ export function RunLaunchRecovery({
         version={refusal.version}
         integrationEntries={integrationEntries}
         retrying={launcher.isPending}
+        beforeLaunch={refusal.beforeLaunch}
+        continuesToInput={launcher.resumes}
         // The modal stays open until the retry lands, so the pickers are still
         // there if the server answers a fresh 409.
         onRetry={launcher.retry}

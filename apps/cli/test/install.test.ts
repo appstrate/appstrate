@@ -1199,11 +1199,10 @@ describe("resolveRunBackend — non-interactive firecracker validation matrix", 
   });
 
   it("warns AND opts in on a plaintext http:// --runner-url to a non-loopback host", async () => {
-    // The platform refuses this transport at boot (fail-closed). An explicit
-    // plaintext --runner-url counts as the opt-in (flags stay scriptable), so
-    // the resolver flags plaintextOptIn — generateEnvForTier then writes
-    // FIRECRACKER_RUNNER_TLS_REQUIRED=0, otherwise the install ships a .env
-    // the platform rejects until hand-edited.
+    // The platform refuses this transport (fail-closed). An explicit plaintext
+    // --runner-url counts as the opt-in (flags stay scriptable), so the
+    // resolver flags plaintextOptIn — generateEnvForTier then writes
+    // FIRECRACKER_RUNNER_TLS_REQUIRED=0.
     const warnings: string[] = [];
     const cfg = await resolveRunBackend(
       {
@@ -1718,6 +1717,9 @@ describe("assertLoopbackPortMatches (issue #822) — loopback port-mismatch guar
     expect(() => assertLoopbackPortMatches("http://127.0.0.1:1234", 3000)).toThrow(/--port 1234/);
     // Portless http://localhost means :80.
     expect(() => assertLoopbackPortMatches("http://localhost", 3000)).toThrow(/--port 80/);
+    expect(() => assertLoopbackPortMatches("http://c1.localhost:1234", 3000)).toThrow(
+      /--port 1234/,
+    );
   });
 
   it("passes when the ports agree", () => {

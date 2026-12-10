@@ -61,7 +61,7 @@ const SCHEDULE_CHOICE_CODES = [
   "required_integration_unbound",
 ] as const satisfies readonly MissingIntegrationConnectionCode[];
 
-/** `candidates`: those the caller may name; none when only the actor can choose. */
+/** `candidates`: those the caller may name. */
 export interface ConnectionChoice {
   integrationId: string;
   code: (typeof SCHEDULE_CHOICE_CODES)[number];
@@ -188,6 +188,14 @@ const STRUCTURAL_CODES: ReadonlySet<MissingIntegrationConnectionCode> = new Set(
 
 export function isStructuralCode(code: MissingIntegrationConnectionCode): boolean {
   return STRUCTURAL_CODES.has(code);
+}
+
+/**
+ * Whether the recovery dialog can act on a refusal: a pick or a connect clears a non-structural
+ * item, and the dialog itself switches an inactive integration on. Nothing there clears the rest.
+ */
+export function recoverableInDialog(errors: readonly MissingIntegrationFieldError[]): boolean {
+  return errors.some((e) => !isStructuralCode(e.code) || e.code === "integration_not_active");
 }
 
 /** Which inactive rows a fresh readiness read now clears. Without that read, trust local activations. */

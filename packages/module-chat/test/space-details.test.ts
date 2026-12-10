@@ -314,6 +314,7 @@ describe("readSpaceDetails", () => {
             integration_package_id: "@appstrate/gmail",
             name: "Gmail",
             source: "own",
+            source_kind: "none",
             active: true,
             via: "home",
             connections: [
@@ -329,7 +330,14 @@ describe("readSpaceDetails", () => {
         ],
         connectable_integrations: { data: ["@appstrate/slack"], truncated: false, total: 1 },
         unauthenticated_integrations: {
-          data: [{ integration_package_id: "@acme/docs", name: "Docs", published: true }],
+          data: [
+            {
+              integration_package_id: "@acme/docs",
+              name: "Docs",
+              source_kind: "remote",
+              published: true,
+            },
+          ],
           truncated: false,
           total: 1,
         },
@@ -411,6 +419,7 @@ describe("readSpaceDetails", () => {
             integration_package_id: "@appstrate/gmail",
             name: "Gmail",
             source: "own",
+            source_kind: "none",
             active: true,
             via: "home",
             connections: [],

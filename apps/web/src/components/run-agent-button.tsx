@@ -26,6 +26,8 @@ import { isNeverPublishedForReader } from "../hooks/use-agent-readiness";
 import { isOwnPersonalSpace } from "../lib/own-personal-space";
 import type { AgentDetail } from "@appstrate/shared-types";
 import { agentHasInput, runInputOpens } from "../lib/run-input";
+import type { LaunchRefusal } from "../lib/run-launch";
+import { recoverableInDialog } from "../lib/connection-choice";
 
 const NO_SPACES: readonly string[] = [];
 
@@ -51,13 +53,12 @@ interface RunAgentButtonProps {
   className?: string;
   showLabel?: boolean;
   /**
-   * Render a non-blocking orange badge on the button when the agent's
-   * integration connections are not ready for a run. Iso with the run-kickoff
-   * 409 / MissingConnectionsModal (same server resolver), read from the
-   * agent's diagnostics. Does NOT disable the button: the user can
+   * The refusal the working space's readiness already gives (`readinessRefusal`): asked before
+   * posting, and drawn as a non-blocking badge on the button. Iso with the run-kickoff 409 /
+   * MissingConnectionsModal (same server resolver). It does not disable the button: the user can
    * still click Run and recover through the modal.
    */
-  connectionWarning?: boolean;
+  knownRefusal?: LaunchRefusal | null;
 }
 
 export function RunAgentButton({
@@ -73,7 +74,7 @@ export function RunAgentButton({
   size = "default",
   className,
   showLabel = false,
-  connectionWarning = false,
+  knownRefusal = null,
 }: RunAgentButtonProps) {
   const { t } = useTranslation(["agents", "common"]);
   const qc = useQueryClient();
@@ -116,8 +117,8 @@ export function RunAgentButton({
   // else — see `defaultRunVersion`.
   const runVersion = version ?? defaultRunVersion(detail?.home_writable);
 
-  /** Start the run: open the input modal when the agent declares input, else fire directly. */
-  const startRun = (agentDetail: AgentDetail) => {
+  /** Start the run: the input modal when the agent declares input, else fire directly. */
+  const startRun = (agentDetail: AgentDetail, refused: LaunchRefusal | null = null) => {
     // The deferred-fetch path reaches here with a detail the disabled state
     // never saw (list pages render this button without one). Same verdict,
     // said the same way, rather than a 404 toast that names no cause.
@@ -125,8 +126,16 @@ export function RunAgentButton({
       toast.error(t("detail.titleNeverPublished"));
       return;
     }
-    if (!agentHasInput(agentDetail)) {
-      launcher.launch({ version: version ?? defaultRunVersion(agentDetail.home_writable) });
+    const plain = !agentHasInput(agentDetail);
+    const launch = { version: version ?? defaultRunVersion(agentDetail.home_writable) };
+    // The held verdict is raised only where the dialog can act on it. Otherwise the launch goes
+    // out, so the server answers with a fresh verdict and its 409 opens the same dialog.
+    if (refused && recoverableInDialog(refused.errors)) {
+      launcher.ask(refused, plain ? launch : () => setInputOpen(true));
+      return;
+    }
+    if (plain) {
+      launcher.launch(launch);
       return;
     }
     setInputOpen(true);
@@ -148,7 +157,8 @@ export function RunAgentButton({
     const known =
       target === workingSpaceId ? detail : qc.getQueryData<AgentDetail>(inTarget.queryKey);
     if (known) {
-      startRun(known);
+      // The known verdict was read in the working space: a click entering another asks the launch.
+      startRun(known, target === workingSpaceId ? knownRefusal : null);
       return;
     }
     // Deferred fetch, on the key the detail query reads in the target space — `isFetching`
@@ -190,15 +200,16 @@ export function RunAgentButton({
 
   // Non-blocking warning dot — surfaced when integration connections aren't
   // ready, but the button stays clickable (recovery via MissingConnectionsModal).
-  const warningDot = connectionWarning ? (
-    <span
-      className="absolute -top-1 -right-1 flex size-3"
-      data-testid="run-connection-warning"
-      title={t("detail.connectionWarning")}
-    >
-      <span className="bg-warning ring-background size-3 rounded-full ring-2" />
-    </span>
-  ) : null;
+  const warningDot =
+    knownRefusal !== null ? (
+      <span
+        className="absolute -top-1 -right-1 flex size-3"
+        data-testid="run-connection-warning"
+        title={t("detail.connectionWarning")}
+      >
+        <span className="bg-warning ring-background size-3 rounded-full ring-2" />
+      </span>
+    ) : null;
 
   const runButton = (
     <DisabledReasonTooltip reason={blockedTitle}>
@@ -207,6 +218,7 @@ export function RunAgentButton({
           variant={variant}
           size={size}
           className={cn("relative", className)}
+          data-testid="run-agent-button"
           onClick={handleClick}
           pending={isPending}
           disabled={isDisabled}

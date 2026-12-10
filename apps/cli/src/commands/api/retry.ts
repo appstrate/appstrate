@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { classifyNetworkErrorKind } from "../../lib/http-classify.ts";
+import { instanceFetch } from "../../lib/instance-url.ts";
 import { buildBody, type BuiltBody } from "./body.ts";
 import type { ApiCommandOptions, ApiCommandIO } from "./types.ts";
 import { writeVerboseRequest, writeVerboseResponse } from "./verbose.ts";
@@ -152,7 +153,7 @@ export async function executeWithRetry(ctx: RetryContext): Promise<Response> {
 
     let res: Response;
     try {
-      res = await fetch(url, init as Parameters<typeof fetch>[1]);
+      res = await instanceFetch(url, init as Parameters<typeof fetch>[1]);
     } catch (err) {
       if (ac.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
         throw err;

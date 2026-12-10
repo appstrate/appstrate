@@ -625,6 +625,71 @@ describe("the install block warns about a locked password", () => {
 });
 
 /**
+ * The kernel knows uids, not names: a new account whose uid a container's
+ * service already runs under can signal it (#1800). The block counts the
+ * processes of the account's uid and warns, installing the key either way. `id`
+ * and `ps` stand in for the target's, so neither the accounts nor the processes
+ * of the host running the suite are the subject.
+ */
+describe("the install block warns about a uid already in use", () => {
+  /** `id -u agent` answers `uid` (fails when null); `ps -U 1001` lists `pids`, any other uid none. */
+  async function idAndPs(uid: string | null, ps: string): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), "ssh-uid-"));
+    const id = uid === null ? "exit 1" : `[ "$1 $2" = "-u agent" ] && echo ${uid}`;
+    await writeFile(
+      join(dir, "id"),
+      `#!/bin/sh
+${id}
+`,
+      { mode: 0o755 },
+    );
+    await writeFile(
+      join(dir, "ps"),
+      `#!/bin/sh
+${ps}
+`,
+      { mode: 0o755 },
+    );
+    return dir;
+  }
+  const PS_1001 = `[ "$*" = "-o pid= -U 1001" ] && printf '  101\n  202\n'; exit 0`;
+
+  async function installWith(bin: string, shell?: string[]) {
+    const home = await mkdtemp(join(tmpdir(), "ssh-uid-home-"));
+    const run = await runScript(installShell(minted), { home, bin, shell });
+    expect(run.code).toBe(0);
+    expect(await readFile(join(home, ".ssh", "authorized_keys"), "utf8")).toContain(
+      "restrict ssh-ed25519",
+    );
+    return run;
+  }
+
+  it("warns with the count and the remedy, and installs the key", async () => {
+    const run = await installWith(await idAndPs("1001", PS_1001));
+    expect(run.stderr).toContain("2 process(es) already run as uid 1001, the uid of agent");
+    expect(run.stderr).toContain("Unless they are agent's own sessions, that uid is shared");
+    expect(run.stderr).toContain("usermod -u <free uid> agent");
+  });
+
+  const QUIET: Array<[string, string | null, string]> = [
+    ["no process runs under the uid", "1002", PS_1001],
+    ["the account is unknown to id", null, PS_1001],
+    ["the account is root, whose uid always has processes", "0", "printf '  1\\n'; exit 0"],
+    ["ps cannot filter by uid (busybox)", "1001", "echo 'ps: unrecognized option: u' >&2; exit 1"],
+  ];
+
+  it.each(QUIET)("stays quiet when %s", async (_label, uid, ps) => {
+    const run = await installWith(await idAndPs(uid, ps));
+    expect(run.stderr).not.toContain("already run as uid");
+  });
+
+  it("stays quiet under an inherited pipefail when ps fails", async () => {
+    const run = await installWith(await idAndPs("1001", "exit 1"), ["bash", "-o", "pipefail"]);
+    expect(run.stderr).not.toContain("already run as uid");
+  });
+});
+
+/**
  * `restrict` arrived in OpenSSH 7.2. An older sshd rejects the whole
  * authorized_keys line as a bad option, so the key would be installed and never
  * authenticate — the failure surfacing mid-run as `Permission denied`. The block

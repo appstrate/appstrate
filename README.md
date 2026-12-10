@@ -97,7 +97,7 @@ appstrate login --instance https://app.example.com
 
 # 2. Discover the API — filter, search, render as JSON for the agent to ingest
 appstrate openapi list --tag runs --json
-appstrate openapi show createRun --json      # fully dereferenced operation
+appstrate openapi show runAgent --json       # fully dereferenced operation
 
 # 3. Call the API — curl-compatible, bearer stays in the keyring
 appstrate api POST /api/agents/@acme/my-agent/run -d @input.json

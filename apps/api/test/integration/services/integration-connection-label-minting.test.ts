@@ -29,9 +29,10 @@ describe("integration connection — label minting", () => {
 
   function connect(
     userId: string,
-    accountId = "default",
+    identityLabel?: string,
     labelHint?: string,
     spaceId = ctx.defaultSpaceId,
+    accountId = identityLabel ?? "default",
   ) {
     return saveIntegrationConnection(
       { orgId: ctx.orgId, spaceId },
@@ -39,6 +40,7 @@ describe("integration connection — label minting", () => {
         packageId: INTEGRATION,
         authKey: "pat",
         accountId,
+        identityLabel,
         credentials: { token: "t" },
         actor: { type: "user", id: userId },
         ...(labelHint !== undefined ? { labelHint } : {}),
@@ -72,7 +74,7 @@ describe("integration connection — label minting", () => {
   it("numbers one org scope across the spaces the owner connects from", async () => {
     const team = await seedSpace({ orgId: ctx.orgId, name: "Team" });
     const first = await connect(ctx.user.id);
-    const second = await connect(ctx.user.id, "default", undefined, team.id);
+    const second = await connect(ctx.user.id, undefined, undefined, team.id);
 
     expect(first.scope).toBe("org");
     expect(second.scope).toBe("org");
@@ -107,6 +109,25 @@ describe("integration connection — label minting", () => {
     expect(blank.label).toBe("Connexion 1");
   });
 
+  it("names the connection after the readable identity only, never the account key", async () => {
+    // An opaque OIDC `sub` keys the account but is no name: "Connexion N", the key kept.
+    const opaque = await connect(
+      ctx.user.id,
+      undefined,
+      undefined,
+      undefined,
+      "CE5tGXJm4HqC9msnAb4pCw4",
+    );
+    expect(opaque.label).toBe("Connexion 1");
+    const [row] = await db
+      .select({ accountId: integrationConnections.accountId })
+      .from(integrationConnections)
+      .where(eq(integrationConnections.id, opaque.id));
+    expect(row!.accountId).toBe("CE5tGXJm4HqC9msnAb4pCw4");
+
+    expect((await connect(ctx.user.id, "ada@example.com")).label).toBe("ada@example.com");
+  });
+
   it("suffixes an identity the owner holds with the first free (n), not one another owner holds", async () => {
     const other = await memberContext(ctx, "member");
     expect((await connect(other.user.id, "ops@example.com")).label).toBe("ops@example.com");
@@ -123,26 +144,26 @@ describe("integration connection — label minting", () => {
   });
 
   it("suffixes a taken label hint too, and compares labels verbatim", async () => {
-    expect((await connect(ctx.user.id, "default", "sk-…abcd")).label).toBe("sk-…abcd");
-    expect((await connect(ctx.user.id, "default", "sk-…abcd")).label).toBe("sk-…abcd (2)");
+    expect((await connect(ctx.user.id, undefined, "sk-…abcd")).label).toBe("sk-…abcd");
+    expect((await connect(ctx.user.id, undefined, "sk-…abcd")).label).toBe("sk-…abcd (2)");
     // Control: case makes a second label — the sidecar's enum is case-sensitive.
-    expect((await connect(ctx.user.id, "default", "SK-…abcd")).label).toBe("SK-…abcd");
+    expect((await connect(ctx.user.id, undefined, "SK-…abcd")).label).toBe("SK-…abcd");
   });
 
   it("cuts an over-long identity to the max", async () => {
     const full = "a".repeat(CONNECTION_LABEL_MAX);
-    expect((await connect(ctx.user.id, "default", `${full}bcdef`)).label).toBe(full);
+    expect((await connect(ctx.user.id, undefined, `${full}bcdef`)).label).toBe(full);
   });
 
   it("cuts a max-length base so the suffixed label still fits the max", async () => {
     const full = "a".repeat(CONNECTION_LABEL_MAX);
-    expect((await connect(ctx.user.id, "default", full)).label).toBe(full);
+    expect((await connect(ctx.user.id, undefined, full)).label).toBe(full);
 
-    const second = (await connect(ctx.user.id, "default", full)).label;
+    const second = (await connect(ctx.user.id, undefined, full)).label;
     expect(second).toBe(`${"a".repeat(CONNECTION_LABEL_MAX - 4)} (2)`);
     expect(second.length).toBe(CONNECTION_LABEL_MAX);
     // The cut base is compared too: "(2)" is taken, so the next is "(3)".
-    expect((await connect(ctx.user.id, "default", full)).label).toBe(
+    expect((await connect(ctx.user.id, undefined, full)).label).toBe(
       `${"a".repeat(CONNECTION_LABEL_MAX - 4)} (3)`,
     );
   });

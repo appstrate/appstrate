@@ -44,6 +44,12 @@ const proxySharedDescription =
   "outside a run and, per row, what such a call would still refuse. A call outside a run in a " +
   "space whose `credential_proxy_open` is `false` answers `403 credential_proxy_closed`, " +
   "whatever the caller's role; a call for a run is not affected.\n\n" +
+  "The target is an HTTP endpoint the auth's `authorized_uris` covers, whatever the " +
+  "integration's `source_kind` (`GET /api/me/context`). The tools of an MCP server are not " +
+  "reached here: a `remote` integration's through `GET /api/credential-proxy/tools` and " +
+  "`POST /api/credential-proxy/tools/call` (its MCP endpoint as `X-Target` is refused, " +
+  "`remote_mcp_endpoint_not_proxied`), a `local` integration's from a run only, its server " +
+  "running in the run's sandbox.\n\n" +
   "Optional `Appstrate-User` header (API-key auth only) makes that end-user the caller: " +
   "outside a run the call reaches the end-user's own connections, and with " +
   "`credential-proxy:call` those a member shared into the space.\n\n" +

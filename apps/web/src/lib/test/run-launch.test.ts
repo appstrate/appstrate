@@ -12,10 +12,12 @@
 
 import { describe, it, expect } from "bun:test";
 import { ApiError } from "../../api/errors.ts";
+import type { MissingIntegrationFieldError } from "../connection-choice.ts";
 import {
   inheritedEntry,
   launchFromOptions,
   launchRefusal,
+  readinessRefusal,
   launchFlight,
   retryLaunch,
 } from "../run-launch.ts";
@@ -123,6 +125,31 @@ describe("launchRefusal", () => {
   it("is null for any other failure", () => {
     expect(launchRefusal(new ApiError("not_found", "gone", 404))).toBeNull();
     expect(launchRefusal(new Error("network"))).toBeNull();
+  });
+});
+
+describe("readinessRefusal", () => {
+  const item = (field: string, code: MissingIntegrationFieldError["code"] | "agent_not_active") =>
+    ({ field, code, message: "blocks" }) as MissingIntegrationFieldError;
+
+  it("asks the readiness's run-blocking integration items, for the version it judged", () => {
+    const crm = item("integrations.@acme/crm", "not_connected");
+    expect(readinessRefusal({ errors: [crm] }, "1.2.0")).toEqual({
+      errors: [crm],
+      version: "1.2.0",
+    });
+  });
+
+  it("leaves the agent's own switch to the run button: no connection question", () => {
+    const off = item("agent", "agent_not_active");
+    const crm = item("integrations.@acme/crm", "integration_not_active");
+    expect(readinessRefusal({ errors: [off] }, undefined)).toBeNull();
+    expect(readinessRefusal({ errors: [off, crm] }, undefined)?.errors).toEqual([crm]);
+  });
+
+  it("asks nothing when nothing blocks or no verdict was read", () => {
+    expect(readinessRefusal({ errors: [] }, undefined)).toBeNull();
+    expect(readinessRefusal(undefined, undefined)).toBeNull();
   });
 });
 

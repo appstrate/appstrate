@@ -82,6 +82,8 @@ async function seedConnectionFor(opts: {
   label?: string;
   sharedWithSpace?: boolean;
   identityClaims?: Record<string, unknown>;
+  /** The manifest's `source` block; absent, the AFPS default (`none`). */
+  manifestSource?: Record<string, unknown>;
 }): Promise<string> {
   const home = opts.spaceId ?? opts.originSpaceId;
   await seedPackage({
@@ -96,6 +98,7 @@ async function seedConnectionFor(opts: {
       type: "integration",
       description: "Test agent",
       auths: { google: {} },
+      ...(opts.manifestSource ? { source: opts.manifestSource } : {}),
     },
   }).catch(() => undefined); // already seeded by an earlier connection of the integration
   const [row] = await db
@@ -441,6 +444,39 @@ describe("Me API (/api/me)", () => {
       expect(byId.get("@ctx/gmail")?.source).toBe("own");
       expect(byId.get("@ctx/clickup")?.source).toBe("shared");
       expect(byId.has("@ctx/other-space")).toBe(false);
+    });
+
+    it("says how each integration is reached (`source_kind`), active here or not", async () => {
+      const kinds = {
+        "@ctx/remote-mcp": { kind: "remote", url: "https://mcp.example.com/mcp" },
+        "@ctx/local-mcp": { kind: "local", server: { type: "node", entry_point: "server.js" } },
+        "@ctx/http-api": undefined,
+      } as const;
+      for (const [integrationId, manifestSource] of Object.entries(kinds)) {
+        await seedConnectionFor({
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          integrationId,
+          userId: ctx.user.id,
+          manifestSource,
+        });
+      }
+      // Two active, one not: the kind is said either way.
+      await seedSpacePackage(ctx.defaultSpaceId, "@ctx/remote-mcp");
+      await seedSpacePackage(ctx.defaultSpaceId, "@ctx/local-mcp");
+
+      const res = await app.request("/api/me/context", { headers: authHeaders(ctx) });
+      expect(res.status).toBe(200);
+      const { connections } = (await res.json()) as {
+        connections: { integration_package_id: string; source_kind: string; active: boolean }[];
+      };
+      expect(
+        connections.map((c) => [c.integration_package_id, c.source_kind, c.active]).sort(),
+      ).toEqual([
+        ["@ctx/http-api", "none", false],
+        ["@ctx/local-mcp", "local", true],
+        ["@ctx/remote-mcp", "remote", true],
+      ]);
     });
 
     it("keeps a team-shared organization connection in its owner's personal context alone", async () => {
@@ -1211,6 +1247,7 @@ describe("Me API (/api/me)", () => {
       type Entry = {
         integration_package_id: string;
         name: string;
+        source_kind: "remote" | "local" | "none";
         published: boolean;
         version?: string;
         default_tools?: string[] | "*";
@@ -1267,6 +1304,7 @@ describe("Me API (/api/me)", () => {
             {
               integration_package_id: "@ctx/open-draft",
               name: "Open draft",
+              source_kind: "none",
               published: false,
               version: "0.1.0",
               default_tools: "*",
@@ -1274,6 +1312,7 @@ describe("Me API (/api/me)", () => {
             {
               integration_package_id: "@ctx/open-pub",
               name: "@ctx/open-pub",
+              source_kind: "local",
               published: true,
               version: "1.2.0",
               default_tools: ["search"],

@@ -96,6 +96,7 @@ import {
   type ComposeUpgradeDeps,
 } from "../lib/install/compose-upgrade.ts";
 import { CLI_VERSION } from "../lib/version.ts";
+import { isLoopback } from "../lib/instance-url.ts";
 
 export interface InstallOptions {
   /** Skip the tier prompt (valid values: "0" | "1" | "2" | "3"). */
@@ -587,8 +588,7 @@ export async function resolveAppUrl(
 export function assertLoopbackPortMatches(appUrl: string, port: number): void {
   const url = new URL(appUrl);
   if (url.protocol !== "http:") return;
-  const host = url.hostname;
-  if (host !== "localhost" && host !== "127.0.0.1" && host !== "[::1]") return;
+  if (!isLoopback(url.hostname)) return;
   const urlPort = url.port === "" ? 80 : Number(url.port);
   if (urlPort !== port) {
     throw new Error(
@@ -1012,10 +1012,9 @@ export type RunBackendConfig =
       /**
        * The operator accepted a plaintext `http://` runner URL to a
        * non-loopback host (flag passed explicitly, or interactive confirm).
-       * The platform refuses that transport at boot by default, so the
-       * install writes the `FIRECRACKER_RUNNER_TLS_REQUIRED=0` escape hatch
-       * alongside — otherwise the installer would produce a config the
-       * platform rejects until the operator hand-edits `.env`.
+       * The platform refuses that transport by default (its agent runtime
+       * stays degraded and every run fails), so the install writes the
+       * `FIRECRACKER_RUNNER_TLS_REQUIRED=0` escape hatch alongside.
        */
       plaintextOptIn: boolean;
     };
@@ -1079,11 +1078,12 @@ function parseRunnerHttpUrl(raw: string): { url: string; protocol: string; host:
 
 /**
  * The platform refuses a plaintext `http://` runner URL to a non-loopback
- * host at boot (fail-closed, see the firecracker module's
- * assertRunnerTransportSecurity). When the operator opts in anyway, the
+ * host (fail-closed, see the firecracker module's
+ * assertRunnerTransportSecurity): it boots, but its agent runtime stays
+ * degraded and every run fails. When the operator opts in anyway, the
  * install must ALSO write `FIRECRACKER_RUNNER_TLS_REQUIRED=0` — warning
- * without writing the escape hatch would ship a `.env` the platform
- * rejects at boot, a broken install until hand-edited.
+ * without writing the escape hatch would ship a broken install until
+ * hand-edited.
  */
 function isPlaintextNonLoopback(parsed: { protocol: string; host: string }): boolean {
   return parsed.protocol === "http:" && !LOOPBACK_RUNNER_HOSTNAMES.has(parsed.host);

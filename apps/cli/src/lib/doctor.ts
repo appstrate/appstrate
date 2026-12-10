@@ -344,7 +344,8 @@ export async function defaultProbeFirecracker(
     // Same policy as the platform's parseRunnerTransport: the two-slash
     // typo (`unix://var/run/x.sock`) parses "var" as a hostname and would
     // silently probe the WRONG socket — refuse instead. (The platform
-    // refuses the same URL at boot; the doctor must not contradict it.)
+    // refuses the same URL on first use of the runner; the doctor must not
+    // contradict it.)
     let parsed: URL;
     try {
       parsed = new URL(base);
