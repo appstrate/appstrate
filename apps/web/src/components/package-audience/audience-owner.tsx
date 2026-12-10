@@ -88,6 +88,7 @@ export function AudienceOwner({
   movable,
   owner,
   keep,
+  keptByOffer = false,
   disabled,
   onOwnerChange,
   onKeepChange,
@@ -103,6 +104,8 @@ export function AudienceOwner({
   /** The owner picked; the current one until another is. */
   owner: string | undefined;
   keep: boolean;
+  /** The organization's offer keeps it in the team home it leaves: « Laisser en place » is moot. */
+  keptByOffer?: boolean;
   disabled?: boolean;
   onOwnerChange: (spaceId: string) => void;
   onKeepChange: (keep: boolean) => void;
@@ -152,27 +155,38 @@ export function AudienceOwner({
       {moving && home && left && (
         <div className="bg-muted/40 flex flex-col gap-2 rounded-lg border p-3">
           {/* Only a team space keeps its row once it no longer owns the package. */}
-          {!home.personal && (
-            <CheckboxField
-              id="audience-owner-keep"
-              label={t("packages.moveHomeKeep", { space: left })}
-              description={
-                keep
-                  ? t("packages.moveHomeKeepHint", { space: left })
-                  : t("packages.moveHomeReleaseHint", { space: left })
-              }
-              checked={keep}
-              disabled={disabled}
-              onCheckedChange={(checked) => onKeepChange(checked === true)}
-              data-testid="move-home-keep"
-            />
+          {keptByOffer ? (
+            <p className="text-sm" data-testid="move-home-kept-by-offer">
+              {t("audience.ownerKeptByOffer", { space: left })}
+            </p>
+          ) : (
+            !home.personal && (
+              <CheckboxField
+                id="audience-owner-keep"
+                label={t("packages.moveHomeKeep", { space: left })}
+                description={
+                  keep
+                    ? t("packages.moveHomeKeepHint", { space: left })
+                    : t("packages.moveHomeReleaseHint", { space: left })
+                }
+                checked={keep}
+                disabled={disabled}
+                onCheckedChange={(checked) => onKeepChange(checked === true)}
+                data-testid="move-home-keep"
+              />
+            )
           )}
           <PreviousHomeSchedules
             state={schedulesState}
-            keep={keep && !home.personal}
+            keep={(keep || keptByOffer) && !home.personal}
             space={left}
           />
-          <ClientsFollowOwner type={type} keep={keep} team={!home.personal} space={left} />
+          <ClientsFollowOwner
+            type={type}
+            keep={keep || keptByOffer}
+            team={!home.personal}
+            space={left}
+          />
         </div>
       )}
     </div>

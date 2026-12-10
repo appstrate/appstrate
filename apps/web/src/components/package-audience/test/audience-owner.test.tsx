@@ -8,7 +8,7 @@
 import { describe, expect, it } from "bun:test";
 import { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
-import { ClientsFollowOwner, PreviousHomeSchedules } from "../audience-owner.tsx";
+import { AudienceOwner, ClientsFollowOwner, PreviousHomeSchedules } from "../audience-owner.tsx";
 
 await i18nReady;
 
@@ -66,5 +66,35 @@ describe("ClientsFollowOwner", () => {
 
   it("says nothing for a package with no OAuth client", () => {
     expect(render(<ClientsFollowOwner type="agent" keep team space="Marketing" />)).toBe("");
+  });
+});
+
+describe("AudienceOwner", () => {
+  const space = (id: string, name: string) => ({
+    ...{ id, name, personal: false, icon: null, color: null },
+    ...{ isDefault: false, access: "member" as const },
+  });
+  const props = {
+    packageId: "@acme/agent",
+    type: "agent" as const,
+    home: space("spc_home", "Maison"),
+    destinations: [space("spc_next", "Suite")],
+    movable: true,
+    owner: "spc_next",
+    keep: false,
+    onOwnerChange: () => {},
+    onKeepChange: () => {},
+  };
+
+  it("offers « Laisser en place » when the team home it leaves would lose it", () => {
+    const html = render(<AudienceOwner {...props} />);
+    expect(html).toContain('data-testid="move-home-keep"');
+    expect(html).not.toContain("move-home-kept-by-offer");
+  });
+
+  it("says the organization's offer keeps it there instead, with no box to tick", () => {
+    const html = render(<AudienceOwner {...props} keptByOffer />);
+    expect(html).not.toContain('data-testid="move-home-keep"');
+    expect(html).toContain("« Maison » le garde, avec ses réglages");
   });
 });

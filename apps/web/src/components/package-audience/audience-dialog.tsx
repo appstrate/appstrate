@@ -114,9 +114,12 @@ export function PackageAudienceDialog({
   const workingEntry = activation && listed.get(activation.spaceId);
   // Only a team space keeps its row once it no longer owns the package.
   const leavingTeam = !!homeListed && !homeListed.personal;
+  // The offer to every team space keeps the package in a team home it leaves, whatever « Laisser
+  // en place » says (`PUT …/home` turns its row into an offer row): the box has nothing to decide.
+  const keptByOffer = leavingTeam && !!loaded?.access.all_team_spaces;
   const move =
     owner && homeId && owner !== homeId
-      ? { spaceId: owner, keep: keep && leavingTeam, leavingTeam }
+      ? { spaceId: owner, keep: (keep || keptByOffer) && leavingTeam, leavingTeam }
       : null;
   const ownerListed = listing.data?.find((space) => space.id === (move?.spaceId ?? homeId));
   // Planned on the row as the move leaves it; once written, on the row read again.
@@ -253,6 +256,7 @@ export function PackageAudienceDialog({
                 movable={movable}
                 owner={owner}
                 keep={keep}
+                keptByOffer={keptByOffer}
                 disabled={pending}
                 onOwnerChange={(spaceId) => {
                   edit();

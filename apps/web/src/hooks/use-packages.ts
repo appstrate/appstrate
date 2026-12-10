@@ -26,6 +26,7 @@ import {
   packageKeys,
   agentsKeys,
   invalidatePackageCaches,
+  invalidatePackageFiles,
   invalidatePaths,
   invalidateVersionCaches,
   invalidateVersionInfo,
@@ -284,10 +285,13 @@ export async function movePackageHome(
   });
 }
 
-/** What a home move leaves stale: the package and library caches, the old space's listing, an integration's clients. */
+/**
+ * What a home move leaves stale beyond what an activation change does (`invalidatePackageActivation`,
+ * which the save that moves it runs too): the package's files, the old space's listing, an
+ * integration's clients.
+ */
 export function invalidateAfterMove(qc: QueryClient, type: PackageType): void {
-  invalidatePackageCaches(qc);
-  void invalidateLibraries(qc);
+  invalidatePackageFiles(qc);
   // `keepInPreviousHome: false` withdraws the old space's placement, so its own listing is stale too.
   void invalidatePaths(qc, ["/api/spaces/{id}/packages"]);
   // An integration's OAuth clients follow its home: their reach, connections and schedules move.

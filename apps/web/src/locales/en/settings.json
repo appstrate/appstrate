@@ -1777,6 +1777,7 @@
   "audience.label": "Who can use it",
   "audience.owner": "Owner",
   "audience.ownerOnly": "Owner only",
+  "audience.ownerKeptByOffer": "“{{space}}” keeps it, with its settings: the access of the whole organization reaches it.",
   "audience.ownerHint": "The owner's members allowed to edit this type of package edit it and publish its versions.",
   "audience.columns.access": "Access",
   "audience.columns.active": "On",
