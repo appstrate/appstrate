@@ -456,6 +456,7 @@ describe("parseAppUrl (issue #822)", () => {
 describe("isRemoteAppUrl (issue #822)", () => {
   it("localhost / 127.0.0.1 / [::1] over http are local", () => {
     expect(isRemoteAppUrl("http://localhost:3000")).toBe(false);
+    expect(isRemoteAppUrl("http://c1.localhost:3000")).toBe(false);
     expect(isRemoteAppUrl("http://localhost")).toBe(false);
     expect(isRemoteAppUrl("http://127.0.0.1:3000")).toBe(false);
     expect(isRemoteAppUrl("http://[::1]:3000")).toBe(false);

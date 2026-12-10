@@ -96,6 +96,7 @@ import {
   type ComposeUpgradeDeps,
 } from "../lib/install/compose-upgrade.ts";
 import { CLI_VERSION } from "../lib/version.ts";
+import { isLoopback } from "../lib/instance-url.ts";
 
 export interface InstallOptions {
   /** Skip the tier prompt (valid values: "0" | "1" | "2" | "3"). */
@@ -587,8 +588,7 @@ export async function resolveAppUrl(
 export function assertLoopbackPortMatches(appUrl: string, port: number): void {
   const url = new URL(appUrl);
   if (url.protocol !== "http:") return;
-  const host = url.hostname;
-  if (host !== "localhost" && host !== "127.0.0.1" && host !== "[::1]") return;
+  if (!isLoopback(url.hostname)) return;
   const urlPort = url.port === "" ? 80 : Number(url.port);
   if (urlPort !== port) {
     throw new Error(

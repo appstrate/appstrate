@@ -14,6 +14,8 @@ import {
   isInsecureOptIn,
   InsecureInstanceError,
   assertSafeVerificationUrl,
+  allLoopback,
+  instanceFetch,
 } from "../src/lib/instance-url.ts";
 
 const originalEnv = process.env.APPSTRATE_INSECURE;
@@ -65,6 +67,7 @@ describe("normalizeInstance", () => {
     it("accepts http://<name>.localhost (RFC 6761 loopback)", () => {
       expect(normalizeInstance("http://c1.localhost:3201")).toBe("http://c1.localhost:3201");
       expect(normalizeInstance("http://A.B.LocalHost:3201")).toBe("http://A.B.LocalHost:3201");
+      expect(normalizeInstance("http://c1.localhost.:3201")).toBe("http://c1.localhost.:3201");
     });
     it("accepts http://127.0.0.1", () => {
       expect(normalizeInstance("http://127.0.0.1:3000")).toBe("http://127.0.0.1:3000");
@@ -135,5 +138,22 @@ describe("assertSafeVerificationUrl", () => {
         "http://c1.localhost:3201",
       ).pathname,
     ).toBe("/activate");
+  });
+});
+
+describe("a *.localhost name is loopback only if it resolves there", () => {
+  it("requires every resolved address to be loopback", () => {
+    expect(allLoopback([{ address: "127.0.0.1" }, { address: "::1" }])).toBe(true);
+    expect(allLoopback([])).toBe(false);
+    expect(allLoopback([{ address: "127.0.0.1" }, { address: "203.0.113.7" }])).toBe(false);
+    expect(allLoopback([{ address: "127.0.0.2" }])).toBe(false);
+  });
+
+  it("sends a request to a name the resolver maps to loopback", async () => {
+    delete process.env.APPSTRATE_INSECURE;
+    // Port 1 is closed: the connection fails, the policy does not refuse.
+    const failure = await instanceFetch("http://c1.localhost:1/").catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toBeInstanceOf(InsecureInstanceError);
   });
 });

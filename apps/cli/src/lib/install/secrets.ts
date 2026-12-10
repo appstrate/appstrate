@@ -15,6 +15,7 @@
 import { randomBytes } from "node:crypto";
 import { resolveDockerImageTag } from "../version.ts";
 import { CODE_DEFAULTS } from "../compose-defaults.ts";
+import { isLoopback } from "../instance-url.ts";
 
 /**
  * `MODULES` value written when the Firecracker execution backend is
@@ -203,9 +204,7 @@ export function parseAppUrl(raw: string): string {
  */
 export function isRemoteAppUrl(appUrl: string): boolean {
   const url = new URL(appUrl);
-  if (url.protocol === "https:") return true;
-  const host = url.hostname;
-  return host !== "localhost" && host !== "127.0.0.1" && host !== "[::1]";
+  return url.protocol === "https:" || !isLoopback(url.hostname);
 }
 
 /**

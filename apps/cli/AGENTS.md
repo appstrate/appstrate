@@ -201,11 +201,12 @@ appstrate api GET '/api/runs/run_xyz/logs?level=info' | jq '.data[]'
 appstrate api GET '/api/runs/run_xyz/logs?level=info&since=<last-id>' | jq '.data[]'
 ```
 
-**Rotate an API key:**
+**Replace an API key** (there is no rotate: create the new key, switch to it, revoke the old one):
 
 ```sh
-appstrate openapi show rotateApiKey --json     # confirm the endpoint shape
-appstrate api POST /api/api-keys/<key-id>/rotate
+appstrate openapi show createApiKey --json     # confirm the body shape
+appstrate api POST /api/api-keys -d @key.json  # the plaintext key is shown once, in this response
+appstrate api DELETE /api/api-keys/<old-key-id>
 ```
 
 ## Escalation

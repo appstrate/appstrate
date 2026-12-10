@@ -1717,6 +1717,9 @@ describe("assertLoopbackPortMatches (issue #822) — loopback port-mismatch guar
     expect(() => assertLoopbackPortMatches("http://127.0.0.1:1234", 3000)).toThrow(/--port 1234/);
     // Portless http://localhost means :80.
     expect(() => assertLoopbackPortMatches("http://localhost", 3000)).toThrow(/--port 80/);
+    expect(() => assertLoopbackPortMatches("http://c1.localhost:1234", 3000)).toThrow(
+      /--port 1234/,
+    );
   });
 
   it("passes when the ports agree", () => {

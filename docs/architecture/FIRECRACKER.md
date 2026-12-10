@@ -69,7 +69,7 @@ security decision. Decision matrix:
   socket, RECOMMENDED.**
   `FIRECRACKER_RUNNER_URL=unix:///run/appstrate-runner/runner.sock`
   (three slashes — absolute socket path). The wire never touches the
-  network: no TLS needed, no boot guard involved. The daemon binds the
+  network: no TLS needed, no transport guard involved. The daemon binds the
   socket instead of a TCP port when `FIRECRACKER_RUNNER_SOCKET` is set
   (`appstrate runner install --socket …`; the systemd unit uses
   `RuntimeDirectory=appstrate-runner` for the canonical

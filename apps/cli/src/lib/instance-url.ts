@@ -8,8 +8,9 @@
  * readable by any network intermediary (corporate egress proxy, captive
  * portal, compromised Wi-Fi AP) — replay is immediate account takeover.
  *
- * Default policy: refuse. Loopback (localhost / *.localhost / 127.0.0.1 /
- * ::1) is always allowed because the packet never leaves the host. Explicit
+ * Default policy: refuse. Loopback (localhost / 127.0.0.1 / ::1, and a
+ * *.localhost name the system resolves to them, see `instanceFetch`) is
+ * always allowed because the packet never leaves the host. Explicit
  * opt-in via `APPSTRATE_INSECURE=1` (settable by `appstrate --insecure`)
  * covers lab setups that terminate TLS at a reverse proxy on a trusted
  * LAN segment.
@@ -85,10 +86,11 @@ export function normalizeInstance(url: string): string {
   return stripTrailingSlash(trimmed);
 }
 
-function isLoopback(hostname: string): boolean {
+export function isLoopback(rawHostname: string): boolean {
+  const hostname = normalizeHostForComparison(rawHostname);
   if (LOOPBACK_STATIC_HOSTS.has(hostname)) return true;
-  // RFC 6761 §6.3: every `*.localhost` name is loopback.
-  if (hostname.endsWith(".localhost")) return true;
+  // RFC 6761 §6.3; `instanceFetch` checks the resolver agrees.
+  if (isLocalhostSubdomain(hostname)) return true;
   // IPv6 literals arrive from `URL.hostname` wrapped in `[…]`. The parser
   // also *canonicalizes* them: `[::ffff:127.0.0.1]` becomes
   // `[::ffff:7f00:1]` (hex-compressed IPv4-mapped IPv6), and
@@ -100,6 +102,51 @@ function isLoopback(hostname: string): boolean {
     return isLoopbackIPv6(inner);
   }
   return false;
+}
+
+function isLocalhostSubdomain(hostname: string): boolean {
+  return normalizeHostForComparison(hostname).endsWith(".localhost");
+}
+
+/** A resolution is loopback when it gives at least one address and every one is. */
+export function allLoopback(addresses: readonly { address: string }[]): boolean {
+  return (
+    addresses.length > 0 &&
+    addresses.every(({ address }) => address === "127.0.0.1" || isLoopbackIPv6(address))
+  );
+}
+
+const localhostResolutions = new Map<string, Promise<boolean>>();
+
+/** Memoised per process: one lookup per name. */
+function resolvesToLoopback(hostname: string): Promise<boolean> {
+  let verdict = localhostResolutions.get(hostname);
+  if (!verdict) {
+    verdict = Bun.dns.lookup(hostname).then(allLoopback, () => false);
+    localhostResolutions.set(hostname, verdict);
+  }
+  return verdict;
+}
+
+/**
+ * `fetch` for a request carrying the CLI's credentials. A plaintext `*.localhost` name is trusted
+ * as loopback only once the system resolver maps it there (W3C "Let localhost be localhost"):
+ * without systemd-resolved or nss-myhostname, glibc and musl send it to the network's DNS.
+ */
+export async function instanceFetch(
+  url: string,
+  init?: Parameters<typeof fetch>[1],
+): Promise<Response> {
+  const { protocol, hostname } = new URL(url);
+  if (
+    protocol === "http:" &&
+    isLocalhostSubdomain(hostname) &&
+    !isInsecureOptIn() &&
+    !(await resolvesToLoopback(hostname))
+  ) {
+    throw new InsecureInstanceError(url);
+  }
+  return fetch(url, init);
 }
 
 /**
