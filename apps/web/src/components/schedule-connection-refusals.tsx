@@ -64,8 +64,7 @@ function RefusalItem({ choice }: { choice: ConnectionRefusal }) {
 
 /**
  * A connection the schedule cannot settle by itself: it runs alone, nobody is there to be asked
- * which to use. With candidates the viewer picks one below; with none, only the actor (or an
- * admin's pin) can.
+ * which to use, so the viewer picks one of the candidates below.
  */
 function ChoiceRequest({
   choice,

@@ -133,7 +133,7 @@ export function sameRecord<T>(
 /**
  * The set an armed schedule stores once its fallback is named: for each integration no pick of
  * the set covers, the connection the actor's fallback binds (their one own connection serving
- * the selection, `fallback_auto`), whatever its health. A fire takes no fallback
+ * the selection, `fallback_auto`), whatever its health. The write's judgment takes no fallback
  * ({@link assertScheduleConnectionsChosen}), so the write names it — on the server, from the
  * actor's real reach, rather than every client re-deriving it from its cache.
  *
