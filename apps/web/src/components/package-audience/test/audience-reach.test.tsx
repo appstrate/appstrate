@@ -18,6 +18,7 @@ const space = (id: string, o: Partial<AudienceSpaceRow> = {}): AudienceSpaceRow 
   return {
     ...{ id, name: id, member: true, after, verb: "activate", refusal: null },
     ...{ write: null, joins: false, removable: false, here: id === "spc_live", home: false },
+    ...{ active: false, switchVerb: null, switchRefusal: null, flip: null },
     checked: after !== "absent",
     ...o,
   };
