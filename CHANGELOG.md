@@ -68,6 +68,8 @@ Upgrading applies drizzle `0126` to `0131`. `0128` is one-way: once it has appli
 - Importing an agent whose manifest holds a `_meta["dev.appstrate/*"]` key this version does not read answers a warning naming the key (such keys were ignored silently, so an agent that asked for more memory through the retired resources key now says so).
 - `GET /api/packages/{scope}/{name}/shares` lists only the spaces the caller can name, the set `access.space_ids` lists.
 - A schedule disabled because the OAuth client of a connection it names no longer reaches the space carries `disabled_reason: connection_out_of_client_reach` (`connection_unshared` stays the withdrawal of a share and a member's departure).
+- **BREAKING**: credentials an auth's `credentials.schema` refuses answer `400 validation_failed` with one `errors[]` item per `credentials.<field>`, coded `required` (a value left empty) or `invalid_credential` (the validator's wording in `message`), on `POST /api/integrations/{packageId}/auths/{authKey}/connect/fields` and `POST /api/integrations/connect/submit`; they answered `invalid_request` on `credentials`, the validator's text in the detail (#2061).
+- The hosted connect form's oauth2 refusals `authorization_server_pkce_unsupported` (`403`) and `authorization_server_unreachable` (`503`) keep their code on `POST /api/integrations/connect/submit`, with a generic detail; they answered `connection_not_ready`, and an unreachable authorization server `502 connect_start_failed`. On `GET /api/integrations/connect/start`, an unreachable authorization server is a `503` page naming it (it was the `502` page), and the `502` page says the link is used up instead of asking to try again (#2109).
 
 ### MCP clients
 
@@ -86,6 +88,8 @@ Upgrading applies drizzle `0126` to `0131`. `0128` is one-way: once it has appli
 - An organization opens on « Tous les espaces » until the reader narrows to a space, whatever the entry (#2571).
 - `transparent` is a colour for an organization, a space or an agent: its icon, emoji or image shows with no tile behind it (#2561).
 - The chat assistant sends a remote MCP server URL to discovery first (#2590).
+- A connection whose provider identifies the account only by an opaque OIDC `sub` is named « Connexion N » instead of that identifier; its `account_id` still is the `sub`, and existing connections keep their label (#2525).
+- The hosted connect form says which credential field is refused, under the field and by its title, in French or English, without the validator's English or its regex (#2061), and names a refused or unreachable authorization server instead of « pas encore prête » (#2109).
 
 ## [1.0.0-beta.74] - 2026-12-04
 
