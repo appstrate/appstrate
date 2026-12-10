@@ -248,6 +248,7 @@ describe("hosted connect portal — dispatch + submit", () => {
         properties: {
           api_key: { type: "string" },
           mapshare_id: { type: "string", title: "Nom du lien MapShare", pattern: "^[^/?#\\s]+$" },
+          region: { type: "string", pattern: "^[a-z]+$" },
         },
         required: ["api_key", "mapshare_id"],
       },
@@ -269,7 +270,11 @@ describe("hosted connect portal — dispatch + submit", () => {
         headers: { Cookie: cookie, "Content-Type": "application/json", "x-connect-csrf": csrf },
         body: JSON.stringify({ credentials }),
       });
-    const refused = await submit({ api_key: "", mapshare_id: "https://share.garmin.com/ada" });
+    const refused = await submit({
+      api_key: "",
+      mapshare_id: "https://share.garmin.com/ada",
+      region: "",
+    });
     expect(refused.status).toBe(400);
     const problem = (await refused.json()) as {
       code: string;
@@ -278,11 +283,13 @@ describe("hosted connect portal — dispatch + submit", () => {
     expect(problem.code).toBe("validation_failed");
     expect(problem.errors.map(({ field, code }) => ({ field, code }))).toEqual([
       { field: "credentials.api_key", code: "required" },
+      // Empty but optional: refused by its pattern, not as a missing value.
+      { field: "credentials.region", code: "invalid_credential" },
       { field: "credentials.mapshare_id", code: "invalid_credential" },
     ]);
 
     // The form is offered again, and a corrected value is stored.
-    expect((await submit({ api_key: "k", mapshare_id: "ada" })).status).toBe(200);
+    expect((await submit({ api_key: "k", mapshare_id: "ada", region: "eu" })).status).toBe(200);
   });
 
   it("rejects a submit without the CSRF header", async () => {

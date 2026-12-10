@@ -118,28 +118,29 @@ export function requireNonEmptyCredentials(credentials: Record<string, unknown>)
 
 /**
  * The credentials checked against `credentials.schema` and typed by it. A mismatch is a 400
- * `validation_failed` with one item per `credentials.<field>`: `required` for a value left empty,
- * `invalid_credential` otherwise, so a form words it beside its input; the validator's own
+ * `validation_failed` with one item per `credentials.<field>`: `required` for a required value left
+ * empty, `invalid_credential` otherwise, so a form words it beside its input; the validator's own
  * message (a regex, in English) stays in `message`.
  */
 export function assertCredentialsMatchSchema(
   schema: unknown,
   credentials: Record<string, unknown>,
 ): Record<string, unknown> {
-  const result = validateConnectionCredentials(schema as JSONSchemaObject | undefined, credentials);
+  const declared = schema as JSONSchemaObject | undefined;
+  const result = validateConnectionCredentials(declared, credentials);
   if (!result.valid) {
+    const required = new Set(Array.isArray(declared?.required) ? declared.required : []);
     throw validationFailed(
-      result.errors.map(({ field, message }) => {
-        const value = field ? credentials[field] : undefined;
-        const missing = field !== "" && (value === undefined || value === null || value === "");
-        return {
-          // An uncompilable schema blames no field: the bag as a whole.
-          field: field ? `credentials.${field}` : "credentials",
-          ...(missing ? { code: "required" } : { code: "invalid_credential" }),
-          title: "Invalid Credential",
-          message,
-        };
-      }),
+      result.errors.map(({ field, message }) => ({
+        // An uncompilable schema blames no field: the bag as a whole.
+        field: field ? `credentials.${field}` : "credentials",
+        code:
+          required.has(field) && (credentials[field] ?? "") === ""
+            ? "required"
+            : "invalid_credential",
+        title: "Invalid Credential",
+        message,
+      })),
     );
   }
   return result.data ?? credentials;
