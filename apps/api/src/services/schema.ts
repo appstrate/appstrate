@@ -217,7 +217,7 @@ export function validateConnectionCredentials(
     field:
       e.instancePath.replace(/^\//, "") ||
       (e.params as { missingProperty?: string })?.missingProperty ||
-      "unknown",
+      "",
     message: e.message || "Validation failed",
   }));
   return { valid: false, errors };

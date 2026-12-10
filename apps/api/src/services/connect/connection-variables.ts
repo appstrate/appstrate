@@ -88,7 +88,12 @@ export async function resolveConnectionVariables(
   const verdict = validateConnectionCredentials(schema, values);
   if (!verdict.valid) {
     for (const { field, message } of verdict.errors) {
-      errors.push({ field: `variables.${field}`, code: "invalid_variable", title: TITLE, message });
+      errors.push({
+        field: field ? `variables.${field}` : "variables",
+        code: "invalid_variable",
+        title: TITLE,
+        message,
+      });
     }
   }
   if (errors.length > 0) throw validationFailed(errors);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import type { JSONSchemaObject } from "@appstrate/core/form";
+import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form";
 import { validateManifest } from "@appstrate/core/validation";
 import { MAX_CACHED_VALIDATORS } from "@appstrate/core/schema-validation";
 import {
@@ -645,5 +645,25 @@ describe("the declared schema is applied as written", () => {
     expect(validateInput({ topic: "AI", doc: "appfile://file_abc" }, withFile).valid).toBe(true);
     // The non-file half of the schema is still enforced.
     expect(validateInput({ doc: "appfile://file_abc" }, withFile).valid).toBe(false);
+  });
+});
+
+describe("validateConnectionCredentials blames a root-level error on no field", () => {
+  it("names the missing or wrong field, and no field for an error at the root", () => {
+    // A manifest schema may carry any root keyword; the type names only the common ones.
+    const schema = asJSONSchemaObject({
+      type: "object",
+      properties: { api_key: { type: "string" } },
+      required: ["api_key"],
+      maxProperties: 1,
+    });
+    expect(validateConnectionCredentials(schema, {}).errors.map((e) => e.field)).toEqual([
+      "api_key",
+    ]);
+    expect(
+      validateConnectionCredentials(schema, { api_key: "k", other: "x" }).errors.map(
+        (e) => e.field,
+      ),
+    ).toEqual([""]);
   });
 });

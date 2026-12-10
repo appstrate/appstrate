@@ -1814,8 +1814,10 @@ export function createIntegrationsRouter() {
         // Named when the user can act on it, else generic; with the refusal's own status.
         if (begun.reusable) await releaseJti(claims.jti);
         const named = NAMED_CONNECT_REFUSALS.get(begun.refused.code);
+        // Reopening helps only a transient refusal (503); a deterministic one would answer the same.
+        const reopen = begun.refused.status === 503 ? " This link can be opened again." : "";
         const message = named
-          ? `${named} ${begun.reusable ? "This link can be opened again." : SPENT_LINK}`
+          ? `${named}${begun.reusable ? reopen : ` ${SPENT_LINK}`}`
           : `This integration is not ready to be connected. Ask an administrator to finish setting it up, then ${
               begun.reusable ? "open this link again" : "request a new connection link"
             }.`;

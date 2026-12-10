@@ -132,7 +132,7 @@ export function assertCredentialsMatchSchema(
     const required = new Set(Array.isArray(declared?.required) ? declared.required : []);
     throw validationFailed(
       result.errors.map(({ field, message }) => ({
-        // An uncompilable schema blames no field: the bag as a whole.
+        // An error at the root (or an uncompilable schema) blames the bag as a whole.
         field: field ? `credentials.${field}` : "credentials",
         ...(required.has(field) && (credentials[field] ?? "") === ""
           ? { code: "required" }
