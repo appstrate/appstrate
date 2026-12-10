@@ -582,31 +582,31 @@ describe("hosted connect portal — oauth2 dispatch without a client (issues #12
     }
   });
 
-  it.each([
-    [503, "authorization_server_unreachable", true],
-    [403, "authorization_server_pkce_unsupported", false],
-  ])(
-    "invites reopening a reusable link only after a transient refusal (%i %s)",
-    async (status, code, reopen) => {
-      await app.request("/api/integrations/@myorg/gsuite/auths/google/oauth-clients", {
-        method: "POST",
-        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-        body: JSON.stringify({ client_id: "abc", client_secret: "shh" }),
+  it("names a PKCE-less server on a reusable link without inviting a reopen", async () => {
+    await app.request("/api/integrations/@myorg/gsuite/auths/google/oauth-clients", {
+      method: "POST",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({ client_id: "abc", client_secret: "shh" }),
+    });
+    const begin = spyOn(OAuth2Strategy.prototype, "begin").mockImplementationOnce(async () => {
+      throw new ApiError({
+        status: 403,
+        code: "authorization_server_pkce_unsupported",
+        title: "Refused",
+        detail: "operator detail",
       });
-      const begin = spyOn(OAuth2Strategy.prototype, "begin").mockImplementationOnce(async () => {
-        throw new ApiError({ status, code, title: "Refused", detail: "operator detail" });
-      });
-      try {
-        const res = await startConnect(await mintSession(ctx, "@myorg/gsuite", "google"));
-        expect(res.status).toBe(status);
-        const html = await res.text();
-        expect(html.includes("This link can be opened again.")).toBe(reopen);
-        expect(html).not.toContain("This link is used up");
-      } finally {
-        begin.mockRestore();
-      }
-    },
-  );
+    });
+    try {
+      const res = await startConnect(await mintSession(ctx, "@myorg/gsuite", "google"));
+      expect(res.status).toBe(403);
+      const html = await res.text();
+      expect(html).toContain("does not support PKCE");
+      expect(html).not.toContain("This link can be opened again.");
+      expect(html).not.toContain("This link is used up");
+    } finally {
+      begin.mockRestore();
+    }
+  });
 
   it("never names the row or the env var when a client_secret cannot be decrypted", async () => {
     // The ciphertext no longer opens (key rotated without re-encrypt, or

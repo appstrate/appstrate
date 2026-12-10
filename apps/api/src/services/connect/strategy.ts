@@ -118,9 +118,9 @@ export function requireNonEmptyCredentials(credentials: Record<string, unknown>)
 
 /**
  * The credentials checked against `credentials.schema` and typed by it. A mismatch is a 400
- * `validation_failed` with one item per `credentials.<field>`: `required` for a required value left
- * empty, `invalid_credential` otherwise, so a form words it beside its input; the validator's own
- * message (a regex, in English) stays in `message`.
+ * `validation_failed` with one item per `credentials.<field>`: `required` for a required value
+ * missing or left empty, `invalid_credential` otherwise, so a form words it beside its input; the
+ * validator's own message (a regex, in English) stays in `message`.
  */
 export function assertCredentialsMatchSchema(
   schema: unknown,
@@ -129,17 +129,18 @@ export function assertCredentialsMatchSchema(
   const declared = schema as JSONSchemaObject | undefined;
   const result = validateConnectionCredentials(declared, credentials);
   if (!result.valid) {
-    const required = new Set(Array.isArray(declared?.required) ? declared.required : []);
     throw validationFailed(
-      result.errors.map(({ field, message }) => ({
-        // An error at the root (or an uncompilable schema) blames the bag as a whole.
-        field: field ? `credentials.${field}` : "credentials",
-        ...(required.has(field) && (credentials[field] ?? "") === ""
-          ? { code: "required" }
-          : { code: "invalid_credential" }),
-        title: "Invalid Credential",
-        message,
-      })),
+      result.errors.map(({ field, message, keyword }) => {
+        const item = {
+          // An error at the root (or an uncompilable schema) blames the bag as a whole.
+          field: field ? `credentials.${field}` : "credentials",
+          title: "Invalid Credential",
+          message,
+        };
+        return keyword === "required"
+          ? { ...item, code: "required" }
+          : { ...item, code: "invalid_credential" };
+      }),
     );
   }
   return result.data ?? credentials;

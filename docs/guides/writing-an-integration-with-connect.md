@@ -710,11 +710,14 @@ Referencing a bootstrap login secret like `{$credential.password}` directly in
 `delivery.http.value` is a manifest error — the platform decouples acquisition from
 delivery.
 
-A login connection is named by its identity (`identity_outputs`, `identity_claims`), else,
-like a pasted credential, by the one required string field of `credentials.schema` that
-is not a secret, masked (`al****.com`), else, when the only required string field is one
-secret that is not `format: "password"`, by that key, masked (`fc****f10b`), else
-`Connexion N`.
+A login connection is named by its readable identity, read from the login's outputs and
+the outputs promoted by `identity_outputs`: the `account_id` key of its `identity_claims`
+map, else an `email` or `account_email` value. An opaque `sub` (as in the
+`identity_outputs: ["sub"]` example above) keys the account but does not name the
+connection. Without a readable identity, like a pasted credential, it is named by the one
+required string field of `credentials.schema` that is not a secret, masked (`al****.com`),
+else, when the only required string field is one secret that is not `format: "password"`,
+by that key, masked (`fc****f10b`), else `Connexion N`.
 
 **Mark every secret field `writeOnly: true`** (an API key, a token) or
 `format: "password"` (a password a human chose, which never names a connection). It is

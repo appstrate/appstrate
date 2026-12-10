@@ -320,6 +320,8 @@ describe("hostedConnectFailure", () => {
         expect(failure).toEqual({ kind: "ended", message: i18n.t(`apiError.${code}`) });
         expect(failure.message).not.toBe(i18n.t("apiError.connection_not_ready"));
         expect(failure.message).not.toContain("English server detail");
+        // An ended session is spent: the message never invites another attempt.
+        expect(failure.message).not.toMatch(/try again|réessay/i);
       }
     } finally {
       await i18n.changeLanguage("fr");

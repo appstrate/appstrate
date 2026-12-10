@@ -931,8 +931,8 @@ function connectScopes(
 
 /**
  * The authorization-server refusals a hosted-connect page names, with their reader-facing sentence:
- * the user can act on them, and the dashboard words them by code. Every other refusal's detail names
- * operator artefacts, so it stays generic.
+ * the cause is safe and useful to name to the person on the page, and the dashboard words them by
+ * code. Every other refusal's detail names operator artefacts, so it stays generic.
  */
 const NAMED_CONNECT_REFUSALS: ReadonlyMap<string, string> = new Map([
   [
@@ -1811,13 +1811,11 @@ export function createIntegrationsRouter() {
         );
       }
       if ("refused" in begun) {
-        // Named when the user can act on it, else generic; with the refusal's own status.
+        // Named when its cause is safe and useful to show, else generic; with the refusal's own status.
         if (begun.reusable) await releaseJti(claims.jti);
         const named = NAMED_CONNECT_REFUSALS.get(begun.refused.code);
-        // Reopening helps only a transient refusal (503); a deterministic one would answer the same.
-        const reopen = begun.refused.status === 503 ? " This link can be opened again." : "";
         const message = named
-          ? `${named}${begun.reusable ? reopen : ` ${SPENT_LINK}`}`
+          ? `${named}${begun.reusable ? "" : ` ${SPENT_LINK}`}`
           : `This integration is not ready to be connected. Ask an administrator to finish setting it up, then ${
               begun.reusable ? "open this link again" : "request a new connection link"
             }.`;

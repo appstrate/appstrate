@@ -2851,7 +2851,7 @@ export const integrationsPaths = {
         },
         "503": {
           description:
-            "The authorization server did not answer (`authorization_server_unreachable`), named on the HTML error page. The link stays reusable, except on an auth that auto-provisions its client (DCR), where the page says it is used up.",
+            "The authorization server did not answer (`authorization_server_unreachable`), named on the HTML error page. This refusal only occurs on an auth whose client is auto-provisioned, so the link is used up and the page says so.",
           content: htmlErrorPage,
         },
       },
@@ -3023,7 +3023,8 @@ export const integrationsPaths = {
         ...connectRunResponses,
         "503": {
           ...connectRunResponses["503"],
-          description: `oauth2: the authorization server did not answer (\`authorization_server_unreachable\`); the page session ends on an auth that auto-provisions its client (DCR), with \`connect_session_ended: true\`. ${connectRunResponses["503"].description}`,
+          content: hostedSubmitProblemJson,
+          description: `oauth2: the authorization server did not answer (\`authorization_server_unreachable\`); it only occurs on an auth whose client is auto-provisioned, so the page session ends, with \`connect_session_ended: true\`. ${connectRunResponses["503"].description}`,
         },
       },
     },

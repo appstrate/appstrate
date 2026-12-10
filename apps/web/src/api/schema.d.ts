@@ -15428,7 +15428,7 @@ export interface operations {
                     "text/html": string;
                 };
             };
-            /** @description The authorization server did not answer (`authorization_server_unreachable`), named on the HTML error page. The link stays reusable, except on an auth that auto-provisions its client (DCR), where the page says it is used up. */
+            /** @description The authorization server did not answer (`authorization_server_unreachable`), named on the HTML error page. This refusal only occurs on an auth whose client is auto-provisioned, so the link is used up and the page says so. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -15612,23 +15612,24 @@ export interface operations {
                     };
                 };
             };
-            /** @description oauth2: the authorization server did not answer (`authorization_server_unreachable`); the page session ends on an auth that auto-provisions its client (DCR), with `connect_session_ended: true`. `run_capacity_starting` — the platform is still starting its run capacity (orphan cleanup, runtime initialisation); retry after the `Retry-After` delay. Otherwise (`connect_unavailable`) the configured execution backend cannot run a connect-run (sidecar-only workload). Operator configuration; the remedy is logged server-side and deliberately kept out of this response, which an end user can reach. */
+            /** @description oauth2: the authorization server did not answer (`authorization_server_unreachable`); it only occurs on an auth whose client is auto-provisioned, so the page session ends, with `connect_session_ended: true`. `run_capacity_starting` — the platform is still starting its run capacity (orphan cleanup, runtime initialisation); retry after the `Retry-After` delay. Otherwise (`connect_unavailable`) the configured execution backend cannot run a connect-run (sidecar-only workload). Operator configuration; the remedy is logged server-side and deliberately kept out of this response, which an end user can reach. */
             503: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    /**
-                     * @example {
-                     *       "type": "https://docs.appstrate.dev/errors/connect-unavailable",
-                     *       "title": "Service Unavailable",
-                     *       "status": 503,
-                     *       "detail": "This connection method is unavailable on this deployment. Contact your administrator.",
-                     *       "code": "connect_unavailable",
-                     *       "request_id": "req_abc123"
-                     *     }
-                     */
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                    "application/problem+json": components["schemas"]["ProblemDetail"] & {
+                        /**
+                         * @description oauth2 declaring `connect.login`: the token request may have redeemed the submitted grant (a rotating refresh token, say), so a retry may be refused and a new grant needed. Present on any refusal after the token request may have reached the service, whatever its status; absent otherwise.
+                         * @constant
+                         */
+                        grant_may_be_redeemed?: true;
+                        /**
+                         * @description The refusal ended the page session: a resubmission is a 404 and reaches no service, so the connection must be restarted from the application (a new connection link). Present on every refusal that ends it, whatever its status; absent when the form can be submitted again.
+                         * @constant
+                         */
+                        connect_session_ended?: true;
+                    };
                 };
             };
             /** @description The login did not complete within its timeout (`timeout`): a connect-run, or the request of a declarative `connect.login`. */

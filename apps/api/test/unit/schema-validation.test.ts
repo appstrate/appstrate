@@ -666,4 +666,18 @@ describe("validateConnectionCredentials blames a root-level error on no field", 
       ),
     ).toEqual([""]);
   });
+
+  it("carries the Ajv keyword, so a missing property is told from a mismatch", () => {
+    const schema = asJSONSchemaObject({
+      type: "object",
+      properties: { api_key: { type: "string", pattern: "^sk-" } },
+      required: ["api_key"],
+    });
+    expect(validateConnectionCredentials(schema, {}).errors.map((e) => e.keyword)).toEqual([
+      "required",
+    ]);
+    expect(
+      validateConnectionCredentials(schema, { api_key: "nope" }).errors.map((e) => e.keyword),
+    ).toEqual(["pattern"]);
+  });
 });

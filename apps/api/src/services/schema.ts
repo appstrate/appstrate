@@ -25,6 +25,16 @@ import {
 type ValidationResult = SchemaValidationResult;
 
 /**
+ * A credential-bag verdict: each error also carries the Ajv `keyword` that raised it (`""` for an
+ * uncompilable schema).
+ */
+export interface CredentialValidationResult {
+  valid: boolean;
+  errors: { field: string; message: string; keyword: string }[];
+  data?: Record<string, unknown>;
+}
+
+/**
  * Shared AJV validation path for input/output.
  *
  * Differences between the two kinds, encoded here:
@@ -192,7 +202,7 @@ export function validateConnectionCredentials(
   // numbers, booleans, objects, arrays, not just strings. The AJV validator
   // honours the manifest schema's `type` declarations regardless.
   credentials: Record<string, unknown>,
-): ValidationResult {
+): CredentialValidationResult {
   // Same narrowed predicate as the input/output path: an auth that declares
   // nothing is legitimately loose, but one that declares `required` (or any
   // other assertion) without naming a property is NOT — and that used to pass.
@@ -210,7 +220,7 @@ export function validateConnectionCredentials(
     validate = compileCached(schema);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    return { valid: false, errors: [{ field: "", message }] };
+    return { valid: false, errors: [{ field: "", message, keyword: "" }] };
   }
   if (validate(effectiveData)) return { valid: true, errors: [], data: effectiveData };
   const errors = (validate.errors || []).map((e) => ({
@@ -219,6 +229,7 @@ export function validateConnectionCredentials(
       (e.params as { missingProperty?: string })?.missingProperty ||
       "",
     message: e.message || "Validation failed",
+    keyword: e.keyword,
   }));
   return { valid: false, errors };
 }
