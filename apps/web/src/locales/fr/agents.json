@@ -620,6 +620,7 @@
   "editor.catalogUnreadableAcross": "Le catalogue de ce type ne vous est accessible dans aucun de vos espaces : seules les dépendances déjà déclarées sont listées.",
   "editor.dependencyMissingAcross": "Non disponible dans vos espaces",
   "editor.integrationInactiveAcross": "Non active dans vos espaces",
+  "editor.platformNoLog": "Sans l'outil « log », ses runs ne rendent compte d'aucune étape : leur journal reste vide.",
   "editor.tabGeneral": "Général",
   "editor.tabSchema": "Schémas",
   "editor.identity": "Identité",

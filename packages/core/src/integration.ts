@@ -177,6 +177,20 @@ export interface ToolIntegration {
 export const PLATFORM_INTEGRATION_RANGE = "^1.0.0";
 
 /**
+ * Whether an agent reaches the platform's `log` tool, given its integration entries: the only
+ * tool that writes a run's progress journal, so without it the journal of every run stays empty
+ * whatever the prompt asks. An entry with no `tools` selection inherits the integration's
+ * `default_tools`, which list `log`.
+ */
+export function selectsPlatformLog(
+  entries: readonly Pick<ManifestIntegrationEntry, "id" | "tools">[],
+): boolean {
+  const entry = entries.find((candidate) => candidate.id === PLATFORM_INTEGRATION_ID);
+  if (!entry) return false;
+  return entry.tools === undefined || isToolsWildcard(entry.tools) || entry.tools.includes("log");
+}
+
+/**
  * Is this integration bound to the runtime ({@link PLATFORM_META_KEY})? THE predicate: the spawn
  * resolver, activation, the manifest schema, the write rule and the CLI read it, never the
  * package id. The value

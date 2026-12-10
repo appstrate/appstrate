@@ -36,6 +36,8 @@ function agentAfps(name: string, manifestExtras: Record<string, unknown>): File 
         type: "agent",
         schema_version: "0.1",
         display_name: name,
+        // It reaches `log`, so the import warns about nothing but the timeout.
+        dependencies: { integrations: { "@appstrate/platform": "^1.0.0" } },
         ...manifestExtras,
       }),
     ),

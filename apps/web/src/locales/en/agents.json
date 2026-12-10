@@ -620,6 +620,7 @@
   "editor.catalogUnreadableAcross": "This catalog is not available to you in any of your spaces: only the dependencies already declared are listed.",
   "editor.dependencyMissingAcross": "Not available in your spaces",
   "editor.integrationInactiveAcross": "Not active in your spaces",
+  "editor.platformNoLog": "Without the « log » tool, its runs report no progress: their journal stays empty.",
   "editor.tabGeneral": "General",
   "editor.tabSchema": "Schemas",
   "editor.identity": "Identity",

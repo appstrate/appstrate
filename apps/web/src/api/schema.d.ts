@@ -4310,7 +4310,7 @@ export interface paths {
         put?: never;
         /**
          * Create a user agent
-         * @description Create a new user agent from manifest and content. Creates an initial version automatically.
+         * @description Create a new user agent from manifest and content. Creates an initial version automatically. An agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration: declared with no `tools` selection it gets the integration's `default_tools`, `log` included; a selection without `log` leaves its runs unable to report progress, and their journal empty, whatever the prompt asks. An import of such an agent answers a warning.
          */
         post: operations["createAgent"];
         delete?: never;
@@ -4342,7 +4342,7 @@ export interface paths {
         head?: never;
         /**
          * Update a user agent
-         * @description Update manifest and content of a user agent, under its `If-Match`. **Authority is the package's HOME space** (`packages.home_space_id`, RBAC spec §6.9): this route requires the package type's `write` (`delete` for a delete) THERE and nowhere else — not in the space the request is made from, which merely consumes a placement and has no say over the draft, the versions or the identity. Every package of the organization has a home; one that belongs to no team is homed in the organization's default space, which owners and admins reach like any other. An id the caller cannot READ at all answers 404 rather than 403, so this is not an existence oracle. Move the home with `PUT /api/packages/{scope}/{name}/home`.
+         * @description Update manifest and content of a user agent, under its `If-Match`. An agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration: declared with no `tools` selection it gets the integration's `default_tools`, `log` included; a selection without `log` leaves its runs unable to report progress, and their journal empty, whatever the prompt asks. An import of such an agent answers a warning. **Authority is the package's HOME space** (`packages.home_space_id`, RBAC spec §6.9): this route requires the package type's `write` (`delete` for a delete) THERE and nowhere else — not in the space the request is made from, which merely consumes a placement and has no say over the draft, the versions or the identity. Every package of the organization has a home; one that belongs to no team is homed in the organization's default space, which owners and admins reach like any other. An id the caller cannot READ at all answers 404 rather than 403, so this is not an existence oracle. Move the home with `PUT /api/packages/{scope}/{name}/home`.
          */
         patch: operations["updateAgent"];
         trace?: never;

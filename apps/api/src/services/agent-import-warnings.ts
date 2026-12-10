@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { AGENT_READ_META_KEYS } from "@appstrate/core/validation";
+import { parseManifestIntegrations } from "@appstrate/core/dependencies";
+import { PLATFORM_INTEGRATION_ID, selectsPlatformLog } from "@appstrate/core/integration";
 import { getPlatformRunLimits, resolveRunTimeout, type RunTimeoutPolicy } from "./run-limits.ts";
 
 /**
- * Import-time warnings for `agent` manifests that declare something the
- * platform will silently narrow at run time.
+ * Warnings for `agent` manifests that declare something the platform will
+ * silently narrow at run time, or leave out something a run is silently
+ * poorer without.
  *
  * Sibling of `integration-import-warnings.ts` (same non-blocking `warnings`
- * channel on the import 201).
+ * channel on the import 201). Create and update answer the bare resource
+ * (#657), so they carry none: their operation descriptions state the rules.
  *
  * Deliberately warnings, never rejections: deployment-specific ceilings do not
  * make an otherwise portable package invalid.
@@ -47,6 +51,19 @@ function collectUnreadMetaWarnings(manifest: Record<string, unknown>): string[] 
     .map((key) => `_meta: '${key}' is not read by this version of Appstrate and has no effect.`);
 }
 
+/**
+ * An agent selects no runtime tool unless it says so: one that does not reach `log` runs with an
+ * empty progress journal, a prompt asking it to log notwithstanding (#2125).
+ */
+function collectProgressLogWarnings(manifest: Record<string, unknown>): string[] {
+  if (selectsPlatformLog(parseManifestIntegrations(manifest))) return [];
+  return [
+    `integrations_configuration: the agent does not select the \`log\` tool of ${PLATFORM_INTEGRATION_ID}, ` +
+      "so its runs cannot report progress and their journal stays empty. Declare the integration " +
+      "and select `log` to let the user follow a run.",
+  ];
+}
+
 export function collectAgentImportWarnings(manifest: unknown): string[] {
   const agent = asAgentManifest(manifest);
   if (!agent) return [];
@@ -54,5 +71,6 @@ export function collectAgentImportWarnings(manifest: unknown): string[] {
   return [
     ...collectTimeoutWarnings(agent, getPlatformRunLimits()),
     ...collectUnreadMetaWarnings(agent),
+    ...collectProgressLogWarnings(agent),
   ];
 }

@@ -49,6 +49,7 @@ import { deedEntry, usePageSpaceDeed } from "../space-deed";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useSpacesFor } from "../../hooks/use-space-action";
 import { packagePermission } from "@appstrate/core/permissions";
+import { selectsPlatformLog } from "@appstrate/core/integration";
 import { TextSkeleton } from "../loading-skeletons";
 
 type CatalogItem = NonNullable<ReturnType<typeof usePackageList>["data"]>[number];
@@ -252,6 +253,14 @@ export function ResourceSection({
                                   ? "editor.dependencyMissingAcross"
                                   : "editor.dependencyMissing",
                             )}
+                          </span>
+                        ) : isPlatformEntry(entry) && !selectsPlatformLog(selectedEntries) ? (
+                          <span
+                            className="text-warning inline-flex items-center gap-1 text-xs"
+                            data-testid="platform-no-log"
+                          >
+                            <AlertTriangle className="size-3.5 shrink-0" />
+                            {t("editor.platformNoLog")}
                           </span>
                         ) : (
                           item?.description && (
