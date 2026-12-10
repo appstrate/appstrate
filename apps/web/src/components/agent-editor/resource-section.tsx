@@ -97,9 +97,10 @@ export function ResourceSection({
   const linkInSpace = useSpaceLink();
   const readSpace = (item: CatalogItem | undefined) =>
     spanning ? rowSpace(item?.space_ids, workingSpaceId) : undefined;
-  const writers = useSpacesFor({ permission: packagePermission(type, "write") });
+  const write = packagePermission(type, "write");
+  const writers = useSpacesFor({ permission: write });
   const [importSpaceId, setImportSpaceId] = useState<string | null>(null);
-  const importDeed = usePageSpaceDeed(writers.targets, setImportSpaceId);
+  const importDeed = usePageSpaceDeed(writers.targets, setImportSpaceId, [write]);
   const [picking, setPicking] = useState(false);
   const [toolsId, setToolsId] = useState<string | null>(null);
   const toolsEntry = selectedEntries.find((entry) => entry.id === toolsId);

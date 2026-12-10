@@ -176,7 +176,7 @@ test("a disabled agent opens from its direct URL with its administrator's overvi
     await expect(page.getByText(`Test Agent ${name}`, { exact: true }).first()).toBeVisible();
     await page.getByRole("tab", { name: "Vue d’ensemble" }).click();
     await expect(page.getByText("Dernier run", { exact: true }).first()).toBeVisible();
-    await expect(page.getByText(/Votre rôle permet de lancer cet agent/)).toHaveCount(0);
+    await expect(page.getByText(/Votre rôle \(.*\).* permet de lancer cet agent/)).toHaveCount(0);
   } finally {
     await ctx.close();
   }

@@ -23,6 +23,7 @@ import { RoleLimitNotice } from "../role-limit-notice";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useAdmittingSpaces, useOverviewMode } from "../../hooks/use-overview-mode";
 import { useSpacesFor } from "../../hooks/use-space-action";
+import { usePageSpace } from "../../hooks/use-page-space";
 import { useConfiguresPackage } from "../../hooks/use-org-package-settings";
 import {
   AGENT_DEFINITION_SECTIONS,
@@ -45,6 +46,11 @@ import {
   PackageCommonSection,
   type PackageVersionsProps,
 } from "../package-detail/package-common-section";
+
+/** What the schedules section, the one refusable section no `SECTION_PERMISSION` names, asks. */
+const SCHEDULES_READ = ["schedules:read"];
+/** What a definition section asks of the home's role. */
+const AGENT_WRITE = ["agents:write"];
 
 /** The editor sections, lazily: the editor weighs more than the page reading it. */
 const AgentDefinitionEditor = lazy(() =>
@@ -114,6 +120,11 @@ export function AgentSettingsView({
   // Write authority is the package's HOME space (`home_writable`), never the
   // space being browsed; nobody writes a system agent or a pinned version.
   const canEditDefinition = !!detail.home_writable && !isHistorical;
+  // In « Tous les espaces » a refused section names the page's space; its role is blamed only where
+  // it lacks the section's permission (`RoleLimitNotice`): a read-only placement refuses a setting
+  // its role may hold, since settings open among the agent's active spaces. Out of the mode, the
+  // working space's.
+  const pageSpace = usePageSpace();
   // Every section stays in the rail for every role; one the role does not open
   // is marked with a lock and its panel says why (`RoleLimitNotice`). Only a
   // section that does not apply to this agent at all leaves the rail.
@@ -151,18 +162,37 @@ export function AgentSettingsView({
       {({ active, file, href }) => {
         const permission = SECTION_PERMISSION[active];
         // In the mode, files and versions are read in the hidden working space: its role decides.
-        const refused =
-          !visible(active) ||
-          (overview && isPackageCommonSection(active) && !!permission && !can(permission));
+        const inHiddenSpace =
+          overview && isPackageCommonSection(active) && !!permission && !can(permission);
+        const refused = !visible(active) || inHiddenSpace;
         return refused ? (
           <div className="p-6">
-            <RoleLimitNotice>
-              {t(
-                isDefinitionSection(active)
-                  ? "detail.roleLimit.editDefinition"
-                  : "detail.roleLimit.section",
-              )}
-            </RoleLimitNotice>
+            {!isDefinitionSection(active) ? (
+              <RoleLimitNotice
+                refusal={{
+                  refusal: "agents:detail.roleLimit.section",
+                  needs: permission ? [permission] : SCHEDULES_READ,
+                  spaceId: !inHiddenSpace && pageSpace.on ? pageSpace.spaceId : undefined,
+                }}
+              />
+            ) : (
+              // The home's role is blamed only where the home is one of the reader's spaces and the
+              // role there does not write agents; a pinned version, a system agent or a home out of
+              // reach is not a role's.
+              <RoleLimitNotice
+                refusal={
+                  isHistorical
+                    ? undefined
+                    : {
+                        refusal: "agents:detail.roleLimit.editDefinition",
+                        needs: AGENT_WRITE,
+                        spaceId: detail.home_space_id,
+                      }
+                }
+              >
+                {t("detail.definitionReadOnly")}
+              </RoleLimitNotice>
+            )}
           </div>
         ) : isPackageCommonSection(active) ? (
           <PackageCommonSection

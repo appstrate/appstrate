@@ -19,9 +19,11 @@ const { CreationHandoffChoices } = await import("../creation-handoff-modal.tsx")
 const { ReviewStep } = await import("../integration-wizard/review-step.tsx");
 const { ToolsChoice, ToolsStep } = await import("../integration-wizard/tools-step.tsx");
 const { render } = await import("../../test/render.tsx");
+const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const i18nModule = await import("../../i18n.ts");
 const settingsFr = (await import("../../locales/fr/settings.json")).default;
 const agentsFr = (await import("../../locales/fr/agents.json")).default;
+const commonFr = (await import("../../locales/fr/common.json")).default;
 
 await i18nModule.i18nReady;
 await i18nModule.default.changeLanguage("fr");
@@ -295,5 +297,135 @@ describe("the tools step, resumed", () => {
     );
     expect(html).toContain(agentsFr["integrationWizard.tools.notWritable"]);
     expect(html).not.toContain("integration-wizard-publish");
+  });
+
+  it("names the reader's role in the home when that role cannot publish, with « Mon accès »", () => {
+    const home = {
+      ...testSpace("spc_a", ["integrations:read"], "Default"),
+      role: { preset_role: "operator", name: "operator" },
+    };
+    const html = renderInSpace(
+      <ToolsStep
+        packageId="@org/acme"
+        draft={
+          {
+            id: "@org/acme",
+            manifest: draft,
+            home_writable: false,
+            home_space_id: "spc_a",
+          } as unknown as Parameters<typeof ToolsStep>[0]["draft"]
+        }
+        version="1.1.0"
+        published
+      />,
+      { overview: false, queryClient: memberSpaceClient([home]) },
+    );
+    expect(html).toContain(
+      "Votre rôle (Opérateur) ne permet pas de publier cette intégration. Demandez à un administrateur de l'espace.",
+    );
+    expect(html).toContain('href="/org-settings/my-access?spaceRights=spc_a"');
+    expect(html).not.toContain(agentsFr["integrationWizard.tools.notWritable"]);
+  });
+});
+
+const { InactiveStep } = await import("../integration-wizard/inactive-step.tsx");
+const { ConnectStep } = await import("../integration-wizard/connect-step.tsx");
+
+/** The working space, where the reader is an Opérateur. */
+const OPERATOR_HERE = {
+  ...testSpace("spc_a", ["integrations:read"], "Default"),
+  role: { preset_role: "operator", name: "operator" },
+};
+
+describe("the inactive step, when the integration cannot be switched on", () => {
+  type Flow = Parameters<typeof InactiveStep>[0]["flow"];
+  const inactive = (flow: Partial<Flow>) =>
+    renderInSpace(
+      <InactiveStep
+        name="Acme"
+        flow={{
+          mayActivate: false,
+          loading: false,
+          refusal: null,
+          pending: false,
+          activate: noop,
+          dialog: null,
+          ...flow,
+        }}
+      />,
+      { overview: false, queryClient: memberSpaceClient([OPERATOR_HERE]) },
+    );
+
+  it("blames the role when the server's verdict is the activation grant", () => {
+    const html = inactive({ refusal: "activate" });
+    expect(html).toContain(
+      "Votre rôle (Opérateur) ne permet pas d’activer cette intégration. Demandez à un administrateur de l'espace.",
+    );
+  });
+
+  it("says the server's other verdict, naming no role: the package is not placed here", () => {
+    const html = inactive({ refusal: "notPlaced" });
+    expect(html).not.toContain("Votre rôle");
+    expect(html).toContain(commonFr["library.cannotShareHere"]);
+  });
+
+  it("holds a line while the verdict loads, never an empty section nor a refusal", () => {
+    const html = inactive({ loading: true });
+    expect(html).toContain('aria-busy="true"');
+    expect(html).not.toContain('role="note"');
+  });
+
+  it("says it cannot be switched on here when no verdict names why", () => {
+    expect(inactive({})).toContain(agentsFr["integrationWizard.inactive.cannotActivate"]);
+  });
+});
+
+describe("the connect step, when the role refuses", () => {
+  const detail = (status: string) =>
+    ({
+      manifest: { auths: { key: { type: "api_key" } } },
+      auths: [],
+      proxy_connection: { status, imposed: false },
+    }) as unknown as Parameters<typeof ConnectStep>[0]["detail"];
+  const connect = (status: string, space: object = OPERATOR_HERE) =>
+    renderInSpace(<ConnectStep packageId="@org/acme" detail={detail(status)} />, {
+      overview: false,
+      queryClient: memberSpaceClient([space]),
+    });
+
+  it("links « Mon accès » beside a blocker that is the role's", () => {
+    const html = connect("not_permitted");
+    expect(html).toContain(
+      "Votre rôle (Opérateur) ne permet pas de lire les outils du serveur avec votre compte. Demandez à un administrateur de l'espace.",
+    );
+    expect(html).toContain('href="/org-settings/my-access?spaceRights=spc_a"');
+  });
+
+  it("CONTROL: links nothing beside a blocker the role has no part in", () => {
+    expect(connect("proxy_closed")).not.toContain('href="/org-settings/my-access');
+  });
+
+  it("without the right to connect, says a member who may can finish the addition", () => {
+    const html = connect("ok");
+    expect(html).toContain(
+      "Votre rôle (Opérateur) ne permet pas de connecter un compte. Demandez à un administrateur de l'espace. Un membre qui le peut pourra connecter le sien et terminer cet ajout.",
+    );
+  });
+
+  it("keeps the blocker's own sentence where the role is not blamed: it holds the permission", () => {
+    const holding = {
+      ...OPERATOR_HERE,
+      permissions: ["integrations:read", "credential-proxy:call-own"],
+    };
+    const html = connect("not_permitted", holding);
+    expect(html).toContain(agentsFr["integrationWizard.connect.blocker.notPermittedGeneric"]);
+    expect(html).not.toContain("Indisponible");
+    expect(html).not.toContain('href="/org-settings/my-access');
+  });
+
+  it("keeps its own sentence, with no dangling last one, where no role is known", () => {
+    const html = connect("ok", { ...OPERATOR_HERE, role: null });
+    expect(html).toContain(agentsFr["integrationWizard.connect.noPermissionGeneric"]);
+    expect(html).not.toContain("Indisponible");
   });
 });

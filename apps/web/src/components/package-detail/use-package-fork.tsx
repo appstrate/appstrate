@@ -15,8 +15,9 @@ import { usePageSpaceDeed } from "../space-deed";
  */
 export function usePackageFork(packageId: string, type: PackageType) {
   const [spaceId, setSpaceId] = useState<string | null>(null);
-  const writers = useSpacesFor({ permission: packagePermission(type, "write") });
-  const deed = usePageSpaceDeed(writers.targets, setSpaceId);
+  const write = packagePermission(type, "write");
+  const writers = useSpacesFor({ permission: write });
+  const deed = usePageSpaceDeed(writers.targets, setSpaceId, [write]);
   const modal = spaceId ? (
     <ForkPackageModal
       spaceId={spaceId}

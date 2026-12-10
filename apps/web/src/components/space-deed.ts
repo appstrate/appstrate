@@ -8,6 +8,7 @@
 
 import type { MenuAction, SpaceChoiceMenu } from "../lib/menu-action";
 import { usePageSpace } from "../hooks/use-page-space";
+import { usePageSpaceReason } from "../hooks/use-role-refusal";
 import type { useSpaceAction } from "../hooks/use-space-action";
 
 type ChoiceSpace = SpaceChoiceMenu["spaces"][number];
@@ -40,22 +41,36 @@ export function deedOfAction(
   };
 }
 
-/** A deed acting on a named space without entering it, among `spaces`: the page's, in the mode. */
+/**
+ * A deed acting on a named space without entering it, among `spaces`: the page's, in the mode.
+ * `permissions`, all of which `spaces` were drawn on: a page's space lacking one, and holding the
+ * deed's object when `among` (the spaces holding it) is given, is refused by the role, and its
+ * reason names the first missing; any other cause keeps « Indisponible dans … ».
+ */
 export function usePageSpaceDeed(
   spaces: readonly ChoiceSpace[],
   act: (spaceId: string) => void,
+  permissions: readonly string[],
+  among?: readonly string[],
 ): SpaceDeed {
   const page = usePageSpace();
+  const target = spaces.find((space) => space.id === page.spaceId);
+  const permission = permissions.find((needed) => !page.space?.permissions.includes(needed));
+  const reason = usePageSpaceReason(
+    page,
+    page.on && spaces.length > 0 && !target,
+    permission ? { permission } : undefined,
+    among,
+  );
   if (!page.on) {
     const [only] = spaces;
     return only ? { offered: true, onSelect: () => act(only.id) } : { offered: false };
   }
   if (spaces.length === 0) return { offered: false };
-  const target = spaces.find((space) => space.id === page.spaceId);
   return {
     offered: true,
     disabled: !target,
-    reason: target ? undefined : page.unavailable,
+    reason,
     onSelect: target ? () => act(target.id) : undefined,
   };
 }

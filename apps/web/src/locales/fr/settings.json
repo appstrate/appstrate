@@ -1838,5 +1838,17 @@
   "reach.summary.teams_one": "{{count}} espace d'équipe",
   "reach.summary.teams_other": "{{count}} espaces d'équipe",
   "reach.summary.eachSpace": "Chaque espace l'active",
-  "reach.summary.homeOnly": "Son espace seulement"
+  "reach.summary.homeOnly": "Son espace seulement",
+  "myAccess.tabTitle": "Mon accès",
+  "myAccess.askSpaceAdmin": "Pour obtenir davantage, demandez à un administrateur de l'espace.",
+  "myAccess.personalRoleSetByOrg": "Ce rôle est fixé par l'organisation : demandez à un administrateur de l'organisation.",
+  "myAccess.personalAdminRoleSetByOrg": "Ce rôle est fixé par l'organisation.",
+  "myAccess.fromOrgRole": "Ce rôle vous vient de votre rôle dans l'organisation.",
+  "myAccess.orgRoleTitle": "Votre rôle dans l'organisation",
+  "myAccess.spacesTitle": "Vos rôles dans les espaces",
+  "myAccess.spacesHint": "Choisissez un espace pour voir le détail de vos droits.",
+  "myAccess.openRights": "Voir vos droits dans {{space}}",
+  "myAccess.noSpaces": "Vous n'êtes membre d'aucun espace.",
+  "myAccess.permissionsTitle": "Vos droits dans {{space}}",
+  "myAccess.permissionsLabel": "Vos permissions dans cet espace"
 }

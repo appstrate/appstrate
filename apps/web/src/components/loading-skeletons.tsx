@@ -567,9 +567,9 @@ function ToolbarBlocks({
 
 /**
  * `DataTable`'s head and rows: in its own card on a page, frameless (the head ruled above and
- * below) on an integrated surface.
+ * below) on an integrated surface. `twoLine`: rows that carry a name over a description.
  */
-function TableBlocks({ framed }: { framed: boolean }) {
+function TableBlocks({ framed, twoLine = false }: { framed: boolean; twoLine?: boolean }) {
   const body = (
     <>
       <div
@@ -584,7 +584,8 @@ function TableBlocks({ framed }: { framed: boolean }) {
         <div
           key={i}
           className={cn(
-            "border-border/60 flex h-12 items-center border-b px-3",
+            "border-border/60 flex items-center border-b px-3",
+            twoLine ? "h-16" : "h-12",
             framed && "last:border-b-0",
           )}
         >
@@ -767,6 +768,38 @@ export function SettingsTableSkeleton({
       ) : (
         <TableBlocks framed={false} />
       )}
+    </Waiting>
+  );
+}
+
+/** Settings › Mon accès: the organization role, then the table of the role in each space. */
+export function MyAccessSkeleton() {
+  const heading = <SkeletonLine className="mb-4 w-48 text-base font-semibold" />;
+  const name = <SkeletonLine className="w-32 text-sm" />;
+  const sentence = <SkeletonLine className="mt-1 w-full max-w-2xl text-sm leading-relaxed" />;
+  return (
+    <Waiting>
+      <div className="mb-8">
+        {heading}
+        {name}
+        {sentence}
+      </div>
+      <div className="mb-8">
+        <div className="mb-4">
+          <SkeletonLine className="w-48 text-base font-semibold" />
+          {sentence}
+        </div>
+        <TableBlocks framed={false} twoLine />
+      </div>
+    </Waiting>
+  );
+}
+
+/** « Mon accès »'s permission matrix, in a space's rights modal, while its vocabulary loads. */
+export function PermissionMatrixSkeleton() {
+  return (
+    <Waiting>
+      <TableBlocks framed />
     </Waiting>
   );
 }

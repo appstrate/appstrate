@@ -1838,5 +1838,17 @@
   "reach.summary.teams_one": "{{count}} team space",
   "reach.summary.teams_other": "{{count}} team spaces",
   "reach.summary.eachSpace": "Each space switches it on",
-  "reach.summary.homeOnly": "Its space only"
+  "reach.summary.homeOnly": "Its space only",
+  "myAccess.tabTitle": "My access",
+  "myAccess.askSpaceAdmin": "To get more, ask an administrator of the space.",
+  "myAccess.personalRoleSetByOrg": "This role is set by the organization: ask an administrator of the organization.",
+  "myAccess.personalAdminRoleSetByOrg": "This role is set by the organization.",
+  "myAccess.fromOrgRole": "This role comes from your role in the organization.",
+  "myAccess.orgRoleTitle": "Your role in the organization",
+  "myAccess.spacesTitle": "Your roles in the spaces",
+  "myAccess.spacesHint": "Choose a space to see the details of your rights.",
+  "myAccess.openRights": "See your rights in {{space}}",
+  "myAccess.noSpaces": "You are not a member of any space.",
+  "myAccess.permissionsTitle": "Your rights in {{space}}",
+  "myAccess.permissionsLabel": "Your permissions in this space"
 }

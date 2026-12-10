@@ -41,6 +41,7 @@ import {
   PackageDetailSkeleton,
   RunDetailSkeleton,
   ModelsPageSkeleton,
+  MyAccessSkeleton,
   ScheduleDetailSkeleton,
   SettingsSkeleton,
   SettingsTableSkeleton,
@@ -59,6 +60,7 @@ import { useOverviewRules } from "./hooks/use-overview-mode";
 import { useHome, useStudioReach } from "./hooks/use-can-reach";
 import { NotFoundPage, RouteGate } from "./components/route-gate";
 import { routeOf } from "./lib/route-match";
+import { MY_ACCESS_PATH } from "./lib/role-refusal";
 import {
   sidebarWidthCss,
   useChatSidebarStore,
@@ -191,6 +193,10 @@ const OrgSettingsSpacesPage = lazyPage(
   () => import("./pages/org-settings/spaces"),
   "OrgSettingsSpacesPage",
 );
+const OrgSettingsMyAccessPage = lazyPage(
+  () => import("./pages/org-settings/my-access"),
+  "OrgSettingsMyAccessPage",
+);
 const WorkspaceSettingsGeneralPage = chunkComponent(
   workspaceSettingsGeneralChunk,
   (m) => m.WorkspaceSettingsGeneralPage,
@@ -320,6 +326,7 @@ const PAGES: Record<RoutePath, ReactNode> = {
   "/org-settings/oauth": <OrgSettingsOAuthPage />,
   "/org-settings/access-grants": <OrgSettingsAccessGrantsPage />,
   "/org-settings/billing": <OrgSettingsBillingPage />,
+  [MY_ACCESS_PATH]: <OrgSettingsMyAccessPage />,
   // Workspace settings are scoped by `X-Space-Id`, except webhooks, which also manages the org's own (`org-webhooks:read`).
   "/workspace-settings": <Outlet />,
   "/workspace-settings/general": <WorkspaceSettingsGeneralPage />,
@@ -400,6 +407,7 @@ function skeletonOf(path: RoutePath): ReactNode {
   if (path === "/dashboard") return <DashboardSkeleton />;
   if (path === "/org-settings/models") return <ModelsPageSkeleton />;
   if (path === "/preferences/models") return <ModelsPageSkeleton withDefault={false} />;
+  if (path === MY_ACCESS_PATH) return <MyAccessSkeleton />;
   if (inLayout(path)) return <SettingsSkeleton />;
   if (isOverlayPath(path)) return <OverlayPanelSkeleton list />;
   if (path === "/chat/:conversationId") return <ChatConversationSkeleton />;

@@ -11,6 +11,9 @@ import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { StructuredOutput } from "@appstrate/ui/components/structured-output";
 import { useFile, useFilesPaged, type FileDto } from "../../hooks/use-files";
 import { usePermissions } from "../../hooks/use-permissions";
+import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { useRoleRefusal } from "../../hooks/use-role-refusal";
+import { FILES_READ, roleRefusalText } from "../../lib/role-refusal";
 import { usePackageDetail } from "../../hooks/use-packages";
 import { classifyRunResults } from "../../lib/run-results";
 import { AgentDetailSplit } from "../agent-detail/agent-detail-split";
@@ -104,6 +107,7 @@ export function RunResultsContent({
   filesDenied: boolean;
 }) {
   const { t } = useTranslation("agents");
+  const filesRefusal = useRoleRefusal(useCurrentSpaceId(), FILES_READ, filesDenied);
   const [requestedSection, setRequestedSection] = useState<ResultsSectionId>("production");
   // The labels of the structured output: an inline run carries its manifest,
   // an agent run reads its package (the same query the page already made, so
@@ -216,7 +220,9 @@ export function RunResultsContent({
             isLoading={isLoading}
             error={error}
             empty={{
-              message: filesDenied ? t("run.noAccess", { ns: "files" }) : t("run.resultsNoFiles"),
+              message: filesDenied
+                ? roleRefusalText(t, "files:run.noAccess", filesRefusal)
+                : t("run.resultsNoFiles"),
               compact: true,
             }}
             footer={
