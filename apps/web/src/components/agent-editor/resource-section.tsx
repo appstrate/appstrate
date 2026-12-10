@@ -254,7 +254,7 @@ export function ResourceSection({
                                   : "editor.dependencyMissing",
                             )}
                           </span>
-                        ) : isPlatformEntry(entry) && !selectsPlatformLog(selectedEntries) ? (
+                        ) : isPlatformEntry(entry) && !selectsPlatformLog([entry]) ? (
                           <span
                             className="text-warning inline-flex items-center gap-1 text-xs"
                             data-testid="platform-no-log"

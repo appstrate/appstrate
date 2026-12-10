@@ -78,7 +78,7 @@ export function retryLaunch(
 
 export interface LaunchRefusal {
   errors: MissingIntegrationFieldError[];
-  /** The 409's `version_ref` — an omitted `?version=` launches what readiness would not read. */
+  /** The refused version (the 409's `version_ref`, or the one the page reads readiness for). */
   version: string | undefined;
 }
 

@@ -159,7 +159,7 @@ export function useRunLauncher(packageId: string) {
         resume.current = next;
       } else {
         resume.current = null;
-        replay.current = next;
+        replay.current = retryLaunch(next, known.errors);
       }
       raise(known, true);
     },

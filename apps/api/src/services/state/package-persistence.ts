@@ -222,7 +222,7 @@ export async function upsertPinned(
           and(
             eq(packagePersistence.packageId, packageId),
             eq(packagePersistence.spaceId, spaceId),
-            sql`${packagePersistence.key} IS NOT NULL`,
+            // `<>` excludes the null-key archive rows too.
             ne(packagePersistence.key, CHECKPOINT_KEY),
             buildScopeFilter(scope),
           ),

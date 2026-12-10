@@ -131,7 +131,8 @@ describe("useRunLauncher — a refusal known before the launch", () => {
     await settled();
     launch.retry();
     await settled();
-    expect(sentPicks()).toEqual([{ [CRM]: ["c_out"], [MAIL]: ["c_m"] }, { [MAIL]: ["c_m"] }]);
+    // The answer is the modal's pin, never the launch's own pick for the refused integration.
+    expect(sentPicks()).toEqual([{ [MAIL]: ["c_m"] }, { [MAIL]: ["c_m"] }]);
   });
 
   it("carries on with the step before the launch (the input form) instead of posting", async () => {
