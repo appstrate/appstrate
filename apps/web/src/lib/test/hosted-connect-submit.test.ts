@@ -262,6 +262,25 @@ describe("hostedConnectFailure", () => {
     });
   });
 
+  // Issue #2109: the portal names these refusals by their own sentence, in both languages.
+  it.each([
+    ["authorization_server_pkce_unsupported", 403],
+    ["authorization_server_unreachable", 503],
+  ] as const)("names %s, not the generic not-ready sentence", async (code, status) => {
+    const err = await refusal(status, code, { connect_session_ended: true });
+    try {
+      for (const lng of ["fr", "en"]) {
+        await i18n.changeLanguage(lng);
+        const failure = hostedConnectFailure(err, {});
+        expect(failure).toEqual({ kind: "ended", message: i18n.t(`apiError.${code}`) });
+        expect(failure.message).not.toBe(i18n.t("apiError.connection_not_ready"));
+        expect(failure.message).not.toContain("English server detail");
+      }
+    } finally {
+      await i18n.changeLanguage("fr");
+    }
+  });
+
   it("offers the form again when the session survives", async () => {
     const err = await refusal(400, "login_rejected", {});
     expect(hostedConnectFailure(err, {})).toEqual({

@@ -12,7 +12,7 @@
  * OAuth dispatch internals are covered by the existing `/connect/oauth2` tests;
  * here we assert only that mint works for an oauth2 auth.
  */
-import { describe, it, expect, beforeEach, beforeAll, afterAll } from "bun:test";
+import { describe, it, expect, beforeEach, beforeAll, afterAll, spyOn } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll, db } from "../../helpers/db.ts";
 import {
@@ -37,6 +37,7 @@ import {
   buildConnectUrl,
   connectClaimsFor,
 } from "../../../src/services/connect/connect-session.ts";
+import { OAuth2Strategy } from "../../../src/services/connect/oauth2-strategy.ts";
 import { generateOpenSshEd25519PrivateKey } from "../../../src/lib/openssh-key.ts";
 import {
   _setSystemPackagesForTesting,
@@ -473,11 +474,14 @@ describe("hosted connect portal — oauth2 dispatch without a client (issues #12
   it("keeps the auto-provisioning failure's own prose off a remote MCP popup", async () => {
     await seedIntegration(ctx.orgId, remoteMcpManifest("@myorg/remote-mcp"));
     const token = await mintSession(ctx, "@myorg/remote-mcp", "oauth");
-    // Its `.invalid` authorization server does not answer: an outage, not a refusal (502).
+    // Its `.invalid` authorization server does not answer: an outage, named as such (issue #2109).
     const res = await startConnect(token);
-    expect(res.status).toBe(502);
+    expect(res.status).toBe(503);
     const html = await res.text();
-    expect(html).toContain("Could not start the connection");
+    expect(html).toContain("authorization server is not answering");
+    // The attempt spent the link: never "try again" with it.
+    expect(html).toContain("This link is used up");
+    expect(html).not.toContain("try again");
     // This `detail` embeds the authorization server's OWN message verbatim
     // (the provisioning refusal renders the failing step's reason as-is), so
     // it is upstream-controlled text on a session-less page. Log only.
@@ -494,11 +498,34 @@ describe("hosted connect portal — oauth2 dispatch without a client (issues #12
     // that on every click, for its whole TTL, on a route with no session.
     await seedIntegration(ctx.orgId, remoteMcpManifest("@myorg/remote-mcp"));
     const token = await mintSession(ctx, "@myorg/remote-mcp", "oauth");
-    expect((await startConnect(token)).status).toBe(502);
+    expect((await startConnect(token)).status).toBe(503);
 
     const again = await startConnect(token);
     expect(again.status).toBe(410);
     expect(await again.text()).toContain("already been used");
+  });
+
+  it("says a link spent by an upstream failure is used up, never to try again (issue #2109)", async () => {
+    await app.request("/api/integrations/@myorg/gsuite/auths/google/oauth-clients", {
+      method: "POST",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({ client_id: "abc", client_secret: "shh" }),
+    });
+    const begin = spyOn(OAuth2Strategy.prototype, "begin").mockImplementationOnce(async () => {
+      throw new Error("upstream reset");
+    });
+    try {
+      const token = await mintSession(ctx, "@myorg/gsuite", "google");
+      const res = await startConnect(token);
+      expect(res.status).toBe(502);
+      const html = await res.text();
+      expect(html).toContain("This link is used up");
+      expect(html).not.toContain("try again");
+      // …and it is: the next click is the spent-link page.
+      expect((await startConnect(token)).status).toBe(410);
+    } finally {
+      begin.mockRestore();
+    }
   });
 
   it("never names the row or the env var when a client_secret cannot be decrypted", async () => {

@@ -2823,7 +2823,7 @@ export const integrationsPaths = {
         },
         "403": {
           description:
-            "The auth's OAuth client cannot be used (its secret cannot be decrypted) or its authorization server's client could not be provisioned (HTML error page); the operator-facing detail stays on the server log.",
+            "The auth's OAuth client cannot be used (its secret cannot be decrypted) or its authorization server's client could not be provisioned (HTML error page); the operator-facing detail stays on the server log. An authorization server that does not advertise PKCE S256 (`authorization_server_pkce_unsupported`) is named on the page.",
           content: htmlErrorPage,
         },
         "409": {
@@ -2843,7 +2843,12 @@ export const integrationsPaths = {
         },
         "502": {
           description:
-            "Upstream provider failed to start the connection — transient (HTML error page). The link is burned; re-mint to retry.",
+            "Upstream provider failed to start the connection (HTML error page). The link is burned: the page says so and asks for a new connection link, never to try again.",
+          content: htmlErrorPage,
+        },
+        "503": {
+          description:
+            "The authorization server did not answer (`authorization_server_unreachable`), named on the HTML error page. The link stays reusable, except on an auth that auto-provisions its client (DCR), where the page says it is used up.",
           content: htmlErrorPage,
         },
       },
@@ -2996,7 +3001,7 @@ export const integrationsPaths = {
         },
         "403": {
           description:
-            "oauth2: the authorization server's client could not be provisioned or is refused (`connection_not_ready`); the detail is generic, the operator-facing reason stays on the server log. " +
+            "oauth2: the authorization server's client could not be provisioned or is refused (`connection_not_ready`); the detail is generic, the operator-facing reason stays on the server log. An authorization server that does not advertise PKCE S256 keeps its own code, `authorization_server_pkce_unsupported`. " +
             CONNECT_LOGIN_403,
           content: hostedSubmitProblemJson,
         },
@@ -3013,6 +3018,10 @@ export const integrationsPaths = {
         },
         "429": { $ref: "#/components/responses/RateLimited" },
         ...connectRunResponses,
+        "503": {
+          ...connectRunResponses["503"],
+          description: `oauth2: the authorization server did not answer (\`authorization_server_unreachable\`); the page session ends on an auth that auto-provisions its client (DCR), with \`connect_session_ended: true\`. ${connectRunResponses["503"].description}`,
+        },
       },
     },
   },

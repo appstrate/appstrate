@@ -929,9 +929,29 @@ function connectScopes(
   return [...new Set([...baseline, ...(requested ?? []), ...(target?.scopesGranted ?? [])])];
 }
 
+/**
+ * The authorization-server refusals a hosted-connect page names, with their reader-facing sentence:
+ * the user can act on them, and the dashboard words them by code. Every other refusal's detail names
+ * operator artefacts, so it stays generic.
+ */
+const NAMED_CONNECT_REFUSALS: ReadonlyMap<string, string> = new Map([
+  [
+    "authorization_server_pkce_unsupported",
+    "This integration's authorization server does not support PKCE (S256), so the connection is refused.",
+  ],
+  [
+    "authorization_server_unreachable",
+    "This integration's authorization server is not answering right now.",
+  ],
+]);
+
+/** Said wherever a hosted-connect link was spent by a failed attempt. */
+const SPENT_LINK =
+  "This link is used up: request a new connection link from the app or the conversation.";
+
 type HostedOAuthBegin =
   | { redirectUrl: string }
-  /** A client-side refusal; `reusable` when it provably preceded any egress. */
+  /** A client-side or a named refusal; `reusable` when it provably preceded any egress. */
   | { refused: ApiError; reusable: boolean }
   /** The connection named at the mint is gone or out of the actor's reach: 404, as the write is. */
   | { connectionGone: true }
@@ -990,7 +1010,10 @@ async function beginHostedOAuth(
     );
     return { redirectUrl: result.redirectUrl };
   } catch (err) {
-    if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+    if (
+      err instanceof ApiError &&
+      ((err.status >= 400 && err.status < 500) || NAMED_CONNECT_REFUSALS.has(err.code))
+    ) {
       // The detail names operator artefacts: logged, never rendered.
       logger.warn("Hosted connect OAuth begin refused", {
         status: err.status,
@@ -1788,14 +1811,16 @@ export function createIntegrationsRouter() {
         );
       }
       if ("refused" in begun) {
-        // Rendered generically, with the refusal's own status.
+        // Named when the user can act on it, else generic; with the refusal's own status.
         if (begun.reusable) await releaseJti(claims.jti);
-        const retry = begun.reusable ? "open this link again" : "request a new connection link";
+        const named = NAMED_CONNECT_REFUSALS.get(begun.refused.code);
+        const message = named
+          ? `${named} ${begun.reusable ? "This link can be opened again." : SPENT_LINK}`
+          : `This integration is not ready to be connected. Ask an administrator to finish setting it up, then ${
+              begun.reusable ? "open this link again" : "request a new connection link"
+            }.`;
         return c.html(
-          popupHtmlError(
-            `This integration is not ready to be connected. Ask an administrator to finish setting it up, then ${retry}.`,
-            completionDetail,
-          ),
+          popupHtmlError(message, completionDetail),
           begun.refused.status as ContentfulStatusCode,
         );
       }
@@ -1803,7 +1828,10 @@ export function createIntegrationsRouter() {
       // Otherwise the flow may have gone half way, and the burn stops a replay re-entering it.
       if (begun.beforeEgress) await releaseJti(claims.jti);
       return c.html(
-        popupHtmlError("Could not start the connection. Please try again.", completionDetail),
+        popupHtmlError(
+          `Could not start the connection. ${begun.beforeEgress ? "Please try again." : SPENT_LINK}`,
+          completionDetail,
+        ),
         begun.beforeEgress ? 500 : 502,
       );
     }
@@ -1911,15 +1939,19 @@ export function createIntegrationsRouter() {
         const reusable = "refused" in begun ? begun.reusable : begun.beforeEgress;
         if (reusable) await releaseJti(claims.jti);
         if ("refused" in begun) {
-          const notReady = new ApiError({
-            status: begun.refused.status,
-            code: "connection_not_ready",
-            title: "Connection Not Ready",
-            detail: `This integration is not ready to be connected. Ask an administrator to finish setting it up, then ${
-              reusable ? "submit this form again" : "request a new connection link"
-            }.`,
-          });
-          throw reusable ? notReady : endConnectSession(c, notReady);
+          const { code, title, status } = begun.refused;
+          const named = NAMED_CONNECT_REFUSALS.get(code);
+          const refusal = named
+            ? new ApiError({ status, code, title, detail: named })
+            : new ApiError({
+                status,
+                code: "connection_not_ready",
+                title: "Connection Not Ready",
+                detail: `This integration is not ready to be connected. Ask an administrator to finish setting it up, then ${
+                  reusable ? "submit this form again" : "request a new connection link"
+                }.`,
+              });
+          throw reusable ? refusal : endConnectSession(c, refusal);
         }
         if (begun.beforeEgress) throw internalError();
         throw endConnectSession(
