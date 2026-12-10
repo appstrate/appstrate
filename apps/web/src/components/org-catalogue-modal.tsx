@@ -61,12 +61,10 @@ import {
   audienceActivation,
   catalogueAdd,
   catalogueOpenPage,
-  mayOpenAudience,
   type AddedThroughAudience,
 } from "../lib/catalogue-gates";
 import { isSpaceEnterable } from "../lib/space-lists";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
-import { useAudienceSpaceIds } from "../hooks/use-reach-space-targets";
 import {
   cataloguePlacement,
   detailSpace,
@@ -141,7 +139,6 @@ export function OrgCatalogueModal({
   const spaceId = useHereSpaceId();
   const { currentOrg } = useOrg();
   const { data: library, isLoading, error } = useCatalogueLibrary();
-  const audienceSpaces = useAudienceSpaceIds();
   const activate = useSetPackageActive();
   const list = useListParams(["state", "origin", "source"]);
   // Découvrir is BROWSING (cards); Par espace is the MAP (a read-only table of per-space state, a
@@ -298,12 +295,13 @@ export function OrgCatalogueModal({
   const [closures, setClosures] = useState<Closure[]>([]);
   const closure = closures[0];
   const nextClosure = () => setClosures((queue) => queue.slice(1));
-  // « Accès » on the package the URL names, of any kind, when it is the reader's to open.
+  // « Accès » on the package the URL names, of any kind, when it is the reader's to open: the same
+  // verdict as its menu entry (an access, a switch or the owner to decide).
   const access = useUrlModalTarget(
     ACCESS_PARAM,
     library
-      ? CATALOGUE_KINDS.flatMap((kind) => library.packages[kind]).filter((row) =>
-          mayOpenAudience(row, audienceSpaces),
+      ? CATALOGUE_KINDS.flatMap((kind) => library.packages[kind]).filter(
+          (row) => deedsOfRow(row).audience,
         )
       : undefined,
   );
@@ -405,9 +403,7 @@ export function OrgCatalogueModal({
             if (addOf(row) === "audience") openAccess(item.id, spaceId);
             else void onSetActive(row, spaceId, true);
           }}
-          onOpenAudience={
-            mayOpenAudience(item, audienceSpaces) ? () => openAccess(item.id) : undefined
-          }
+          onOpenAudience={deedsOfRow(item).audience ? () => openAccess(item.id) : undefined}
         />
       ),
       meta: (
