@@ -8,8 +8,8 @@
  * readable by any network intermediary (corporate egress proxy, captive
  * portal, compromised Wi-Fi AP) — replay is immediate account takeover.
  *
- * Default policy: refuse. Loopback (localhost / 127.0.0.1 / ::1) is
- * always allowed because the packet never leaves the host. Explicit
+ * Default policy: refuse. Loopback (localhost / *.localhost / 127.0.0.1 /
+ * ::1) is always allowed because the packet never leaves the host. Explicit
  * opt-in via `APPSTRATE_INSECURE=1` (settable by `appstrate --insecure`)
  * covers lab setups that terminate TLS at a reverse proxy on a trusted
  * LAN segment.
@@ -87,6 +87,11 @@ export function normalizeInstance(url: string): string {
 
 function isLoopback(hostname: string): boolean {
   if (LOOPBACK_STATIC_HOSTS.has(hostname)) return true;
+  // RFC 6761 §6.3 reserves every `*.localhost` name for loopback: the
+  // per-instance dev hostnames (`http://<name>.localhost:<port>`) that
+  // keep cookies apart across local instances. `URL.hostname` is already
+  // lowercased, so `localhost.example.com` cannot match.
+  if (hostname.endsWith(".localhost")) return true;
   // IPv6 literals arrive from `URL.hostname` wrapped in `[…]`. The parser
   // also *canonicalizes* them: `[::ffff:127.0.0.1]` becomes
   // `[::ffff:7f00:1]` (hex-compressed IPv4-mapped IPv6), and
