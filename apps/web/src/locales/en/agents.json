@@ -839,8 +839,6 @@
   "schedule.connectionOverrides.choiceTitle": "Choose the {{integration}} connection for {{actor}}",
   "schedule.connectionOverrides.choiceBody_one": "{{actor}} can use one {{integration}} connection, shared by another member. A schedule starts on its own: it cannot ask you to confirm it at run time.",
   "schedule.connectionOverrides.choiceBody_other": "{{actor}} has several {{integration}} connections. A schedule starts on its own: it cannot ask which one to use at run time.",
-  "schedule.connectionOverrides.noCandidateTitle": "{{actor}} must choose their {{integration}} connection",
-  "schedule.connectionOverrides.noCandidateBody": "No {{integration}} connection you can choose for {{actor}}: that identity must pick its own on the agent page, or an admin must pin one.",
   "schedule.connectionOverrides.actorFallback": "this identity",
   "schedule.connectionOverrides.inheritActor": "That identity's usual resolution, at each run",
   "schedule.connectionOverrides.unavailable": "The chosen connection is no longer reachable for this identity: remove this choice, then save.",

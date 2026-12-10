@@ -185,11 +185,8 @@ export async function withScheduleFallback(params: {
  * rest stay failed runs at the tick); non-throwing, so no `onRunConnectionMissing` fires for a run
  * nobody launched. Worded for whoever writes ({@link scheduleWriteFor}).
  *
- * A writer for another member must not learn how many connections the actor holds, so an open
- * choice (the actor owns one serving connection or more) is never refused to them, as owning none
- * (`not_connected`) is not, and their warnings are `null`. The choice stays the actor's (a pin of
- * their own): a fire binds their one connection by fallback, and one meeting several disables the
- * schedule.
+ * A writer for another member must not learn how many connections the actor holds: an open choice
+ * is never refused to them and their warnings are `null`; the choice stays the actor's.
  */
 export async function assertScheduleConnectionsChosen(params: {
   /** The agent at the version the schedule fires (`version_override` resolved). */

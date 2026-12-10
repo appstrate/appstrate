@@ -77,25 +77,17 @@ function ChoiceRequest({
   const { t } = useTranslation(["agents"]);
   const integration = useIntegrationName(choice.integrationId);
   const actor = actorName ?? t("schedule.connectionOverrides.actorFallback");
-  const hasCandidates = choice.candidates.length > 0;
   return (
-    <Alert
-      variant={hasCandidates ? "info" : "warning"}
-      data-testid={`schedule-connection-request-${choice.integrationId}`}
-    >
+    <Alert variant="info" data-testid={`schedule-connection-request-${choice.integrationId}`}>
       <AlertTitle>
-        {hasCandidates
-          ? t("schedule.connectionOverrides.choiceTitle", { integration, actor })
-          : t("schedule.connectionOverrides.noCandidateTitle", { integration, actor })}
+        {t("schedule.connectionOverrides.choiceTitle", { integration, actor })}
       </AlertTitle>
       <AlertDescription>
-        {hasCandidates
-          ? t("schedule.connectionOverrides.choiceBody", {
-              integration,
-              actor,
-              count: choice.candidates.length,
-            })
-          : t("schedule.connectionOverrides.noCandidateBody", { integration, actor })}
+        {t("schedule.connectionOverrides.choiceBody", {
+          integration,
+          actor,
+          count: choice.candidates.length,
+        })}
       </AlertDescription>
     </Alert>
   );

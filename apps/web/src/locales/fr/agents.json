@@ -839,8 +839,6 @@
   "schedule.connectionOverrides.choiceTitle": "Choisissez la connexion {{integration}} pour {{actor}}",
   "schedule.connectionOverrides.choiceBody_one": "{{actor}} peut utiliser une connexion {{integration}} partagée par un autre membre. Une planification se lance seule : elle ne peut pas demander à la confirmer au moment de l'exécution.",
   "schedule.connectionOverrides.choiceBody_other": "{{actor}} a plusieurs connexions {{integration}}. Une planification se lance seule : elle ne peut pas demander laquelle utiliser au moment de l'exécution.",
-  "schedule.connectionOverrides.noCandidateTitle": "{{actor}} doit choisir sa connexion {{integration}}",
-  "schedule.connectionOverrides.noCandidateBody": "Aucune connexion {{integration}} que vous puissiez choisir pour {{actor}} : cette identité doit choisir la sienne sur la page de l'agent, ou un administrateur doit en épingler une.",
   "schedule.connectionOverrides.actorFallback": "cette identité",
   "schedule.connectionOverrides.inheritActor": "La résolution habituelle de cette identité, à chaque exécution",
   "schedule.connectionOverrides.unavailable": "La connexion choisie n'est plus accessible à cette identité : retirez ce choix puis enregistrez.",

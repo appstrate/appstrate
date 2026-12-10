@@ -123,12 +123,8 @@ ENV NODE_ENV=production
 #   - curl             agent-side HTTP helper (referenced in platform prompt)
 #   - ca-certificates  TLS trust store for outbound LLM / provider calls
 #   - python3, py3-pip tool compatibility for Python-based agent tools
-#   - poppler-utils    `pdftotext` (+ `pdfinfo`, `pdftoppm`, `pdfimages`):
-#                      native PDF text extraction that keeps words and
-#                      layout intact where pure-Python readers letter-space
-#                      or split them. A C binary — no `pip install` can
-#                      provide it, and the unprivileged `pi` user cannot
-#                      `apk add` at run time, so it has to be baked (#1653)
+#   - poppler-utils    `pdftotext` & co: PDF text extraction the `pi` user
+#                      cannot install at run time (no root)
 #
 # Python isolation via virtualenv (/opt/agent-venv on PATH). Solves three
 # overlapping problems in one move:
