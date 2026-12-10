@@ -152,7 +152,9 @@ export function ClientAccessForm({
             value: reachMode(draft),
             onChange: (mode) => onDraftChange(accessAfterMode(draft, stored, mode, teamSpaceIds)),
             // No home to fall back on: the client serves no space of its own.
-            own: noHome ? undefined : { label: homeOnlyText(t, homeSpace ?? null) },
+            own: noHome
+              ? undefined
+              : { label: homeOnlyText(t, homeSpace ?? null), space: homeSpace ?? undefined },
             allHelp: t(
               configuresOrg
                 ? "integration.clients.accessDialog.allTeamsSummary"

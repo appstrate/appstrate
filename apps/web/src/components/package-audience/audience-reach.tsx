@@ -141,6 +141,7 @@ export function AudienceReach({
               own: plan.ownShown
                 ? {
                     label: homeOnlyText(t, home ?? null),
+                    space: home,
                     blocked: stuck ? t("reach.mode.ownBlocked") : undefined,
                   }
                 : undefined,

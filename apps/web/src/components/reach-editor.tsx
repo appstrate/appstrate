@@ -16,7 +16,7 @@ import { Input } from "@appstrate/ui/components/input";
 import { RadioGroup, RadioGroupItem } from "@appstrate/ui/components/radio-group";
 import { CheckboxField } from "./app-ui/checkbox-field";
 import { TextSkeleton } from "./loading-skeletons";
-import { SpaceName } from "./space-name";
+import { SpaceName, SpaceTile, SpaceTileStack, type SpaceListed } from "./space-name";
 import { spaceLabel } from "../lib/space-label";
 import { isListedSpace, type TeamSpace } from "../lib/team-space";
 import type { ReachMode } from "../lib/reach-axes";
@@ -44,9 +44,10 @@ interface ReachModes {
   onChange?: (mode: ReachMode) => void;
   /**
    * The subject's own reach (« Vous uniquement », « Studio uniquement »); absent when it must reach
-   * a team space beyond its own. `blocked`: the reader cannot take it there, and why.
+   * a team space beyond its own. `blocked`: the reader cannot take it there, and why. `space`: the
+   * own space, its tile before the label when listed.
    */
-  own?: { label: string; help?: string; blocked?: string };
+  own?: { label: string; help?: string; blocked?: string; space?: TeamSpace };
   /** What « Toute l'organisation » means for this subject, one sentence. */
   allHelp: string;
   /** Under « Toute l'organisation » once it stands: what it leaves aside (spaces switched off). */
@@ -75,6 +76,9 @@ interface ReachTeam {
 
 /** From this many rows on, a search field filters them. */
 const SEARCH_FROM = 8;
+
+/** The tiles under « Toute l'organisation » before the rest is counted. */
+const ALL_TILES = 5;
 
 /** One row of a list; without `onToggle` its checkbox only shows where it stands. */
 function ReachRowItem({
@@ -173,6 +177,11 @@ export function ReachEditor({
             <ModeChoice
               modes={modes}
               mode={mode}
+              // What « Toute l'organisation » covers: the team spaces listed, whatever the mode.
+              allSpaces={rows
+                .map((row) => row.space)
+                .filter(isListedSpace)
+                .filter((space) => !space.personal)}
               disabled={disabled}
               testId={testId}
               onPick={(next) => {
@@ -217,12 +226,14 @@ export function ReachEditor({
 function ModeChoice({
   modes,
   mode,
+  allSpaces,
   disabled,
   testId,
   onPick,
 }: {
   modes: ReachModes;
   mode: ReachMode;
+  allSpaces: readonly SpaceListed[];
   disabled: boolean;
   testId: string;
   onPick: (mode: ReachMode) => void;
@@ -233,7 +244,11 @@ function ModeChoice({
   const options: {
     mode: ReachMode;
     label: string;
+    /** Before the label. */
+    tile?: ReactNode;
     help?: string;
+    /** Under the label. */
+    tiles?: ReactNode;
     detail?: ReactNode;
     off: boolean;
   }[] = [
@@ -242,6 +257,7 @@ function ModeChoice({
           {
             mode: "own" as const,
             label: own.label,
+            tile: own.space && isListedSpace(own.space) && <SpaceTile space={own.space} />,
             help: own.blocked ?? own.help,
             // Leaving « Toute l'organisation » takes the right to move it.
             off: !!own.blocked || (allLocked && value === "all"),
@@ -251,6 +267,11 @@ function ModeChoice({
     {
       mode: "all",
       label: t("reach.mode.all"),
+      tiles: allSpaces.length > 0 && (
+        <span className="flex" data-testid={`${testId}-all-spaces`}>
+          <SpaceTileStack spaces={allSpaces} max={ALL_TILES} />
+        </span>
+      ),
       help: allHelp,
       detail: mode === "all" ? allDetail : undefined,
       off: allLocked && value !== "all",
@@ -285,7 +306,11 @@ function ModeChoice({
                 off ? "cursor-not-allowed opacity-70" : "cursor-pointer",
               )}
             >
-              <span className="text-sm font-medium">{option.label}</span>
+              <span className="flex items-center gap-1.5 text-sm font-medium">
+                {option.tile}
+                {option.label}
+              </span>
+              {option.tiles}
               {option.help && <span className="text-muted-foreground text-xs">{option.help}</span>}
               {option.detail}
             </label>

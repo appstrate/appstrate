@@ -14,9 +14,10 @@ await i18n.changeLanguage("fr");
 
 type Props = Parameters<typeof ReachEditor>[0];
 
+const STUDIO = { id: "spc_studio", name: "Studio", personal: false, icon: null, color: null };
 const ROWS: Props["team"]["rows"] = [
   {
-    space: { id: "spc_studio", name: "Studio", personal: false, icon: null, color: null },
+    space: STUDIO,
     checked: true,
   },
   {
@@ -67,6 +68,20 @@ describe("ReachEditor team modes", () => {
     expect(out.indexOf("Vous uniquement")).toBeLessThan(out.indexOf(t("reach.mode.all")));
     for (const value of ["own", "all", "chosen"] as const)
       expect(controls(withModes({ value })).get("pick-axis")?.value).toBe(value);
+  });
+
+  it("draws the own space's tile by its label, and the listed team spaces under « Toute l'organisation »", () => {
+    const tiles = (out: string) => out.split("aria-hidden").length;
+    const out = html(withModes({ own: { label: "Studio uniquement", space: STUDIO } }));
+    expect(tiles(out)).toBeGreaterThan(
+      tiles(html(withModes({ own: { label: "Studio uniquement" } }))),
+    );
+    expect(out).toContain(id("all-spaces"));
+    expect(out.indexOf("Studio uniquement")).toBeLessThan(out.indexOf(id("all-spaces")));
+    // A space known by name alone draws no tile; a personal space is no team space.
+    const personal = { id: "spc_me", name: "Moi", personal: true, icon: null, color: null };
+    const unlisted = withTeam({ rows: [ROWS[1]!, { space: personal, checked: true }] });
+    expect(html(unlisted)).not.toContain(id("all-spaces"));
   });
 
   it("lists the spaces under « Espaces choisis » alone, each in the state its caller gives", () => {
