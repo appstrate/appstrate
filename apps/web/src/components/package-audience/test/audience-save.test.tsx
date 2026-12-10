@@ -7,7 +7,7 @@ import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
-import type { LibraryResponse } from "../../../hooks/use-library.ts";
+import type { LibraryPackageItem, LibraryResponse } from "../../../hooks/use-library.ts";
 import type { SaveStep } from "../../../lib/audience-spaces.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
@@ -17,6 +17,7 @@ const { ApiError } = await import("../../../api/errors.ts");
 const { render } = await import("../../../test/render.tsx");
 const { useAudienceSave } = await import("../use-audience-save.ts");
 const { default: i18n, i18nReady } = await import("../../../i18n.ts");
+const { libraryItem } = await import("../../../test/library-item.ts");
 await i18nReady;
 
 const STEPS: SaveStep[] = [
@@ -53,7 +54,11 @@ afterEach(() => {
 });
 afterAll(() => stubs.forEach((stub) => stub.mockRestore()));
 
-function harness(options?: Parameters<typeof useAudienceSave>[1]) {
+type Options = Omit<Parameters<typeof useAudienceSave>[1], "type" | "row" | "reload">;
+const BEFORE = libraryItem({ home_space_id: "spc_1" });
+const AFTER = libraryItem({ home_space_id: "spc_9" });
+
+function harness(options: Options = {}) {
   const qc = new QueryClient();
   invalidated.length = 0;
   const invalidate = qc.invalidateQueries.bind(qc);
@@ -71,10 +76,22 @@ function harness(options?: Parameters<typeof useAudienceSave>[1]) {
     staleTime: Infinity,
   }).subscribe(() => {});
   let save!: ReturnType<typeof useAudienceSave>;
-  render(<Probe use={() => (save = useAudienceSave("@acme/notes", options))} />, {
-    queryClient: qc,
-  });
-  return { save: (steps: readonly SaveStep[]) => save.mutateAsync(steps), fetches: () => fetches };
+  const planned: LibraryPackageItem[] = [];
+  const reload = async () => AFTER;
+  render(
+    <Probe
+      use={() =>
+        (save = useAudienceSave("@acme/notes", { type: "agent", row: BEFORE, reload, ...options }))
+      }
+    />,
+    { queryClient: qc },
+  );
+  return {
+    save: (steps: readonly SaveStep[], move?: { spaceId: string; keep: boolean }) =>
+      save.mutateAsync({ move, plan: (row) => (planned.push(row), steps) }),
+    fetches: () => fetches,
+    planned,
+  };
 }
 function Probe({ use }: { use: () => void }) {
   use();
@@ -86,6 +103,7 @@ const ACCESS = "PUT /api/packages/{scope}/{name}/access";
 const ACTIVATE = "POST /api/spaces/{id}/packages spc_3";
 const DEACTIVATE = "DELETE /api/spaces/{id}/packages/{scope}/{name} spc_4";
 const WITHDRAW = "DELETE /api/packages/{scope}/{name}/shares/{spaceId} spc_5";
+const MOVE = "PUT /api/packages/{scope}/{name}/home";
 
 describe("useAudienceSave", () => {
   it("writes the steps in order and refreshes the library once", async () => {
@@ -154,5 +172,39 @@ describe("useAudienceSave", () => {
     await expect(save(STEPS)).rejects.toBeInstanceOf(ApiError);
     expect(calls).toEqual([ACCESS]);
     expect(fetches()).toBe(1);
+  });
+
+  it("moves the owner first, then plans the rest on the row read again", async () => {
+    let heard = 0;
+    const { save, planned } = harness({ onMoved: () => heard++ });
+    await save(STEPS, { spaceId: "spc_9", keep: true });
+    expect(calls).toEqual([MOVE, ACCESS, ACTIVATE, DEACTIVATE, WITHDRAW]);
+    expect(planned).toEqual([AFTER]);
+    expect(heard).toBe(1);
+  });
+
+  it("plans on the dialog's row without a move", async () => {
+    const { save, planned } = harness();
+    await save(STEPS.slice(0, 1));
+    expect(planned).toEqual([BEFORE]);
+  });
+
+  it("writes nothing after a refused move, and hears no move", async () => {
+    refuse.add(MOVE);
+    let heard = 0;
+    const { save, planned } = harness({ onMoved: () => heard++ });
+    await expect(save(STEPS, { spaceId: "spc_9", keep: false })).rejects.toBeInstanceOf(ApiError);
+    expect(calls).toEqual([MOVE]);
+    expect([planned.length, heard]).toEqual([0, 0]);
+  });
+
+  it("keeps a written move heard when the access after it is refused", async () => {
+    refuse.add(ACCESS);
+    let heard = 0;
+    const { save } = harness({ onMoved: () => heard++ });
+    await expect(save(STEPS, { spaceId: "spc_9", keep: true })).rejects.toBeInstanceOf(ApiError);
+    expect(calls).toEqual([MOVE, ACCESS]);
+    expect(heard).toBe(1);
+    expect(invalidated).toContain("packages");
   });
 });

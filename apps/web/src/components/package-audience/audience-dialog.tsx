@@ -69,9 +69,15 @@ export function PackageAudienceDialog({
   const { switchSpace } = useSpaceSwitcher();
   // Heard as soon as the access is written: a later step's refusal must not lose it.
   const [offered, setOffered] = useState<OfferedClosure | null>(null);
-  const save = useAudienceSave(item.id, { beforeActivate, onOffered: setOffered });
-  const pending = save.isPending;
   const loaded = libraryRow(library.data, item.id);
+  const save = useAudienceSave(item.id, {
+    type: loaded?.type ?? "agent",
+    row: loaded,
+    reload: async () => libraryRow((await library.refetch()).data, item.id),
+    beforeActivate,
+    onOffered: setOffered,
+  });
+  const pending = save.isPending;
   const publish = useCreateVersion(loaded?.type ?? "agent", item.id);
   const homeListed = listing.data?.find((space) => space.id === loaded?.home_space_id);
   // An agent names, under each space it will run in, the integrations still off there.
@@ -86,9 +92,9 @@ export function PackageAudienceDialog({
 
   const listed = new Map((listing.data ?? []).map((entry) => [entry.id, entry]));
   const workingEntry = activation && listed.get(activation.spaceId);
-  const planOf = (input: Pick<AudienceInput, "choice" | "ticks">) =>
-    loaded &&
-    audiencePlan(loaded, targets, {
+  const planOf = (input: Pick<AudienceInput, "choice" | "ticks">, row = loaded) =>
+    row &&
+    audiencePlan(row, targets, {
       ...input,
       workingSpaceId,
       activation: activation && {
@@ -103,7 +109,9 @@ export function PackageAudienceDialog({
     if (!plan) return;
     setNeedsVersion(false);
     try {
-      const written = await save.mutateAsync(plan.steps);
+      const written = await save.mutateAsync({
+        plan: (row) => planOf({ choice, ticks }, row)?.steps ?? [],
+      });
       if (plan.activates) activation?.onActivated?.();
       // A retry after a refused step writes no access: the first attempt's offer still stands.
       const left = written ?? offered;
