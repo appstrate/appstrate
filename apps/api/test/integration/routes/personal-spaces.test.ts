@@ -283,6 +283,60 @@ describe("personal spaces — nobody else reaches one", () => {
     expect(body.packages.skill.map((pkg) => pkg.id)).toContain(teamPackage);
   });
 
+  it("derives from a team only what the member reads there: a runner keeps the agent and its skill out", async () => {
+    const TEAM = { agent: "@private/team-agent", skill: "@private/team-skill" } as const;
+    const INTEGRATION = "@private/team-integration";
+    for (const [type, id] of [
+      ["agent", TEAM.agent],
+      ["skill", TEAM.skill],
+      ["integration", INTEGRATION],
+    ] as const) {
+      await seedPackage({ id, orgId: owner.orgId, type, homeSpaceId: owner.defaultSpaceId });
+      await seedSpacePackage(owner.defaultSpaceId, id);
+    }
+    await seedSpaceMember({
+      spaceId: owner.defaultSpaceId,
+      userId: member.user.id,
+      presetRole: "runner",
+    });
+    const personal = headersFor(member, personalId);
+    const library = async () => {
+      const res = await app.request(`/api/spaces/${personalId}/library`, { headers: personal });
+      const body = (await res.json()) as { packages: Record<string, { id: string }[]> };
+      return Object.values(body.packages)
+        .flat()
+        .map((pkg) => pkg.id);
+    };
+    const agentDetail = () =>
+      app.request(`/api/packages/agents/${TEAM.agent}`, { headers: personal });
+
+    // In the team a runner launches the agent without reading it; at home they hold a role
+    // that reads everything placed there, so neither the agent nor the skill is placed there.
+    const asRunner = await library();
+    expect(asRunner).not.toContain(TEAM.agent);
+    expect(asRunner).not.toContain(TEAM.skill);
+    expect(asRunner).toContain(INTEGRATION);
+    await expectProblem(await agentDetail(), 404);
+    const inTeam = await app.request(`/api/packages/agents/${TEAM.agent}`, {
+      headers: headersFor(member, owner.defaultSpaceId),
+    });
+    expect(inTeam.status, await inTeam.clone().text()).toBe(200);
+
+    // CONTROL: the same member as an operator, who reads both in the team.
+    await db
+      .update(spaceMembers)
+      .set({ presetRole: "operator" })
+      .where(
+        and(
+          eq(spaceMembers.spaceId, owner.defaultSpaceId),
+          eq(spaceMembers.userId, member.user.id),
+        ),
+      );
+    const asOperator = await library();
+    expect(asOperator).toEqual(expect.arrayContaining([TEAM.agent, TEAM.skill, INTEGRATION]));
+    expect((await agentDetail()).status).toBe(200);
+  });
+
   it("lists it to its owner and to nobody else", async () => {
     const own = await ownPersonalSpace(member);
     expect(own.access).toBe("member");

@@ -339,9 +339,9 @@ beforeEach(async () => {
   guest = await principal({ orgRole: "guest" });
   admin = await principal({ orgRole: "admin" });
   teamMember = await principal({ orgRole: "member", space: { id: teamId, preset: "operator" } });
-  // A personal space reaches what a team space its owner may run agents in has active.
+  // A personal space reaches what a team space its owner may run agents in and reads has active.
   for (const who of [viewer, recipient, guest]) {
-    await seedSpaceMember({ spaceId: openId, userId: who.userId, presetRole: "runner" });
+    await seedSpaceMember({ spaceId: openId, userId: who.userId, presetRole: "operator" });
   }
 });
 

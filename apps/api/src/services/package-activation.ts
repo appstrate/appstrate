@@ -35,9 +35,10 @@ import { and, eq, exists, inArray, ne, not, or, sql, type SQL } from "drizzle-or
 import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { orgPackageOffers, packages, spacePackages, spaces } from "@appstrate/db/schema";
-import type { PackageType } from "@appstrate/core/validation";
+import { packagePermission } from "@appstrate/core/permissions";
+import { packageTypeEnum, type PackageType } from "@appstrate/core/validation";
 import { listRuntimeBoundSystemIntegrationIds } from "./system-packages.ts";
-import { reachesSpaceSql, type SpaceRef } from "./space-reach.ts";
+import { reachesSpaceSql, type OwnerHolds, type SpaceRef } from "./space-reach.ts";
 
 /** The catalog columns the rule reads — every caller already has them. */
 export interface PackageDefaults {
@@ -135,12 +136,30 @@ function offeredToSql(spaceId: SpaceRef) {
   );
 }
 
-/** Does the outer package reach the space? A team space: the offer exists; a personal one: it is active in a team space of its owner (`derived`, off inside that step). */
+/** Does the owner read the outer package's type (`<type>:read`) in the team space derived through? */
+function ownerReadsPackageSql(holds: OwnerHolds): SQL {
+  return or(
+    ...packageTypeEnum.options.map((type) =>
+      and(eq(packages.type, type), holds(packagePermission(type, "read"))),
+    ),
+  )!;
+}
+
+/**
+ * Does the outer package reach the space? A team space: the offer exists; a personal one: it is
+ * active in a team space where its owner also reads it (`derived`, off inside that step). The
+ * owner's role in their personal space reads all that is placed there, a team's role may not.
+ */
 export function packageReachesSpaceSql(spaceId: SpaceRef, { derived = true } = {}) {
   return reachesSpaceSql(spaceId, {
     org: sql`(SELECT reach_org.org_id FROM ${spaces} reach_org WHERE reach_org.id = ${spaceId})`,
     team: offeredToSql(spaceId),
-    ...(derived ? { personalVia: (team: SQL) => activeHereSql(team, { derived: false }) } : {}),
+    ...(derived
+      ? {
+          personalVia: (team: SQL, holds: OwnerHolds) =>
+            and(activeHereSql(team, { derived: false }), ownerReadsPackageSql(holds))!,
+        }
+      : {}),
   });
 }
 

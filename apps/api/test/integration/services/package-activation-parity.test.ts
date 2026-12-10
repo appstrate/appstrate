@@ -329,7 +329,7 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
   });
 });
 
-describe("a personal space derives from the teams where its owner may run, in SQL and in memory", () => {
+describe("a personal space derives from the teams where its owner may run and read, in SQL and in memory", () => {
   const ID = "@parity/derived";
   let team: string;
   let personal: string;
@@ -384,27 +384,27 @@ describe("a personal space derives from the teams where its owner may run, in SQ
     tsPlaced: false,
   };
 
-  it("is reached and active where the package is active in a team its owner may run in", async () => {
-    await seedSpaceMember({ spaceId: team, userId: owner, presetRole: "runner" });
+  it("is reached and active where the package is active in a team its owner may run in and reads it", async () => {
+    await seedSpaceMember({ spaceId: team, userId: owner, presetRole: "operator" });
     await seedSpacePackage(team, ID);
     expect(await ask(null)).toEqual(reached);
   });
 
-  it("is not reached when that team switched the package off, or the owner only views it", async () => {
-    await seedSpaceMember({ spaceId: team, userId: owner, presetRole: "runner" });
+  it("is not reached when that team switched the package off, or the owner lacks the run or the read", async () => {
+    await seedSpaceMember({ spaceId: team, userId: owner, presetRole: "operator" });
     await seedSpacePackage(team, ID, { enabled: false });
     expect(await ask(null)).toEqual(unreached);
 
     await seedSpacePackage(team, ID, { enabled: true });
-    await db
-      .update(spaceMembers)
-      .set({ presetRole: "viewer" })
-      .where(eq(spaceMembers.spaceId, team));
-    expect(await ask(null)).toEqual(unreached);
+    // A viewer reads the skill without running agents; a runner runs them without reading it.
+    for (const presetRole of ["viewer", "runner"] as const) {
+      await db.update(spaceMembers).set({ presetRole }).where(eq(spaceMembers.spaceId, team));
+      expect([presetRole, await ask(null)]).toEqual([presetRole, unreached]);
+    }
   });
 
   it("lets the owner switch the derived package off at home", async () => {
-    await seedSpaceMember({ spaceId: team, userId: owner, presetRole: "runner" });
+    await seedSpaceMember({ spaceId: team, userId: owner, presetRole: "operator" });
     await seedSpacePackage(team, ID);
     const decision = { enabled: false, placedByOffer: true };
     await seedSpacePackage(personal, ID, decision);
@@ -417,7 +417,7 @@ describe("a personal space derives from the teams where its owner may run, in SQ
     expect(await ask(decision)).toEqual(unreached);
 
     // The owner joins the team again: the decision stands.
-    await seedSpaceMember({ spaceId: team, userId: owner, presetRole: "runner" });
+    await seedSpaceMember({ spaceId: team, userId: owner, presetRole: "operator" });
     await seedSpacePackage(team, ID);
     expect(await ask(decision)).toEqual(reached);
   });
