@@ -576,15 +576,22 @@ describe("the dashboard in the mode", () => {
     expect(html).toContain('href="/agents/@acme/reporter/runs/run_a"');
   });
 
-  it("draws the page space picker; a card runs in the space it picks", () => {
-    // No personal space here, so the page has no default space: the reader chooses.
-    const unpicked = renderIn(true, <DashboardPage />, "/", seed, SPACES, null).html;
-    expect(unpicked).toContain('data-page-action="ask-ai"');
-    expect(unpicked).toContain('data-testid="page-space-picker"');
-    expect(unpicked).not.toContain('aria-label="Lancer"');
-    // One card for the agent of two spaces; only spc_a grants `agents:run`, the page's space.
-    const { html } = renderIn(true, <DashboardPage />, "/", seed);
-    expect(html.match(/aria-label="Lancer"/g)).toHaveLength(1);
+  it("draws no page space picker; a card's run names its own space", () => {
+    const runOf = (html: string) => html.match(/<button[^>]*aria-label="Lancer"[^>]*>/g) ?? [];
+    // No space picked on the page: the card's run acts in the one space granting `agents:run`.
+    const { html } = renderIn(true, <DashboardPage />, "/", seed, SPACES, null);
+    expect(html).toContain('data-page-action="ask-ai"');
+    expect(html).not.toContain('data-testid="page-space-picker"');
+    expect(runOf(html)).toHaveLength(1);
+    expect(runOf(html)[0]).not.toContain("aria-haspopup");
+    // Two spaces run the agent: the button opens the menu of them.
+    const both = [SPACES[0]!, space("spc_b", ["runs:read", "agents:read", "agents:run"])];
+    const asked = runOf(renderIn(true, <DashboardPage />, "/", seed, both, null).html);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain('aria-haspopup="menu"');
+    // None does: no run.
+    const none = [SPACES[1]!];
+    expect(runOf(renderIn(true, <DashboardPage />, "/", seed, none, null).html)).toHaveLength(0);
     // Out of the mode, a working space that reads runs offers the assistant and the agent's run.
     const here = renderIn(
       false,

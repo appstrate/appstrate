@@ -76,6 +76,7 @@
   "list.filter.unused": "Non utilisé",
   "detail.breadcrumb": "Agents",
   "detail.run": "Lancer",
+  "detail.runIn": "Lancer dans…",
   "detail.unsavedBlocksAction": "Enregistrez ou annulez d'abord vos modifications.",
   "detail.connectionWarning": "Connexions d'intégration requises pour le lancement",
   "detail.deleteConfirm": "Supprimer définitivement l'agent \"{{name}}\" de l'organisation ? Il sera retiré de tous les espaces.",

@@ -76,6 +76,7 @@
   "list.filter.unused": "Unused",
   "detail.breadcrumb": "Agents",
   "detail.run": "Run",
+  "detail.runIn": "Run in…",
   "detail.unsavedBlocksAction": "Save or discard your changes first.",
   "detail.connectionWarning": "Integration connections required before running",
   "detail.deleteConfirm": "Delete agent \"{{name}}\"? This will permanently remove it from the organization. It will be removed from all spaces.",
