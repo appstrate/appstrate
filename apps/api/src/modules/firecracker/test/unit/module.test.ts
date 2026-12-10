@@ -29,6 +29,10 @@ describe("firecracker module orchestrator contribution", () => {
     });
   });
 
+  it("declares that the guest runs the agent image, so the prompt names its baked tools", () => {
+    expect(firecrackerModule.orchestrators?.()?.firecracker?.runsInAgentImage).toBe(true);
+  });
+
   it("keeps the declared agent CPU maximum below the VM cap alongside the sidecar", () => {
     const maxAgentCpu =
       firecrackerModule.orchestrators?.()?.firecracker?.agentResources?.maxAgentCpu;

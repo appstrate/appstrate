@@ -11,6 +11,8 @@
  *   - `workspaceTmpfsSizeMb`: the operator's workspace cap, when the
  *     backend actually mounts one (see `promptWorkspaceTmpfsSizeMb`)
  *   - `workspaceTmpfsSizePercent`: a backend-declared writable-root cap
+ *   - `runsInAgentImage`: whether the backend runs the agent in the runtime
+ *     image, whose baked tools the prompt then names
  *   - `agentResources`: the effective allocation and semantics already
  *     resolved onto the run plan
  *
@@ -37,7 +39,10 @@ import {
 import { getEnv } from "@appstrate/env";
 import { getExecutionMode, type ExecutionMode } from "../../infra/mode.ts";
 import type { DroppedIntegration } from "../integration-spawn-resolver.ts";
-import { orchestratorAppliesWorkspaceTmpfsCap } from "../orchestrator/index.ts";
+import {
+  orchestratorAppliesWorkspaceTmpfsCap,
+  orchestratorRunsInAgentImage,
+} from "../orchestrator/index.ts";
 
 /**
  * Workspace tmpfs cap (MB) to state in the prompt, or 0 to stay silent.
@@ -90,6 +95,7 @@ export function buildPlatformSystemPrompt(
     // does not, and a dependency install dies with ENOSPC mid-run.
     workspaceTmpfsSizeMb: promptWorkspaceTmpfsSizeMb(executionMode),
     workspaceTmpfsSizePercent: plan.resources.writableRootTmpfsPercent,
+    runsInAgentImage: orchestratorRunsInAgentImage(executionMode),
     ...(plan.resources.semantics
       ? {
           agentResources: {

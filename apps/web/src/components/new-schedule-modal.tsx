@@ -34,6 +34,7 @@ import { isQueryInFlight } from "../lib/query-state";
 import { useActorName } from "../hooks/use-actor-name";
 import { useAuth } from "../hooks/use-auth";
 import { useAgents, usePackageDetail } from "../hooks/use-packages";
+import { useAgentConnectionReadiness } from "../hooks/use-integrations";
 import { useCreateSchedule, useScheduleFormDeps } from "../hooks/use-schedules";
 import { changedInputValues, hasInputFields, initialInputValues } from "../lib/agent-input";
 import {
@@ -192,6 +193,8 @@ export function ScheduleFieldsReady({
   const firedIntegrations = usePackageDetail("agent", agentId, { version: firedVersion }).data
     ?.dependencies.integrations;
   const picks = overrides.connection_overrides ?? {};
+  // The connections shared in the space, which a schedule run as another member may name.
+  const readiness = useAgentConnectionReadiness(runsAsViewer ? undefined : agentId, firedVersion);
 
   // A scheduled fire cannot ask which connection to use: a refusal over it is answered here, in
   // the same write. It speaks for the identity it was sent for, stale once the actor moves.
@@ -318,6 +321,11 @@ export function ScheduleFieldsReady({
           ((firedIntegrations?.length ?? 0) > 0 || Object.keys(picks).length > 0) && (
             <ScheduleActorConnectionChoice
               choices={[]}
+              shared={
+                readiness.data && runsAs
+                  ? { entries: readiness.data.integrations, actor: runsAs }
+                  : undefined
+              }
               integrations={firedIntegrations ?? []}
               value={picks}
               onChange={setConnectionPick}

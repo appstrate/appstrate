@@ -61,7 +61,7 @@ const SCHEDULE_CHOICE_CODES = [
   "required_integration_unbound",
 ] as const satisfies readonly MissingIntegrationConnectionCode[];
 
-/** `candidates`: those the caller may name; none when only the actor can choose. */
+/** `candidates`: those the caller may name. */
 export interface ConnectionChoice {
   integrationId: string;
   code: (typeof SCHEDULE_CHOICE_CODES)[number];

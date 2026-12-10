@@ -5,7 +5,8 @@
  * taking a default a later connection would turn into that question: a write
  * that leaves a `must_choose_connection` open for the schedule's actor (their one
  * own connection that no pin, org default or `connection_overrides` names
- * included, unless the write is for another member), or freezes a pick that actor cannot reach (`override_connection_unavailable`) or
+ * included) — never to a writer for another member, who must not learn how many
+ * connections that member holds — or freezes a pick that actor cannot reach (`override_connection_unavailable`) or
  * that adds to a set an admin pin or enforced org default imposes and closes (`override_outranked`), is a `409 missing_integration_connection` carrying only those items. Every
  * other connection verdict is accepted — it is repaired without editing the
  * schedule — and a non-required integration a fire would start without is
@@ -501,9 +502,9 @@ describe("schedule writes for another actor — only what both reach", () => {
     member = await memberContext(ctx, "member");
   });
 
-  /** The owner (caller) writes a schedule that runs as `member`. */
-  function createForMember(body: Record<string, unknown> = {}) {
-    return app.request(`/api/agents/${AGENT}/schedules`, {
+  /** The owner (caller) writes a schedule of `agent` that runs as `member`. */
+  function createForMember(body: Record<string, unknown> = {}, agent = AGENT) {
+    return app.request(`/api/agents/${agent}/schedules`, {
       method: "POST",
       headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -517,23 +518,6 @@ describe("schedule writes for another actor — only what both reach", () => {
   async function share(id: string): Promise<void> {
     await seedShares(id, [ctx.defaultSpaceId]);
   }
-
-  it("lists none of the actor's private connections as candidates", async () => {
-    await seedIntegrationConnection(member, INTEGRATION);
-    await seedIntegrationConnection(member, INTEGRATION);
-
-    const res = await createForMember();
-    expect(res.status).toBe(409);
-    const body = (await res.json()) as ProblemBody;
-    expect(body.errors).toHaveLength(1);
-    expect(body.errors[0]).toMatchObject({
-      field: `integrations.${INTEGRATION}`,
-      code: "must_choose_connection",
-      candidate_connections: [],
-    });
-    expect(body.errors[0]!.message).toContain("actor");
-    expect(await db.select().from(schedules)).toHaveLength(0);
-  });
 
   it("refuses overrides naming the actor's private connection, like an unknown id", async () => {
     const own = await seedIntegrationConnection(member, INTEGRATION);
@@ -558,27 +542,78 @@ describe("schedule writes for another actor — only what both reach", () => {
     expect(((await res.json()) as WriteBody).warnings).toBeNull();
   });
 
-  it("withholds the warnings whether the actor holds no connection or one", async () => {
-    const none = await createForMember();
-    expect(none.status).toBe(201);
-    expect(((await none.json()) as WriteBody).warnings).toBeNull();
+  /** The answer to a write as its writer reads it, less what only names this one row. */
+  async function answerOf(res: Response): Promise<{ status: number; body: unknown }> {
+    const {
+      id: _id,
+      createdAt: _c,
+      updatedAt: _u,
+      ...body
+    } = (await res.json()) as Record<string, unknown>;
+    return { status: res.status, body };
+  }
 
-    await seedIntegrationConnection(member, INTEGRATION);
-    const one = await createForMember();
-    expect(one.status).toBe(201);
-    expect(((await one.json()) as WriteBody).warnings).toBeNull();
-  });
+  // #1935: a choice is open exactly when the actor owns a serving connection (or only shared ones
+  // serve), so refusing it to this writer would tell them what the actor holds.
+  for (const required of [false, true]) {
+    for (const withShared of [false, true]) {
+      it(`answers the same whatever the actor holds (${required ? "required" : "optional"} integration${withShared ? ", one shared" : ""})`, async () => {
+        const agent = required ? `${AGENT}-required` : AGENT;
+        if (required) {
+          await seedSchedulableAgent({
+            id: agent,
+            orgId: ctx.orgId,
+            spaceId: ctx.defaultSpaceId,
+            userId: ctx.user.id,
+            manifest: {
+              ...agentManifest(true),
+              name: agent,
+              integrations_configuration: { [INTEGRATION]: { tools: ["search"], required: true } },
+            },
+          });
+        }
+        if (withShared) await share(await seedIntegrationConnection(ctx, INTEGRATION));
 
-  it("offers a shared candidate, and binding it is accepted", async () => {
+        const answers = [];
+        for (let owned = 0; owned <= 2; owned++) {
+          if (owned > 0) await seedIntegrationConnection(member, INTEGRATION);
+          const created = await createForMember({}, agent);
+          // The issue's path: an admin enabling a schedule that runs as the member.
+          const disabled = await seedSchedule({
+            packageId: agent,
+            orgId: ctx.orgId,
+            spaceId: ctx.defaultSpaceId,
+            userId: member.user.id,
+            enabled: false,
+          });
+          const enabled = await app.request(`/api/schedules/${disabled.id}`, {
+            method: "PATCH",
+            headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+            body: JSON.stringify({ enabled: true }),
+          });
+          answers.push({ create: await answerOf(created), enable: await answerOf(enabled) });
+        }
+
+        expect(answers[0]!.create.status).toBe(201);
+        expect(answers[0]!.enable.status).toBe(200);
+        expect((answers[0]!.create.body as WriteBody).warnings).toBeNull();
+        expect(answers[1]).toEqual(answers[0]!);
+        expect(answers[2]).toEqual(answers[0]!);
+        // Every write armed its schedule, the set left for the actor to name.
+        const rows = await db.select().from(schedules);
+        expect(rows).toHaveLength(6);
+        for (const row of rows) {
+          expect(row).toMatchObject({ enabled: true, connectionOverrides: null });
+        }
+      });
+    }
+  }
+
+  it("accepts a set naming a connection shared in the space", async () => {
     await seedIntegrationConnection(member, INTEGRATION);
     await seedIntegrationConnection(member, INTEGRATION);
     const shared = await seedIntegrationConnection(ctx, INTEGRATION);
     await share(shared);
-
-    const refused = await createForMember();
-    expect(refused.status).toBe(409);
-    const body = (await refused.json()) as ProblemBody;
-    expect(body.errors[0]!.candidate_connections!.map((c) => c.id)).toEqual([shared]);
 
     const res = await createForMember({ connection_overrides: { [INTEGRATION]: [shared] } });
     expect(res.status).toBe(201);

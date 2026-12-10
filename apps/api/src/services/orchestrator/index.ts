@@ -8,6 +8,7 @@ export {
   orchestratorIsolatesWorkloads,
   orchestratorSupportsSidecarOnly,
   orchestratorAppliesWorkspaceTmpfsCap,
+  orchestratorRunsInAgentImage,
   isolatingOrchestratorIds,
 } from "./registry.ts";
 
