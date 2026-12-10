@@ -152,6 +152,9 @@ describe("mtls connect strategy", () => {
         // Only cert, no key — schema validation must catch this.
         { kind: "fields", credentials: { client_cert: "cert-only" } },
       ),
-    ).rejects.toThrow(/schema/);
+    ).rejects.toMatchObject({
+      code: "validation_failed",
+      fieldErrors: [expect.objectContaining({ field: "credentials.client_key", code: "required" })],
+    });
   });
 });

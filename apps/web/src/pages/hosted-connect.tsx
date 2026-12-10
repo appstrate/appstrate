@@ -5,7 +5,10 @@ import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { Spinner } from "@appstrate/ui/components/spinner";
 import { CredentialFields } from "../components/integration-connect/credential-fields";
-import { initialCredentialValues } from "../components/integration-connect/credential-schema";
+import {
+  credentialFieldLabels,
+  initialCredentialValues,
+} from "../components/integration-connect/credential-schema";
 import {
   initialVariableValues,
   variableFields,
@@ -60,6 +63,7 @@ export function HostedConnectPage() {
   const [values, setValues] = useState<Record<string, string>>({});
   const [variableValues, setVariableValues] = useState<Record<string, string>>({});
   const [variableErrors, setVariableErrors] = useState<Record<string, string>>({});
+  const [credentialErrors, setCredentialErrors] = useState<Record<string, string>>({});
   // Steps left to do on the target host for a minted credential (nothing secret).
   const [handoffSteps, setHandoffSteps] = useState<HandoffStep[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -105,6 +109,14 @@ export function HostedConnectPage() {
   const isOAuth = context !== null && usesAuthorizationFlow(context.auth);
   const variablesLocked = Object.keys(context?.variables?.values ?? {}).length > 0;
 
+  const changeCredentials = (next: Record<string, string>) => {
+    // A field the user edits no longer carries the refusal of its previous value.
+    setCredentialErrors((prev) =>
+      Object.fromEntries(Object.entries(prev).filter(([name]) => next[name] === values[name])),
+    );
+    setValues(next);
+  };
+
   const changeVariable = (name: string, value: string) => {
     setVariableValues((prev) => ({ ...prev, [name]: value }));
     setVariableErrors((prev) => {
@@ -135,6 +147,7 @@ export function HostedConnectPage() {
     setPhase("submitting");
     setError(null);
     setVariableErrors({});
+    setCredentialErrors({});
     try {
       const outcome = await submitHostedConnect(
         {
@@ -166,13 +179,17 @@ export function HostedConnectPage() {
       else setTimeout(closeWindow, 1200);
       setPhase("done");
     } catch (err) {
-      const failure = hostedConnectFailure(err, variableLabels);
+      const failure = hostedConnectFailure(err, {
+        variables: variableLabels,
+        credentials: credentialFieldLabels(context.auth, t),
+      });
       if (failure.kind === "ended") {
         setError(failure.message);
         setPhase("ended");
         return;
       }
-      setVariableErrors(failure.fieldErrors);
+      setVariableErrors(failure.fieldErrors.variables);
+      setCredentialErrors(failure.fieldErrors.credentials);
       setError(failure.message);
       setPhase("form");
     }
@@ -295,7 +312,12 @@ export function HostedConnectPage() {
               />
               {/* oauth2: the credential comes from the authorization server, not this form. */}
               {!isOAuth && (
-                <CredentialFields auth={context.auth} values={values} onChange={setValues} />
+                <CredentialFields
+                  auth={context.auth}
+                  values={values}
+                  onChange={changeCredentials}
+                  errors={credentialErrors}
+                />
               )}
               {error && (
                 <Alert variant="destructive">

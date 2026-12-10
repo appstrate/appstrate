@@ -415,7 +415,11 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
       true,
     );
 
-    const { accountId, identityClaims } = extractIdentity(manifest, result.authKey, identitySource);
+    const { accountId, identityLabel, identityClaims } = extractIdentity(
+      manifest,
+      result.authKey,
+      identitySource,
+    );
     // AFPS §7.4, before persistence: no half-identified connection is stored.
     assertRequiredIdentityClaims(manifest, result.authKey, identityClaims);
 
@@ -485,6 +489,7 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
       packageId: result.packageId,
       authKey: result.authKey,
       accountId,
+      identityLabel,
       credentials: oauthCredentials(
         { accessToken: result.accessToken, refreshToken, scopesGranted: result.scopesGranted },
         result.tokenResponse,
@@ -638,7 +643,11 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
         log,
         false,
       );
-      const { accountId, identityClaims } = extractIdentity(manifest, ctx.authKey, identitySource);
+      const { accountId, identityLabel, identityClaims } = extractIdentity(
+        manifest,
+        ctx.authKey,
+        identitySource,
+      );
       assertRequiredIdentityClaims(manifest, ctx.authKey, identityClaims);
 
       // RFC 6749 §5.1: a response without `scope` granted the scope requested.
@@ -648,6 +657,7 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
         packageId: ctx.integrationId,
         authKey: ctx.authKey,
         accountId,
+        identityLabel,
         credentials: oauthCredentials(
           { accessToken: parsed.accessToken, refreshToken: parsed.refreshToken, scopesGranted },
           raw,

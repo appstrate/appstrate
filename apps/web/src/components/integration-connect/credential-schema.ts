@@ -46,6 +46,24 @@ export function deriveFieldNames(auth: IntegrationManifestAuth): string[] {
   return Object.keys(CANONICAL_FIELDS[auth.type] ?? {});
 }
 
+/**
+ * Each field's label: the manifest's `title` (the author's words), then a localized label for a
+ * conventional field name, then the raw name.
+ */
+export function credentialFieldLabels(
+  auth: IntegrationManifestAuth,
+  t: (key: string, options: { defaultValue: string }) => string,
+): Record<string, string> {
+  const schemas = fieldSchemas(auth);
+  return Object.fromEntries(
+    deriveFieldNames(auth).map((field) => [
+      field,
+      schemas[field]?.title ??
+        t(`integration.connect.fields.${field}.label`, { defaultValue: field }),
+    ]),
+  );
+}
+
 /** Seeding is the only way a default reaches the screen, so what is shown is what is submitted. */
 export function initialCredentialValues(auth: IntegrationManifestAuth): Record<string, string> {
   const schemas = fieldSchemas(auth);
