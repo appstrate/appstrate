@@ -8,6 +8,7 @@
 
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
+import { chooseReachMode } from "../../helpers/reach.ts";
 import { createAgent, createSpace, registerUser } from "../../helpers/seed.ts";
 import { createApiClient } from "../../helpers/api-client.ts";
 import { E2E_BASE_URL } from "../../helpers/base-url.ts";
@@ -46,7 +47,8 @@ function catalogueCard(page: Page, displayName: string): Locator {
 // (`catalogueKinds`) reads the same verdict as every activation control, so its entry is there and
 // an offered agent the guest deactivated can be added back from its Découvrir card. A personal
 // space is not a column of the read-only « Par espace » map: the card's « Ajouter » is the
-// activation door, and the catalogue sheet (Actions › « Gérer l'activation… ») the deactivation door.
+// activation door, and the switch of its personal row in the catalogue sheet's « Accès » the
+// deactivation door.
 // The index visited BEFORE the add shows the agent AFTER it in the same SPA session: the add
 // invalidates the list it was absent from.
 test("a guest activates an offered agent again from the catalogue card", async ({
@@ -116,7 +118,7 @@ test("a guest activates an offered agent again from the catalogue card", async (
     await page.locator('a[href="/agents"]').first().click();
     await expect(page.getByText(displayName, { exact: true }).first()).toBeVisible();
 
-    // Off again from the catalogue sheet (Actions › « Gérer l'activation… »), and back on
+    // Off again from the catalogue sheet (« Gérer l'accès… », its personal row's switch), and back on
     // from the card. Deactivating keeps the placement: the card offers « Ajouter » again, and
     // adding it back is another 201.
     await openCatalogueSheet(page, "agent", `${scope}/${name}`);
@@ -125,8 +127,9 @@ test("a guest activates an offered agent again from the catalogue card", async (
         response.request().method() === "DELETE" &&
         response.url().includes(`/spaces/${guestSpaceId}/packages/${scope}/${name}`),
     );
-    await sheetAction(page, "Gérer l'activation…");
-    await page.getByRole("dialog").getByTestId(`activation-switch-${guestSpaceId}`).click();
+    await sheetAction(page, "Gérer l'accès…");
+    await page.getByTestId(`audience-switch-${guestSpaceId}`).click();
+    await page.getByTestId("audience-submit").click();
     expect((await deactivated).status()).toBe(204);
 
     await page.goto("/catalogue/agent");
@@ -171,7 +174,7 @@ test("a draft-only agent is published from « Accès » itself, then placed", as
     await openCatalogueSheet(page, "agent", `${scope}/${name}`);
     await sheetAction(page, /Gérer l'accès…|Manage access…/);
     // Its home alone: the spaces are listed under « Espaces choisis ».
-    await page.getByTestId("audience-space-chosen").click();
+    await chooseReachMode(page, "audience-space", "chosen");
     await page.getByTestId(`audience-space-${destination.id}`).click();
 
     // The tick names the space in the one access write, which places the agent; it is refused
@@ -274,16 +277,17 @@ test("a non-admin builder deactivates and reactivates a team placement from the 
     await expect(row()).toBeVisible();
     await expect(cell()).toContainText("Actif");
 
-    // The builder deactivates from the catalogue sheet (Actions › « Gérer l'activation… »):
-    // « Accès » may not be theirs to open, and the map carries no control.
+    // The builder deactivates from the catalogue sheet (« Gérer l'accès… », the space's switch):
+    // the access is not theirs to change, the switch is, and the map carries no control.
     await openCatalogueSheet(page, "agent", `${scope}/${name}`);
     const deactivated = page.waitForResponse(
       (response) =>
         response.request().method() === "DELETE" &&
         response.url().includes(`/spaces/${spaceId}/packages/${scope}/${name}`),
     );
-    await sheetAction(page, "Gérer l'activation…");
-    await page.getByRole("dialog").getByTestId(`activation-switch-${spaceId}`).click();
+    await sheetAction(page, "Gérer l'accès…");
+    await page.getByTestId(`audience-switch-${spaceId}`).click();
+    await page.getByTestId("audience-submit").click();
     expect((await deactivated).status()).toBe(204);
 
     // The row survives — deactivating is not a removal — and its cell reads « Inactif ».

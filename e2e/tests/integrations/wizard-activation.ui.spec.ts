@@ -7,6 +7,7 @@
  */
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { chooseReachMode } from "../../helpers/reach.ts";
 import { createSpace } from "../../helpers/seed.ts";
 
 test("a refused access keeps « Accès » and its refusal over the inactive step", async ({
@@ -63,7 +64,7 @@ test("a refused access keeps « Accès » and its refusal over the inactive step
   await page.goto(`/integrations/new/mcp?package=${encodeURIComponent(integration)}`);
   await page.getByTestId("integration-wizard-activate").click();
   // The other space holds it switched off: ticked, and unticking it takes the access away.
-  await page.getByTestId("audience-space-chosen").click();
+  await chooseReachMode(page, "audience-space", "chosen");
   const otherBox = page.getByTestId(`audience-space-${other.id}`);
   await expect(otherBox).toBeChecked();
   await otherBox.click();

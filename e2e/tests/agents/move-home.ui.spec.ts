@@ -32,14 +32,15 @@ test("moving an agent explains schedule deactivation while the count is pending"
   );
   try {
     await openCatalogueSheet(page, "agent", pkg);
-    await sheetAction(page, /Changer de propriétaire…|Change owner…/);
-    const modal = page.getByRole("dialog", { name: /Changer de propriétaire|Change owner/ });
+    // The owner is the first field of « Accès ».
+    await sheetAction(page, /Gérer l'accès…|Manage access…/);
+    const modal = page.getByRole("dialog", { name: /Accès à|Access to/ });
     await expect(modal).toBeVisible();
+    await modal.locator("#audience-owner-select").click();
+    await page.getByRole("option", { name: /Move Destination/ }).click();
     await expect.poll(() => held).toBe(true);
-    await modal.getByRole("combobox").click();
-    await page.getByRole("option", { name: "Move Destination" }).click();
-    await modal.locator("#move-home-keep").click();
-    const submit = modal.getByRole("button", { name: /^(Transférer|Transfer)$/ });
+    await modal.locator("#audience-owner-keep").click();
+    const submit = modal.getByTestId("audience-submit");
     await expect(submit).toBeEnabled();
     const copy = await modal.innerText();
     expect(copy).toMatch(
