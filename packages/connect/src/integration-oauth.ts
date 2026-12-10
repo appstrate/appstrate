@@ -347,7 +347,7 @@ export interface IntegrationOAuthCallbackResult {
 export const CLIENT_METADATA_REDIRECT_TAG_PREFIX = "cimd/";
 
 /** Whether a `redirectTag` is a metadata-document client's. */
-export function isClientMetadataRedirectTag(tag: string): boolean {
+function isClientMetadataRedirectTag(tag: string): boolean {
   return tag.startsWith(CLIENT_METADATA_REDIRECT_TAG_PREFIX);
 }
 
