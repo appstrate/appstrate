@@ -31,7 +31,8 @@ const refusalOf = (code: string): LaunchRefusal => ({
   version: undefined,
 });
 const FIXABLE = refusalOf("not_connected");
-const STRUCTURAL = refusalOf("integration_not_active");
+const INACTIVE = refusalOf("integration_not_active");
+const STRUCTURAL = refusalOf("auth_key_serves_no_selected_tool");
 
 /** The run button's click handler, read from one render of the button in the working space. */
 function clickHandler(knownRefusal?: LaunchRefusal | null): () => void {
@@ -77,7 +78,13 @@ describe("RunAgentButton — a refusal known before the click", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("launches when every item is structural: the server answers with a fresh verdict", async () => {
+  it("sends nothing for an inactive integration: the dialog switches it on", async () => {
+    clickHandler(INACTIVE)();
+    await Bun.sleep(1);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("launches when the dialog can act on no item: the server answers with a fresh verdict", async () => {
     clickHandler(STRUCTURAL)();
     await Bun.sleep(1);
     expect(post).toHaveBeenCalledTimes(1);

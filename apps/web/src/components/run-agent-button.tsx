@@ -25,7 +25,7 @@ import { isNeverPublishedForReader } from "../hooks/use-agent-readiness";
 import type { AgentDetail } from "@appstrate/shared-types";
 import { agentHasInput, runInputOpens } from "../lib/run-input";
 import type { LaunchRefusal } from "../lib/run-launch";
-import { retryDecision } from "../lib/connection-choice";
+import { recoverableInDialog } from "../lib/connection-choice";
 
 const NO_SPACES: readonly string[] = [];
 
@@ -111,10 +111,9 @@ export function RunAgentButton({
     }
     const plain = !agentHasInput(agentDetail);
     const launch = { version: version ?? defaultRunVersion(agentDetail.home_writable) };
-    // The held verdict is raised only where the modal can act on it. When nothing in it is
-    // fixable there (every refusal is structural) the launch goes out, so the server answers with
-    // a fresh verdict and its 409 opens the same modal.
-    if (refused && retryDecision(refused.errors, false, undefined).showRetry) {
+    // The held verdict is raised only where the dialog can act on it. Otherwise the launch goes
+    // out, so the server answers with a fresh verdict and its 409 opens the same dialog.
+    if (refused && recoverableInDialog(refused.errors)) {
       launcher.ask(refused, plain ? launch : () => setInputOpen(true));
       return;
     }
