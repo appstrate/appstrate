@@ -210,12 +210,17 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
   if (opts.runsInAgentImage) {
     sections.push(
       "- **Python**: `python3` is available with common data libraries pre-installed " +
-        "(`openpyxl`, `pandas`, `requests`, `PyPDF2`). Import them directly — no `pip install` needed. " +
-        "Other packages can be added with `pip install` (the environment is discarded when the run ends).",
+        "(`openpyxl`, `pandas`, `requests`, `pypdf`, `PyPDF2`, `yaml`, `bs4`). Import them directly — no `pip install` needed. " +
+        "Nothing else is installed: for any other package, run `pip install` before the first import " +
+        "(it takes a few seconds; the environment is discarded when the run ends).",
     );
     sections.push(
       "- **PDF tools**: `pdftotext`, `pdfinfo`, `pdftoppm` and `pdfimages` (poppler) are installed. " +
         "Prefer `pdftotext` to extract the text of a PDF.",
+    );
+    sections.push(
+      "- **Shell tools**: `file`, `zip`, `unzip`, `git` and `curl` are installed. " +
+        "You are not root: system packages cannot be added during the run.",
     );
   }
   if (opts.timeoutSeconds) {
