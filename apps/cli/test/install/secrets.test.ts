@@ -338,9 +338,9 @@ describe("generateEnvForTier — Firecracker backend (#819)", () => {
   });
 
   it("writes the TLS escape hatch when the operator opted in to plaintext http", () => {
-    // Without this key the platform REFUSES the http://<lan-ip> URL at boot
-    // (assertRunnerTransportSecurity) and the install ships a .env that
-    // never boots — warn-only was the PR #874 review's P1.
+    // Without this key the platform REFUSES the http://<lan-ip> URL
+    // (assertRunnerTransportSecurity): its runtime stays degraded and every
+    // run fails.
     const env = generateEnvForTier(
       3,
       "http://localhost:3000",

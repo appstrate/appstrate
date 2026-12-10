@@ -87,10 +87,7 @@ export function normalizeInstance(url: string): string {
 
 function isLoopback(hostname: string): boolean {
   if (LOOPBACK_STATIC_HOSTS.has(hostname)) return true;
-  // RFC 6761 §6.3 reserves every `*.localhost` name for loopback: the
-  // per-instance dev hostnames (`http://<name>.localhost:<port>`) that
-  // keep cookies apart across local instances. `URL.hostname` is already
-  // lowercased, so `localhost.example.com` cannot match.
+  // RFC 6761 §6.3: every `*.localhost` name is loopback.
   if (hostname.endsWith(".localhost")) return true;
   // IPv6 literals arrive from `URL.hostname` wrapped in `[…]`. The parser
   // also *canonicalizes* them: `[::ffff:127.0.0.1]` becomes

@@ -842,10 +842,7 @@ export function createRunsRouter() {
   // Shares 100% of its validation with POST /api/runs/inline via
   // runInlinePreflight().
   //
-  // Rate-limited with the same rate_per_min cap as /runs/inline, in a bucket
-  // of its own (the limiter key is method+path+identity). Validation exercises
-  // the same readiness / AJV machinery as an actual run, so tight validation
-  // loops are guarded too. Documented in the OpenAPI description.
+  // Same rate_per_min cap as /runs/inline, in a bucket of its own.
   router.post(
     "/runs/inline/validate",
     rateLimit(getInlineRunLimits().rate_per_min),

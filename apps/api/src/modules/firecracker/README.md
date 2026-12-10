@@ -16,7 +16,7 @@ FIRECRACKER_RUNNER_URL=unix:///run/appstrate-runner/runner.sock
 FIRECRACKER_RUNNER_TOKEN=<shared secret, >=16 chars>
 ```
 
-The wire carries the bearer token and per-run credentials, so a plaintext `http://` URL to a non-loopback host is refused fail-closed at boot (loopback `http://` and `unix://` are exempt).
+The wire carries the bearer token and per-run credentials, so a plaintext `http://` URL to a non-loopback host is refused fail-closed when the runtime first reads it (loopback `http://` and `unix://` are exempt).
 
 The host-side `FIRECRACKER_*` / `FIRECRACKER_RUNNER_*` variables are **daemon-only** — never parsed platform-side. Install the daemon on a fresh KVM host with the CLI (no checkout, no bun, no on-host build):
 

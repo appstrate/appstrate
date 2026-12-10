@@ -1012,10 +1012,9 @@ export type RunBackendConfig =
       /**
        * The operator accepted a plaintext `http://` runner URL to a
        * non-loopback host (flag passed explicitly, or interactive confirm).
-       * The platform refuses that transport at boot by default, so the
-       * install writes the `FIRECRACKER_RUNNER_TLS_REQUIRED=0` escape hatch
-       * alongside — otherwise the installer would produce a config the
-       * platform rejects until the operator hand-edits `.env`.
+       * The platform refuses that transport by default (its agent runtime
+       * stays degraded and every run fails), so the install writes the
+       * `FIRECRACKER_RUNNER_TLS_REQUIRED=0` escape hatch alongside.
        */
       plaintextOptIn: boolean;
     };

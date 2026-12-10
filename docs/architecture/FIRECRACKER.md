@@ -40,8 +40,8 @@ listing the registered backends and pointing at `MODULES` — the same message a
 unregistered id gets. Platform-side only `FIRECRACKER_RUNNER_URL`/`_TOKEN` are
 read (validated lazily, on the first `initialize()`), plus the escape hatch
 `FIRECRACKER_RUNNER_TLS_REQUIRED=0` — also platform-side, NOT a daemon
-variable — which downgrades the plaintext-`http://`-to-non-loopback-host hard
-boot refusal to a warning (last resort, see _Transport & auth_). The host-side
+variable — which downgrades the plaintext-`http://`-to-non-loopback-host
+refusal to a warning (last resort, see _Transport & auth_). The host-side
 `FIRECRACKER_*` variables (kernel/rootfs, subnet CIDR, …) are **daemon-only** —
 never parsed platform-side. None of these are part of the `@appstrate/env`
 schema.
@@ -89,10 +89,10 @@ security decision. Decision matrix:
   the bearer token is still enforced on every request, so the wider mode
   grants transport reachability, not auth). This replaces the old
   co-located workaround of pointing the containerized platform at the
-  host LAN IP over plaintext `http://`, which the boot guard refuses.
+  host LAN IP over plaintext `http://`, which the transport guard refuses.
 - **Split host (separate KVM box) — `https://` behind a TLS reverse
   proxy in front of the daemon, REQUIRED.** The platform enforces this
-  fail-closed at boot: a plaintext `http://` `FIRECRACKER_RUNNER_URL`
+  fail-closed on the runtime's first `initialize()`: a plaintext `http://` `FIRECRACKER_RUNNER_URL`
   pointing at a non-loopback host is REFUSED. RFC1918/private addresses
   are never auto-trusted — "it's my LAN" is not a trust boundary
   (zero-trust posture, NIST 800-207 aligned). The last-resort escape
@@ -102,7 +102,8 @@ security decision. Decision matrix:
   as a plain-LAN convenience. The installer treats an explicit plaintext
   `http://` runner URL (flag, or interactive prompt + confirm) as that
   opt-in: it warns loudly and writes the escape hatch itself — otherwise
-  it would generate a `.env` the platform refuses to boot.
+  it would generate a `.env` whose runtime stays degraded, every run
+  failing.
 - **Loopback `http://`** (`127.0.0.1` / `localhost`) is allowed as
   before — the wire never leaves the host.
 
