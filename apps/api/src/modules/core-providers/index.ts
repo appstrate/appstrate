@@ -120,7 +120,7 @@ const mistral: ModelProviderDefinition = {
   baseUrlOverridable: false,
   authMode: "api_key",
   featured: true,
-  featuredModels: ["zai-glm-5-3", "zai-glm-5-2", "mistral-medium-2604"],
+  featuredModels: ["zai-glm-5-4", "zai-glm-5-3", "mistral-medium-2604"],
 };
 
 const moonshot: ModelProviderDefinition = {
@@ -233,7 +233,7 @@ const opencodeGo: ModelProviderDefinition = {
   authMode: "api_key",
   publicModelListing: true,
   featuredModels: [
-    "kimi-k2.7-code",
+    "kimi-k3.1-pro",
     "glm-5.3",
     "deepseek-v4-pro",
     "deepseek-v4.1-flash",

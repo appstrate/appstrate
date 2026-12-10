@@ -90,7 +90,7 @@ describe("resolveCatalogDefaults", () => {
   describe("generation capabilities", () => {
     it("rejects temperature combined with reasoning on Anthropic Pi transports", () => {
       for (const providerId of ["anthropic", "claude-code"]) {
-        const defaults = resolveCatalogDefaults(providerId, "claude-sonnet-4-5");
+        const defaults = resolveCatalogDefaults(providerId, "claude-sonnet-4-6");
 
         expect(defaults.generation?.reasoning.temperature_compatible).toBe("unsupported");
         expect(() =>
