@@ -69,6 +69,7 @@ Upgrading applies drizzle `0126` to `0131`. `0128` is one-way: once it has appli
 - `GET /api/packages/{scope}/{name}/shares` lists only the spaces the caller can name, the set `access.space_ids` lists.
 - A schedule disabled because the OAuth client of a connection it names no longer reaches the space carries `disabled_reason: connection_out_of_client_reach` (`connection_unshared` stays the withdrawal of a share and a member's departure).
 - The agent image bakes `poppler-utils`: `pdftotext`, `pdfinfo`, `pdftoppm` and `pdfimages` are on the sandbox `PATH`, and the platform prompt names them. A skill can extract a PDF's text with `pdftotext`, which the unprivileged `pi` user cannot install at run time (#1653).
+- `@appstrate/clickup-mcp` 1.2.7 declares the seven tools ClickUp's remote MCP server now exposes: `clickup_get_chat_message`, `clickup_get_profile`, and the AI Skills tools `clickup_search_skills`, `clickup_get_skill`, `clickup_create_skill`, `clickup_update_skill` and `clickup_delete_skill`. All but `clickup_delete_skill` join `default_tools` (#2588).
 
 ### MCP clients
 
