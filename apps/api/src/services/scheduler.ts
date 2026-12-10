@@ -420,8 +420,9 @@ export async function shutdownScheduleWorker(): Promise<void> {
 
 /**
  * Fire one scheduled run from the schedule row, read now; any `ApiError` becomes a visible failed
- * run (`failSchedule()`), and a refusal the schedule write would answer too — an invalid actor, a
- * connection verdict it refuses — also disables the row this fire read (`disableScheduleAtFire`).
+ * run (`failSchedule()`), and a refusal over the schedule's own definition — an invalid actor, a
+ * connection verdict (`isScheduleOwned`) — also disables the row this fire read
+ * (`disableScheduleAtFire`).
  * Returns the cron the fire read, or `null` when the row is gone or disabled (its job is removed)
  * or `claim` refuses the occurrence. A failed read throws before `claim`, leaving the occurrence
  * unconsumed for the job's failure to report.
@@ -610,8 +611,9 @@ export async function triggerScheduledRun(
       });
     } catch (err) {
       if (err instanceof ApiError) {
-        // The write rule, repeated: a refusal carrying a verdict the schedule write refuses
-        // disables the schedule, and the failed run names those verdicts. Any other: armed.
+        // A refusal carrying a schedule-owned verdict disables the schedule, whoever wrote it
+        // (a write for another member accepts an open choice the fire then refuses), and the
+        // failed run names those verdicts. Any other: armed.
         const owned = err.fieldErrors?.filter(isScheduleOwned) ?? [];
         const disabled =
           owned.length > 0 && (await disableScheduleAtFire(row, "connection_choice_invalid"));

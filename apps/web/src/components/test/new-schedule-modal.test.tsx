@@ -89,10 +89,16 @@ describe("ScheduleFieldsReady", () => {
   it("asks no readiness verdict to write: the server names the creator's fallback", () => {
     const qc = new QueryClient();
     renderForm(qc);
+    // A schedule run as its creator keeps the readiness query disabled: only one run as another
+    // member reads it, for the shared connections to offer.
     const asked = qc
       .getQueryCache()
       .getAll()
-      .some(({ queryKey: [, path] }) => path === "/api/agents/{scope}/{name}/connection-readiness");
+      .some(
+        (query) =>
+          query.queryKey[1] === "/api/agents/{scope}/{name}/connection-readiness" &&
+          query.isActive(),
+      );
     expect(asked).toBe(false);
   });
 });

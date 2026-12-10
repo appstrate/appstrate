@@ -35,9 +35,10 @@ import type { Actor } from "../lib/actor.ts";
  * The verdicts about the schedule's own connection choice: an open choice, an unreachable pick, an
  * addition to an imposed set that allows none, and — when the schedule's OWN set decided it — a
  * pick on an auth serving no selected tool, no pick at all for a required integration, or
- * additions taking the imposed set past the cap. The write refuses them and a fire meeting one
- * disables the schedule: it reads the resolver's error (the write) and the 409 item translated
- * from it (the fire) alike.
+ * additions taking the imposed set past the cap. A fire meeting one disables the schedule; the
+ * write refuses them for a schedule run as its own writer, while a write for another member
+ * accepts an open `must_choose_connection` (see {@link assertScheduleConnectionsChosen}). It reads
+ * the resolver's error (the write) and the 409 item translated from it (the fire) alike.
  */
 export function isScheduleOwned(e: Pick<ResolutionFieldError, "code" | "source">): boolean {
   switch (e.code) {
@@ -185,8 +186,11 @@ export async function withScheduleFallback(params: {
  * rest stay failed runs at the tick); non-throwing, so no `onRunConnectionMissing` fires for a run
  * nobody launched. Worded for whoever writes ({@link scheduleWriteFor}).
  *
- * A writer for another member must not learn how many connections the actor holds: an open choice
- * is never refused to them and their warnings are `null`; the choice stays the actor's.
+ * For another member's schedule the write does not depend on what the actor holds, so it does not
+ * tell it: an open choice is never refused to the writer and their warnings are `null`; the choice
+ * stays the actor's. The first fire does tell it, to whoever reads the schedule and its runs: over
+ * several own connections and no pin it records a failed run and disables the schedule
+ * (`disabled_reason: connection_choice_invalid`).
  */
 export async function assertScheduleConnectionsChosen(params: {
   /** The agent at the version the schedule fires (`version_override` resolved). */
