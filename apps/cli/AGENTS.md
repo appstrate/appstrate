@@ -69,7 +69,7 @@ echo '{"input": {"query": "hello"}}' \
 appstrate api GET '/api/runs/run_cm1abc123def456?wait=true'
 ```
 
-The realtime SSE stream (`GET /api/realtime/runs/{id}`) is not reachable from the CLI: it authenticates with a browser cookie or an API key in `?token=`, never with the bearer the CLI sends. Read logs with `GET /api/runs/{id}/logs` instead (recipe below).
+The realtime SSE stream (`GET /api/realtime/runs/{id}`) is not reachable with the CLI's session credential: it authenticates with a browser cookie or an API key in `?token=`, and does not read the `Authorization` bearer the CLI sends. Read logs with `GET /api/runs/{id}/logs` instead (recipe below).
 
 ## Rules of engagement
 

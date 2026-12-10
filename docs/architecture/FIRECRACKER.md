@@ -87,9 +87,11 @@ security decision. Decision matrix:
   platform container needs `FIRECRACKER_RUNNER_SOCKET_MODE=0666` on the
   daemon (the socket dir is created `0771`, so any uid can traverse it;
   the bearer token is still enforced on every request, so the wider mode
-  grants transport reachability, not auth). This replaces the old
-  co-located workaround of pointing the containerized platform at the
-  host LAN IP over plaintext `http://`, which the transport guard refuses.
+  grants transport reachability, not auth). Pointing the containerized
+  platform at the host LAN IP over plaintext `http://` is not a
+  supported co-located setup: the transport guard refuses it unless TLS
+  terminates in front of the daemon or `FIRECRACKER_RUNNER_TLS_REQUIRED=0`
+  is set.
 - **Split host (separate KVM box) — `https://` behind a TLS reverse
   proxy in front of the daemon, REQUIRED.** The platform enforces this
   fail-closed on the runtime's first `initialize()`: a plaintext `http://` `FIRECRACKER_RUNNER_URL`
@@ -220,8 +222,8 @@ The main install itself stays **rootless** — it never sudo's. Two topologies:
 - **Remote KVM host** — the runner daemon runs elsewhere. Provide
   `--runner-url https://<kvm-host>:3100 --runner-token <token>` (or answer the
   prompts) — `https://` behind a TLS reverse proxy; a plaintext `http://` URL
-  to a non-loopback host is refused at platform boot (see _Transport &
-  auth_). The installer writes the platform `.env`, then prints the one-liner
+  to a non-loopback host is refused by the transport guard when the
+  platform first uses the runner (see _Transport & auth_). The installer writes the platform `.env`, then prints the one-liner
   to run on the KVM host:
   `curl -fsSL https://get.appstrate.dev/runner | bash -s -- --platform-url http://<this-host-ip>:<port> --token <token>`.
 

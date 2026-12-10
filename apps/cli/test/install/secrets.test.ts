@@ -333,7 +333,7 @@ describe("generateEnvForTier — Firecracker backend (#819)", () => {
     expect(env.FIRECRACKER_RUNNER_TOKEN).toBe("tok-abcdef1234567890");
     // TCP transport — the compose socket-dir mount keeps its harmless default.
     expect(env.APPSTRATE_RUNNER_SOCKET_DIR).toBeUndefined();
-    // No plaintext opt-in flag → the fail-closed boot guard stays armed.
+    // No plaintext opt-in flag → the fail-closed transport guard stays armed.
     expect(env.FIRECRACKER_RUNNER_TLS_REQUIRED).toBeUndefined();
   });
 

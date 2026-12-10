@@ -50,10 +50,16 @@ const TIER_TEMPLATES: Record<Exclude<Tier, 0>, string> = {
 const FULL_STACK_TEMPLATES = ["docker-compose.yml", "examples/self-hosting/docker-compose.yml"];
 
 /**
- * Every key the installer can write for a tier: the default Docker backend,
- * plus the Firecracker backend over a plaintext TCP opt-in and over a socket.
+ * Every key the installer can write for a tier: the default Docker backend
+ * with the closed-mode bootstrap keys, plus the Firecracker backend over a
+ * plaintext TCP opt-in and over a socket.
  */
 function allGeneratedKeys(tier: Tier): string[] {
+  const bootstrap = {
+    bootstrapToken: "t".repeat(32),
+    bootstrapOwnerEmail: "owner@example.com",
+    bootstrapOrgName: "Example",
+  };
   const firecracker: RunBackendEnv[] = [
     {
       adapter: "firecracker",
@@ -67,9 +73,9 @@ function allGeneratedKeys(tier: Tier): string[] {
       runnerToken: "x".repeat(32),
     },
   ];
-  const keys = new Set(Object.keys(generateEnvForTier(tier)));
+  const keys = new Set(Object.keys(generateEnvForTier(tier, undefined, {}, bootstrap)));
   for (const runBackend of firecracker) {
-    for (const key of Object.keys(generateEnvForTier(tier, undefined, {}, {}, runBackend))) {
+    for (const key of Object.keys(generateEnvForTier(tier, undefined, {}, bootstrap, runBackend))) {
       keys.add(key);
     }
   }
