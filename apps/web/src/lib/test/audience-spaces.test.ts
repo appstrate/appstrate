@@ -509,3 +509,26 @@ describe("planning on a move of the owner", () => {
     expect(projectMove(homed, { spaceId: ON, keep: true, leavingTeam: true })).toBe(homed);
   });
 });
+
+describe("the owner a move keeps in place", () => {
+  const homed = pkg({
+    home_space_id: ON,
+    access: stands(NONE),
+    placements: [at(ON, "home", "active")],
+  });
+  const moved = projectMove(homed, { spaceId: OFF, keep: true, leavingTeam: true });
+
+  it("is listed after the new home, ticked and locked, and leaves the mode on the owner alone", () => {
+    const plan = planOf(moved, { choice: null, keptSpaceId: ON });
+    expect(plan.rows.map((entry) => [entry.id, entry.home, entry.previous])).toEqual([
+      [OFF, true, false],
+      [ON, false, true],
+      [NEW, false, false],
+    ]);
+    expect(plan.rows[1]).toMatchObject({ checked: true, verb: null });
+    expect(packageMode(plan)).toBe("own");
+    expect(homeOnlyUnticks(plan.rows)).toEqual([]);
+    expect(homeOnlyBlocked(plan.rows)).toBe(false);
+    expect(plan.steps).toEqual([]);
+  });
+});

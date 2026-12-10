@@ -44,6 +44,8 @@ type SpaceVerb = "activate" | "share" | "deactivate" | "remove";
 type SpaceAfter = "viaOffer" | "active" | "off" | "awaitingMembers" | "absent";
 
 export type AudienceSpaceRow = AudienceSpace & {
+  /** The owner a move in the draft leaves, kept in place. */
+  previous: boolean;
   /** The package runs there once saved: the switch. */
   active: boolean;
   /** The write flipping the switch from where the access leaves it; `null` locks it. */
@@ -156,6 +158,8 @@ export interface AudienceInput {
   switches?: Readonly<Record<string, boolean>>;
   /** The reader's own personal space: its switch, when the package is there. */
   personalSpaceId?: string | null;
+  /** The owner a move in the draft leaves, kept in place: listed after the home, its tick locked. */
+  keptSpaceId?: string | null;
   workingSpaceId: string | null;
   /** The space « Activer » opened the dialog for. */
   activation?: { spaceId: string; personal: boolean };
@@ -174,7 +178,9 @@ export function audiencePlan(
   const offerShown = !(row.active_by_default && !hasOrgAxis(current));
   const { ticks } = input;
   // One row per team space: the home, then the working space, then the others.
-  const rank = (id: string) => (id === row.home_space_id ? 0 : id === input.workingSpaceId ? 1 : 2);
+  const keptId = input.keptSpaceId ?? null;
+  const rank = (id: string) =>
+    id === row.home_space_id ? 0 : id === keptId ? 1 : id === input.workingSpaceId ? 2 : 3;
   const ordered = [...spaces].sort((a, b) => rank(a.id) - rank(b.id));
   // A system package is the deployment's in every space: switched on there, never chosen.
   const choosable = row.source !== "system";
@@ -191,9 +197,12 @@ export function audiencePlan(
       choosable &&
       !chosen.all_team_spaces &&
       mayRemoveFromSpace(row, space.id, ["shared", "organization"]);
-    const { verb, refusal } = byAccess
+    const previous = space.id === keptId;
+    const decided = byAccess
       ? accessVerb(row, space, placement, projected, removable)
       : spaceVerb(row, space, placement, projected);
+    // The owner a move leaves in place keeps its access: only the move's « Laisser en place » undoes it.
+    const { verb, refusal } = previous ? { verb: null, refusal: null } : decided;
     const tick = verb ? ticks[space.id] : undefined;
     // « Activer » opened the dialog for a space holding the package switched off: it switches it on.
     const switchedOn =
@@ -227,6 +236,7 @@ export function audiencePlan(
       removable,
       here: space.id === input.workingSpaceId,
       home: space.id === row.home_space_id,
+      previous,
       checked: byAccess ? held(after) : runs(after) || after === "awaitingMembers",
       active: runs(after),
       switchVerb,
@@ -327,9 +337,13 @@ export type AudiencePlan = ReturnType<typeof audiencePlan>;
  * Where the team spaces stand: the offer, else the spaces beyond the home ticked, else its home
  * alone.
  */
+/** A team space beyond the owner and the owner a move keeps in place: what the mode is about. */
+const beyondOwner = (row: Pick<AudienceSpaceRow, "home" | "previous">) =>
+  !row.home && !row.previous;
+
 export function packageMode(plan: Pick<AudiencePlan, "chosen" | "rows">): ReachMode {
   if (plan.chosen.all_team_spaces) return "all";
-  return plan.rows.some((row) => !row.home && row.checked) ? "chosen" : "own";
+  return plan.rows.some((row) => beyondOwner(row) && row.checked) ? "chosen" : "own";
 }
 
 /**
@@ -337,12 +351,12 @@ export function packageMode(plan: Pick<AudiencePlan, "chosen" | "rows">): ReachM
  * ticked that the reader may untick (a removal, a switch-off, a tick of this session undone).
  */
 export function homeOnlyUnticks(rows: readonly AudienceSpaceRow[]): string[] {
-  return rows.filter((row) => !row.home && row.checked && row.verb).map((row) => row.id);
+  return rows.filter((row) => beyondOwner(row) && row.checked && row.verb).map((row) => row.id);
 }
 
 /** A ticked team space beyond the home the reader may not untick keeps « {home} uniquement » away. */
 export const homeOnlyBlocked = (rows: readonly AudienceSpaceRow[]) =>
-  rows.some((row) => !row.home && row.checked && !row.verb);
+  rows.some((row) => beyondOwner(row) && row.checked && !row.verb);
 
 /** The switch of the reader's own personal space, which takes no access: there when the package is. */
 export interface PersonalSpaceRow {
