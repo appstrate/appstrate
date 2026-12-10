@@ -83,14 +83,16 @@ describe("the team spaces' rows", () => {
     ]);
     expect(rows[0]).toMatchObject({ removable: false, verb: null, checked: true });
   });
-  it("ticks every space the offer places, switched on or off, naming those switched off", () => {
+  it("ticks every space the offer places, switched on or off", () => {
     const plan = planOf(offeredToTeams(), { choice: TEAMS, workingSpaceId: ON });
     expect(plan.rows.map((entry) => [entry.id, entry.here, entry.checked])).toEqual([
       [ON, true, true],
       [OFF, false, true],
       [NEW, false, true],
     ]);
-    expect(plan.switchedOff.map((entry) => entry.id)).toEqual([OFF]);
+    expect(plan.rows.filter((entry) => entry.after === "off").map((entry) => entry.id)).toEqual([
+      OFF,
+    ]);
   });
   it("shows what the chosen offer leaves before it is saved", () => {
     expect(afters(offeredToTeams(), { choice: TEAMS })).toEqual(["viaOffer", "off", "viaOffer"]);

@@ -30,8 +30,6 @@ import type { PackageType } from "@appstrate/core/validation";
 import { useHereSpaceId, useOverviewMode } from "../hooks/use-overview-mode";
 import { useListScope } from "../hooks/use-org-scope";
 import { PackageAudienceDialog, ACCESS_PARAM } from "./package-audience/audience-dialog";
-import { PackageActivationDialog } from "./package-activation/activation-dialog";
-import { MoveHomeSpaceDialog } from "./package-detail/move-home-space-dialog";
 import { useCatalogueDeeds } from "../hooks/use-catalogue-deeds";
 import type { CatalogueActs } from "./catalogue-row";
 import { ActivationClosureDialog } from "./catalogue-activation-dialog";
@@ -323,11 +321,6 @@ export function OrgCatalogueModal({
     access.close();
   };
   const [removing, setRemoving] = useState<RemovalTarget | null>(null);
-  // « Gérer l'activation… » on one package; « Changer de propriétaire… » mounts a fresh dialog per
-  // opening, kept while it fades out.
-  const [activationOf, setActivationOf] = useState<CardItem | null>(null);
-  const [moving, setMoving] = useState<{ row: LibraryPackageItem; opening: number } | null>(null);
-  const [moveOpen, setMoveOpen] = useState(false);
   // « Retirer » acts in the current space only (`revokeHere`).
   const revokeHere = (item: CardItem) => {
     if (!spaceId) return;
@@ -340,13 +333,6 @@ export function OrgCatalogueModal({
   };
   const acts: CatalogueActs = {
     access: (item) => openAccess(item.id),
-    activation: setActivationOf,
-    moveHome: (item) => {
-      const row = rowOf(item);
-      if (!row) return;
-      setMoving((last) => ({ row, opening: (last?.opening ?? 0) + 1 }));
-      setMoveOpen(true);
-    },
     revoke: revokeHere,
   };
 
@@ -799,22 +785,6 @@ export function OrgCatalogueModal({
       )}
 
       <RemoveFromSpaceConfirm removal={removing} onClose={() => setRemoving(null)} />
-      {activationOf && (
-        <PackageActivationDialog
-          item={{ id: activationOf.id, name: activationOf.displayName }}
-          onClose={() => setActivationOf(null)}
-        />
-      )}
-      {moving && (
-        <MoveHomeSpaceDialog
-          key={moving.opening}
-          open={moveOpen}
-          packageId={moving.row.id}
-          type={moving.row.type}
-          homeSpaceId={moving.row.home_space_id}
-          onClose={() => setMoveOpen(false)}
-        />
-      )}
       {accessRow && (
         <PackageAudienceDialog
           item={accessRow}

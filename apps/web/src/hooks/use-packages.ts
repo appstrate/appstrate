@@ -294,24 +294,6 @@ export function invalidateAfterMove(qc: QueryClient, type: PackageType): void {
   if (type === "integration") invalidateClientConnections(qc);
 }
 
-function useMovePackageHome(type: PackageType) {
-  const qc = useQueryClient();
-  return useMutation({
-    // The move dialog shows a refusal under its fields.
-    meta: { errorHandledByCaller: true },
-    mutationFn: ({
-      id,
-      homeSpaceId,
-      keepInPreviousHome,
-    }: {
-      id: string;
-      homeSpaceId: string;
-      keepInPreviousHome: boolean;
-    }) => movePackageHome(id, homeSpaceId, keepInPreviousHome),
-    onSuccess: () => invalidateAfterMove(qc, type),
-  });
-}
-
 // Re-export factory hooks for direct use
 export {
   // The imperative read, for a handler that has to KNOW before it writes.
@@ -319,7 +301,6 @@ export {
   usePackageList,
   usePackageDetail,
   useDeletePackage,
-  useMovePackageHome,
   type PackageType,
 };
 

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The move dialog's schedule line: said only once known, and following the "keep" checkbox; and
- * the line on an integration's OAuth clients, following that checkbox and the kind of space left.
+ * The owner block's schedule line: said only once known, and following « Laisser en place »; and
+ * the line on an integration's OAuth clients, following that box and the kind of space left.
  */
 
 import { describe, expect, it } from "bun:test";
 import { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
-import { ClientsFollowOwner, PreviousHomeSchedules } from "../move-home-space-dialog.tsx";
+import { ClientsFollowOwner, PreviousHomeSchedules } from "../audience-owner.tsx";
 
 await i18nReady;
 

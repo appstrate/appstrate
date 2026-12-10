@@ -294,8 +294,6 @@ export function audiencePlan(
     /** Each team space has a tick (its access) and a switch; otherwise its switch alone. */
     byAccess,
     rows,
-    /** Spaces whose placement stays switched off once saved. */
-    switchedOff: rows.filter((entry) => entry.after === "off"),
     /** The reader's own personal space, when the package is there: its switch alone. */
     personal: own,
     /** The access as it stands, the one a narrowing is measured from. */

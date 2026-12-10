@@ -142,7 +142,7 @@ export function usePackageActions({
     (overview ? !inFlight.isError && inFlight.total !== 0 : (detail?.running_runs ?? 0) > 0);
 
   // Switching it on where the reader stands, the way out of a page saying it is off here. Anywhere
-  // else, and in « Tous les espaces », is the catalogue's « Gérer l'activation… ».
+  // else, and in « Tous les espaces », is the catalogue's « Gérer l'accès… ».
   const activation = usePackageActivationFlow(packageId, { enabled: !overview });
   const activate: SpaceDeed = {
     offered: !overview && activation.mayActivate,

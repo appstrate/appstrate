@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The deeds on a catalogue package (`catalogueDeeds`), behind a row's "…" and the sheet's "Actions"
-// menu: where the package goes (access, activation, owner), never what it does.
+// menu: where the package goes (its owner, access and activation, in « Accès »), never what it does.
 import { useTranslation } from "react-i18next";
 import type { LucideIcon } from "lucide-react";
-import { ArrowRightLeft, Eye, Share2, ToggleRight, X } from "lucide-react";
+import { Eye, Share2, X } from "lucide-react";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@appstrate/ui/components/dropdown-menu";
 import { TableRowActions } from "./table-row-actions";
 import type { CardItem } from "../lib/package-card-item";
@@ -13,8 +13,6 @@ import type { CatalogueDeeds } from "../lib/catalogue-deeds";
 /** What each deed opens or does, for one package. */
 export interface CatalogueActs {
   access: (item: CardItem) => void;
-  activation: (item: CardItem) => void;
-  moveHome: (item: CardItem) => void;
   /** Takes the package out of the current space (`deeds.revokeHere`). */
   revoke: (item: CardItem) => void;
 }
@@ -40,7 +38,7 @@ export function CatalogueMenuItems({
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const OpenIcon = open?.icon;
-  const governs = deeds.audience || deeds.activation || deeds.moveHome;
+  const governs = deeds.audience;
   return (
     <>
       {open && OpenIcon && (
@@ -54,18 +52,6 @@ export function CatalogueMenuItems({
         <DropdownMenuItem onClick={() => acts.access(item)}>
           <Share2 />
           {t("packages.access")}
-        </DropdownMenuItem>
-      )}
-      {deeds.activation && (
-        <DropdownMenuItem onClick={() => acts.activation(item)}>
-          <ToggleRight />
-          {t("activation.manage")}
-        </DropdownMenuItem>
-      )}
-      {deeds.moveHome && (
-        <DropdownMenuItem onClick={() => acts.moveHome(item)}>
-          <ArrowRightLeft />
-          {t("packages.changeOwner")}
         </DropdownMenuItem>
       )}
       {deeds.revokeHere && (

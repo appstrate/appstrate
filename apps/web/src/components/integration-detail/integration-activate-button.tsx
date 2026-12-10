@@ -4,7 +4,7 @@
  * The integration header's « Activer », the page's one place for it: with a space selected, while
  * the integration is off there, held back with the reason when the reader may not switch it on.
  * In « Tous les espaces » there is no « here »: switching it on in a space is the catalogue's
- * « Gérer l'activation… ».
+ * « Gérer l'accès… ».
  */
 
 import { ActivateIntegrationButton } from "../activate-integration-button";
