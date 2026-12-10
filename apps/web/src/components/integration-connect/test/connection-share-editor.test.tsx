@@ -13,7 +13,7 @@ import { describe, expect, it } from "bun:test";
 import { isValidElement, type ReactNode } from "react";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
-import { elementsByTestId, type TestIdProps } from "../../../test/testid-walker.tsx";
+import { elementsByTestId, textsOf, type TestIdProps } from "../../../test/testid-walker.tsx";
 import { ConnectionAccessForm, ConnectionShareEditor } from "../connection-share-editor.tsx";
 import type { ReachAccess } from "../../../lib/reach-axes.ts";
 import { ApiError } from "../../../api/errors.ts";
@@ -133,14 +133,15 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
     );
   });
 
-  it("stands on « Toute l'organisation » while the stored team axis covers every space, the list hidden", () => {
+  it("stands on « Toute l'organisation » while the stored team axis covers every space, each ticked and locked", () => {
     const found = controls({
       ...base,
       access: { all_team_spaces: true, space_ids: [] },
       sharedSpaceIds: [HERE, "spc_other"],
     });
     expect(found.get(`${PICKER}-axis`)?.value).toBe("all");
-    for (const id of [HERE, "spc_other"]) expect(found.has(`${PICKER}-${id}`)).toBe(false);
+    for (const id of [HERE, "spc_other"])
+      expect(found.get(`${PICKER}-${id}`)).toMatchObject({ checked: true, disabled: true });
   });
 
   it("leaves removing a space enabled under a lock: the owner's edits ignore it", () => {
@@ -232,10 +233,11 @@ describe("ConnectionAccessForm — the owner's draft", () => {
     expect(drafts).toEqual([none]);
   });
 
-  it("hides the spaces under the axis, with no refusal", () => {
+  it("ticks and locks every space under the axis, with no refusal", () => {
     const axis = { all_team_spaces: true, space_ids: [] };
     const { tree } = form({ stored: STORED, draft: axis, shareableSpaceIds: [HERE] });
-    for (const id of [HERE, "spc_other"]) expect(tree.has(`${PICKER}-${id}`)).toBe(false);
+    for (const id of [HERE, "spc_other"])
+      expect(tree.get(`${PICKER}-${id}`)).toMatchObject({ checked: true, disabled: true });
     expect(formHtml({ draft: axis, shareableSpaceIds: [HERE] })).not.toContain(REASON);
   });
 
@@ -273,7 +275,8 @@ describe("ConnectionAccessForm — the owner's draft", () => {
     expect(stuck.drafts).toEqual([{ all_team_spaces: false, space_ids: [HERE, "spc_other"] }]);
     const refused = form({ canShareAllTeamSpaces: false }).tree;
     expect(refused.get(`${PICKER}-all`)?.disabled).toBe(true);
-    expect(formHtml({ canShareAllTeamSpaces: false })).toContain(
+    // The option says why, in the select's list.
+    expect(textsOf(refused.get(`${PICKER}-all`)?.children)).toContain(
       i18n.t("settings:integration.connection.share.allReserved"),
     );
   });

@@ -19,13 +19,14 @@ export function elementsByTestId(root: ReactNode): Map<string, TestIdProps> {
   const walk = (node: ReactNode): void => {
     if (Array.isArray(node)) return node.forEach(walk);
     if (!isValidElement<Record<string, unknown>>(node)) return;
-    // A component of ours is read through what it renders; library primitives (forwardRef
-    // objects) are read through their children.
+    // A component of ours is read through what it renders, kept under its own test id when it
+    // renders none (a select root draws no element); library primitives (forwardRef objects) are
+    // read through their children.
+    const id = node.props["data-testid"];
+    if (typeof id === "string") items.set(id, node.props);
     if (typeof node.type === "function") {
       return walk((node.type as (props: unknown) => ReactNode)(node.props));
     }
-    const id = node.props["data-testid"];
-    if (typeof id === "string") items.set(id, node.props);
     walk(node.props.children as ReactNode);
   };
   walk(root);

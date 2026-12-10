@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The editor only reports; the caller owns the state. The team spaces as three modes, the chosen
-// list under its mode (tile when listed, name otherwise), its loading state and the owner row.
+// The editor only reports; the caller owns the state. The team spaces as three modes in one select,
+// the list under « Espaces choisis » and « Toute l'organisation » (tile when listed, name otherwise),
+// its loading state, the owner row and the column header.
 
 import { describe, expect, it } from "bun:test";
 import i18n, { i18nReady } from "../../i18n.ts";
@@ -60,16 +61,20 @@ const id = (key: string) => `data-testid="pick-${key}"`;
 
 describe("ReachEditor team modes", () => {
   it("offers the subject's own reach, « Toute l'organisation » and « Espaces choisis », the caller's sentence under the second", () => {
-    const out = html(base);
-    for (const label of ["Vous uniquement", t("reach.mode.all"), t("reach.mode.chosen")])
-      expect(out).toContain(label);
-    expect(out).toContain("Aide de l'appelant");
-    expect(out.indexOf("Vous uniquement")).toBeLessThan(out.indexOf(t("reach.mode.all")));
+    const options = [...controls(base).entries()].filter(([key]) =>
+      ["pick-own", "pick-all", "pick-chosen"].includes(key),
+    );
+    expect(options.map(([, props]) => props.label)).toEqual([
+      "Vous uniquement",
+      t("reach.mode.all"),
+      t("reach.mode.chosen"),
+    ]);
+    expect(html(withModes({ value: "all" }))).toContain("Aide de l'appelant");
     for (const value of ["own", "all", "chosen"] as const)
       expect(controls(withModes({ value })).get("pick-axis")?.value).toBe(value);
   });
 
-  it("lists the spaces under « Espaces choisis » alone, each in the state its caller gives", () => {
+  it("lists the spaces under « Espaces choisis » and « Toute l'organisation », each in the state its caller gives", () => {
     const out = html(base);
     for (const part of [id("spc_studio"), id("spc_far"), "Studio", "Ailleurs", "Pas d'accès"])
       expect(out).toContain(part);
@@ -78,11 +83,22 @@ describe("ReachEditor team modes", () => {
     expect(tree.get("pick-spc_studio")).toMatchObject({ checked: true });
     expect(tree.get("pick-spc_studio")?.disabled).toBeFalsy();
     expect(tree.get("pick-spc_far")).toMatchObject({ checked: false, disabled: true });
-    for (const value of ["own", "all"] as const) {
-      const hidden = html(withModes({ value }));
-      expect(hidden).not.toContain(id("spc_studio"));
-      expect(hidden).not.toContain(id("empty"));
-    }
+    expect(html(withModes({ value: "all" }))).toContain(id("spc_studio"));
+    const hidden = html(withModes({ value: "own" }));
+    expect(hidden).not.toContain(id("spc_studio"));
+    expect(hidden).not.toContain(id("empty"));
+  });
+
+  it("says what the chosen mode means under the select", () => {
+    expect(html(withModes({ value: "all" }))).toContain("Aide de l'appelant");
+    expect(html(base)).toContain(t("reach.mode.chosenHelp"));
+  });
+
+  it("names the list's two columns when the caller asks", () => {
+    const out = html(withTeam({ columns: { tick: "Accès", action: "Activée" } }));
+    expect(out).toContain("Accès");
+    expect(out).toContain("Activée");
+    expect(html(base)).not.toContain("Activée");
   });
 
   it("reports each mode picked; the caller's save confirms", () => {
@@ -126,7 +142,9 @@ describe("ReachEditor team modes", () => {
   it("says why its own reach is out of reach, and leaves it out when there is none", () => {
     const blocked = withModes({ own: { label: "Studio uniquement", blocked: "Pas ici" } });
     expect(controls(blocked).get("pick-own")?.disabled).toBe(true);
-    expect(html(blocked)).toContain("Pas ici");
+    expect(
+      html({ team: { ...blocked.team, modes: { ...blocked.team.modes!, value: "own" } } }),
+    ).toContain("Pas ici");
     expect(controls(withModes({ own: undefined })).has("pick-own")).toBe(false);
   });
 
@@ -138,9 +156,9 @@ describe("ReachEditor team modes", () => {
     expect(controls(frozen).get("pick-axis")?.disabled).toBe(true);
   });
 
-  it("names the chosen list and the modes", () => {
+  it("names the list and the modes", () => {
     const out = html(base);
-    expect(out).toContain(`aria-label="${t("reach.mode.chosen")}"`);
+    expect(out).toContain(`aria-label="${t("reach.team.list")}"`);
     expect(out).toContain(`aria-label="${t("reach.team.title")}"`);
   });
 
@@ -242,13 +260,18 @@ describe("ReachEditor owner row", () => {
     expect(none.has("pick-empty")).toBe(true);
   });
 
-  it("is listed under « Espaces choisis » alone, not under « Toute l'organisation » nor its own reach", () => {
-    for (const value of ["all", "own"] as const) {
-      const keys = [...controls(withModes({ value }, { rows: many })).keys()];
-      expect(keys.filter((key) => /^pick-s\d|^pick-spc/.test(key))).toEqual([]);
-      expect(keys).not.toContain("pick-search");
-      expect(keys).not.toContain("pick-empty");
-    }
+  it("is listed in every mode, alone under its own reach, with a pinned row", () => {
+    const pinned = { space: { id: "spc_left", name: "Ancien" }, checked: true, pinned: true };
+    const keys = [...controls(withModes({ value: "own" }, { rows: [...many, pinned] })).keys()];
+    expect(keys.filter((key) => /^pick-s\d|^pick-spc/.test(key))).toEqual([
+      "pick-spc_home",
+      "pick-spc_left",
+    ]);
+    expect(keys).not.toContain("pick-search");
+    expect(keys).not.toContain("pick-empty");
+    const all = [...controls(withModes({ value: "all" }, { rows: many })).keys()];
+    expect(all).toContain("pick-spc_home");
+    expect(all).toContain("pick-s0");
   });
 
   it("is no empty list on its own", () => {
