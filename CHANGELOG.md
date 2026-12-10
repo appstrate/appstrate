@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Upgrade and client changes
+
+- `@appstrate/clickup-mcp` 1.2.8 matches ClickUp's remote MCP server again: it declares the eight ClickUp Brain tools the server now exposes (`clickup_ask_brain`, `clickup_get_brain_response`, `clickup_get_brain_controls`, `clickup_prepare_brain_upload`, `clickup_get_brain_upload`, `clickup_get_brain_upload_part`, `clickup_complete_brain_upload`, `clickup_cancel_brain_upload`), all in `default_tools` since none deletes anything, and drops `clickup_get_profile`, which the server no longer lists. An agent that named `clickup_get_profile` in its tool selection no longer gets it (#2630).
+
 ## [1.0.0-beta.75] - 2026-12-10
 
 ### Operators
