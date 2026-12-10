@@ -39,9 +39,8 @@ const PACKAGE: LibraryPackageItem = {
   home_space_id: "spc_on",
   home_writable: true,
   home_deletable: true,
-  home_shareable: true,
-  access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
-  org_offerable: false,
+  access: { all_team_spaces: false, space_ids: [] },
+  allowed_actions: ["choose_spaces"],
   active_by_default: false,
   activation: [],
   placements: [

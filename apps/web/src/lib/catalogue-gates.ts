@@ -8,8 +8,7 @@ import { linkedSpacePath } from "./across-spaces";
 import { packageDetailPath } from "./package-paths";
 import { hasOrgAxis } from "./reach-axes";
 
-export type ActivationRefusal =
-  "notPlaced" | "notOffered" | "activate" | "deactivate" | "runtimeBound";
+export type ActivationRefusal = "notPlaced" | "activate" | "deactivate" | "runtimeBound";
 
 export interface ActivationGate {
   allowed: boolean;
@@ -20,7 +19,6 @@ export interface ActivationGate {
 /** Spelled out so the locale test sees every key. */
 export const ACTIVATION_REFUSAL_KEY: Record<ActivationRefusal, string> = {
   notPlaced: "library.cannotShareHere",
-  notOffered: "library.notOffered",
   activate: "library.cannotActivate",
   deactivate: "library.cannotDeactivate",
   runtimeBound: "library.runtimeBound",
@@ -28,9 +26,8 @@ export const ACTIVATION_REFUSAL_KEY: Record<ActivationRefusal, string> = {
 
 /**
  * The server's verdict (library row `activation`): the type's grant in the target space (a personal
- * space's owner needs none), where not placed yet the share right in its home, and, in a personal
- * space, that the organization offers the package. No verdict for a space refuses without blaming
- * either half.
+ * space's owner needs none) and, where not placed yet, the share right in its home. No verdict for
+ * a space refuses without blaming either half.
  */
 export function activationGate(
   pkg: Pick<LibraryPackageItem, "activation">,
@@ -41,7 +38,6 @@ export function activationGate(
   if (!cell) return { allowed: false, refusal: null };
   const verdict = next ? cell.activate : cell.deactivate;
   if (verdict === "allowed") return { allowed: true, refusal: null };
-  if (verdict === "not_offered") return { allowed: false, refusal: "notOffered" };
   if (verdict === "not_shareable") return { allowed: false, refusal: "notPlaced" };
   if (verdict === "runtime_bound") return { allowed: false, refusal: "runtimeBound" };
   return { allowed: false, refusal: next ? "activate" : "deactivate" };
@@ -57,25 +53,32 @@ export function runsIn(
   );
 }
 
+/** The reader may change the package's offer (`PUT …/access`, `set_axis`). */
+export const mayOffer = (pkg: { allowed_actions: readonly string[] }) =>
+  pkg.allowed_actions.includes("set_axis");
+
+/** The reader holds the home's `<type>:share`: they may choose team spaces one by one (`choose_spaces`). */
+export const mayChooseSpaces = (pkg: { allowed_actions: readonly string[] }) =>
+  pkg.allowed_actions.includes("choose_spaces");
+
 /**
  * The reader may offer the package and nothing sets its audience yet: no offer, no deployment
  * default.
  */
 export const offerUnset = (
-  pkg: Pick<LibraryPackageItem, "access" | "org_offerable" | "active_by_default">,
-) => pkg.org_offerable && !hasOrgAxis(pkg.access) && !pkg.active_by_default;
+  pkg: Pick<LibraryPackageItem, "access" | "allowed_actions" | "active_by_default">,
+) => mayOffer(pkg) && !hasOrgAxis(pkg.access) && !pkg.active_by_default;
 
 /**
  * Whether activating `pkg` asks its audience first: the reader may offer it, no offer stands, and
  * the working space cannot take it alone or no space runs it yet.
  */
 export function audienceAsked(
-  pkg: Pick<LibraryPackageItem, "access" | "org_offerable" | "active_by_default">,
+  pkg: Pick<LibraryPackageItem, "access" | "allowed_actions" | "active_by_default">,
   gate: ActivationGate,
   orgRow: Pick<LibraryPackageItem, "placements"> | undefined,
 ): boolean {
   if (!offerUnset(pkg)) return false;
-  if (gate.refusal === "notOffered") return true;
   return (
     gate.allowed && !!orgRow && !orgRow.placements.some((placement) => placement.state === "active")
   );
@@ -88,7 +91,7 @@ export function audienceAsked(
  * an offer placement in a team space, which leaving the team axis turns into one.
  */
 export function mayRemoveFromSpace(
-  pkg: Pick<LibraryPackageItem, "placements" | "activation" | "home_shareable">,
+  pkg: Pick<LibraryPackageItem, "placements" | "activation" | "allowed_actions">,
   spaceId: string | null | undefined,
   vias: readonly LibraryPlacement["via"][] = ["shared"],
 ): boolean {
@@ -97,32 +100,33 @@ export function mayRemoveFromSpace(
     pkg.placements.some(
       (placement) => placement.space_id === spaceId && vias.includes(placement.via),
     ) &&
-    (pkg.home_shareable || activationGate(pkg, spaceId, false).allowed)
+    (mayChooseSpaces(pkg) || activationGate(pkg, spaceId, false).allowed)
   );
 }
 
 type AudienceFacts = Pick<
   LibraryPackageItem,
-  "access" | "org_offerable" | "home_shareable" | "placements" | "activation"
+  "access" | "allowed_actions" | "placements" | "activation"
 >;
 
 /**
  * The facts a package's detail also carries that open « Accès » on their own: the reader may set
  * the organization offer or share the package.
  */
-export function homeOpensAudience(
-  pkg: Pick<LibraryPackageItem, "org_offerable" | "home_shareable">,
-): boolean {
-  return pkg.org_offerable || pkg.home_shareable;
+export function homeOpensAudience(pkg: Pick<LibraryPackageItem, "allowed_actions">): boolean {
+  return mayOffer(pkg) || mayChooseSpaces(pkg);
 }
 
 /**
  * Whether « Accès » is the reader's to open: {@link homeOpensAudience}, or a placement deed in one
- * of the library's spaces. The dialog enables only what they may change.
+ * of the spaces the dialog lists (`audienceSpaces`, `useAudienceSpaceIds`): a deed in a space it
+ * leaves out, the reader's own personal space, would open a dialog with nothing to change. The
+ * dialog enables only what they may change.
  */
-export function mayOpenAudience(pkg: AudienceFacts): boolean {
+export function mayOpenAudience(pkg: AudienceFacts, audienceSpaces: ReadonlySet<string>): boolean {
   if (homeOpensAudience(pkg)) return true;
   return pkg.activation.some(({ spaceId }) => {
+    if (!audienceSpaces.has(spaceId)) return false;
     return (
       activationGate(pkg, spaceId, !runsIn(pkg, spaceId)).allowed ||
       mayRemoveFromSpace(pkg, spaceId)
@@ -136,29 +140,21 @@ export function mayOpenAudience(pkg: AudienceFacts): boolean {
  */
 export function audienceLineShown(
   pkg: AudienceFacts & Pick<LibraryPackageItem, "active_by_default">,
+  audienceSpaces: ReadonlySet<string>,
 ) {
-  return hasOrgAxis(pkg.access) || pkg.active_by_default || mayOpenAudience(pkg);
+  return hasOrgAxis(pkg.access) || pkg.active_by_default || mayOpenAudience(pkg, audienceSpaces);
 }
 
-export interface CatalogueDeeds {
-  /** « Gérer l'accès… »: {@link mayOpenAudience}. */
-  audience: boolean;
-  /**
-   * « Retirer » out of the current space: {@link mayRemoveFromSpace}, unless an offer reaches every
-   * team space. Never in « Tous les espaces »: « Accès » removes there.
-   */
-  revokeHere: boolean;
-}
-
-export function catalogueDeeds(
+/**
+ * « Retirer » out of the current space: {@link mayRemoveFromSpace}, unless an offer reaches every
+ * team space. Never in « Tous les espaces »: « Accès » removes there.
+ */
+export function revokableHere(
   pkg: AudienceFacts,
   currentSpaceId: string | null | undefined,
-): CatalogueDeeds {
-  return {
-    audience: mayOpenAudience(pkg),
-    // An offer reaching every team space places the package again where it is removed.
-    revokeHere: !pkg.access.all_team_spaces && mayRemoveFromSpace(pkg, currentSpaceId),
-  };
+): boolean {
+  // An offer reaching every team space places the package again where it is removed.
+  return !pkg.access.all_team_spaces && mayRemoveFromSpace(pkg, currentSpaceId);
 }
 
 /**
@@ -169,7 +165,7 @@ export function catalogueDeeds(
 export function catalogueAdd(
   pkg: Pick<
     LibraryPackageItem,
-    "access" | "org_offerable" | "active_by_default" | "activation" | "placements"
+    "access" | "allowed_actions" | "active_by_default" | "activation" | "placements"
   >,
   spaceId: string,
 ): "activate" | "audience" | null {

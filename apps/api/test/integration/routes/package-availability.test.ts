@@ -34,8 +34,8 @@ interface Availability {
   via: string;
   state: string;
   shared_by: { user_id: string; name: string } | null;
-  access: { all_personal_spaces: boolean; all_team_spaces: boolean; space_ids: string[] };
-  org_offerable: boolean;
+  access: { all_team_spaces: boolean; space_ids: string[] };
+  allowed_actions: string[];
   active_by_default: boolean;
 }
 
@@ -68,8 +68,8 @@ async function read(as: TestContext, type: Kind, id: string) {
       Kind,
       {
         id: string;
-        access: { all_personal_spaces: boolean; all_team_spaces: boolean; space_ids: string[] };
-        org_offerable: boolean;
+        access: { all_team_spaces: boolean; space_ids: string[] };
+        allowed_actions: string[];
         active_by_default: boolean;
         placements: {
           space_id: string;
@@ -87,7 +87,7 @@ async function read(as: TestContext, type: Kind, id: string) {
     state: placement.state,
     shared_by: placement.shared_by,
     access: entry.access,
-    org_offerable: entry.org_offerable,
+    allowed_actions: entry.allowed_actions,
     active_by_default: entry.active_by_default,
   });
   if (type === "agent") expect(detail.active).toBe(detail.availability.state === "active");
@@ -131,7 +131,7 @@ for (const type of ["agent", "skill"] as const) {
       expect(a).toMatchObject({
         via: "home",
         shared_by: null,
-        access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
+        access: { all_team_spaces: false, space_ids: [] },
         active_by_default: false,
       });
     });
@@ -152,7 +152,7 @@ for (const type of ["agent", "skill"] as const) {
       expect(a).toMatchObject({
         via: "organization",
         state: "active",
-        access: { all_personal_spaces: true, all_team_spaces: true, space_ids: [] },
+        access: { all_team_spaces: true, space_ids: [] },
       });
     });
 
@@ -164,7 +164,7 @@ for (const type of ["agent", "skill"] as const) {
 
     it("gives an owner the offer verdict", async () => {
       await seedOrgOffer(ctx.orgId, offered);
-      expect((await read(ctx, type, offered)).org_offerable).toBe(true);
+      expect((await read(ctx, type, offered)).allowed_actions).toContain("set_axis");
     });
 
     it("refuses the offer switch to a member holding only the read grants", async () => {
@@ -173,8 +173,8 @@ for (const type of ["agent", "skill"] as const) {
       const a = await read(reader, type, offered);
       expect(a).toMatchObject({
         via: "organization",
-        access: { all_personal_spaces: true, all_team_spaces: true, space_ids: [] },
-        org_offerable: false,
+        access: { all_team_spaces: true, space_ids: [] },
+        allowed_actions: expect.not.arrayContaining(["set_axis"]),
       });
     });
 

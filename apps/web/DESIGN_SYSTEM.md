@@ -90,6 +90,8 @@ they start with `packages/` or `e2e/`.
   the closed control says there is one. Products are tabs
   (`components/product-tabs.tsx`), the foot is the profile (`components/nav-user.tsx`).
   Navigation links are `SidebarNavLink`.
+- The switcher's trigger shows the reader's role in the space after the space's name
+  (`switcher.currentWithRole` names both to a screen reader); none in « Tous les espaces ».
 - **The sidebar's two groups are split by what you do, not by object type**
   (`components/nav-org.tsx`). Activité is what happened: Tableau de bord, Fichiers,
   Runs. Construire is what you configure and assemble: Agents, Skills, Intégrations,
@@ -247,7 +249,7 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    `components/space-deed.ts`, and never twice on one page: an integration's « Activer » is its
    header button, not a menu entry. Placing a package (activate, deactivate, remove) is not one in
    « Tous les espaces »: there every placement deed opens « Accès » (« Gérer l'accès… »), which
-   decides every space at once: under « Tous les espaces d'équipe » it keeps the list, each space
+   decides every space at once: under « Toute l'organisation » it keeps the list, each space
    switched on or off there, with no add nor remove. A reader without the home's share acts per
    space: their « Retirer » withdraws that one placement (`DELETE …/shares/{spaceId}`), never
    through the access. That dialog opens on the package's owner, read-only (its home space and
@@ -256,11 +258,16 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    `SpaceTileStack`; the integrations an agent connects to, on its card, its row or a run's line in the chat, with
    `IntegrationLogoStack` (`@appstrate/ui/components/integration-logo-stack`). Both are `TileStack`
    (`@appstrate/ui/components/tile-stack`), the one overlapping
-   stack: a new kind of stacked tile renders through it, never a stack of its own. A per-space
-   section or tab shown in the mode opens with the space it is read in (`ConfigurationSpace`,
-   `components/configuration-space.tsx`: the working space when the header names it,
-   « Configurer dans {space} » for the one other, the menu of several), entered through the
-   page's `useSpaceEntry`.
+   stack: a new kind of stacked tile renders through it, never a stack of its own. A package's
+   settings never ask for a space: the switcher decides the level (`useSettingLevel`,
+   `hooks/use-org-package-settings.ts`). In « Tous les espaces » a settings section edits the
+   ORGANIZATION's value, which every space inherits (read as text without the org permission);
+   with a space selected, the space's own. What is only ever a space's (an agent's connections,
+   an integration's default connection and exceptions) is one plain sentence in the mode, saying
+   it is set in each space: no picker, no button (`setInEachSpace`, `lib/settings-section-href.ts`;
+   the skeleton draws an agent's connections as their heading alone). So are an integration's
+   OAuth clients for a reader without `org-integrations:configure`. An integration's tool review in the mode is the
+   organization's own policy, not a space's decisions.
 3. **The band** between the header and the tabs, for a **present state that
    blocks and asks for an act** only: a model missing, an agent switched off
    here (`AgentInactiveAlert`), a schedule the platform disabled. An `Alert`
@@ -370,7 +377,29 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   deletion). A control that stays visible but dead is for a right the person lacks, with its
   reason (section 11), not for a setting the object cannot have.
 - "Inherit" is always an explicit option and names what it inherits
-  (« Hériter (Mistral Medium) »).
+  (« Hériter (Mistral Medium) »). A space's model, proxy and run size name the level above them,
+  « Hériter de l’organisation (X) », X being the organization's choice for the package, else its
+  default (`inheritOptionLabel`, `lib/setting-level.ts`, the one source of the wording); a space's
+  empty input reads the organization's value as its placeholder, and a block the organization
+  set reads « Imposé par l’organisation », disabled. Overriding is acted on where it shows, under
+  the setting. In « Tous les espaces », a pill (`OverridesPill`,
+  `components/settings/overrides-pill.tsx`, the one component every section uses, placed by
+  `levelNote`, `components/settings/organization-value-note.tsx`): the overriding spaces' tiles and « Réécrit dans N espaces » (« Réservé aux
+  administrateurs dans N espaces » for the connection block, only while the organization does
+  not block). It opens a `Popover`: « Organisation : X », then each space with
+  its own value named as the setting names values (« Même valeur que l’organisation » when equal)
+  and « Rétablir », applied at once (the reader's click on that one space), or a quiet « Lecture
+  seule » with its reason where the reader cannot configure the type (§ 11); « Rétablir partout »
+  resets every space the reader may configure, after a `ConfirmModal` naming them and counting the
+  read-only ones. In a space setting its own: « Organisation : X · Rétablir », « (même valeur) »
+  when equal (it still does not follow the organization), nothing while it inherits or, for an
+  input, when the organization holds no value (`organizationValueNote`, `lib/setting-level.ts`).
+  « Rétablir » is picking the inherit option under the section's own rule: the model's draft,
+  the proxy and run size at once, an input emptied in the draft. A locked input has none: a lock
+  keeps the space's own value, so the field is unlocked before it is reset; in the pill its space
+  reads « Verrouillé dans cet espace » and « Rétablir partout » leaves it out. The connection block
+  has no such note in a space: the organization's block shows as « Imposé par l’organisation ».
+  Under an input either shares the line with the author's default, cascade order.
 - **An auth's default OAuth client** (`DefaultClientField`,
   `integration-detail/default-client-field.tsx`): two select fields above the clients table,
   applied at once with `SaveFeedback`. The space's (« Client par défaut de cet espace »: its own
@@ -443,18 +472,41 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
 - **Connection use and sharing** occupy separate table columns: Use is a read-only scope badge
   naming multi-space or single-space use by the owner; Sharing holds the access picker. The
   sharing control stays visible on narrow tables; the usage column waits for room. The
-  member-access explanation is visible in the popover. The popover edits a draft of the share
-  with `ReachEditor` (team axis only: a connection never reaches personal spaces by share): the
-  radio « Tous les espaces d'équipe » (the current and the future ones) or « Seulement ceux
-  choisis », which reveals the list of spaces to tick. « Enregistrer » writes the whole state in
-  one `PUT …/access`, and stays disabled while the draft equals what is stored. Choosing « Tous les
-  espaces d'équipe » empties the chosen list; leaving it pre-ticks every team space the STORED axis
-  reached (`accessAfterAxis`), so nothing is lost until unticked. A save that takes the connection
+  member-access explanation is the description of the sharing dialog (« Partage de « {name} » »,
+  a `Modal` over a `FormBody`, like the package and OAuth client access dialogs: never a popover,
+  whose width cannot hold the modes, the rows' people and the draft's summary). The dialog edits a
+  draft of the share with `ReachEditor` (a connection never derives into personal spaces): the
+  radio « Vous uniquement » (the default), « Toute l'organisation » (every team space, the current
+  and the future ones) or « Espaces choisis », which alone reveals the list of spaces to tick.
+  « Enregistrer » writes the whole state in one `PUT …/access`, and stays disabled while the draft
+  equals what is stored. « Vous uniquement » and « Toute l'organisation » empty the chosen list
+  (`accessAfterMode`); leaving the axis for « Espaces choisis » pre-ticks every team space the
+  STORED axis reached, so nothing is lost until unticked, and « Espaces choisis » with nothing
+  ticked yet stays open and saves as « Vous uniquement ». A save that takes the connection
   away from a space is confirmed first (`useNarrowingGate`: `ReachNarrowingConfirm` names the
   spaces, and a sentence says that the schedules using it there are disabled). A refused save
-  (`connection_pinned`) keeps the popover and its draft open and shows the refusal beneath the picker. The trigger summarises the reach with `reachSummaryText` (« Tous les espaces
-  d'équipe », « N espaces d'équipe », « Vous uniquement » when it reaches nothing). Only an
-  organization administrator owning an org-scoped connection may choose the axis. Sharing targets only team
+  (`connection_pinned`) keeps the dialog and its draft open and shows the refusal beneath the
+  form. The trigger, a button in the Sharing cell, summarises the reach in people once the owner's audience is read
+  (`GET …/connections/{connectionId}/audience`, `lib/connection-audience.ts`): their stacked
+  avatars (`AudienceStack`, a `TileStack` of round `IdentityTile`s, two at most, an anonymous tile
+  for each person the owner may not see by name) and « N personnes », or « Toute l'organisation »
+  alone, with no faces, under that mode only (the words of a mode are never a summary of another),
+  « Vous uniquement » when it reaches nobody; `reachSummaryText` (« Tous les espaces d'équipe »,
+  « N espaces d'équipe ») stands in while the audience is read. Each space gives its headcount and
+  names, in that space alone, the people its member list would show the owner: nothing ties a
+  person of one space to a person of another, so a total over several spaces is exact only when
+  everyone is named or one space is reached, and otherwise an upper bound, « Jusqu'à N
+  personnes ». An open space holds every member: once one is reached the total is its headcount,
+  exact, and `AudienceLine` adds that the organization's future members will have access too. In the dialog each space, open ones
+  included, says whom it holds besides the owner today: an `AudienceStack` and its names as far as
+  the owner may see them (« Alice, Bob et 2 autres »), else its count (« N autres membres »); and
+  `AudienceLine`, under the list, says whom the DRAFT reaches and names the first of them; the
+  narrowing confirmation adds who loses it (`audienceLeaving`), naming them only when that is
+  certain. The audience is read when the dialog opens, or at once for a connection shared
+  anywhere, never for one that reaches nobody. Packages and OAuth clients keep
+  their reach in spaces: neither hands anyone something of the owner's. Only an
+  organization administrator owning an org-scoped connection may choose the axis: anyone else sees
+  « Toute l'organisation » disabled, with who may under it. Sharing targets only team
   spaces; personal spaces are excluded from the picker and refused by the backend.
 
 ## 5. Choosing a value
@@ -470,7 +522,7 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
 | A model (agent, schedule, run with options, chat)                                    | `ModelSelect` (`components/model-select.tsx`, over `ModelPicker` of `packages/ui/src/components/model-picker.tsx`): the one list, in a Popover + Command, grouped by who pays (see below). Never a `Select` of models, never a flat list. The groups are `groupModelsForPicker` (`packages/ui/src/components/model-picker-groups.ts`), the chat's composer draws the same `ModelPickerList` |
 | The scopes of an oauth2 connection or of a permission set                            | `ScopeComposer` (`integration-detail/scope-composer.tsx`): ONE component for the connect dialog (`mode="connect"`, which adds the organization's sets as a group) and the permission set editor (`mode="scopeSet"`): tools and agents on the left, the requested permissions on the right, which stay tickable by hand. Never a second scope picker                                         |
 | Which connections of one integration                                                 | The connections cell and `ConnectionPickerModal` (`integration-connect/`), or `ConnectionCheckboxList` for a set an admin imposes: section 4. Never a menu of modes                                                                                                                                                                                                                         |
-| Where something reaches (an offer, an OAuth client's access, a connection's sharing) | `ReachEditor` (`components/reach-editor.tsx`): the one editor of a reach, a personal-spaces axis where the subject has one and the team-spaces radio « Tous les espaces d'équipe » / « Seulement ceux choisis » with its list; its summary is `reachSummaryText` (`lib/reach-summary.ts`)                                                                                                   |
+| Where something reaches (an offer, an OAuth client's access, a connection's sharing) | `ReachEditor` (`components/reach-editor.tsx`): the one editor of a reach, the team spaces in three modes, the subject's own (« Vous uniquement », « {home} uniquement »), « Toute l'organisation » and « Espaces choisis », whose list shows under that mode (and under the offer for a package, each space keeping its switch); its summary is `reachSummaryText` (`lib/reach-summary.ts`) |
 | A time                                                                               | `TimeField` (`components/time-field.tsx`): hour and minute selects, a period select only where the app's language counts in 12 hours. Never `Input type="time"`: the browser draws it in ITS locale, not the app's                                                                                                                                                                          |
 | A schedule's rhythm                                                                  | `FrequencyComposer` (`components/frequency-composer.tsx`; the cron model is `lib/cron-frequency.ts`), never raw presets                                                                                                                                                                                                                                                                     |
 | A value to copy exactly (endpoint, redirect URI)                                     | `CopyBlock` (`components/copy-block.tsx`); programmatic copies go through `useCopyToClipboard`                                                                                                                                                                                                                                                                                              |
@@ -623,8 +675,8 @@ surface that picks a model uses this component.
   description, permissions named by `scopeLabels`, a `text-warning` line in words when the
   integration lost some, « … » with Modifier and Supprimer) whose row click and header button
   (`TOOLBAR_ACTION`) open one `FormModal`, `ScopeSetEditorModal` (fields in `ScopeSetFields`, the
-  draft in the modal, the composer above in `scopeSet` mode); its empty state carries no button,
-  the header's is visible. A **connection request** is a space admin asking members to connect an
+  draft in the modal, the composer above in `scopeSet` mode); its empty state repeats the header's
+  button. A **connection request** is a space admin asking members to connect an
   integration with a set. `ConnectionRequestsSection` (readers of `connection-requests:read`, the
   working space only) is a `DataTable` of the last 200 requests (a muted line says when there are
   more), each recipient with `RecipientStatus` (En attente, Connecté, Refusé, Ne peut plus connecter), « Retirer la
@@ -679,16 +731,18 @@ surface that picks a model uses this component.
   `+`, as `children` of the `EmptyState`), and only to someone who may add: the same
   condition, label and handler (`setOpen(true)`, `creation.open`) as the entry
   in the page's Actions menu (`SettingsPageActions`, `PageActionsMenu`), written once and
-  reused, never a second implementation. The Actions entry stays: the empty button
-  repeats it, it does not replace it. The button repeats a MENU entry, which is
-  hidden until opened; it never repeats a button that is already visible: where
-  the add is the page's primary deed (every settings page, the schedules list) or
-  sits in the header (an integration's « Ajouter une connexion »), the empty state
-  is the sentence alone, and a Preferences page whose « Ajouter une clé perso ou un
-  abonnement » is a visible button does the same: two identical buttons on one
-  screen read as a mistake. A person who may not add gets the sentence alone
-  (it says who can, or says nothing about creating); the hint never promises a button
-  that is not on screen. A filtered empty (« Aucun résultat ») offers « Tout effacer »,
+  reused, never a second implementation. The page's own entry stays: the empty
+  button repeats it, it does not replace it. **The empty state is the one place a
+  visible button is repeated on purpose**: where the add is the page's primary deed
+  (every settings page, the schedules list) or sits in the header (an integration's
+  « Ajouter une connexion »), the empty state offers it too, because the empty
+  collection is where the eye lands and the next step belongs there. The copy is the
+  same action (one `MenuAction`, or for an integration one `useIntegrationAddConnection`
+  flow for both), never a second implementation; a `disabled` one stays greyed with its
+  `reason`, and its test id is the page entry's through `emptyStateTestId`, so a lookup
+  by id keeps one match. A person
+  who may not add gets the sentence alone (it says who can, or says nothing about
+  creating); the hint never promises a button that is not on screen. A filtered empty (« Aucun résultat ») offers « Tout effacer »,
   never the add button. Not concerned: collections nobody creates by hand (runs, the
   journal, memory, devices and CLI sessions, shares, tools of a catalogue, files) and
   an empty state that is a fault or a locked page.
@@ -837,7 +891,8 @@ surface that picks a model uses this component.
   worded by its `code` (`apiError.<code>` in `locales/{fr,en}/common.json`). A
   raw server payload (JSON, an English sentence) never reaches the screen: a 403
   `forbidden` carries only an English `detail`, so it is one sentence of ours
-  (« Vous n'avez pas les droits nécessaires pour cette action. »).
+  (« Vous n'avez pas les droits nécessaires pour cette action. Vos droits sont détaillés dans
+  Paramètres › Organisation › Mon accès. »).
 - **What ended a run** is stored verbatim (an English platform line, a model
   provider's JSON body); a screen shows it through `runErrorText`
   (`lib/run-error.ts`), never `run.error` as is.
@@ -870,6 +925,9 @@ surface that picks a model uses this component.
 - Same navigation for every role; what a role may not do is said where the
   content would be: `RoleLimitNotice` (`components/role-limit-notice.tsx`) in a
   section, a rail item with a lock.
+- A role refusal has one form (`roleRefusalText`): the role named, the smallest preset keeping its
+  rights and adding the need (catalogue readable), whom to ask (space admin; org admin for a
+  personal space), and « Voir mon accès » to `/org-settings/my-access?spaceRights=<id>`.
 - The « view as » preview (`ViewAsBanner`) is on every shell and on a refusal
   with no shell around it (the chat), and the product tabs judge the persona on its
   grants alone (its own conversations do not count).

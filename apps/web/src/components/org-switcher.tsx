@@ -15,7 +15,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useLandAfterOrgSwitch, useOpenOverlayAfterOrgSwitch } from "../lib/modal-route";
 import { mayCreateSpaceIn, settingsEntry } from "../lib/switcher-context";
 import { useTranslation } from "react-i18next";
-import { ChevronsUpDown, Globe, Plus, Settings, Star } from "lucide-react";
+import { ChevronsUpDown, Globe, IdCard, Plus, Settings, Star } from "lucide-react";
 import { useOrg } from "../hooks/use-org";
 import { useOrgSpaces, useSpaces } from "../hooks/use-spaces";
 import { spaceRoleLabel } from "../hooks/use-roles";
@@ -45,6 +45,7 @@ import { IdentityTile } from "@appstrate/ui/components/identity-tile";
 import { PendingButton } from "./app-ui/pending-button";
 import { NEW_SPACE_PARAM } from "./space-create-modal";
 import { SpaceName } from "./space-name";
+import { MY_ACCESS_PATH } from "../lib/role-refusal";
 
 function ColumnHeader({ label }: { label: string }) {
   return (
@@ -54,21 +55,28 @@ function ColumnHeader({ label }: { label: string }) {
   );
 }
 
-/** The last row of a column, under its list: where one more of what it lists is created. */
-function AddRow({
+/**
+ * A row under a column's list: where one more of what it lists is created, or a page about the
+ * column's context. `divider: false` joins the rule of the row above.
+ */
+function FooterRow({
   to,
   state,
   label,
   onNavigate,
+  icon: Icon = Plus,
+  divider = true,
 }: {
   to: string;
   state?: unknown;
   label: string;
   onNavigate: () => void;
+  icon?: typeof Plus;
+  divider?: boolean;
 }) {
   // The rule sits on a wrapper: on the rounded row itself its ends would curve.
   return (
-    <div className="mt-1 border-t pt-1">
+    <div className={cn("mt-1", divider && "border-t pt-1")}>
       <Link
         to={to}
         state={state}
@@ -76,7 +84,7 @@ function AddRow({
         className="text-muted-foreground hover:bg-accent hover:text-foreground flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm"
       >
         <span className="flex size-6 shrink-0 items-center justify-center">
-          <Plus size={15} />
+          <Icon size={15} />
         </span>
         {label}
       </Link>
@@ -277,7 +285,14 @@ export function OrgSwitcher() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
 
-  const { contextLabel: currentContextLabel, names: contextNames } = useContextNames();
+  const {
+    currentSpace,
+    contextLabel: currentContextLabel,
+    names: contextNames,
+  } = useContextNames();
+  // The trigger's role is the working space's alone: beside « Tous les espaces » it would read as a
+  // role over all of them.
+  const accessRole = currentSpace?.role && spaceRoleLabel(currentSpace.role, t);
   const closeSwitcherAndSidebar = () => {
     setOpen(false);
     setOpenMobile(false);
@@ -360,7 +375,12 @@ export function OrgSwitcher() {
         closeSwitcherAndSidebar();
       });
   };
-  const switcherLabel = t("switcher.ariaLabel", { current: contextNames });
+  // The label replaces the visible text, so it carries the role shown after the space's name.
+  const switcherLabel = t("switcher.ariaLabel", {
+    current: accessRole
+      ? t("switcher.currentWithRole", { space: contextNames, role: accessRole })
+      : contextNames,
+  });
   const overviewLabel = t("overview.title");
   // Offered by nearly every listing, so it shows while the spaces load; only their rows wait.
   const offersOverview =
@@ -419,7 +439,16 @@ export function OrgSwitcher() {
             {currentOrg.name}
           </span>
           {spaceName && (
-            <span className="text-muted-foreground flex min-w-0 text-xs">{spaceName}</span>
+            <span className="text-muted-foreground flex min-w-0 text-xs">
+              {spaceName}
+              {/* The reader's role there, after the name: it yields to it, as a row's does. */}
+              {accessRole && (
+                <span className="min-w-0 shrink-[4] truncate" title={accessRole}>
+                  {"\u00a0·\u00a0"}
+                  {accessRole}
+                </span>
+              )}
+            </span>
           )}
         </span>
         <ChevronsUpDown className="text-muted-foreground group-hover/trigger:text-foreground group-data-popup-open/trigger:text-foreground size-3.5 shrink-0 transition-colors" />
@@ -486,7 +515,7 @@ export function OrgSwitcher() {
               {/* Whether this user may create one is the server's rule, not a flag. Without
                   the state the create step forwards a user who already has an org. */}
               {canCreateOrg && (
-                <AddRow
+                <FooterRow
                   to="/onboarding/create"
                   state={{ fromSwitcher: true }}
                   label={t("switcher.newOrg")}
@@ -580,10 +609,18 @@ export function OrgSwitcher() {
                   })}
                 </div>
               )}
+              {/* The current organization's own settings page: its link opens it as is. */}
+              <FooterRow
+                to={MY_ACCESS_PATH}
+                icon={IdCard}
+                label={t("settings:myAccess.tabTitle")}
+                onNavigate={closeSwitcherAndSidebar}
+              />
               {/* Adding a workspace happens in the current organization's settings. Creating is
                   `spaces:write`, an organization-level permission the org listing carries. */}
               {maySpaceWrite && (
-                <AddRow
+                <FooterRow
+                  divider={false}
                   to={NEW_SPACE_ADDRESS}
                   label={t("spaces.create", { ns: "settings" })}
                   onNavigate={closeSwitcherAndSidebar}

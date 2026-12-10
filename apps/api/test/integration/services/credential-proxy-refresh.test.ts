@@ -100,7 +100,6 @@ async function setup(
     .insert(integrationOauthClients)
     .values({
       orgId: ctx.orgId,
-      allPersonalSpaces: false,
       allTeamSpaces: false,
       integrationId: packageId,
       authKey: "google",
@@ -158,7 +157,6 @@ async function setupSystemPinned(
     .insert(integrationOauthClients)
     .values({
       orgId: ctx.orgId,
-      allPersonalSpaces: false,
       allTeamSpaces: false,
       integrationId: packageId,
       authKey: "google",

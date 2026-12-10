@@ -83,6 +83,7 @@ describe("an integration header's « Activer »", () => {
       integration: [
         {
           id: "@acme/crm",
+          allowed_actions: [],
           placements: active.map((spaceId) => ({
             space_id: spaceId,
             via: "home",
@@ -114,50 +115,14 @@ describe("an integration header's « Activer »", () => {
       seed(library),
     ).html;
 
-  it("switches it on in the one space left, naming it, in the mode", () => {
-    const html = button(
-      true,
-      row(
-        [
-          { spaceId: "spc_a", activate: "allowed" },
-          { spaceId: "spc_b", activate: "allowed" },
-          { spaceId: "spc_c", activate: "forbidden" },
-        ],
-        ["spc_a"],
-      ),
-      true,
-    );
-    expect(html).toContain("Activer dans Coffre<");
-    expect(html).not.toContain("aria-haspopup");
-  });
-
-  it("asks the space from a menu when several are eligible, in the mode", () => {
-    const html = button(
-      true,
-      row([
-        { spaceId: "spc_a", activate: "allowed" },
-        { spaceId: "spc_b", activate: "allowed" },
-      ]),
-    );
-    expect(html).toContain("Activer dans…<");
-    expect(html).toContain("aria-haspopup");
-  });
-
-  it("opens « Accès », not a menu, where activating asks the audience first, in the mode", () => {
-    const library = row([{ spaceId: "spc_a", activate: "allowed" }]);
-    Object.assign(library.packages.integration[0]!, {
-      org_offerable: true,
-      active_by_default: false,
-      access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
-    });
-    const html = button(true, library);
-    expect(html).toContain("Activer dans…<");
-    expect(html).not.toContain("aria-haspopup");
-  });
-
-  it("is not drawn in the mode when no space is left to switch it on in", () => {
-    const html = button(true, row([{ spaceId: "spc_a", activate: "allowed" }], ["spc_a"]), true);
-    expect(html).not.toContain("detail-activate-btn");
+  it("is not drawn in « Tous les espaces »: switching it on elsewhere is the catalogue's", () => {
+    const eligible = row([
+      { spaceId: "spc_a", activate: "allowed" },
+      { spaceId: "spc_b", activate: "allowed" },
+    ]);
+    expect(button(true, eligible)).not.toContain("detail-activate-btn");
+    // CONTROL: the same verdicts with a space selected, where it is off.
+    expect(button(false, eligible)).toContain('data-testid="detail-activate-btn"');
   });
 
   it("switches the working space on out of the mode, and is gone once it is on", () => {

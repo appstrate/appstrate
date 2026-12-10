@@ -10,7 +10,13 @@ import { showsTeamEmpty } from "../lib/space-filter";
 import { readerFiltered } from "../lib/list-filters";
 import { useSpaceAction } from "../hooks/use-space-action";
 import { PageHeader } from "../components/page-header";
-import { EmptyState, ErrorState, NoMatchState, SpaceFilterEmpty } from "../components/page-states";
+import {
+  EmptyState,
+  EmptyStateAction,
+  ErrorState,
+  NoMatchState,
+  SpaceFilterEmpty,
+} from "../components/page-states";
 import { SchedulesTable } from "../components/schedules-table";
 import { useScheduleColumns } from "../components/schedule-columns";
 import { ListFooter, ListToolbar, type FilterSpec } from "../components/list-toolbar";
@@ -31,7 +37,7 @@ export function SchedulesListPage() {
   const { on: spanning } = useOverviewMode();
   const { data: schedules, isLoading, isError, error } = useAllSchedules({ spanning });
   const placeholder = useSearchPlaceholder(t("common:nav.schedules"));
-  // A schedule is created in one space: in « Tous les espaces », the one the reader picks in the entry's menu.
+  // A schedule is created in one space: in « Tous les espaces », the page's.
   const create = useSpaceAction({ permission: "schedules:write" });
 
   const openNew = () => setNewScheduleOpen(true);
@@ -40,8 +46,9 @@ export function SchedulesListPage() {
     label: t("schedules.create"),
     icon: Plus,
     onSelect: () => create.run(openNew),
-    inSpaces: create.choose(t("common:spaceChoice.create"), openNew),
     hidden: !create.offered,
+    disabled: !create.ready,
+    reason: create.reason,
   };
 
   const allColumns = useScheduleColumns({ spanning });
@@ -95,7 +102,9 @@ export function SchedulesListPage() {
       hint={spanning ? undefined : t("schedules.emptyHint")}
       icon={Calendar}
       compact
-    />
+    >
+      <EmptyStateAction action={createAction} />
+    </EmptyState>
   );
 
   return (
@@ -104,7 +113,7 @@ export function SchedulesListPage() {
         title={t("common:nav.schedules")}
         variant="collection"
         breadcrumbs={[{ label: t("common:nav.schedules") }]}
-        actions={<PageActionsMenu primary={createAction} />}
+        actions={<PageActionsMenu inPageSpace="primary" primary={createAction} />}
       />
 
       <ListToolbar

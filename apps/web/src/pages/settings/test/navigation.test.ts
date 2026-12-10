@@ -66,6 +66,7 @@ describe("unified settings navigation", () => {
       "/org-settings/spaces",
       "/org-settings/models",
       "/org-settings/proxies",
+      "/org-settings/my-access",
     ]);
 
     const member = orgEntries(
@@ -75,6 +76,7 @@ describe("unified settings navigation", () => {
       "/org-settings/general",
       "/org-settings/members",
       "/org-settings/roles",
+      "/org-settings/my-access",
     ]);
   });
 
@@ -143,6 +145,30 @@ describe("unified settings navigation", () => {
     expect(shown).toContain("/workspace-settings/end-users/sign-in-methods");
     // A webhook pinned to a personal space is accepted (201), so its page stays.
     expect(shown).toContain("/workspace-settings/webhooks");
+  });
+});
+
+describe("my access entry", () => {
+  /** A team-space operator and viewer. */
+  const OPERATOR = ["agents:read", "agents:run", "runs:read", "files:read", "schedules:read"];
+  const VIEWER = ["agents:read", "runs:read", "files:read", "schedules:read"];
+
+  it("is listed to every member, guest included, whatever their role in the space", () => {
+    for (const granted of [[], GUEST, OPERATOR, VIEWER, SPACE_ADMIN]) {
+      expect(destinations(NO_FEATURES, granted)).toContain("/org-settings/my-access");
+      expect(destinations(NO_FEATURES, granted, true)).toContain("/org-settings/my-access");
+    }
+  });
+
+  it("is the organization scope's last entry, so its index opens on General", () => {
+    const organization = sectionsFor(ALL_FEATURES, GUEST).find(
+      (section) => section.scope === "organization",
+    );
+    const items = organization?.items ?? [];
+    expect(items[items.length - 1]?.to).toBe("/org-settings/my-access");
+    expect(firstSettingsPath(sectionsFor(ALL_FEATURES, GUEST), "organization")).toBe(
+      "/org-settings/general",
+    );
   });
 });
 

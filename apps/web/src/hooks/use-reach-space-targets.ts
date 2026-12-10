@@ -2,7 +2,11 @@
 
 import { useCatalogueLibrary } from "./use-library";
 import { useSpaces } from "./use-spaces";
-import { selectReachSpaceTargets, type ReachSpaceTarget } from "../lib/reach-space-targets";
+import {
+  audienceSpaceIds,
+  selectReachSpaceTargets,
+  type ReachSpaceTarget,
+} from "../lib/reach-space-targets";
 
 /**
  * The organization's spaces the reader can see (`/api/library`) drawn with the reader's own
@@ -22,4 +26,11 @@ export function useReachSpaceTargets({
     teamOnly,
   });
   return { targets, isLoading: enabled && (library.isLoading || listing.isLoading) };
+}
+
+/** {@link audienceSpaceIds} for the reader: the spaces where a placement deed opens « Accès ». */
+export function useAudienceSpaceIds(): ReadonlySet<string> {
+  const library = useCatalogueLibrary();
+  const listing = useSpaces();
+  return audienceSpaceIds(library.data?.spaces ?? [], listing.data);
 }

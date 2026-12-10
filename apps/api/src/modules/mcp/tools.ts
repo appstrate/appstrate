@@ -2601,14 +2601,16 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
       "integration with a connection the caller may bind in THIS space, its own or shared into it " +
       "(team-space sharing grants colleagues access only in team spaces; the owner can still use an " +
       "organization-scoped connection in their personal space when own connections are allowed), each listing those " +
-      "`connections` (`id`, `label`, `account_id`, `owned_by_actor`, `needs_reconnection`). On the " +
+      "`connections` (`id`, `label`, `account_id`, `owned_by_actor`, `needs_reconnection`); a " +
+      "credential confined to spaces lists an organization connection only for an integration " +
+      "one of them runs. On the " +
       "integration entry, not on a connection: `active` (`false`: the integration is switched off " +
-      "in this space, so a run there cannot use it until it is activated — `activatePackage` (a " +
-      "personal space switches on only what is its own, offered to it by the organization or on by the " +
-      "platform's default: anything else is refused `personal_space_takes_offers_only`), or " +
+      "in this space, so a run there cannot use it until it is activated — `activatePackage` (your " +
+      "personal space has what your teams use: an integration active in a team space where you may run " +
+      "is active in it without activation, and a package is never placed in a personal space), or " +
       "for an organization owner or admin offered to the organization: from chat, in the " +
       "organization catalog; otherwise `setPackageAccess` with an unconfined user credential. An " +
-      "offer activates the integration in the spaces it reaches (`all_personal_spaces`: every member's personal space; `all_team_spaces`: every team space), never a connection, and a space's own switched-off row " +
+      "offer activates the integration in every team space (`all_team_spaces`), never a connection, and a space's own switched-off row " +
       "still wins); `via` (`home`, `shared`, `system`, `organization`: why it is placed here, " +
       "`null` when the caller holds a connection but it is not placed); `version` and " +
       "`default_tools`, present only when active; `needs_reconnection` (no healthy connection: " +

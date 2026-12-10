@@ -259,6 +259,7 @@ describe("MissingRow", () => {
           integration: [
             {
               id: INTEGRATION,
+              allowed_actions: [],
               placements: [],
               activation: [{ spaceId: SPACE, activate, deactivate: "forbidden" }],
             },

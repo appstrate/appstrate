@@ -160,7 +160,7 @@ curl -X PUT https://your-instance/api/agents/@acme/support-triage/input-settings
   -d '{ "values": { "max_tickets": 50 }, "locked_fields": ["max_tickets"] }'
 ```
 
-`PUT` replaces the whole input settings of the agent in that space: both members are required. Stored values are validated against the schema with `required` ignored, so a required field can stay empty and be asked at launch. Locking a required field that has no value is refused (`locked_required_field_empty`).
+`PUT` replaces the whole input settings of the agent in that space: both members are required. Stored values are validated against the schema with `required` ignored, so a required field can stay empty and be asked at launch. Locking a required field that has no value, in that space or as the author's `default`, is refused (`locked_required_field_empty`); the organization's value does not count.
 
 Without `agents:read`, run responses return `input: null` for registered agents, so editor-imposed values stay private.
 
@@ -204,9 +204,9 @@ curl -X PATCH https://your-instance/api/agents/@acme/support-triage/model \
 
 Pass `"modelId": null` to go back to the organization default. Models and provider credentials are covered in [LLM Models](/integrations/llm-models). The proxy cascade is in [Proxies](/features/proxies).
 
-The memory and CPU of a run come from the agent's **run size** in the space: `s`, `m` (default), `l` or `xl`, bounded by the operator ceiling `PLATFORM_RUN_LIMITS.max_run_size`. Set it in the **Run size** section of the agent's **Settings** tab, or with `PUT /api/agents/{scope}/{name}/run-size` (`{ "run_size": "l" }`, `null` for the default). Both need `agents:configure`. See [Configuring run sizes](https://github.com/appstrate/appstrate/blob/main/docs/guides/configuring-run-sizes.md).
+The memory and CPU of a run come from the agent's **run size** in the space: `s`, `m` (default), `l` or `xl`, bounded by the operator ceiling `PLATFORM_RUN_LIMITS.max_run_size`. Set it in the **Run size** section of the agent's **Settings** tab, or with `PUT /api/agents/{scope}/{name}/run-size` (`{ "run_size": "l" }`, `null` to inherit the organization's size, else the default `m`). Both need `agents:configure`. See [Configuring run sizes](https://github.com/appstrate/appstrate/blob/main/docs/guides/configuring-run-sizes.md).
 
-The same per-space settings are also available through `PATCH /api/spaces/{id}/packages/{scope}/{name}` (`modelId`, `proxyId`, `generation_config`, `run_size`) and read back, resolved, by `GET /api/spaces/{id}/packages/{scope}/{name}/run-config`.
+The same per-space settings are also available through `PATCH /api/spaces/{id}/packages/{scope}/{name}` (`modelId`, `proxyId`, `generation`, `run_size`) and read back, resolved, by `GET /api/spaces/{id}/packages/{scope}/{name}/run-config`.
 
 ## Running an agent
 

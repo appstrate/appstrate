@@ -6,14 +6,9 @@
  * the permission column pinned.
  */
 import { useTranslation } from "react-i18next";
-import { PermissionMark } from "../../components/permission-mark";
+import { usePermissionMatrixGroups } from "../../components/permission-matrix-groups";
 import { PermissionMatrix } from "../../components/permission-matrix";
 import { catalogRoleLabel, useRoleVocabulary, type RoleObject } from "../../hooks/use-roles";
-import {
-  groupPermissionsByResource,
-  permissionLabel,
-  permissionResourceLabel,
-} from "../../lib/permission-labels";
 
 export function RoleMatrix({ roles }: { roles: RoleObject[] }) {
   const { t } = useTranslation(["settings", "common"]);
@@ -28,6 +23,11 @@ export function RoleMatrix({ roles }: { roles: RoleObject[] }) {
   const held = new Map(roles.map((role) => [columnKey(role), new Set(role.permissions)]));
   const showsStudio = new Map(roles.map((role) => [columnKey(role), role.shows_studio]));
   const firstCustom = roles.find((role) => role.kind === "custom");
+  const groups = usePermissionMatrixGroups(
+    permissions,
+    (permission, column: string) => held.get(column)!.has(permission),
+    (column) => showsStudio.get(column) === true,
+  );
 
   return (
     <div className="flex flex-col gap-3">
@@ -42,31 +42,7 @@ export function RoleMatrix({ roles }: { roles: RoleObject[] }) {
           label: catalogRoleLabel(role, t),
           dividerBefore: role === firstCustom,
         }))}
-        groups={[
-          ...groupPermissionsByResource(permissions).map(([resource, group]) => ({
-            label: permissionResourceLabel(resource, t),
-            rows: group.map((permission) => ({
-              key: permission,
-              label: permissionLabel(permission, t),
-              title: permission,
-              cell: (column: string) => (
-                <PermissionMark granted={held.get(column)!.has(permission)} />
-              ),
-            })),
-          })),
-          {
-            label: t("products.studio", { ns: "common" }),
-            rows: [
-              {
-                key: "shows_studio",
-                label: t("roles.showsStudio"),
-                cell: (column: string) => (
-                  <PermissionMark granted={showsStudio.get(column) === true} />
-                ),
-              },
-            ],
-          },
-        ]}
+        groups={groups}
       />
     </div>
   );

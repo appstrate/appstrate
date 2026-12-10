@@ -9,7 +9,7 @@
  * @see docs/architecture/RBAC_PERMISSIONS_SPEC.md §4
  */
 
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { DbOrTx } from "./db-helpers.ts";
 import { ApiError } from "./errors.ts";
 import { alias } from "drizzle-orm/pg-core";
@@ -21,8 +21,15 @@ import {
   spaceRoles,
   spaces,
 } from "@appstrate/db/schema";
-import type { OrgRole, SpaceRolePreset, SpaceVisibility } from "@appstrate/core/permissions";
 import {
+  ORG_ROLES_WITH_FULL_ACCESS,
+  SPACE_ROLE_PRESETS,
+  type OrgRole,
+  type SpaceRolePreset,
+  type SpaceVisibility,
+} from "@appstrate/core/permissions";
+import {
+  knownSpaceLevelPermissions,
   orgPermissions,
   partitionSpacePermissions,
   hasFullAccess,
@@ -226,6 +233,48 @@ export function spacePermissions(ref: SpaceRoleRef | null): Set<Permission> {
   }
   for (const permission of ref.plus ?? []) granted.add(permission);
   return granted;
+}
+
+/**
+ * The SQL twin of `spacePermissions(resolveSpaceRole(…)).has(permission)` for a TEAM space,
+ * correlated on `userId` and `space`; pinned to the TS rule by `space-permission-sql-parity.test.ts`.
+ */
+export function teamSpacePermissionSql(
+  userId: SQLWrapper,
+  space: { id: SQLWrapper; orgId: SQLWrapper; visibility: SQLWrapper; defaultRole: SQLWrapper },
+  permission: Permission,
+): SQL {
+  const presets = SPACE_ROLE_PRESETS.filter((preset) => presetPermissions(preset).has(permission));
+  const inPresets = (column: SQLWrapper): SQL =>
+    presets.length === 0
+      ? sql`false`
+      : sql`${column} IN (${sql.join(
+          presets.map((preset) => sql`${preset}`),
+          sql`, `,
+        )})`;
+  const customGrants = knownSpaceLevelPermissions().has(permission)
+    ? sql`${permission}::text = ANY(tsp_role.permissions)`
+    : sql`false`;
+  const fullAccess = sql.join(
+    ORG_ROLES_WITH_FULL_ACCESS.map((role) => sql`${role}`),
+    sql`, `,
+  );
+  return sql`(
+    EXISTS (SELECT 1 FROM ${organizationMembers} tsp_org
+      WHERE tsp_org.org_id = ${space.orgId} AND tsp_org.user_id = ${userId}
+        AND tsp_org.role IN (${fullAccess}))
+    OR CASE
+      WHEN EXISTS (SELECT 1 FROM ${spaceMembers} tsp_row
+        WHERE tsp_row.space_id = ${space.id} AND tsp_row.user_id = ${userId})
+      THEN EXISTS (SELECT 1 FROM ${spaceMembers} tsp_row
+        LEFT JOIN ${spaceRoles} tsp_role ON tsp_role.id = tsp_row.custom_role_id
+        WHERE tsp_row.space_id = ${space.id} AND tsp_row.user_id = ${userId}
+          AND (${inPresets(sql`tsp_row.preset_role`)} OR ${customGrants}))
+      ELSE ${space.visibility} = 'open' AND ${inPresets(space.defaultRole)}
+        AND EXISTS (SELECT 1 FROM ${organizationMembers} tsp_org
+          WHERE tsp_org.org_id = ${space.orgId} AND tsp_org.user_id = ${userId}
+            AND tsp_org.role = 'member')
+    END)`;
 }
 
 /**

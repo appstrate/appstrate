@@ -23,7 +23,7 @@ import {
 } from "@appstrate/runner-pi";
 
 // --- End-User schemas (routes/end-users.ts) ---
-import { reachAccessSchema, teamReachAccessSchema } from "../lib/reach-axes.ts";
+import { reachAccessSchema } from "../lib/reach-axes.ts";
 import { createEndUserSchema, updateEndUserSchema } from "../routes/end-users.ts";
 
 // --- Model schemas (routes/models.ts) ---
@@ -149,6 +149,10 @@ import {
   discoverIntegrationSchema,
   connectionIdBodySchema,
 } from "../routes/integrations.ts";
+import {
+  orgPackageSettingsPatchSchema,
+  orgPackageSettingsResetSchema,
+} from "../routes/org-packages.ts";
 import { scopeSetCreateSchema, scopeSetUpdateSchema } from "../routes/org-integrations.ts";
 import { connectionRequestCreateSchema } from "../routes/connection-requests.ts";
 
@@ -718,13 +722,13 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   {
     method: "PUT",
     path: "/api/integrations/{packageId}/connections/{connectionId}/access",
-    jsonSchema: toJsonSchema(teamReachAccessSchema),
+    jsonSchema: toJsonSchema(reachAccessSchema),
     description: "Set the complete access of a connection",
   },
   {
     method: "PUT",
     path: "/api/me/connections/{connectionId}/access",
-    jsonSchema: toJsonSchema(teamReachAccessSchema),
+    jsonSchema: toJsonSchema(reachAccessSchema),
     description: "Set the complete access of an owned connection",
   },
   {
@@ -780,6 +784,18 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     path: "/api/org-integrations/{scope}/{name}/scope-sets/{scopeSetId}",
     jsonSchema: toJsonSchema(scopeSetUpdateSchema),
     description: "Update a scope set",
+  },
+  {
+    method: "PATCH",
+    path: "/api/org-packages/{scope}/{name}/settings",
+    jsonSchema: toJsonSchema(orgPackageSettingsPatchSchema),
+    description: "Update the organization's settings of an agent or integration",
+  },
+  {
+    method: "POST",
+    path: "/api/org-packages/{scope}/{name}/settings/reset",
+    jsonSchema: toJsonSchema(orgPackageSettingsResetSchema),
+    description: "Return spaces to the organization's value of a package setting",
   },
   {
     method: "POST",

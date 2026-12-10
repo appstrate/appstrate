@@ -47,15 +47,10 @@ export const SPACE_REACH_ROWS = {
   axisTeamPlacement: sql`(NOT sp.placed_by_offer AND s.owner_user_id IS NULL
     AND p.home_space_id IS DISTINCT FROM s.id AND p.source <> 'system'
     AND EXISTS (SELECT 1 FROM org_package_offers o
-      WHERE o.org_id = s.org_id AND o.package_id = p.id AND o.all_team_spaces))`,
+      WHERE o.org_id = s.org_id AND o.package_id = p.id))`,
   /** Over `integration_connection_shares sh`, `integration_connections c`, `spaces s`: a team
    * share of a connection whose team axis covers it. */
   axisConnectionShare: sql`(c.all_team_spaces AND s.owner_user_id IS NULL)`,
-  /** Over `space_packages sp`, `packages p`, `spaces s`: a personal-space row of a system
-   * package not active by default (an integration not bound to the runtime) that does not stand
-   * on an offer. */
-  unflagged: sql`(NOT sp.placed_by_offer AND p.source = 'system' AND NOT ${UPGRADE_ACTIVE_BY_DEFAULT}
-    AND s.owner_user_id IS NOT NULL AND p.home_space_id IS DISTINCT FROM s.id)`,
   /** Over `integration_oauth_clients c`: a client still in its former space tier. */
   formerTierClient: sql`(c.space_id IS NOT NULL)`,
 };
@@ -70,55 +65,6 @@ export const SPACE_REACH_ROWS = {
  * refusal it causes.
  */
 export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
-  {
-    script: "scripts/migration/0011-oauth-clients-self-service-fold.sql",
-    after: "0057",
-    // `pg_input_is_valid` included: a row whose `metadata` text is not JSON is one the fold
-    // deliberately skips.
-    pending: (database) =>
-      count(
-        database,
-        sql`
-      SELECT count(*)::int AS pending
-      FROM oauth_clients
-      WHERE self_service = false
-        AND metadata IS NOT NULL
-        AND pg_input_is_valid(metadata, 'jsonb')
-        AND metadata::jsonb ->> 'selfService' = 'true'
-    `,
-      ),
-    consequence:
-      "Security control off: oauth clients carry the metadata key `selfService` while their " +
-      "`self_service` column is still false (migration 0057 applied, the fold not). Until it runs, " +
-      "/oauth2/token reads those self-registered (DCR/CIMD) clients as operator-provisioned and " +
-      "stops confining their tokens to a single protected resource — each one may bind a token to " +
-      "the whole platform audience and act across the REST API with the connecting user's full " +
-      "authority.",
-    removeWhen:
-      "the PR that records `0011` as run: delete this entry, its test case and the README note.",
-  },
-  {
-    script: "scripts/migration/0044-connection-shares.ts",
-    after: "0089",
-    // EXACTLY the `WHERE` with which `0044` empties the column: a target space it skips (deleted,
-    // or of another organization) is emptied all the same. A fresh install never writes the column.
-    pending: (database) =>
-      count(
-        database,
-        sql`
-      SELECT count(*)::int AS pending
-      FROM integration_connections
-      WHERE cardinality(shared_space_ids) > 0
-    `,
-      ),
-    consequence:
-      "Connection shares not copied: connections still hold space ids in " +
-      "integration_connections.shared_space_ids (migration 0089 applied, `0044` not). Until it " +
-      "runs, every one of those shares is invisible: the spaces they reach lose the connection, " +
-      "and each schedule naming one is disabled at its next fire.",
-    removeWhen:
-      "the release that drops `integration_connections.shared_space_ids`: delete this entry and its test case.",
-  },
   {
     script: "scripts/migration/0048-fold-package-shares.ts",
     after: "0100",
@@ -158,7 +104,7 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
         database,
         sql`SELECT ((SELECT count(*) FROM space_packages sp
             JOIN packages p ON p.id = sp.package_id JOIN spaces s ON s.id = sp.space_id
-            WHERE ${SPACE_REACH_ROWS.axisTeamPlacement} OR ${SPACE_REACH_ROWS.unflagged})
+            WHERE ${SPACE_REACH_ROWS.axisTeamPlacement})
           + (SELECT count(*) FROM integration_connection_shares sh
             JOIN integration_connections c ON c.id = sh.connection_id JOIN spaces s ON s.id = sh.space_id
             WHERE ${SPACE_REACH_ROWS.axisConnectionShare})
@@ -168,9 +114,7 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
     consequence:
       "Space reach not settled (migration 0128 applied, `0070` not). Offers and connections hold " +
       "team spaces chosen one by one beside their team axis, an access their door refuses, and " +
-      "turning that axis off would keep every one of them; personal spaces hold system " +
-      "integrations on no offer, so the other personal spaces do not get the integration its " +
-      "members switched on, and withdrawing an offer would leave those rows in place; OAuth " +
+      "turning that axis off would keep every one of them; OAuth " +
       "clients of a single space (`integration_oauth_clients.space_id`) reach every space.",
     removeWhen:
       "the release after the one that ships `0070`: delete this entry, `SPACE_REACH_ROWS`, " +

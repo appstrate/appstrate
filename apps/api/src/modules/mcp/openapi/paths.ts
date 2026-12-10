@@ -227,9 +227,11 @@ const SPACE_ENDPOINT_DESCRIPTION =
   " The endpoint is its own OAuth protected resource, `<APP_URL>/api/mcp/o/{org}/s/{space}` " +
   "(RFC 8707, RFC 9728). It accepts a token bound to that URI or to the organization's " +
   "resource `<APP_URL>/api/mcp/o/{org}`. A token bound to the space reaches neither another " +
-  "space nor the organization's endpoint, and it is capped like a space API key: no " +
-  "organization-level permission (member management, organization settings) is in its " +
-  "reach. A space-bound credential (API key or token) naming another space is a 403. " +
+  "space nor the organization's endpoint. Whatever credential reaches it (a space-bound or " +
+  "organization-bound token, a session), the endpoint confines the request to `{space}` and " +
+  "caps it like a space API key: no organization-level permission (member management, " +
+  "organization settings) is in its reach, another space cannot be named (a 403), and neither " +
+  "the user's other spaces nor their other organizations are listed. " +
   MCP_REFUSALS_DESCRIPTION;
 
 const SPACE_ENDPOINT_GET_DESCRIPTION =

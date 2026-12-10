@@ -304,7 +304,7 @@ export const modelsPaths = {
       tags: ["Models"],
       summary: "Set the organization default model",
       description:
-        "Set or unset the default model for the organization. Pass null to remove the default.",
+        "Set or unset the default model for the organization. Pass null to remove the default. Requires a user credential unconfined to spaces (403 for a token pinned to a space and for any call through the space-pinned MCP endpoint): the default governs every space.",
       parameters: [{ $ref: "#/components/parameters/XOrgId" }],
       requestBody: {
         required: true,

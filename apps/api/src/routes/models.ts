@@ -7,6 +7,7 @@ import { listResponse } from "@appstrate/core/list-query";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { idempotency } from "../middleware/idempotency.ts";
 import { clearResolvedModelCache } from "../services/resolved-model-cache.ts";
+import { requireOrgWideCredential } from "../middleware/require-org-wide-credential.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
 import { isSystemModel, getSystemModelProviderCredentials } from "../services/model-registry.ts";
 import { modelCostSchema, modelInputModalitySchema } from "@appstrate/core/module";
@@ -395,36 +396,41 @@ export function createModelsRouter() {
 
   // PUT /api/models/default — set the org default model
   // MUST be registered before PUT /:id
-  router.put("/default", requirePermission("models", "write"), async (c) => {
-    const orgId = c.get("orgId");
-    const data = await readJsonBody(c, setDefaultSchema);
+  router.put(
+    "/default",
+    requirePermission("models", "write"),
+    requireOrgWideCredential(),
+    async (c) => {
+      const orgId = c.get("orgId");
+      const data = await readJsonBody(c, setDefaultSchema);
 
-    try {
-      await setDefaultModel(orgId, data.modelId);
-      await recordAuditFromContext(c, {
-        action: "model.default_set",
-        resourceType: "model",
-        resourceId: data.modelId,
-      });
-      // Return the bare *effective* default model resource — `is_default` is
-      // recomputed by listOrgModels (DB flag, or the system-default fallback
-      // when no DB row is flagged) — so callers see the resulting state
-      // without a follow-up GET. When no default remains in effect
-      // (cleared with no system fallback) there is no resource: 204.
-      const all = await listOrgModels(orgId, requestPayerUserId(c));
-      const def = all.find((m) => m.is_default);
-      // Project in case the effective default is a model alias (Threat A).
-      return def ? c.json(projectAliasedModel(def)) : c.body(null, 204);
-    } catch (err) {
-      // A deliberate client error (e.g. unknown model ref → 404) must surface as
-      // itself, not be masked as a 500 by the catch-all.
-      if (err instanceof ApiError) throw err;
-      logger.error("Set default model failed", {
-        error: getErrorMessage(err),
-      });
-      throw internalError();
-    }
-  });
+      try {
+        await setDefaultModel(orgId, data.modelId);
+        await recordAuditFromContext(c, {
+          action: "model.default_set",
+          resourceType: "model",
+          resourceId: data.modelId,
+        });
+        // Return the bare *effective* default model resource — `is_default` is
+        // recomputed by listOrgModels (DB flag, or the system-default fallback
+        // when no DB row is flagged) — so callers see the resulting state
+        // without a follow-up GET. When no default remains in effect
+        // (cleared with no system fallback) there is no resource: 204.
+        const all = await listOrgModels(orgId, requestPayerUserId(c));
+        const def = all.find((m) => m.is_default);
+        // Project in case the effective default is a model alias (Threat A).
+        return def ? c.json(projectAliasedModel(def)) : c.body(null, 204);
+      } catch (err) {
+        // A deliberate client error (e.g. unknown model ref → 404) must surface as
+        // itself, not be masked as a 500 by the catch-all.
+        if (err instanceof ApiError) throw err;
+        logger.error("Set default model failed", {
+          error: getErrorMessage(err),
+        });
+        throw internalError();
+      }
+    },
+  );
 
   // POST /api/models/apply — a configuration's model choice in one transaction
   router.post("/apply", requirePermission("models", "write"), idempotency(), async (c) => {

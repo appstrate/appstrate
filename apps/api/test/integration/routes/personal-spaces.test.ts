@@ -247,7 +247,7 @@ describe("personal spaces — nobody else reaches one", () => {
     await seedSpacePackage(personalId, SECRET);
   });
 
-  it("does not offer a personal-space install for an unshared team package", async () => {
+  it("lists a team package active in a team the member runs agents in, derived and not placed", async () => {
     const teamPackage = "@private/team-only";
     await seedPackage({
       id: teamPackage,
@@ -280,7 +280,7 @@ describe("personal spaces — nobody else reaches one", () => {
       expect.objectContaining({ space_id: personalId, state: "none" }),
     ]);
     expect(body.packages.skill.map((pkg) => pkg.id)).toContain(SECRET);
-    expect(body.packages.skill.map((pkg) => pkg.id)).not.toContain(teamPackage);
+    expect(body.packages.skill.map((pkg) => pkg.id)).toContain(teamPackage);
   });
 
   it("lists it to its owner and to nobody else", async () => {
@@ -1332,9 +1332,8 @@ describe("personal spaces — offboarding", () => {
     expect(changed.get(resourceId)).toMatchObject({
       spaceId: owner.defaultSpaceId,
       actorType: "system",
-      before: { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [] },
+      before: { allTeamSpaces: false, spaceIds: [] },
       after: {
-        allPersonalSpaces: false,
         allTeamSpaces: false,
         spaceIds: [],
         integrationHomeSpaceId: owner.defaultSpaceId,
@@ -1539,6 +1538,23 @@ describe("personal spaces — offboarding", () => {
     });
     await getDbRow(spaces, eq(spaces.id, personalId));
     expect((await getDbRow(packages, eq(packages.id, HOMED))).homeSpaceId).toBe(personalId);
+  });
+
+  it("makes a system package's decision row the space's own on conversion", async () => {
+    // In a personal space, a row of a package that is not its home is a decision
+    // (`placed_by_offer`); in a team space a system package's row is the space's own.
+    await seedPackage({ id: "@sys/converted", orgId: null, source: "system", homeSpaceId: null });
+    await seedSpacePackage(personalId, "@sys/converted", { placedByOffer: true });
+    await removeMember(owner.orgId, member.user.id, ownerActor(owner));
+    await ageOrphan(personalId);
+
+    await convertPersonalSpaceToTeam(owner.orgId, personalId);
+
+    const row = await getDbRow(
+      spacePackages,
+      and(eq(spacePackages.spaceId, personalId), eq(spacePackages.packageId, "@sys/converted"))!,
+    );
+    expect(row.placedByOffer).toBe(false);
   });
 
   it("refuses to delete a space with a run in progress, and sweeps it once it settles", async () => {

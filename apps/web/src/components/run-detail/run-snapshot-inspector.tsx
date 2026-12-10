@@ -24,6 +24,9 @@ import { RunCostReadout } from "../run-cost-readout";
 import { Modal } from "../modal";
 import { useFiles, type FileDto } from "../../hooks/use-files";
 import { usePermissions } from "../../hooks/use-permissions";
+import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { useRoleRefusal } from "../../hooks/use-role-refusal";
+import { FILES_READ, roleRefusalText } from "../../lib/role-refusal";
 import { DocumentListPanel } from "../document-list-panel";
 import { JsonView } from "../json-view";
 import { runFileDirection } from "../../lib/files";
@@ -465,6 +468,7 @@ export function RunInputFacts({
   filesDenied: boolean;
 }) {
   const { t } = useTranslation("agents");
+  const filesRefusal = useRoleRefusal(useCurrentSpaceId(), FILES_READ, filesDenied);
   const inputDocuments = files.filter((file) => runFileDirection(file, run.id) === "input");
   const input = (run.input as Record<string, unknown> | null) ?? null;
   const inputEntries = input ? Object.entries(input) : [];
@@ -501,7 +505,7 @@ export function RunInputFacts({
               error={error}
               empty={{
                 message: filesDenied
-                  ? t("run.noAccess", { ns: "files" })
+                  ? roleRefusalText(t, "files:run.noAccess", filesRefusal)
                   : t("run.snapshotInputFilesUnavailable"),
                 compact: true,
               }}

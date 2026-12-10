@@ -5,7 +5,7 @@ import { $api, client, type components } from "../api/client";
 import { splitPackageRef } from "../lib/package-paths";
 import { useOrgOnlyScope, useOrgScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
-import { invalidatePaths, packageKeys } from "../lib/query-keys";
+import { invalidateOrgPackageSettings, invalidatePaths, packageKeys } from "../lib/query-keys";
 import { useInvalidatePaths } from "./use-invalidate-paths";
 
 /** Wire shape from the OpenAPI spec (components.schemas.OrgProxy). */
@@ -78,6 +78,7 @@ export function useSetAgentProxy(packageId: string) {
     },
     onSuccess: () => {
       void invalidatePaths(qc, ["/api/agents/{scope}/{name}/proxy"]);
+      void invalidateOrgPackageSettings(qc);
       qc.invalidateQueries({ queryKey: packageKeys.family("agents") });
     },
   });

@@ -12,12 +12,14 @@ import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/run-and-wait-client";
 import { callerPermissions } from "./permissions.ts";
 import { connectionPrincipal, writesDelegated } from "./connection-principal.ts";
 import type { AppEnv } from "../types/index.ts";
+import { callerBlockLifts } from "./package-access.ts";
+import type { BlockLifts } from "../services/package-settings.ts";
 
 export interface ConnectOfferPolicy {
   /** Actor holds `integrations:connect` — may be handed a connect capability. */
   canConnect: boolean;
-  /** Actor holds `integrations:configure` — overrides `block_user_connections`. */
-  canConfigure: boolean;
+  /** The levels of `block_user_connections` the actor lifts. */
+  lifts: BlockLifts;
   /** The caller is bound (`writesDelegated`): its links write and reconnect space-scope rows only. */
   delegated: boolean;
 }
@@ -37,7 +39,7 @@ export function connectOfferPolicyFromRequest(c: Context<AppEnv>): ConnectOfferP
   const permissions = callerPermissions(c);
   return {
     canConnect: permissions.has("integrations:connect"),
-    canConfigure: permissions.has("integrations:configure"),
+    lifts: callerBlockLifts(c),
     delegated: writesDelegated(connectionPrincipal(c)),
   };
 }

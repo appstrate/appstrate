@@ -22,6 +22,7 @@ import {
   canReadRuns,
   packagePermission,
   packageSightPermissions,
+  RUNS_READ_PERMISSIONS,
 } from "@appstrate/core/permissions";
 import type { SchemaWrapper } from "@appstrate/core/form";
 import { EmptyState } from "../components/page-states";
@@ -58,6 +59,7 @@ import { RoleLimitNotice } from "../components/role-limit-notice";
 import { useAgentModelBlocker } from "../hooks/use-agent-readiness";
 import { useAdmittingSpaces, useOverviewMode } from "../hooks/use-overview-mode";
 import { useSpacesFor } from "../hooks/use-space-action";
+import { usePageSpace } from "../hooks/use-page-space";
 import { ModelRequiredAlert } from "../components/agent-detail/model-required-alert";
 import { EditorDirtyReportContext } from "../hooks/use-editor-state";
 
@@ -81,6 +83,10 @@ const PACKAGE_TABS: TabSpec[] = [
   { value: "settings", labelKey: "detail.tabSettings", icon: Settings2 },
   { value: "usedBy", labelKey: "packages.usedBy", icon: Layers },
 ];
+
+/** What a tab refused to the role asks: an agent's content, its memory. */
+const AGENT_FULL_READ = ["agents:read"];
+const MEMORY_READ = ["persistence:read"];
 
 const EMPTY_INPUT_WRAPPER: SchemaWrapper = { schema: { type: "object", properties: {} } };
 
@@ -127,6 +133,10 @@ function PackageDetailBody({ type }: { type: "agent" | "skill" }) {
   // Only an agent has a narrower read: without `agents:read` a runner launches
   // it and follows its own runs, but does not see what it is made of.
   const fullRead = type !== "agent" || agentReach.offered;
+  // A refused tab speaks of the page's space in « Tous les espaces », of the working one out of
+  // it; its notice blames that space's role only where the role lacks the tab's read.
+  const pageSpace = usePageSpace();
+  const refusalSpaceId = pageSpace.on ? pageSpace.spaceId : undefined;
   const { data: versionInfo } = useVersionInfo(type, type === "agent" ? packageId : undefined);
   // The model verdict alone: it holds whatever else blocks the run first. Read
   // here, beside the detail, so the alert does not wait for the loading gate.
@@ -329,6 +339,7 @@ function PackageDetailBody({ type }: { type: "agent" | "skill" }) {
       size="sm"
       className={TOOLBAR_ACTION}
       unsavedReason={unsavedReason}
+      picker
     />
   );
 
@@ -425,7 +436,13 @@ function PackageDetailBody({ type }: { type: "agent" | "skill" }) {
                   // Without `agents:read` the summary's fields (manifest, prompt,
                   // authoring history) are not served: say what the role allows.
                   <div className="flex flex-col gap-4">
-                    <RoleLimitNotice>{t("detail.roleLimit.overview")}</RoleLimitNotice>
+                    <RoleLimitNotice
+                      refusal={{
+                        refusal: "agents:detail.roleLimit.overview",
+                        needs: AGENT_FULL_READ,
+                        spaceId: refusalSpaceId,
+                      }}
+                    />
                     {tabReads.runs && (
                       <Button
                         variant="outline"
@@ -444,7 +461,13 @@ function PackageDetailBody({ type }: { type: "agent" | "skill" }) {
               {tabReads.runs ? (
                 <AgentRunsTab packageId={packageId} versionLabel={versionLabel} />
               ) : (
-                <RoleLimitNotice>{t("detail.roleLimit.runs")}</RoleLimitNotice>
+                <RoleLimitNotice
+                  refusal={{
+                    refusal: "agents:detail.roleLimit.runs",
+                    needs: RUNS_READ_PERMISSIONS,
+                    spaceId: refusalSpaceId,
+                  }}
+                />
               )}
             </DetailTabPanel>
             <DetailTabPanel value="settings" framed>
@@ -461,7 +484,13 @@ function PackageDetailBody({ type }: { type: "agent" | "skill" }) {
               {tabReads.memory ? (
                 <AgentMemoryTab packageId={packageId} />
               ) : (
-                <RoleLimitNotice>{t("detail.roleLimit.memory")}</RoleLimitNotice>
+                <RoleLimitNotice
+                  refusal={{
+                    refusal: "agents:detail.roleLimit.memory",
+                    needs: MEMORY_READ,
+                    spaceId: refusalSpaceId,
+                  }}
+                />
               )}
             </DetailTabPanel>
           </>
@@ -498,7 +527,13 @@ function PackageDetailBody({ type }: { type: "agent" | "skill" }) {
 
             <DetailTabPanel value="usedBy">
               {!tabReads.usedBy ? (
-                <RoleLimitNotice>{t("detail.roleLimit.usedBy")}</RoleLimitNotice>
+                <RoleLimitNotice
+                  refusal={{
+                    refusal: "agents:detail.roleLimit.usedBy",
+                    needs: packageSightPermissions("agent"),
+                    spaceId: refusalSpaceId,
+                  }}
+                />
               ) : (
                 usedByIds && <PackageUsage agentIds={usedByIds} />
               )}

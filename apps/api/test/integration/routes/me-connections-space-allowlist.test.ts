@@ -14,7 +14,7 @@ import { integrationConnectionShares, integrationConnections } from "@appstrate/
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, createTestOrg, type TestContext } from "../../helpers/auth.ts";
-import { seedPackage, seedSpace } from "../../helpers/seed.ts";
+import { seedPackage, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
 import { localIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
 import { orgPermissions, presetPermissions } from "../../../src/lib/permissions.ts";
@@ -37,6 +37,8 @@ beforeEach(async () => {
       auths: { google: { type: "api_key" } },
     }),
   });
+  // Run in the default space: an org-level row reaches a bearer bound to it only there.
+  await seedSpacePackage(owner.defaultSpaceId, "@chatorg/gmail");
 });
 
 /** The org owner's bearer allowlisting the default space alone. */
@@ -91,11 +93,12 @@ describe("its owner's connections under a space allowlist", () => {
         body: JSON.stringify(body),
       });
     expect((await access({ all_team_spaces: true, space_ids: [] })).status).toBe(403);
-    // Naming a space outside the allowlist through the access door is refused too.
+    // Naming a space outside the allowlist through the access door is refused too: a space the
+    // credential cannot name is a 404 there, as on the other access doors.
     expect(
       (await access({ all_team_spaces: false, space_ids: [owner.defaultSpaceId, gestion.id] }))
         .status,
-    ).toBe(403);
+    ).toBe(404);
     expect(await sharedSpaces()).toEqual([owner.defaultSpaceId]);
   });
 

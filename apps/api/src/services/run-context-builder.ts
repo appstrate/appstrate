@@ -11,7 +11,7 @@ import {
   listPinnedSlots,
   scopeFromActor,
 } from "./state/package-persistence.ts";
-import { getSpacePackageSettings } from "./space-packages.ts";
+import { getPackageSettingsInForce } from "./package-settings.ts";
 import type { Actor } from "../lib/actor.ts";
 import { buildAgentPackage } from "./package-storage.ts";
 import { getLatestVersionInfo } from "./package-versions.ts";
@@ -27,6 +27,7 @@ import type { OrgScope } from "../lib/scope.ts";
 import { logger } from "../lib/logger.ts";
 import {
   DEFAULT_RUN_TIMEOUT_SECONDS,
+  effectiveRunSize,
   getPlatformRunLimits,
   resolveAgentResources,
 } from "./run-limits.ts";
@@ -97,8 +98,9 @@ export async function buildRunContext(params: {
   actor: Actor | null;
   input?: Record<string, unknown>;
   files?: FileReference[];
-  modelId?: string | null;
-  /** The model resolved for `modelId` and the payer, admitted by the caller's gate. */
+  /** The models asked for, in order (`resolveModelCascade`'s candidates); defined with the caller's own settings. */
+  modelIds?: readonly string[];
+  /** The model resolved for `modelIds` and the payer, admitted by the caller's gate. */
   modelCascade: ModelCascade;
   /** Persisted agent defaults; undefined asks this service to load them. */
   generationConfig?: ModelGenerationSettings | null;
@@ -106,7 +108,8 @@ export async function buildRunContext(params: {
   generationConfigOverride?: ModelGenerationSettings | null;
   /** Set for a scheduled fire: its stored override is reconciled, not refused. */
   scheduleId?: string;
-  proxyId?: string | null;
+  /** The proxies asked for, in order (`resolveProxy`'s candidates); undefined asks this service to load them. */
+  proxyIds?: readonly string[];
   /** Persisted run size; undefined asks this service to load it. */
   runSize?: RunSize | null;
   overrideVersionLabel?: string;
@@ -147,6 +150,8 @@ export async function buildRunContext(params: {
   modelSource: ModelPayer;
   modelCost: ModelCost | null;
   generationConfig: ModelGenerationSettings;
+  /** The size the plan was sized to, after the operator ceiling: what the caller records on the run. */
+  runSize: RunSize;
   /**
    * Integrations the agent declared that this run will start WITHOUT (not
    * active / not connected / unresolvable). Empty on the happy path. The
@@ -166,10 +171,10 @@ export async function buildRunContext(params: {
 }> {
   const { runId, agent, orgId, spaceId, actor, input, files } = params;
 
-  // Skip getSpacePackageSettings when all values are already provided by the caller (from preflight)
+  // Skip getPackageSettingsInForce when all values are already provided by the caller (from preflight)
   const skipSettingsFetch =
-    params.modelId !== undefined &&
-    params.proxyId !== undefined &&
+    params.modelIds !== undefined &&
+    params.proxyIds !== undefined &&
     params.generationConfig !== undefined &&
     params.runSize !== undefined;
 
@@ -205,7 +210,7 @@ export async function buildRunContext(params: {
   const persistenceScope = scopeFromActor(actor);
   const [spaceSettings, previousCheckpoint, agentPackageResult, latestVersion, pinnedSlotRows] =
     await Promise.all([
-      skipSettingsFetch ? null : getSpacePackageSettings({ orgId, spaceId }, agent.id),
+      skipSettingsFetch ? null : getPackageSettingsInForce({ orgId, spaceId }, agent.id),
       getCheckpoint(agent.id, spaceId, persistenceScope),
       buildAgentPackage(agent, orgId, {
         integrationVersions: params.resolvedIntegrationVersions,
@@ -228,11 +233,12 @@ export async function buildRunContext(params: {
   const agentPackage = agentPackageResult.zip;
   const { bundle } = agentPackageResult;
 
-  // Step 2: resolve model and proxy with cascade
-  const effectiveModelId = params.modelId ?? spaceSettings?.modelId ?? null;
-  const effectiveProxyId = params.proxyId ?? spaceSettings?.proxyId ?? null;
-
-  const proxyResult = await resolveProxy(orgId, agent.id, effectiveProxyId);
+  // Step 2: resolve the proxy with cascade (the model was resolved by the caller)
+  const proxyResult = await resolveProxy(
+    orgId,
+    agent.id,
+    params.proxyIds ?? spaceSettings?.proxyIds ?? [],
+  );
   // Resolved once, by the caller, before the admission gate: the run spends the
   // credential the gate admitted.
   const { modelCascade } = params;
@@ -252,9 +258,7 @@ export async function buildRunContext(params: {
     throw new ModelCredentialMissingError(modelResult.label);
   }
 
-  // Not an id comparison: the pin is free text, and a differently-cased UUID resolves.
-  const unavailablePinnedModelId =
-    effectiveModelId && !modelCascade.fromExplicit ? effectiveModelId : null;
+  const { unavailableModelId: unavailablePinnedModelId } = modelCascade;
 
   const proxyUrl = proxyResult?.url ?? null;
   const proxyLabel = proxyResult?.label ?? null;
@@ -339,11 +343,11 @@ export async function buildRunContext(params: {
     unavailable: unavailableTools,
   } = await integrationSpawnsPromise;
 
-  const resources = resolveAgentResources(
-    params.runSize !== undefined ? params.runSize : spaceSettings?.runSize,
-    getPlatformRunLimits(),
-    orchestratorAgentResources(getExecutionMode()),
-  );
+  const configuredRunSize = params.runSize !== undefined ? params.runSize : spaceSettings?.runSize;
+  const backendResources = orchestratorAgentResources(getExecutionMode());
+  const platformRunLimits = getPlatformRunLimits();
+  const resources = resolveAgentResources(configuredRunSize, platformRunLimits, backendResources);
+  const runSize = effectiveRunSize(configuredRunSize, platformRunLimits);
 
   const plan: AppstrateRunPlan = {
     bundle,
@@ -372,6 +376,7 @@ export async function buildRunContext(params: {
     modelSource,
     modelCost,
     generationConfig,
+    runSize,
     droppedIntegrations,
     unavailableTools,
     droppedGenerationSettings,
@@ -502,7 +507,7 @@ export async function recordModelFallback(
     runId,
     MODEL_FALLBACK_EVENT,
     `the model set for this run ('${unavailablePinnedModelId}') is no longer usable — ` +
-      `the run uses the default model '${model}' instead`,
+      `the run uses the model '${model}' instead`,
     { pinnedModelId: unavailablePinnedModelId, model, reason: "pinned_model_unavailable" },
   );
 }

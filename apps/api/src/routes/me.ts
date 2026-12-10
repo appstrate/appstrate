@@ -34,6 +34,7 @@
  *   - GET    /connections               — the caller's integration connections
  *   - PATCH  /connections/:connectionId — rename it
  *   - PUT    /connections/:connectionId/access — replace its whole access (all team spaces, spaces one by one)
+ *   - GET    /connections/:connectionId/audience — who it reaches, for its owner
  *   - PUT    /connections/:connectionId/shares/:spaceId — share it into a space
  *   - DELETE /connections/:connectionId/shares/:spaceId — withdraw it from a space
  *   - DELETE /connections/:connectionId — destructive global credential delete
@@ -84,7 +85,7 @@ import {
   pinAudit,
   pinAuditResourceId,
 } from "../services/integration-pins-service.ts";
-import { teamReachAccessSchema } from "../lib/reach-axes.ts";
+import { reachAccessSchema } from "../lib/reach-axes.ts";
 import {
   deleteOwnConnection,
   getIntegrationConnectionCredentialFields,
@@ -111,7 +112,7 @@ import {
   listActiveSkills,
   listUnconnectedIntegrations,
 } from "../services/space-packages.ts";
-import { homeWireForCaller, packageAccessSpaces } from "../lib/package-access.ts";
+import { callerBlockLifts, homeWireForCaller, packageAccessSpaces } from "../lib/package-access.ts";
 import { listRecentForActor } from "../services/state/runs.ts";
 import { VIEW_AS_HEADER, canReadRuns } from "@appstrate/core/permissions";
 import { getEndUser } from "../services/end-users.ts";
@@ -119,6 +120,7 @@ import { recordAuditFromContext } from "../services/audit.ts";
 import { forbidden, unauthorized } from "../lib/errors.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { listResponse } from "@appstrate/core/list-query";
+import { connectionAudience } from "../services/connection-audience.ts";
 
 const router = new Hono<AppEnv>();
 
@@ -128,6 +130,8 @@ const router = new Hono<AppEnv>();
  * - Cookie session / OIDC dashboard JWT: every org the BA user is a member of
  * - API key: the single org the key is bound to (DB-level filter — a
  *   compromised key cannot enumerate every org the creator belongs to)
+ * - MCP token: the single org its audience binds it to, for the same reason
+ *   (`listCallerOrganizations`)
  * - OIDC end-user JWT: the single org owning the impersonated end-user's
  *   space (end-users are not org members; the org is derived from
  *   `endUser.spaceId`)
@@ -406,8 +410,19 @@ router.put(
     // No org context here, so a role preview names its org with X-Org-Id, as on the listing.
     if (c.req.header(VIEW_AS_HEADER) !== undefined)
       await resolveListingViewAs(c, await getUserOrganizations(c.get("user").id));
-    const body = await readJsonBody(c, teamReachAccessSchema);
+    const body = await readJsonBody(c, reachAccessSchema);
     return c.json(await applyConnectionAccess(c, meEdit(c), readConnectionId(c), body));
+  },
+);
+
+router.get(
+  "/connections/:connectionId/audience",
+  requireCeiling("integrations", "connect"),
+  async (c) => {
+    // No org context here, so a role preview names its org with X-Org-Id, as on the listing.
+    if (c.req.header(VIEW_AS_HEADER) !== undefined)
+      await resolveListingViewAs(c, await getUserOrganizations(c.get("user").id));
+    return c.json(await connectionAudience({ ...meEdit(c), connectionId: readConnectionId(c) }));
   },
 );
 
@@ -598,14 +613,14 @@ router.get("/context", optionalSpaceContext(), async (c) => {
   // one, and the integrations that bind no connection, which no connection row can name.
   const none = { data: [], truncated: false, total: 0 };
   const integrationsRead = mayReadIntegrations
-    ? listUsableIntegrationsForActor(scope, actor).then(async (usable) => ({
+    ? listUsableIntegrationsForActor(scope, connectionPrincipal(c)).then(async (usable) => ({
         usable,
         ...(await listUnconnectedIntegrations(
           scope,
           new Set(usable.map((entry) => entry.integration_package_id)),
           {
             canConnect: permissions.has("integrations:connect"),
-            canConfigure: permissions.has("integrations:configure"),
+            lifts: callerBlockLifts(c),
           },
         )),
       }))

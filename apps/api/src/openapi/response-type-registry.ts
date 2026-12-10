@@ -153,12 +153,7 @@ export const responseTypeRegistry: ResponseTypeEntry[] = [
   {
     specSchemaName: "ReachAccess",
     sharedTypeName: "ReachAccessWire",
-    description: "ReachAccess ↔ ReachAccessWire (package and OAuth client access)",
-  },
-  {
-    specSchemaName: "TeamReachAccess",
-    sharedTypeName: "TeamReachAccessWire",
-    description: "TeamReachAccess ↔ TeamReachAccessWire (connection access)",
+    description: "ReachAccess ↔ ReachAccessWire (package, OAuth client and connection access)",
   },
   // Inline oauth-client response (create 201 / update 200) — both return the
   // secret-stripped public client via `toPublicClient`. Registered so the
@@ -320,6 +315,8 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
     "share-audience wire projected by `listPackageShares` (team spaces only); no persisted row shape and no shared-type — the SPA consumes the generated spec type",
   PackageAccess:
     "flat answer of `PUT …/access` (ReachAccess + warnings); no persisted row shape and no shared-type — the SPA consumes the generated spec type",
+  ConnectionAudience:
+    "read-only projection of `connectionAudience` (team spaces and the people reaching them); no persisted row shape and no shared-type — the SPA consumes the generated spec type",
   OrgDetail: "composite org-detail response (members+invitations+settings); no single shared-type",
   // Drizzle-derived types whose shared-type shape intentionally diverges from
   // the wire (Date vs ISO string / joined-resource shape) — the SPA consumes

@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// « Accès à « {{name}} »»: the personal spaces the offer reaches and the team spaces, the owner
-// space first in its section.
+// « Accès à « {{name}} »»: the team spaces the offer reaches, the owner space first.
 // A save writes its steps in order (`audiencePlan`): the access in one `PUT …/access`, then one
 // space at a time; a refusal stays here. A save that narrows the reach asks first.
 
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
@@ -16,23 +14,24 @@ import { FormModal } from "../form-modal";
 import { TextSkeleton } from "../loading-skeletons";
 import { OrgOfferClosureDialog } from "../org-offer-closure-dialog";
 import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
-import { packageDetailQueryOptions, useCreateVersion } from "../../hooks/use-packages";
+import { useCreateVersion } from "../../hooks/use-packages";
 import { useSpaces } from "../../hooks/use-spaces";
 import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
 import { useSpaceSwitcher } from "../../hooks/use-current-space";
 import { useHereSpaceId } from "../../hooks/use-overview-mode";
-import { useCurrentOrgId } from "../../hooks/use-org";
 import { useNarrowingGate } from "../../hooks/use-narrowing-gate";
-import { missingIntegrations } from "../../lib/activation-closure";
-import { cataloguePlacement, detailSpace } from "../../lib/catalogue-placement";
+import { mayOffer } from "../../lib/catalogue-gates";
 import { errorMessage } from "../../lib/mutation-error";
 import { isOwnPersonalSpace } from "../../lib/own-personal-space";
 import { grantsRoute } from "../../lib/route-access";
 import { isSpaceEnterable } from "../../lib/space-lists";
-import { audiencePlan } from "../../lib/audience-spaces";
+import { audiencePlan, homeOnlyUnticks, type AudienceInput } from "../../lib/audience-spaces";
 import { NO_ACCESS, type ReachAxes } from "../../lib/reach-axes";
 import { AudienceReach } from "./audience-reach";
 import { useAudienceSave, type OfferedClosure } from "./use-audience-save";
+import { useAgentMissingIn } from "../package-activation/use-agent-missing-in";
+import { PackageActivationDialog } from "../package-activation/activation-dialog";
+import { mayManageActivation } from "../../lib/activation-spaces";
 
 /** The URL parameter that opens the dialog; its value is the package. */
 export const ACCESS_PARAM = "access";
@@ -59,10 +58,9 @@ export function PackageAudienceDialog({
   onClose,
 }: PackageAudienceDialogProps) {
   const { t } = useTranslation(["settings", "common"]);
-  const orgId = useCurrentOrgId();
   const library = useCatalogueLibrary();
   const listing = useSpaces();
-  // Team spaces only: the personal axis covers personal spaces as a whole, orphaned ones included.
+  // Team spaces only: a personal space is never a target.
   const { targets } = useReachSpaceTargets({ teamOnly: true });
   const hereSpaceId = useHereSpaceId();
   // Listed first and marked « ici »: the space an activation opened the dialog for, else the
@@ -77,39 +75,30 @@ export function PackageAudienceDialog({
   const publish = useCreateVersion(loaded?.type ?? "agent", item.id);
   const homeListed = listing.data?.find((space) => space.id === loaded?.home_space_id);
   // An agent names, under each space it will run in, the integrations still off there.
-  const from = loaded
-    ? detailSpace(cataloguePlacement(loaded, hereSpaceId), library.data?.spaces ?? [], hereSpaceId)
-    : undefined;
-  const { data: agent } = useQuery({
-    ...packageDetailQueryOptions("agent", { orgId, spaceId: from ?? null }, item.id),
-    enabled: !!orgId && !!from && loaded?.type === "agent",
-    retry: false,
-  });
+  const missingIn = useAgentMissingIn(item.id);
   const [choice, setChoice] = useState<ReachAxes | null>(null);
   const [ticks, setTicks] = useState<Record<string, boolean>>(() =>
     activation ? { [activation.spaceId]: true } : {},
   );
-  /** The placements the reader marked « Retirer »; the save asks before applying them. */
-  const [removals, setRemovals] = useState<ReadonlySet<string>>(() => new Set());
   const [needsVersion, setNeedsVersion] = useState(false);
   const [closure, setClosure] = useState<OfferedClosure | null>(null);
+  const [activationOpen, setActivationOpen] = useState(false);
 
   const listed = new Map((listing.data ?? []).map((entry) => [entry.id, entry]));
   const workingEntry = activation && listed.get(activation.spaceId);
-  const plan =
+  const planOf = (input: Pick<AudienceInput, "choice" | "ticks">) =>
     loaded &&
     audiencePlan(loaded, targets, {
-      choice,
-      ticks,
-      removals,
+      ...input,
       workingSpaceId,
       activation: activation && {
         spaceId: activation.spaceId,
         personal: !!workingEntry && isOwnPersonalSpace(workingEntry),
       },
     });
+  const plan = planOf({ choice, ticks });
 
-  const draft = useMemo(() => ({ choice, ticks, removals }), [choice, ticks, removals]);
+  const draft = useMemo(() => ({ choice, ticks }), [choice, ticks]);
   const submit = async () => {
     if (!plan) return;
     setNeedsVersion(false);
@@ -172,16 +161,6 @@ export function PackageAudienceDialog({
     )
       ? () => switchSpace(homeSpaceId)
       : undefined;
-  const declared = agent?.dependencies.integrations ?? [];
-  const missingIn = (spaceId: string) => {
-    const names = missingIntegrations(
-      declared,
-      library.data?.packages.integration ?? [],
-      spaceId,
-      () => true,
-    ).map((entry) => entry.name);
-    return names.length > 0 ? t("catalogue.sheet.missing", { names: names.join(", ") }) : null;
-  };
 
   return (
     <>
@@ -220,28 +199,31 @@ export function PackageAudienceDialog({
               home={homeListed}
               onManageMembers={manageMembers}
               disabled={pending}
-              offerEditable={loaded.org_offerable}
-              hint={declared.length > 0 ? missingIn : undefined}
-              onPersonalChange={(next) => {
+              offerEditable={mayOffer(loaded)}
+              hint={missingIn}
+              onManageActivation={
+                mayManageActivation(loaded, listing.data ?? [])
+                  ? () => setActivationOpen(true)
+                  : undefined
+              }
+              onModeChange={(mode) => {
                 edit();
-                setChoice({ ...plan.chosen, all_personal_spaces: next });
-              }}
-              onAllChange={(all) => {
-                edit();
-                setChoice({ ...plan.chosen, all_team_spaces: all });
+                const axes = { ...plan.chosen, all_team_spaces: mode === "all" };
+                setChoice(axes);
+                if (mode !== "own") return;
+                // Judged once the axis is off: what it held through the offer stays until unticked.
+                const left = planOf({ choice: axes, ticks });
+                if (!left) return;
+                setTicks((prev) => ({
+                  ...prev,
+                  ...Object.fromEntries(
+                    homeOnlyUnticks(left.rows).map((spaceId) => [spaceId, false]),
+                  ),
+                }));
               }}
               onToggle={(spaceId, active) => {
                 edit();
                 setTicks((prev) => ({ ...prev, [spaceId]: active }));
-              }}
-              onMarkRemoval={(spaceId, marked) => {
-                edit();
-                setRemovals((prev) => {
-                  const next = new Set(prev);
-                  if (marked) next.add(spaceId);
-                  else next.delete(spaceId);
-                  return next;
-                });
               }}
             />
             {needsVersion && (
@@ -270,6 +252,10 @@ export function PackageAudienceDialog({
                   )}
                 </AlertDescription>
               </Alert>
+            )}
+            {/* Inside the frame: a nested dialog, dimming « Accès » under it. */}
+            {activationOpen && (
+              <PackageActivationDialog item={item} onClose={() => setActivationOpen(false)} />
             )}
           </>
         )}

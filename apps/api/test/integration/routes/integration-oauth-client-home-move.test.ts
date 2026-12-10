@@ -290,11 +290,11 @@ describe("PUT /api/packages/{scope}/{name}/home of an integration", () => {
     expect(await clientAudits("package.home_space_changed")).toEqual([]);
   });
 
-  it("audits a client that only enters the new home, and never names a personal previous home by id outside its own space_left", async () => {
+  it("audits a client that keeps its chosen space while entering the new home, never names a personal previous home by id, and keeps the clients its owner's team still derives there", async () => {
     const personal = await ensurePersonalSpaceFor(ctx.orgId, ctx.user.id);
     await db.update(packages).set({ homeSpaceId: personal.id }).where(eq(packages.id, INTEGRATION));
     await seedSpacePackage(personal.id, INTEGRATION);
-    const personalAxis = await seedClient("personal-axis", { allPersonalSpaces: true });
+    const chosen = await seedClient("chosen-c", { spaceIds: [spaceC] });
     const homeOnly = await seedClient("home-only");
 
     const res = await moveHome(spaceB, false);
@@ -303,11 +303,11 @@ describe("PUT /api/packages/{scope}/{name}/home of an integration", () => {
     const changed = await clientAudits("integration.oauth_client.access_changed");
     const byResource = new Map(changed.map((event) => [event.resourceId, event]));
     expect(changed).toHaveLength(2);
-    // Its access is unchanged: only its reach, entering B.
-    expect(byResource.get(`${INTEGRATION}#${AUTH}#${personalAxis}`)).toMatchObject({
+    // Its access is unchanged: only its reach, leaving the personal home and entering B.
+    expect(byResource.get(`${INTEGRATION}#${AUTH}#${chosen}`)).toMatchObject({
       spaceId: spaceB,
-      before: { allPersonalSpaces: true, spaceIds: [] },
-      after: { allPersonalSpaces: true, spaceIds: [], leftSpaceIds: [], enteredSpaceIds: [spaceB] },
+      before: { spaceIds: [spaceC] },
+      after: { spaceIds: [spaceC], leftSpaceIds: [], enteredSpaceIds: [spaceB] },
     });
     // It left the personal home: named by its owner, as the package's own event names it.
     expect(byResource.get(`${INTEGRATION}#${AUTH}#${homeOnly}`)).toMatchObject({
@@ -316,9 +316,10 @@ describe("PUT /api/packages/{scope}/{name}/home of an integration", () => {
       after: { leftSpaceIds: [], enteredSpaceIds: [spaceB] },
     });
     expect(JSON.stringify(changed)).not.toContain(personal.id);
-    expect(await clientAudits("integration.oauth_client.space_left")).toMatchObject([
-      { spaceId: personal.id, resourceId: `${INTEGRATION}#${AUTH}#${homeOnly}` },
-    ]);
+    // Promoting a personal draft keeps it at home: its owner runs agents in B, the new home, so the
+    // personal space still derives both clients and none leaves it (no connection withdrawn there).
+    expect(await clientAudits("integration.oauth_client.space_left")).toEqual([]);
+    expect(await reaching(personal.id)).toEqual([chosen, homeOnly].sort());
     expect(
       (await clientAudits("integration.oauth_client.space_entered")).map((e) => e.spaceId),
     ).toEqual([spaceB, spaceB]);

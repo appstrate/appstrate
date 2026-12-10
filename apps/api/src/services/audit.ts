@@ -240,7 +240,7 @@ interface ReachChange {
   before: AuditPayload;
   after: AuditPayload;
   left: readonly string[];
-  /** Spaces left that `<prefix>.access_changed` does not name (a personal space, RBAC §3.6); each still gets its `space_left`. */
+  /** Spaces left that `<prefix>.access_changed` does not name (a personal home an OAuth client left, RBAC §3.6); each still gets its `space_left`. */
   unnamedLeft?: readonly string[];
   entered: readonly string[];
   disabledScheduleIds: readonly string[];
@@ -255,6 +255,7 @@ function reachChangeEvents(
   change: ReachChange,
 ): (ContextAuditInput & { spaceIdOverride: string | null })[] {
   const { prefix, resourceType, resourceId, left, entered, disabledScheduleIds } = change;
+  const unnamedLeft = change.unnamedLeft ?? [];
   const inSpace = (suffix: string, spaceId: string) => ({
     action: `${prefix}.${suffix}`,
     resourceType,
@@ -272,6 +273,7 @@ function reachChangeEvents(
         ...change.after,
         leftSpaceIds: [...left],
         enteredSpaceIds: [...entered],
+        ...(unnamedLeft.length > 0 ? { personalSpacesLeft: unnamedLeft.length } : {}),
         ...(disabledScheduleIds.length > 0
           ? { disabledScheduleIds: [...disabledScheduleIds] }
           : {}),
@@ -279,7 +281,7 @@ function reachChangeEvents(
       spaceIdOverride: change.homeSpaceId,
     },
     ...entered.map((spaceId) => inSpace("space_entered", spaceId)),
-    ...[...left, ...(change.unnamedLeft ?? [])].map((spaceId) => inSpace("space_left", spaceId)),
+    ...[...left, ...unnamedLeft].map((spaceId) => inSpace("space_left", spaceId)),
   ];
 }
 

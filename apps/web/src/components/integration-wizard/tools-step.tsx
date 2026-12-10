@@ -41,6 +41,9 @@ import { packageDetailPath } from "../../lib/package-paths";
 import { docsChoice, toolsPublishBody } from "../../lib/integration-wizard";
 import { WizardSection } from "./wizard-section";
 
+/** What publishing asks of the role in the package's home. */
+const INTEGRATION_WRITE = ["integrations:write"] as const;
+
 /**
  * How the server's tools reach agents, then one save and one publish: the draft's first version,
  * or the next. The tools themselves are never declared here: the server's listing is read into
@@ -68,7 +71,17 @@ export function ToolsStep({
     >
       {/* The save is a write in the package's home space, the server's verdict on the draft. */}
       {!draft.home_writable ? (
-        <RoleLimitNotice>{t("integrationWizard.tools.notWritable")}</RoleLimitNotice>
+        // Refused by the role where the home is one of the reader's spaces; a home out of their
+        // reach keeps the sentence naming who may publish.
+        <RoleLimitNotice
+          refusal={{
+            refusal: "agents:integrationWizard.tools.roleLimit",
+            needs: INTEGRATION_WRITE,
+            spaceId: draft.home_space_id,
+          }}
+        >
+          {t("integrationWizard.tools.notWritable")}
+        </RoleLimitNotice>
       ) : (
         <PublishChoice
           packageId={packageId}

@@ -5,13 +5,13 @@ import { $api, client, type paths } from "../api/client";
 import { splitPackageRef } from "../lib/package-paths";
 import { useOrgScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
-import { invalidatePaths } from "../lib/query-keys";
+import { invalidateOrgPackageSettings, invalidatePaths } from "../lib/query-keys";
 
 type RunSizeResponse =
   paths["/api/agents/{scope}/{name}/run-size"]["get"]["responses"][200]["content"]["application/json"];
 
 /** A run size: the memory and CPU a run gets. */
-export type RunSize = RunSizeResponse["effective_size"];
+export type RunSize = RunSizeResponse["in_force"]["value"];
 
 /** `agents:read` alone, like the agent's proxy. */
 export function useAgentRunSize(packageId: string | undefined) {
@@ -37,6 +37,7 @@ export function useSetAgentRunSize(packageId: string) {
     },
     onSuccess: () => {
       void invalidatePaths(qc, ["/api/agents/{scope}/{name}/run-size"]);
+      void invalidateOrgPackageSettings(qc);
     },
   });
 }

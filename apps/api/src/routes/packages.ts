@@ -454,8 +454,8 @@ export const packageHomeSpaceSchema = z
 
 /**
  * Body of `POST /api/packages/{scope}/{name}/shares` (RBAC spec §6.10): a
- * team space the sharer reaches. A personal space takes no share
- * (`personal_space_takes_offers_only`).
+ * team space the sharer reaches. A personal space takes no share (400 on `spaceId`): it derives
+ * what its owner's teams use.
  */
 export const sharePackageSchema = z
   .object({
@@ -2156,20 +2156,25 @@ export function createPackagesRouter() {
     // target, a space the team axis covers, or a package with nothing published, before
     // anything lands. ON or OFF as `placementLandsOn` says.
     const enabled = placementLandsOn(destination, pkg.type);
-    const { placed, activated } = await sharePackage({
+    const { placed, activated, access } = await sharePackage({
       packageId,
       spaceId,
       orgId,
       placeAs: await callerPlacementAuthority(c, pkg, { visibleSpaceId: spaceId }),
       enabled,
     });
+    // The same pair as the access door: `access_changed` in the home, `space_entered` in the space.
     if (placed) {
-      await recordAuditFromContext(c, {
-        action: "package.shared",
+      await recordReachChange(c, {
+        prefix: "package",
         resourceType: "package",
         resourceId: packageId,
-        after: { spaceId },
-        spaceIdOverride: spaceId,
+        homeSpaceId: access.homeSpaceId,
+        before: { ...access.before },
+        after: { ...access.after },
+        left: [],
+        entered: [spaceId],
+        disabledScheduleIds: [],
       });
     }
     if (activated) {
@@ -2183,7 +2188,12 @@ export function createPackagesRouter() {
     }
 
     // 201 either way (idempotent), rendered through the listing's projection.
-    const [view] = await listPackageShares(packageId, orgId, spaceId);
+    const [view] = await listPackageShares(
+      packageId,
+      orgId,
+      new Set(accessible.map((space) => space.id)),
+      spaceId,
+    );
     if (!view) {
       logger.error("Share could not be re-read", { packageId, spaceId, orgId });
       throw internalError();
@@ -2201,7 +2211,9 @@ export function createPackagesRouter() {
     const packageId = getItemId(c);
     const orgId = c.get("orgId");
     await assertPackageShareAccess(c, packageId);
-    const shares = await listPackageShares(packageId, orgId);
+    // The spaces `access.space_ids` lists: a placement the caller cannot name is not shown.
+    const nameable = new Set((await placementAccessSpaces(c)).map((space) => space.id));
+    const shares = await listPackageShares(packageId, orgId, nameable);
     return c.json(listResponse(shares.map((share) => ({ object: "package_share", ...share }))));
   });
 
@@ -2213,40 +2225,38 @@ export function createPackagesRouter() {
     assertSpaceId(spaceId, "spaceId");
 
     const { authorityFor } = await assertPlacementRemovalAccess(c, packageId, spaceId);
-    const { authority, disabledScheduleIds } = await revokePackageShare({
+    const { authority, disabledScheduleIds, access } = await revokePackageShare({
       packageId,
       spaceId,
       orgId,
       authorityFor,
     });
     await removeScheduleJobs(disabledScheduleIds);
-    await recordAuditFromContext(c, {
-      action: "package.unshared",
+    // The same pair as the access door; `authority` says which side withdrew.
+    await recordReachChange(c, {
+      prefix: "package",
       resourceType: "package",
       resourceId: packageId,
-      // Subject and space as `package.shared` records them; `authority` says which side withdrew.
-      after: {
-        spaceId,
-        authority,
-        ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
-      },
-      spaceIdOverride: spaceId,
+      homeSpaceId: access.homeSpaceId,
+      before: { ...access.before },
+      after: { ...access.after, authority },
+      left: [spaceId],
+      entered: [],
+      disabledScheduleIds,
     });
     return c.body(null, 204);
   });
 
   // --- A package's complete access (RBAC spec §6.10) ---
-  //
-  // The body is the whole state (RFC 9110 PUT): the offer's two axes and the team spaces chosen one
-  // by one. Changing an axis takes an owner/admin session (`callerMayOffer`) plus `<type>:share` in
-  // the home of a homed package; changing the chosen spaces takes `<type>:share` in the home.
+  // The body is the whole state (RFC 9110 PUT). Changing the offer takes an owner/admin session
+  // (`callerMayOffer`) plus `<type>:share` in the home; changing the chosen spaces, `<type>:share`.
   // Idempotent.
 
   router.put(`/${SCOPED_PACKAGE_ROUTE}/access`, async (c) => {
     const packageId = getItemId(c);
     const orgId = c.get("orgId");
     // One read, 404 for an unreachable id. A system package has no home: the offer rule alone
-    // admits it. Any other needs `<type>:share` in its home, plus the offer rule for its axes.
+    // admits it. Any other needs `<type>:share` in its home, plus the offer rule for the team axis.
     const pkg = await assertPackageReachableForPlacement(c, packageId);
     const system = pkg.source === "system";
     const mayOffer = callerMayOffer(c, pkg.type);

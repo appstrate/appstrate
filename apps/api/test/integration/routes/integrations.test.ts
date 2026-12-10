@@ -1156,7 +1156,7 @@ describe("OAuth client CRUD", () => {
     // The answer carries the access as the PUT takes it, and the caller's actions.
     const rotated = (await rotate.json()) as Record<string, unknown>;
     expect(rotated).toMatchObject({
-      access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
+      access: { all_team_spaces: false, space_ids: [] },
       allowed_actions: ["edit", "delete", "manage_access"],
     });
     expect(rotated).not.toHaveProperty("all_team_spaces");
@@ -1284,7 +1284,6 @@ describe("OAuth client CRUD", () => {
       .insert(integrationOauthClients)
       .values({
         orgId: otherCtx.orgId,
-        allPersonalSpaces: false,
         allTeamSpaces: false,
         integrationId: "@myorg/gmail",
         authKey: "google",
@@ -1501,7 +1500,6 @@ describe("OAuth client CRUD", () => {
     };
     // Create and delete also record the client's reach: its integration's home alone by default.
     const access = {
-      allPersonalSpaces: false,
       allTeamSpaces: false,
       spaceIds: [],
     };
@@ -2138,7 +2136,7 @@ describe("PATCH/PUT/DELETE /api/integrations/:packageId/connections/:connectionI
     expect(await sharesOf(id)).toEqual([]);
   });
 
-  it("PUT shares into a space with 204, audited in that space; a repeat is idempotent", async () => {
+  it("PUT shares into a space with 204, audited as the access door audits it; a repeat is idempotent", async () => {
     const id = await seedConn({ userId: ctx.user.id });
 
     expect((await share("PUT", authHeaders(ctx), id, spaceB)).status).toBe(204);
@@ -2146,16 +2144,15 @@ describe("PATCH/PUT/DELETE /api/integrations/:packageId/connections/:connectionI
     expect((await share("PUT", authHeaders(ctx), id, spaceB)).status).toBe(204);
 
     const audits = await shareAudits(id);
-    expect(audits).toEqual([
-      {
-        action: "integration.connection.share_added",
-        spaceId: spaceB,
-        after: { spaceId: spaceB },
-      },
+    expect(audits.map(({ action, spaceId }) => ({ action, spaceId }))).toEqual([
+      { action: "integration.connection.access_changed", spaceId: null },
+      { action: "integration.connection.space_entered", spaceId: spaceB },
     ]);
+    expect(audits[0]!.after).toMatchObject({ enteredSpaceIds: [spaceB], leftSpaceIds: [] });
+    expect(audits[1]!.after).toEqual({ spaceId: spaceB });
   });
 
-  it("DELETE withdraws with 204, audited in the space it closes", async () => {
+  it("DELETE withdraws with 204, audited as the access door audits it", async () => {
     const id = await seedConn({
       userId: ctx.user.id,
       sharedSpaceIds: [ctx.defaultSpaceId, spaceB],
@@ -2165,13 +2162,16 @@ describe("PATCH/PUT/DELETE /api/integrations/:packageId/connections/:connectionI
     expect(await sharesOf(id)).toEqual([spaceB]);
     expect((await share("DELETE", authHeaders(ctx), id, ctx.defaultSpaceId)).status).toBe(204);
 
-    expect(await shareAudits(id)).toEqual([
-      {
-        action: "integration.connection.share_removed",
-        spaceId: ctx.defaultSpaceId,
-        after: { spaceId: ctx.defaultSpaceId },
-      },
+    const audits = await shareAudits(id);
+    expect(audits.map(({ action, spaceId }) => ({ action, spaceId }))).toEqual([
+      { action: "integration.connection.access_changed", spaceId: null },
+      { action: "integration.connection.space_left", spaceId: ctx.defaultSpaceId },
     ]);
+    expect(audits[0]!.after).toMatchObject({
+      leftSpaceIds: [ctx.defaultSpaceId],
+      enteredSpaceIds: [],
+    });
+    expect(audits[1]!.after).toEqual({ spaceId: ctx.defaultSpaceId });
   });
 
   it("lets a governor withdraw a member's connection from this space only", async () => {

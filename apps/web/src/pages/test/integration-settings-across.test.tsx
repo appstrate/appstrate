@@ -2,8 +2,9 @@
 
 /**
  * An integration's Paramètres in « Tous les espaces »: the Configuration group opens where one of
- * the integration's spaces grants `integrations:configure`, and its sections start with the space
- * they are set in, named, with the way to another. With a space selected, that space's grant alone.
+ * the integration's spaces grants `integrations:configure`, or to whoever sets the organization's
+ * level, and its sections are the organization's, never asking for a space. With a space selected,
+ * that space's grant alone.
  */
 
 import { afterAll, describe, expect, it } from "bun:test";
@@ -30,8 +31,7 @@ afterAll(() => {
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const { IntegrationSettings } = await import("../integration-detail.tsx");
-const { useIntegrationSpaceAction } =
-  await import("../../components/integration-detail/use-integration-space.ts");
+const { useConfiguresPackage } = await import("../../hooks/use-org-package-settings.ts");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -44,6 +44,7 @@ const DETAIL = {
   manifest: {},
   tool_catalog: [],
   block_user_connections: false,
+  organization: { block_user_connections: false },
 } as unknown as IntegrationDetailWire;
 
 /** A remote server lists a tool the working space has not decided on yet. */
@@ -51,7 +52,7 @@ const PENDING_SEARCH: IntegrationDetailWire["tool_catalog"] = [
   { name: "search", status: "pending", origin: "listed", modified: false },
 ];
 
-/** The page's wiring: the configuration space is the page's, handed down. */
+/** The page's wiring: whether some space of the integration configures it is the page's, handed down. */
 function Settings({
   spaceIds,
   active,
@@ -61,7 +62,7 @@ function Settings({
   active: boolean;
   remote?: boolean;
 }) {
-  const configureIn = useIntegrationSpaceAction("@acme/crm", "integrations:configure", spaceIds);
+  const canConfigure = useConfiguresPackage("integration", spaceIds);
   return (
     <IntegrationSettings
       packageId="@acme/crm"
@@ -78,9 +79,7 @@ function Settings({
             }
           : {}) as typeof DETAIL.manifest,
       }}
-      blockUserConnections={false}
-      spaceIds={spaceIds}
-      configureIn={configureIn}
+      canConfigure={canConfigure}
       published
       isOwned={false}
       versionGrants={{ canRestore: false, canDelete: false }}
@@ -106,34 +105,29 @@ function settings(
 }
 
 const GROUP = `>${agentsT("detail.settings.configurationGroup")}<`;
-const SPACE_LINE = agentsT("detail.configuration.spaceLabel");
 const HINT = 'data-testid="activation-hint"';
 const ACTIVATE = 'data-testid="detail-activate-btn"';
+const NONE = settingsT("integration.auth.none").replace(/'/g, "&#x27;");
 
 describe("an integration's configuration in « Tous les espaces »", () => {
-  it("opens where another of its spaces grants it, naming the working space the role refuses", () => {
+  it("opens where another of its spaces grants it, the hidden working space unnamed", () => {
     const html = settings(true, []);
     expect(html).toContain(GROUP);
-    expect(html).toContain(SPACE_LINE);
-    expect(html).toContain(
-      settingsT("integration.config.roleLimitIn", { space: "Studio" }).replace(/'/g, "&#x27;"),
-    );
+    expect(html).toContain(NONE);
+    expect(html).not.toContain("Atelier");
+    expect(html).not.toContain("Studio");
   });
 
-  it("shows the section from the working space when it grants it, the space named", () => {
-    const html = settings(true, ["integrations:configure"]);
-    expect(html).toContain(SPACE_LINE);
-    expect(html).toContain(">Studio<");
-    expect(html).toContain(settingsT("integration.auth.none").replace(/'/g, "&#x27;"));
-  });
-
-  it("draws nothing of the working space it is off in: the line enters the space it is on in", () => {
+  it("draws the organization's level even where the hidden space has it off", () => {
     // Active in Coffre only, off in the working space Studio: no hint, no « Activer » acting there.
     const html = settings(true, ["integrations:configure"], ["spc_b"], false);
-    expect(html).toContain(agentsT("detail.configuration.spaceChoiceIn", { space: "Coffre" }));
+    expect(html).toContain(NONE);
     expect(html).not.toContain(HINT);
     expect(html).not.toContain(ACTIVATE);
-    expect(html).not.toContain("Studio");
+  });
+
+  it("opens to whoever sets the organization's level, configuring it in no space", () => {
+    expect(settings(true, ["org-integrations:configure"], ["spc_a"])).toContain(GROUP);
   });
 
   it("stays closed when none of its spaces grants it", () => {
@@ -145,9 +139,7 @@ describe("an integration's configuration in « Tous les espaces »", () => {
 describe("an integration's configuration with a space selected", () => {
   it("follows the working space's grant alone", () => {
     expect(settings(false, [])).not.toContain(GROUP);
-    const html = settings(false, ["integrations:configure"]);
-    expect(html).toContain(GROUP);
-    expect(html).not.toContain(SPACE_LINE);
+    expect(settings(false, ["integrations:configure"])).toContain(GROUP);
   });
 
   it("points at the header's « Activer » while it is off, without a second button", () => {
@@ -158,8 +150,8 @@ describe("an integration's configuration with a space selected", () => {
   });
 });
 
-// The tool review is one space's, like the sections of the Configuration group: it follows the
-// same lines and never reads or writes a space the page does not name.
+// The tool review: the working space's decisions with a space selected; in « Tous les espaces »
+// the organization's alone, read from its own policy, for whoever sets them.
 describe("an integration's tool review", () => {
   const POLICY = 'data-testid="integration-tool-policy"';
   // What a reader who may decide is shown of the pending tool: the notice that opens its review.
@@ -180,12 +172,13 @@ describe("an integration's tool review", () => {
     workingGrants: string[],
     spaceIds = ["spc_a", "spc_b"],
     active = true,
+    policyKey: unknown[] = POLICY_KEY,
   ) {
     const queryClient = memberSpaceClient([
       testSpace("spc_a", ["integrations:read", ...workingGrants], "Studio"),
       testSpace("spc_b", ["integrations:read", "integrations:configure"], "Coffre"),
     ]);
-    queryClient.setQueryData(POLICY_KEY, {
+    queryClient.setQueryData(policyKey, {
       listed: [{ name: "search", fingerprint: "s", definition: {} }],
       approvals: [],
       blocks: [],
@@ -197,25 +190,22 @@ describe("an integration's tool review", () => {
     });
   }
 
-  it("names the space it is set in, in « Tous les espaces »", () => {
-    const html = tools(true, ["integrations:configure"]);
-    expect(html).toContain(SPACE_LINE);
+  const ORG_POLICY_KEY = [
+    "get",
+    "/api/org-integrations/{scope}/{name}/tool-policy",
+    { params: { path: { scope: "@acme", name: "crm" }, header: { "X-Org-Id": "org_1" } } },
+  ];
+
+  it("reviews the organization's decisions in « Tous les espaces », for whoever sets them", () => {
+    const html = tools(true, ["org-integrations:configure"], ["spc_b"], true, ORG_POLICY_KEY);
     expect(html).toContain(REVIEW);
   });
 
-  it("reads nothing of the working space it is off in", () => {
-    const html = tools(true, ["integrations:configure"], ["spc_b"]);
-    expect(html).toContain(SPACE_LINE);
+  it("decides nothing in « Tous les espaces » without the organization's right", () => {
+    // The working space would review it: the mode does not read the space's decisions.
+    const html = tools(true, ["integrations:configure"]);
+    expect(html).toContain(POLICY);
     expect(html).not.toContain(REVIEW);
-  });
-
-  it("points at « Activer » while the integration is off, and says what the role refuses", () => {
-    expect(tools(false, ["integrations:configure"], ["spc_b"], false)).toContain(HINT);
-    const refused = tools(true, []);
-    expect(refused).toContain(
-      settingsT("integration.config.roleLimitIn", { space: "Studio" }).replace(/'/g, "&#x27;"),
-    );
-    expect(refused).not.toContain(REVIEW);
   });
 
   it("is absent where no space of the integration offers configuring it", () => {
@@ -224,9 +214,7 @@ describe("an integration's tool review", () => {
   });
 
   it("shows plainly with a space selected", () => {
-    const html = tools(false, ["integrations:configure"]);
-    expect(html).toContain(REVIEW);
-    expect(html).not.toContain(SPACE_LINE);
+    expect(tools(false, ["integrations:configure"])).toContain(REVIEW);
   });
 
   it("opens the pending tool's review from its row for a reader who decides, only", () => {

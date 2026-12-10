@@ -55,8 +55,9 @@ describe("IntegrationToolsSection for a reader who decides for the organization 
   function renderSection(): string {
     const queryClient = memberSpaceClient([testSpace("spc_a", ["integrations:read"])]);
     queryClient.setQueryData(
-      $api.queryOptions("get", "/api/integrations/{packageId}/tool-policy", {
-        params: { path: { packageId }, header: { "X-Org-Id": "org_1", "X-Space-Id": "spc_a" } },
+      // Without the space's review, the section reads the organization's own policy.
+      $api.queryOptions("get", "/api/org-integrations/{scope}/{name}/tool-policy", {
+        params: { path: { scope: "@acme", name: "crm" }, header: { "X-Org-Id": "org_1" } },
       }).queryKey,
       { listed: [{ name: "search", fingerprint: "s", definition: {} }], approvals: [], blocks: [] },
     );

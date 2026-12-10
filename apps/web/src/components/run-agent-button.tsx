@@ -7,16 +7,17 @@ import { defaultRunVersion } from "../lib/version-selector";
 import { useTranslation } from "react-i18next";
 import { Play } from "lucide-react";
 import { toast } from "sonner";
+import { ButtonGroup } from "@appstrate/ui/components/button-group";
 import { cn } from "@appstrate/ui/cn";
 import { DisabledReasonTooltip } from "./disabled-reason-tooltip";
-import { SpaceChoiceDropdown } from "./space-choice-menu";
-import { deedOfAction, spaceDeedLabels } from "./space-deed";
+import { PageSpacePicker } from "./page-space-picker";
 import { RunModal } from "./run-modal";
 import { RunLaunchRecovery } from "./run-launch-recovery";
 import { useRunLauncher } from "../hooks/use-mutations";
 import { packageDetailQueryOptions, usePackageDetail } from "../hooks/use-packages";
 import { useAgentSpaceAction } from "../hooks/use-agent-run-space";
 import { useSpacesFor } from "../hooks/use-space-action";
+import { usePageSpace } from "../hooks/use-page-space";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
 import { useCurrentOrgId } from "../hooks/use-org";
 import { spaceStore } from "../stores/space-store";
@@ -28,18 +29,10 @@ const NO_SPACES: readonly string[] = [];
 
 interface RunAgentButtonProps {
   packageId: string;
-  /**
-   * The spaces the agent runs in, from its index row or its detail: a click enters the granting
-   * space before running; several granting it, the button opens their menu. Read in « Tous les
-   * espaces » only.
-   */
+  /** The spaces the agent runs in: in « Tous les espaces » a click enters the page's space, if among them. */
   spaceIds?: readonly string[];
-  /**
-   * Whether the working space runs it without asking when it is among `spaceIds` (a row of it);
-   * `false` on the agent's page, which names no working space: the reader chooses. Defaults to
-   * `true`.
-   */
-  preferWorkingSpace?: boolean;
+  /** The left half of a split button with the page's space picker (the agent's page); a card has none. */
+  picker?: boolean;
   /** When provided, skips the lazy fetch (detail page case). */
   detail?: AgentDetail;
   version?: string;
@@ -62,7 +55,7 @@ interface RunAgentButtonProps {
 export function RunAgentButton({
   packageId,
   spaceIds = NO_SPACES,
-  preferWorkingSpace = true,
+  picker = false,
   detail: providedDetail,
   version,
   disabled,
@@ -77,8 +70,10 @@ export function RunAgentButton({
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
   const workingSpaceId = useCurrentSpaceId();
-  const runAction = useAgentSpaceAction(packageId, "agents:run", spaceIds, { preferWorkingSpace });
-  const canRun = runAction.offered;
+  const runAction = useAgentSpaceAction(packageId, "agents:run", spaceIds);
+  const pageSpaces = usePageSpace().spaces;
+  // A row's button runs in the page's space or not at all; the page's own greys until it can.
+  const canRun = runAction.offered && (picker || runAction.ready);
   // A reader who runs agents somewhere sees a blocked button with its reason, even where this
   // agent runs in none of the spaces offered.
   const runsAgents = useSpacesFor({ permission: "agents:run" }).offered;
@@ -143,13 +138,7 @@ export function RunAgentButton({
     qc.fetchQuery(inTarget).then(startRun, () => toast.error(t("error.generic", { ns: "common" })));
   };
 
-  // In the mode the label names the space the click runs in, or asks it (the menu of them).
-  const runDeed = deedOfAction(
-    runAction,
-    spaceDeedLabels(t, "spaceChoice.run", "spaceChoice.runIn"),
-    start,
-  );
-  const runLabel = runDeed.label ?? t("detail.run");
+  const runLabel = t("detail.run");
 
   const neverPublished = isNeverPublishedForReader(detail);
   const inputShown = runInputOpens({
@@ -159,15 +148,16 @@ export function RunAgentButton({
     detail,
   });
   const isPending = isFetching || runAction.entering || launcher.isPending;
-  const isDisabled = disabled || isPending || neverPublished;
+  const isDisabled = disabled || isPending || neverPublished || !runAction.ready;
   const blockedTitle =
     disabled && disabledTitle
       ? disabledTitle
       : neverPublished
         ? t("detail.titleNeverPublished")
-        : undefined;
+        : runAction.reason;
 
   if (!canRun && !(runsAgents && disabled && blockedTitle)) return null;
+  const split = picker && runAction.on && pageSpaces.length > 0;
 
   // Non-blocking warning dot — surfaced when integration connections aren't
   // ready, but the button stays clickable (recovery via MissingConnectionsModal).
@@ -181,28 +171,37 @@ export function RunAgentButton({
     </span>
   ) : null;
 
+  const runButton = (
+    <DisabledReasonTooltip reason={blockedTitle}>
+      <PendingButton
+        variant={variant}
+        size={size}
+        className={cn("relative", className)}
+        onClick={handleClick}
+        pending={isPending}
+        disabled={isDisabled}
+        title={blockedTitle ? undefined : runLabel}
+        aria-label={showLabel ? undefined : runLabel}
+      >
+        {!isPending && (
+          <Play className={cn(showLabel && variant === "outline" && "text-primary")} />
+        )}
+        {showLabel && runLabel}
+        {warningDot}
+      </PendingButton>
+    </DisabledReasonTooltip>
+  );
+
   return (
     <>
-      <DisabledReasonTooltip reason={blockedTitle}>
-        <SpaceChoiceDropdown choice={isDisabled ? undefined : runDeed.inSpaces}>
-          <PendingButton
-            variant={variant}
-            size={size}
-            className={cn("relative", className)}
-            onClick={handleClick}
-            pending={isPending}
-            disabled={isDisabled}
-            title={blockedTitle ? undefined : runLabel}
-            aria-label={showLabel ? undefined : runLabel}
-          >
-            {!isPending && (
-              <Play className={cn(showLabel && variant === "outline" && "text-primary")} />
-            )}
-            {showLabel && runLabel}
-            {warningDot}
-          </PendingButton>
-        </SpaceChoiceDropdown>
-      </DisabledReasonTooltip>
+      {split ? (
+        <ButtonGroup seamless>
+          {runButton}
+          <PageSpacePicker />
+        </ButtonGroup>
+      ) : (
+        runButton
+      )}
 
       {detail && (
         <RunModal

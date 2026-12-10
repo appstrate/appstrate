@@ -136,6 +136,10 @@ export const ROUTE_ACCESS = {
     anyOf: ["billing:read"],
     operations: ["getBillingAccount"],
   },
+  // Read off the org and space listings every member already holds, guest included.
+  "/org-settings/my-access": {
+    open: "the caller's own role in the organization and in each space they can enter; no org or space permission",
+  },
 
   "/workspace-settings": {
     open: "layout only: the index opens the rail's first entry, every tab gates itself",

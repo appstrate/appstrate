@@ -3,7 +3,7 @@
 import type { Context } from "hono";
 import { and, eq, inArray, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { packages, runs, spacePackages, spaces } from "@appstrate/db/schema";
+import { packages, runs, spaces } from "@appstrate/db/schema";
 import { assertDependencyOverrideKeysDeclared } from "./launch-schemas.ts";
 import { isSystemPackage } from "../services/system-packages.ts";
 import { asRecord } from "@appstrate/core/safe-json";
@@ -17,7 +17,8 @@ import {
   packagePlacementsInSpaces,
   type PlacementAuthority,
 } from "../services/space-packages.ts";
-import { activeHereSql } from "../services/package-activation.ts";
+import { activeHereSql, placedSql } from "../services/package-activation.ts";
+import type { BlockLifts } from "../services/package-settings.ts";
 import { parsePackageIdentity, type Bundle } from "@appstrate/afps-runtime/bundle";
 import {
   makePermissionGuard,
@@ -51,11 +52,7 @@ import {
   unnameableSpace,
   type ReachableSpace,
 } from "./reachable-spaces.ts";
-import {
-  placedSpaceIds,
-  placementReadFilter,
-  placementRowJoin,
-} from "../services/package-placement.ts";
+import { placedSpaceIds } from "../services/package-placement.ts";
 
 /**
  * The read guard of the three agent routes `agents:run` also opens: the list,
@@ -84,8 +81,6 @@ export async function assertExistingPackageActivationAccess(
   const [active] = await db
     .select({ id: packages.id })
     .from(packages)
-    // Required by `activeHereSql`: without it every package falls back to the default.
-    .leftJoin(spacePackages, placementRowJoin(packages.id, target))
     .where(
       and(
         eq(packages.id, packageId),
@@ -170,9 +165,9 @@ export function placementAccessSpaces(c: Context<AppEnv>): Promise<PackageAccess
 
 /**
  * Does the package's placement grant read from these spaces? The in-memory form
- * of `placementReadFilter` (RBAC spec §6.9, §6.10): homed there or placed there
- * (`placedIn`: a row, or an offer to the organization). `<type>:read` stays with each reader. Read only: running also needs
- * activity ({@link agentExecutionBlock}).
+ * of `placedSql` (RBAC spec §6.9, §6.10): homed there or placed there
+ * (`placedIn`: the home, a system package, a reach or a row of the space). `<type>:read` stays
+ * with each reader. Read only: running also needs activity ({@link agentExecutionBlock}).
  */
 export function placementGrantsRead(
   pkg: { homeSpaceId: string | null },
@@ -192,8 +187,7 @@ export async function isPackageReadableInSpace(
   const [row] = await db
     .select({ id: packages.id })
     .from(packages)
-    .leftJoin(spacePackages, placementRowJoin(packages.id, spaceId))
-    .where(and(eq(packages.id, packageId), notEphemeralFilter(), placementReadFilter(spaceId)))
+    .where(and(eq(packages.id, packageId), notEphemeralFilter(), placedSql(spaceId)))
     .limit(1);
   return !!row;
 }
@@ -651,9 +645,49 @@ export async function callerPlacementAuthority(
   };
 }
 
-/** An organization owner or admin acting through a user credential unconfined to spaces: the role half of the offer door. */
+/**
+ * The person acting through a user credential unconfined to spaces (the space-pinned endpoint
+ * confines its own): who may write a level governing every space.
+ */
+export function callerActsOrgWide(c: Context<AppEnv>): boolean {
+  return isUserPrincipal(c) && !credentialConfinedToSpaces(c);
+}
+
+/**
+ * `org-integrations:configure` among `permissions` (the caller's in some space of an organization,
+ * its org half included), held org-wide ({@link callerActsOrgWide}): the organization's
+ * integration axis.
+ */
+export function configuresOrgIntegrations(
+  c: Context<AppEnv>,
+  permissions: ReadonlySet<string>,
+): boolean {
+  return callerActsOrgWide(c) && permissions.has("org-integrations:configure");
+}
+
+/** The levels whose block on members' own connections the caller lifts. */
+export function callerBlockLifts(c: Context<AppEnv>): BlockLifts {
+  const permissions = callerPermissions(c);
+  return {
+    space: permissions.has("integrations:configure"),
+    organization: configuresOrgIntegrations(c, permissions),
+  };
+}
+
+/**
+ * Whether a level blocks members' own connections and the caller does not lift it: the in-memory
+ * twin of `userConnectionsBlocked`, for a listing that already holds the flags.
+ */
+export function blockBindsCaller(
+  blocks: Readonly<Record<"space" | "organization", boolean>>,
+  lifts: BlockLifts,
+): boolean {
+  return (blocks.space && !lifts.space) || (blocks.organization && !lifts.organization);
+}
+
+/** An organization owner or admin acting org-wide ({@link callerActsOrgWide}): the role half of the offer door. */
 function callerAdministersOrg(c: Context<AppEnv>): boolean {
-  return isUserPrincipal(c) && !credentialConfinedToSpaces(c) && hasFullAccess(callerOrgRole(c));
+  return callerActsOrgWide(c) && hasFullAccess(callerOrgRole(c));
 }
 
 /** {@link callerAdministersOrg}, and the credential's scope ceiling leaves `<type>:share` in reach (RBAC spec §7.1). */
@@ -661,7 +695,7 @@ export function callerMayOffer(c: Context<AppEnv>, type: PackageType): boolean {
   return callerAdministersOrg(c) && ceilingAllows(c, packagePermission(type, "share"));
 }
 
-/** Which side's authority withdrew a placement — recorded on `package.unshared`. */
+/** Which side's authority withdrew a placement — recorded on the `package.access_changed` of the withdrawal. */
 export type PlacementRemovalAuthority = "home" | "recipient";
 
 /**

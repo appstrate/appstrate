@@ -7,7 +7,8 @@
  * space only. Each is bounded by the reach of the client that minted it (`client_ref`,
  * `services/oauth-client-reach.ts`): a row never serves a space its client does not reach. Within
  * that reach, an actor uses their own rows and the rows shared into the space;
- * `block_user_connections` restricts their own rows to the shared ones and those made in the space
+ * `block_user_connections` (the space's or the organization's, `userConnectionsBlocked`, which
+ * nothing lifts at binding) restricts their own rows to the shared ones and those made in the space
  * (`coalesce(space_id, origin_space_id)`: they passed its creation gate, or predate the block).
  *
  * Every predicate is over the unaliased `integration_connections` table.
@@ -17,7 +18,9 @@ import {
   and,
   asc,
   eq,
+  exists,
   inArray,
+  isNotNull,
   isNull,
   not,
   or,
@@ -33,9 +36,10 @@ import {
   integrationConnectionShares as shares,
   integrationConnections as c,
   integrationOauthClients,
-  spacePackages,
+  packages,
   spaces,
 } from "@appstrate/db/schema";
+import { db } from "@appstrate/db/client";
 import type { DbOrTx } from "../lib/db-helpers.ts";
 import { inIds } from "../lib/sql-lists.ts";
 import { actorFilter, actorOwns, type Actor } from "../lib/actor.ts";
@@ -48,6 +52,8 @@ import {
 import { hasFullAccess, type Permission } from "../lib/permissions.ts";
 import { clientReachesSpaceSql } from "./oauth-client-reach.ts";
 import { reachesSpaceSql } from "./space-reach.ts";
+import { userConnectionsBlocked } from "./package-settings.ts";
+import { activeHereSql } from "./package-activation.ts";
 
 /** The minting client, aliased: inside `sql` an alias renders as its name only, so `FROM` names both. */
 const mint = alias(integrationOauthClients, "mint");
@@ -78,7 +84,6 @@ function connectionInSpace(spaceId: string | SQLWrapper): SQL {
 export function sharedInto(spaceId: string | SQLWrapper): SQL {
   return reachesSpaceSql(spaceId, {
     org: c.orgId,
-    personal: sql`FALSE`,
     team: sql`(${c.allTeamSpaces} AND ${mintingClientReaches(spaceId)})`,
     chosen: (space) =>
       sql`EXISTS (SELECT 1 FROM ${shares} WHERE ${shares.connectionId} = ${c.id} AND ${shares.spaceId} = ${space})`,
@@ -138,16 +143,6 @@ function spacesWhere(
   return sql<string[]>`array_remove(ARRAY[${cases}], NULL)`;
 }
 
-/** The space's own `space_packages` row locks members' connections to the integration. */
-export function userConnectionsBlocked(
-  spaceId: string | SQLWrapper,
-  integrationId: SQLWrapper | string,
-): SQL {
-  return sql`EXISTS (SELECT 1 FROM ${spacePackages}
-    WHERE ${spacePackages.spaceId} = ${spaceId} AND ${spacePackages.packageId} = ${integrationId}
-    AND ${spacePackages.blockUserConnections})`;
-}
-
 /** An own row may be bound in `spaceId`: unblocked there, or made there. */
 function ownRowBindableIn(spaceId: string | SQLWrapper): SQL {
   return or(
@@ -205,12 +200,27 @@ export const OLDEST_FIRST = [asc(c.createdAt), asc(c.id)] as const;
 
 /**
  * In the SQL, so a bound credential only ever SELECTs rows inside its org and, when it names spaces,
- * rows serving one of them (an org-level row serves them all).
+ * rows serving one of them: scoped there, or org-level for an integration that space runs.
  */
 export function meConnectionAuthorityFilter(principal: ConnectionPrincipal): SQL | undefined {
   const { binding } = principal;
   if (!binding) return undefined;
-  return and(eq(c.orgId, binding.orgId), withinSpaces(binding.spaceIds, connectionInSpace));
+  return and(
+    eq(c.orgId, binding.orgId),
+    withinSpaces(binding.spaceIds, (spaceId) =>
+      and(connectionInSpace(spaceId), or(isNotNull(c.spaceId), integrationRunsIn(spaceId)))!,
+    ),
+  );
+}
+
+/** The row's integration runs in `spaceId` ({@link activeHereSql}). */
+function integrationRunsIn(spaceId: string): SQL {
+  return exists(
+    db
+      .select({ one: sql`1` })
+      .from(packages)
+      .where(and(eq(packages.id, c.integrationId), activeHereSql(spaceId))),
+  );
 }
 
 /**
@@ -244,6 +254,11 @@ export interface ConnectionCaller {
   canShareAllTeamSpaces?: (orgId: string) => boolean;
   /** Holds `integrations:configure` in `spaceId`. */
   governs: boolean;
+  /**
+   * Whether `permissions` (the request's by default; on the account surface, those the caller
+   * holds in the target space) lift the organization's block (`configuresOrgIntegrations`).
+   */
+  liftsOrgBlock: (permissions?: ReadonlySet<string>) => boolean;
   /** The credential may name this space at all (its pin, its allowlist): a share's target must be one. */
   admitsSpace: (spaceId: string) => boolean;
   /** The caller's permissions in one space of `orgId` (empty outside it). */
@@ -252,22 +267,32 @@ export interface ConnectionCaller {
   spacesSeen: (orgId: string, orgRole: OrgRole | undefined) => Promise<SpaceSeen[]>;
 }
 
-/** Where the owner may share: `integrations:connect` there; `configures` also holds `configure`. */
+/**
+ * Where the owner may share: `integrations:connect` there. `configures`: the spaces where it also
+ * holds `integrations:configure`; `configuresOrg`: it lifts the organization's block (`configuresOrgIntegrations`: the
+ * permission, on a credential acting org-wide).
+ */
 interface ShareTargets {
   spaceIds: string[];
   configures: ReadonlySet<string>;
+  configuresOrg: boolean;
 }
 
 /**
  * Of `t.spaceIds`, those the row may be shared into: it reaches the space, and personal connections
- * of its integration are not blocked there unless the owner also configures it.
+ * of its integration are not blocked there at a level the owner does not lift.
  */
 export function shareableIn(t: ShareTargets): SQL<string[]> {
   return spacesWhere(t.spaceIds, (spaceId) =>
     and(
       connectionInSpace(spaceId),
       sql`EXISTS (SELECT 1 FROM ${spaces} WHERE ${spaces.id} = ${spaceId} AND ${spaces.ownerUserId} IS NULL)`,
-      t.configures.has(spaceId) ? sql`TRUE` : not(userConnectionsBlocked(spaceId, c.integrationId)),
+      not(
+        userConnectionsBlocked(spaceId, c.integrationId, {
+          space: t.configures.has(spaceId),
+          organization: t.configuresOrg,
+        }),
+      ),
     )!,
   );
 }

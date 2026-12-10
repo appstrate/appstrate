@@ -63,8 +63,9 @@ interface LibraryRow {
   id: string;
   home_space_id: string | null;
   home_writable: boolean;
-  home_shareable: boolean;
+  allowed_actions: string[];
   placements: Placement[];
+  activation: { spaceId: string; activate: string; deactivate: string }[];
 }
 
 interface LibraryBody {
@@ -159,7 +160,7 @@ describe("GET /api/library — the organization map", () => {
 
     expect(row.home_space_id).toBe(alphaId);
     expect(row.home_writable).toBe(true);
-    expect(row.home_shareable).toBe(true);
+    expect(row.allowed_actions).toContain("choose_spaces");
   });
 
   it("carries no `shared` section — the offer is on the row", async () => {
@@ -318,13 +319,10 @@ describe("GET /api/spaces/{id}/library — one space's page", () => {
     const row = rowOf(await spaceLibrary(owner(fresh), fresh), "agent", AGENT);
     expect(row).toBeDefined();
     expect(row!.placements).toEqual([]);
-    expect(row!.home_shareable).toBe(true);
+    expect(row!.allowed_actions).toContain("choose_spaces");
   });
 
-  it("proposes nothing extra to a PERSONAL destination — an offer is somebody else's act", async () => {
-    // The negative control on the candidate rule above: the same package, the
-    // same caller, a personal space. Nobody offers a package into their own
-    // space on their own behalf, so it is not listed there at all.
+  it("lists in a PERSONAL destination what its owner's teams run, as reached, never as a candidate", async () => {
     // `GET /api/spaces` says `personal: true` and never whose (§3.6), and the
     // listing only ever carries the caller's OWN — which is what makes the
     // flag enough to find it. The lazy repair provisions it on that same call.
@@ -334,7 +332,28 @@ describe("GET /api/spaces/{id}/library — one space's page", () => {
     const own = mine.find((space) => space.personal);
     expect(own).toBeDefined();
     const row = rowOf(await spaceLibrary(owner(own!.id), own!.id), "agent", AGENT);
-    expect(row).toBeUndefined();
+    expect(placementOf(row, own!.id)).toMatchObject({ via: "organization", state: "active" });
+  });
+
+  it("never lets the owner activate in their personal space what does not reach it", async () => {
+    // `POST /api/spaces/{id}/packages` answers 404 there (a personal space is no placement
+    // target), so the verdict says `not_shareable`, while a team space the caller may place into
+    // is `allowed`.
+    const unplaced = "@lib/unplaced";
+    await seedAgent({
+      id: unplaced,
+      orgId: ctx.orgId,
+      createdBy: ctx.user.id,
+      homeSpaceId: alphaId,
+      draftManifest: { name: unplaced, version: "0.1.0", type: "agent" },
+    });
+    const listed = await app.request("/api/spaces", { headers: owner(alphaId) });
+    const mine = ((await listed.json()) as { data: { id: string; personal: boolean }[] }).data;
+    const own = mine.find((space) => space.personal)!;
+    const row = rowOf(await orgLibrary(owner(alphaId)), "agent", unplaced);
+    const cell = (spaceId: string) => row?.activation.find((c) => c.spaceId === spaceId);
+    expect(cell(own.id)).toMatchObject({ activate: "not_shareable" });
+    expect(cell(betaId)).toMatchObject({ activate: "allowed" });
   });
 
   it("withholds a placement in a space the caller cannot read", async () => {
@@ -505,7 +524,7 @@ describe("integrations take their state from the activation resolver", () => {
 });
 
 describe("the home trio travels with every row", () => {
-  it("answers `home_writable` and `home_shareable` per caller", async () => {
+  it("answers `home_writable` and the share verdict per caller", async () => {
     const viewer = await createTestUser();
     await addOrgMember(ctx.orgId, viewer.id, "guest");
     await seedSpaceMember({ spaceId: alphaId, userId: viewer.id, presetRole: "viewer" });
@@ -516,7 +535,9 @@ describe("the home trio travels with every row", () => {
     // A viewer reads the home and governs nothing in it — the pair is not one
     // boolean under two names.
     expect(row?.home_writable).toBe(false);
-    expect(row?.home_shareable).toBe(false);
+    expect(row?.allowed_actions).not.toContain("choose_spaces");
+    // The share verdict rides in `allowed_actions` alone.
+    expect(row).not.toHaveProperty("home_shareable");
     // The package still IS placed here, and the page says so.
     expect(placementOf(row, alphaId)).toMatchObject({ via: "home", state: "active" });
   });

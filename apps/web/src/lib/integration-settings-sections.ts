@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * Which section an integration's Paramètres opens, read by the page and by its skeleton
- * (`loading-skeletons.tsx`), which must not load the page to draw it.
- */
+/** Which section an integration's Paramètres opens. */
 
 import type { IntegrationSettingsSection } from "./settings-section-href";
 
@@ -46,12 +43,3 @@ export function resolveIntegrationSettingsSection(
   if (requested === "files" || !canConfigure) return "files";
   return requested === "access" ? requested : "authentication";
 }
-
-const INTEGRATION_SPACE_SECTIONS = ["authentication", "access"] as const;
-type IntegrationSpaceSection = (typeof INTEGRATION_SPACE_SECTIONS)[number];
-
-/** Whether `section` is set in one space, read from the one the space line names. */
-export const isIntegrationSpaceSection = (
-  section: IntegrationSettingsSection,
-): section is IntegrationSpaceSection =>
-  (INTEGRATION_SPACE_SECTIONS as readonly string[]).includes(section);

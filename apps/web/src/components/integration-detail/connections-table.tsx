@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Plug } from "lucide-react";
 import { DataTable } from "../data-table";
@@ -36,11 +37,14 @@ export function ConnectionsTable({
   packageId,
   sources,
   spanning,
+  emptyAction,
 }: {
   packageId: string;
   /** One read per space listed; the working space's alone outside « Tous les espaces ». */
   sources: readonly IntegrationDetailIn[];
   spanning: boolean;
+  /** The way out of an empty list (the page's add action); none where nothing can be added. */
+  emptyAction?: ReactNode;
 }) {
   const { t } = useTranslation("settings");
   const grants = useRowSpaceGrants();
@@ -88,8 +92,8 @@ export function ConnectionsTable({
     authForConnection: (connection) => {
       const auth = authOf(connection);
       const methodReady = !!auth && (auth.type !== "oauth2" || isOauthAuthConnectable(auth));
-      const blocked =
-        !!detailOf.get(connection.rowSpaceId)?.block_user_connections && !isAdminOf(connection);
+      // The row's space answers whether its block binds the caller there.
+      const blocked = !!detailOf.get(connection.rowSpaceId)?.user_connections_blocked;
       return {
         authKey: connection.auth_key,
         methodReady,
@@ -175,7 +179,9 @@ export function ConnectionsTable({
           list.search || owners.length || methods.length || pickedSpaces.length ? (
             <NoMatchState message={t("integration.presentation.noMatch")} onReset={list.reset} />
           ) : (
-            <EmptyState message={t("integration.auth.noConnection")} icon={Plug} compact />
+            <EmptyState message={t("integration.auth.noConnection")} icon={Plug} compact>
+              {emptyAction}
+            </EmptyState>
           )
         }
       />

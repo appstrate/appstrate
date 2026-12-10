@@ -12,27 +12,26 @@ import {
   useSetIntegrationOAuthClientAccess,
   type IntegrationClient,
 } from "../../hooks/use-integrations";
+import { clientDisplayName, normalizeClientAccess } from "../../lib/integration-clients";
 import {
-  clientDisplayName,
-  normalizeClientAccess,
-  reachesEverySpace,
-} from "../../lib/integration-clients";
-import {
-  accessAfterAxis,
+  accessAfterMode,
   accessAfterToggle,
   chosenSpaceRow,
+  reachMode,
   sameAccess,
+  hasOrgAxis,
   type ReachAccess,
 } from "../../lib/reach-axes";
+import { homeOnlyText } from "../../lib/reach-summary";
 import { useIntegrationHome, type IntegrationHome } from "./use-integration-home";
 
 /**
- * « Gérer l'accès… » of one OAuth client: the personal spaces (none or all) and the team spaces
- * (every one, ticked and locked, or those chosen) it serves, its integration's owner space first in
- * its section, ticked and locked (none for a platform integration), saved as one `PUT .../access` and
- * confirmed first when it narrows. Both axes of the organization are
- * `org-integrations:configure`'s; the chosen team spaces are the integration's governor's alone.
- * The dialog holds the draft and reads the integration's home; the form renders them.
+ * « Gérer l'accès… » of one OAuth client: the team spaces (its integration's home alone, the whole
+ * organization, or those chosen) it serves, its integration's owner space first, ticked and locked
+ * (none for a platform integration), saved as one `PUT .../access` and confirmed first when it
+ * narrows. The team axis is `org-integrations:configure`'s; the chosen team spaces are the
+ * integration's governor's alone. The dialog holds the draft and reads the integration's home; the
+ * form renders them.
  */
 export function ClientAccessDialog({
   packageId,
@@ -95,8 +94,9 @@ export function ClientAccessForm({
   const { can } = usePermissions();
   const { home, noHome, team, personal, targets, isLoading } = integrationHome;
   const configuresOrg = can("org-integrations:configure");
-  // The home is always served: never in the access, it is the locked row its section opens on.
-  const ownerRow = (space: NonNullable<typeof team | typeof personal>) => ({
+  const homeSpace = team ?? personal;
+  // The home is always served: never in the access, it is the locked row the list opens on.
+  const ownerRow = (space: NonNullable<typeof homeSpace>) => ({
     space,
     checked: true,
     disabled: true,
@@ -107,10 +107,9 @@ export function ClientAccessForm({
   const stored = client.access;
   const current = normalizeClientAccess(stored, home);
   const next = normalizeClientAccess(draft, home);
-  const defaultLocked = client.default_in_use && !reachesEverySpace(next);
-  // No home to fall back on: an access with both axes off and no space chosen serves nothing.
-  const reachesNoSpace =
-    noHome && !next.all_personal_spaces && !next.all_team_spaces && next.space_ids.length === 0;
+  const defaultLocked = client.default_in_use && !hasOrgAxis(next);
+  // No home to fall back on: an access with the axis off and no space chosen serves nothing.
+  const reachesNoSpace = noHome && !next.all_team_spaces && next.space_ids.length === 0;
 
   const gate = useNarrowingGate(
     current,
@@ -125,9 +124,7 @@ export function ClientAccessForm({
     {
       consequence: t("integration.clients.accessDialog.narrowing"),
       noteOf: (body) =>
-        orgDefault && !reachesEverySpace(body)
-          ? t("integration.clients.accessDialog.defaultDrops")
-          : null,
+        orgDefault && !hasOrgAxis(body) ? t("integration.clients.accessDialog.defaultDrops") : null,
       draft,
     },
   );
@@ -150,31 +147,20 @@ export function ClientAccessForm({
       }}
     >
       <ReachEditor
-        personal={{
-          title: t("reach.personal.title"),
-          value: draft.all_personal_spaces,
-          onChange: configuresOrg
-            ? (all) => onDraftChange({ ...draft, all_personal_spaces: all })
-            : undefined,
-          label: t("reach.personal.label"),
-          help: t("integration.clients.accessDialog.personal.allHelp"),
-          note: !configuresOrg && (
-            <Alert size="sm" role="note">
-              <AlertDescription>
-                {t("integration.clients.accessDialog.orgAxisNote")}
-              </AlertDescription>
-            </Alert>
-          ),
-          testId: "oauth-client-access-personal",
-          owner: personal && ownerRow(personal),
-        }}
         team={{
-          title: t("reach.team.title"),
-          all: draft.all_team_spaces,
-          onAllChange: configuresOrg
-            ? (all) => onDraftChange(accessAfterAxis(draft, stored, all, teamSpaceIds))
-            : undefined,
-          allHelp: t("integration.clients.accessDialog.allTeamsSummary"),
+          modes: {
+            value: reachMode(draft),
+            onChange: (mode) => onDraftChange(accessAfterMode(draft, stored, mode, teamSpaceIds)),
+            // No home to fall back on: the client serves no space of its own.
+            own: noHome ? undefined : { label: homeOnlyText(t, homeSpace ?? null) },
+            allHelp: t(
+              configuresOrg
+                ? "integration.clients.accessDialog.allTeamsSummary"
+                : "integration.clients.accessDialog.orgAxisNote",
+            ),
+            // The axis is the organization's.
+            allLocked: !configuresOrg,
+          },
           loading: isLoading,
           disabled: setAccess.isPending,
           note: (defaultLocked || reachesNoSpace) && (
@@ -198,7 +184,7 @@ export function ClientAccessForm({
           ),
           testId: `oauth-client-access-team-${client.client_ref}`,
           rows: [
-            ...(team ? [ownerRow(team)] : []),
+            ...(homeSpace ? [ownerRow(homeSpace)] : []),
             ...teamSpaces.map((space) => ({ space, ...chosenSpaceRow(draft, space.id) })),
           ],
           onToggle: (spaceId, checked) => onDraftChange(accessAfterToggle(draft, spaceId, checked)),

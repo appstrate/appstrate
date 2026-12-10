@@ -31,7 +31,7 @@ import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import { useScheduleById, useDeleteSchedule } from "../hooks/use-schedules";
 import { useCanWriteSchedule } from "../hooks/use-can-write-schedule";
 import { isQueryInFlight } from "../lib/query-state";
-import { canReadRuns } from "@appstrate/core/permissions";
+import { canReadRuns, RUNS_READ_PERMISSIONS } from "@appstrate/core/permissions";
 import { ScheduleActionsMenu, ScheduleSettings } from "../components/schedule-settings";
 import {
   scheduleNextRunAt,
@@ -154,7 +154,9 @@ export function ScheduleDetailPage() {
           {readsRuns ? (
             <ScheduleHistory schedule={schedule} />
           ) : (
-            <RoleLimitNotice>{t("schedule.roleLimit.runs")}</RoleLimitNotice>
+            <RoleLimitNotice
+              refusal={{ refusal: "agents:schedule.roleLimit.runs", needs: RUNS_READ_PERMISSIONS }}
+            />
           )}
         </DetailTabPanel>
 

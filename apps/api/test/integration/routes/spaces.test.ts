@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { createOrgProxy } from "../../../src/services/org-proxies.ts";
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
@@ -33,11 +34,13 @@ import {
 } from "@appstrate/db/schema";
 import { seedShares } from "../../helpers/connection-shares.ts";
 import { insertShadowPackage } from "../../../src/services/inline-run.ts";
-import { getSpacePackageSettings } from "../../../src/services/space-packages.ts";
+import { getPackageSettingsInForce } from "../../../src/services/package-settings.ts";
 import { _setRunLimitsForTesting } from "../../../src/services/run-limits.ts";
 import type { AgentManifest } from "../../../src/types/index.ts";
 
 const app = getTestApp();
+
+const PROXY_URL = "https://proxy.example.com:8080";
 
 describe("Spaces API", () => {
   let ctx: TestContext;
@@ -735,7 +738,8 @@ describe("Spaces API", () => {
       const elsewhere = await seedSpace({ orgId: ctx.orgId, name: "Elsewhere" });
       await seedPackage({ id: ELSEWHERE, orgId: ctx.orgId, homeSpaceId: elsewhere.id });
 
-      const refused = await putPackage(ELSEWHERE, { proxyId: "prx_after" });
+      const prxAfter = await createOrgProxy(ctx.orgId, "After", PROXY_URL, ctx.user.id);
+      const refused = await putPackage(ELSEWHERE, { proxyId: prxAfter });
       expect(refused.status, await refused.clone().text()).toBe(404);
       expect(await refused.json()).toMatchObject({
         code: "not_found",
@@ -749,7 +753,7 @@ describe("Spaces API", () => {
       // The discriminating control: same request, one row apart.
       await seedPackageShare(ctx.defaultSpaceId, ELSEWHERE);
 
-      const ok = await putPackage(ELSEWHERE, { proxyId: "prx_after" });
+      const ok = await putPackage(ELSEWHERE, { proxyId: prxAfter });
       expect(ok.status, await ok.clone().text()).toBe(200);
       expect((await ok.json()) as { packageId?: string }).toMatchObject({
         object: "space_package",
@@ -759,7 +763,19 @@ describe("Spaces API", () => {
         .select({ proxyId: spacePackages.proxyId, enabled: spacePackages.enabled })
         .from(spacePackages)
         .where(placementRowWhere(ELSEWHERE));
-      expect(written).toEqual({ proxyId: "prx_after", enabled: false });
+      expect(written).toEqual({ proxyId: prxAfter, enabled: false });
+    });
+
+    it("answers 404 for a proxy the organization does not have, as the organization's door does", async () => {
+      await seedPackage({
+        id: "@testorg/no-proxy",
+        orgId: ctx.orgId,
+        homeSpaceId: ctx.defaultSpaceId,
+      });
+      await seedSpacePackage(ctx.defaultSpaceId, "@testorg/no-proxy");
+      const res = await putPackage("@testorg/no-proxy", { proxyId: "prx_missing" });
+      expect(res.status).toBe(404);
+      expect((await putPackage("@testorg/no-proxy", { proxyId: "none" })).status).toBe(200);
     });
 
     it("audits each moved setting once, before and after, and a no-op write not at all", async () => {
@@ -769,9 +785,10 @@ describe("Spaces API", () => {
         homeSpaceId: ctx.defaultSpaceId,
       });
       await seedSpacePackage(ctx.defaultSpaceId, "@testorg/audited-pkg");
+      const prxA = await createOrgProxy(ctx.orgId, "A", PROXY_URL, ctx.user.id);
 
-      expect((await putPackage("@testorg/audited-pkg", { proxyId: "prx_a" })).status).toBe(200);
-      expect((await putPackage("@testorg/audited-pkg", { proxyId: "prx_a" })).status).toBe(200);
+      expect((await putPackage("@testorg/audited-pkg", { proxyId: prxA })).status).toBe(200);
+      expect((await putPackage("@testorg/audited-pkg", { proxyId: prxA })).status).toBe(200);
       expect((await putPackage("@testorg/audited-pkg", { proxyId: null })).status).toBe(200);
 
       const rows = await db
@@ -779,15 +796,15 @@ describe("Spaces API", () => {
         .from(auditEvents)
         .where(
           and(
-            eq(auditEvents.action, "package.placement.updated"),
+            eq(auditEvents.action, "package.settings_updated"),
             eq(auditEvents.resourceId, "@testorg/audited-pkg"),
           ),
         )
         .orderBy(auditEvents.id);
       const spaceId = ctx.defaultSpaceId;
       expect(rows).toEqual([
-        { before: { spaceId, proxyId: null }, after: { spaceId, proxyId: "prx_a" } },
-        { before: { spaceId, proxyId: "prx_a" }, after: { spaceId, proxyId: null } },
+        { before: { proxyId: null }, after: { level: "space", spaceId, proxyId: prxA } },
+        { before: { proxyId: prxA }, after: { level: "space", spaceId, proxyId: null } },
       ]);
     });
 
@@ -804,7 +821,7 @@ describe("Spaces API", () => {
       });
 
       const storedSize = async () =>
-        (await getSpacePackageSettings({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, SIZED))
+        (await getPackageSettingsInForce({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, SIZED))
           .runSize;
 
       it("stores the size, returns it on the placement, and clears it with null", async () => {
@@ -909,13 +926,13 @@ describe("Spaces API", () => {
 
       const res = await putPackage(packageId, {
         modelId: model.id,
-        generation_config: { temperature: 0.4 },
+        generation: { temperature: 0.4 },
       });
 
       expect(res.status).toBe(400);
       expect(await res.json()).toMatchObject({
         code: "invalid_request",
-        param: "generation_config",
+        param: "generation",
       });
       const [row] = await db
         .select({ modelId: spacePackages.modelId })
@@ -927,20 +944,20 @@ describe("Spaces API", () => {
     // Same refusal, same message, its own wire field — the invariant the
     // hoisted `validateGenerationOverride` establishes across all three routes
     // that run this pipeline (see the sibling case in `agents.test.ts`).
-    it("names the generation_config field when no model resolves at all", async () => {
+    it("names the generation field when no model resolves at all", async () => {
       const packageId = "@testorg/no-model-generation-agent";
       await seedPackage({ id: packageId, orgId: ctx.orgId, homeSpaceId: ctx.defaultSpaceId });
       await seedSpacePackage(ctx.defaultSpaceId, packageId);
 
       const res = await putPackage(packageId, {
         modelId: null,
-        generation_config: { temperature: 0.4 },
+        generation: { temperature: 0.4 },
       });
 
       expect(res.status).toBe(400);
       expect(await res.json()).toMatchObject({
         code: "invalid_request",
-        param: "generation_config",
+        param: "generation",
         detail: "A model must be configured before generation settings can be saved",
       });
     });
@@ -994,7 +1011,7 @@ describe("Spaces API", () => {
       expect(row?.generation).toEqual({});
     });
 
-    it("stores and answers generation_config with a snake_case reasoning_level", async () => {
+    it("stores and answers generation with a snake_case reasoning_level", async () => {
       const packageId = "@testorg/reasoning-agent";
       await seedPackage({ id: packageId, orgId: ctx.orgId, homeSpaceId: ctx.defaultSpaceId });
       await seedSpacePackage(ctx.defaultSpaceId, packageId);
@@ -1012,18 +1029,18 @@ describe("Spaces API", () => {
 
       for (const body of [
         { modelId: model.id, generationConfig: { reasoning_level: "xhigh" } },
-        { modelId: model.id, generation_config: { reasoningLevel: "xhigh" } },
+        { modelId: model.id, generation: { reasoningLevel: "xhigh" } },
       ]) {
         expect((await putPackage(packageId, body)).status).toBe(400);
       }
 
       const res = await putPackage(packageId, {
         modelId: model.id,
-        generation_config: { reasoning_level: "xhigh" },
+        generation: { reasoning_level: "xhigh" },
       });
 
       expect(res.status, await res.clone().text()).toBe(200);
-      expect(((await res.json()) as Record<string, unknown>).generation_config).toEqual({
+      expect(((await res.json()) as Record<string, unknown>).generation).toEqual({
         reasoning_level: "xhigh",
       });
       const [row] = await db

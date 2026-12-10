@@ -41,7 +41,13 @@ export interface IntegrationSummary {
   block_user_connections?: boolean;
 }
 
-/** Where a connection is usable: its whole org, or the one space whose OAuth client minted it. */
+/**
+ * Whether a connection row belongs to the organization or to one space, fixed when it is created.
+ * `org`: a member's own connection; it serves its owner in each space its minting OAuth client
+ * reaches, and other members where it is shared, always within that reach. `space`: owned by an
+ * end user or created by a delegated credential (API key, third-party token); it lives in its
+ * `spaceId` alone.
+ */
 export const CONNECTION_SCOPES = ["org", "space"] as const;
 export type ConnectionScope = (typeof CONNECTION_SCOPES)[number];
 
@@ -65,7 +71,7 @@ export interface ConnectionReach {
   /** The owner only (absent otherwise): every space it reaches, within its credential's binding. */
   shared_space_ids?: string[];
   /** The owner only: its access as `PUT …/access` takes it (the chosen spaces within that binding). */
-  access?: TeamReachAccessWire;
+  access?: ReachAccessWire;
   /** The owner only (absent otherwise): where an org-scoped row was connected from, within that binding. */
   origin_space_id?: string | null;
 }
@@ -182,18 +188,14 @@ export interface IntegrationSystemClientOption {
 }
 
 /**
- * A whole access on the wire, as `PUT …/access` takes it: whether every personal space and every
- * team space, present and future, is reached, and the spaces chosen one by one.
+ * A whole access on the wire, as `PUT …/access` takes it: whether every team space, present and
+ * future, is reached, and the spaces chosen one by one.
  */
 export interface ReachAccessWire {
-  all_personal_spaces: boolean;
   all_team_spaces: boolean;
   /** Chosen spaces, sorted; empty while `all_team_spaces` is on. A reader sees the ones it can see. */
   space_ids: string[];
 }
-
-/** The access of a subject without a personal axis (a connection). */
-export type TeamReachAccessWire = Omit<ReachAccessWire, "all_personal_spaces">;
 
 /** Writes a caller may make on an OAuth client, listed on every client read. */
 export const OAUTH_CLIENT_ACTIONS = ["edit", "delete", "manage_access"] as const;

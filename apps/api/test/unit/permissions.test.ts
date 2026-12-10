@@ -49,6 +49,7 @@ describe("effective permissions in an open space", () => {
     expect(perms.has("members:change-role")).toBe(true);
     expect(perms.has("agents:write")).toBe(true);
     expect(perms.has("org-integrations:configure")).toBe(true);
+    expect(perms.has("org-agents:configure")).toBe(true);
   });
 
   it("admin manages members and settings but never the org's identity", () => {
@@ -61,6 +62,7 @@ describe("effective permissions in an open space", () => {
     expect(perms.has("agents:write")).toBe(true);
     expect(perms.has("members:invite")).toBe(true);
     expect(perms.has("org-integrations:configure")).toBe(true);
+    expect(perms.has("org-agents:configure")).toBe(true);
   });
 
   it("member can read + run agents + manage own connections", () => {
@@ -106,6 +108,7 @@ describe("effective permissions in an open space", () => {
     expect(perms.has("webhooks:read")).toBe(false);
     // Org-wide OAuth clients are admin work.
     expect(perms.has("org-integrations:configure")).toBe(false);
+    expect(perms.has("org-agents:configure")).toBe(false);
   });
 
   it("guest reaches nothing in a space it was not added to", () => {
@@ -121,6 +124,7 @@ describe("effective permissions in an open space", () => {
     expect(perms.has("members:read")).toBe(false);
     expect(perms.has("roles:read")).toBe(false);
     expect(perms.has("org-integrations:configure")).toBe(false);
+    expect(perms.has("org-agents:configure")).toBe(false);
     // No space slice whatsoever.
     expect(perms.has("agents:read")).toBe(false);
     expect(perms.has("runs:read")).toBe(false);
@@ -582,6 +586,8 @@ describe("API_KEY_ALLOWED_SCOPES", () => {
       // Decides which OAuth app every space mints with — session-only like `integrations:configure`.
       "integrations:configure",
       "org-integrations:configure",
+      // The agent settings every space inherits: session-only like `agents:configure`'s org twin.
+      "org-agents:configure",
       // A request notifies people: a human's act, session-only.
       "connection-requests:read",
       "connection-requests:write",

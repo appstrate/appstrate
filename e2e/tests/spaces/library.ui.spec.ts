@@ -6,8 +6,8 @@
  *
  *   - ticking a package ON in a space it never reached names it in the one access write, which
  *     places it there switched on;
- *   - « Retirer » in « Accès », once saved, revokes the share and the cell falls back to « — »;
- *   - unticking a package at home keeps the row and everything on it;
+ *   - unticking it in « Accès », once saved, revokes the share and the cell falls back to « — »;
+ *   - switching a package off at home (the catalogue's « Gérer l'activation… ») keeps the row and everything on it;
  *   - moving the home moves the Provenance column and leaves the source space reading it.
  */
 
@@ -15,6 +15,7 @@ import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { createAgent, createSpace } from "../../helpers/seed.ts";
 import { seedModel } from "../../helpers/models.ts";
+import { openCatalogueSheet, sheetAction } from "../../helpers/catalogue.ts";
 
 /** The catalogue row for one package, whatever its provenance. */
 function rowFor(page: Page, displayName: string) {
@@ -36,9 +37,11 @@ async function openAccess(page: Page, row: Locator, displayName: string) {
   await expect(page.getByRole("dialog", { name: /Accès à|Access to/ })).toBeVisible();
 }
 
-/** Flips one space's tick in « Accès » and saves; the dialog closes once saved. */
+/** Flips one space's access in « Accès » and saves; the dialog closes once saved. */
 async function toggleSpace(page: Page, row: Locator, displayName: string, spaceId: string) {
   await openAccess(page, row, displayName);
+  // The spaces are listed under « Espaces choisis », whichever mode the package stands in.
+  await page.getByTestId("audience-space-chosen").click();
   await page.getByTestId(`audience-space-${spaceId}`).click();
   await page.getByTestId("audience-submit").click();
   await expect(page.getByTestId("audience-submit")).toHaveCount(0);
@@ -87,7 +90,6 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
   const placement = await placed;
   expect(placement.status()).toBe(200);
   expect(placement.request().postDataJSON()).toEqual({
-    all_personal_spaces: false,
     all_team_spaces: false,
     space_ids: [target.id],
   });
@@ -108,10 +110,11 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
     (response) => response.request().method() === "PUT" && response.url().endsWith("/access"),
   );
   await openAccess(page, row, displayName);
-  // Unticking would only switch it off there; « Retirer » takes the share away on save.
-  await expect(page.getByTestId(`audience-space-${target.id}`)).toBeChecked();
-  await page.getByTestId(`audience-remove-${target.id}`).click();
-  await expect(page.getByTestId(`audience-remove-${target.id}`)).toHaveText("Annuler");
+  // A tick is the access: unticking takes the share away on save.
+  const targetBox = page.getByTestId(`audience-space-${target.id}`);
+  await expect(targetBox).toBeChecked();
+  await targetBox.click();
+  await expect(targetBox).not.toBeChecked();
   await page.getByTestId("audience-submit").click();
   await page.getByRole("button", { name: "Réduire l'accès", exact: true }).click();
   expect((await revoked).status()).toBe(200);
@@ -122,9 +125,10 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
   expect((await packagesIn(target.id)).map((p) => p.packageId)).not.toContain(`${scope}/${name}`);
 
   // ── Deactivating at home keeps the row and its settings ──
-  // A model chosen for the home space is what proves it: untick the package
-  // in « Accès », tick it again, and the choice is still there. Taking the
-  // placement away would have taken the choice with it.
+  // A model chosen for the home space is what proves it: switch the package off
+  // from the catalogue, on again, and the choice is still there. Taking the
+  // placement away would have taken the choice with it. « Accès » ticks the home
+  // whatever its switch: a tick there is the access, not the activation.
   const { id: modelId } = await seedModel(apiClient);
   const configured = await apiClient.patch(
     `/spaces/${browserCtx.org.defaultSpaceId}/packages/${scope}/${name}`,
@@ -137,9 +141,15 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
       response.request().method() === "DELETE" &&
       response.url().includes(`/spaces/${browserCtx.org.defaultSpaceId}/packages/${scope}/${name}`),
   );
-  await toggleSpace(page, row, displayName, browserCtx.org.defaultSpaceId);
+  await openCatalogueSheet(page, "agent", `${scope}/${name}`);
+  await sheetAction(page, "Gérer l'activation…");
+  await page
+    .getByRole("dialog")
+    .getByTestId(`activation-switch-${browserCtx.org.defaultSpaceId}`)
+    .click();
   expect((await deactivated).status()).toBe(204);
   // The row is still on the map, its cell now reads « Inactif ».
+  await page.goto("/catalogue/agent?view=spaces");
   await expect(row).toBeVisible();
   await expect(homeCell).toContainText("Inactif");
   const offRow = (await packagesIn(browserCtx.org.defaultSpaceId)).find(
@@ -154,10 +164,17 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
       response.request().method() === "POST" &&
       response.url().endsWith(`/spaces/${browserCtx.org.defaultSpaceId}/packages`),
   );
-  await toggleSpace(page, row, displayName, browserCtx.org.defaultSpaceId);
+  // Nobody else uses it, so « Activer » asks the audience first: saving it is the activation.
+  await page.goto(`/agents/${scope}/${name}`);
+  await page.getByRole("button", { name: /^(Activer|Activate)$/ }).click();
+  const access = page.getByRole("dialog", { name: /Accès à|Access to/ });
+  // Its home alone: « Accès » lists no row, the save switches the home on.
+  await expect(access.getByTestId("audience-space-own")).toBeChecked();
+  await access.getByTestId("audience-submit").click();
   // 201 says THIS call turned it on — the status reports the state change, not
   // whether a row was created; the row never went away.
   expect((await reactivated).status()).toBe(201);
+  await page.goto("/catalogue/agent?view=spaces");
   await expect(homeCell).toContainText("Actif");
   // And the settings the row carried came back with it, which is what makes
   // deactivation a state change and not a removal.
@@ -293,8 +310,8 @@ test("a switched-off agent leaves the index, stays in the library, and is switch
   expect((await modelWrite).status(), "PATCH …/model on a switched-off agent").toBe(200);
 
   // ── Switched back on from the banner itself ──
-  // Nobody uses it now, so the owner's « Activer » asks the audience first: « Accès » opens with
-  // this space ticked, and saving it is the activation.
+  // Nobody uses it now, so the owner's « Activer » asks the audience first: saving it is the
+  // activation.
   const activated = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
@@ -302,7 +319,8 @@ test("a switched-off agent leaves the index, stays in the library, and is switch
   );
   await page.getByRole("button", { name: /^(Activer|Activate)$/ }).click();
   const access = page.getByRole("dialog", { name: /Accès à|Access to/ });
-  await expect(access.getByTestId(`audience-space-${browserCtx.org.defaultSpaceId}`)).toBeChecked();
+  // Its home alone: « Accès » lists no row, the save switches the home on.
+  await expect(access.getByTestId("audience-space-own")).toBeChecked();
   await access.getByTestId("audience-submit").click();
   // 201: this call is what turned it on.
   expect((await activated).status()).toBe(201);

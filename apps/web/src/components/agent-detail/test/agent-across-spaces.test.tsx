@@ -2,13 +2,12 @@
 
 /**
  * An agent's schedules, memory and configuration in « Tous les espaces »: the lists and the
- * figures cover every space the reader reaches, each row naming its space; the configuration,
- * kept per space, names the one it shows. With a space selected, each is that space's, unnamed.
+ * figures cover every space the reader reaches, each row naming its space; the configuration is
+ * the organization's level, never asking for a space. With a space selected, each is that space's.
  */
 
 import { afterAll, describe, expect, it } from "bun:test";
 import type {
-  AgentDetail,
   AgentMemoryItem,
   AgentPinnedSlotItem,
   EnrichedSchedule,
@@ -242,183 +241,111 @@ describe("the overview's figures", () => {
   });
 });
 
-/**
- * The markup of the configuration's space line: from its label's span to the line's own closing
- * tag, so an assertion on what the line holds is not met by a later part of the page.
- */
-function configurationSpace(html: string): string | null {
-  const label = i18n.t("detail.configuration.spaceLabel", { ns: "agents" });
-  const marker = html.indexOf(`>${label}</span>`);
-  if (marker < 0) return null;
-  const start = html.lastIndexOf("<div", marker);
-  const tag = /<(\/?)div\b[^>]*>/g;
-  tag.lastIndex = start;
-  let depth = 0;
-  for (let match = tag.exec(html); match; match = tag.exec(html)) {
-    depth += match[1] ? -1 : 1;
-    if (depth === 0) return html.slice(start, tag.lastIndex);
-  }
-  return null;
-}
-
 describe("the configuration view", () => {
-  const label = () => i18n.t("detail.configuration.spaceLabel", { ns: "agents" });
-  // Active in Atelier, the working space, and in Studio.
-  const placedHere: AgentDetail = {
-    ...DETAIL,
-    space_ids: ["spc_a", "spc_b"],
-    read_space_ids: ["spc_a", "spc_b"],
-  };
+  const t = (key: string) => i18n.t(key, { ns: "agents" });
 
-  it("names the space whose configuration it shows in the mode, and offers the others", () => {
+  it("says in the mode that the connections are chosen in each space, with nothing to pick", () => {
     const html = renderIn(
       true,
-      <AgentConfigurationView
-        packageId={PACKAGE_ID}
-        detail={placedHere}
-        section="connections"
-        permission="integrations:read"
-      />,
+      <AgentConfigurationView packageId={PACKAGE_ID} detail={DETAIL} section="connections" />,
     );
-    expect(html).toContain(label());
-    const line = configurationSpace(html);
-    // The line names Atelier, then the one other space granting it, entered at a click.
-    expect(line).toContain(">Atelier<");
-    expect(line).toContain(
-      `>${i18n.t("detail.configuration.spaceChoiceIn", { ns: "agents", space: "Studio" })}</button>`,
-    );
-    expect(html).toContain(
-      i18n.t("detail.configuration.connectionsDescriptionIn", { ns: "agents", space: "Atelier" }),
-    );
+    expect(html).toContain(t("detail.configuration.connectionsPerSpace"));
+    expect(html).not.toContain(t("detail.configuration.connectionsDescription"));
+    expect(html).not.toContain("<button");
   });
 
-  it("never names a working space the header does not: it asks for one of the agent's", () => {
-    // Active in Studio and Coffre only, as the header's tiles say; both read its integrations.
-    const html = renderIn(
-      true,
-      <AgentConfigurationView
-        packageId={PACKAGE_ID}
-        detail={DETAIL}
-        section="connections"
-        permission="integrations:read"
-      />,
-      undefined,
-      [SPACES[0], SPACES[1], testSpace("spc_c", [...READS, "integrations:read"])],
-    );
-    const line = configurationSpace(html);
-    expect(line).toContain(i18n.t("detail.configuration.pickSpace", { ns: "agents" }));
-    expect(line).toMatch(/<button/);
-    expect(line).not.toContain(">Atelier<");
-  });
-
-  it("names the one other space it enters at a click, and the working space no more", () => {
-    // Active in Studio alone, where configuring is granted.
-    const html = renderIn(
-      true,
-      <AgentConfigurationView
-        packageId={PACKAGE_ID}
-        detail={{ ...DETAIL, space_ids: ["spc_b"], read_space_ids: ["spc_b"] }}
-        section="model"
-        permission="agents:configure"
-      />,
-    );
-    const line = configurationSpace(html);
-    expect(line).toContain(
-      `>${i18n.t("detail.configuration.spaceChoiceIn", { ns: "agents", space: "Studio" })}</button>`,
-    );
-    expect(line).not.toContain(i18n.t("detail.configuration.pickSpace", { ns: "agents" }));
-    expect(line).not.toContain(">Atelier<");
-    // The button is described by the line's label.
-    const labelId = line?.match(/<span id="([^"]+)"/)?.[1];
-    expect(line).toContain(`aria-describedby="${labelId}"`);
-  });
-
-  it("asks among the agent's active spaces, not a switched-off placement in the hidden one", () => {
-    // Readable in Atelier, switched off there: not a header tile, never named.
-    const html = renderIn(
-      true,
-      <AgentConfigurationView
-        packageId={PACKAGE_ID}
-        detail={{ ...DETAIL, read_space_ids: ["spc_a", "spc_b", "spc_c"] }}
-        section="connections"
-        permission="integrations:read"
-      />,
-    );
-    expect(configurationSpace(html)).not.toContain(">Atelier<");
-  });
-
-  it("names no space for the schedules, which span them", () => {
-    const html = renderIn(
-      true,
-      <AgentConfigurationView packageId={PACKAGE_ID} detail={DETAIL} section="schedules" />,
-    );
-    expect(configurationSpace(html)).toBeNull();
-  });
-
-  it("CONTROL: names no space out of the mode", () => {
+  it("CONTROL: shows the working space's connections out of the mode", () => {
     const html = renderIn(
       false,
-      <AgentConfigurationView
-        packageId={PACKAGE_ID}
-        detail={placedHere}
-        section="connections"
-        permission="integrations:read"
-      />,
+      <AgentConfigurationView packageId={PACKAGE_ID} detail={DETAIL} section="connections" />,
     );
-    expect(configurationSpace(html)).toBeNull();
-    expect(html).toContain(i18n.t("detail.configuration.connectionsDescription", { ns: "agents" }));
+    expect(html).toContain(t("detail.configuration.connectionsDescription"));
+    expect(html).not.toContain(t("detail.configuration.connectionsPerSpace"));
   });
 });
 
-describe("the settings rail when the hidden space refuses configuring", () => {
-  // Atelier (working, hidden) reads but does not configure; Studio configures.
+describe("the settings rail in « Tous les espaces »", () => {
+  // Atelier (working, hidden) reads but does not configure; Studio configures. The reader holds a
+  // role in each, so a refusal may name it.
+  const VIEWER = { preset_role: "viewer", name: "viewer" };
+  const BUILDER = { preset_role: "builder", name: "builder" };
+  const withRole = <S extends object>(space: S, role = VIEWER) => ({ ...space, role });
+  const ROLED = SPACES.map((space) => withRole(space));
   const placedHere = {
     ...DETAIL,
     space_ids: ["spc_a", "spc_b"],
     read_space_ids: ["spc_a", "spc_b"],
     etag: null,
   };
-  const settings = (overview: boolean) =>
+  const settings = (
+    overview: boolean,
+    section = "model",
+    spaces: readonly unknown[] = ROLED,
+    detail = placedHere,
+  ) =>
     renderIn(
       overview,
       <AgentSettingsView
         packageId={PACKAGE_ID}
-        detail={placedHere}
+        detail={detail}
         isHistorical={false}
         versions={{ canRestore: false, canDelete: false }}
       />,
-      ["/agents/@acme/reporter?agentSettings=model#settings"],
+      [`/agents/@acme/reporter?agentSettings=${section}#settings`],
+      spaces,
     );
-  const t = (key: string, options?: Record<string, string>) =>
-    i18n.t(key, { ns: "agents", ...options });
+  const t = (key: string) => i18n.t(key, { ns: "agents" });
+  const escape = (text: string) => text.replace(/'/g, "&#x27;");
+  // What a section refused by the role says, whichever role and space it names.
+  const REFUSED = escape(t("detail.roleLimit.section").split("{{role}} ")[1]!);
 
-  it("opens the section another of the agent's spaces grants, with the way to it", () => {
+  it("opens a space setting where some space of the agent's configures it, without asking for one", () => {
     const html = settings(true);
-    expect(configurationSpace(html)).not.toBeNull();
-    expect(html).toContain(t("detail.roleLimit.sectionIn", { space: "Atelier" }));
-    expect(html).not.toContain(t("detail.roleLimit.section"));
+    expect(html).toContain(escape(t("detail.configuration.modelIntro")));
+    expect(html).not.toContain(REFUSED);
   });
 
-  it("never names the hidden space in its notice when the header does not show it", () => {
-    // The files, read in the agent's placements; Atelier (hidden) refuses them and is none of them.
-    const html = renderIn(
-      true,
-      <AgentSettingsView
-        packageId={PACKAGE_ID}
-        detail={{ ...DETAIL, etag: null }}
-        isHistorical={false}
-        versions={{ canRestore: false, canDelete: false }}
-      />,
-      ["/agents/@acme/reporter?agentSettings=files#settings"],
-      [testSpace("spc_a", []), ...SPACES.slice(1)],
+  it("opens it to whoever sets the organization's level, configuring it in no space", () => {
+    const html = settings(true, "model", [
+      withRole(testSpace("spc_a", [...READS, "org-agents:configure"])),
+      withRole(testSpace("spc_b", READS)),
+    ]);
+    expect(html).not.toContain(REFUSED);
+  });
+
+  it("reads the files in the hidden space: a role there refusing them is the role limit, naming the space", () => {
+    const html = settings(true, "files", [withRole(testSpace("spc_a", [])), ...ROLED.slice(1)]);
+    expect(html).toContain(
+      "Votre rôle (Lecteur) dans Atelier ne donne pas accès à cette section. Demandez à un administrateur de l'espace.",
     );
-    expect(html).not.toContain(t("detail.roleLimit.sectionIn", { space: "Atelier" }));
-    expect(html).toContain(t("detail.configuration.pickSpaceHint"));
+    // « Mon accès » lists every space: the link opens that space's rights.
+    expect(html).toContain('href="/org-settings/my-access?spaceRights=spc_a"');
   });
 
-  it("CONTROL: is a role limit out of the mode, the working space's verdict", () => {
+  it("never blames the role of a read-only placement that holds the setting's permission", () => {
+    // Active in Coffre only, which does not configure; Studio, the page's space (the home), only
+    // reads the agent there, and its role (Créateur) does configure.
+    const html = settings(
+      true,
+      "model",
+      [ROLED[0], withRole(testSpace("spc_b", [...READS, "agents:configure"]), BUILDER), ROLED[2]],
+      { ...placedHere, space_ids: ["spc_c"], read_space_ids: ["spc_b", "spc_c"] },
+    );
+    expect(html).not.toContain("Votre rôle");
+    expect(html).toContain("Indisponible dans Studio.");
+  });
+
+  it("names no role in a space where the reader holds none", () => {
+    const html = settings(false, "model", SPACES);
+    expect(html).not.toContain("Votre rôle");
+    expect(html).toContain("Indisponible dans Atelier.");
+  });
+
+  it("CONTROL: is a role limit out of the mode, the working space's verdict, unnamed", () => {
     const html = settings(false);
-    expect(html).toContain(t("detail.roleLimit.section"));
-    expect(configurationSpace(html)).toBeNull();
+    expect(html).toContain(
+      "Votre rôle (Lecteur) ne donne pas accès à cette section. Demandez à un administrateur de l'espace.",
+    );
+    expect(html).toContain('href="/org-settings/my-access?spaceRights=spc_a"');
   });
 });

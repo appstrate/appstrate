@@ -311,7 +311,7 @@ export interface paths {
         };
         /**
          * Get agent model configuration
-         * @description Returns the LLM model override and persisted generation defaults for an agent (null values inherit organization/runtime defaults). Readable with `agents:read` or `agents:run`: the launch form resolves the model a run will use from it, and the body carries no manifest and no prompt.
+         * @description Returns the LLM model chosen for an agent in this space and its persisted generation defaults (null values inherit the organization's choice for this agent, else the organization/runtime defaults), with the organization's choice beside it. Readable with `agents:read` or `agents:run`: the launch form resolves the model a run will use from it, and the body carries no manifest and no prompt.
          */
         get: operations["getAgentModel"];
         put?: never;
@@ -321,7 +321,7 @@ export interface paths {
         head?: never;
         /**
          * Set agent model override
-         * @description Set a model override and optional generation defaults for this agent. Pass a model ID or null to revert to org default; null generation settings inherit runtime defaults. The model ID must name a system model preset or an org model owned by the organization — unknown or cross-org IDs are rejected with 404. Merge semantics (RFC 7396): an absent `generation` keeps the stored settings, reconciled against the selected model.
+         * @description Set a model override and optional generation defaults for this agent. Pass a model ID, or null to inherit the organization's choice for this agent, else the organization-wide default; null generation settings inherit runtime defaults. The model ID must name a system model preset or an org model owned by the organization — unknown or cross-org IDs are rejected with 404. Merge semantics (RFC 7396): an absent `generation` keeps the stored settings, reconciled against the selected model. While the organization's level names a model and this space names none, generation settings come from the organization's level: sent here they are a 400 on `generation`, and any write here leaving this space naming no model clears the ones it stored. Until such a write, those this space stored before the organization named a model stay stored, ignored while it names one, and are in force again if it clears it.
          */
         patch: operations["setAgentModel"];
         trace?: never;
@@ -399,12 +399,12 @@ export interface paths {
         };
         /**
          * Get agent proxy configuration
-         * @description Returns the proxy configuration for an agent (override ID and resolution status).
+         * @description Returns the proxy chosen for an agent in this space (null inherits) and the organization's choice beside it.
          */
         get: operations["getAgentProxy"];
         /**
          * Set agent proxy override
-         * @description Set a proxy override for this agent. Pass a proxy ID, "none" to disable proxying, or null to use org default.
+         * @description Set a proxy override for this agent in this space. Pass a proxy ID, "none" to disable proxying, or null to inherit the organization's choice for this agent, else the org default. A proxy ID naming no proxy of the organization (or built-in one) is a 404, as on the organization's level. At run time a proxy that has become unavailable (disabled) is skipped to the organization's choice for the agent, then the default.
          */
         put: operations["setAgentProxy"];
         post?: never;
@@ -448,7 +448,7 @@ export interface paths {
         get: operations["getAgentRunSize"];
         /**
          * Set agent run size
-         * @description Set the run size of this agent in the current space, or null to use the default size. A size above the instance ceiling is a 400 naming `run_size`.
+         * @description Set the run size of this agent in the current space, or null to inherit the organization's size (else the default size). A size above the instance ceiling is a 400 naming `run_size`.
          */
         put: operations["setAgentRunSize"];
         post?: never;
@@ -1791,7 +1791,7 @@ export interface paths {
         put?: never;
         /**
          * Register a custom OAuth client for an integration auth
-         * @description Registers a NEW client for this auth — with its own credentials (BYO-app), or by adopting a client the platform provides (`system_client_ref`, from the auth's `system_clients`), in which case it holds none; the organization adopts a platform client once per auth. A client has no home of its own: it always reaches its integration's home space, and without `access` serves it alone; a platform integration has no home, so its client reaches every space by default, and an `access` reaching no space is refused (400 `validation_failed` on `access`). A chosen space (`access.space_ids`) must be one the caller sees (404 otherwise, as one that does not exist), and is neither the integration's home nor a personal space (400). Repeatable — N clients per auth (model-provider pattern). Reaching every space with no organization default, it becomes the organization default. No space choice is written: a space it reaches resolves its default when read (see the client list's `default`). Rejected for auto-provisioned (client metadata document or DCR) auths. Governed by the integration's governance, whatever space the request names: `integrations:configure` in the integration's home space, or `org-integrations:configure` for a platform integration and for any axis of the organization in `access` (neither is ever granted to an API key). Audited as `integration.oauth_client.created` in the integration's home (the organization for a platform integration).
+         * @description Registers a NEW client for this auth — with its own credentials (BYO-app), or by adopting a client the platform provides (`system_client_ref`, from the auth's `system_clients`), in which case it holds none; the organization adopts a platform client once per auth. A client has no home of its own: it always reaches its integration's home space, and without `access` serves it alone; a platform integration has no home, so its client reaches every space by default, and an `access` reaching no space is refused (400 `validation_failed` on `access`). A chosen space (`access.space_ids`) must be one the caller sees (404 otherwise, as one that does not exist), and is neither the integration's home nor a personal space (400 `validation_failed` on `space_ids[i]`, coded `home_space` or `personal_space`). Repeatable — N clients per auth (model-provider pattern). Reaching every space with no organization default, it becomes the organization default. No space choice is written: a space it reaches resolves its default when read (see the client list's `default`). Rejected for auto-provisioned (client metadata document or DCR) auths. Governed by the integration's governance, whatever space the request names: `integrations:configure` in the integration's home space, or `org-integrations:configure` for a platform integration and for any axis of the organization in `access` (neither is ever granted to an API key). Audited as `integration.oauth_client.created` in the integration's home (the organization for a platform integration).
          */
         post: operations["createIntegrationOAuthClient"];
         delete?: never;
@@ -1829,7 +1829,7 @@ export interface paths {
         };
         /**
          * List the connections the caller can use for an integration
-         * @description Returns the connections the caller can use from this space — the same set the runtime resolver picks from: the caller's own that reach the space (space-scoped ones of this space, and every org-scoped one), unless the space blocks member connections for this integration (`block_user_connections`), in which case only those shared into it; **plus** every connection another member shares into the space. Oldest first. Rows the caller does not own carry `owner_name` and have `identity_claims` redacted to `null`. Every row carries `spaceId` and `shared_here`, and the owner's own rows also carry `shared_space_ids`, `origin_space_id` and `shareable_spaces`. Rows on this list carry `allowed_actions`.
+         * @description Returns the connections the caller can use from this space — the same set the runtime resolver picks from: the caller's own that reach the space (space-scoped ones of this space, and every org-scoped one), unless the space or its organization blocks member connections for this integration (`block_user_connections` at either level, which no permission lifts here), in which case only those shared into it; **plus** every connection another member shares into the space. Oldest first. Rows the caller does not own carry `owner_name` and have `identity_claims` redacted to `null`. Every row carries `spaceId` and `shared_here`, and the owner's own rows also carry `shared_space_ids`, `origin_space_id` and `shareable_spaces`. Rows on this list carry `allowed_actions`. A credential confined to spaces (a space API key, a space-bound token, the space-pinned MCP endpoint) is listed an org-scoped connection only for an integration one of its spaces runs.
          */
         get: operations["listIntegrationConnections"];
         put?: never;
@@ -1870,9 +1870,29 @@ export interface paths {
         get?: never;
         /**
          * Replace a connection's access
-         * @description Owner only. Replaces the whole access of the connection in one transaction (RFC 9110 PUT: both fields are required, the body is the complete state): `all_team_spaces` or the team spaces shared one by one (`space_ids`, sorted and unique). The two never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on withdraws every share, those the credential cannot name included. With the flag off, a share the credential cannot name, such as one in a space outside its binding, is outside what the body can say and stays. Turning `all_team_spaces` on requires an org-scoped member connection, a user principal, the organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling: it reaches every current team space and every future one (including personal spaces converted to teams). Turning it off narrows the owner's own consent and needs none of these: it leaves only `space_ids`. Each space added to `space_ids` needs what `PUT .../shares/{spaceId}` needs (a team space of the organization the owner reaches and the connection can serve, integrations:connect there, and integrations:configure where the integration blocks user connections). A space the change stops serving is refused with 409 `connection_pinned` while an admin pin or an org default of it names the connection; other actors' enabled schedules of that space naming it are disabled (`disabled_reason: connection_unshared`, jobs removed), and so are the owner's own, with the connection dropped from the owner's member pins there, when the owner's own use no longer reaches it there either. Personal spaces stay isolated. Idempotent: an identical body writes and audits nothing. Audited as `integration.connection.access_changed` in the connection's own space, or in the organization for an org-scoped connection (`after.leftSpaceIds`, `after.enteredSpaceIds`, and `after.disabledScheduleIds` when schedules were disabled), plus one `integration.connection.space_entered` / `space_left` in each space it began or stopped serving. Policy changes serialize on the organization row. Answers the access as stored; `space_ids` names only the spaces the credential can see.
+         * @description Owner only. Replaces the whole access of the connection in one transaction (RFC 9110 PUT: both fields are required, the body is the complete state): `all_team_spaces` or the team spaces shared one by one (`space_ids`, sorted and unique). The two never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on withdraws every share, those the credential cannot name included. With the flag off, a share the credential cannot name, such as one in a space outside its binding, is outside what the body can say and stays. Turning `all_team_spaces` on requires an org-scoped member connection, a user principal, the organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling: it reaches every current team space and every future one (including personal spaces converted to teams). Turning it off narrows the owner's own consent and needs none of these: it leaves only `space_ids`. Each space added to `space_ids` needs what `PUT .../shares/{spaceId}` needs (a team space of the organization the owner reaches and the connection can serve, integrations:connect there, and integrations:configure where the integration blocks user connections). A space the change stops serving is refused with 409 `connection_pinned` while an admin pin or an org default of it names the connection; other actors' enabled schedules of that space naming it are disabled (`disabled_reason: connection_unshared`, jobs removed), and so are the owner's own, with the connection dropped from the owner's member pins there, when the owner's own use no longer reaches it there either. A connection never reaches a personal space through a team it is shared with: personal spaces stay isolated. A `space_ids` entry that names a space the organization does not hold or the credential cannot name is a 404, one that names a personal space is `400 validation_failed` with a `space_ids[i]` problem coded `personal_space` (the same answers as the package and OAuth client doors). Idempotent: an identical body writes and audits nothing. Audited as `integration.connection.access_changed` in the connection's own space, or in the organization for an org-scoped connection (`after.leftSpaceIds`, `after.enteredSpaceIds`, and `after.disabledScheduleIds` when schedules were disabled), plus one `integration.connection.space_entered` / `space_left` in each space it began or stopped serving. Policy changes serialize on the organization row. Answers the access as stored; `space_ids` names only the spaces the credential can see.
          */
         put: operations["setIntegrationConnectionAccess"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/integrations/{packageId}/connections/{connectionId}/audience": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read who a connection reaches
+         * @description Owner only. Who the connection reaches: the people of each team space it may be shared into or is shared into, so a share is judged by the people it hands the account to. Read-only; the dashboard unions the spaces an access reaches. The disclosure rule is on the `ConnectionAudience` schema.
+         */
+        get: operations["getIntegrationConnectionAudience"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -1890,13 +1910,13 @@ export interface paths {
         get?: never;
         /**
          * Share one of the caller's connections into a space
-         * @description Shares the connection into `spaceId`. Owner only. The target must be a team space of the connection's org that the owning member reaches, and one the connection can serve: an org-scoped connection into any team space of its org, a space-scoped one only into its own team space. Personal spaces are refused. An end user's connection is never shared. The sharer must hold `integrations:connect` in the target space, and a space blocking user connections for the integration also needs `integrations:configure` there. Refused with 409 `space_covered_by_axis` while `all_team_spaces` is true: the axis reaches every team space, so none is added alone (turn it off with `PUT .../access` to choose spaces one by one). Idempotent: a connection already shared into the space answers 204 again. The share is audited in the target space as `integration.connection.share_added`.
+         * @description Shares the connection into `spaceId`. Owner only. The target must be a team space of the connection's org that the owning member reaches, and one the connection can serve: an org-scoped connection into any team space of its org, a space-scoped one only into its own team space. Personal spaces are refused. An end user's connection is never shared. The sharer must hold `integrations:connect` in the target space, and a space blocking user connections for the integration also needs `integrations:configure` there. Refused with 409 `space_covered_by_axis` while `all_team_spaces` is true: the axis reaches every team space, so none is added alone (turn it off with `PUT .../access` to choose spaces one by one). Idempotent: a connection already shared into the space answers 204 again. The share is audited as `integration.connection.access_changed` in the connection's space (the organization for an org-scoped one) and `integration.connection.space_entered` in the target space.
          */
         put: operations["shareIntegrationConnection"];
         post?: never;
         /**
          * Withdraw one of the caller's connections from a space
-         * @description Withdraws the connection from `spaceId`. The owner may withdraw it from any space it is shared into; a principal holding `integrations:configure` may withdraw it from the space the request is made from only. Refused with 409 `connection_pinned` while an admin pin or an org default of that space names the connection. In the same transaction, every enabled schedule of that space of another actor than the owner whose `connection_overrides` name the connection is disabled (`disabled_reason: connection_unshared`, jobs removed), its overrides kept; when the owner's own use no longer reaches the space either, the owner's schedules there are disabled too and the connection leaves the owner's member pins there. Refused with 409 `space_covered_by_axis` while `all_team_spaces` reaches the space: turn the axis off with `PUT .../access` to choose spaces one by one. Idempotent: 204 whether the share existed or not. The withdrawal is audited in the target space as `integration.connection.share_removed`.
+         * @description Withdraws the connection from `spaceId`. The owner may withdraw it from any space it is shared into; a principal holding `integrations:configure` may withdraw it from the space the request is made from only. Refused with 409 `connection_pinned` while an admin pin or an org default of that space names the connection. In the same transaction, every enabled schedule of that space of another actor than the owner whose `connection_overrides` name the connection is disabled (`disabled_reason: connection_unshared`, jobs removed), its overrides kept; when the owner's own use no longer reaches the space either, the owner's schedules there are disabled too and the connection leaves the owner's member pins there. Refused with 409 `space_covered_by_axis` while `all_team_spaces` reaches the space: turn the axis off with `PUT .../access` to choose spaces one by one. Idempotent: 204 whether the share existed or not. The withdrawal is audited as `integration.connection.access_changed` in the connection's space and `integration.connection.space_left` in the target space.
          */
         delete: operations["unshareIntegrationConnection"];
         options?: never;
@@ -2006,7 +2026,7 @@ export interface paths {
         get?: never;
         /**
          * Replace an OAuth client's access
-         * @description Replaces the whole access of a client, by id, in one transaction (RFC 9110 PUT: every field is required, the body is the complete state): which personal spaces it reaches (`all_personal_spaces`), whether it reaches every team space (`all_team_spaces`) and the team spaces chosen one by one (`space_ids`, sorted and unique). A space added there must be one the caller sees: any other answers 404, as one that does not exist, before anything else is said of it, as a package's `space_ids` does; a seen space is neither the integration's home, always reached, nor a personal space (400, field `spaceId`). A client of a platform integration has no home: an access reaching no space is refused (400 `validation_failed` on `access`). The team axis and the chosen spaces never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on clears every chosen space, those the caller cannot see included. With the flag off, chosen spaces the caller cannot see are outside what the body can say: they stay. Permissions: an axis of the organization on either side (`all_personal_spaces` or `all_team_spaces`, set or removed) requires `org-integrations:configure`; otherwise the integration's governance alone, chosen spaces included (no permission is asked in a space added, only that the caller sees it): `integrations:configure` in the integration's home space, `org-integrations:configure` for a platform integration. Narrowing withdraws: in each space the client stops reaching, the connections it minted stop serving, their shares there are withdrawn, every enabled schedule there naming one of them is disabled, its owner's included (`disabled_reason: connection_unshared`, overrides kept), and they leave their owner's member pins there (an emptied pin is dropped); refused with 409 `connection_pinned` while an admin pin or an org default of such a space names one of them, and a space's choice naming the client is deleted there: widening it back restores none. Reaching every space with no organization default makes it the default; the organization default narrowed is refused with 409 `default_client_in_use` while another client reaches every space, and otherwise stops being the default. No space choice is written: a space's default is resolved when read (see the client list's `default`). Its connections serve only where it reaches. Auto-provisioned (DCR) clients reach every space and are rejected with 400. Idempotent: an identical body writes and audits nothing. Audited as `integration.oauth_client.access_changed` in the integration's home, the organization for a platform integration (`after.leftSpaceIds`, `after.enteredSpaceIds`, `after.disabledScheduleIds` when schedules were disabled), and as `integration.oauth_client.space_entered` / `space_left` in each space it enters or leaves. Answers the access as stored; `space_ids` names only the spaces the caller can see. A client reaching no space the caller sees answers 404, as one that does not exist, except to an organization administrator (`org-integrations:configure`), who sees every client of the organization: a client of a platform integration left reaching no space stays theirs to fix or delete.
+         * @description Replaces the whole access of a client, by id, in one transaction (RFC 9110 PUT: every field is required, the body is the complete state): whether it reaches every team space (`all_team_spaces`) and the team spaces chosen one by one (`space_ids`, sorted and unique). A space added there must be one the caller sees: any other answers 404, as one that does not exist, before anything else is said of it, as a package's `space_ids` does; a seen space is neither the integration's home, always reached (400 `validation_failed`, `space_ids[i]` coded `home_space`), nor a personal space (the same, coded `personal_space`), as on the package and connection access doors. A client of a platform integration has no home: an access reaching no space is refused (400 `validation_failed` on `access`). The team axis and the chosen spaces never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on clears every chosen space, those the caller cannot see included. With the flag off, chosen spaces the caller cannot see are outside what the body can say: they stay. A personal space is never listed: it is derived, reached when a team space where its owner may run agents is reached. Permissions: the team axis of the organization on either side (`all_team_spaces`, set or removed) requires `org-integrations:configure` AND the integration's governance below (`integrations:configure` in its home; `org-integrations:configure` alone for a platform integration); otherwise the integration's governance alone, chosen spaces included (no permission is asked in a space added, only that the caller sees it): `integrations:configure` in the integration's home space, `org-integrations:configure` for a platform integration. Narrowing withdraws: in each space the client stops reaching, the connections it minted stop serving, their shares there are withdrawn, every enabled schedule there naming one of them is disabled, its owner's included (`disabled_reason: connection_out_of_client_reach`, overrides kept), and they leave their owner's member pins there (an emptied pin is dropped); refused with 409 `connection_pinned` while an admin pin or an org default of such a space names one of them, and a space's choice naming the client is deleted there: widening it back restores none. Reaching every space with no organization default makes it the default; the organization default narrowed is refused with 409 `default_client_in_use` while another client reaches every space, and otherwise stops being the default. No space choice is written: a space's default is resolved when read (see the client list's `default`). Its connections serve only where it reaches. Auto-provisioned (DCR) clients reach every space and are rejected with 400. Idempotent: an identical body writes and audits nothing. Audited as `integration.oauth_client.access_changed` in the integration's home, the organization for a platform integration (`after.leftSpaceIds`, `after.enteredSpaceIds`, `after.disabledScheduleIds` when schedules were disabled), and as `integration.oauth_client.space_entered` / `space_left` in each space it enters or leaves. Answers the access as stored; `space_ids` names only the spaces the caller can see. A client reaching no space the caller sees answers 404, as one that does not exist, except to an organization administrator (`org-integrations:configure`), who sees every client of the organization: a client of a platform integration left reaching no space stays theirs to fix or delete. A client of an integration homed in another member's personal space answers 404 to everyone but its owner, an organization administrator included.
          */
         put: operations["setIntegrationOAuthClientAccess"];
         post?: never;
@@ -2070,7 +2090,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Toggle the per-(space, integration) block_user_connections gate (admin) */
+        /**
+         * Toggle the per-(space, integration) block_user_connections gate (admin)
+         * @description Sets this space's own block of members' own connections to the integration. The response's `block_user_connections` is the value stored for this space; the organization's block (`organization.block_user_connections`) is not changed here and still holds.
+         */
         patch: operations["updateIntegrationSettings"];
         trace?: never;
     };
@@ -2367,7 +2390,7 @@ export interface paths {
         put?: never;
         /**
          * Space-pinned MCP Streamable HTTP endpoint
-         * @description Model Context Protocol server (Streamable HTTP, stateless) for one space of an organization: the organization's endpoint pinned to `{space}` by its URL, usable by any client. Every call acts in `{space}`, and tools take no `space_id`. Accepts JSON-RPC 2.0 messages (`server/discover` or `initialize`, `tools/list`, `tools/call`). The tools it declares follow the caller's permissions: the read-only set (`search`, `describe`, `read` and `get_me`) is always present, while the acting tools — `invoke_operation` (`mcp:invoke`), `run_and_wait` (`mcp:invoke` plus `agents:run` and a run-read permission), `list_files` (whatever guards the `listFiles` operation's own route), `import_package_file`, `get_runtime_capabilities` (the grants of an inline run), `validate_package_file` (those of `import_package_file` or of an inline run), and `call_integration_tool`, with the `integration_tool` kind of `search` and `describe` (`mcp:invoke` plus `credential-proxy:call-own` or `credential-proxy:call`, on a bearer credential the credential proxy accepts) — are declared only to a caller whose grants make them usable, so `tools/list` differs by role. Together they let an MCP client discover and call platform API operations, launch and wait for agent runs, and call third-party APIs through the caller's own connections (and those shared into the space, for a caller holding `credential-proxy:call`), with the caller's own credentials. `call_integration_tool` is the only MCP path to the credential proxy: `/api/credential-proxy/proxy` is not an operation `invoke_operation` serves. The endpoint is its own OAuth protected resource, `<APP_URL>/api/mcp/o/{org}/s/{space}` (RFC 8707, RFC 9728). It accepts a token bound to that URI or to the organization's resource `<APP_URL>/api/mcp/o/{org}`. A token bound to the space reaches neither another space nor the organization's endpoint, and it is capped like a space API key: no organization-level permission (member management, organization settings) is in its reach. A space-bound credential (API key or token) naming another space is a 403. Requires the `mcp:read` permission (and `mcp:invoke` to call operations). A refused tool call (missing, unknown or invalid argument, unknown operation or space, missing grant) is a `tools/call` result with `isError: true` whose text is `{ code, error, … }`; an operation the route answered with an HTTP error is returned as `{ status, body }` with `isError: true`, except a 403 the caller's permissions explain, which is a `not_granted` refusal. Only an unknown tool name is a JSON-RPC `-32602`.
+         * @description Model Context Protocol server (Streamable HTTP, stateless) for one space of an organization: the organization's endpoint pinned to `{space}` by its URL, usable by any client. Every call acts in `{space}`, and tools take no `space_id`. Accepts JSON-RPC 2.0 messages (`server/discover` or `initialize`, `tools/list`, `tools/call`). The tools it declares follow the caller's permissions: the read-only set (`search`, `describe`, `read` and `get_me`) is always present, while the acting tools — `invoke_operation` (`mcp:invoke`), `run_and_wait` (`mcp:invoke` plus `agents:run` and a run-read permission), `list_files` (whatever guards the `listFiles` operation's own route), `import_package_file`, `get_runtime_capabilities` (the grants of an inline run), `validate_package_file` (those of `import_package_file` or of an inline run), and `call_integration_tool`, with the `integration_tool` kind of `search` and `describe` (`mcp:invoke` plus `credential-proxy:call-own` or `credential-proxy:call`, on a bearer credential the credential proxy accepts) — are declared only to a caller whose grants make them usable, so `tools/list` differs by role. Together they let an MCP client discover and call platform API operations, launch and wait for agent runs, and call third-party APIs through the caller's own connections (and those shared into the space, for a caller holding `credential-proxy:call`), with the caller's own credentials. `call_integration_tool` is the only MCP path to the credential proxy: `/api/credential-proxy/proxy` is not an operation `invoke_operation` serves. The endpoint is its own OAuth protected resource, `<APP_URL>/api/mcp/o/{org}/s/{space}` (RFC 8707, RFC 9728). It accepts a token bound to that URI or to the organization's resource `<APP_URL>/api/mcp/o/{org}`. A token bound to the space reaches neither another space nor the organization's endpoint. Whatever credential reaches it (a space-bound or organization-bound token, a session), the endpoint confines the request to `{space}` and caps it like a space API key: no organization-level permission (member management, organization settings) is in its reach, another space cannot be named (a 403), and neither the user's other spaces nor their other organizations are listed. Requires the `mcp:read` permission (and `mcp:invoke` to call operations). A refused tool call (missing, unknown or invalid argument, unknown operation or space, missing grant) is a `tools/call` result with `isError: true` whose text is `{ code, error, … }`; an operation the route answered with an HTTP error is returned as `{ status, body }` with `isError: true`, except a 403 the caller's permissions explain, which is a `not_granted` refusal. Only an unknown tool name is a JSON-RPC `-32602`.
          */
         post: operations["mcpStreamableHttpPostInSpace"];
         delete?: never;
@@ -2385,7 +2408,7 @@ export interface paths {
         };
         /**
          * List the caller's connections across every org/space
-         * @description Unified user-scope view of the caller's integration connections under a single shape, grouped by source package. For the user's own credential (cookie session, CLI or instance token) it crosses orgs/spaces by design — does NOT require `X-Org-Id`. For a delegated or end-user credential the list is scoped to its bound organization, and to its space when it pins one — where a connection's shares, origin space and reuse count show that space only.
+         * @description Unified user-scope view of the caller's integration connections under a single shape, grouped by source package. For the user's own credential (cookie session, CLI or instance token) it crosses orgs/spaces by design — does NOT require `X-Org-Id`. For a delegated or end-user credential the list is scoped to its bound organization, and to its space when it pins one — where a connection's shares, origin space and reuse count show that space only. A credential confined to spaces (a space API key, a space-bound token, the space-pinned MCP endpoint) lists an organization connection only for an integration one of those spaces runs.
          */
         get: operations["listMyConnections"];
         put?: never;
@@ -2430,9 +2453,29 @@ export interface paths {
         get?: never;
         /**
          * Replace the access of an owned connection
-         * @description Owner only. Replaces the whole access of the connection in one transaction (RFC 9110 PUT: both fields are required, the body is the complete state): `all_team_spaces` or the team spaces shared one by one (`space_ids`, sorted and unique). The two never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on withdraws every share, those the credential cannot name included. With the flag off, a share the credential cannot name, such as one in a space outside its binding, is outside what the body can say and stays. Turning `all_team_spaces` on requires an org-scoped member connection, a user principal, the organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling: it reaches every current team space and every future one (including personal spaces converted to teams). Turning it off narrows the owner's own consent and needs none of these: it leaves only `space_ids`. Each space added to `space_ids` needs what `PUT .../shares/{spaceId}` needs (a team space of the organization the owner reaches and the connection can serve, integrations:connect there, and integrations:configure where the integration blocks user connections). A space the change stops serving is refused with 409 `connection_pinned` while an admin pin or an org default of it names the connection; other actors' enabled schedules of that space naming it are disabled (`disabled_reason: connection_unshared`, jobs removed), and so are the owner's own, with the connection dropped from the owner's member pins there, when the owner's own use no longer reaches it there either. Personal spaces stay isolated. Idempotent: an identical body writes and audits nothing. Audited as `integration.connection.access_changed` in the connection's own space, or in the organization for an org-scoped connection (`after.leftSpaceIds`, `after.enteredSpaceIds`, and `after.disabledScheduleIds` when schedules were disabled), plus one `integration.connection.space_entered` / `space_left` in each space it began or stopped serving. Policy changes serialize on the organization row. Answers the access as stored; `space_ids` names only the spaces the credential can see.
+         * @description Owner only. Replaces the whole access of the connection in one transaction (RFC 9110 PUT: both fields are required, the body is the complete state): `all_team_spaces` or the team spaces shared one by one (`space_ids`, sorted and unique). The two never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on withdraws every share, those the credential cannot name included. With the flag off, a share the credential cannot name, such as one in a space outside its binding, is outside what the body can say and stays. Turning `all_team_spaces` on requires an org-scoped member connection, a user principal, the organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling: it reaches every current team space and every future one (including personal spaces converted to teams). Turning it off narrows the owner's own consent and needs none of these: it leaves only `space_ids`. Each space added to `space_ids` needs what `PUT .../shares/{spaceId}` needs (a team space of the organization the owner reaches and the connection can serve, integrations:connect there, and integrations:configure where the integration blocks user connections). A space the change stops serving is refused with 409 `connection_pinned` while an admin pin or an org default of it names the connection; other actors' enabled schedules of that space naming it are disabled (`disabled_reason: connection_unshared`, jobs removed), and so are the owner's own, with the connection dropped from the owner's member pins there, when the owner's own use no longer reaches it there either. A connection never reaches a personal space through a team it is shared with: personal spaces stay isolated. A `space_ids` entry that names a space the organization does not hold or the credential cannot name is a 404, one that names a personal space is `400 validation_failed` with a `space_ids[i]` problem coded `personal_space` (the same answers as the package and OAuth client doors). Idempotent: an identical body writes and audits nothing. Audited as `integration.connection.access_changed` in the connection's own space, or in the organization for an org-scoped connection (`after.leftSpaceIds`, `after.enteredSpaceIds`, and `after.disabledScheduleIds` when schedules were disabled), plus one `integration.connection.space_entered` / `space_left` in each space it began or stopped serving. Policy changes serialize on the organization row. Answers the access as stored; `space_ids` names only the spaces the credential can see.
          */
-        put: operations["setMeConnectionAccess"];
+        put: operations["setMyConnectionAccess"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/connections/{connectionId}/audience": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read who an owned connection reaches
+         * @description Owner only. Who the connection reaches: the people of each team space it may be shared into or is shared into, so a share is judged by the people it hands the account to. Read-only; the dashboard unions the spaces an access reaches. The disclosure rule is on the `ConnectionAudience` schema.
+         */
+        get: operations["getMeConnectionAudience"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2510,13 +2553,13 @@ export interface paths {
         get?: never;
         /**
          * Share one of the caller's connections into a space
-         * @description The owner's door to the share `PUT /api/integrations/{packageId}/connections/{connectionId}/shares/{spaceId}` makes, wherever the connection lives. With a delegated or end-user credential, only connections inside its bound organization (and space, when it pins one) are reachable. Shares the connection into `spaceId`. Owner only. The target must be a team space of the connection's org that the owning member reaches, and one the connection can serve: an org-scoped connection into any team space of its org, a space-scoped one only into its own team space. Personal spaces are refused. An end user's connection is never shared. The sharer must hold `integrations:connect` in the target space, and a space blocking user connections for the integration also needs `integrations:configure` there. Refused with 409 `space_covered_by_axis` while `all_team_spaces` is true: the axis reaches every team space, so none is added alone (turn it off with `PUT .../access` to choose spaces one by one). Idempotent: a connection already shared into the space answers 204 again. The share is audited in the target space as `integration.connection.share_added`.
+         * @description The owner's door to the share `PUT /api/integrations/{packageId}/connections/{connectionId}/shares/{spaceId}` makes, wherever the connection lives. With a delegated or end-user credential, only connections inside its bound organization (and space, when it pins one) are reachable. Shares the connection into `spaceId`. Owner only. The target must be a team space of the connection's org that the owning member reaches, and one the connection can serve: an org-scoped connection into any team space of its org, a space-scoped one only into its own team space. Personal spaces are refused. An end user's connection is never shared. The sharer must hold `integrations:connect` in the target space, and a space blocking user connections for the integration also needs `integrations:configure` there. Refused with 409 `space_covered_by_axis` while `all_team_spaces` is true: the axis reaches every team space, so none is added alone (turn it off with `PUT .../access` to choose spaces one by one). Idempotent: a connection already shared into the space answers 204 again. The share is audited as `integration.connection.access_changed` in the connection's space (the organization for an org-scoped one) and `integration.connection.space_entered` in the target space.
          */
         put: operations["shareMyConnection"];
         post?: never;
         /**
          * Withdraw one of the caller's connections from a space
-         * @description The owner's door to the withdrawal `DELETE /api/integrations/{packageId}/connections/{connectionId}/shares/{spaceId}` makes, wherever the connection lives. With a delegated or end-user credential, only connections inside its bound organization (and space, when it pins one) are reachable. Withdraws the connection from `spaceId`. The owner may withdraw it from any space it is shared into; a principal holding `integrations:configure` may withdraw it from the space the request is made from only. Refused with 409 `connection_pinned` while an admin pin or an org default of that space names the connection. In the same transaction, every enabled schedule of that space of another actor than the owner whose `connection_overrides` name the connection is disabled (`disabled_reason: connection_unshared`, jobs removed), its overrides kept; when the owner's own use no longer reaches the space either, the owner's schedules there are disabled too and the connection leaves the owner's member pins there. Refused with 409 `space_covered_by_axis` while `all_team_spaces` reaches the space: turn the axis off with `PUT .../access` to choose spaces one by one. Idempotent: 204 whether the share existed or not. The withdrawal is audited in the target space as `integration.connection.share_removed`.
+         * @description The owner's door to the withdrawal `DELETE /api/integrations/{packageId}/connections/{connectionId}/shares/{spaceId}` makes, wherever the connection lives. With a delegated or end-user credential, only connections inside its bound organization (and space, when it pins one) are reachable. Withdraws the connection from `spaceId`. The owner may withdraw it from any space it is shared into; a principal holding `integrations:configure` may withdraw it from the space the request is made from only. Refused with 409 `connection_pinned` while an admin pin or an org default of that space names the connection. In the same transaction, every enabled schedule of that space of another actor than the owner whose `connection_overrides` name the connection is disabled (`disabled_reason: connection_unshared`, jobs removed), its overrides kept; when the owner's own use no longer reaches the space either, the owner's schedules there are disabled too and the connection leaves the owner's member pins there. Refused with 409 `space_covered_by_axis` while `all_team_spaces` reaches the space: turn the axis off with `PUT .../access` to choose spaces one by one. Idempotent: 204 whether the share existed or not. The withdrawal is audited as `integration.connection.access_changed` in the connection's space and `integration.connection.space_left` in the target space.
          */
         delete: operations["unshareMyConnection"];
         options?: never;
@@ -2657,7 +2700,7 @@ export interface paths {
         };
         /**
          * List orgs the authenticated caller belongs to
-         * @description Returns every org the caller can access. The user's own credential (cookie session, CLI or instance token) sees every org they are a member of. A delegated credential — an API key, a third-party OAuth client — sees only its bound org, as does an OIDC end-user JWT (the org owning its space). **Does NOT require `X-Org-Id`** — this endpoint is the prerequisite to setting it.
+         * @description Returns every org the caller can access. The user's own credential (cookie session, CLI or instance token) sees every org they are a member of. A credential bound to one org sees only that org: a delegated credential (an API key, a third-party OAuth client), an MCP token (the org its audience names), the chat's bearer, a request on the space-pinned MCP endpoint and an OIDC end-user JWT (the org owning its space). **Does NOT require `X-Org-Id`** — this endpoint is the prerequisite to setting it.
          */
         get: operations["listMyOrgs"];
         put?: never;
@@ -2962,7 +3005,7 @@ export interface paths {
         get?: never;
         /**
          * Set the organization default model
-         * @description Set or unset the default model for the organization. Pass null to remove the default.
+         * @description Set or unset the default model for the organization. Pass null to remove the default. Requires a user credential unconfined to spaces (403 for a token pinned to a space and for any call through the space-pinned MCP endpoint): the default governs every space.
          */
         put: operations["setDefaultModel"];
         post?: never;
@@ -3326,7 +3369,7 @@ export interface paths {
         get?: never;
         /**
          * Set the organization default OAuth client of an integration auth
-         * @description Flags a manual client reaching every space (`access.all_personal_spaces` and `access.all_team_spaces` true) the organization default, which every space that has not chosen its own default inherits. The default cannot be cleared. Any other `client_ref` is a 400. Returns the refreshed client list. Requires `org-integrations:configure`, which is never granted to an API key.
+         * @description Flags a manual client reaching every space (`access.all_team_spaces` true) the organization default, which every space that has not chosen its own default inherits. The default cannot be cleared. Any other `client_ref` is a 400. Returns the refreshed client list. Requires `org-integrations:configure`, which is never granted to an API key. Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space and for any call through the space-pinned MCP endpoint).
          */
         put: operations["setOrgDefaultIntegrationClient"];
         post?: never;
@@ -3351,7 +3394,7 @@ export interface paths {
         put?: never;
         /**
          * Create a scope set for an integration auth
-         * @description Refused with 400 unless the auth is `oauth2` with a `scope_catalog` and every scope is a catalog value; 409 `scope_set_name_taken` for a duplicate name, 409 `scope_sets_limit` past 50 sets per auth. Requires `org-integrations:configure`, which is never granted to an API key.
+         * @description Refused with 400 unless the auth is `oauth2` with a `scope_catalog` and every scope is a catalog value; 409 `scope_set_name_taken` for a duplicate name, 409 `scope_sets_limit` past 50 sets per auth. Requires `org-integrations:configure`, which is never granted to an API key. Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space and for any call through the space-pinned MCP endpoint).
          */
         post: operations["createOrgIntegrationScopeSet"];
         delete?: never;
@@ -3372,14 +3415,14 @@ export interface paths {
         post?: never;
         /**
          * Delete a scope set
-         * @description Refused with a 409 `scope_set_in_use` while an open connection request (a recipient has neither declined nor been fulfilled) uses the set: the body lists them in `requests` (`id`, `spaceId`). Closed requests are deleted with the set. Requires `org-integrations:configure`, which is never granted to an API key.
+         * @description Refused with a 409 `scope_set_in_use` while an open connection request (a recipient has neither declined nor been fulfilled) uses the set: the body lists them in `requests` (`id`, `spaceId`). Closed requests are deleted with the set. Requires `org-integrations:configure`, which is never granted to an API key. Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space and for any call through the space-pinned MCP endpoint).
          */
         delete: operations["deleteOrgIntegrationScopeSet"];
         options?: never;
         head?: never;
         /**
          * Update a scope set
-         * @description Merges the fields sent; absent is unchanged, `description: null` clears it. Only a change of `scopes` is checked against the catalog; it also notifies again the recipients of the set's connection requests it leaves uncovered. Requires `org-integrations:configure`, which is never granted to an API key.
+         * @description Merges the fields sent; absent is unchanged, `description: null` clears it. Only a change of `scopes` is checked against the catalog; it also notifies again the recipients of the set's connection requests it leaves uncovered. Requires `org-integrations:configure`, which is never granted to an API key. Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space and for any call through the space-pinned MCP endpoint).
          */
         patch: operations["updateOrgIntegrationScopeSet"];
         trace?: never;
@@ -3504,6 +3547,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/org-packages/{scope}/{name}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the organization's settings of an agent or integration
+         * @description The settings stored for this package at the organization's level; a field none is stored for reads null (`values` {}, `block_user_connections` false). Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` on a user credential unconfined to spaces the organization's. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.
+         */
+        get: operations["getOrgPackageSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update the organization's settings of an agent or integration
+         * @description Merge semantics: an absent field is unchanged and null clears a nullable one. `values` merges at the level of the input field, not recursively (not RFC 7396's merge): an input field sent replaces its whole value, an object included; `null` removes it; a field not sent is unchanged; `values` itself is not nullable. An agent takes `modelId`, `generation`, `proxyId`, `run_size` and `values`; an integration takes `block_user_connections`; a field of the other type is a 400 naming it. `modelId` must name a model of the organization or a system preset, `proxyId` a proxy of the organization, a system one or `none` (404 otherwise); an absent `generation` keeps the stored one, reconciled against the model. The merged `values` are held to the agent's input schema. Audited as `package.settings_updated` with `after.level: organization`, `before` / `after` reduced to the settings that changed and `after.fields` naming the input fields that changed, never their values. A body that changes nothing writes and audits nothing. No space's own settings change. Requires `org-agents:configure` for an agent, `org-integrations:configure` for an integration, neither ever granted to an API key, and a user credential unconfined to spaces (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` on a user credential unconfined to spaces the organization's. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.
+         */
+        patch: operations["updateOrgPackageSettings"];
+        trace?: never;
+    };
+    "/api/org-packages/{scope}/{name}/settings/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Return spaces to the organization's value of an agent or integration setting
+         * @description In each space of `space_ids`, one transaction for all: `model` clears the space's model and its generation settings, `proxy` and `run_size` clear its own, `block_user_connections` lifts its own block, `value` removes the input field `field` from its stored values (its locks kept). Each space then inherits the organization's level, and each space written is audited as `package.settings_updated` with `after.level: space`, `before` holding what it cleared (an input value is named in `after.fields`, never recorded). A space keeping no value of its own is left as is. An agent takes `model`, `proxy`, `run_size` and `value`, an integration `block_user_connections`; another setting is a 400 naming it. `field` is required with `value` and refused otherwise. The whole request is refused, nothing written, when one space is not one the caller sees the package in (404, as an unknown space), one where the caller lacks `agents:configure` (`integrations:configure` for the block) (403), or, with `value`, one that locks `field` (400 `input_field_locked`, whatever the field's default or optional status: unlock it in the space first): the `can_reset` of `overrides`. An API key, a token pinned to a space or the space-pinned MCP endpoint sees that space alone and resets it; a chat bearer bound to spaces enters no space on this organization-level route and sees none: 404, its own spaces included. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.
+         */
+        post: operations["resetOrgPackageSpaceSettings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/org-roles": {
         parameters: {
             query?: never;
@@ -3533,7 +3620,7 @@ export interface paths {
         };
         /**
          * List user organizations
-         * @description List organizations the current user is a member of, oldest membership first.
+         * @description List organizations the current user is a member of, oldest membership first. A credential bound to one organization (an API key, an MCP token, the chat's bearer, a request on the space-pinned MCP endpoint, a third-party OAuth client) lists that organization alone.
          */
         get: operations["listOrganizations"];
         put?: never;
@@ -3936,7 +4023,7 @@ export interface paths {
         get?: never;
         /**
          * Change member role
-         * @description Change a member's role. Owners can manage every other member, owners included, and are the only ones who may assign `owner` or change an owner's role; admins can manage guests and members and assign `guest`, `member` or `admin`. Nobody changes their own role. The caller is judged on their current role in the organization. Granting `owner` or changing an owner's role requires a dashboard session — any token (API key, OAuth/MCP client, CLI) is refused with 403 even when its user is an owner. The member's own role in their personal space (`setMemberPersonalSpaceRole`) is dropped by a promotion to owner or admin (audited as `personalSpaceRoleCleared`) and kept otherwise. Packages offered to personal spaces (`all_personal_spaces`) are unaffected: an offer's reach does not depend on a member's role.
+         * @description Change a member's role. Owners can manage every other member, owners included, and are the only ones who may assign `owner` or change an owner's role; admins can manage guests and members and assign `guest`, `member` or `admin`. Nobody changes their own role. The caller is judged on their current role in the organization. Granting `owner` or changing an owner's role requires a dashboard session — any token (API key, OAuth/MCP client, CLI) is refused with 403 even when its user is an owner. The member's own role in their personal space (`setMemberPersonalSpaceRole`) is dropped by a promotion to owner or admin (audited as `personalSpaceRoleCleared`) and kept otherwise. What the member's personal space derives from the teams follows their space roles, never their organization role alone, except that an owner or admin holds every team space.
          */
         put: operations["changeMemberRole"];
         post?: never;
@@ -4728,7 +4815,7 @@ export interface paths {
         get?: never;
         /**
          * Set a package's complete access
-         * @description Replace the package's whole access in one transaction (RFC 9110 PUT: every field is required, the body is the complete state). Three parts: `all_personal_spaces` and `all_team_spaces`, the two axes of the offer to the organization (every personal space, every team space, present and future), and `space_ids`, the team spaces chosen one by one (unique, in any order, never the home; the answer lists them by id). The team axis and the chosen spaces never stand together: `space_ids` must be empty while `all_team_spaces` is true (`400 validation_failed` on `space_ids` otherwise). An offer places and activates the package in every space it reaches that holds no `space_packages` row of its own; a space's own row always wins, so a space keeps the package off with an `enabled = false` row. With both axes `false` there is no offer. The explicit placements outside the home (rows not placed by the offer) become exactly `space_ids`: a space added is placed as `POST …/shares` places it (ON where the caller may activate there or where the `all_team_spaces` this body turns off ran the package without a row, OFF otherwise; a personal space is `409 personal_space_takes_offers_only`, the home `409 share_target_is_home`, no published version `409 package_has_no_version`), a space removed loses its row (settings with it, its armed schedules disabled with `package_removed`). Turning `all_team_spaces` on makes every explicit placement outside the home an offer row (`placed_by_offer`), its `enabled`, settings and schedules kept, including those in spaces the caller cannot see. Turning an axis off retracts what stood on the offer: the package leaves every space the offer no longer reaches and that holds no placement of its own (rows the offer placed deleted, armed schedules disabled with `package_removed`), while a space listed in `space_ids` keeps it, and a package active by the deployment's default stays where it is, rows and schedules untouched. Every call on a package homed in a space requires the type's `share` permission in that home, checked before the body is read (`403` otherwise, whatever the body); a system package has no home, so every call on it requires the offer rule below. Changing an axis ALSO requires an owner or admin user credential of the organization whose scope ceiling leaves the type's `share`, never a credential confined to spaces; a body that keeps both axes as they stand needs no more than the home's `share`. A package already active by the deployment's default (`active_by_default`) takes no wider offer: `400` when the body would reach a kind of space its offer does not reach; narrowing or removing an existing offer is accepted. Idempotent: a body identical to the current access writes and audits nothing. While the team axis stays off, a placement in a team space the caller cannot see is outside what the body can say: it is kept. `space_ids` of the answer lists only the spaces the caller sees. Answers `200` with the access now in force (`all_personal_spaces`, `all_team_spaces`, `space_ids`) and `warnings[]` (`ActivationWarnings`): for an AGENT, one item per integration it declares whose own offer does not reach every space the agent's offer reaches and that is not active by default (`code: integration_not_offered`), and, for each space added where the row lands ON, the caller may activate and the package did not run before the call (no `all_team_spaces` this body turns off reached it), one item per integration it declares that is not active there (`code: integration_not_active`), as `POST …/shares` answers; `[]` for any other type. Audited as `package.access_changed` in the home space (`before` and `after`: `allPersonalSpaces`, `allTeamSpaces`, `spaceIds`, spaces the caller cannot see included; `after.leftSpaceIds` and `after.enteredSpaceIds`; `after.disabledScheduleIds` when schedules were disabled), plus one `package.space_entered` / `package.space_left` in each space the package began or stopped reaching. A single space is added or withdrawn by `POST …/shares` and `DELETE …/shares/{spaceId}`, both `409 space_covered_by_axis` while `all_team_spaces` is true. An integration homed in a team space also receives `{ all_personal_spaces: true, all_team_spaces: false }` when it gains a `latest` version it did not have (its first stable version, or the first after every stable version was deleted) with no offer and the organization's default personal-space role for members grants `integrations:write` (audited as the platform's act like a body would be, with `after.reason: first_publish_default`, plus `package.space_entered` in each personal space); an offer already set is never overwritten, and a body that removes it sticks as long as a stable version remains.
+         * @description Replace the package's whole access in one transaction (RFC 9110 PUT: every field is required, the body is the complete state). Two parts: `all_team_spaces`, the offer to the organization (every team space, present and future), and `space_ids`, the team spaces chosen one by one (unique, in any order, never the home; the answer lists them by id). The team axis and the chosen spaces never stand together: `space_ids` must be empty while `all_team_spaces` is true (`400 validation_failed` on `space_ids` otherwise). An offer places and activates the package in every space it reaches that holds no `space_packages` row of its own; a space's own row always wins, so a space keeps the package off with an `enabled = false` row. With `all_team_spaces` `false` there is no offer. The explicit placements outside the home (rows not placed by the offer) become exactly `space_ids`: a space added is placed as `POST …/shares` places it (ON where the caller may activate there or where the `all_team_spaces` this body turns off ran the package without a row, OFF otherwise; no published version `409 package_has_no_version`; a personal space or the home in `space_ids` is `400 validation_failed` on `space_ids[i]`, coded `personal_space` or `home_space`, and a space unknown to the organization or that the caller cannot see is a 404), a space removed loses its row (settings with it, its armed schedules disabled with `package_removed`). Turning `all_team_spaces` on makes every explicit placement outside the home an offer row (`placed_by_offer`), its `enabled`, settings and schedules kept, including those in spaces the caller cannot see. Turning the axis off retracts what stood on the offer: the package leaves every space the offer no longer reaches and that holds no placement of its own (rows the offer placed deleted, armed schedules disabled with `package_removed`), while a space listed in `space_ids` keeps it, and a package active by the deployment's default stays where it is, rows and schedules untouched. Every call on a package homed in a space requires the type's `share` permission in that home, checked before the body is read (`403` otherwise, whatever the body); a system package has no home, so every call on it requires the offer rule below. Changing the axis ALSO requires an owner or admin user credential of the organization whose scope ceiling leaves the type's `share`, never a credential confined to spaces; a body that keeps the axis as it stands needs no more than the home's `share`. A package already active by the deployment's default (`active_by_default`) takes no wider offer: `400` when the body would reach a space its offer does not reach; narrowing or removing an existing offer is accepted. Idempotent: a body identical to the current access writes and audits nothing. While the team axis stays off, a placement in a team space the caller cannot see is outside what the body can say: it is kept. `space_ids` of the answer lists only the spaces the caller sees. Answers `200` with the access now in force (`all_team_spaces`, `space_ids`) and `warnings[]` (`ActivationWarnings`): for an AGENT, one item per integration it declares whose own offer does not reach every space the agent's offer reaches and that is not active by default (`code: integration_not_offered`), and, for each space added where the row lands ON, the caller may activate and the package did not run before the call (no `all_team_spaces` this body turns off reached it), one item per integration it declares that is not active there (`code: integration_not_active`), as `POST …/shares` answers; `[]` for any other type. Audited as `package.access_changed` in the home space (`before` and `after`: `allTeamSpaces`, `spaceIds`, spaces the caller cannot see included; `after.leftSpaceIds` and `after.enteredSpaceIds`; `after.disabledScheduleIds` when schedules were disabled), plus one `package.space_entered` / `package.space_left` in each space the package began or stopped reaching. A single space is added or withdrawn by `POST …/shares` and `DELETE …/shares/{spaceId}`, both `409 space_covered_by_axis` while `all_team_spaces` is true.
          */
         put: operations["setPackageAccess"];
         post?: never;
@@ -4812,7 +4899,7 @@ export interface paths {
         get: operations["getPackageHome"];
         /**
          * Move a package to another home space
-         * @description Change the package's home space — the space whose `<type>:write` authorizes editing, publishing and renaming it. Deletion requires `<type>:delete` in the home. To move it, the caller must hold the type's `write` in BOTH the current home and the destination space, which must be one the caller can reach; an unreachable destination answers 404 rather than confirming it exists. The destination can never be a PERSONAL space (`409 home_move_into_personal_space`): a personal space homes only what is created or forked in it. Organization administrators cannot enter another member's personal space (RBAC §3.6). `POST /api/packages/{scope}/{name}/fork` is the private copy. `home_space_id` is required and cannot be null: every package of the organization is homed in one of its spaces, and one that belongs to no team is homed in the organization's default space. Every other space keeps its `space_packages` row, which goes on placing the package there; the old home keeps the package through its own row unless `keep_in_previous_home` is `false`, it is a personal space, or an offer of the organization reaches it. Where an offer reaches the old home, its row becomes an offer row (`enabled`, settings and schedules kept) whatever the flag says, and `GET /api/packages/{scope}/{name}/shares` does not list it; a personal old home no offer reaches loses the package. The destination is ACTIVATED through the activation door itself — a package lives where it is written, exactly as creating one activates it at home — which writes the same `package.activated` audit entry a click on the switch would. A destination that had deliberately switched the package OFF keeps that decision: the move transfers authority over a package, not a verdict about what a space runs. A row the old home keeps of its own now places the package outside its home, so `GET /api/packages/{scope}/{name}/shares` lists it (with a null sharer when nobody had placed it there), and revoking it removes the package from that space like any other revocation. An integration's OAuth clients reach its home, so they follow it, and their governor moves with it: moving an integration also requires `integrations:configure`, clients or not, in BOTH the current home and the destination (`403` otherwise). The new home leaves their chosen spaces, and each client its axes did not bring there enters it; with `keep_in_previous_home` and a team space left, that space becomes a chosen space of each client that does not reach it through `all_team_spaces`; otherwise each client whose axes do not cover the old home stops serving it as a narrowing of its access does (the space's default-client choice of it goes, the schedules there naming a connection it minted are disabled, and an admin pin or org default there naming one refuses the move with `409 connection_pinned`). Each client whose access or reach changed is audited `integration.oauth_client.access_changed` (reason `package_home_moved`) under the new home, with its `space_entered` / `space_left`; a personal old home is named there by its owner, never by id. The draft itself is edited through `PATCH /api/packages/{type}/{scope}/{name}`, under its `If-Match`.
+         * @description Change the package's home space — the space whose `<type>:write` authorizes editing, publishing and renaming it. Deletion requires `<type>:delete` in the home. To move it, the caller must hold the type's `write` in BOTH the current home and the destination space, which must be one the caller can reach; an unreachable destination answers 404 rather than confirming it exists. The destination can never be a PERSONAL space (`409 home_move_into_personal_space`): a personal space homes only what is created or forked in it. Organization administrators cannot enter another member's personal space (RBAC §3.6). `POST /api/packages/{scope}/{name}/fork` is the private copy. `home_space_id` is required and cannot be null: every package of the organization is homed in one of its spaces, and one that belongs to no team is homed in the organization's default space. Every other space keeps its `space_packages` row, which goes on placing the package there; the old home keeps the package through its own row unless `keep_in_previous_home` is `false`, it is a personal space, or an offer of the organization reaches it. Where an offer reaches the old home, its row becomes an offer row (`enabled`, settings and schedules kept) whatever the flag says, and `GET /api/packages/{scope}/{name}/shares` does not list it; a personal old home no offer reaches loses the package. The destination is ACTIVATED through the activation door itself — a package lives where it is written, exactly as creating one activates it at home — which writes the same `package.activated` audit entry a click on the switch would. A destination that had deliberately switched the package OFF keeps that decision: the move transfers authority over a package, not a verdict about what a space runs. A row the old home keeps of its own now places the package outside its home, so `GET /api/packages/{scope}/{name}/shares` lists it (with a null sharer when nobody had placed it there), and revoking it removes the package from that space like any other revocation. An integration's OAuth clients reach its home, so they follow it, and their governor moves with it: moving an integration also requires `integrations:configure`, clients or not, in BOTH the current home and the destination (`403` otherwise). The new home leaves their chosen spaces, and each client its axis did not bring there enters it; with `keep_in_previous_home` and a team space left, that space becomes a chosen space of each client that does not reach it through `all_team_spaces`; otherwise each client whose axis does not cover the old home stops serving it as a narrowing of its access does (the space's default-client choice of it goes, the schedules there naming a connection it minted are disabled, and an admin pin or org default there naming one refuses the move with `409 connection_pinned`). Each client whose access or reach changed is audited `integration.oauth_client.access_changed` (reason `package_home_moved`) under the new home, with its `space_entered` / `space_left`; a personal old home is named there by its owner, never by id. The draft itself is edited through `PATCH /api/packages/{type}/{scope}/{name}`, under its `If-Match`.
          */
         put: operations["movePackageHome"];
         post?: never;
@@ -4837,7 +4924,7 @@ export interface paths {
         put?: never;
         /**
          * Share a package with a team space
-         * @description Place the package in a space outside its home — one `space_packages` row, the same placement `POST /api/spaces/{id}/packages` creates when it activates a package that is not there yet. The row lands switched ON when the caller holds the type's activation grant in the target and OFF otherwise: the package runs with the target's credentials, so its members switch it on themselves through `POST /api/spaces/{id}/packages`. Requires the package type's `share` permission in the package's home space; `share` is carried by the `admin` and `builder` presets and by no API key. The target is a team space the caller can reach (`spaceId`). A PERSONAL space is never a target: `409 personal_space_takes_offers_only` (a personal space receives packages only through the organization offer, `PUT …/access`; another member's personal space still answers 404). Sharing a package with the space it already lives in is `409 share_target_is_home`. While the offer has `all_team_spaces`, every team space is reached by the axis and none is added alone: `409 space_covered_by_axis` (turn the axis off with `PUT …/access` to choose spaces one by one). EVERY target requires the package to have a published version (`409 package_has_no_version`): outside its home a package runs its latest published version, so a placement with nothing published places nothing runnable. A share landing ON is an activation: the row it creates is audited `package.activated` as the activation door audits one. Idempotent: sharing the same pair twice answers 201 with the same entry and leaves an existing row's state as it stands. `warnings[]` follows `ActivationWarnings`: an AGENT whose row is ON in the target, when the caller may activate there (the row's state alone is not enough: a recipient may have switched it on themselves), carries, in `warnings[]`, each integration it declares that is not active there (`code: integration_not_active`, `required` saying whether a launch there is refused until it is activated, or starts without it): the share activates nothing else — the remedy is `POST /api/spaces/{id}/packages` with the integration's `packageId`.
+         * @description Place the package in a space outside its home — one `space_packages` row, the same placement `POST /api/spaces/{id}/packages` creates when it activates a package that is not there yet. The row lands switched ON when the caller holds the type's activation grant in the target and OFF otherwise: the package runs with the target's credentials, so its members switch it on themselves through `POST /api/spaces/{id}/packages`. Requires the package type's `share` permission in the package's home space; `share` is carried by the `admin` and `builder` presets and by no API key. The target is a team space the caller can reach (`spaceId`). A PERSONAL space is never a target: `400 validation_failed` on `spaceId`, coded `personal_space` (a personal space has what its owner's teams use; another member's personal space still answers 404). Sharing a package with the space it already lives in is `409 share_target_is_home`. While the offer has `all_team_spaces`, every team space is reached by the axis and none is added alone: `409 space_covered_by_axis` (turn the axis off with `PUT …/access` to choose spaces one by one). EVERY target requires the package to have a published version (`409 package_has_no_version`): outside its home a package runs its latest published version, so a placement with nothing published places nothing runnable. A share landing ON is an activation: the row it creates is audited `package.activated` as the activation door audits one. Idempotent: sharing the same pair twice answers 201 with the same entry and leaves an existing row's state as it stands. `warnings[]` follows `ActivationWarnings`: an AGENT whose row is ON in the target, when the caller may activate there (the row's state alone is not enough: a recipient may have switched it on themselves), carries, in `warnings[]`, each integration it declares that is not active there (`code: integration_not_active`, `required` saying whether a launch there is refused until it is activated, or starts without it): the share activates nothing else — the remedy is `POST /api/spaces/{id}/packages` with the integration's `packageId`.
          */
         post: operations["sharePackage"];
         delete?: never;
@@ -4858,7 +4945,7 @@ export interface paths {
         post?: never;
         /**
          * Withdraw a package share
-         * @description Remove the placement: the target's `space_packages` row is deleted, its settings with it, and the package is no longer readable or runnable there. In the same transaction, every enabled schedule of the package in that space is disabled (`disabled_reason: package_removed`, jobs removed). Either side may withdraw: the home side, holding the package type's `share` in its home space, or the recipient side, holding the type's deactivation permission in the target space. 404 when the package is not placed in that team space outside its home, or when the target is a personal space. `409 space_covered_by_axis` while the offer has `all_team_spaces`: the axis reaches the space, turn it off with `PUT …/access` to choose spaces one by one. Audited as `package.unshared`, with `authority` (`home` or `recipient`) naming the side that withdrew it.
+         * @description Remove the placement: the target's `space_packages` row is deleted, its settings with it, and the package is no longer readable or runnable there. In the same transaction, every enabled schedule of the package in that space is disabled (`disabled_reason: package_removed`, jobs removed). Either side may withdraw: the home side, holding the package type's `share` in its home space, or the recipient side, holding the type's deactivation permission in the target space. 404 when the package is not placed in that team space outside its home, or when the target is a personal space. `409 space_covered_by_axis` while the offer has `all_team_spaces`: the axis reaches the space, turn it off with `PUT …/access` to choose spaces one by one. Audited as the access door audits a change (`package.access_changed` in the home, `package.space_left` in the space), with `authority` (`home` or `recipient`) naming the side that withdrew it.
          */
         delete: operations["revokePackageShare"];
         options?: never;
@@ -4984,7 +5071,7 @@ export interface paths {
         get?: never;
         /**
          * Set the organization default proxy
-         * @description Set or unset the default proxy for the organization. Pass null to remove the default.
+         * @description Set or unset the default proxy for the organization. Pass null to remove the default. Requires a user credential unconfined to spaces (403 for a token pinned to a space and for any call through the space-pinned MCP endpoint): the default governs every space.
          */
         put: operations["setDefaultProxy"];
         post?: never;
@@ -5703,7 +5790,7 @@ export interface paths {
         };
         /**
          * One space's placements, and what the caller could still place there
-         * @description Accessible to readers of the target space. Every row carries its `placements`, narrowed to this space: a package homed here, holding a `space_packages` row here, or shipped with the platform, with `state` saying whether the space runs it — a placement switched off reads `inactive` and is switched on with `POST /api/spaces/{id}/packages` like any other activation. The rows also include what the caller could still PLACE here, so the listing never proposes a package that door would refuse: for a TEAM destination, a package whose home grants them the type's `share` permission (`home_shareable`, since activating then places it); for a PERSONAL destination, nothing beyond what is already placed — placing into somebody's own space is somebody else's act. Such a candidate carries an EMPTY `placements` array. Each package type requires read permission in the target space. Activation remains subject to the target space's permissions, waived in the caller's own personal space. Personal spaces remain private and API keys remain pinned to their space.
+         * @description Accessible to readers of the target space. Every row carries its `placements`, narrowed to this space: a package homed here, holding a `space_packages` row here, or shipped with the platform, with `state` saying whether the space runs it — a placement switched off reads `inactive` and is switched on with `POST /api/spaces/{id}/packages` like any other activation. The rows also include what the caller could still PLACE here, so the listing never proposes a package that door would refuse: for a TEAM destination, a package whose home grants them the type's `share` permission (`allowed_actions` holds `choose_spaces`, since activating then places it); for a PERSONAL destination, nothing beyond what is already placed — placing into somebody's own space is somebody else's act. Such a candidate carries an EMPTY `placements` array. Each package type requires read permission in the target space. Activation remains subject to the target space's permissions, waived in the caller's own personal space. Personal spaces remain private and API keys remain pinned to their space.
          */
         get: operations["getSpaceLibrary"];
         put?: never;
@@ -5777,7 +5864,7 @@ export interface paths {
         put?: never;
         /**
          * Activate a package in this space
-         * @description Activate a package here — the ONE activation door, for every package type, for a personal space as for a team one. Idempotent: a package that is already active answers `200` with the same body, and one that was switched off comes back with the per-space model, proxy and input settings it kept. Where the package is PLACED here — homed in this space, holding a row here (`POST /api/packages/{scope}/{name}/shares` creates one), or a system package, placed everywhere — the row is switched on. Where it is not, this call places it, but only for a caller holding the package type's `share` permission in the package's HOME space and only when the package has a published version (`409 package_has_no_version`) — `403` without the permission, `404` when the package id is not reachable at all. Without that permission the call only switches on a row that exists, so a placement withdrawn while the call is in flight is refused with `404` rather than recreated. An API key never carries `share`, so it activates only what is already placed. In the caller's OWN personal space the type's activation grant is not required: ownership is the authorization, which is how the owner switches back on a package they switched off there, an offered one included (an offer that reaches the space already activates the package). A PERSONAL space takes only what is homed there, what an offer of the organization reaches there (`PUT /api/packages/{scope}/{name}/access`: every personal space for `all_personal_spaces: true`) and what the platform activates by default: any other package answers `409 personal_space_takes_offers_only`, and the call never places one there. The placement carries no version: the package runs its latest published version, and its draft runs for whoever can write it. Activating an AGENT activates nothing else: each integration it declares that is not active here is a `warnings[]` item of the response (`code: integration_not_active`, `required` saying whether a launch here is refused until it is activated, or starts without it) — activate it with this same call and its `packageId`, or leave the agent on without it.
+         * @description Activate a package here — the ONE activation door, for every package type, for a personal space as for a team one. Idempotent: a package that is already active answers `200` with the same body, and one that was switched off comes back with the per-space model, proxy and input settings it kept. Where the package is PLACED here — homed in this space, holding a row here (`POST /api/packages/{scope}/{name}/shares` creates one), or a system package, placed everywhere — the row is switched on. Where it is not, this call places it, but only for a caller holding the package type's `share` permission in the package's HOME space and only when the package has a published version (`409 package_has_no_version`) — `403` without the permission, `404` when the package id is not reachable at all. Without that permission the call only switches on a row that exists, so a placement withdrawn while the call is in flight is refused with `404` rather than recreated. An API key never carries `share`, so it activates only what is already placed. In the caller's OWN personal space the type's activation grant is not required: ownership is the authorization, which is how the owner switches back on a package they switched off there, an offered one included (an offer that reaches the space already activates the package). A PERSONAL space has what is homed there, what the platform activates by default and what its owner's teams use (a package active in a team space where the owner may run agents); it is placed nowhere, so a package it does not have is `404`, whatever the caller holds. The placement carries no version: the package runs its latest published version, and its draft runs for whoever can write it. Activating an AGENT activates nothing else: each integration it declares that is not active here is a `warnings[]` item of the response (`code: integration_not_active`, `required` saying whether a launch here is refused until it is activated, or starts without it) — activate it with this same call and its `packageId`, or leave the agent on without it.
          */
         post: operations["activatePackage"];
         delete?: never;
@@ -5809,7 +5896,7 @@ export interface paths {
         head?: never;
         /**
          * Configure how this space runs a placed package
-         * @description Update the model/proxy overrides and generation settings of a package PLACED in this space. Merge semantics (RFC 7396): an absent field is left unchanged, `null` clears a nullable one. Requires the package type's `configure` grant, personal space included: selecting a model spends the organization's budget. There is no `enabled` field: activating and deactivating are their own acts, on `POST /api/spaces/{id}/packages` and `DELETE /api/spaces/{id}/packages/{scope}/{name}`, where the placement rule and the placement that may have to be created with it are stated once. Sending it is a `400`. There is no version field either: a placement carries no version — outside its home space a package runs its latest published version, and its draft runs for whoever can write it. The agent's stored input values are NOT settable here — use `PUT /api/agents/{scope}/{name}/input-settings`, which validates them against the manifest input schema.
+         * @description Update the model/proxy overrides and generation settings of a package PLACED in this space. Merge semantics (RFC 7396): an absent field is left unchanged, `null` clears a nullable one. Requires the package type's `configure` grant, personal space included: selecting a model spends the organization's budget. While the organization's level names a model and this space names none, generation settings come from the organization's level: sent here they are a 400 on `generation`, and a write of `modelId` or `generation` leaving this space naming no model clears the ones it stored. Until such a write, those this space stored before the organization named a model stay stored, ignored while it names one, and are in force again if it clears it. A `proxyId` naming no proxy of the organization (or built-in one) and not `none` is a 404. Audited as `package.settings_updated` with `after.level: "space"`, `before` / `after` reduced to what changed. There is no `enabled` field: activating and deactivating are their own acts, on `POST /api/spaces/{id}/packages` and `DELETE /api/spaces/{id}/packages/{scope}/{name}`, where the placement rule and the placement that may have to be created with it are stated once. Sending it is a `400`. There is no version field either: a placement carries no version — outside its home space a package runs its latest published version, and its draft runs for whoever can write it. The agent's stored input values are NOT settable here — use `PUT /api/agents/{scope}/{name}/input-settings`, which validates them against the manifest input schema.
          */
         patch: operations["updateSpacePackage"];
         trace?: never;
@@ -5823,7 +5910,7 @@ export interface paths {
         };
         /**
          * Get the resolved per-space run configuration
-         * @description Returns the configuration applied when this space runs the given package: model override, generation settings, proxy override, and the stored input layer (editor values plus locked fields). It carries no version — which bytes run is decided per launch by the `version` selector, defaulting to the latest published version. Used by the CLI to reproduce a UI run without stitching together three separate calls; the UI uses the same source for its run-from-space flow.
+         * @description Returns the configuration applied when this space runs the given agent: model override, generation settings, proxy override, and the stored input layer (editor values plus locked fields). It carries no version — which bytes run is decided per launch by the `version` selector, defaulting to the latest published version. Used by the CLI to reproduce a UI run without stitching together three separate calls; the UI uses the same source for its run-from-space flow. 404 `package_not_placed` for a package that is not an agent placed in the space.
          */
         get: operations["getSpacePackageRunConfig"];
         put?: never;
@@ -6492,7 +6579,7 @@ export interface components {
             required: boolean;
         };
         ActivationWarnings: {
-            /** @description Always present. On the access of an AGENT (`PUT …/access`): one item per integration it declares whose own offer reaches fewer spaces than the agent's and that is not active by default (`code: integration_not_offered`), plus, for each space the call added and switched ON (the caller may activate there, and the package did not run there before), one item per integration it declares that is not active there (`code: integration_not_active`, its `message` naming that space); `[]` for any other type. Otherwise, when the package is an AGENT left switched ON in the space: one item per integration it declares that is not active there, judged on the definition a launch with `version` omitted runs (see `inactive_required_integrations` on `GET /api/agents`). `[]` when every declared integration is active, for any other package type, for a placement left OFF, and on a share whose caller may not activate in the target (a row a recipient switched on reports nothing of their space). Nothing was activated in its place and the activation stands: activating an integration opens its credentials to the space, so it is a decision of its own — `POST /api/spaces/{id}/packages` with the integration's `packageId`, or leave the agent on without it. */
+            /** @description Always present. On the access of an AGENT (`PUT …/access`): one item per integration it declares not offered while the agent is and that is not active by default (`code: integration_not_offered`), plus, for each space the call added and switched ON (the caller may activate there, and the package did not run there before), one item per integration it declares that is not active there (`code: integration_not_active`, its `message` naming that space); `[]` for any other type. Otherwise, when the package is an AGENT left switched ON in the space: one item per integration it declares that is not active there, judged on the definition a launch with `version` omitted runs (see `inactive_required_integrations` on `GET /api/agents`). `[]` when every declared integration is active, for any other package type, for a placement left OFF, and on a share whose caller may not activate in the target (a row a recipient switched on reports nothing of their space). Nothing was activated in its place and the activation stands: activating an integration opens its credentials to the space, so it is a decision of its own — `POST /api/spaces/{id}/packages` with the integration's `packageId`, or leave the agent on without it. */
             warnings: components["schemas"]["ActivationWarning"][];
         };
         /** @description Other spaces within this credential's reach where the caller holds the permissions required by the refused operation, in space-list order. The specific error describes any additional activation checks. Empty for a credential pinned to this space and for an end-user. Ask the user before acting in another space. */
@@ -6553,10 +6640,26 @@ export interface components {
              * @description Last updated timestamp (user agents only)
              */
             updatedAt?: string;
-            /** @description AFPS schema wrapper for the agent's parameters, plus the per-space stored values and field locks. Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of. */
+            /** @description AFPS schema wrapper for the agent's parameters, plus the per-space stored values and field locks. Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`, else `organization.values`, per field) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of. */
             input: components["schemas"]["AgentInputSettings"] & {
                 /** @description Pure JSON Schema 2020-12 object */
                 schema: Record<string, never>;
+                /** @description The values a launch starts from: per field the space's value, else the organization's (`values` merged with `organization.values`), and the level each field comes from. A summary read omits the fields the space locked from `values`, as it does above. */
+                in_force: {
+                    values: {
+                        [key: string]: unknown;
+                    };
+                    sources: {
+                        [key: string]: "space" | "organization";
+                    };
+                };
+                /** @description The organization's level of this agent's settings, which the space inherits field by field (`PATCH /api/org-packages/{scope}/{name}/settings`). */
+                organization: {
+                    /** @description Values the organization stores; a field absent from `values` above runs with this one. A summary read omits the fields the space locked, as it does from `values`. */
+                    values: {
+                        [key: string]: unknown;
+                    };
+                };
                 file_constraints?: components["schemas"]["FileConstraintsMap"];
                 ui_hints?: components["schemas"]["UIHintsMap"];
                 /** @description Presentation order for schema properties */
@@ -7030,6 +7133,26 @@ export interface components {
             /** @description The integration manifest's `icon` (an Iconify id or an image URL); null when it declares none or the package is gone. */
             icon: string | null;
         };
+        /** @description Who a connection reaches, for its owner: each team space the owner may share it into or already shares it into (and, when the owner may turn `all_team_spaces` on, every team space its minting OAuth client reaches), with how many people reach it besides the owner. A space names, in that space alone, the people `GET /api/spaces/{id}/members` would show the owner there (`space-members:read` for an explicit member, `members:read` on top for an implicit one): nothing ties a person of one space to a person of another, so a total over several spaces is exact only when every person is named or one space is reached. Spaces the credential may not name are left out. */
+        ConnectionAudience: {
+            /** @enum {string} */
+            object: "connection_audience";
+            spaces: {
+                /** @description The team space (`spc_…`). */
+                id: string;
+                /** @description Every member of the organization reaches the space (`visibility: open`), present and future. */
+                open: boolean;
+                /** @description How many people reach the space besides the owner today; an open space counts every member of the organization. */
+                member_count: number;
+                /** @description Those of them the owner may see in this space. */
+                people: {
+                    /** @description The user id. */
+                    id: string;
+                    /** @description Name, else e-mail. */
+                    name: string;
+                }[];
+            }[];
+        };
         /** @description A governor's request that members connect an integration auth with a scope set. It references the set: editing the set changes what the request expects, deleting it deletes the request. A recipient's `status` is derived when read from their own connections reachable in the space. */
         ConnectionRequest: {
             /** Format: uuid */
@@ -7178,7 +7301,7 @@ export interface components {
             org_default_enforced: boolean;
             /** @description Whether the run's selection — a launch override, else the caller's member pin — is bound on top of the imposed set: true only under an admin pin with `allow_additional_connections`, and no enforced org default for the integration. `false` with nothing imposed (no floor to add to: the selection binds alone) and under a closed one (it is masked, and an override outside the set is `override_outranked`). */
             additional_connections_allowed: boolean;
-            /** @description Whether the caller may create a connection for this integration: holds `integrations:connect`, and either holds `integrations:configure` or the space does not block member connections. */
+            /** @description Whether the caller may create a connection for this integration: holds `integrations:connect`, and member connections are blocked at no level the caller does not lift (`integrations:configure` lifts the space's block, `org-integrations:configure` on a user credential unconfined to spaces the organization's). */
             can_add_connection: boolean;
             /** @description Every connection accessible to the caller on an auth serving the agent's selected tools — the list a `must_choose_connection` 409 carries — least privilege first: by `scope_fit`, then fewest missing scopes, least excess beyond the agent's scopes and the auth's manifest `required_scopes`, fewest of those missed, fewest scopes granted, live before dead, then oldest first. An integration with no selection keeps every auth. */
             candidates: {
@@ -7204,7 +7327,7 @@ export interface components {
                 /** @description Owner only: every space whose members may use the connection by an explicit pick, the team axis included — every one, or to a credential bound to a space, that space at most. Absent for anyone else. */
                 shared_space_ids?: string[];
                 /** @description Owner only: the connection's whole access, as `PUT …/connections/{connectionId}/access` takes it. `space_ids` is empty while `all_team_spaces` is true, and names only the spaces the credential can see. Absent for anyone else. */
-                access?: components["schemas"]["TeamReachAccess"];
+                access?: components["schemas"]["ReachAccess"];
                 /** @description Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else. */
                 origin_space_id?: string | null;
                 needs_reconnection: boolean;
@@ -7350,19 +7473,17 @@ export interface components {
             home_writable: boolean;
             /** @description Whether THIS caller holds the package type's `delete` in its home space — the exact predicate `DELETE` enforces, independent of `home_writable`. A member capped to `operator` may delete packages from their personal space even when they cannot edit them. `false` on a system package, which no principal may delete. */
             home_deletable: boolean;
-            /** @description Whether THIS caller holds the package type's `share` in its home space — the exact predicate every act that widens the audience enforces: the share and the audience listing (`/shares`), plus the activation that has to create the placement first (`POST /api/spaces/{id}/packages` on a package this space does not yet hold). A withdrawal (`DELETE …/shares/{spaceId}`) accepts it too, or the target space's `deactivate` grant. Activating an ALREADY-placed package asks for no `share`. `share` decides who runs the package with whose credentials, so it is granted by the `admin` and `builder` presets and carried by no API key; a custom role may hold it without `write`, or `write` without it. */
-            home_shareable: boolean;
-            /** @description The package's whole access, as `PUT /api/packages/{scope}/{name}/access` takes it. Its two axes are the offer to the organization (both false: no offer); an offer PLACES and ACTIVATES the package in every space it reaches that holds no `space_packages` row of its own (a row always wins; `enabled = false` keeps it off). `space_ids` are the team spaces it is placed in one by one outside its home, those that route lets the caller name (a credential bound to a set of spaces names its whole set); always empty for a system package. */
+            /** @description The package's whole access, as `PUT /api/packages/{scope}/{name}/access` takes it. Its team axis is the offer to the organization (`all_team_spaces` false: no offer); an offer PLACES and ACTIVATES the package in every team space it reaches that holds no `space_packages` row of its own (a row always wins; `enabled = false` keeps it off). `space_ids` are the team spaces it is placed in one by one outside its home, those that route lets the caller name (a credential bound to a set of spaces names its whole set); always empty for a system package. */
             access: components["schemas"]["ReachAccess"];
-            /** @description Whether THIS caller may change the offer's axes through `PUT /api/packages/{scope}/{name}/access`: an owner or admin user credential unconfined to spaces whose scope ceiling leaves the type's `share`, and for a package homed in a space the type's `share` permission in that home. Turning an axis on also requires a published version for a homed package, which this flag does not judge once an offer exists: with an offer and nothing published, only a narrowing passes (a widening is `409 package_has_no_version`). The route stays the authority; this is its verdict served in advance. */
-            org_offerable: boolean;
+            /** @description What THIS caller may change through `PUT /api/packages/{scope}/{name}/access`. `set_axis`: the offer's team axis (`all_team_spaces`), for an owner or admin user credential unconfined to spaces whose scope ceiling leaves the type's `share`, and for a package homed in a space the type's `share` permission in that home; turning it on also requires a published version for a homed package, which this verdict does not judge once an offer exists (with an offer and nothing published, only a narrowing passes, a widening is `409 package_has_no_version`). `choose_spaces`: the team spaces chosen one by one (`space_ids`), for a holder of the type's `share` permission in the home. The route stays the authority; this is its verdict served in advance. */
+            allowed_actions: ("set_axis" | "choose_spaces")[];
             /** @description Active in every space by the deployment's default alone (a system-source package the deployment switches on: an agent or a skill it ships, or an integration bound to the runtime): an offer would change nothing, so `PUT …/access` refuses to turn an axis on (400) while an existing offer can still be turned off. */
             active_by_default: boolean;
-            /** @description What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_offered` — `activate` only, in a personal space: the package is not the space's own, is not offered to the organization and is not on by the deployment's default, so a personal space cannot switch it on (an organization owner or admin can offer it); `not_shareable` — it is not placed there and its home grants the caller no `<type>:share`, which the activation needs to create the placement; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance. */
+            /** @description What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_shareable` — it is not placed there and its home grants the caller no `<type>:share`, which the activation needs to create the placement; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance. */
             activation: {
                 spaceId: string;
                 /** @enum {string} */
-                activate: "allowed" | "not_offered" | "not_shareable" | "forbidden";
+                activate: "allowed" | "not_shareable" | "forbidden";
                 /** @enum {string} */
                 deactivate: "allowed" | "not_shareable" | "forbidden" | "runtime_bound";
             }[];
@@ -7911,13 +8032,11 @@ export interface components {
         };
         /** @description The access of a package to its organization as it stands after `PUT …/access`: the `ReachAccess` fields and the activation `warnings`. */
         PackageAccess: {
-            /** @description Whether every member's personal space is reached. */
-            all_personal_spaces: boolean;
             /** @description Whether every team space is reached, present and future. */
             all_team_spaces: boolean;
             /** @description The team spaces chosen one by one (`spc_…`): unique (a repeat is a 400), never the home, empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A space the caller cannot see is not listed in a read, and is kept by a write while the team axis stays off. */
             space_ids: string[];
-            /** @description Always present. On the access of an AGENT (`PUT …/access`): one item per integration it declares whose own offer reaches fewer spaces than the agent's and that is not active by default (`code: integration_not_offered`), plus, for each space the call added and switched ON (the caller may activate there, and the package did not run there before), one item per integration it declares that is not active there (`code: integration_not_active`, its `message` naming that space); `[]` for any other type. Otherwise, when the package is an AGENT left switched ON in the space: one item per integration it declares that is not active there, judged on the definition a launch with `version` omitted runs (see `inactive_required_integrations` on `GET /api/agents`). `[]` when every declared integration is active, for any other package type, for a placement left OFF, and on a share whose caller may not activate in the target (a row a recipient switched on reports nothing of their space). Nothing was activated in its place and the activation stands: activating an integration opens its credentials to the space, so it is a decision of its own — `POST /api/spaces/{id}/packages` with the integration's `packageId`, or leave the agent on without it. */
+            /** @description Always present. On the access of an AGENT (`PUT …/access`): one item per integration it declares not offered while the agent is and that is not active by default (`code: integration_not_offered`), plus, for each space the call added and switched ON (the caller may activate there, and the package did not run there before), one item per integration it declares that is not active there (`code: integration_not_active`, its `message` naming that space); `[]` for any other type. Otherwise, when the package is an AGENT left switched ON in the space: one item per integration it declares that is not active there, judged on the definition a launch with `version` omitted runs (see `inactive_required_integrations` on `GET /api/agents`). `[]` when every declared integration is active, for any other package type, for a placement left OFF, and on a share whose caller may not activate in the target (a row a recipient switched on reports nothing of their space). Nothing was activated in its place and the activation stands: activating an integration opens its credentials to the space, so it is a decision of its own — `POST /api/spaces/{id}/packages` with the integration's `packageId`, or leave the agent on without it. */
             warnings: components["schemas"]["ActivationWarning"][];
         };
         /** @description What the library says about one package in the current space: the placement of that space (`PackagePlacement` without `space_id`) and the package's offer fields. A projection of `GET /api/spaces/{id}/library`, never a second computation, carried by the detail of every package type (`getIntegration`, `getAgentPackage`, `getSkill`, `getIntegrationPackage`). */
@@ -7939,8 +8058,8 @@ export interface components {
             } | null;
             /** @description The package's whole access (`access` of the library entry). */
             access: components["schemas"]["ReachAccess"];
-            /** @description Whether THIS caller may offer it or withdraw the offer (`org_offerable` of the library entry). */
-            org_offerable: boolean;
+            /** @description What THIS caller may change through `PUT …/access` (`allowed_actions` of the library entry). */
+            allowed_actions: ("set_axis" | "choose_spaces")[];
             /** @description Active in every space by the deployment's default (`active_by_default` of the library entry). */
             active_by_default: boolean;
         };
@@ -8116,10 +8235,8 @@ export interface components {
             id: string;
             displayName?: string | null;
         };
-        /** @description The complete access of a package or an OAuth client: the two axes of its reach and the team spaces chosen one by one. `PUT …/access` takes and answers exactly this; every field is required. `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids` otherwise): the axis covers every team space. */
+        /** @description The complete access of a package, an OAuth client or a connection: the team axis and the team spaces chosen one by one. A personal space is never listed: it is derived at read time from the teams of its owner (a package or an OAuth client reaches it when a team space where the owner may run agents is reached; a connection never does). `PUT …/access` takes and answers exactly this; every field is required, and an unknown field is a 400. `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids` otherwise): the axis covers every team space. */
         ReachAccess: {
-            /** @description Whether every member's personal space is reached. */
-            all_personal_spaces: boolean;
             /** @description Whether every team space is reached, present and future. */
             all_team_spaces: boolean;
             /** @description The team spaces chosen one by one (`spc_…`): unique (a repeat is a 400), never the home, empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A space the caller cannot see is not listed in a read, and is kept by a write while the team axis stays off. */
@@ -8326,6 +8443,11 @@ export interface components {
             schedule_name: string | null;
             /** @description Name of the model connection the run was launched on (`modelCredentialId`), as it read at launch: a later rename does not change it, nor does the deletion of the connection (`modelCredentialId` then reads `null`). `null` for a built-in or aliased model and for a run launched before the label was recorded. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended. */
             model_connection_label: string | null;
+            /**
+             * @description The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. `null` for a run launched before the size was recorded.
+             * @enum {string|null}
+             */
+            run_size: "s" | "m" | "l" | "xl" | null;
             /** @description Human-friendly label for the runner that triggered the run — CLI host (`os.hostname()`), GitHub Action workflow, or whatever the caller passes via `X-Appstrate-Runner-Name`. Stamped at INSERT and never updated. */
             runner_name: string | null;
             /** @description Free-form classifier driving the dashboard icon (`cli`, `github-action`, …). Sourced from `X-Appstrate-Runner-Kind` or inferred from the auth context. */
@@ -8488,10 +8610,10 @@ export interface components {
             name: string | null;
             enabled: boolean;
             /**
-             * @description The system act that disabled the schedule; `null` while `enabled` is true and when a write switched it off (`PATCH` with `enabled: false`). `actor_invalid`: a fire found its actor can no longer run agents in this space. `actor_left_org`: its member actor left or was removed from the organization. `connection_deleted`: a connection its `connection_overrides` named was deleted. On the schedule of the connection's owner, that emptied the integration's set, whose key is dropped — re-enabling resolves that integration through the rest of the cascade, so re-check `connection_overrides` first. On another actor's schedule the overrides keep the id: while the connection stays unreachable, re-enabling requires a new choice. It also marks a schedule of the connection's owner whose member pin, emptied by the delete and removed, alone named an integration's set. `connection_unshared`: a connection another actor owns, which its `connection_overrides` named, stopped being shared; the overrides keep the id: while the connection stays unreachable, re-enabling requires a new choice. `connection_set_unnamed`: a pin or an org default was removed, and nothing names an integration's set for its fire any more — or an imposed set (an admin pin, an enforced org default, or that enforcement) was removed while the schedule's own `connection_overrides` set strictly narrowed it (only connections of it, fewer than it holds, `[]` included), which added nothing under it and would bind fewer connections as written without it; re-enabling goes through the schedule write rule (the `POST`/`PATCH` of a schedule). `connection_choice_invalid`: a fire was refused over the schedule's own connection choice, one the schedule write refuses too — a set left to choose (`must_choose_connection`), or a `connection_overrides` set naming a connection its actor cannot reach (`override_connection_unavailable`), falling outside an admin pin closed to additions or an enforced org default (`override_outranked`), binding a floor plus additions above the per-integration cap (`connection_set_too_large`), binding a connection on an auth that serves none of the selected tools (`auth_serves_no_selected_tool`) or empty for an integration the agent requires (`required_integration_unbound`). The schedule stays disabled even when the cause is reverted elsewhere; re-enabling goes through that write rule, which judges the choice again. `package_removed`: the agent's placement in the space was withdrawn (`DELETE /api/packages/{scope}/{name}/shares/{spaceId}`, or a home move leaving the space); re-enabling it fails every fire until the agent is placed there again. Cleared by re-enabling.
+             * @description The system act that disabled the schedule; `null` while `enabled` is true and when a write switched it off (`PATCH` with `enabled: false`). `actor_invalid`: a fire found its actor can no longer run agents in this space. `actor_left_org`: its member actor left or was removed from the organization. `connection_deleted`: a connection its `connection_overrides` named was deleted. On the schedule of the connection's owner, that emptied the integration's set, whose key is dropped — re-enabling resolves that integration through the rest of the cascade, so re-check `connection_overrides` first. On another actor's schedule the overrides keep the id: while the connection stays unreachable, re-enabling requires a new choice. It also marks a schedule of the connection's owner whose member pin, emptied by the delete and removed, alone named an integration's set. `connection_unshared`: a connection another actor owns, which its `connection_overrides` named, stopped being shared; the overrides keep the id: while the connection stays unreachable, re-enabling requires a new choice. `connection_out_of_client_reach`: the OAuth client that minted a connection the schedule names no longer reaches the space (`connection_unshared` stays the withdrawal of a share or a member's departure); the overrides keep the id, and re-enabling requires a new choice while the connection stays unreachable. `connection_set_unnamed`: a pin or an org default was removed, and nothing names an integration's set for its fire any more — or an imposed set (an admin pin, an enforced org default, or that enforcement) was removed while the schedule's own `connection_overrides` set strictly narrowed it (only connections of it, fewer than it holds, `[]` included), which added nothing under it and would bind fewer connections as written without it; re-enabling goes through the schedule write rule (the `POST`/`PATCH` of a schedule). `connection_choice_invalid`: a fire was refused over the schedule's own connection choice, one the schedule write refuses too — a set left to choose (`must_choose_connection`), or a `connection_overrides` set naming a connection its actor cannot reach (`override_connection_unavailable`), falling outside an admin pin closed to additions or an enforced org default (`override_outranked`), binding a floor plus additions above the per-integration cap (`connection_set_too_large`), binding a connection on an auth that serves none of the selected tools (`auth_serves_no_selected_tool`) or empty for an integration the agent requires (`required_integration_unbound`). The schedule stays disabled even when the cause is reverted elsewhere; re-enabling goes through that write rule, which judges the choice again. `package_removed`: the agent's placement in the space was withdrawn (`DELETE /api/packages/{scope}/{name}/shares/{spaceId}`, or a home move leaving the space); re-enabling it fails every fire until the agent is placed there again. Cleared by re-enabling.
              * @enum {string|null}
              */
-            disabled_reason: "actor_invalid" | "actor_left_org" | "connection_deleted" | "connection_unshared" | "connection_set_unnamed" | "connection_choice_invalid" | "package_removed" | null;
+            disabled_reason: "actor_invalid" | "actor_left_org" | "connection_deleted" | "connection_unshared" | "connection_set_unnamed" | "connection_choice_invalid" | "package_removed" | "connection_out_of_client_reach" | null;
             cron_expression: string;
             timezone: string;
             input: {
@@ -8677,13 +8799,13 @@ export interface components {
             object?: "space_package";
             /** @description Package ID from org catalog */
             packageId: string;
-            generation_config: components["schemas"]["ModelGenerationSettings"] | null;
+            generation: components["schemas"]["ModelGenerationSettings"] | null;
             /** @description Model override for this space */
             modelId: string | null;
             /** @description Proxy override for this space */
             proxyId: string | null;
             /**
-             * @description Run size chosen for the agent in this space: the memory and CPU its runs get. `null` runs the instance's default size.
+             * @description Run size chosen for the agent in this space: the memory and CPU its runs get. `null` inherits the organization's size, else the default size.
              * @enum {string|null}
              */
             run_size: "s" | "m" | "l" | "xl" | null;
@@ -8708,13 +8830,6 @@ export interface components {
             rehomed_packages: number;
             /** @description Packages this space homed that no other space had placed: deleted */
             deleted_packages: number;
-        };
-        /** @description The complete access of a connection: the team axis and the team spaces it is shared with one by one. A connection has no personal axis. `PUT …/access` takes and answers exactly this; every field is required. `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids` otherwise). */
-        TeamReachAccess: {
-            /** @description Whether the connection is shared with every team space, present and future. */
-            all_team_spaces: boolean;
-            /** @description The team spaces shared one by one (`spc_…`): unique (a repeat is a 400), empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A share the credential cannot name is not listed in a read, and is kept by a write while the team axis stays off. */
-            space_ids: string[];
         };
         TestResult: {
             ok: boolean;
@@ -9886,8 +10001,23 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description The model chosen in this space; null inherits the organization's choice for this agent, else the organization default. */
                         modelId: string | null;
                         generation: components["schemas"]["ModelGenerationSettings"] | null;
+                        /** @description The organization's level of this agent's settings, which the space inherits where it sets none (`PATCH /api/org-packages/{scope}/{name}/settings`). The generation settings in force come from the level that names the model. */
+                        organization: {
+                            modelId: string | null;
+                            generation: components["schemas"]["ModelGenerationSettings"] | null;
+                        };
+                        /** @description The model and generation settings a run starts from, and the level that names the model (`default` when neither does). Generation settings come from the level that names the model. */
+                        in_force: {
+                            value: {
+                                modelId: string | null;
+                                generation: components["schemas"]["ModelGenerationSettings"] | null;
+                            };
+                            /** @enum {string} */
+                            source: "space" | "organization" | "default";
+                        };
                     };
                 };
             };
@@ -9916,7 +10046,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Model ID or null to use org default */
+                    /** @description Model ID, or null to inherit the organization's choice for this agent, else the organization-wide default */
                     modelId: string | null;
                     generation?: components["schemas"]["ModelGenerationSettings"] | null;
                 };
@@ -9932,8 +10062,23 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description The model chosen in this space; null inherits the organization's choice for this agent, else the organization default. */
                         modelId: string | null;
                         generation: components["schemas"]["ModelGenerationSettings"] | null;
+                        /** @description The organization's level of this agent's settings, which the space inherits where it sets none (`PATCH /api/org-packages/{scope}/{name}/settings`). The generation settings in force come from the level that names the model. */
+                        organization: {
+                            modelId: string | null;
+                            generation: components["schemas"]["ModelGenerationSettings"] | null;
+                        };
+                        /** @description The model and generation settings a run starts from, and the level that names the model (`default` when neither does). Generation settings come from the level that names the model. */
+                        in_force: {
+                            value: {
+                                modelId: string | null;
+                                generation: components["schemas"]["ModelGenerationSettings"] | null;
+                            };
+                            /** @enum {string} */
+                            source: "space" | "organization" | "default";
+                        };
                     };
                 };
             };
@@ -10162,8 +10307,18 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        proxyId?: string | null;
-                        resolved?: boolean;
+                        /** @description The proxy chosen in this space: an id, "none" to opt out, or null to inherit the organization's choice for this agent, else the organization default. */
+                        proxyId: string | null;
+                        /** @description The organization's level of this agent's settings, which the space inherits where it sets none (`PATCH /api/org-packages/{scope}/{name}/settings`). */
+                        organization: {
+                            proxyId: string | null;
+                        };
+                        /** @description The proxy a run starts from, and the level that names it: the space's, else the organization's, else `default` (value `null`: the organization default applies). `"none"` is a choice of no proxy. */
+                        in_force: {
+                            value: string | null;
+                            /** @enum {string} */
+                            source: "space" | "organization" | "default";
+                        };
                     };
                 };
             };
@@ -10192,7 +10347,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Proxy ID, "none" to opt out, or null for org default */
+                    /** @description Proxy ID, "none" to opt out, or null to inherit the organization's choice for this agent, else the org default */
                     proxyId: string | null;
                 };
             };
@@ -10207,8 +10362,18 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description The proxy chosen in this space: an id, "none" to opt out, or null to inherit the organization's choice for this agent, else the organization default. */
                         proxyId: string | null;
-                        resolved: boolean;
+                        /** @description The organization's level of this agent's settings, which the space inherits where it sets none (`PATCH /api/org-packages/{scope}/{name}/settings`). */
+                        organization: {
+                            proxyId: string | null;
+                        };
+                        /** @description The proxy a run starts from, and the level that names it: the space's, else the organization's, else `default` (value `null`: the organization default applies). `"none"` is a choice of no proxy. */
+                        in_force: {
+                            value: string | null;
+                            /** @enum {string} */
+                            source: "space" | "organization" | "default";
+                        };
                     };
                 };
             };
@@ -10347,6 +10512,7 @@ export interface operations {
                      *       "api_key_name": null,
                      *       "schedule_name": null,
                      *       "model_connection_label": null,
+                     *       "run_size": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": false,
@@ -10472,17 +10638,27 @@ export interface operations {
                 content: {
                     "application/json": {
                         /**
-                         * @description The size stored for this agent in this space; null = the default size.
+                         * @description The size stored for this agent in this space; null = inherit the organization's size, else the default size.
                          * @enum {string|null}
                          */
                         run_size: "s" | "m" | "l" | "xl" | null;
+                        /** @description The organization's level of this agent's settings, which the space inherits where it stores none (`PATCH /api/org-packages/{scope}/{name}/settings`). */
+                        organization: {
+                            /**
+                             * @description The size the organization stores for this agent; null = none.
+                             * @enum {string|null}
+                             */
+                            run_size: "s" | "m" | "l" | "xl" | null;
+                        };
+                        /** @description The size a run launched now gets: the space's size, else the organization's, else the default size, held under the instance's ceiling, and the level that names it (`default` when neither does). */
+                        in_force: {
+                            /** @enum {string} */
+                            value: "s" | "m" | "l" | "xl";
+                            /** @enum {string} */
+                            source: "space" | "organization" | "default";
+                        };
                         /**
-                         * @description The size a run launched now gets: the stored or default size, held under the ceiling.
-                         * @enum {string}
-                         */
-                        effective_size: "s" | "m" | "l" | "xl";
-                        /**
-                         * @description The size a run gets on this instance when nothing is stored: the default size, held under the ceiling.
+                         * @description The size a run gets on this instance when nothing is stored at either level: the default size, held under the ceiling.
                          * @enum {string}
                          */
                         default_size: "s" | "m" | "l" | "xl";
@@ -10498,6 +10674,11 @@ export interface operations {
                             cpu: number;
                             /** @description Whether the instance ceiling allows it. */
                             allowed: boolean;
+                            /**
+                             * @description The size a run configured at this one gets: itself, or the largest size the instance ceiling allows.
+                             * @enum {string}
+                             */
+                            held_size: "s" | "m" | "l" | "xl";
                         }[];
                     };
                 };
@@ -10528,7 +10709,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /**
-                     * @description Run size, or null for the default size
+                     * @description Run size, or null to inherit the organization's size, else the default size
                      * @enum {string|null}
                      */
                     run_size: "s" | "m" | "l" | "xl" | null;
@@ -10546,17 +10727,27 @@ export interface operations {
                 content: {
                     "application/json": {
                         /**
-                         * @description The size stored for this agent in this space; null = the default size.
+                         * @description The size stored for this agent in this space; null = inherit the organization's size, else the default size.
                          * @enum {string|null}
                          */
                         run_size: "s" | "m" | "l" | "xl" | null;
+                        /** @description The organization's level of this agent's settings, which the space inherits where it stores none (`PATCH /api/org-packages/{scope}/{name}/settings`). */
+                        organization: {
+                            /**
+                             * @description The size the organization stores for this agent; null = none.
+                             * @enum {string|null}
+                             */
+                            run_size: "s" | "m" | "l" | "xl" | null;
+                        };
+                        /** @description The size a run launched now gets: the space's size, else the organization's, else the default size, held under the instance's ceiling, and the level that names it (`default` when neither does). */
+                        in_force: {
+                            /** @enum {string} */
+                            value: "s" | "m" | "l" | "xl";
+                            /** @enum {string} */
+                            source: "space" | "organization" | "default";
+                        };
                         /**
-                         * @description The size a run launched now gets: the stored or default size, held under the ceiling.
-                         * @enum {string}
-                         */
-                        effective_size: "s" | "m" | "l" | "xl";
-                        /**
-                         * @description The size a run gets on this instance when nothing is stored: the default size, held under the ceiling.
+                         * @description The size a run gets on this instance when nothing is stored at either level: the default size, held under the ceiling.
                          * @enum {string}
                          */
                         default_size: "s" | "m" | "l" | "xl";
@@ -10572,6 +10763,11 @@ export interface operations {
                             cpu: number;
                             /** @description Whether the instance ceiling allows it. */
                             allowed: boolean;
+                            /**
+                             * @description The size a run configured at this one gets: itself, or the largest size the instance ceiling allows.
+                             * @enum {string}
+                             */
+                            held_size: "s" | "m" | "l" | "xl";
                         }[];
                     };
                 };
@@ -14849,7 +15045,7 @@ export interface operations {
                 limit?: number;
                 /** @description Number of items to skip before the first returned item. A value that is not a non-negative integer is refused with 400 (`param: offset`). */
                 offset?: components["parameters"]["Offset"];
-                /** @description Comma-separated allowlist of fields to return per item (`id` is always included). Allowed: id, manifest, orgId, source, active, block_user_connections. An unknown field is a 400. */
+                /** @description Comma-separated allowlist of fields to return per item (`id` is always included). Allowed: id, manifest, orgId, source, active, block_user_connections, organization. An unknown field is a 400. */
                 fields?: string;
                 /** @description Free-text filter, combined with every other filter: a case-insensitive substring of the package id, the manifest's `display_name` or its `description`, `%` and `_` taken as typed. Longer than 200 characters is rejected with `400`. */
                 q?: string;
@@ -14887,7 +15083,14 @@ export interface operations {
                             /** @enum {string} */
                             source?: "local" | "system";
                             active?: boolean;
+                            /** @description This space's own block of members' own connections, and only that (`PATCH /api/integrations/{packageId}/settings`): the organization's is `organization.block_user_connections`. It is not the block in force, which is `user_connections_blocked`. */
                             block_user_connections?: boolean;
+                            /** @description The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it; only holders of `org-integrations:configure` on a user credential unconfined to spaces are exempt. */
+                            organization?: {
+                                block_user_connections: boolean;
+                            };
+                            /** @description Whether creating a connection of one's own to this integration is refused to THIS caller in this space (`403 connection_blocked_by_admin`): a level blocks it and the caller does not lift that level. Holders of `integrations:configure` here lift the space's, holders of `org-integrations:configure` on a user credential unconfined to spaces the organization's. Read this, not `block_user_connections`, to decide whether to offer "connect my account". */
+                            user_connections_blocked?: boolean;
                         }[];
                         total: number;
                         hasMore: boolean;
@@ -15312,7 +15515,7 @@ export interface operations {
                             /** @description Owner only: every space whose members may use the connection by an explicit pick, the team axis included — every one, or to a credential bound to a space, that space at most. Absent for anyone else. */
                             shared_space_ids?: string[];
                             /** @description Owner only: the connection's whole access, as `PUT …/connections/{connectionId}/access` takes it. `space_ids` is empty while `all_team_spaces` is true, and names only the spaces the credential can see. Absent for anyone else. */
-                            access?: components["schemas"]["TeamReachAccess"];
+                            access?: components["schemas"]["ReachAccess"];
                             /** @description Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else. */
                             origin_space_id?: string | null;
                             /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). List surfaces only. */
@@ -15641,7 +15844,7 @@ export interface operations {
                                 /** @description Owner only: every space whose members may use the connection by an explicit pick, the team axis included — every one, or to a credential bound to a space, that space at most. Absent for anyone else. */
                                 shared_space_ids?: string[];
                                 /** @description Owner only: the connection's whole access, as `PUT …/connections/{connectionId}/access` takes it. `space_ids` is empty while `all_team_spaces` is true, and names only the spaces the credential can see. Absent for anyone else. */
-                                access?: components["schemas"]["TeamReachAccess"];
+                                access?: components["schemas"]["ReachAccess"];
                                 /** @description Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else. */
                                 origin_space_id?: string | null;
                                 /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). List surfaces only. */
@@ -15728,7 +15931,14 @@ export interface operations {
                         default_tools?: string[] | "*";
                         allow_undeclared_tools: boolean;
                         active: boolean;
+                        /** @description This space's own block of members' own connections, and only that (`PATCH /api/integrations/{packageId}/settings`): the organization's is `organization.block_user_connections`. It is not the block in force, which is `user_connections_blocked`. */
                         block_user_connections: boolean;
+                        /** @description The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it; only holders of `org-integrations:configure` on a user credential unconfined to spaces are exempt. */
+                        organization: {
+                            block_user_connections: boolean;
+                        };
+                        /** @description Whether creating a connection of one's own to this integration is refused to THIS caller in this space (`403 connection_blocked_by_admin`): a level blocks it and the caller does not lift that level. Holders of `integrations:configure` here lift the space's, holders of `org-integrations:configure` on a user credential unconfined to spaces the organization's. Read this, not `block_user_connections`, to decide whether to offer "connect my account". */
+                        user_connections_blocked: boolean;
                         /** Format: uri */
                         platform_redirect_uri: string;
                         /** @description The connection an unnamed credential-proxy call outside a run (`/api/credential-proxy/proxy` with no `X-Run-Id` and no `X-Connection-Id`) gets for THIS caller in the current space: the same selection, under the caller's reach (`credential-proxy:call` reaches the connections usable in the space, `credential-proxy:call-own` alone the caller's own), with the space's org default applied. It is judged against this response's `manifest` — the latest published version, else the draft while nothing is published — which is what the proxy authorizes a call against once a version exists, and what the server sync of a never-published draft (`POST /api/integrations/{packageId}/discover`) authorizes against. A published integration whose draft changed its auths is judged on the published auths, so a sync of that draft may still answer otherwise. Unlike `auths[].ready`, it is the governed answer. A ready verdict identifies the selected account when it is listed in this response. The proxy also requires the integration to be active here (`active`), which this verdict does not repeat. */
@@ -15948,7 +16158,7 @@ export interface operations {
                         /** @description Owner only: every space whose members may use the connection by an explicit pick, the team axis included — every one, or to a credential bound to a space, that space at most. Absent for anyone else. */
                         shared_space_ids?: string[];
                         /** @description Owner only: the connection's whole access, as `PUT …/connections/{connectionId}/access` takes it. `space_ids` is empty while `all_team_spaces` is true, and names only the spaces the credential can see. Absent for anyone else. */
-                        access?: components["schemas"]["TeamReachAccess"];
+                        access?: components["schemas"]["ReachAccess"];
                         /** @description Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else. */
                         origin_space_id?: string | null;
                         /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). List surfaces only. */
@@ -16309,7 +16519,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `system_client_unavailable`: the client adopts a platform client this deployment no longer provides. `personal_space_takes_offers_only`: the integration is a deployment catalog entry that no offer of the organization brings to this personal space (never for `client_ref: null`). */
+            /** @description `system_client_unavailable`: the client adopts a platform client this deployment no longer provides. */
             409: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -16344,7 +16554,7 @@ export interface operations {
                 "application/json": {
                     /** @description One of the `system_client_ref` listed in the auth's `system_clients` (`GET /api/integrations/{packageId}`). Any other value is a 400; one this organization already adopted for this auth is a 409 `system_client_already_adopted`. */
                     system_client_ref: string;
-                    /** @description Optional: where the client serves beyond its integration's home space (see PUT .../oauth-clients/{clientId}/access for the rules). Omitted, it serves the integration's home alone, or every space (both axes) for a platform integration, which has no home. */
+                    /** @description Optional: where the client serves beyond its integration's home space (see PUT .../oauth-clients/{clientId}/access for the rules). Omitted, it serves the integration's home alone, or every team space (the team axis) for a platform integration, which has no home. */
                     access?: components["schemas"]["ReachAccess"];
                 } | {
                     client_id: string;
@@ -16357,7 +16567,7 @@ export interface operations {
                     token_endpoint_auth_method?: "client_secret_post" | "client_secret_basic" | "none";
                     /** Format: uri */
                     redirect_uri?: string;
-                    /** @description Optional: where the client serves beyond its integration's home space (see PUT .../oauth-clients/{clientId}/access for the rules). Omitted, it serves the integration's home alone, or every space (both axes) for a platform integration, which has no home. */
+                    /** @description Optional: where the client serves beyond its integration's home space (see PUT .../oauth-clients/{clientId}/access for the rules). Omitted, it serves the integration's home alone, or every team space (the team axis) for a platform integration, which has no home. */
                     access?: components["schemas"]["ReachAccess"];
                 };
             };
@@ -16541,7 +16751,7 @@ export interface operations {
                             /** @description Owner only: every space whose members may use the connection by an explicit pick, the team axis included — every one, or to a credential bound to a space, that space at most. Absent for anyone else. */
                             shared_space_ids?: string[];
                             /** @description Owner only: the connection's whole access, as `PUT …/connections/{connectionId}/access` takes it. `space_ids` is empty while `all_team_spaces` is true, and names only the spaces the credential can see. Absent for anyone else. */
-                            access?: components["schemas"]["TeamReachAccess"];
+                            access?: components["schemas"]["ReachAccess"];
                             /** @description Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else. */
                             origin_space_id?: string | null;
                             /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). List surfaces only. */
@@ -16652,7 +16862,7 @@ export interface operations {
                         /** @description Owner only: every space whose members may use the connection by an explicit pick, the team axis included — every one, or to a credential bound to a space, that space at most. Absent for anyone else. */
                         shared_space_ids?: string[];
                         /** @description Owner only: the connection's whole access, as `PUT …/connections/{connectionId}/access` takes it. `space_ids` is empty while `all_team_spaces` is true, and names only the spaces the credential can see. Absent for anyone else. */
-                        access?: components["schemas"]["TeamReachAccess"];
+                        access?: components["schemas"]["ReachAccess"];
                         /** @description Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else. */
                         origin_space_id?: string | null;
                         /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). List surfaces only. */
@@ -16713,7 +16923,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TeamReachAccess"];
+                "application/json": components["schemas"]["ReachAccess"];
             };
         };
         responses: {
@@ -16725,11 +16935,14 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TeamReachAccess"];
+                    "application/json": components["schemas"]["ReachAccess"];
                 };
             };
+            /** @description `validation_failed`: `space_ids` beside `all_team_spaces: true`, a repeated space, or a personal space (`space_ids[i]` coded `personal_space`); `invalid_share_target`: a connection confined to its own space cannot serve another. */
             400: components["responses"]["ValidationError"];
+            /** @description The caller is not the connection's owner; `integrations:connect` is missing in a space added, or user connections are blocked there at a level the caller does not lift; turning `all_team_spaces` on without the organization owner/admin role. */
             403: components["responses"]["Forbidden"];
+            /** @description No connection with this id visible to the caller, or a `space_ids` entry that is not a space of the organization or that the credential cannot name. */
             404: components["responses"]["NotFound"];
             /** @description `connection_pinned`: an admin pin or an org default of a space the change stops serving names the connection; `end_user_connection_not_shareable`; `connection_owner_without_access`: the owner no longer reaches a space added; `client_reach_too_narrow`: the OAuth client that minted the connection does not reach a space of `space_ids` (`space_ids` of the problem lists them); `connection_modified_concurrently`: a reconnect replaced the connection's OAuth client while the change was judged (nothing written: reload and retry) */
             409: {
@@ -16742,6 +16955,41 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
+        };
+    };
+    getIntegrationConnectionAudience: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+            };
+            path: {
+                /** @description Integration package id (e.g. `@official/gmail`). */
+                packageId: string;
+                /** @description Integration connection id (UUID). */
+                connectionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection's audience */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionAudience"];
+                };
+            };
+            /** @description The caller reaches the connection without owning it. */
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     shareIntegrationConnection: {
@@ -16776,7 +17024,7 @@ export interface operations {
             };
             /** @description A malformed `spaceId` (`invalid_request`), or a personal-space target, a target that is not (or no longer) a space of the connection's org, or one the connection cannot serve — another space than its own for a space-scoped connection (`invalid_share_target`). */
             400: components["responses"]["ValidationError"];
-            /** @description The caller is not the owner of the connection; a credential bound to another space than the target; `integrations:connect` missing in the target space; or the target blocks user connections for the integration and the caller lacks `integrations:configure` there (`connection_blocked_by_admin`). */
+            /** @description The caller is not the owner of the connection; a credential bound to another space than the target; `integrations:connect` missing in the target space; or user connections to the integration are blocked there at a level the caller does not lift: the target space's block without `integrations:configure` there, the organization's without `org-integrations:configure` on a user credential unconfined to spaces (`connection_blocked_by_admin`, whose `detail` names the level). */
             403: components["responses"]["Forbidden"];
             /** @description No connection with this id visible from this space: unknown, another integration's, or not reaching this space. */
             404: components["responses"]["NotFound"];
@@ -17324,8 +17572,11 @@ export interface operations {
                     "application/json": components["schemas"]["ReachAccess"];
                 };
             };
+            /** @description `validation_failed`: `space_ids` beside `all_team_spaces: true`, a repeated space, or a space chosen that is the integration's home (`space_ids[i]` coded `home_space`) or a personal space (`personal_space`); an access reaching no space for a platform integration (`access`, `reaches_no_space`); an auto-provisioned client. */
             400: components["responses"]["ValidationError"];
+            /** @description The caller does not govern the client: an organization axis on either side needs `org-integrations:configure` and the integration's governor; otherwise `integrations:configure` in the integration's home. */
             403: components["responses"]["Forbidden"];
+            /** @description No client with this id that the caller sees: one reaching no space the caller sees (except for an organization administrator), one of an integration homed in another member's personal space (to an organization administrator too), or a `space_ids` entry that is not a space of the organization or that the caller cannot see. */
             404: components["responses"]["NotFound"];
             /** @description `default_client_in_use`: the client is the organization default and another client reaches every space. `connection_pinned`: a connection it minted is named by an admin pin or an org default of a space it would stop reaching. */
             409: {
@@ -17574,7 +17825,7 @@ export interface operations {
                                 /** @description Owner only: every space whose members may use the connection by an explicit pick, the team axis included — every one, or to a credential bound to a space, that space at most. Absent for anyone else. */
                                 shared_space_ids?: string[];
                                 /** @description Owner only: the connection's whole access, as `PUT …/connections/{connectionId}/access` takes it. `space_ids` is empty while `all_team_spaces` is true, and names only the spaces the credential can see. Absent for anyone else. */
-                                access?: components["schemas"]["TeamReachAccess"];
+                                access?: components["schemas"]["ReachAccess"];
                                 /** @description Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else. */
                                 origin_space_id?: string | null;
                                 /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). List surfaces only. */
@@ -17661,7 +17912,14 @@ export interface operations {
                         default_tools?: string[] | "*";
                         allow_undeclared_tools: boolean;
                         active: boolean;
+                        /** @description This space's own block of members' own connections, and only that (`PATCH /api/integrations/{packageId}/settings`): the organization's is `organization.block_user_connections`. It is not the block in force, which is `user_connections_blocked`. */
                         block_user_connections: boolean;
+                        /** @description The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it; only holders of `org-integrations:configure` on a user credential unconfined to spaces are exempt. */
+                        organization: {
+                            block_user_connections: boolean;
+                        };
+                        /** @description Whether creating a connection of one's own to this integration is refused to THIS caller in this space (`403 connection_blocked_by_admin`): a level blocks it and the caller does not lift that level. Holders of `integrations:configure` here lift the space's, holders of `org-integrations:configure` on a user credential unconfined to spaces the organization's. Read this, not `block_user_connections`, to decide whether to offer "connect my account". */
+                        user_connections_blocked: boolean;
                         /** Format: uri */
                         platform_redirect_uri: string;
                         /** @description The connection an unnamed credential-proxy call outside a run (`/api/credential-proxy/proxy` with no `X-Run-Id` and no `X-Connection-Id`) gets for THIS caller in the current space: the same selection, under the caller's reach (`credential-proxy:call` reaches the connections usable in the space, `credential-proxy:call-own` alone the caller's own), with the space's org default applied. It is judged against this response's `manifest` — the latest published version, else the draft while nothing is published — which is what the proxy authorizes a call against once a version exists, and what the server sync of a never-published draft (`POST /api/integrations/{packageId}/discover`) authorizes against. A published integration whose draft changed its auths is judged on the published auths, so a sync of that draft may still answer otherwise. Unlike `auths[].ready`, it is the governed answer. A ready verdict identifies the selected account when it is listed in this response. The proxy also requires the integration to be active here (`active`), which this verdict does not repeat. */
@@ -18208,13 +18466,14 @@ export interface operations {
                      *             "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *             "home_writable": true,
                      *             "home_deletable": true,
-                     *             "home_shareable": true,
                      *             "access": {
-                     *               "all_personal_spaces": false,
                      *               "all_team_spaces": false,
                      *               "space_ids": []
                      *             },
-                     *             "org_offerable": true,
+                     *             "allowed_actions": [
+                     *               "set_axis",
+                     *               "choose_spaces"
+                     *             ],
                      *             "active_by_default": false,
                      *             "placements": [
                      *               {
@@ -18258,13 +18517,11 @@ export interface operations {
                      *             "home_space_id": null,
                      *             "home_writable": false,
                      *             "home_deletable": false,
-                     *             "home_shareable": false,
                      *             "access": {
-                     *               "all_personal_spaces": false,
                      *               "all_team_spaces": false,
                      *               "space_ids": []
                      *             },
-                     *             "org_offerable": false,
+                     *             "allowed_actions": [],
                      *             "active_by_default": true,
                      *             "placements": [
                      *               {
@@ -19342,7 +19599,7 @@ export interface operations {
                                  */
                                 scope: "org" | "space";
                                 /** @description Owner only: the connection's whole access, as `PUT …/connections/{connectionId}/access` takes it. `space_ids` is empty while `all_team_spaces` is true, and names only the spaces the credential can see. Absent for anyone else. */
-                                access: components["schemas"]["TeamReachAccess"];
+                                access: components["schemas"]["ReachAccess"];
                                 /** @description The spaces whose members may use it. */
                                 shared_spaces: {
                                     id: string;
@@ -19494,7 +19751,7 @@ export interface operations {
                         /** @description Owner only: every space whose members may use the connection by an explicit pick, the team axis included — every one, or to a credential bound to a space, that space at most. Absent for anyone else. */
                         shared_space_ids?: string[];
                         /** @description Owner only: the connection's whole access, as `PUT …/connections/{connectionId}/access` takes it. `space_ids` is empty while `all_team_spaces` is true, and names only the spaces the credential can see. Absent for anyone else. */
-                        access?: components["schemas"]["TeamReachAccess"];
+                        access?: components["schemas"]["ReachAccess"];
                         /** @description Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else. */
                         origin_space_id?: string | null;
                         /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). List surfaces only. */
@@ -19537,7 +19794,7 @@ export interface operations {
             };
         };
     };
-    setMeConnectionAccess: {
+    setMyConnectionAccess: {
         parameters: {
             query?: never;
             header?: {
@@ -19571,7 +19828,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TeamReachAccess"];
+                "application/json": components["schemas"]["ReachAccess"];
             };
         };
         responses: {
@@ -19583,13 +19840,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TeamReachAccess"];
+                    "application/json": components["schemas"]["ReachAccess"];
                 };
             };
             /** @description Invalid access request, or a refused persona switch. */
             400: components["responses"]["ViewAsRefused"];
             401: components["responses"]["Unauthorized"];
+            /** @description The caller is not the connection's owner; `integrations:connect` is missing in a space added, or user connections are blocked there at a level the caller does not lift; turning `all_team_spaces` on without the organization owner/admin role. */
             403: components["responses"]["Forbidden"];
+            /** @description No connection with this id visible to the caller, or a `space_ids` entry that is not a space of the organization or that the credential cannot name. */
             404: components["responses"]["NotFound"];
             /** @description `connection_pinned`: an admin pin or an org default of a space the change stops serving names the connection; `end_user_connection_not_shareable`; `connection_owner_without_access`: the owner no longer reaches a space added; `client_reach_too_narrow`: the OAuth client that minted the connection does not reach a space of `space_ids` (`space_ids` of the problem lists them); `connection_modified_concurrently`: a reconnect replaced the connection's OAuth client while the change was judged (nothing written: reload and retry) */
             409: {
@@ -19602,6 +19861,59 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
+        };
+    };
+    getMeConnectionAudience: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /**
+                 * @description Preview the API as a lesser role ("view as"). One value, `;`-separated `key=value` pairs; whitespace around the separators is tolerated and nothing else is:
+                 *
+                 *     - `org_role` (required) — `member` or `guest`. Previewing `owner`/`admin` is refused.
+                 *     - `space` (optional) — a `spc_` space id. Must be paired with `role`.
+                 *     - `role` (optional) — the textual form of a space-role reference: `preset:<preset_role>` (`<admin|builder|operator|runner|viewer>`) or `custom:<custom_role_id>` (a `srl_` id). Must be paired with `space`.
+                 *
+                 *     Example: `org_role=member; space=spc_…; role=preset:viewer`.
+                 *
+                 *     The persona is enforced server-side: `permissions`, the space role and every listing are the persona's, and a write the persona cannot make is refused exactly as it would be for a real holder of that role. The authenticated identity and the audit actor stay the real caller; audit rows carry the persona under `after.viewAs`.
+                 *
+                 *     Refusals — never a silent fall-back to the caller's real permissions: `400 invalid_view_as` (header does not parse), `400 view_as_unsupported` (the credential is not one that can carry a persona — only a cookie session and the CLI/instance token, which authenticate the user themselves, can), `403 view_as_forbidden` (the real org role is not owner/admin, or the role is not one the caller could grant in that space), `404 view_as_not_found` (the space is not in the org, the custom role does not exist, or the organization named alongside the persona is not one the caller belongs to). A 404 carrying `view_as_not_found` means the PREVIEW died and must be dropped; a plain `404 not_found` under an active persona is the previewed role's own wall and leaves the preview standing.
+                 *
+                 *     On `GET /api/orgs` and `GET /api/me/orgs` — the two listings exempt from `X-Org-Id` — the `X-Org-Id` header names the organization the persona applies to; every other row in those listings stays the caller's real role. Sending the persona without it is `400 invalid_view_as`, and naming an organization the caller is not a member of is `404 view_as_not_found`: a listing that answered with real permissions while the client believed it was previewing would be the failure this feature exists to prevent.
+                 *
+                 *     The Server-Sent-Events routes (`/api/realtime/*`) take the same value as the `view_as` QUERY parameter instead: `EventSource` cannot send headers.
+                 *
+                 *     Every response produced under a validated persona carries `X-View-As-Active: 1`.
+                 */
+                "X-View-As"?: components["parameters"]["XViewAs"];
+            };
+            path: {
+                connectionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection's audience */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionAudience"];
+                };
+            };
+            /** @description A refused persona switch. */
+            400: components["responses"]["ViewAsRefused"];
+            401: components["responses"]["Unauthorized"];
+            /** @description The caller reaches the connection without owning it. */
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listMyConnectionCalls: {
@@ -19819,7 +20131,7 @@ export interface operations {
             /** @description A malformed `spaceId` (`invalid_request`), or a personal-space target, a target that is not (or no longer) a space of the connection's org, or one the connection cannot serve — another space than its own for a space-scoped connection (`invalid_share_target`). */
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
-            /** @description The credential's scope ceiling lacks `integrations:connect`; `integrations:connect` missing in the target space; or the target blocks user connections for the integration and the caller lacks `integrations:configure` there (`connection_blocked_by_admin`). */
+            /** @description The credential's scope ceiling lacks `integrations:connect`; `integrations:connect` missing in the target space; or user connections to the integration are blocked there at a level the caller does not lift: the target space's block without `integrations:configure` there, the organization's without `org-integrations:configure` on a user credential unconfined to spaces (`connection_blocked_by_admin`, whose `detail` names the level). */
             403: components["responses"]["Forbidden"];
             /** @description No connection with this id that the caller owns inside its credential's binding. */
             404: components["responses"]["NotFound"];
@@ -20036,7 +20348,7 @@ export interface operations {
                             /** @description Whether this space is one member's personal space (always `private`, no other members) rather than a team space. */
                             personal: boolean;
                         };
-                        /** @description Ids of the integrations active in the current space that the caller has not connected and for which a connect flow can start (an `oauth2` auth needs a usable client), sorted by id. One whose only connection needs reconnection is not listed: it stays in `connections`, flagged `needs_reconnection`. Empty unless the caller holds `integrations:read` and `integrations:connect`; one whose member connections the space blocks is listed only under `integrations:configure`. */
+                        /** @description Ids of the integrations active in the current space that the caller has not connected and for which a connect flow can start (an `oauth2` auth needs a usable client), sorted by id. One whose only connection needs reconnection is not listed: it stays in `connections`, flagged `needs_reconnection`. Empty unless the caller holds `integrations:read` and `integrations:connect`; one whose member connections are blocked is listed only for a caller lifting the block: `integrations:configure` the space's, `org-integrations:configure` on a user credential unconfined to spaces the organization's. */
                         connectable_integrations?: {
                             /** @description The entries, whole; empty when `truncated` is true. */
                             data: string[];
@@ -20085,7 +20397,7 @@ export interface operations {
                             /** @description Failure message for non-success runs, when available. */
                             error?: string | null;
                         }[];
-                        /** @description Integrations the caller holds a connection usable in this space for, active here or not (`active`). */
+                        /** @description Integrations the caller holds a connection usable in this space for, active here or not (`active`). A credential confined to spaces (a space API key, a space-bound token, the space-pinned MCP endpoint) holds an organization connection here only for an integration one of its spaces runs. */
                         connections?: {
                             integration_package_id: string;
                             name: string;
@@ -23785,6 +24097,329 @@ export interface operations {
             429: components["responses"]["RateLimited"];
         };
     };
+    getOrgPackageSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization's settings of the package */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        packageId: string;
+                        /** @description Agent only; null = none. */
+                        modelId: string | null;
+                        /** @description Agent only; null = none. */
+                        generation: components["schemas"]["ModelGenerationSettings"] | null;
+                        /** @description Agent only; `none` disables the proxy, null = none stored. */
+                        proxyId: string | null;
+                        /**
+                         * @description Agent only; null = none.
+                         * @enum {string|null}
+                         */
+                        run_size: "s" | "m" | "l" | "xl" | null;
+                        /** @description Agent only: input values every space inherits field by field. */
+                        values: {
+                            [key: string]: unknown;
+                        };
+                        /** @description Integration only: refuses members' own connections in every space. */
+                        block_user_connections: boolean;
+                        /** @description Per setting, the spaces that set their own value, with that value, ordered by name: for model, proxy, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings: an entry with `value: null` keeps its own generation settings and does not name a model, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space. */
+                        overrides: {
+                            model: {
+                                id: string;
+                                name: string;
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                value: unknown;
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
+                                can_reset: boolean;
+                            }[];
+                            proxy: {
+                                id: string;
+                                name: string;
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                value: unknown;
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
+                                can_reset: boolean;
+                            }[];
+                            run_size: {
+                                id: string;
+                                name: string;
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                value: unknown;
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
+                                can_reset: boolean;
+                            }[];
+                            block_user_connections: {
+                                id: string;
+                                name: string;
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                value: unknown;
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
+                                can_reset: boolean;
+                            }[];
+                            values: {
+                                [key: string]: {
+                                    id: string;
+                                    name: string;
+                                    /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                    value: unknown;
+                                    /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
+                                    can_reset: boolean;
+                                    /** @description The space locks the field: its value is not reset from here (`can_reset` false), unlock it in the space first. */
+                                    locked: boolean;
+                                }[];
+                            };
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateOrgPackageSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    modelId?: string | null;
+                    generation?: components["schemas"]["ModelGenerationSettings"] | null;
+                    proxyId?: string | null;
+                    /** @enum {string|null} */
+                    run_size?: "s" | "m" | "l" | "xl" | null;
+                    values?: {
+                        [key: string]: unknown;
+                    };
+                    block_user_connections?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The organization's settings of the package after the update */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        packageId: string;
+                        /** @description Agent only; null = none. */
+                        modelId: string | null;
+                        /** @description Agent only; null = none. */
+                        generation: components["schemas"]["ModelGenerationSettings"] | null;
+                        /** @description Agent only; `none` disables the proxy, null = none stored. */
+                        proxyId: string | null;
+                        /**
+                         * @description Agent only; null = none.
+                         * @enum {string|null}
+                         */
+                        run_size: "s" | "m" | "l" | "xl" | null;
+                        /** @description Agent only: input values every space inherits field by field. */
+                        values: {
+                            [key: string]: unknown;
+                        };
+                        /** @description Integration only: refuses members' own connections in every space. */
+                        block_user_connections: boolean;
+                        /** @description Per setting, the spaces that set their own value, with that value, ordered by name: for model, proxy, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings: an entry with `value: null` keeps its own generation settings and does not name a model, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space. */
+                        overrides: {
+                            model: {
+                                id: string;
+                                name: string;
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                value: unknown;
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
+                                can_reset: boolean;
+                            }[];
+                            proxy: {
+                                id: string;
+                                name: string;
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                value: unknown;
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
+                                can_reset: boolean;
+                            }[];
+                            run_size: {
+                                id: string;
+                                name: string;
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                value: unknown;
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
+                                can_reset: boolean;
+                            }[];
+                            block_user_connections: {
+                                id: string;
+                                name: string;
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                value: unknown;
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
+                                can_reset: boolean;
+                            }[];
+                            values: {
+                                [key: string]: {
+                                    id: string;
+                                    name: string;
+                                    /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                    value: unknown;
+                                    /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
+                                    can_reset: boolean;
+                                    /** @description The space locks the field: its value is not reset from here (`can_reset` false), unlock it in the space first. */
+                                    locked: boolean;
+                                }[];
+                            };
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    resetOrgPackageSpaceSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    setting: "model" | "proxy" | "run_size" | "block_user_connections" | "value";
+                    /** @description The input field, with `setting: value` only. */
+                    field?: string;
+                    space_ids: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The organization's settings of the package, with the overrides left */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        packageId: string;
+                        /** @description Agent only; null = none. */
+                        modelId: string | null;
+                        /** @description Agent only; null = none. */
+                        generation: components["schemas"]["ModelGenerationSettings"] | null;
+                        /** @description Agent only; `none` disables the proxy, null = none stored. */
+                        proxyId: string | null;
+                        /**
+                         * @description Agent only; null = none.
+                         * @enum {string|null}
+                         */
+                        run_size: "s" | "m" | "l" | "xl" | null;
+                        /** @description Agent only: input values every space inherits field by field. */
+                        values: {
+                            [key: string]: unknown;
+                        };
+                        /** @description Integration only: refuses members' own connections in every space. */
+                        block_user_connections: boolean;
+                        /** @description Per setting, the spaces that set their own value, with that value, ordered by name: for model, proxy, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings: an entry with `value: null` keeps its own generation settings and does not name a model, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space. */
+                        overrides: {
+                            model: {
+                                id: string;
+                                name: string;
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                value: unknown;
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
+                                can_reset: boolean;
+                            }[];
+                            proxy: {
+                                id: string;
+                                name: string;
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                value: unknown;
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
+                                can_reset: boolean;
+                            }[];
+                            run_size: {
+                                id: string;
+                                name: string;
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                value: unknown;
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
+                                can_reset: boolean;
+                            }[];
+                            block_user_connections: {
+                                id: string;
+                                name: string;
+                                /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                value: unknown;
+                                /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
+                                can_reset: boolean;
+                            }[];
+                            values: {
+                                [key: string]: {
+                                    id: string;
+                                    name: string;
+                                    /** @description The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value. */
+                                    value: unknown;
+                                    /** @description The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space. */
+                                    can_reset: boolean;
+                                    /** @description The space locks the field: its value is not reset from here (`can_reset` false), unlock it in the space first. */
+                                    locked: boolean;
+                                }[];
+                            };
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     listOrgRoles: {
         parameters: {
             query?: never;
@@ -26233,6 +26868,7 @@ export interface operations {
                      *       "api_key_name": null,
                      *       "schedule_name": "Weekday morning sort",
                      *       "model_connection_label": null,
+                     *       "run_size": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": false,
@@ -28287,11 +28923,13 @@ export interface operations {
                     "application/json": components["schemas"]["PackageAccess"];
                 };
             };
+            /** @description `validation_failed`: `space_ids` beside `all_team_spaces: true`, a repeated space, the package's home (`space_ids[i]` coded `home_space`) or a personal space (coded `personal_space`); `invalid_request` on `space_ids` for a system package. */
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            /** @description No such package, or a `space_ids` entry that is not a space of the organization or that the caller cannot see. */
             404: components["responses"]["NotFound"];
-            /** @description A space of `space_ids` is the package's home (`share_target_is_home`) or a personal space (`personal_space_takes_offers_only`), or the package has no published version to offer or place (`package_has_no_version` — publish one, then retry). RFC 9457 problem+json. */
+            /** @description The package has no published version to offer or place (`package_has_no_version` — publish one, then retry). RFC 9457 problem+json. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -28691,7 +29329,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Team space id (`spc_…`) the caller can reach. A personal space is `409 personal_space_takes_offers_only`: it receives packages through the organization offer (`PUT …/access`) only. */
+                    /** @description Team space id (`spc_…`) the caller can reach. A personal space is `400 validation_failed` coded `personal_space` on `spaceId`: it has what its owner's teams use. */
                     spaceId: string;
                 };
             };
@@ -28712,7 +29350,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The target space is the package's own home (`share_target_is_home`), the target is a personal space (`personal_space_takes_offers_only`), the package has no published version to place (`package_has_no_version` — publish one, then share), or the offer's team axis already reaches every team space (`space_covered_by_axis`). RFC 9457 problem+json. */
+            /** @description The target space is the package's own home (`share_target_is_home`), the package has no published version to place (`package_has_no_version` — publish one, then share), or the offer's team axis already reaches every team space (`space_covered_by_axis`). RFC 9457 problem+json. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -29832,6 +30470,7 @@ export interface operations {
                      *       "api_key_name": null,
                      *       "schedule_name": null,
                      *       "model_connection_label": null,
+                     *       "run_size": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": true,
@@ -30303,6 +30942,7 @@ export interface operations {
                      *       "api_key_name": null,
                      *       "schedule_name": "Weekday morning sort",
                      *       "model_connection_label": null,
+                     *       "run_size": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": false,
@@ -30413,6 +31053,7 @@ export interface operations {
                      *       "api_key_name": null,
                      *       "schedule_name": null,
                      *       "model_connection_label": null,
+                     *       "run_size": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": false,
@@ -32019,13 +32660,14 @@ export interface operations {
                      *             "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *             "home_writable": true,
                      *             "home_deletable": true,
-                     *             "home_shareable": true,
                      *             "access": {
-                     *               "all_personal_spaces": false,
                      *               "all_team_spaces": false,
                      *               "space_ids": []
                      *             },
-                     *             "org_offerable": true,
+                     *             "allowed_actions": [
+                     *               "set_axis",
+                     *               "choose_spaces"
+                     *             ],
                      *             "active_by_default": false,
                      *             "placements": [
                      *               {
@@ -32069,13 +32711,11 @@ export interface operations {
                      *             "home_space_id": null,
                      *             "home_writable": false,
                      *             "home_deletable": false,
-                     *             "home_shareable": false,
                      *             "access": {
-                     *               "all_personal_spaces": false,
                      *               "all_team_spaces": false,
                      *               "space_ids": []
                      *             },
-                     *             "org_offerable": false,
+                     *             "allowed_actions": [],
                      *             "active_by_default": true,
                      *             "placements": [
                      *               {
@@ -32414,7 +33054,7 @@ export interface operations {
             /** @description The caller lacks the package type's activation grant in this space, or — for a package not yet placed here — its `share` permission in the package's home space. */
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The space is a personal space and the package is neither homed there, reached by an offer of the organization nor active by default (`personal_space_takes_offers_only`), or the package has no published version to place (`package_has_no_version`). RFC 9457 problem+json. */
+            /** @description The package has no published version to place (`package_has_no_version`). RFC 9457 problem+json. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -32508,11 +33148,11 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": {
-                    generation_config?: components["schemas"]["ModelGenerationSettings"] | null;
+                    generation?: components["schemas"]["ModelGenerationSettings"] | null;
                     modelId?: string | null;
                     proxyId?: string | null;
                     /**
-                     * @description Run size of the agent in this space. `null` clears it. A size above the instance's largest allowed one (`PLATFORM_RUN_LIMITS.max_run_size`) is a 400.
+                     * @description Run size of the agent in this space. `null` clears it: the agent then inherits the organization's size, else the default size. A size above the instance's largest allowed one (`PLATFORM_RUN_LIMITS.max_run_size`) is a 400.
                      * @enum {string|null}
                      */
                     run_size?: "s" | "m" | "l" | "xl" | null;
@@ -32571,6 +33211,7 @@ export interface operations {
                      *       },
                      *       "modelId": "claude-sonnet-4-6",
                      *       "proxyId": null,
+                     *       "run_size": "m",
                      *       "input": {
                      *         "values": {
                      *           "dry_run": true
@@ -32585,6 +33226,11 @@ export interface operations {
                         generation: components["schemas"]["ModelGenerationSettings"] | null;
                         modelId: string | null;
                         proxyId: string | null;
+                        /**
+                         * @description The run size a launch gets: the size in force (the space's, else the organization's, else the default size), held under the instance's ceiling.
+                         * @enum {string}
+                         */
+                        run_size: "s" | "m" | "l" | "xl";
                         /** @description Stored input layer for this space — the editor's values and the fields it locked. A locally executed run applies `values` under the caller's input and refuses a caller value naming a locked field. */
                         input: components["schemas"]["AgentInputSettings"];
                     };

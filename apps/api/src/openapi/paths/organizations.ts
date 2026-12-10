@@ -38,7 +38,11 @@ export const organizationsPaths = {
       "x-appstrate-space": { kind: "organization" },
       tags: ["Organizations"],
       summary: "List user organizations",
-      description: "List organizations the current user is a member of, oldest membership first.",
+      description:
+        "List organizations the current user is a member of, oldest membership first. A " +
+        "credential bound to one organization (an API key, an MCP token, the chat's bearer, a " +
+        "request on the space-pinned MCP endpoint, a third-party OAuth client) lists that " +
+        "organization alone.",
       parameters: [{ $ref: "#/components/parameters/XViewAs" }],
       responses: {
         "200": {
@@ -377,7 +381,7 @@ export const organizationsPaths = {
       tags: ["Organizations"],
       summary: "Change member role",
       description:
-        "Change a member's role. Owners can manage every other member, owners included, and are the only ones who may assign `owner` or change an owner's role; admins can manage guests and members and assign `guest`, `member` or `admin`. Nobody changes their own role. The caller is judged on their current role in the organization. Granting `owner` or changing an owner's role requires a dashboard session — any token (API key, OAuth/MCP client, CLI) is refused with 403 even when its user is an owner. The member's own role in their personal space (`setMemberPersonalSpaceRole`) is dropped by a promotion to owner or admin (audited as `personalSpaceRoleCleared`) and kept otherwise. Packages offered to personal spaces (`all_personal_spaces`) are unaffected: an offer's reach does not depend on a member's role.",
+        "Change a member's role. Owners can manage every other member, owners included, and are the only ones who may assign `owner` or change an owner's role; admins can manage guests and members and assign `guest`, `member` or `admin`. Nobody changes their own role. The caller is judged on their current role in the organization. Granting `owner` or changing an owner's role requires a dashboard session — any token (API key, OAuth/MCP client, CLI) is refused with 403 even when its user is an owner. The member's own role in their personal space (`setMemberPersonalSpaceRole`) is dropped by a promotion to owner or admin (audited as `personalSpaceRoleCleared`) and kept otherwise. What the member's personal space derives from the teams follows their space roles, never their organization role alone, except that an owner or admin holds every team space.",
       parameters: [
         { name: "orgId", in: "path", required: true, schema: { type: "string" } },
         { name: "userId", in: "path", required: true, schema: { type: "string" } },

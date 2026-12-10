@@ -13,10 +13,7 @@ import {
 } from "@appstrate/core/permissions";
 import type { SpaceRolePreset, SpaceVisibility } from "@appstrate/core/permissions";
 import { hasFullAccess } from "../lib/permissions.ts";
-import {
-  modelGenerationSettingsSchema,
-  reconcileModelGenerationSettings,
-} from "@appstrate/core/model-generation";
+import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
 import type { AppEnv } from "../types/index.ts";
 import { logger } from "../lib/logger.ts";
 import { pinnedSpaceScopeGuard } from "../middleware/guards.ts";
@@ -40,6 +37,7 @@ import {
 import { isSpaceVisibleTo, listSpacesForPrincipal } from "../services/space-lookup.ts";
 import {
   listSpaceMembers,
+  memberRowsShown,
   removeSpaceMember,
   resolveOrgMemberEmail,
   saveSpaceMember,
@@ -93,19 +91,16 @@ import {
 import { spaceRoleReferenceSchema } from "@appstrate/core/permissions";
 import type { PackageType } from "@appstrate/core/validation";
 import type { SpaceSweepResult } from "@appstrate/shared-types";
-import { auditDiff, recordAuditFromContext } from "../services/audit.ts";
+import { recordAuditFromContext, recordReachChange } from "../services/audit.ts";
+import { recordSettingsChanges } from "../services/package-settings-audit.ts";
+import { assertProxyChoiceExists } from "../services/org-proxies.ts";
 import { runSizeSchema } from "../services/run-limits.ts";
 import { recordSharesRemoved } from "../services/connection-shares.ts";
-import { recordConvertedSpaceWithdrawal } from "../services/oauth-clients.ts";
 import { listSpaceRoles } from "../services/space-roles.ts";
 import { removeScheduleJobs } from "../services/scheduler.ts";
 import { assertCanGrantSpaceRole, canGrantSpaceRole } from "../lib/space-role-policy.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
-import {
-  assertExplicitModelExists,
-  resolveModel,
-  validateGenerationOverride,
-} from "../services/org-models.ts";
+import { spaceGenerationForModelPatch } from "../services/org-models.ts";
 
 /**
  * The wire shape every space response carries: the row plus the CALLER's
@@ -249,7 +244,7 @@ export const activatePackageSchema = z
 // has its own `POST` / `DELETE` doors); `.strict()` makes either a 400.
 export const updatePackageSchema = z
   .object({
-    generation_config: modelGenerationSettingsSchema.nullable().optional(),
+    generation: modelGenerationSettingsSchema.nullable().optional(),
     modelId: z.string().nullable().optional(),
     proxyId: z.string().nullable().optional(),
     run_size: runSizeSchema.nullable().optional(),
@@ -616,15 +611,12 @@ export function createSpacesRouter() {
     const orgId = c.get("orgId");
     const spaceId = c.req.param("id")!;
     assertSpaceAdminAct(await getSpace(orgId, spaceId), callerFor(c), "convert-to-team");
-    const { space, retractedPackageIds, disabledScheduleIds, withdrawal } =
-      await convertPersonalSpaceToTeam(orgId, spaceId);
+    const space = await convertPersonalSpaceToTeam(orgId, spaceId);
     await recordAuditFromContext(c, {
       action: "space.converted_to_team",
       resourceType: "space",
       resourceId: space.id,
-      after: { retractedPackageIds, disabledScheduleIds },
     });
-    await recordConvertedSpaceWithdrawal(c, space.id, withdrawal);
     // The caller now holds `admin` here through their org role, so the
     // projection is the ordinary one. A converted space is a team space: no personal default.
     const role = resolveSpaceRole(callerOrgRole(c), space, null, callerPersonalOwnerId(c), null);
@@ -692,13 +684,11 @@ export function createSpacesRouter() {
     },
   );
 
-  // GET /api/spaces/:id/members — who actually has access, not who was added.
-  // `space-members:read` opens the list; the IMPLICIT half of it is the org
-  // directory seen through a space, so it needs `members:read` on top (RBAC
-  // spec §6.4). A guest holding preset `admin` here manages the roles this
-  // space granted and enumerates nothing else.
+  // GET /api/spaces/:id/members — who actually has access, not who was added
+  // (`memberRowsShown`). A guest holding preset `admin` here manages the roles
+  // this space granted and enumerates nothing else.
   router.get("/:id/members", requirePermission("space-members", "read"), async (c) => {
-    const includeImplicit = c.get("permissions")?.has("members:read") ?? false;
+    const includeImplicit = memberRowsShown(c.get("permissions")) === "all";
     return c.json(
       listResponse(await listSpaceMembers(c.get("orgId"), c.get("space")!.id, includeImplicit)),
     );
@@ -823,8 +813,8 @@ export function createSpacesRouter() {
   // already was. In a team space, a package not placed here is placed by this
   // call, but only with `<type>:share` in the home
   // (`assertPackageShareAccessForPlacement`), so activation is no way around
-  // `share`; an API key never carries it. A personal space only switches on
-  // what the organization offers, what it creates and what the deployment ships.
+  // `share`; an API key never carries it. A personal space only switches on what reaches it:
+  // what is homed there, the deployment's defaults and what its owner's teams use.
   //
   // No permission guard is mounted: the gate below reads the package's own rows
   // (`gateSpacePackageWrite`, `assertPackageShareAccessForPlacement`).
@@ -839,8 +829,7 @@ export function createSpacesRouter() {
     await gateSpacePackageWrite(c, orgId, data.packageId, "activate", { ownSpace });
 
     // Decides whether `<type>:share` is also needed; `activatePackage` re-checks under lock.
-    // A personal space is never a placement target: `activatePackage` switches on what is
-    // placed there and answers 409 `personal_space_takes_offers_only` for the rest.
+    // A personal space is never a placement target: `activatePackage` switches on what reaches it.
     const placed =
       c.get("space")?.ownerUserId != null ||
       (await isPackageReadableInSpace(spaceId, data.packageId));
@@ -856,12 +845,19 @@ export function createSpacesRouter() {
     // True only if this call turned the package on (a default-on package was already active).
     const turnedOn = !activation.wasActive;
     // Audited off what the transaction wrote, not the earlier read (a concurrent call may have placed it).
-    if (activation.shared) {
-      await recordAuditFromContext(c, {
-        action: "package.shared",
+    // The same pair as the access door and `POST …/shares`: `access_changed` in the home,
+    // `space_entered` here.
+    if (activation.access) {
+      await recordReachChange(c, {
+        prefix: "package",
         resourceType: "package",
         resourceId: data.packageId,
-        after: { spaceId },
+        homeSpaceId: activation.access.homeSpaceId,
+        before: { ...activation.access.before },
+        after: { ...activation.access.after },
+        left: [],
+        entered: [spaceId],
+        disabledScheduleIds: [],
       });
     }
     // A repeat is not audited.
@@ -938,39 +934,12 @@ export function createSpacesRouter() {
     const data = await readJsonBody(c, updatePackageSchema);
     await assertPlacedForSettings(scope, packageId);
 
-    const placement = await getSpacePackage(scope, packageId);
-    let generationConfig = data.generation_config;
-    if (data.modelId !== undefined || generationConfig !== undefined) {
-      const effectiveModelId =
-        data.modelId !== undefined ? data.modelId : (placement?.modelId ?? null);
-      const explicitModel =
-        data.modelId !== undefined ? await assertExplicitModelExists(orgId, data.modelId) : null;
-      const selectedModel =
-        explicitModel ?? (await resolveModel(orgId, packageId, effectiveModelId, null));
-
-      if (generationConfig && Object.keys(generationConfig).length > 0) {
-        generationConfig = validateGenerationOverride(
-          generationConfig,
-          selectedModel,
-          "generation_config",
-        );
-      } else if (
-        generationConfig === undefined &&
-        data.modelId !== undefined &&
-        placement?.generation_config
-      ) {
-        // Reconcile only when `modelId` is part of THIS patch: re-clamping
-        // stored settings is a response to the selected model possibly
-        // having changed, and a patch that never mentions `modelId` cannot
-        // change it. Without the conjunct a patch naming only the proxy would
-        // silently rewrite `generation_config` on a request that never named
-        // it.
-        generationConfig = reconcileModelGenerationSettings(
-          placement.generation_config,
-          selectedModel?.generation,
-        );
-      }
-    }
+    const { space, generation: generationConfig } = await spaceGenerationForModelPatch(
+      scope,
+      packageId,
+      { modelId: data.modelId, generation: data.generation },
+      "generation",
+    );
 
     const updates = {
       ...(data.modelId !== undefined ? { modelId: data.modelId } : {}),
@@ -978,26 +947,25 @@ export function createSpacesRouter() {
       ...(data.run_size !== undefined ? { runSize: data.run_size } : {}),
       ...(generationConfig !== undefined ? { generationConfig } : {}),
     };
+    await assertProxyChoiceExists(orgId, data.proxyId);
     // An EXISTING placement only: a package not placed here (or not visible
     // to the org) is a 404, never an implicit activation via upsert.
     await updateSpacePackage(scope, packageId, updates, { requirePlacement: true });
     const updated = await getSpacePackage(scope, packageId);
-    // One event for every setting the write moved.
-    const diff = auditDiff({
-      modelId: [placement?.modelId, updated?.modelId ?? null],
-      proxyId: [placement?.proxyId, updated?.proxyId ?? null],
-      runSize: [placement?.run_size, updated?.run_size ?? null],
-      generationConfig: [placement?.generation_config, updated?.generation_config ?? null],
-    });
-    if (diff) {
-      await recordAuditFromContext(c, {
-        action: "package.placement.updated",
-        resourceType: "package",
-        resourceId: packageId,
-        before: { spaceId, ...diff.before },
-        after: { spaceId, ...diff.after },
-      });
-    }
+    // This door writes settings and nothing else: one event for every setting the write moved.
+    await recordSettingsChanges(c, [
+      {
+        packageId,
+        level: "space",
+        spaceId,
+        changes: {
+          modelId: [space.modelId, updated?.modelId ?? null],
+          proxyId: [space.proxyId, updated?.proxyId ?? null],
+          runSize: [space.runSize, updated?.run_size ?? null],
+          generation: [space.generationConfig, updated?.generation ?? null],
+        },
+      },
+    ]);
     return c.json({ object: "space_package", ...updated });
   });
 
@@ -1047,7 +1015,7 @@ export function createSpacesRouter() {
           status: 404,
           code: "package_not_placed",
           title: "Package Not Placed",
-          detail: `Package '${packageId}' is not placed in this space`,
+          detail: `No agent '${packageId}' is placed in this space`,
         });
       }
       return c.json(resolved);

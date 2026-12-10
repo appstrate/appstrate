@@ -76,6 +76,9 @@ import {
 
 const SECTION_IDS: readonly string[] = SECTIONS.map((section) => section.id);
 
+/** What changing a schedule asks of the role. */
+const SCHEDULES_WRITE = ["schedules:write"];
+
 type Schedule = ScheduleWireDto & { etag?: string | null };
 type Deps = NonNullable<ReturnType<typeof useScheduleFormDeps>["deps"]>;
 
@@ -314,9 +317,13 @@ function ScheduleSettingsPanel({
       {/* Same tabs and sections for every role: what a role does not allow
           is said where the controls would be. */}
       {!mayWrite ? (
-        <RoleLimitNotice>
-          {t(can("schedules:write") ? "schedule.memberGoverned" : "schedule.settings.roleLimit")}
-        </RoleLimitNotice>
+        can("schedules:write") ? (
+          <RoleLimitNotice>{t("schedule.memberGoverned")}</RoleLimitNotice>
+        ) : (
+          <RoleLimitNotice
+            refusal={{ refusal: "agents:schedule.settings.roleLimit", needs: SCHEDULES_WRITE }}
+          />
+        )
       ) : facts.ready && formDepsSettled ? (
         <>
           <SectionBody

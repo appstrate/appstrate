@@ -34,7 +34,7 @@ import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedSpacePackage, seedPackage, seedPackageShare, seedSpace } from "../../helpers/seed.ts";
 import { listOrgItems } from "../../../src/services/package-items/crud.ts";
 import { CONFIG_BY_TYPE } from "../../../src/services/package-items/config.ts";
-import { placementReadFilter } from "../../../src/services/package-placement.ts";
+import { placedSql } from "../../../src/services/package-activation.ts";
 
 type AccessibleSpaces = Awaited<ReturnType<typeof packageAccessSpaces>>;
 
@@ -283,11 +283,11 @@ describe("placementGrantsRead", () => {
   });
 });
 
-describe("placementGrantsRead ⇄ placementReadFilter — the TS rule and its SQL mirror", () => {
+describe("placementGrantsRead ⇄ placedSql — the TS rule and its SQL mirror", () => {
   /**
    * The read rule has two implementations by necessity: `placementGrantsRead`
    * in TypeScript, for the readers that already hold the rows, and
-   * `placementReadFilter` in SQL (`services/package-placement.ts`), for the
+   * `placedSql` in SQL (`services/package-activation.ts`), for the
    * readers that cannot load the organization's catalogue to filter it in
    * memory. Nothing makes them agree except this test, and a THIRD disjunct
    * added to one and not the other drifts silently: a package would be
@@ -298,10 +298,9 @@ describe("placementGrantsRead ⇄ placementReadFilter — the TS rule and its SQ
    * page, because no index page states it alone any more: the per-type
    * listings render what a space can LAUNCH (`activeHereSql`), which conjoins
    * this filter and then asks the space's switch on top — that composition is
-   * `package-activation-parity.test.ts`'s subject. The filter's own readers —
-   * the three space-package reads, the integration activation resolution and
-   * `activeHereSql` itself — all hand it the same LEFT JOIN this query does,
-   * so pinning it here pins them.
+   * `package-activation-parity.test.ts`'s subject. The filter reads the space's row itself, so
+   * every reader (the space-package reads, the integration activation resolution and
+   * `activeHereSql`) gets the same answer as this query.
    *
    * The rule has exactly TWO disjuncts beyond the system escape — homed here,
    * a `space_packages` row here — and the row's `enabled` moves neither reader.
@@ -312,11 +311,7 @@ describe("placementGrantsRead ⇄ placementReadFilter — the TS rule and its SQ
     const rows = await db
       .select({ id: packages.id })
       .from(packages)
-      .leftJoin(
-        spacePackages,
-        and(eq(spacePackages.packageId, packages.id), eq(spacePackages.spaceId, spaceId)),
-      )
-      .where(and(eq(packages.id, packageId), placementReadFilter(spaceId)));
+      .where(and(eq(packages.id, packageId), placedSql(spaceId)));
     return rows.length > 0;
   }
   const placements = {
@@ -353,9 +348,7 @@ describe("placementGrantsRead ⇄ placementReadFilter — the TS rule and its SQ
       ).toBe(expected);
 
       // …and the SQL reader, over the rows themselves.
-      expect(await placedInSql(otherId, SKILL), `placementReadFilter on a package ${label}`).toBe(
-        expected,
-      );
+      expect(await placedInSql(otherId, SKILL), `placedSql on a package ${label}`).toBe(expected);
     });
   }
 

@@ -16,7 +16,10 @@ import { activatePackage } from "../../../src/services/space-packages.ts";
 import { integrationConnections, spacePackages } from "@appstrate/db/schema";
 import { and, eq } from "drizzle-orm";
 import { attachConnectOffers } from "../../../src/services/connect/preflight-connect-offer.ts";
-import { isUserConnectionCreationBlocked } from "../../../src/services/integration-connection-resolver.ts";
+import {
+  NO_BLOCK_LIFTS,
+  userConnectionsBlockedBy,
+} from "../../../src/services/package-settings.ts";
 import { readConnectToken } from "../../../src/services/connect/connect-session.ts";
 import type { IntegrationManifestCache } from "../../../src/services/integration-service.ts";
 import type { ResolutionFieldError } from "../../../src/lib/errors.ts";
@@ -90,7 +93,7 @@ describe("attachConnectOffers — block_user_connections", () => {
         errors,
         scope: { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
         actor: ACTOR,
-        policy: { canConnect: true, canConfigure: false, delegated: false },
+        policy: { canConnect: true, lifts: NO_BLOCK_LIFTS, delegated: false },
         manifestCache: manifestCache(),
       }),
     ).toEqual(errors);
@@ -110,7 +113,11 @@ describe("attachConnectOffers — block_user_connections", () => {
           errors: [error],
           scope: { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
           actor: { type: "user", id: ctx.user.id },
-          policy: { canConnect: true, canConfigure: false, delegated: true },
+          policy: {
+            canConnect: true,
+            lifts: NO_BLOCK_LIFTS,
+            delegated: true,
+          },
           manifestCache: manifestCache(),
         })
       )[0]!;
@@ -136,7 +143,7 @@ describe("attachConnectOffers — block_user_connections", () => {
       errors: [notConnected()],
       scope: { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
       actor: ACTOR,
-      policy: { canConnect: true, canConfigure: true, delegated: false },
+      policy: { canConnect: true, lifts: { ...NO_BLOCK_LIFTS, space: true }, delegated: false },
       manifestCache: manifestCache(),
     });
     expect(item!.connect_url).toStartWith("http");
@@ -154,7 +161,7 @@ describe("attachConnectOffers — block_user_connections", () => {
  * must NOT require `enabled`: a lock recorded on an integration the space later
  * switched off is still the space's own decision.
  */
-describe("isUserConnectionCreationBlocked — the space's own row decides", () => {
+describe("userConnectionsBlockedBy — the space's own row decides", () => {
   let ctx: TestContext;
 
   beforeEach(async () => {
@@ -174,13 +181,17 @@ describe("isUserConnectionCreationBlocked — the space's own row decides", () =
     });
     // The lock belongs to the home space: it says nothing here.
     await seedSpacePackage(elsewhere.id, INTEGRATION, { blockUserConnections: true });
-    expect(await isUserConnectionCreationBlocked(ctx.defaultSpaceId, INTEGRATION)).toBe(false);
+    expect(
+      await userConnectionsBlockedBy(ctx.defaultSpaceId, INTEGRATION, NO_BLOCK_LIFTS),
+    ).toBeNull();
 
     // Placed here switched OFF, with its own lock: the lock holds.
     await seedSpacePackage(ctx.defaultSpaceId, INTEGRATION, {
       enabled: false,
       blockUserConnections: true,
     });
-    expect(await isUserConnectionCreationBlocked(ctx.defaultSpaceId, INTEGRATION)).toBe(true);
+    expect(await userConnectionsBlockedBy(ctx.defaultSpaceId, INTEGRATION, NO_BLOCK_LIFTS)).toBe(
+      "space",
+    );
   });
 });

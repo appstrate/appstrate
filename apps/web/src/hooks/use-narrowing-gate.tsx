@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ReachNarrowingConfirm } from "../components/reach-narrowing-confirm";
-import type { SubjectAccess } from "../lib/reach-axes";
+import type { ReachAccess } from "../lib/reach-axes";
 import { narrows, reachNarrowing, type ReachNarrowing } from "../lib/reach-narrowing";
 import { errorMessage } from "../lib/mutation-error";
 import { spaceLabel } from "../lib/space-label";
@@ -38,8 +38,8 @@ export function shownRefusal(
  * rejects leaves its sentence in `error`, shown only while `draft` is the one that was refused, so
  * the next edit clears it without the editor's help.
  */
-export function useNarrowingGate<A extends SubjectAccess>(
-  current: SubjectAccess,
+export function useNarrowingGate<A extends ReachAccess>(
+  current: ReachAccess,
   teamSpaces: readonly TeamSpace[],
   save: (next: A) => Promise<unknown> | void,
   {

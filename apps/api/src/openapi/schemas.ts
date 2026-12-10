@@ -13,7 +13,6 @@ import {
 import { MODEL_CREDENTIAL_OWNERS, MODEL_PAYERS } from "@appstrate/core/model-payer";
 import { runStatusValues } from "@appstrate/core/run-status";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "./needs-reconnection-record.ts";
-import { reachAccessSchema, teamReachAccessSchema } from "./reach-axes.ts";
 import {
   RUN_AND_WAIT_RESUME_INSTRUCTION,
   RUN_RESULT_INLINE_MAX_BYTES,
@@ -69,14 +68,26 @@ const MODEL_CONFIG_CONNECTION_STATES = [
   "none",
 ] as const;
 
-const REACH_ACCESS_TEXT = {
+const REACH_ACCESS = {
+  type: "object",
+  additionalProperties: false,
+  required: ["all_team_spaces", "space_ids"],
   description:
-    "The complete access of a package or an OAuth client: the two axes of its reach and the team spaces chosen one by one. `PUT …/access` takes and answers exactly this; every field is required. `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids` otherwise): the axis covers every team space.",
-  all_personal_spaces: "Whether every member's personal space is reached.",
-  all_team_spaces: "Whether every team space is reached, present and future.",
-  space_ids:
-    "The team spaces chosen one by one (`spc_…`): unique (a repeat is a 400), never the home, empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A space the caller cannot see is not listed in a read, and is kept by a write while the team axis stays off.",
-};
+    "The complete access of a package, an OAuth client or a connection: the team axis and the team spaces chosen one by one. A personal space is never listed: it is derived at read time from the teams of its owner (a package or an OAuth client reaches it when a team space where the owner may run agents is reached; a connection never does). `PUT …/access` takes and answers exactly this; every field is required, and an unknown field is a 400. `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids` otherwise): the axis covers every team space.",
+  properties: {
+    all_team_spaces: {
+      type: "boolean",
+      description: "Whether every team space is reached, present and future.",
+    },
+    space_ids: {
+      type: "array",
+      items: { type: "string", minLength: 1 },
+      uniqueItems: true,
+      description:
+        "The team spaces chosen one by one (`spc_…`): unique (a repeat is a 400), never the home, empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A space the caller cannot see is not listed in a read, and is kept by a write while the team axis stays off.",
+    },
+  },
+} as const;
 
 const activationWarningsSchema = {
   type: "object",
@@ -85,7 +96,7 @@ const activationWarningsSchema = {
     warnings: {
       type: "array",
       description:
-        "Always present. On the access of an AGENT (`PUT …/access`): one item per integration it declares whose own offer reaches fewer spaces than the agent's and that is not active by default (`code: integration_not_offered`), plus, for each space the call added and switched ON (the caller may activate there, and the package did not run there before), one item per integration it declares that is not active there (`code: integration_not_active`, its `message` naming that space); `[]` for any other type. Otherwise, when the package is an AGENT left switched ON in the space: one item per integration it declares that is not active there, judged on the definition a launch with `version` omitted runs (see `inactive_required_integrations` on `GET /api/agents`). `[]` when every declared integration is active, for any other package type, for a placement left OFF, and on a share whose caller may not activate in the target (a row a recipient switched on reports nothing of their space). Nothing was activated in its place and the activation stands: activating an integration opens its credentials to the space, so it is a decision of its own — `POST /api/spaces/{id}/packages` with the integration's `packageId`, or leave the agent on without it.",
+        "Always present. On the access of an AGENT (`PUT …/access`): one item per integration it declares not offered while the agent is and that is not active by default (`code: integration_not_offered`), plus, for each space the call added and switched ON (the caller may activate there, and the package did not run there before), one item per integration it declares that is not active there (`code: integration_not_active`, its `message` naming that space); `[]` for any other type. Otherwise, when the package is an AGENT left switched ON in the space: one item per integration it declares that is not active there, judged on the definition a launch with `version` omitted runs (see `inactive_required_integrations` on `GET /api/agents`). `[]` when every declared integration is active, for any other package type, for a placement left OFF, and on a share whose caller may not activate in the target (a row a recipient switched on reports nothing of their space). Nothing was activated in its place and the activation stands: activating an integration opens its credentials to the space, so it is a decision of its own — `POST /api/spaces/{id}/packages` with the integration's `packageId`, or leave the agent on without it.",
       items: { $ref: "#/components/schemas/ActivationWarning" },
     },
   },
@@ -140,6 +151,12 @@ const TOKEN_USAGE_COUNTER_PROPERTIES = Object.fromEntries(
  * (one cell of the library map) and `PackageAvailability` (the same cell, read
  * for the current space). ONE definition, like `PACKAGE_HOME_PROPERTIES`.
  */
+/** The verdict array of a package's access (`PUT …/access`): the one vocabulary the library entry and `availability` share. */
+const PACKAGE_ACCESS_ACTIONS = {
+  type: "array",
+  items: { type: "string", enum: ["set_axis", "choose_spaces"] },
+} as const;
+
 const PACKAGE_PLACEMENT_STATE_PROPERTIES = {
   via: {
     type: "string",
@@ -168,8 +185,9 @@ const PACKAGE_PLACEMENT_STATE_PROPERTIES = {
 /**
  * The `home_space_id` / `home_writable` / `home_deletable` / `home_shareable`
  * group, on every shape that carries a package's home (`AgentDetail`,
- * `OrgPackageItem`, `OrgPackageItemDetail`, `LibraryPackageList`,
- * `PackageHome`); `AgentListItem` carries `home_space_id` alone. ONE
+ * `OrgPackageItem`, `OrgPackageItemDetail`, `PackageHome`); `AgentListItem`
+ * carries `home_space_id` alone, and `LibraryPackageList` the group without
+ * `home_shareable`, which its `allowed_actions` (`choose_spaces`) already says. ONE
  * definition: the server computes all four in one place (`homeWireForCaller`),
  * and four hand-copied descriptions drifted the moment the contract changed.
  */
@@ -195,6 +213,8 @@ const PACKAGE_HOME_PROPERTIES = {
       "Whether THIS caller holds the package type's `share` in its home space — the exact predicate every act that widens the audience enforces: the share and the audience listing (`/shares`), plus the activation that has to create the placement first (`POST /api/spaces/{id}/packages` on a package this space does not yet hold). A withdrawal (`DELETE …/shares/{spaceId}`) accepts it too, or the target space's `deactivate` grant. Activating an ALREADY-placed package asks for no `share`. `share` decides who runs the package with whose credentials, so it is granted by the `admin` and `builder` presets and carried by no API key; a custom role may hold it without `write`, or `write` without it.",
   },
 } as const;
+
+const { home_shareable: _homeShareable, ...LIBRARY_HOME_PROPERTIES } = PACKAGE_HOME_PROPERTIES;
 
 const readablePackageSpaceIds = {
   type: "array",
@@ -262,6 +282,32 @@ export const ORG_SETTINGS_PROPERTIES = {
       "The role an organization member or guest holds by default in their own personal space, as a role reference: `{ preset_role }` (`admin`, `builder`, `operator`, `runner`, `viewer`) or `{ custom_role_id }` (the id of one of this organization's custom space roles, `srl_…`). Defaults to `{ preset_role: \"admin\" }`. On write, a custom id that is not a role of this organization answers `404 not_found`; while a custom role is named here it cannot be deleted (`409 role_in_use` with `org_default: true`). A member holds the role chosen (this default, or their own override) plus `agents:delete`, `skills:delete`, `integrations:delete` and `schedules:delete` short of `admin`, so the member can still remove what they already have. Below `admin` the member loses what the role withholds — e.g. without `agents:write` no create, edit or inline run (`403 inline_run_not_allowed_in_space`); a plain launch runs the published version (`404 no_published_version` without one) and an explicit draft launch requires write access in the package's home space (`403 draft_not_writable`). Existing schedules keep their previously authorized draft selectors. Owners and admins always hold `admin` in their own personal space. A guest takes this default too, always capped to `operator`: the permissions of the chosen role that `operator` also grants, plus the deletes above. A default broader than `operator` (`admin`, `builder`) gives a guest `operator`; a narrower one (`viewer`, `runner`) gives the guest that role as it is; a custom role gives the guest that role restricted to what `operator` grants. Restricting the default never gives a guest more. A member's or guest's own override (`PUT /api/orgs/{orgId}/members/{userId}/personal-space-role`) wins over this default. Computed on every request: changing it takes effect with no other write. Always present on read; optional on PATCH.",
   },
 };
+
+/** Generation settings stored for an agent at one level; `null`: none. */
+export const NULLABLE_GENERATION = {
+  oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
+} as const;
+
+/** Where a setting in force comes from: the space's own level, the organization's, or neither (`default`). */
+const IN_FORCE_SOURCE = {
+  type: "string",
+  enum: ["space", "organization", "default"],
+} as const;
+
+/**
+ * `in_force` of a space's settings: the value a run in the space
+ * starts from (`resolvePackageSettings`, the rule a run applies) and the level it comes from.
+ */
+export const inForce = (value: object, description: string) =>
+  ({
+    type: "object",
+    required: ["value", "source"],
+    description,
+    properties: { value, source: IN_FORCE_SOURCE },
+  }) as const;
+
+/** A run size stored at one level; `null`: none. */
+export const NULLABLE_RUN_SIZE = { type: ["string", "null"], enum: [...RUN_SIZES, null] } as const;
 
 /**
  * The two members of the per-space input layer, shared by the
@@ -912,7 +958,7 @@ export const schemas = {
     //     not reach — the column is data, renamed by a migration or not at all.
     required: [
       "packageId",
-      "generation_config",
+      "generation",
       "modelId",
       "proxyId",
       "run_size",
@@ -926,16 +972,13 @@ export const schemas = {
     properties: {
       object: { type: "string", enum: ["space_package"] },
       packageId: { type: "string", description: "Package ID from org catalog" },
-      generation_config: {
-        oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
-      },
+      generation: NULLABLE_GENERATION,
       modelId: { type: ["string", "null"], description: "Model override for this space" },
       proxyId: { type: ["string", "null"], description: "Proxy override for this space" },
       run_size: {
-        type: ["string", "null"],
-        enum: [...RUN_SIZES, null],
+        ...NULLABLE_RUN_SIZE,
         description:
-          "Run size chosen for the agent in this space: the memory and CPU its runs get. `null` runs the instance's default size.",
+          "Run size chosen for the agent in this space: the memory and CPU its runs get. `null` inherits the organization's size, else the default size.",
       },
       enabled: { type: "boolean" },
       installed_at: { type: "string", format: "date-time" },
@@ -1378,9 +1421,36 @@ export const schemas = {
             // The detail serializer always emits `schema` (falls back to an
             // empty object schema when the manifest declares no input wrapper),
             // on top of the two per-space layers the launch form needs.
-            required: ["schema"],
+            required: ["schema", "organization", "in_force"],
             properties: {
               schema: { type: "object", description: "Pure JSON Schema 2020-12 object" },
+              in_force: {
+                type: "object",
+                required: ["values", "sources"],
+                description:
+                  "The values a launch starts from: per field the space's value, else the organization's (`values` merged with `organization.values`), and the level each field comes from. A summary read omits the fields the space locked from `values`, as it does above.",
+                properties: {
+                  values: { type: "object", additionalProperties: true },
+                  sources: {
+                    type: "object",
+                    additionalProperties: { type: "string", enum: ["space", "organization"] },
+                  },
+                },
+              },
+              organization: {
+                type: "object",
+                required: ["values"],
+                description:
+                  "The organization's level of this agent's settings, which the space inherits field by field (`PATCH /api/org-packages/{scope}/{name}/settings`).",
+                properties: {
+                  values: {
+                    type: "object",
+                    additionalProperties: true,
+                    description:
+                      "Values the organization stores; a field absent from `values` above runs with this one. A summary read omits the fields the space locked, as it does from `values`.",
+                  },
+                },
+              },
               file_constraints: { $ref: "#/components/schemas/FileConstraintsMap" },
               ui_hints: { $ref: "#/components/schemas/UIHintsMap" },
               property_order: {
@@ -1392,7 +1462,7 @@ export const schemas = {
           },
         ],
         description:
-          "AFPS schema wrapper for the agent's parameters, plus the per-space stored values and field locks. Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of.",
+          "AFPS schema wrapper for the agent's parameters, plus the per-space stored values and field locks. Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`, else `organization.values`, per field) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of.",
       },
       output: {
         type: "object",
@@ -1728,6 +1798,7 @@ export const schemas = {
       "api_key_name",
       "schedule_name",
       "model_connection_label",
+      "run_size",
       "connections_used",
       "integrations_unbound",
       "package_ephemeral",
@@ -1884,11 +1955,11 @@ export const schemas = {
         additionalProperties: true,
       },
       generation: {
-        oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
+        ...NULLABLE_GENERATION,
         description: "Effective generation controls resolved and frozen when the run was created.",
       },
       generation_override: {
-        oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
+        ...NULLABLE_GENERATION,
         description: "Raw per-invocation generation layer, before agent defaults are applied.",
       },
       user_name: {
@@ -1912,6 +1983,11 @@ export const schemas = {
         type: ["string", "null"],
         description:
           "Name of the model connection the run was launched on (`modelCredentialId`), as it read at launch: a later rename does not change it, nor does the deletion of the connection (`modelCredentialId` then reads `null`). `null` for a built-in or aliased model and for a run launched before the label was recorded. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended.",
+      },
+      run_size: {
+        ...NULLABLE_RUN_SIZE,
+        description:
+          "The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. `null` for a run launched before the size was recorded.",
       },
       runner_name: {
         type: ["string", "null"],
@@ -2133,14 +2209,12 @@ export const schemas = {
         type: ["string", "null"],
         enum: [...scheduleDisabledReasonValues, null],
         description:
-          "The system act that disabled the schedule; `null` while `enabled` is true and when a write switched it off (`PATCH` with `enabled: false`). `actor_invalid`: a fire found its actor can no longer run agents in this space. `actor_left_org`: its member actor left or was removed from the organization. `connection_deleted`: a connection its `connection_overrides` named was deleted. On the schedule of the connection's owner, that emptied the integration's set, whose key is dropped — re-enabling resolves that integration through the rest of the cascade, so re-check `connection_overrides` first. On another actor's schedule the overrides keep the id: while the connection stays unreachable, re-enabling requires a new choice. It also marks a schedule of the connection's owner whose member pin, emptied by the delete and removed, alone named an integration's set. `connection_unshared`: a connection another actor owns, which its `connection_overrides` named, stopped being shared; the overrides keep the id: while the connection stays unreachable, re-enabling requires a new choice. `connection_set_unnamed`: a pin or an org default was removed, and nothing names an integration's set for its fire any more — or an imposed set (an admin pin, an enforced org default, or that enforcement) was removed while the schedule's own `connection_overrides` set strictly narrowed it (only connections of it, fewer than it holds, `[]` included), which added nothing under it and would bind fewer connections as written without it; re-enabling goes through the schedule write rule (the `POST`/`PATCH` of a schedule). `connection_choice_invalid`: a fire was refused over the schedule's own connection choice, one the schedule write refuses too — a set left to choose (`must_choose_connection`), or a `connection_overrides` set naming a connection its actor cannot reach (`override_connection_unavailable`), falling outside an admin pin closed to additions or an enforced org default (`override_outranked`), binding a floor plus additions above the per-integration cap (`connection_set_too_large`), binding a connection on an auth that serves none of the selected tools (`auth_serves_no_selected_tool`) or empty for an integration the agent requires (`required_integration_unbound`). The schedule stays disabled even when the cause is reverted elsewhere; re-enabling goes through that write rule, which judges the choice again. `package_removed`: the agent's placement in the space was withdrawn (`DELETE /api/packages/{scope}/{name}/shares/{spaceId}`, or a home move leaving the space); re-enabling it fails every fire until the agent is placed there again. Cleared by re-enabling.",
+          "The system act that disabled the schedule; `null` while `enabled` is true and when a write switched it off (`PATCH` with `enabled: false`). `actor_invalid`: a fire found its actor can no longer run agents in this space. `actor_left_org`: its member actor left or was removed from the organization. `connection_deleted`: a connection its `connection_overrides` named was deleted. On the schedule of the connection's owner, that emptied the integration's set, whose key is dropped — re-enabling resolves that integration through the rest of the cascade, so re-check `connection_overrides` first. On another actor's schedule the overrides keep the id: while the connection stays unreachable, re-enabling requires a new choice. It also marks a schedule of the connection's owner whose member pin, emptied by the delete and removed, alone named an integration's set. `connection_unshared`: a connection another actor owns, which its `connection_overrides` named, stopped being shared; the overrides keep the id: while the connection stays unreachable, re-enabling requires a new choice. `connection_out_of_client_reach`: the OAuth client that minted a connection the schedule names no longer reaches the space (`connection_unshared` stays the withdrawal of a share or a member's departure); the overrides keep the id, and re-enabling requires a new choice while the connection stays unreachable. `connection_set_unnamed`: a pin or an org default was removed, and nothing names an integration's set for its fire any more — or an imposed set (an admin pin, an enforced org default, or that enforcement) was removed while the schedule's own `connection_overrides` set strictly narrowed it (only connections of it, fewer than it holds, `[]` included), which added nothing under it and would bind fewer connections as written without it; re-enabling goes through the schedule write rule (the `POST`/`PATCH` of a schedule). `connection_choice_invalid`: a fire was refused over the schedule's own connection choice, one the schedule write refuses too — a set left to choose (`must_choose_connection`), or a `connection_overrides` set naming a connection its actor cannot reach (`override_connection_unavailable`), falling outside an admin pin closed to additions or an enforced org default (`override_outranked`), binding a floor plus additions above the per-integration cap (`connection_set_too_large`), binding a connection on an auth that serves none of the selected tools (`auth_serves_no_selected_tool`) or empty for an integration the agent requires (`required_integration_unbound`). The schedule stays disabled even when the cause is reverted elsewhere; re-enabling goes through that write rule, which judges the choice again. `package_removed`: the agent's placement in the space was withdrawn (`DELETE /api/packages/{scope}/{name}/shares/{spaceId}`, or a home move leaving the space); re-enabling it fails every fire until the agent is placed there again. Cleared by re-enabling.",
       },
       cron_expression: { type: "string" },
       timezone: { type: "string" },
       input: { type: ["object", "null"], additionalProperties: true },
-      generation_config_override: {
-        oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
-      },
+      generation_config_override: NULLABLE_GENERATION,
       model_id_override: { type: ["string", "null"] },
       proxy_id_override: { type: ["string", "null"] },
       version_override: { type: ["string", "null"] },
@@ -2836,7 +2910,7 @@ export const schemas = {
       can_add_connection: {
         type: "boolean",
         description:
-          "Whether the caller may create a connection for this integration: holds `integrations:connect`, and either holds `integrations:configure` or the space does not block member connections.",
+          "Whether the caller may create a connection for this integration: holds `integrations:connect`, and member connections are blocked at no level the caller does not lift (`integrations:configure` lifts the space's block, `org-integrations:configure` on a user credential unconfined to spaces the organization's).",
       },
       candidates: {
         type: "array",
@@ -3518,9 +3592,8 @@ export const schemas = {
         "home_space_id",
         "home_writable",
         "home_deletable",
-        "home_shareable",
         "access",
-        "org_offerable",
+        "allowed_actions",
         "active_by_default",
         "placements",
         "activation",
@@ -3543,16 +3616,16 @@ export const schemas = {
           description:
             "Description from the package draft manifest; empty string when not provided.",
         },
-        ...PACKAGE_HOME_PROPERTIES,
+        ...LIBRARY_HOME_PROPERTIES,
         access: {
           $ref: "#/components/schemas/ReachAccess",
           description:
-            "The package's whole access, as `PUT /api/packages/{scope}/{name}/access` takes it. Its two axes are the offer to the organization (both false: no offer); an offer PLACES and ACTIVATES the package in every space it reaches that holds no `space_packages` row of its own (a row always wins; `enabled = false` keeps it off). `space_ids` are the team spaces it is placed in one by one outside its home, those that route lets the caller name (a credential bound to a set of spaces names its whole set); always empty for a system package.",
+            "The package's whole access, as `PUT /api/packages/{scope}/{name}/access` takes it. Its team axis is the offer to the organization (`all_team_spaces` false: no offer); an offer PLACES and ACTIVATES the package in every team space it reaches that holds no `space_packages` row of its own (a row always wins; `enabled = false` keeps it off). `space_ids` are the team spaces it is placed in one by one outside its home, those that route lets the caller name (a credential bound to a set of spaces names its whole set); always empty for a system package.",
         },
-        org_offerable: {
-          type: "boolean",
+        allowed_actions: {
+          ...PACKAGE_ACCESS_ACTIONS,
           description:
-            "Whether THIS caller may change the offer's axes through `PUT /api/packages/{scope}/{name}/access`: an owner or admin user credential unconfined to spaces whose scope ceiling leaves the type's `share`, and for a package homed in a space the type's `share` permission in that home. Turning an axis on also requires a published version for a homed package, which this flag does not judge once an offer exists: with an offer and nothing published, only a narrowing passes (a widening is `409 package_has_no_version`). The route stays the authority; this is its verdict served in advance.",
+            "What THIS caller may change through `PUT /api/packages/{scope}/{name}/access`. `set_axis`: the offer's team axis (`all_team_spaces`), for an owner or admin user credential unconfined to spaces whose scope ceiling leaves the type's `share`, and for a package homed in a space the type's `share` permission in that home; turning it on also requires a published version for a homed package, which this verdict does not judge once an offer exists (with an offer and nothing published, only a narrowing passes, a widening is `409 package_has_no_version`). `choose_spaces`: the team spaces chosen one by one (`space_ids`), for a holder of the type's `share` permission in the home. The route stays the authority; this is its verdict served in advance.",
         },
         active_by_default: {
           type: "boolean",
@@ -3562,7 +3635,7 @@ export const schemas = {
         activation: {
           type: "array",
           description:
-            "What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_offered` — `activate` only, in a personal space: the package is not the space's own, is not offered to the organization and is not on by the deployment's default, so a personal space cannot switch it on (an organization owner or admin can offer it); `not_shareable` — it is not placed there and its home grants the caller no `<type>:share`, which the activation needs to create the placement; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance.",
+            "What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_shareable` — it is not placed there and its home grants the caller no `<type>:share`, which the activation needs to create the placement; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance.",
           items: {
             type: "object",
             required: ["spaceId", "activate", "deactivate"],
@@ -3570,7 +3643,7 @@ export const schemas = {
               spaceId: { type: "string" },
               activate: {
                 type: "string",
-                enum: ["allowed", "not_offered", "not_shareable", "forbidden"],
+                enum: ["allowed", "not_shareable", "forbidden"],
               },
               deactivate: {
                 type: "string",
@@ -3594,17 +3667,17 @@ export const schemas = {
     type: "object",
     description:
       "What the library says about one package in the current space: the placement of that space (`PackagePlacement` without `space_id`) and the package's offer fields. A projection of `GET /api/spaces/{id}/library`, never a second computation, carried by the detail of every package type (`getIntegration`, `getAgentPackage`, `getSkill`, `getIntegrationPackage`).",
-    required: ["via", "state", "shared_by", "access", "org_offerable", "active_by_default"],
+    required: ["via", "state", "shared_by", "access", "allowed_actions", "active_by_default"],
     properties: {
       ...PACKAGE_PLACEMENT_STATE_PROPERTIES,
       access: {
         $ref: "#/components/schemas/ReachAccess",
         description: "The package's whole access (`access` of the library entry).",
       },
-      org_offerable: {
-        type: "boolean",
+      allowed_actions: {
+        ...PACKAGE_ACCESS_ACTIONS,
         description:
-          "Whether THIS caller may offer it or withdraw the offer (`org_offerable` of the library entry).",
+          "What THIS caller may change through `PUT …/access` (`allowed_actions` of the library entry).",
       },
       active_by_default: {
         type: "boolean",
@@ -3660,29 +3733,58 @@ export const schemas = {
       },
     },
   },
-  ReachAccess: reachAccessSchema(REACH_ACCESS_TEXT),
-  TeamReachAccess: teamReachAccessSchema({
+  ReachAccess: REACH_ACCESS,
+  ConnectionAudience: {
+    type: "object",
     description:
-      "The complete access of a connection: the team axis and the team spaces it is shared with one by one. A connection has no personal axis. `PUT …/access` takes and answers exactly this; every field is required. `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids` otherwise).",
-    all_team_spaces: "Whether the connection is shared with every team space, present and future.",
-    space_ids:
-      "The team spaces shared one by one (`spc_…`): unique (a repeat is a 400), empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A share the credential cannot name is not listed in a read, and is kept by a write while the team axis stays off.",
-  }),
-  PackageAccess: (() => {
-    const access = reachAccessSchema({
-      ...REACH_ACCESS_TEXT,
-      description:
-        "The access of a package to its organization as it stands after `PUT …/access`: the `ReachAccess` fields and the activation `warnings`.",
-    });
-    return {
-      ...access,
-      required: [...access.required, "warnings"],
-      properties: {
-        ...access.properties,
-        warnings: activationWarningsSchema.properties.warnings,
+      "Who a connection reaches, for its owner: each team space the owner may share it into or already shares it into (and, when the owner may turn `all_team_spaces` on, every team space its minting OAuth client reaches), with how many people reach it besides the owner. A space names, in that space alone, the people `GET /api/spaces/{id}/members` would show the owner there (`space-members:read` for an explicit member, `members:read` on top for an implicit one): nothing ties a person of one space to a person of another, so a total over several spaces is exact only when every person is named or one space is reached. Spaces the credential may not name are left out.",
+    required: ["object", "spaces"],
+    properties: {
+      object: { type: "string", enum: ["connection_audience"] },
+      spaces: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["id", "open", "member_count", "people"],
+          properties: {
+            id: { type: "string", description: "The team space (`spc_…`)." },
+            open: {
+              type: "boolean",
+              description:
+                "Every member of the organization reaches the space (`visibility: open`), present and future.",
+            },
+            member_count: {
+              type: "integer",
+              description:
+                "How many people reach the space besides the owner today; an open space counts every member of the organization.",
+            },
+            people: {
+              type: "array",
+              description: "Those of them the owner may see in this space.",
+              items: {
+                type: "object",
+                required: ["id", "name"],
+                properties: {
+                  id: { type: "string", description: "The user id." },
+                  name: { type: "string", description: "Name, else e-mail." },
+                },
+              },
+            },
+          },
+        },
       },
-    };
-  })(),
+    },
+  },
+  PackageAccess: {
+    ...REACH_ACCESS,
+    description:
+      "The access of a package to its organization as it stands after `PUT …/access`: the `ReachAccess` fields and the activation `warnings`.",
+    required: [...REACH_ACCESS.required, "warnings"],
+    properties: {
+      ...REACH_ACCESS.properties,
+      warnings: activationWarningsSchema.properties.warnings,
+    },
+  },
   PackageHome: {
     type: "object",
     description:

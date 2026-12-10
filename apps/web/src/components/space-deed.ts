@@ -2,100 +2,90 @@
 
 /**
  * A deed that acts in one space (an Actions menu entry, a page button). With a space selected it
- * acts there under its own label. In « Tous les espaces » it asks which space: one possible space
- * is one click labelled « X dans {space} », several open the menu of them (`SpaceChoiceSubmenu`,
- * `SpaceChoiceDropdown`) labelled « X dans… », none hides it.
+ * acts there. In « Tous les espaces » it acts in the page's space (`usePageSpace`), greyed with its
+ * reason until the reader has one.
  */
 
-import type { TFunction } from "i18next";
 import type { MenuAction, SpaceChoiceMenu } from "../lib/menu-action";
-import { spaceLabel } from "../lib/space-label";
+import { usePageSpace } from "../hooks/use-page-space";
+import { usePageSpaceReason } from "../hooks/use-role-refusal";
 import type { useSpaceAction } from "../hooks/use-space-action";
 
 type ChoiceSpace = SpaceChoiceMenu["spaces"][number];
 
-/** How a deed names its space in the mode: `menu` (« X dans… ») and `one(space)` (« X dans {space} »). */
-export interface SpaceDeedLabels {
-  menu: string;
-  one: (space: ChoiceSpace) => string;
-}
-
-/** The labels of `menuKey` (« X dans… ») and `oneKey` (« X dans {{space}} »), both in `common`. */
-export function spaceDeedLabels(t: TFunction, menuKey: string, oneKey: string): SpaceDeedLabels {
-  return {
-    menu: t(menuKey, { ns: "common" }),
-    one: (space) => t(oneKey, { ns: "common", space: spaceLabel(space, t) }),
-  };
-}
-
 export interface SpaceDeed {
   /** Whether the entry shows at all. */
   offered: boolean;
-  /** The deed, its space known (the working one, or the only one). */
+  /** The deed, its space known (the working one, the page's, or the only one). */
   onSelect?: () => void;
   /** The spaces to choose among: the entry opens their menu instead of acting. */
   inSpaces?: SpaceChoiceMenu;
   /** In the mode, replaces the entry's own label: it names its space, or asks it. */
   label?: string;
-  /** Shown, not available now (an act already in flight, runs still going). */
+  /** Shown, not available now (an act already in flight, no space chosen yet). */
   disabled?: boolean;
+  /** Why it is not available in the page's space. */
+  reason?: string;
 }
 
 /** `useSpaceAction`'s verdict as a deed: `act` performed in the space the action enters. */
 export function deedOfAction(
   action: ReturnType<typeof useSpaceAction>,
-  labels: SpaceDeedLabels,
   act: () => void,
 ): SpaceDeed {
-  const inSpaces = action.choose(labels.menu, act);
   return {
     offered: action.offered,
+    disabled: !action.ready,
+    reason: action.reason,
     onSelect: () => action.run(act),
-    inSpaces,
-    label: !action.on
-      ? undefined
-      : inSpaces
-        ? labels.menu
-        : action.target
-          ? labels.one(action.target)
-          : undefined,
   };
 }
 
 /**
- * A deed acting on a named space without entering it, among `spaces`: with a space selected
- * (`on` false) the working space, the one `spaces` holds then; in the mode one click naming it, or
- * the menu of them with several.
+ * A deed acting on a named space without entering it, among `spaces`: the page's, in the mode.
+ * `permissions`, all of which `spaces` were drawn on: a page's space lacking one, and holding the
+ * deed's object when `among` (the spaces holding it) is given, is refused by the role, and its
+ * reason names the first missing; any other cause keeps « Indisponible dans … ».
  */
-export function deedInSpaces(
-  on: boolean,
+export function usePageSpaceDeed(
   spaces: readonly ChoiceSpace[],
-  labels: SpaceDeedLabels,
   act: (spaceId: string) => void,
+  permissions: readonly string[],
+  among?: readonly string[],
 ): SpaceDeed {
-  const [only] = spaces;
-  if (!only) return { offered: false };
-  if (spaces.length === 1) {
-    return {
-      offered: true,
-      label: on ? labels.one(only) : undefined,
-      onSelect: () => act(only.id),
-    };
+  const page = usePageSpace();
+  const target = spaces.find((space) => space.id === page.spaceId);
+  const permission = permissions.find((needed) => !page.space?.permissions.includes(needed));
+  const reason = usePageSpaceReason(
+    page,
+    page.on && spaces.length > 0 && !target,
+    permission ? { permission } : undefined,
+    among,
+  );
+  if (!page.on) {
+    const [only] = spaces;
+    return only ? { offered: true, onSelect: () => act(only.id) } : { offered: false };
   }
+  if (spaces.length === 0) return { offered: false };
   return {
     offered: true,
-    label: labels.menu,
-    inSpaces: { label: labels.menu, spaces, onPick: act },
+    disabled: !target,
+    reason,
+    onSelect: target ? () => act(target.id) : undefined,
   };
 }
 
 /** The fields of a menu entry its deed decides; `label` only when the deed names or asks its space. */
-export function deedEntry(
-  deed: SpaceDeed | undefined,
-): Pick<MenuAction, "hidden" | "disabled" | "onSelect" | "inSpaces"> & { label?: string } {
+export function deedEntry(deed: SpaceDeed | undefined): Pick<
+  MenuAction,
+  "hidden" | "disabled" | "reason" | "onSelect" | "inSpaces"
+> & {
+  label?: string;
+} {
   return {
     hidden: !deed?.offered,
     disabled: deed?.disabled,
+    reason: deed?.reason,
     onSelect: deed?.onSelect,
     inSpaces: deed?.inSpaces,
     ...(deed?.label ? { label: deed.label } : {}),

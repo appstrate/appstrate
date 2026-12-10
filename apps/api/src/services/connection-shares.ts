@@ -14,7 +14,6 @@ import {
   integrationConnectionShares as shares,
   integrationConnections as c,
   organizationMembers,
-  spaces,
   type IntegrationConnectionRow as ConnectionRow,
 } from "@appstrate/db/schema";
 import type { OrgRole } from "@appstrate/core/permissions";
@@ -46,18 +45,20 @@ import {
   lockMintingClient,
   lockMintingClientThenSpaces,
 } from "./integration-connections.ts";
-import { isUserConnectionCreationBlocked } from "./integration-connection-resolver.ts";
+import { userConnectionsBlockedBy } from "./package-settings.ts";
 import {
+  assertAccessSpaceIds,
   keepUnnameable,
+  loadReachSpaces,
   normalizeAccess,
   reachDiff,
   sameAccess,
   spaceCoveredByAxis,
-  type TeamReachAccess,
+  type ReachAccess,
 } from "./space-reach.ts";
 import { recordAudit, recordAuditFromContext } from "./audit.ts";
 
-interface EditInput {
+export interface EditInput {
   connectionId: string;
   /** The integration the route names; `null` on the account surface, which names none. */
   integrationId: string | null;
@@ -72,7 +73,7 @@ interface ShareInput extends EditInput {
  * The row as the caller reaches it: from a space, the owner's row reaching it or any row a
  * governor there may edit; from the account surface, its own row inside the credential's binding.
  */
-function visibleTo(input: EditInput): SQL {
+export function visibleTo(input: EditInput): SQL {
   const { caller, connectionId, integrationId } = input;
   const here = caller.spaceId;
   const actor = caller.principal.actor;
@@ -150,9 +151,9 @@ function assertAdmittedTarget(caller: ConnectionCaller, spaceId: string): void {
 }
 
 /**
- * Why the caller may not share into `spaceId` (`integrations:connect` there, and the space not
- * blocking personal connections of the integration unless the caller configures it), or `null`.
- * Read on `db`: the target's permissions and gate resolve outside the transaction.
+ * Why the caller may not share into `spaceId` (`integrations:connect` there, and personal
+ * connections of the integration not blocked there at a level the caller does not lift), or
+ * `null`. Read on `db`: the target's permissions and gate resolve outside the transaction.
  */
 async function shareRefusal(
   caller: ConnectionCaller,
@@ -164,15 +165,19 @@ async function shareRefusal(
   if (!permissions.has("integrations:connect")) {
     return forbidden(`Sharing into space '${spaceId}' requires integrations:connect there`);
   }
-  if (
-    !permissions.has("integrations:configure") &&
-    (await isUserConnectionCreationBlocked(spaceId, integrationId))
-  ) {
+  const blockedBy = await userConnectionsBlockedBy(spaceId, integrationId, {
+    space: permissions.has("integrations:configure"),
+    organization: caller.liftsOrgBlock(permissions),
+  });
+  if (blockedBy) {
     return new ApiError({
       status: 403,
       code: "connection_blocked_by_admin",
       title: "Connection Blocked by Admin",
-      detail: `Personal connections to '${integrationId}' are disabled in space '${spaceId}': only a principal with integrations:configure there may share one into it.`,
+      detail:
+        blockedBy === "space"
+          ? `Personal connections to '${integrationId}' are disabled in space '${spaceId}': only a principal with integrations:configure there may share one into it.`
+          : `Personal connections to '${integrationId}' are disabled by the organization in every space: only a principal with org-integrations:configure may share one into space '${spaceId}'.`,
     });
   }
   return null;
@@ -352,8 +357,8 @@ export interface ConnectionAccessChange {
   orgId: string;
   /** The connection's own space, `null` for an org-scoped row: where the change is recorded. */
   homeSpaceId: string | null;
-  before: TeamReachAccess;
-  after: TeamReachAccess;
+  before: ReachAccess;
+  after: ReachAccess;
   /** False when the access was already as asked: nothing was written. */
   changed: boolean;
   /** Spaces the connection stopped serving, and those it began to serve. */
@@ -377,7 +382,7 @@ function difference(a: readonly string[], b: readonly string[]): string[] {
  * ({@link forgetConnectionsInSpaces}). With the flag off, a share the credential cannot name stays.
  */
 export async function setConnectionAccess(
-  input: EditInput & { access: TeamReachAccess },
+  input: EditInput & { access: ReachAccess },
 ): Promise<ConnectionAccessChange> {
   const { caller, connectionId } = input;
   const requested = normalizeAccess(input.access);
@@ -392,12 +397,19 @@ export async function setConnectionAccess(
     .where(visibleTo(input))
     .limit(1);
   if (!read) throw connectionNotFound(connectionId);
+  // The spaces named, checked as every door of an access checks its `space_ids`: one the credential
+  // cannot name is answered as one that does not exist, a personal space is a 400 (the connection
+  // never enters one).
+  assertAccessSpaceIds(requested.spaceIds, {
+    spaces: await loadReachSpaces(read.orgId, db),
+    homeSpaceId: null,
+    canName: caller.admitsSpace,
+  });
   // Judged outside the transaction, on `db`, for every space named: which of them the change adds
   // is known only under the row lock, where a concurrent withdrawal may have turned a kept share
   // into an added one.
   const refusals = new Map<string, ApiError | null>();
   for (const spaceId of requested.spaceIds) {
-    assertAdmittedTarget(caller, spaceId);
     refusals.set(spaceId, await shareRefusal(caller, read.orgId, read.integrationId, spaceId));
   }
 
@@ -416,23 +428,6 @@ export async function setConnectionAccess(
       ...(await allTeamSpaceIds(tx, { id: connectionId, orgId: read.orgId })),
     ];
     await lockGovernanceBeforeRow(tx, { id: connectionId, ...read }, mayLeave);
-    // Every space named is a team space of the connection's organization.
-    if (requested.spaceIds.length > 0) {
-      const found = await tx
-        .select({ id: spaces.id })
-        .from(spaces)
-        .where(
-          and(
-            inArray(spaces.id, requested.spaceIds),
-            eq(spaces.orgId, read.orgId),
-            sql`${spaces.ownerUserId} IS NULL`,
-          ),
-        );
-      const missing = requested.spaceIds.find((id) => !found.some((space) => space.id === id));
-      if (missing !== undefined) {
-        throw invalidShareTarget(`'${missing}' is not a team space of this organization`);
-      }
-    }
     for (const spaceId of requested.spaceIds) {
       await assertConnectionShareable(tx, connectionId, spaceId);
     }
@@ -549,8 +544,8 @@ interface ShareTargetSpace {
 /**
  * Per row the caller may share (`share` action), the spaces it may be shared into: those the
  * caller sees holding `integrations:connect` (within what its credential may name) that
- * the row reaches and that do not block its integration's personal connections, unless the caller
- * also configures them there. One listing and one query per org, never one per row or space.
+ * the row reaches and that do not block its integration's personal connections at a level the
+ * caller does not lift. One listing and one query per org, never one per row or space.
  */
 export async function shareableSpaces(
   caller: ConnectionCaller,
@@ -585,6 +580,8 @@ export async function shareableSpaces(
                 .filter((space) => space.permissions.has("integrations:configure"))
                 .map((space) => space.id),
             ),
+            // The org half is the same in every space of the organization.
+            configuresOrg: targets.some((space) => caller.liftsOrgBlock(space.permissions)),
           }),
         })
         .from(c)

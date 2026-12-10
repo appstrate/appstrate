@@ -244,7 +244,7 @@ export function buildServerInstructions(
 `
     : "";
   const integrationListing = listsIntegrations
-    ? ` \`GET /api/integrations\` lists every integration with an \`active\` flag (activated for this space) and \`block_user_connections\`; use it to tell tiers 2 and 3 apart.`
+    ? ` \`GET /api/integrations\` lists every integration with an \`active\` flag (activated for this space), \`user_connections_blocked\` (whether you may connect your own account here), \`block_user_connections\` (the space's own block) and \`organization.block_user_connections\` (the organization's, which holds in every space); use it to tell tiers 2 and 3 apart.`
     : "";
   // Everything about launching a run — intro sentences, run bullets, readiness
   // and connect guidance — is absent together for a caller who cannot launch.
@@ -268,7 +268,7 @@ export function buildServerInstructions(
     : "<the error's auth_key>";
   const teamLaunches = inlineSpaces?.filter((space) => !space.personal);
   const missingConnectionChoice = teamLaunches?.length
-    ? ` For an inline run in the personal space, on \`not_connected\`, with or without a \`connect_url\`, first check \`get_me\` in these team spaces with launch permission: ${teamLaunches.map((space) => space.id).join(", ")}. If a connection is usable there, name that space alongside connecting one's own and wait for the user's choice.`
+    ? ` For an inline run in the personal space, on \`not_connected\`, with or without a \`connect_url\`, first check \`get_me\` in these team spaces with launch permission: ${teamLaunches.map((space) => space.id).join(", ")}. In the personal space you have what your teams use (integrations, skills, agents, OAuth clients), never their connections. If a connection is usable there, name that space alongside connecting one's own and wait for the user's choice.`
     : "";
   const connectFlow = connects
     ? ` For a \`not_connected\`, \`needs_reconnection\` or \`auth_key_mismatch\` item without a link, offer to connect or reconnect. For a \`needs_reconnection\` item with a \`remedy\`, the account cannot be identified: its connection_id is diagnostic. Follow \`rebind_by_admin\` or \`rebind_by_schedule_owner\` by naming who must change the binding. With \`new_connection\`, offer another available connection or creation if permitted; bind the selected ID explicitly. Existing shares, pins and schedules still use the original ID. Wait for the user to choose that remedy. Only after they choose it, CALL \`invoke_operation\` with \`operation_id: "initiateIntegrationConnect"\`, \`path_params: { packageId: "<id>", authKey: "${authKeySource}" }\` and \`body: { scopes: <the error's required_scopes, verbatim, when it carries them>, connection_id: <the error's connection_id, for an owned needs_reconnection item without a remedy only — the existing connection is then reconnected in place instead of duplicated, with no scopes> }\`. Forwarding \`required_scopes\` is what makes the consent cover the scopes the run needs instead of re-granting the same insufficient set. This op is auth-type-agnostic — it works for every auth (oauth2, api_key, basic, mtls, custom), so you never inspect the auth type yourself — and its result is what carries the \`connect_url\`; without that call there is none, so never promise a connect link you did not just obtain this turn.`
@@ -378,7 +378,7 @@ function orgWideSpaceContext(
   4. For an act step 3 does not name (never for one it names, whatever space the conversation was opened in): the space your context designates (for the chat, the space the conversation was opened in); with none, omit the argument so the server can list the spaces to ask the user about. A space is not designated because the request would work there.
   5. A credential with no personal space (API key, end-user, delegated credential) uses its own space; when several are reachable and nothing designates one, call without the argument and ask the user which of the spaces the server lists.
 - When the space this order gives cannot serve the request, STOP: make no further call that changes anything or acts elsewhere (no activation, no offer, no connect flow, no run in another space). Reply with the reason and every option below that applies, and wait: only the user's answer in a later message chooses one. Naming an integration in the request is not that answer. Offer another space only when your role there allows the act (the \`space_id\` schema gives your role in each; \`granted_in\` and \`active_in_spaces\` list them).${inlineSpaces.length ? ` For every inline-run alternative below, the ONLY spaces with launch permission are: ${inlineSpaces.map((space) => space.id).join(", ")}. A reachable connection or active integration in any other space does not authorize a run there. Check the integration and connection only in eligible spaces; pass their space_id to search or get_me.` : ""}
-  (a) The integration is off there (\`active: false\`, \`integration_not_active\`). Options: activating it there (\`activatePackage\`: path \`id\` naming that space, when your role allows; a personal space switches on only what is its own, offered to it by the organization or on by the platform's default, and refuses anything else with \`personal_space_takes_offers_only\`: then an organization owner or admin must offer it first); using it in a named space where it is active and the requested action is allowed; for an organization owner or admin, offering it to the organization (from chat, the organization catalog; otherwise \`setPackageAccess\` with an unconfined credential), which activates it in every space the offer reaches that has no row of its own on two axes (\`all_personal_spaces\`: every member's personal space; \`all_team_spaces\`: every team space): a space's own switched-off row still wins, and no connection becomes reachable by it. Offering an agent answers \`warnings\` naming the integrations it declares that are not offered as widely: offer those too.
+  (a) The integration is off there (\`active: false\`, \`integration_not_active\`). Options: activating it there (\`activatePackage\`: path \`id\` naming that space, when your role allows; in your personal space you have what your teams use, so it is on there when a team where you may run agents has it active, and a team space asks the role it asks); using it in a named space where it is active and the requested action is allowed; for an organization owner or admin, offering it to the organization (from chat, the organization catalog; otherwise \`setPackageAccess\` with an unconfined credential), which activates it in every team space (\`all_team_spaces\`) that has no row of its own, and so, derived, in the personal space of whoever may run agents in one: a space's own switched-off row still wins, and no connection becomes reachable by it. Offering an agent answers \`warnings\` naming the integrations it declares that are not offered as widely: offer those too.
   (b) The connection needed is missing or not reachable there (a colleague's connection shared with team spaces only never reaches a personal space). Options, both to state: using it in a named team space that allows the requested action (verify the connection there with \`get_me\` or \`search\`); connecting one's own.${proxySpaces.length ? ` For a direct call, when the personal search returns the integration in \`not_ready\` with \`not_connected\`, even with a link, search for its tool before replying in these team spaces allowing \`call_integration_tool\`: ${proxyTeams.map((space) => space.id).join(", ") || "none"}. Name a team whose search returns the tool alongside connecting one's own; call the tool only after the user chooses.` : ""} Never suggest sharing a member's account for a need that is only the caller's own.
   (c) Your role there does not allow the act (\`not_granted\`, 403 \`inline_run_not_allowed_in_space\`): ${NO_FALLBACK_HINT}
   To launch an existing agent, use a space where it is active (\`agent_not_active_in_space\`, \`active_in_spaces\`). Activating an agent, or sharing it into a team space so that it lands ON, refuses nothing: the response's \`warnings[]\` names each declared integration inactive in that space, and a \`required: true\` one will refuse its launch there — offer to activate it, with the user's agreement.
@@ -559,8 +559,8 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
   // could not pass for anyone.
   //
   // The org resolved by the pipeline is the one used, never the `:org` path
-  // param: the handler's own guard is what rejects a mismatch, and resolving
-  // the caller's own space here leaves that answer unchanged.
+  // param (the space URL binds a credential carrying none to its own,
+  // `confineToEndpointSpace`): the handler's own guard rejects a mismatch.
   const enterSpace = async (c: Context<McpEnv>, next: () => Promise<void>) => {
     // A live REST header: ignoring it would silently widen a connection meant
     // to be confined, so it is refused, as an undeclared tool argument is.
@@ -581,8 +581,6 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       if (new Set(pinned).size > 1) {
         throw forbidden("The space in the URL is not the credential's space");
       }
-      // The pin confines every door of the request, not only its dispatches.
-      c.set("endpointSpaceId", pinned[0]!);
       await enterSpaceById(c, pinned[0]!, orgId);
       return next();
     }
@@ -656,7 +654,8 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
     // `c.get("orgId")`: for a Bearer caller it was pinned from the token's MCP
     // audience (and the audience check already rejected a token for a
     // different org or space on this path); for an API-key/session caller it comes from
-    // the key / X-Org-Id, NOT the URL. Require the resolved org to equal the
+    // the key / X-Org-Id, or on the space URL from that URL for a credential carrying no org
+    // (`confineToEndpointSpace`). Require the resolved org to equal the
     // `:org` path param so an API-key caller cannot reach a DIFFERENT org's
     // endpoint than the one its key authorises, and as defence in depth for
     // Bearer. Org membership itself was already enforced by org-context.
@@ -695,7 +694,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       : (request) =>
           dispatchInProcess(request, {
             spaceId: scope.spaceId,
-            endpoint: orgSpaces === undefined,
+            ...(orgSpaces === undefined ? { endpoint: { orgId: org } } : {}),
           });
     // The caller identity + space scope for tools that call a service directly (the
     // file resource provider). Resolved the same way the in-process

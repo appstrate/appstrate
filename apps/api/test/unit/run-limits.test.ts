@@ -8,6 +8,7 @@ import {
   getInlineRunLimits,
   assertRunSizeAllowed,
   describeRunSizes,
+  effectiveRunSize,
   isRunSizeAllowed,
   resolveAgentResources,
   resolveRunTimeout,
@@ -244,59 +245,56 @@ describe("assertRunSizeAllowed", () => {
 
 describe("describeRunSizes", () => {
   it("lists every size, smallest first, with its allocation and the ceiling's verdict", () => {
-    expect(describeRunSizes(null, undefined, { max_run_size: "m" })).toEqual({
-      run_size: null,
-      effective_size: "m",
+    expect(describeRunSizes(undefined, { max_run_size: "m" })).toEqual({
       default_size: DEFAULT_RUN_SIZE,
       applied: false,
       sizes: [
-        { size: "s", memory_mb: 1024, cpu: 1, allowed: true },
-        { size: "m", memory_mb: 2048, cpu: 2, allowed: true },
-        { size: "l", memory_mb: 4096, cpu: 2, allowed: false },
-        { size: "xl", memory_mb: 8192, cpu: 4, allowed: false },
+        { size: "s", memory_mb: 1024, cpu: 1, allowed: true, held_size: "s" },
+        { size: "m", memory_mb: 2048, cpu: 2, allowed: true, held_size: "m" },
+        { size: "l", memory_mb: 4096, cpu: 2, allowed: false, held_size: "m" },
+        { size: "xl", memory_mb: 8192, cpu: 4, allowed: false, held_size: "m" },
       ],
     });
   });
 
-  it("reports the stored size as the effective one when the ceiling allows it", () => {
-    const described = describeRunSizes("xl", undefined, { max_run_size: "xl" });
-    expect(described.run_size).toBe("xl");
-    expect(described.effective_size).toBe("xl");
-  });
-
-  it("keeps a stored size above the ceiling and reports the ceiling as effective", () => {
-    const described = describeRunSizes("xl", undefined, { max_run_size: "l" });
-    expect(described.run_size).toBe("xl");
-    expect(described.effective_size).toBe("l");
-  });
-
   it("reports the default held under a ceiling below it", () => {
-    const described = describeRunSizes(null, undefined, { max_run_size: "s" });
-    expect(described.default_size).toBe("s");
-    expect(described.effective_size).toBe("s");
+    expect(describeRunSizes(undefined, { max_run_size: "s" }).default_size).toBe("s");
   });
 
   it("is applied only when the backend declares agent resource semantics", () => {
-    expect(describeRunSizes(null, undefined, { max_run_size: "m" }).applied).toBe(false);
-    expect(describeRunSizes(null, { semantics: "limits" }, { max_run_size: "m" }).applied).toBe(
-      true,
-    );
+    expect(describeRunSizes(undefined, { max_run_size: "m" }).applied).toBe(false);
+    expect(describeRunSizes({ semantics: "limits" }, { max_run_size: "m" }).applied).toBe(true);
   });
 
   it("lists the CPU a run gets on a backend with a lower CPU ceiling", () => {
     const described = describeRunSizes(
-      null,
       { semantics: "sizing", maxAgentCpu: 3 },
       { max_run_size: "xl" },
     );
     expect(described.sizes.map((s) => s.cpu)).toEqual([1, 2, 2, 3]);
   });
+});
 
-  it("agrees with resolveAgentResources on the effective size", () => {
+describe("effectiveRunSize", () => {
+  it("is the size in force when the ceiling allows it", () => {
+    expect(effectiveRunSize("xl", { max_run_size: "xl" })).toBe("xl");
+  });
+
+  it("is the ceiling for a size in force above it", () => {
+    expect(effectiveRunSize("xl", { max_run_size: "l" })).toBe("l");
+  });
+
+  it("is the default, held under a ceiling below it, when none is set", () => {
+    expect(effectiveRunSize(null, { max_run_size: "s" })).toBe("s");
+  });
+
+  it("agrees with resolveAgentResources on the allocation", () => {
     for (const max of RUN_SIZES) {
       for (const configured of [null, ...RUN_SIZES]) {
-        const described = describeRunSizes(configured, undefined, { max_run_size: max });
-        const entry = described.sizes.find((s) => s.size === described.effective_size);
+        const described = describeRunSizes(undefined, { max_run_size: max });
+        const entry = described.sizes.find(
+          (s) => s.size === effectiveRunSize(configured, { max_run_size: max }),
+        );
         expect({ memoryMb: entry?.memory_mb, cpu: entry?.cpu }).toEqual(
           resolveAgentResources(configured, { max_run_size: max }).effective,
         );

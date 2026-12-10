@@ -21,7 +21,6 @@ function client(ref: string, over: ClientOverrides = {}): IntegrationClient {
 /** A client reaching every space of the organization. */
 const everywhere = (ref: string, over: ClientOverrides = {}) =>
   client(ref, {
-    all_personal_spaces: true,
     all_team_spaces: true,
     createdAt: "2026-01-02T00:00:00.000Z",
     ...over,

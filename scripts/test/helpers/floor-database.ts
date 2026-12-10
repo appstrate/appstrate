@@ -108,6 +108,11 @@ export async function migrateEmbedded(dataDir: string, through: string): Promise
   );
 }
 
+/** Migrate the embedded `dataDir` through the whole chain: what today's code reads. */
+export function migrateEmbeddedToHead(dataDir: string): Promise<void> {
+  return inspectDataDir(dataDir, (pg) => applyCorePGliteMigrations(CORE_MIGRATIONS_FOLDER, pg));
+}
+
 /** Migrate the PostgreSQL database at `url` through `through` as the boot does (drizzle's migrator). */
 export async function migratePostgres(url: string, through: string): Promise<void> {
   const db = drizzle({ connection: { url, max: 1, onnotice: () => {} } });

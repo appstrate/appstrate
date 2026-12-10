@@ -20,7 +20,8 @@ import {
   computeHasUnpublishedChanges,
 } from "../services/package-versions.ts";
 import { getLastRun, getRunningRunsForPackage } from "../services/state/runs.ts";
-import { getSpacePackageSettings, isPackageActiveHere } from "../services/space-packages.ts";
+import { isPackageActiveHere } from "../services/space-packages.ts";
+import { inputInForce, readSettingLevels } from "../services/package-settings.ts";
 import { resolveRunTimeout } from "../services/run-limits.ts";
 import { isToolsWildcard, parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { withoutLockedFields } from "@appstrate/core/input-resolution";
@@ -202,10 +203,12 @@ export async function buildAgentDetailDto(
     declaredBy: { packageId: agent.id, spaceId },
   });
 
-  const { values: storedValues, locked: lockedFields } = await getSpacePackageSettings(
+  const { space: ownSettings, organization: orgSettings } = await readSettingLevels(
     { orgId, spaceId },
     agent.id,
   );
+  const { values: storedValues, locked: lockedFields } = ownSettings;
+  const inForce = inputInForce(ownSettings, orgSettings);
 
   // Both are the CALLER's view of the agent's activity: without
   // `runs:read-all` the last run and the in-flight count are the caller's own
@@ -271,6 +274,17 @@ export async function buildAgentDetailDto(
       ...(m.input ?? { schema: { type: "object", properties: {} } }),
       values: summaryOnly ? withoutLockedFields(storedValues, lockedFields) : storedValues,
       locked_fields: lockedFields,
+      // The organization's values, which a field the space leaves unset inherits at launch.
+      organization: {
+        values: summaryOnly
+          ? withoutLockedFields(orgSettings.values, lockedFields)
+          : orgSettings.values,
+      },
+      // What a launch starts from: per field the space's value, else the organization's, with the level each comes from.
+      in_force: {
+        values: summaryOnly ? withoutLockedFields(inForce.values, lockedFields) : inForce.values,
+        sources: inForce.sources,
+      },
     },
     ...(m.output ? { output: m.output } : {}),
     running_runs: runningCount,

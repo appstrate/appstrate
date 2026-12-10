@@ -53,6 +53,7 @@ describe("scopesToPermissions — end_user flow", () => {
     const vocabulary = getAppstrateScopeSet();
     expect(vocabulary.has("integrations:configure")).toBe(false);
     expect(vocabulary.has("org-integrations:configure")).toBe(false);
+    expect(vocabulary.has("org-agents:configure")).toBe(false);
   });
 
   it("drops unknown scopes with debug log carrying module + scope metadata", () => {

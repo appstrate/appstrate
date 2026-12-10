@@ -41,6 +41,7 @@ import {
   PackageDetailSkeleton,
   RunDetailSkeleton,
   ModelsPageSkeleton,
+  MyAccessSkeleton,
   ScheduleDetailSkeleton,
   SettingsSkeleton,
   SettingsTableSkeleton,
@@ -59,6 +60,7 @@ import { useOverviewRules } from "./hooks/use-overview-mode";
 import { useHome, useStudioReach } from "./hooks/use-can-reach";
 import { NotFoundPage, RouteGate } from "./components/route-gate";
 import { routeOf } from "./lib/route-match";
+import { MY_ACCESS_PATH } from "./lib/role-refusal";
 import {
   sidebarWidthCss,
   useChatSidebarStore,
@@ -191,6 +193,10 @@ const OrgSettingsSpacesPage = lazyPage(
   () => import("./pages/org-settings/spaces"),
   "OrgSettingsSpacesPage",
 );
+const OrgSettingsMyAccessPage = lazyPage(
+  () => import("./pages/org-settings/my-access"),
+  "OrgSettingsMyAccessPage",
+);
 const WorkspaceSettingsGeneralPage = chunkComponent(
   workspaceSettingsGeneralChunk,
   (m) => m.WorkspaceSettingsGeneralPage,
@@ -320,6 +326,7 @@ const PAGES: Record<RoutePath, ReactNode> = {
   "/org-settings/oauth": <OrgSettingsOAuthPage />,
   "/org-settings/access-grants": <OrgSettingsAccessGrantsPage />,
   "/org-settings/billing": <OrgSettingsBillingPage />,
+  [MY_ACCESS_PATH]: <OrgSettingsMyAccessPage />,
   // Workspace settings are scoped by `X-Space-Id`, except webhooks, which also manages the org's own (`org-webhooks:read`).
   "/workspace-settings": <Outlet />,
   "/workspace-settings/general": <WorkspaceSettingsGeneralPage />,
@@ -364,16 +371,17 @@ const LIST_VIEW_OF: Partial<Record<RoutePath, string>> = {
 
 /**
  * The collection pages' titles (their crumb), whether they carry an Actions menu, and what ends
- * their bar: `views` (the cards-or-table switch).
+ * their bar: `views` (the cards-or-table switch). `inSpace` (default: it has deeds) marks the last
+ * deed as acting in the page's space.
  */
 const LIST_PAGE: Partial<
-  Record<RoutePath, { titleKey: string; deeds: 0 | 1 | 2; views?: boolean }>
+  Record<RoutePath, { titleKey: string; deeds: 0 | 1 | 2; views?: boolean; inSpace?: boolean }>
 > = {
   "/agents": { titleKey: "common:nav.agents", deeds: 2, views: true },
   "/skills": { titleKey: "settings:packages.type.skills", deeds: 2, views: true },
   "/integrations": { titleKey: "settings:integrations.title", deeds: 2, views: true },
   "/schedules": { titleKey: "common:nav.schedules", deeds: 1 },
-  "/runs": { titleKey: "agents:runs.title", deeds: 1 },
+  "/runs": { titleKey: "agents:runs.title", deeds: 1, inSpace: false },
   "/files": { titleKey: "common:nav.files", deeds: 0, views: true },
 };
 
@@ -399,6 +407,7 @@ function skeletonOf(path: RoutePath): ReactNode {
   if (path === "/dashboard") return <DashboardSkeleton />;
   if (path === "/org-settings/models") return <ModelsPageSkeleton />;
   if (path === "/preferences/models") return <ModelsPageSkeleton withDefault={false} />;
+  if (path === MY_ACCESS_PATH) return <MyAccessSkeleton />;
   if (inLayout(path)) return <SettingsSkeleton />;
   if (isOverlayPath(path)) return <OverlayPanelSkeleton list />;
   if (path === "/chat/:conversationId") return <ChatConversationSkeleton />;
@@ -416,6 +425,7 @@ function skeletonOf(path: RoutePath): ReactNode {
       list={LIST_VIEW_OF[path]}
       titleKey={page?.titleKey}
       deeds={page?.deeds}
+      inSpace={page?.inSpace ?? !!page?.deeds}
       views={page?.views}
     />
   );

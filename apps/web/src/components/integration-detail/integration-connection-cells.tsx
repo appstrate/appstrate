@@ -53,7 +53,7 @@ import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useCanReach } from "../../hooks/use-can-reach";
 import { packageDetailPath } from "../../lib/package-paths";
-import { NO_TEAM_ACCESS } from "../../lib/reach-axes";
+import { NO_ACCESS } from "../../lib/reach-axes";
 import { TableRowActions } from "../table-row-actions";
 
 /**
@@ -183,6 +183,7 @@ export function SharingCell({
   isAdmin: boolean;
 }) {
   const { spaceId, canShare, canUnshareHere, lockKey } = useRowGrants(connection, isAdmin);
+  const orgId = useCurrentOrgId();
   const shareConnection = useConnectionShare("share", packageId, spaceId);
   const setAccess = useSetConnectionAccess(packageId, spaceId);
   const unshareConnection = useConnectionShare("unshare", packageId, spaceId);
@@ -209,6 +210,7 @@ export function SharingCell({
     <div className="flex min-w-0 flex-col items-start gap-1.5">
       <ConnectionShareEditor
         connectionId={connection.id}
+        name={connection.label}
         scope={connection.scope}
         rowSpaceId={connection.spaceId}
         hereSpaceId={spaceId}
@@ -226,12 +228,13 @@ export function SharingCell({
         canShareAllTeamSpaces={
           connection.allowed_actions?.includes("share_all_team_spaces") ?? false
         }
-        access={connection.access ?? NO_TEAM_ACCESS}
+        access={connection.access ?? NO_ACCESS}
         onAccessChange={(body) => setAccess.mutateAsync({ connectionId: connection.id, body })}
         onUnshare={(targetSpaceId) =>
           unshareConnection.mutate({ connectionId: connection.id, spaceId: targetSpaceId })
         }
         spaceNameOf={on ? labelOf : undefined}
+        audienceDoor={{ packageId, orgId, spaceId }}
       />
     </div>
   );

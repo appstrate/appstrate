@@ -37,6 +37,7 @@ import {
   integrationOauthClients,
   integrationOrgDefaults,
   integrationPins,
+  orgPackageSettings,
   packages,
   schedules,
   spaces,
@@ -48,12 +49,20 @@ import {
   announceCredentialNeedsReconnection,
   announceRequestedScopes,
 } from "./credential-reconnection.ts";
-import { isActiveHere, placementVia, type PlacementVia } from "./package-activation.ts";
 import {
-  listOffersReachingSpace,
-  placementReadFilter,
+  isActiveHere,
+  placedSql,
   placementRowJoin,
-} from "./package-placement.ts";
+  placementVia,
+  type PlacementVia,
+} from "./package-activation.ts";
+import { reachesHereFor } from "./package-placement.ts";
+import {
+  orgSettingsJoin,
+  readPackageSettingLayers,
+  userConnectionsBlockedBy,
+  type BlockLifts,
+} from "./package-settings.ts";
 import { isUuid, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import { inIds } from "../lib/sql-lists.ts";
 import { clientInOrg, spacesClientsReach } from "./oauth-client-reach.ts";
@@ -141,17 +150,13 @@ import {
 } from "./schedules-naming-connection.ts";
 import {
   disableSchedulesLeftUnnamedByLayers,
-  disableSchedulesSelectingWithin,
-  orgDefaultLayer,
   pinLayer,
-  type NamingLayer,
   schedulesLayersMayName,
 } from "./schedules-named-by-layer.ts";
 import { codeUnitOrder, lockIntegrationGovernances } from "./integration-pins-service.ts";
 import {
   actorIdentityOf,
   candidateOf,
-  isUserConnectionCreationBlocked,
   proxyRequirement,
   resolveConnections,
   toLaunchOverrides,
@@ -258,11 +263,11 @@ export interface ReconnectTarget {
 /**
  * Authorize a credential write before the interactive, direct or run-offered connect flow starts.
  * An existing connection must be the caller's own in the requested scope. Only a creation is
- * subject to the space's block, which an integration governor may override.
+ * subject to the block of each level the writer does not lift.
  */
 export async function connectTarget(
   input: { spaceId: string; integrationId: string; authKey: string; connectionId?: string },
-  writer: { actor: Actor; delegated: boolean; canConfigure: boolean },
+  writer: { actor: Actor; delegated: boolean; lifts: BlockLifts },
 ): Promise<ReconnectTarget | null> {
   if (input.connectionId) {
     const target = await readReconnectTarget({
@@ -274,15 +279,17 @@ export async function connectTarget(
     assertDelegatedReconnect(writer.delegated, target.spaceId, input.spaceId);
     return target;
   }
-  if (
-    !writer.canConfigure &&
-    (await isUserConnectionCreationBlocked(input.spaceId, input.integrationId))
-  ) {
+  const blockedBy = await userConnectionsBlockedBy(
+    input.spaceId,
+    input.integrationId,
+    writer.lifts,
+  );
+  if (blockedBy) {
     throw new ApiError({
       status: 403,
       code: "connection_blocked_by_admin",
       title: "Connection Blocked by Admin",
-      detail: `Creation of personal connections to '${input.integrationId}' is disabled by an admin of this space. Use the shared connection instead.`,
+      detail: `Creation of personal connections to '${input.integrationId}' is disabled ${blockedBy === "space" ? "by an admin of this space" : "by the organization, in every space"}. Use the shared connection instead.`,
     });
   }
   return null;
@@ -727,7 +734,7 @@ const VERDICT_CONCURRENCY = 8;
  * `integrationIds` when given, of every integration otherwise.
  */
 export async function listReachableConnections(
-  context: { spaceId: string; actor: Actor },
+  context: { spaceId: string; actor: Actor; principal?: ConnectionPrincipal },
   reach: ProxyReach,
   integrationIds?: string[],
 ): Promise<SelectableRow[]> {
@@ -739,6 +746,7 @@ export async function listReachableConnections(
         ? undefined
         : inArray(integrationConnections.integrationId, integrationIds),
       inReach(context.spaceId, context.actor),
+      context.principal && meConnectionAuthorityFilter(context.principal),
     ),
   );
 }
@@ -829,12 +837,15 @@ function resolutionConflict(error: ConnectionResolutionError): ApiError {
   });
 }
 
-/** An integration's activation in a space; `blockUserConnections` is `false` without a row. */
+/** An integration's activation in a space. */
 interface IntegrationActivation {
   active: boolean;
   /** Why the integration is placed in the space (`placementVia`); `null`: it is not placed there. */
   via: PlacementVia | null;
+  /** The space's own block of members' own connections. */
   blockUserConnections: boolean;
+  /** The organization's block, which holds in every space. */
+  organizationBlocksUserConnections: boolean;
 }
 
 /**
@@ -862,12 +873,15 @@ export async function resolveIntegrationActivations(
       enabled: spacePackages.enabled,
       placedByOffer: spacePackages.placedByOffer,
       blockUserConnections: spacePackages.blockUserConnections,
+      organizationBlocks: orgPackageSettings.blockUserConnections,
     })
     .from(packages)
+    .innerJoin(spaces, eq(spaces.id, spaceId))
     .leftJoin(spacePackages, placementRowJoin(packages.id, spaceId))
+    .leftJoin(orgPackageSettings, orgSettingsJoin(packages.id, spaces.orgId))
     .where(inArray(packages.id, packageIds as string[]));
   const byId = new Map(rows.map((r) => [r.id, r]));
-  const offered = await listOffersReachingSpace(spaceId, packageIds);
+  const offered = (await reachesHereFor(packageIds, [spaceId])).get(spaceId) ?? new Set<string>();
   for (const id of packageIds) {
     const found = byId.get(id);
     const pkg = {
@@ -881,9 +895,10 @@ export async function resolveIntegrationActivations(
       ? { enabled: found.enabled!, placedByOffer: found.placedByOffer! }
       : undefined;
     result.set(id, {
-      active: isActiveHere(pkg, row),
+      active: isActiveHere(pkg, spaceId, row),
       via: placementVia(pkg, spaceId, row),
       blockUserConnections: found?.blockUserConnections === true,
+      organizationBlocksUserConnections: found?.organizationBlocks === true,
     });
   }
   return result;
@@ -2054,9 +2069,11 @@ export async function listIntegrationConnections(
 ): Promise<IntegrationConnectionSummary[]> {
   await assertSpaceInScope(scope);
   const actor = caller.principal.actor;
-  const rows = await listReachableConnections({ spaceId: scope.spaceId, actor }, "usable", [
-    packageId,
-  ]);
+  const rows = await listReachableConnections(
+    { spaceId: scope.spaceId, actor, principal: caller.principal },
+    "usable",
+    [packageId],
+  );
   if (rows.length === 0) return [];
   const actionsOf = await listedConnectionActions(scope, caller, orgRole, rows);
   const ownerName = await resolveConnectionOwnerNames(rows);
@@ -2135,9 +2152,10 @@ interface UsableConnection {
  */
 export async function listUsableIntegrationsForActor(
   scope: SpaceScope,
-  actor: Actor,
+  principal: ConnectionPrincipal,
 ): Promise<UsableIntegration[]> {
   await assertSpaceInScope(scope);
+  const actor = principal.actor;
   const rows = await db
     .select({
       id: integrationConnections.id,
@@ -2151,7 +2169,7 @@ export async function listUsableIntegrationsForActor(
       needsReconnection: integrationConnections.needsReconnection,
     })
     .from(integrationConnections)
-    .where(usableInSpace(scope.spaceId, actor))
+    .where(and(usableInSpace(scope.spaceId, actor), meConnectionAuthorityFilter(principal)))
     .orderBy(...OLDEST_FIRST);
   if (rows.length === 0) return [];
 
@@ -2750,86 +2768,6 @@ async function rewriteConnectionSets<R extends { id: string }>(
   return emptied;
 }
 
-/** An admin pin or org default a leaving rewrote: its set before and after (empty: it is gone). */
-export interface AdminLayerRewrite {
-  layer: NamingLayer;
-  before: string[];
-  after: string[];
-}
-
-/**
- * The admin pins and org defaults of the spaces of `leaving` lose the connection leaving each, the
- * caller holding their governance: an emptied one goes, disabling with `reason` the schedules it
- * leaves unnamed, and, a floor (an admin pin, an enforced default), those selecting within it. For
- * a leaving nobody may refuse: a conversion. Returns the schedules disabled and the rows rewritten.
- */
-export async function dropFromAdminLayers(
-  tx: Tx,
-  leaving: readonly ConnectionLeavingSpace[],
-  reason: ScheduleDisabledReason,
-): Promise<{ disabledScheduleIds: string[]; rewritten: AdminLayerRewrite[] }> {
-  if (leaving.length === 0) return { disabledScheduleIds: [], rewritten: [] };
-  const keys = new Set(leaving.map((item) => leavingKey(item.inSpaceId, item.id)));
-  const rest = (row: { id: string; spaceId: string; connectionIds: string[] }) =>
-    [row.id, row.connectionIds.filter((id) => !keys.has(leavingKey(row.spaceId, id)))] as const;
-  const pins = await tx
-    .select(pinForgetColumns)
-    .from(integrationPins)
-    .where(and(isNull(integrationPins.userId), namesLeavingConnection(leaving, integrationPins)))
-    .orderBy(asc(integrationPins.id))
-    .for("update");
-  const orgDefaults = await tx
-    .select({
-      id: integrationOrgDefaults.id,
-      spaceId: integrationOrgDefaults.spaceId,
-      integrationId: integrationOrgDefaults.integrationId,
-      connectionIds: integrationOrgDefaults.connectionIds,
-      enforce: integrationOrgDefaults.enforce,
-    })
-    .from(integrationOrgDefaults)
-    .where(namesLeavingConnection(leaving, integrationOrgDefaults))
-    .orderBy(asc(integrationOrgDefaults.id))
-    .for("update");
-  const pinsNext = new Map(pins.map(rest));
-  const defaultsNext = new Map(orgDefaults.map(rest));
-  const removed = [
-    ...(await rewriteConnectionSets(tx, integrationPins, pins, pinsNext)).map((pin) => ({
-      layer: pinLayer(pin, null),
-      floor: pin.connectionIds,
-    })),
-    ...(await rewriteConnectionSets(tx, integrationOrgDefaults, orgDefaults, defaultsNext)).map(
-      (row) => ({ layer: orgDefaultLayer(row), floor: row.enforce ? row.connectionIds : [] }),
-    ),
-  ];
-  const mayName = await schedulesLayersMayName(
-    removed.map((item) => item.layer),
-    tx,
-  );
-  const disabled = await disableSchedulesLeftUnnamedByLayers(
-    tx,
-    removed.map((item, index) => ({ layer: item.layer, scheduleIds: mayName[index]! })),
-    reason,
-  );
-  for (const { layer, floor } of removed) {
-    disabled.push(...(await disableSchedulesSelectingWithin(tx, layer, floor)));
-  }
-  return {
-    disabledScheduleIds: [...new Set(disabled)],
-    rewritten: [
-      ...pins.map((pin) => ({
-        layer: pinLayer(pin, null),
-        before: pin.connectionIds,
-        after: pinsNext.get(pin.id)!,
-      })),
-      ...orgDefaults.map((row) => ({
-        layer: orgDefaultLayer(row),
-        before: row.connectionIds,
-        after: defaultsNext.get(row.id)!,
-      })),
-    ],
-  };
-}
-
 /** One of the owner's member pins naming the connection. */
 interface PinForget {
   id: string;
@@ -3156,8 +3094,10 @@ export async function getIntegrationAuthStatuses(
   default_tools: readonly string[] | "*" | undefined;
   /** AFPS §7.8, verbatim: gates the editor's "include all upstream tools" toggle. */
   allow_undeclared_tools: boolean;
-  /** Only org admins may create personal connections here (`false` when not active). */
+  /** The space's own block of members' own connections. */
   block_user_connections: boolean;
+  /** The organization's own settings that the space inherits and cannot lift. */
+  organization: { block_user_connections: boolean };
   /**
    * The platform's own OAuth callback, from the helper connect uses. Not always the effective
    * redirect: a registered client's `redirect_uri` wins, so a consumer naming the URI to register
@@ -3177,10 +3117,7 @@ export async function getIntegrationAuthStatuses(
     [scope.spaceId],
   );
   const allConnections = await listIntegrationConnections(scope, packageId, caller, orgRole);
-  const [settings] = await db
-    .select({ blocked: spacePackages.blockUserConnections })
-    .from(spacePackages)
-    .where(and(eq(spacePackages.packageId, packageId), eq(spacePackages.spaceId, scope.spaceId)));
+  const levels = await readPackageSettingLayers(scope, packageId);
   const { catalog: toolCatalog, snapshots } = await loadEffectiveToolCatalog({
     orgId: scope.orgId,
     spaceId: scope.spaceId,
@@ -3215,7 +3152,8 @@ export async function getIntegrationAuthStatuses(
     tool_snapshot: summariseToolSnapshot(snapshots, toolCatalog),
     default_tools: readDefaultTools(manifest),
     allow_undeclared_tools: allowsUndeclaredTools(manifest),
-    block_user_connections: settings?.blocked === true,
+    block_user_connections: levels.space?.blockUserConnections ?? false,
+    organization: { block_user_connections: levels.organization?.blockUserConnections ?? false },
     platform_redirect_uri: integrationCallbackUrl(),
     proxy_connection: await proxyConnectionVerdict(
       packageId,
@@ -3259,13 +3197,12 @@ export async function assertIsIntegration(scope: SpaceScope, packageId: string):
   const [row] = await db
     .select({ type: packages.type })
     .from(packages)
-    .leftJoin(spacePackages, placementRowJoin(packages.id, scope.spaceId))
     .where(
       and(
         eq(packages.id, packageId),
         orgOrSystemFilter(scope.orgId),
         notEphemeralFilter(),
-        placementReadFilter(scope.spaceId),
+        placedSql(scope.spaceId),
       ),
     )
     .limit(1);

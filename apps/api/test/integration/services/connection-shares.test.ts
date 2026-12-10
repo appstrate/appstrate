@@ -29,6 +29,7 @@ import {
   seedSpacePackage,
   seedSchedule,
   seedSpace,
+  seedSpaceGrant,
 } from "../../helpers/seed.ts";
 import {
   auditEvents,
@@ -290,7 +291,7 @@ describe("connection shares", () => {
       ctx.orgId,
       INTEGRATION,
       clientId,
-      { allPersonalSpaces: true, allTeamSpaces: false, spaceIds: [unrelated.id] },
+      { allTeamSpaces: false, spaceIds: [unrelated.id] },
       { configuresOrg: true, configuresSpace: () => true },
       new Set([here, other, unrelated.id]),
     );
@@ -647,6 +648,39 @@ describe("connection shares", () => {
     expect(await reachOf(id)).toEqual([here, other].sort());
     expect(await reachOf(id)).not.toContain(personal.id);
     expect(await reachOf(id)).not.toContain(foreign.id);
+  });
+
+  it("a connection shared with a team never serves the personal space of a member who runs agents there", async () => {
+    const personal = await seedSpace({
+      orgId: ctx.orgId,
+      name: "Private",
+      ownerUserId: memberId,
+      visibility: "private",
+    });
+    await seedSpaceGrant({
+      orgId: ctx.orgId,
+      spaceId: other,
+      userId: memberId,
+      permissions: ["agents:run"],
+    });
+    const shared = await seedConnection({ spaceId: here, orgScope: true, userId: memberId });
+    await shareConnection({
+      connectionId: shared,
+      spaceId: other,
+      integrationId: INTEGRATION,
+      caller: owner(),
+    });
+    expect(await servedIn(shared, other)).toBe(true);
+    expect(await servedIn(shared, personal.id)).toBe(false);
+    const everywhere = await seedConnection({ spaceId: here, orgScope: true, userId: ctx.user.id });
+    await setAxis({
+      connectionId: everywhere,
+      integrationId: INTEGRATION,
+      caller: orgOwner(),
+      enabled: true,
+    });
+    expect(await servedIn(everywhere, other)).toBe(true);
+    expect(await servedIn(everywhere, personal.id)).toBe(false);
   });
 
   it("revokes all-spaces sharing when the owner loses org administration", async () => {

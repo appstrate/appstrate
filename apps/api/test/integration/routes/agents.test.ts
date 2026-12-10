@@ -30,11 +30,11 @@ import {
   getSystemModels,
   initSystemModelProviderKeys,
 } from "../../../src/services/model-registry.ts";
+import { activatePackage, updateSpacePackage } from "../../../src/services/space-packages.ts";
 import {
-  getSpacePackageSettings,
-  activatePackage,
-  updateSpacePackage,
-} from "../../../src/services/space-packages.ts";
+  getPackageSettingsInForce,
+  readPackageSettingLayers,
+} from "../../../src/services/package-settings.ts";
 import { createVersionFromDraft } from "../../../src/services/package-versions.ts";
 import { _setRunLimitsForTesting } from "../../../src/services/run-limits.ts";
 import { assertDbCount, expectDbViolation } from "../../helpers/assertions.ts";
@@ -105,11 +105,14 @@ describe("Agents API", () => {
   });
 
   /**
-   * The scope the service reads under. `getSpacePackageSettings` carries the
+   * The scope the service reads under. `readPackageSettingLayers` carries the
    * org boundary and the placement rule in its own query, so a bare space id
    * is not enough to name the row it may act on.
    */
   const spaceScope = () => ({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
+  /** What the space's own row stores for the package. */
+  const storedSettings = async (packageId: string) =>
+    (await readPackageSettingLayers(spaceScope(), packageId)).space!;
 
   describe("GET /api/agents", () => {
     it("returns empty list when no agents exist", async () => {
@@ -815,7 +818,7 @@ describe("Agents API", () => {
       });
 
       expect(res.status).toBe(400);
-      const stored = await getSpacePackageSettings(spaceScope(), "@myorg/partial-agent");
+      const stored = await storedSettings("@myorg/partial-agent");
       expect(stored.values).toEqual({ folder: "archive" });
       expect(stored.locked).toEqual(["folder"]);
     });
@@ -854,7 +857,7 @@ describe("Agents API", () => {
       });
 
       expect(res.status).toBe(400);
-      const stored = await getSpacePackageSettings(spaceScope(), "@myorg/unknown-key-agent");
+      const stored = await storedSettings("@myorg/unknown-key-agent");
       expect(stored.values).toEqual({ folder: "archive" });
       expect(stored.locked).toEqual(["folder"]);
     });
@@ -933,7 +936,7 @@ describe("Agents API", () => {
       const body = (await res.json()) as Record<string, unknown>;
       expect(body.values).toEqual({ folder: "inbox" });
 
-      const stored = await getSpacePackageSettings(spaceScope(), "@myorg/orphan-key-agent");
+      const stored = await storedSettings("@myorg/orphan-key-agent");
       expect(stored.values).toEqual({ folder: "inbox" });
       // Pruning is not the same as materialising: a declared property the
       // editor left empty stays ABSENT — `values` is a partial layer.
@@ -977,7 +980,7 @@ describe("Agents API", () => {
       // Pruning happens BEFORE validation, so the orphan key never reaches
       // AJV — otherwise the row would be permanently unsaveable (400 forever).
       expect(res.status).toBe(200);
-      const stored = await getSpacePackageSettings(spaceScope(), "@myorg/closed-schema-agent");
+      const stored = await storedSettings("@myorg/closed-schema-agent");
       expect(stored.values).toEqual({ folder: "inbox" });
     });
 
@@ -1093,7 +1096,7 @@ describe("Agents API", () => {
       // (`triggerScheduledRun` → `resolveEffectiveInput`): stored settings
       // plus the schedule's frozen values. Before the fix this threw
       // `locked_input_field` on every tick, forever.
-      const stored = await getSpacePackageSettings(spaceScope(), agentId);
+      const stored = await getPackageSettingsInForce(spaceScope(), agentId);
       const row = await readScheduleRow(schedule.id);
       const effective = resolveEffectiveInput({
         schema: asJSONSchemaObject({
@@ -1116,7 +1119,7 @@ describe("Agents API", () => {
     // ─── 16 KB byte cap on the stored document ─────────────────────────────
     //
     // `space_packages.input_settings` is read on EVERY run launch
-    // (`getSpacePackageSettings`) and on every agent-detail load, yet
+    // (`getPackageSettingsInForce`) and on every agent-detail load, yet
     // neither of its members was bounded: `values` is pruned to the schema's
     // declared properties but a declared string's LENGTH is not, and
     // `locked_fields` is stored verbatim without being pruned at all. The only
@@ -1166,7 +1169,7 @@ describe("Agents API", () => {
 
       // Nothing reached Postgres: the row still holds the empty default
       // `activatePackage` wrote.
-      const stored = await getSpacePackageSettings(spaceScope(), agentId);
+      const stored = await storedSettings(agentId);
       expect(stored.values).toEqual({});
     });
 
@@ -1180,7 +1183,7 @@ describe("Agents API", () => {
         }),
       ).rejects.toThrow(/max is 16384/);
 
-      const stored = await getSpacePackageSettings(spaceScope(), agentId);
+      const stored = await storedSettings(agentId);
       expect(stored.values).toEqual({});
     });
 
@@ -1198,7 +1201,7 @@ describe("Agents API", () => {
       });
 
       expect(res.status).toBe(200);
-      const stored = await getSpacePackageSettings(spaceScope(), agentId);
+      const stored = await storedSettings(agentId);
       expect(stored.values).toEqual({ note });
     });
   });
@@ -1774,20 +1777,24 @@ describe("Agents API", () => {
       expect(res.status).toBe(200);
       const body = (await res.json()) as {
         proxyId: string | null;
-        resolved: boolean;
+        in_force: { value: string | null; source: string };
       } & Record<string, unknown>;
       // Bare proxy-setting resource — no `success` scrap (#657).
       expect(body.proxyId).toBe("none");
-      expect(body.resolved).toBe(false);
+      expect(body.in_force).toEqual({ value: "none", source: "space" });
+      expect("resolved" in body).toBe(false);
       expect("success" in body).toBe(false);
 
       // The returned shape matches what GET …/proxy serves.
       const get = await app.request("/api/agents/@myorg/proxy-agent/proxy", {
         headers: authHeaders(ctx),
       });
-      const getBody = (await get.json()) as { proxyId: string | null; resolved: boolean };
+      const getBody = (await get.json()) as {
+        proxyId: string | null;
+        in_force: unknown;
+      };
       expect(getBody.proxyId).toBe(body.proxyId);
-      expect(getBody.resolved).toBe(body.resolved);
+      expect(getBody.in_force).toEqual(body.in_force);
     });
   });
 
@@ -1818,14 +1825,15 @@ describe("Agents API", () => {
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({
         run_size: null,
-        effective_size: "m",
+        organization: { run_size: null },
+        in_force: { value: "m", source: "default" },
         default_size: "m",
         applied: false,
         sizes: [
-          { size: "s", memory_mb: 1024, cpu: 1, allowed: true },
-          { size: "m", memory_mb: 2048, cpu: 2, allowed: true },
-          { size: "l", memory_mb: 4096, cpu: 2, allowed: false },
-          { size: "xl", memory_mb: 8192, cpu: 4, allowed: false },
+          { size: "s", memory_mb: 1024, cpu: 1, allowed: true, held_size: "s" },
+          { size: "m", memory_mb: 2048, cpu: 2, allowed: true, held_size: "m" },
+          { size: "l", memory_mb: 4096, cpu: 2, allowed: false, held_size: "m" },
+          { size: "xl", memory_mb: 8192, cpu: 4, allowed: false, held_size: "m" },
         ],
       });
     });
@@ -1834,24 +1842,27 @@ describe("Agents API", () => {
       const res = await put({ run_size: "s" });
       expect(res.status).toBe(200);
       const body = (await res.json()) as Record<string, unknown>;
-      expect(body).toMatchObject({ run_size: "s", effective_size: "s" });
+      expect(body).toMatchObject({ run_size: "s", in_force: { value: "s", source: "space" } });
       expect(await (await get()).json()).toEqual(body);
-      expect((await getSpacePackageSettings(spaceScope(), AGENT)).runSize).toBe("s");
+      expect((await storedSettings(AGENT)).runSize).toBe("s");
     });
 
     it("clears the stored size with null", async () => {
       await put({ run_size: "s" });
       const res = await put({ run_size: null });
       expect(res.status).toBe(200);
-      expect(await res.json()).toMatchObject({ run_size: null, effective_size: "m" });
-      expect((await getSpacePackageSettings(spaceScope(), AGENT)).runSize).toBeNull();
+      expect(await res.json()).toMatchObject({
+        run_size: null,
+        in_force: { value: "m", source: "default" },
+      });
+      expect((await storedSettings(AGENT)).runSize).toBeNull();
     });
 
     it("refuses a size above the ceiling and stores nothing", async () => {
       const res = await put({ run_size: "l" });
       expect(res.status).toBe(400);
       expect(await res.json()).toMatchObject({ code: "invalid_request", param: "run_size" });
-      expect((await getSpacePackageSettings(spaceScope(), AGENT)).runSize).toBeNull();
+      expect((await storedSettings(AGENT)).runSize).toBeNull();
     });
 
     it("refuses a size outside the catalogue at the database (space_packages_run_size_valid)", async () => {
@@ -1872,10 +1883,10 @@ describe("Agents API", () => {
       const res = await put({ run_size: "xl" });
       expect(res.status).toBe(200);
       const body = (await res.json()) as {
-        effective_size: string;
+        in_force: { value: string };
         sizes: { allowed: boolean }[];
       };
-      expect(body.effective_size).toBe("xl");
+      expect(body.in_force.value).toBe("xl");
       expect(body.sizes.every((size) => size.allowed)).toBe(true);
     });
 
@@ -1885,7 +1896,7 @@ describe("Agents API", () => {
       _setRunLimitsForTesting({ max_run_size: "s" }, {});
       expect(await (await get()).json()).toMatchObject({
         run_size: "l",
-        effective_size: "s",
+        in_force: { value: "s", source: "space" },
         default_size: "s",
       });
     });
@@ -1906,7 +1917,7 @@ describe("Agents API", () => {
         headers: { ...authHeaders(ctx), "X-Space-Id": other.id },
       });
       expect(inOther.status).toBe(200);
-      expect(await inOther.json()).toMatchObject({ run_size: null, effective_size: "m" });
+      expect(await inOther.json()).toMatchObject({ run_size: null, in_force: { value: "m" } });
       expect(await (await get()).json()).toMatchObject({ run_size: "l" });
     });
 
@@ -1914,7 +1925,7 @@ describe("Agents API", () => {
       await expect(updateSpacePackage(spaceScope(), AGENT, { runSize: "l" })).rejects.toMatchObject(
         { status: 400, code: "invalid_request", param: "run_size" },
       );
-      expect((await getSpacePackageSettings(spaceScope(), AGENT)).runSize).toBeNull();
+      expect((await storedSettings(AGENT)).runSize).toBeNull();
       // Clearing is always allowed.
       await updateSpacePackage(spaceScope(), AGENT, { runSize: null });
     });
@@ -1924,7 +1935,7 @@ describe("Agents API", () => {
         const res = await put(body);
         expect(`${JSON.stringify(body)}: ${res.status}`).toBe(`${JSON.stringify(body)}: 400`);
       }
-      expect((await getSpacePackageSettings(spaceScope(), AGENT)).runSize).toBeNull();
+      expect((await storedSettings(AGENT)).runSize).toBeNull();
     });
 
     it("refuses the write to a credential without agents:configure", async () => {
@@ -1938,7 +1949,7 @@ describe("Agents API", () => {
       expect((await app.request(path, { headers: bearer })).status).toBe(200);
       const res = await put({ run_size: "s" }, { ...bearer, "Content-Type": "application/json" });
       expect(res.status).toBe(403);
-      expect((await getSpacePackageSettings(spaceScope(), AGENT)).runSize).toBeNull();
+      expect((await storedSettings(AGENT)).runSize).toBeNull();
     });
   });
 

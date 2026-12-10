@@ -14,6 +14,20 @@ export type ReachSpaceTarget = TeamSpace & {
 type ListedForTargets = SpaceListed & { id: string; access: "member" | "none"; personal: boolean };
 
 /**
+ * The spaces « Accès » lists ({@link selectReachSpaceTargets}, `teamOnly`), as ids: the only ones
+ * where a placement deed opens the dialog. Empty until the reader's listing is known, so no deed
+ * counts in a space the dialog would leave out (the reader's own personal space above all).
+ */
+export function audienceSpaceIds(
+  librarySpaces: readonly { id: string; name: string }[],
+  listing: readonly ListedForTargets[] | undefined,
+): ReadonlySet<string> {
+  if (!listing) return new Set();
+  const targets = selectReachSpaceTargets(librarySpaces, listing, { teamOnly: true });
+  return new Set(targets.map((target) => target.id));
+}
+
+/**
  * The library's spaces drawn with the reader's own listing where it knows them. Never the reader's
  * own personal space; other personal ones stay unless `teamOnly`. A space the listing does not know
  * is named by the library and is not the reader's to enter.

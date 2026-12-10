@@ -2,7 +2,7 @@
 
 /**
  * A package the deployment already activates everywhere takes no offer
- * (`active_by_default`, `org_offerable`), and an integration bound to the
+ * (`active_by_default`, `allowed_actions`), and an integration bound to the
  * runtime cannot be deactivated (`runtime_bound` verdict, `400` on the door).
  */
 
@@ -12,22 +12,13 @@ import { orgPackageOffers, spacePackages } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { expectProblem } from "../../helpers/assertions.ts";
-import {
-  authHeaders,
-  createTestContext,
-  memberContext,
-  type TestContext,
-} from "../../helpers/auth.ts";
+import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import {
   seedPackage,
   seedPublishedVersion,
   seedSpace,
   seedSpacePackage,
 } from "../../helpers/seed.ts";
-import {
-  httpHeaderDelivery,
-  localIntegrationManifest,
-} from "../../helpers/integration-manifests.ts";
 import {
   initSystemIntegrations,
   __resetSystemIntegrationsForTest,
@@ -78,7 +69,7 @@ let restoreRegistry: () => void;
 
 interface LibraryEntry {
   id: string;
-  org_offerable: boolean;
+  allowed_actions: string[];
   active_by_default: boolean;
   placements: { space_id: string; via: string }[];
   activation: { spaceId: string; deactivate: string }[];
@@ -96,17 +87,13 @@ async function libraryEntry(
   return body.packages.integration.find((entry) => entry.id === id)!;
 }
 
-const setAccess = (id: string, allPersonalSpaces: boolean, allTeamSpaces: boolean) =>
+const setAccess = (id: string, allTeamSpaces: boolean) =>
   app.request(`/api/packages/${id}/access`, {
     method: "PUT",
     headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-    body: JSON.stringify({
-      all_personal_spaces: allPersonalSpaces,
-      all_team_spaces: allTeamSpaces,
-      space_ids: [],
-    }),
+    body: JSON.stringify({ all_team_spaces: allTeamSpaces, space_ids: [] }),
   });
-const offer = (id: string, allTeamSpaces = true) => setAccess(id, true, allTeamSpaces);
+const offer = (id: string) => setAccess(id, true);
 const deactivate = (id: string) =>
   app.request(`/api/spaces/${ctx.defaultSpaceId}/packages/${id}`, {
     method: "DELETE",
@@ -151,14 +138,14 @@ describe("a package active by default takes no offer", () => {
     await expectProblem(res, 400, { code: "invalid_request" });
     expect(await db.select().from(orgPackageOffers)).toHaveLength(0);
     expect(await libraryEntry(BOUND)).toMatchObject({
-      org_offerable: false,
+      allowed_actions: expect.not.arrayContaining(["set_axis"]),
       active_by_default: true,
     });
   });
 
   it("keeps a catalogue integration offerable", async () => {
     expect(await libraryEntry(CATALOGUE)).toMatchObject({
-      org_offerable: true,
+      allowed_actions: expect.arrayContaining(["set_axis"]),
       active_by_default: false,
     });
     expect((await offer(CATALOGUE)).status).toBe(200);
@@ -167,7 +154,7 @@ describe("a package active by default takes no offer", () => {
   it("treats an integration named in SYSTEM_INTEGRATIONS as an ordinary catalogue entry: inactive, offerable, offer accepted", async () => {
     // Naming it only offers a platform client an administrator may adopt.
     expect(await libraryEntry(LISTED)).toMatchObject({
-      org_offerable: true,
+      allowed_actions: expect.arrayContaining(["set_axis"]),
       active_by_default: false,
     });
     expect((await offer(LISTED)).status).toBe(200);
@@ -216,7 +203,7 @@ describe("an organization-published integration named in SYSTEM_INTEGRATIONS", (
     expect((await libraryEntry(ORG_LISTED, second.id)).placements).toHaveLength(0);
 
     expect(await libraryEntry(ORG_LISTED)).toMatchObject({
-      org_offerable: true,
+      allowed_actions: expect.arrayContaining(["set_axis"]),
       active_by_default: false,
     });
     expect((await offer(ORG_LISTED)).status).toBe(200);
@@ -224,44 +211,5 @@ describe("an organization-published integration named in SYSTEM_INTEGRATIONS", (
 
     const seen = await libraryEntry(ORG_LISTED, second.id);
     expect(seen.placements).toMatchObject([{ space_id: second.id, via: "organization" }]);
-  });
-  it("withdrawing the offer removes the rows it placed, and the integration leaves that space", async () => {
-    await seedPackage({
-      id: ORG_LISTED,
-      orgId: ctx.orgId,
-      type: "integration",
-      source: "local",
-      draftManifest: localIntegrationManifest({
-        name: ORG_LISTED,
-        displayName: "Probe",
-        auths: {
-          primary: {
-            type: "api_key",
-            authorizedUris: ["https://example.test/**"],
-            delivery: httpHeaderDelivery({ name: "Authorization", field: "api_key" }),
-          },
-        },
-      }) as unknown as Record<string, unknown>,
-    });
-    await seedPublishedVersion(ORG_LISTED, "1.0.0");
-    const member = await memberContext(ctx, "member");
-    const personal = await seedSpace({
-      orgId: ctx.orgId,
-      name: "Personal",
-      ownerUserId: member.user.id,
-      visibility: "private",
-    });
-    const inPersonal = authHeaders({ ...member, defaultSpaceId: personal.id });
-    expect((await offer(ORG_LISTED, false)).status).toBe(200);
-    await seedSpacePackage(personal.id, ORG_LISTED, { enabled: true, placedByOffer: true });
-    const detail = () => app.request(`/api/integrations/${ORG_LISTED}`, { headers: inPersonal });
-    const before = await detail();
-    expect(before.status, await before.text()).toBe(200);
-
-    const res = await setAccess(ORG_LISTED, false, false);
-    expect(res.status, await res.clone().text()).toBe(200);
-
-    expect((await rowsOf(ORG_LISTED)).filter((row) => row.spaceId === personal.id)).toHaveLength(0);
-    expect((await detail()).status).toBe(404);
   });
 });

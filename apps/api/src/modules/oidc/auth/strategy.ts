@@ -45,7 +45,6 @@ import { checkMcpGrantAndTouch } from "../services/mcp-grants.ts";
 import { scopesToPermissions } from "./claims.ts";
 import { getClientIpFromRequest } from "../../../lib/client-ip.ts";
 import { mcpBindingFromAudiences } from "../../../lib/audiences.ts";
-import { getApiKeyAllowedScopes } from "../../../lib/permissions.ts";
 
 export const oidcAuthStrategy: AuthStrategy = {
   id: "oidc-jwt",
@@ -143,12 +142,11 @@ export const oidcAuthStrategy: AuthStrategy = {
       return null;
     }
 
-    // A token bound to an MCP space resource is confined to that space, like a
-    // space-pinned API key: the pinned `spaceId` makes `requireSpaceContext`
-    // and `pinnedSpaceScopeGuard` refuse every other space, and its ceiling is
-    // that of a space API key carrying every grantable scope, so org-only
-    // authority (members, org settings, …) stays out of reach. A principal
-    // already pinned to a different space contradicts its own audience.
+    // A token bound to an MCP space resource is pinned to that space: the
+    // pinned `spaceId` makes `requireSpaceContext` and `pinnedSpaceScopeGuard`
+    // refuse every other space, and the endpoint caps it at the API-key scopes
+    // (`confineToEndpointSpace`). A principal already pinned to a different
+    // space contradicts its own audience.
     const mcpBinding = mcpBindingFromAudiences(claims.audiences);
     // A token bound to an MCP resource belongs to an MCP access grant. Its JWT
     // is verified without a database read, so the grant's revocation watermark
@@ -180,7 +178,7 @@ export const oidcAuthStrategy: AuthStrategy = {
         });
         return null;
       }
-      resolution = { ...capToSpaceKeyScopes(resolution), spaceId: boundSpaceId };
+      resolution = { ...resolution, spaceId: boundSpaceId };
     }
 
     // Surface the token's RFC 8707 audiences so a resource server (e.g. an MCP
@@ -200,19 +198,6 @@ export const oidcAuthStrategy: AuthStrategy = {
     return resolution;
   },
 };
-
-/**
- * Caps a space-bound token at the API-key scope allowlist: the deferred
- * instance token (uncapped otherwise) gets it as its `scopeCeiling`, a token
- * carrying its own list has that list narrowed. An end-user token's list is
- * already its fixed allowlist.
- */
-function capToSpaceKeyScopes(resolution: AuthResolution): AuthResolution {
-  if (resolution.principalKind === "end_user") return resolution;
-  const keyScopes = getApiKeyAllowedScopes();
-  if (resolution.deferOrgResolution) return { ...resolution, scopeCeiling: [...keyScopes] };
-  return { ...resolution, permissions: resolution.permissions.filter((p) => keyScopes.has(p)) };
-}
 
 async function resolveInstanceUser(claims: AccessTokenClaims): Promise<AuthResolution | null> {
   const [authUserRow] = await db

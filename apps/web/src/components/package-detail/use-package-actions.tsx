@@ -4,18 +4,14 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import {
-  ArrowRightLeft,
   Download,
   Package,
   GitBranchPlus,
   GitFork,
   CalendarPlus,
   Trash2,
-  PackageMinus,
-  PackageX,
   PackagePlus,
   SlidersHorizontal,
-  Share2,
   Library,
 } from "lucide-react";
 import type { PackageType } from "@appstrate/core/validation";
@@ -23,33 +19,17 @@ import type { AgentDetail, OrgPackageItemDetail } from "@appstrate/shared-types"
 import { packagePermission } from "@appstrate/core/permissions";
 import { useDeletePackage } from "../../hooks/use-packages";
 import { useAgentRunsInFlightAcross } from "../../hooks/use-paginated-runs";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useSpaceAction, useSpacesFor } from "../../hooks/use-space-action";
-import { useSpaceLabelOf } from "../../hooks/use-spaces";
-import { useUrlModalTarget } from "../../hooks/use-url-modal";
-import { useRowSpaceGrants } from "../../hooks/use-permissions";
-import { homeOpensAudience } from "../../lib/catalogue-gates";
-import { catalogueHref } from "../../lib/catalogue-link";
 import { agentCreationWithIntegrationPath } from "../../lib/creation-handoff";
 import { PACKAGE_TYPE_ICON } from "../../lib/package-type-icon";
 import { ConfirmModal } from "../confirm-modal";
-import { RemoveFromSpaceConfirm } from "../remove-from-space-confirm";
 import { isOwnedSource } from "./owned-source";
-import { MoveHomeSpaceDialog } from "./move-home-space-dialog";
 import { usePackageFork } from "./use-package-fork";
-import { PackageAudienceDialog, ACCESS_PARAM } from "../package-audience/audience-dialog";
 import { usePackageActivationFlow } from "../package-audience/use-package-activation-flow";
 import { useCatalogueEntry } from "./catalogue-link";
 import { menuSections, type PackageMenuEntry } from "./package-menu";
-import { usePackageAcrossSpaces, usePackagePlacement } from "../../hooks/use-library";
-import {
-  deedEntry,
-  deedInSpaces,
-  deedOfAction,
-  spaceDeedLabels,
-  type SpaceDeed,
-} from "../space-deed";
+import { deedEntry, deedOfAction, type SpaceDeed } from "../space-deed";
 
 /**
  * What the menu reads off the detail response: the home verdicts gating each act, and the facts
@@ -57,15 +37,7 @@ import {
  */
 type PackageActionsDetail = Pick<
   AgentDetail,
-  | "source"
-  | "display_name"
-  | "home_space_id"
-  | "home_writable"
-  | "home_deletable"
-  | "home_shareable"
-  | "read_space_ids"
-  | "space_ids"
-  | "availability"
+  "source" | "display_name" | "home_writable" | "home_deletable" | "read_space_ids" | "space_ids"
 > &
   Partial<Pick<AgentDetail, "running_runs" | "version_count">> &
   Partial<Pick<OrgPackageItemDetail, "name" | "agents">>;
@@ -114,10 +86,10 @@ export interface PackageActionsDropdownProps {
 }
 
 /**
- * The menu's sections and the dialogs its entries open. With a working space every deed acts
- * there; in « Tous les espaces » a deed naming no space asks it (`SpaceDeed`): switching the
- * package on or off acts in the space picked without entering it, « Gérer l'accès… » decides
- * where it is offered, and « Changer de propriétaire… » moves its home in either view.
+ * The menu's sections and the dialogs its entries open: what the package does, never where it goes.
+ * Access, activation across spaces, the owner space and « Retirer » are the catalogue's, which
+ * « Voir dans le catalogue » opens on this package. With a working space every deed acts there; in
+ * « Tous les espaces » a deed naming no space acts in the page's space (`SpaceDeed`).
  */
 export function usePackageActions({
   packageId,
@@ -135,22 +107,9 @@ export function usePackageActions({
   const { t } = useTranslation(["agents", "common", "settings"]);
   const { on: overview } = useOverviewMode();
   const deletePkg = useDeletePackage(type);
-  // The space each act targets, kept while its dialog fades out.
-  const [removing, setRemoving] = useState<string | null>(null);
-  const [deactivating, setDeactivating] = useState<string | null>(null);
-  const [movingHome, setMovingHome] = useState(false);
-  // Each opening of the move dialog mounts a fresh one; it stays mounted while it fades out.
-  const [moveOpenings, setMoveOpenings] = useState(0);
-  const spaceId = useCurrentSpaceId();
-  const spaceLabelOf = useSpaceLabelOf();
   const navigate = useNavigate();
   const catalogue = useCatalogueEntry(type, packageId, catalogueVersion);
-  // Keep the target while closing so the confirmation retains its wording during the fade.
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const askConfirm = (deactivateIn: string | null) => {
-    setDeactivating(deactivateIn);
-    setConfirmOpen(true);
-  };
 
   const isOwned = isOwnedSource(detail?.source);
   const displayName = detail?.display_name || detail?.name || packageId;
@@ -158,13 +117,6 @@ export function usePackageActions({
   // The server's own verdict, not a re-derivation of it.
   const canWrite = detail?.home_writable === true;
   const isMutable = canWrite && !isHistoricalVersion && isOwned;
-  // An integration's move also asks `integrations:configure` in its home, unknown when it is not seen.
-  const grants = useRowSpaceGrants();
-  const homeSpaceId = detail?.home_space_id;
-  const movable =
-    canWrite &&
-    isOwned &&
-    (type !== "integration" || (!!homeSpaceId && grants(homeSpaceId, "integrations:configure")));
   // `delete` is an independent permission, and a custom role may grant `write` without it.
   const showDelete = isOwned && detail?.home_deletable === true;
   const spaceIds = detail?.space_ids;
@@ -180,9 +132,7 @@ export function usePackageActions({
   const canExport = readers.offered && !!downloadVersion && !!onDownload;
   // A run resolves an integration's published version in a space where it is active: the agent
   // using it is created in one of those that grants writing agents.
-  const useInAgent = useSpaceAction({ permission: "agents:write" }, spaceIds, {
-    preferWorkingSpace: false,
-  });
+  const useInAgent = useSpaceAction({ permission: "agents:write" }, spaceIds);
   // An agent with runs in flight is not deleted: in « Tous les espaces », in any space.
   const inFlight = useAgentRunsInFlightAcross(packageId, {
     enabled: overview && type === "agent",
@@ -191,71 +141,17 @@ export function usePackageActions({
     type === "agent" &&
     (overview ? !inFlight.isError && inFlight.total !== 0 : (detail?.running_runs ?? 0) > 0);
 
-  // The placement deeds act in the working space; in « Tous les espaces », in the space picked.
-  const placement = usePackagePlacement(packageId, { enabled: !overview });
-  // « Gérer l'accès… »: `mayOpenAudience` on the organization library row, as the availability
-  // card's « Modifier ». The detail carries the facts that open it alone (`homeOpensAudience`):
-  // outside the overview card, the library is read only when they do not. Access is the package's,
-  // not the version's or the source's: neither `isHistoricalVersion` nor `isOwned` gates it.
-  const homeOpens =
-    !!detail &&
-    homeOpensAudience({
-      org_offerable: detail.availability?.org_offerable === true,
-      home_shareable: detail.home_shareable,
-    });
-  const across = usePackageAcrossSpaces(packageId, {
-    enabled: !!detail && (overview || !homeOpens),
-  });
-  const audienceOpen = homeOpens || across.audience;
-  // A catalogue overlaid on this page reads the same parameter for its own package.
-  const access = useUrlModalTarget(
-    ACCESS_PARAM,
-    !detail || across.loading ? undefined : audienceOpen ? [{ id: packageId }] : [],
-    { ownsValue: (value) => value === packageId },
-  );
+  // Switching it on where the reader stands, the way out of a page saying it is off here. Anywhere
+  // else, and in « Tous les espaces », is the catalogue's « Gérer l'activation… ».
   const activation = usePackageActivationFlow(packageId, { enabled: !overview });
-  const activate: SpaceDeed = overview
-    ? {
-        ...deedInSpaces(
-          true,
-          across.activatableIn,
-          spaceDeedLabels(t, "spaceChoice.activate", "spaceChoice.activateIn"),
-          (target) => placement.setActive(target, true),
-        ),
-        disabled: placement.pending,
-      }
-    : {
-        offered: activation.mayActivate,
-        onSelect: () => activation.activate(),
-        disabled: activation.pending,
-      };
-  const deactivate: SpaceDeed = overview
-    ? {
-        ...deedInSpaces(
-          true,
-          across.deactivatableIn,
-          spaceDeedLabels(t, "spaceChoice.deactivate", "spaceChoice.deactivateIn"),
-          askConfirm,
-        ),
-        disabled: placement.pending,
-      }
-    : {
-        offered: placement.deactivatable,
-        onSelect: () => askConfirm(spaceId),
-        disabled: placement.pending,
-      };
-  const remove: SpaceDeed = {
-    offered: placement.removable,
-    onSelect: () => setRemoving(spaceId),
-    disabled: placement.pending,
+  const activate: SpaceDeed = {
+    offered: !overview && activation.mayActivate,
+    onSelect: () => activation.activate(),
+    disabled: activation.pending,
   };
 
   const useInAgentEntry = deedEntry(
-    deedOfAction(
-      useInAgent,
-      spaceDeedLabels(t, "spaceChoice.useInAgent", "spaceChoice.useInAgentIn"),
-      () => navigate(agentCreationWithIntegrationPath(packageId)),
-    ),
+    deedOfAction(useInAgent, () => navigate(agentCreationWithIntegrationPath(packageId))),
   );
   const forkEntry = deedEntry(fork.deed);
 
@@ -346,49 +242,6 @@ export function usePackageActions({
       ...deedEntry(agent?.clearMemories),
     },
     {
-      id: "activate",
-      group: "administration",
-      icon: PackagePlus,
-      label: t("detail.activate"),
-      // An integration's is its header button (`IntegrationActivateButton`).
-      ...deedEntry(type === "integration" ? undefined : activate),
-    },
-    {
-      id: "deactivate",
-      group: "administration",
-      icon: PackageMinus,
-      label: t("detail.deactivate"),
-      ...deedEntry(deactivate),
-    },
-    {
-      id: "remove-here",
-      group: "administration",
-      icon: PackageX,
-      label: t("btn.remove", { ns: "common" }),
-      destructive: true,
-      ...deedEntry(remove),
-    },
-    {
-      id: "access",
-      group: "administration",
-      icon: Share2,
-      label: t("packages.access", { ns: "settings" }),
-      hidden: !audienceOpen,
-      onSelect: () => access.open(packageId),
-    },
-    {
-      id: "move-home",
-      group: "administration",
-      icon: ArrowRightLeft,
-      label: t("packages.changeOwner", { ns: "settings" }),
-      // The move (`PUT …/home`) is the package's, whichever version is viewed.
-      hidden: !movable,
-      onSelect: () => {
-        setMoveOpenings((count) => count + 1);
-        setMovingHome(true);
-      },
-    },
-    {
       id: "delete",
       group: "administration",
       icon: Trash2,
@@ -397,79 +250,44 @@ export function usePackageActions({
       disabled: deleteHeld,
       // A dependency that an agent still uses cannot be deleted.
       hidden: !showDelete || (!agent && detail?.agents?.length !== 0),
-      onSelect: () => askConfirm(null),
+      onSelect: () => setConfirmOpen(true),
     },
   ];
   // A skill's or a tool's one header deed is switching it on here: an agent's is « Lancer », an
   // integration's its own header button.
-  const primary =
-    !agent && type !== "integration" ? entries.find((entry) => entry.id === "activate") : undefined;
-  const sections = menuSections(entries.filter((entry) => entry !== primary));
-  const deactivatingLabel = deactivating ? (spaceLabelOf(deactivating) ?? deactivating) : "";
+  const primary: PackageMenuEntry | undefined =
+    !agent && type !== "integration"
+      ? {
+          id: "activate",
+          group: "administration",
+          icon: PackagePlus,
+          label: t("detail.activate"),
+          ...deedEntry(activate),
+        }
+      : undefined;
+  const sections = menuSections(entries);
 
   const dialogs = (
     <>
-      {access.target && (
-        <PackageAudienceDialog item={{ id: packageId, name: displayName }} onClose={access.close} />
-      )}
-      {moveOpenings > 0 && detail && (
-        <MoveHomeSpaceDialog
-          key={moveOpenings}
-          open={movingHome}
-          packageId={packageId}
-          type={type}
-          homeSpaceId={detail.home_space_id}
-          onClose={() => setMovingHome(false)}
-        />
-      )}
       {!isOwned && fork.modal}
       {activation.dialog}
-
-      <RemoveFromSpaceConfirm
-        removal={
-          removing
-            ? {
-                packageId,
-                name: displayName,
-                target: removing,
-                targetLabel: spaceLabelOf(removing) ?? removing,
-              }
-            : null
-        }
-        onClose={() => setRemoving(null)}
-        onRemoved={removing ? () => navigate(catalogueHref(type)) : undefined}
-      />
 
       <ConfirmModal
         open={confirmOpen}
         onClose={() => setConfirmOpen(false)}
-        title={
-          deactivating
-            ? t("detail.deactivateTitle", { space: deactivatingLabel })
-            : t(agent ? "detail.deleteTitle" : "detail.deletePackageTitle")
-        }
+        title={t(agent ? "detail.deleteTitle" : "detail.deletePackageTitle")}
         description={
-          deactivating
-            ? t("packages.deactivateConfirm", {
+          agent
+            ? t("detail.deleteConfirm", { name: displayName })
+            : t("packages.deleteConfirm", {
+                type: t(`packages.type.${type}`, { ns: "settings" }),
                 name: displayName,
-                space: deactivatingLabel,
                 ns: "settings",
               })
-            : agent
-              ? t("detail.deleteConfirm", { name: displayName })
-              : t("packages.deleteConfirm", {
-                  type: t(`packages.type.${type}`, { ns: "settings" }),
-                  name: displayName,
-                  ns: "settings",
-                })
         }
-        confirmLabel={deactivating ? t("detail.deactivate") : t("btn.delete", { ns: "common" })}
-        isPending={placement.pending || deletePkg.isPending}
-        onConfirm={() => {
-          const onSuccess = () => setConfirmOpen(false);
-          if (deactivating) placement.setActive(deactivating, false, { onSuccess });
-          else deletePkg.mutate(packageId, { onSuccess });
-        }}
+        confirmLabel={t("btn.delete", { ns: "common" })}
+        isPending={deletePkg.isPending}
+        onConfirm={() => deletePkg.mutate(packageId, { onSuccess: () => setConfirmOpen(false) })}
       />
     </>
   );

@@ -13,9 +13,15 @@ import agentsFr from "../../../locales/fr/agents.json";
 import filesFr from "../../../locales/fr/files.json";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import type { FileDto } from "../../../hooks/use-files.ts";
-import { fileFixture, render } from "../../../test/render.tsx";
+import { fileFixture } from "../../../test/render.tsx";
+import { memberSpaceClient, renderInSpace, testSpace } from "../../../test/space-context.ts";
 import { makeRun } from "../../../test/run-fixture.ts";
 import { RunInputFacts } from "../run-snapshot-inspector.tsx";
+
+// The working space, where the reader is a Lecteur: the refusal names that role.
+const ATELIER = { ...testSpace("spc_a", []), role: { preset_role: "viewer", name: "viewer" } };
+const FILES_REFUSED =
+  "Votre rôle (Lecteur) ne donne pas accès aux fichiers. Demandez à un administrateur de l'espace.";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -44,7 +50,7 @@ function facts(
     input: extra.input ?? null,
     file_counts: { input: extra.inputCount ?? 0, output: 0 },
   });
-  return render(
+  return renderInSpace(
     <RunInputFacts
       run={run}
       files={files}
@@ -53,6 +59,7 @@ function facts(
       error={null}
       filesDenied={extra.filesDenied ?? false}
     />,
+    { overview: false, queryClient: memberSpaceClient([ATELIER]) },
   );
 }
 
@@ -80,14 +87,14 @@ describe("the files row while the files load", () => {
 describe("the input files without `files:read`", () => {
   it("names the missing access instead of saying the references are gone", () => {
     const html = facts([], { inputCount: 2, filesDenied: true });
-    expect(html).toContain(filesFr["run.noAccess"]);
+    expect(html).toContain(FILES_REFUSED);
     expect(html).not.toContain(agentsFr["run.snapshotInputFilesUnavailable"]);
   });
 
   it("says the references are gone to a role that may list files", () => {
     const html = facts([], { inputCount: 2 });
     expect(html).toContain(agentsFr["run.snapshotInputFilesUnavailable"]);
-    expect(html).not.toContain(filesFr["run.noAccess"]);
+    expect(html).not.toContain(FILES_REFUSED);
   });
 });
 

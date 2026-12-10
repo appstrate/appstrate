@@ -30,8 +30,11 @@ const jsonValueSchema: z.ZodType<unknown> = z.lazy(() =>
   ]),
 );
 
-/** `package_schedules.input` — JSON input replayed into every triggered run. */
-export const scheduleInputSchema = z
+/**
+ * `package_schedules.input` — JSON input replayed into every triggered run — and
+ * `org_package_settings.input_values`, the organization's default input values.
+ */
+export const inputValuesSchema = z
   .record(z.string(), jsonValueSchema)
   .superRefine(withByteCap(16 * KB));
 
@@ -42,12 +45,12 @@ export const scheduleInputSchema = z
  * column the name `input_settings` already supplies the noun, so `locked` is
  * the member name here.
  *
- * Same 16 KB cap as {@link scheduleInputSchema}, the sibling holding the very
+ * Same 16 KB cap as {@link inputValuesSchema}, the sibling holding the very
  * same kind of payload — per-field values resolved against the agent's
  * `input.schema`. Neither member was otherwise bounded: `values` is pruned to
  * the schema's declared properties at the write route, but a declared string's
  * LENGTH is not, and `locked` is stored verbatim without being pruned at all.
- * The column is read on every run launch (`getSpacePackageSettings`) and on
+ * The column is read on every run launch (`getPackageSettingsInForce`) and on
  * every agent-detail load, so a bloated row is paid for on the hot path, not
  * merely at rest.
  */

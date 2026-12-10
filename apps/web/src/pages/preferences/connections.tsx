@@ -13,7 +13,7 @@ import { useMyConnections, useRenameMeConnection } from "../../hooks/use-me-conn
 import { useSetConnectionAccess, useConnectionShare } from "../../hooks/use-integrations";
 import { formatDateField } from "../../lib/format-date";
 import { connectionShareTargets } from "../../lib/connection-share-targets";
-import type { TeamReachAccess } from "../../lib/reach-axes";
+import type { ReachAccess } from "../../lib/reach-axes";
 import { EmptyState, EmptyStateAction } from "../../components/page-states";
 import { ItemList } from "../../components/item-list";
 import { PackageIcon } from "../../components/package-icon";
@@ -52,7 +52,7 @@ function ConnectionRow({
   packageId: string;
   onRename: (label: string) => Promise<unknown>;
   onShare: (spaceId: string) => void;
-  onAccessChange: (next: TeamReachAccess) => Promise<unknown>;
+  onAccessChange: (next: ReachAccess) => Promise<unknown>;
   onUnshare: (spaceId: string) => void;
   sharing: boolean;
 }) {
@@ -166,6 +166,7 @@ function ConnectionRow({
         <div className="flex flex-wrap items-center gap-2">
           <ConnectionShareEditor
             connectionId={conn.connection_id}
+            name={conn.label}
             scope={conn.scope}
             rowSpaceId={conn.space?.id ?? null}
             hereSpaceId={null}
@@ -182,6 +183,7 @@ function ConnectionRow({
             access={conn.access}
             onAccessChange={onAccessChange}
             onUnshare={onUnshare}
+            audienceDoor={{ orgId: conn.org.id, spaceId: null }}
           />
           {lockHint && <span className="text-muted-foreground text-[0.65rem]">{lockHint}</span>}
         </div>

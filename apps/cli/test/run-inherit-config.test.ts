@@ -210,6 +210,7 @@ function stubPayload(): ResolvedRunConfig {
     generation: null,
     modelId: null,
     proxyId: null,
+    run_size: "m",
     input: { values: {}, locked_fields: [] },
   };
 }

@@ -15,7 +15,7 @@ import {
 } from "../services/state/runs.ts";
 import { resolveAgentRunVersion, versionRefOf } from "../services/agent-version-resolver.ts";
 import { parseRequestInput, type ParsedInput } from "../services/input-parser.ts";
-import { getSpacePackageSettings } from "../services/space-packages.ts";
+import { getPackageSettingsInForce } from "../services/package-settings.ts";
 import { deleteRunWorkspace } from "../services/run-workspace-storage.ts";
 import { asJSONSchemaObject } from "@appstrate/core/form";
 import { abortRun } from "../services/run-tracker.ts";
@@ -365,10 +365,10 @@ export function createRunsRouter() {
       // (e.g. the read-back below) must NOT delete a live run's input files.
       let launched = false;
       try {
-        // Per-space settings first: they carry the editor defaults and
+        // The settings in force first: they carry the editor defaults and
         // the locked-field list the input resolution needs, and the readiness
         // preflight below reuses this same row (one read per trigger).
-        const packageSettings = await getSpacePackageSettings(
+        const packageSettings = await getPackageSettingsInForce(
           { orgId, spaceId: c.get("spaceId") },
           agent.id,
         );
@@ -474,10 +474,10 @@ export function createRunsRouter() {
           pendingFiles,
           // `appfile://` inputs to protect via `file_links` (chaining).
           consumedFileIds: consumedFiles?.map((file) => file.id),
-          modelId: modelIdOverride ?? packageSettings.modelId,
+          modelIds: [...(modelIdOverride ? [modelIdOverride] : []), ...packageSettings.modelIds],
           generationConfig: packageSettings.generationConfig,
           generationConfigOverride: generationConfigOverride ?? null,
-          proxyId: proxyIdOverride ?? packageSettings.proxyId,
+          proxyIds: [...(proxyIdOverride ? [proxyIdOverride] : []), ...packageSettings.proxyIds],
           runSize: packageSettings.runSize,
           overrideVersionLabel,
           dependencyOverrides: dependencyOverrides ?? null,

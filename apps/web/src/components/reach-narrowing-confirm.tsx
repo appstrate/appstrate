@@ -8,9 +8,9 @@ import { ConfirmModal } from "./confirm-modal";
 const NAMED_UP_TO = 5;
 
 /**
- * Asked before a save that takes reach away (`reachNarrowing`): how many team spaces and whether
- * the personal spaces lose it, the spaces named when there are few, then what the subject stops
- * doing there. Mounted by `useNarrowingGate`.
+ * Asked before a save that takes reach away (`reachNarrowing`): how many team spaces lose it, the
+ * spaces named when there are few, then what the subject stops doing there. Mounted by
+ * `useNarrowingGate`.
  */
 export function ReachNarrowingConfirm({
   open,
@@ -35,13 +35,7 @@ export function ReachNarrowingConfirm({
   const { t } = useTranslation("settings");
   const count = narrowing.teamSpaceIds.length;
   const description =
-    count > 0
-      ? t(narrowing.personal ? "reach.narrowing.teamsAndPersonal" : "reach.narrowing.teams", {
-          count,
-        })
-      : narrowing.personal
-        ? t("reach.narrowing.personal")
-        : t("reach.narrowing.defaultOnly");
+    count > 0 ? t("reach.narrowing.teams", { count }) : t("reach.narrowing.defaultOnly");
   return (
     <ConfirmModal
       open={open}
@@ -51,7 +45,7 @@ export function ReachNarrowingConfirm({
       description={description}
       confirmLabel={t("reach.narrowing.confirm")}
     >
-      {(count > 0 || narrowing.personal) && (
+      {count > 0 && (
         <p className="text-muted-foreground text-sm" data-testid="reach-narrowing-consequence">
           {consequence}
         </p>

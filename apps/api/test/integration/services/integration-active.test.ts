@@ -30,7 +30,10 @@ import {
   initSystemIntegrations,
   __resetSystemIntegrationsForTest,
 } from "../../../src/services/integration-client-registry.ts";
-import { isUserConnectionCreationBlocked } from "../../../src/services/integration-connection-resolver.ts";
+import {
+  NO_BLOCK_LIFTS,
+  userConnectionsBlockedBy,
+} from "../../../src/services/package-settings.ts";
 
 const SYSTEM_INTEGRATION = "@myorg/gmail";
 const DCR_INTEGRATION = "@myorg/remote-mcp";
@@ -99,14 +102,6 @@ describe("integration activation precedence", () => {
     expect(await isIntegrationActive(SYSTEM_INTEGRATION, ctx.defaultSpaceId)).toBe(true);
     // Not offered → still off.
     expect(await isIntegrationActive(DCR_INTEGRATION, ctx.defaultSpaceId)).toBe(false);
-  });
-
-  it("an offer to the admins' personal spaces only does not reach a team space", async () => {
-    await seedOrgOffer(ctx.orgId, SYSTEM_INTEGRATION, {
-      allPersonalSpaces: true,
-      allTeamSpaces: false,
-    });
-    expect(await isIntegrationActive(SYSTEM_INTEGRATION, ctx.defaultSpaceId)).toBe(false);
   });
 
   it("activates after an explicit enabled row, and the row wins over an offer when disabled", async () => {
@@ -193,7 +188,7 @@ describe("integration activation precedence", () => {
   /**
    * `block_user_connections` has two readers — this resolver, which feeds the
    * Integrations LIST and the detail page, and its ENFORCER,
-   * `isUserConnectionCreationBlocked` (`services/integration-connection-resolver.ts`).
+   * `userConnectionsBlockedBy` (`services/package-settings.ts`).
    * They must agree, or the padlock renders while `POST …/connect` admits every
    * member. Asked on an integration placed here from another home.
    */
@@ -219,6 +214,8 @@ describe("integration activation precedence", () => {
       via: "shared",
       blockUserConnections: true,
     });
-    expect(await isUserConnectionCreationBlocked(ctx.defaultSpaceId, PLACED)).toBe(true);
+    expect(await userConnectionsBlockedBy(ctx.defaultSpaceId, PLACED, NO_BLOCK_LIFTS)).toBe(
+      "space",
+    );
   });
 });

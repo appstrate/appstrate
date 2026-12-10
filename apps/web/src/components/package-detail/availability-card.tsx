@@ -7,19 +7,21 @@ import { Badge } from "@appstrate/ui/components/badge";
 import type { PackageType } from "@appstrate/core/validation";
 import type { PackageAvailability } from "@appstrate/shared-types";
 import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
+import { useAudienceSpaceIds } from "../../hooks/use-reach-space-targets";
 import { availabilityLabel } from "../../lib/package-availability";
 import { DetailSectionCard } from "../detail-section-card";
 import { OperationalStat } from "../operational-stat";
 import { OrgOfferRow, OrgOfferRowSkeleton } from "../org-offer-row";
-import { audienceLineShown } from "../../lib/catalogue-gates";
+import { audienceLineShown, mayOffer } from "../../lib/catalogue-gates";
 import { hasOrgAxis } from "../../lib/reach-axes";
 import { SkeletonLine } from "../skeleton-line";
 import { useCatalogueEntry } from "./catalogue-link";
 
 /**
- * Whether the working space runs the package and how it got there, then its audience and where it
- * runs, from its organization library entry (`OrgOfferRow`), and the link to the catalogue. One
- * card for every package type; activation itself stays the page's own control.
+ * Whether the working space runs the package and how it got there, then its audience, from its
+ * organization library entry (`OrgOfferRow`), read-only, and the link to its sheet in the
+ * catalogue: « Gérer dans le catalogue » when the reader holds a deed there (access, activation,
+ * owner, « Retirer »). One card for every package type.
  */
 export function AvailabilityCard({
   type,
@@ -36,18 +38,16 @@ export function AvailabilityCard({
   const { t } = useTranslation("settings");
   const catalogue = useCatalogueEntry(type, packageId, catalogueVersion);
   const { key, params } = availabilityLabel(availability, type);
-  // Decided from the org-wide library row (`mayOpenAudience`, the page menu's criterion): the
-  // availability lacks the facts that open « Accès ».
+  // Decided from the org-wide library row: the availability lacks the facts « Accès » reads.
   const library = useCatalogueLibrary();
   const entry = libraryRow(library.data, packageId);
-  const row = entry && audienceLineShown(entry) ? entry : undefined;
+  const audienceSpaces = useAudienceSpaceIds();
+  const row = entry && audienceLineShown(entry, audienceSpaces) ? entry : undefined;
   // The skeleton stands only where the availability already proves the line will: one shape,
   // loaded or not.
   const audienceLoading =
     library.isLoading &&
-    (hasOrgAxis(availability.access) ||
-      availability.org_offerable ||
-      availability.active_by_default);
+    (hasOrgAxis(availability.access) || mayOffer(availability) || availability.active_by_default);
   return (
     <DetailSectionCard title={t("packages.availability.title")} icon={Share2} bodyClassName="p-0">
       <dl className="divide-y">

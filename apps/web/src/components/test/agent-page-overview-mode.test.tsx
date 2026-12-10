@@ -3,10 +3,10 @@
 /**
  * The agent page in « Tous les espaces »: its header names the spaces the agent runs in and no
  * working space, so nothing on it may act in, or be judged by, the hidden working space. A deed
- * that needs a space asks it — one click naming it when one space fits, the menu of them when
- * several do, nothing when none does — and the run is judged in the space chosen at launch.
- * Placing the agent is « Gérer l'accès… » alone, which decides every space at once. With a
- * space selected, every deed acts there as before.
+ * that needs a space acts in the page's space (one picker, its default the agent's home), greyed
+ * where that space cannot take it, and the run is judged in the space it enters. Where the agent
+ * goes (access, activation, owner) is the catalogue's, never the page's. With a space selected,
+ * every deed acts there as before.
  */
 
 import { afterAll, describe, expect, it } from "bun:test";
@@ -63,7 +63,8 @@ const LIBRARY = {
     agent: [
       {
         id: PACKAGE_ID,
-        access: { all_personal_spaces: false, all_team_spaces: false, space_ids: ["spc_b"] },
+        access: { all_team_spaces: false, space_ids: ["spc_b"] },
+        allowed_actions: [],
         placements: [
           {
             space_id: "spc_a",
@@ -90,11 +91,18 @@ const LIBRARY = {
   },
 };
 
+/** Renders `node` with `picked` as the page's space (Studio unless said otherwise). */
 function renderIn(
   overview: boolean,
   node: React.ReactElement,
   seed: (qc: QueryClient) => void = () => {},
+  { picked, initialEntries }: { picked?: string; initialEntries?: string[] } = {},
 ) {
+  // Without an address the page is "/": Studio is the page's space unless another is picked.
+  const pageSpace =
+    picked || !initialEntries
+      ? { pathname: initialEntries?.[0] ?? "/", spaceId: picked ?? "spc_b" }
+      : undefined;
   const qc = memberSpaceClient(SPACES);
   qc.setQueryData(
     $api.queryOptions("get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } })
@@ -102,7 +110,7 @@ function renderIn(
     LIBRARY,
   );
   seed(qc);
-  return renderInSpace(node, { overview, queryClient: qc });
+  return renderInSpace(node, { overview, queryClient: qc, initialEntries, pageSpace });
 }
 
 const NONE = { offered: false };
@@ -166,141 +174,96 @@ const entry = (html: string, id: string) =>
 const disabledEntry = (html: string, id: string) =>
   new RegExp(`<li data-disabled="">${id}\\|`).test(html);
 
-const AUDIENCE = "access|Gérer l'accès…|";
-const MOVE_HOME = "move-home|Changer de propriétaire…|";
+/** The deeds deciding where a package goes: the catalogue's, never its page's. */
+const GOVERNING = ["access", "activation", "move-home", "remove-here", "activate", "deactivate"];
+const governing = (html: string) => GOVERNING.filter((id) => entry(html, id) !== null);
 
-describe("the Actions menu in the mode", () => {
-  it("switches the agent on or off in a space it names, beside « Gérer l'accès… »", () => {
-    const html = renderIn(true, <MenuProbe isActiveHere={false} />);
-    // Off in Atelier, running in Studio, not placed in Coffre: on asks among the two spaces
-    // whose verdict allows it, off names the one space it runs in.
-    expect(entry(html, "activate")).toBe("Activer dans…|spc_a,spc_c");
-    expect(entry(html, "deactivate")).toBe("Désactiver dans Studio|");
-    expect(entry(html, "remove-here")).toBeNull();
-    // The reader does not share it (`home_shareable: false`), yet holds placement deeds.
-    expect(html).toContain(`<li>${AUDIENCE}</li>`);
+const noDeeds = (qc: QueryClient) =>
+  qc.setQueryData(
+    $api.queryOptions("get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } })
+      .queryKey,
+    { ...LIBRARY, packages: { ...LIBRARY.packages, agent: [] } },
+  );
+
+/** The working space's library: the agent shared to Atelier and running there. */
+const sharedHere = (qc: QueryClient) =>
+  qc.setQueryData(
+    [
+      "get",
+      "/api/spaces/{id}/library",
+      { params: { path: { id: "spc_a" }, header: { "X-Org-Id": "org_1" } } },
+    ],
+    {
+      ...LIBRARY,
+      packages: {
+        ...LIBRARY.packages,
+        agent: [
+          {
+            id: PACKAGE_ID,
+            access: { all_team_spaces: false, space_ids: ["spc_a"] },
+            allowed_actions: [],
+            placements: [{ space_id: "spc_a", via: "shared", state: "active", shared_by: null }],
+            activation: [{ spaceId: "spc_a", activate: "allowed", deactivate: "allowed" }],
+          },
+        ],
+      },
+    },
+  );
+
+describe("the Actions menu", () => {
+  it("governs nothing in « Tous les espaces »: access, activation, owner and « Retirer » are the catalogue's", () => {
+    // Off in Atelier, running in Studio, the reader holding placement deeds and the write verdict.
+    expect(governing(renderIn(true, <MenuProbe isActiveHere={false} writable />))).toEqual([]);
+    expect(governing(renderIn(true, <MenuProbe writable historical />))).toEqual([]);
   });
 
-  it("asks the space a copy goes to, among those the reader writes agents in", () => {
+  it("governs nothing with a space selected either, where the package is shared and runs", () => {
+    expect(governing(renderIn(false, <MenuProbe isActiveHere writable />, sharedHere))).toEqual([]);
+    // CONTROL: the probe reads the menu, which still holds the package's own deeds.
+    expect(entry(renderIn(true, <MenuProbe source="system" />), "fork")).toBe("Dupliquer|");
+  });
+
+  it("copies into the page's space, among those the reader writes agents in", () => {
     // A system agent is duplicated, never edited in place.
-    expect(entry(renderIn(true, <MenuProbe source="system" />), "fork")).toBe(
-      "Dupliquer dans…|spc_b,spc_c",
-    );
+    const html = renderIn(true, <MenuProbe source="system" />);
+    expect(entry(html, "fork")).toBe("Dupliquer|");
+    expect(disabledEntry(html, "fork")).toBe(false);
+    // Atelier does not grant `agents:write`: the copy cannot go there.
+    expect(
+      disabledEntry(
+        renderIn(true, <MenuProbe source="system" />, undefined, { picked: "spc_a" }),
+        "fork",
+      ),
+    ).toBe(true);
+    // Nor out of the mode, Atelier being the working space.
+    expect(entry(renderIn(false, <MenuProbe source="system" />), "fork")).toBeNull();
   });
 
-  const noDeeds = (qc: QueryClient) =>
-    qc.setQueryData(
-      $api.queryOptions("get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } })
-        .queryKey,
-      { ...LIBRARY, packages: { ...LIBRARY.packages, agent: [] } },
-    );
-
-  it("offers none of them where no space allows it", () => {
-    const html = renderIn(true, <MenuProbe />, noDeeds);
-    expect(entry(html, "activate")).toBeNull();
-    expect(entry(html, "deactivate")).toBeNull();
-    expect(entry(html, "remove-here")).toBeNull();
-    expect(entry(html, "access")).toBeNull();
-  });
-
-  it("offers « Changer de propriétaire… » to a writer, without « Gérer l'accès… »", () => {
-    // `home_shareable: false` and no placement deed: moving the home is the writer's one deed.
-    const html = renderIn(true, <MenuProbe writable />, noDeeds);
-    expect(html).toContain(`<li>${MOVE_HOME}</li>`);
-    expect(entry(html, "access")).toBeNull();
-    // CONTROL: the same reader without the write verdict.
-    expect(entry(renderIn(true, <MenuProbe />, noDeeds), "move-home")).toBeNull();
-  });
-
-  it("offers no move for a system package, and the move whatever version is viewed", () => {
-    expect(entry(renderIn(true, <MenuProbe writable source="system" />), "move-home")).toBeNull();
-    // The home is the package's, not the version's: a writer reading an old one still moves it.
-    expect(renderIn(true, <MenuProbe writable historical />)).toContain(`<li>${MOVE_HOME}</li>`);
-  });
-
-  it("offers an integration's move only where its home also grants `integrations:configure`", () => {
-    const configuring = (qc: QueryClient) =>
+  it("words its way to the catalogue « Gérer » where the reader holds a deed there", () => {
+    // The catalogue's own gate (`spaces:read`), granted in every space.
+    const readsSpaces = (qc: QueryClient) =>
       qc.setQueryData(
         $api.queryOptions("get", "/api/spaces", { params: { header: { "X-Org-Id": "org_1" } } })
           .queryKey,
         {
           object: "list",
           hasMore: false,
-          data: [SPACES[0], testSpace("spc_b", ["integrations:configure"]), SPACES[2]],
+          data: SPACES.map((space) => ({
+            ...space,
+            permissions: [...space.permissions, "spaces:read"],
+          })),
         },
       );
-    // Studio, its home, grants the type's write (the server's verdict) but not the clients' governance.
-    expect(entry(renderIn(true, <MenuProbe writable integration />), "move-home")).toBeNull();
-    expect(renderIn(true, <MenuProbe writable integration />, configuring)).toContain(
-      `<li>${MOVE_HOME}</li>`,
+    // Placement deeds in Studio and Atelier: « Accès » and « Activation » are theirs.
+    expect(entry(renderIn(true, <MenuProbe />, readsSpaces), "catalogue")).toBe(
+      "Gérer dans le catalogue|",
     );
-    // A home the reader cannot see grants nothing they can tell.
-    expect(
-      entry(
-        renderIn(true, <MenuProbe writable integration home={null} />, configuring),
-        "move-home",
-      ),
-    ).toBeNull();
-  });
-
-  it("CONTROL: acts in the working space out of the mode", () => {
-    // « Activer » is the page's activation flow: the organization library's verdict for the
-    // working space, where the agent is off, under its plain label. The space library, seeded
-    // empty, offers no other switch.
-    const html = renderIn(false, <MenuProbe isActiveHere={false} />, (qc) =>
-      qc.setQueryData(
-        [
-          "get",
-          "/api/spaces/{id}/library",
-          { params: { path: { id: "spc_a" }, header: { "X-Org-Id": "org_1" } } },
-        ],
-        { ...LIBRARY, packages: { agent: [], skill: [], integration: [] } },
-      ),
-    );
-    expect(entry(html, "activate")).toBe("Activer|");
-    expect(entry(html, "deactivate")).toBeNull();
-    // « Gérer l'accès… » reads the organization library row in both modes: it holds placement deeds.
-    expect(html).toContain(`<li>${AUDIENCE}</li>`);
-    // Atelier does not grant `agents:write`: no fork.
-    expect(entry(renderIn(false, <MenuProbe source="system" />), "fork")).toBeNull();
-    // Moving the home is not bound to the working space: the writer has it here too.
-    expect(renderIn(false, <MenuProbe writable />)).toContain(`<li>${MOVE_HOME}</li>`);
-  });
-});
-
-describe("the placement deeds with a space selected", () => {
-  /** The working space's library: the agent shared to Atelier, `state` there. */
-  const seedSpaceLibrary = (state: "active" | "inactive") => (qc: QueryClient) =>
-    qc.setQueryData(
-      [
-        "get",
-        "/api/spaces/{id}/library",
-        { params: { path: { id: "spc_a" }, header: { "X-Org-Id": "org_1" } } },
-      ],
-      {
-        ...LIBRARY,
-        packages: {
-          ...LIBRARY.packages,
-          agent: [
-            {
-              id: PACKAGE_ID,
-              access: { all_personal_spaces: false, all_team_spaces: false, space_ids: ["spc_a"] },
-              placements: [{ space_id: "spc_a", via: "shared", state, shared_by: null }],
-              activation: [{ spaceId: "spc_a", activate: "allowed", deactivate: "allowed" }],
-            },
-          ],
-        },
-      },
-    );
-
-  it("read their plain label in the menu, naming no space, beside « Gérer l'accès… »", () => {
-    const off = renderIn(false, <MenuProbe isActiveHere={false} />, seedSpaceLibrary("inactive"));
-    expect(entry(off, "activate")).toBe("Activer|");
-    const on = renderIn(false, <MenuProbe isActiveHere />, seedSpaceLibrary("active"));
-    expect(entry(on, "deactivate")).toBe("Désactiver|");
-    expect(entry(on, "remove-here")).toBe("Retirer|");
-    // A placement holder opens the dialog too, sharer or not.
-    expect(on).toContain(`<li>${AUDIENCE}</li>`);
+    // CONTROL: no library row, no deed: the entry only shows the package there.
+    const html = renderIn(true, <MenuProbe />, (qc) => {
+      readsSpaces(qc);
+      noDeeds(qc);
+    });
+    expect(entry(html, "catalogue")).toBe("Voir dans le catalogue|");
   });
 });
 
@@ -378,22 +341,28 @@ const seedMemories = (qc: QueryClient, spaceIds: string[]) =>
     })),
   );
 
-const probe = (overview: boolean, of: AgentDeed, seed: (qc: QueryClient) => void = () => {}) =>
-  renderIn(overview, <DeedProbe of={of} />, (qc) => {
-    qc.setQueryData(detailKey("spc_a"), reporter());
-    seed(qc);
-  });
+const probe = (
+  overview: boolean,
+  of: AgentDeed,
+  seed: (qc: QueryClient) => void = () => {},
+  picked?: string,
+) =>
+  renderIn(
+    overview,
+    <DeedProbe of={of} />,
+    (qc) => {
+      qc.setQueryData(detailKey("spc_a"), reporter());
+      seed(qc);
+    },
+    { picked },
+  );
 
 describe("the agent's deeds in the mode", () => {
-  it("ask the space among several, the menu labelled « … dans… »", () => {
-    expect(probe(true, "runWithOptions")).toContain(
-      "<p>true|Lancer avec options dans…|spc_b,spc_c|</p>",
-    );
-  });
-
-  it("name the one space they act in", () => {
+  it("act in the page's space, greyed where it does not grant them", () => {
+    expect(probe(true, "runWithOptions")).toContain("<p>true|||</p>");
     // Studio alone grants writing schedules.
-    expect(probe(true, "addSchedule")).toContain("<p>true|Planifier dans Studio||</p>");
+    expect(probe(true, "addSchedule")).toContain("<p>true|||</p>");
+    expect(probe(true, "addSchedule", undefined, "spc_c")).toContain("<p>true|||disabled</p>");
   });
 
   it("CONTROL: act in the working space under their own label out of the mode", () => {
@@ -406,7 +375,7 @@ describe("the agent's deeds in the mode", () => {
     const html = probe(true, "clearRuns", (qc) =>
       seedRuns(qc, { latest: ["spc_c"], inFlight: ["spc_c"] }),
     );
-    expect(html).toContain("<p>true|Supprimer les runs dans Studio||</p>");
+    expect(html).toContain("<p>true|||</p>");
   });
 
   it("can clear a switched-off placement when another space fills the first page of running runs", () => {
@@ -414,7 +383,7 @@ describe("the agent's deeds in the mode", () => {
       qc.setQueryData(detailKey("spc_a"), reporter({ space_ids: ["spc_c"] }));
       seedRuns(qc, { latest: ["spc_b"], inFlight: Array(25).fill("spc_c"), hasMore: true });
     });
-    expect(html).toContain("<p>true|Supprimer les runs dans Studio||</p>");
+    expect(html).toContain("<p>true|||</p>");
   });
 
   it("hold « Supprimer les runs » back while every such space has a run in flight", () => {
@@ -432,11 +401,12 @@ describe("the agent's deeds in the mode", () => {
 
   it("offer « Supprimer les mémoires » in the spaces that hold memory and grant deleting it", () => {
     expect(probe(true, "clearMemories", (qc) => seedMemories(qc, ["spc_b", "spc_b"]))).toContain(
-      "<p>true|Supprimer les mémoires dans Studio||</p>",
+      "<p>true|||</p>",
     );
-    expect(probe(true, "clearMemories", (qc) => seedMemories(qc, ["spc_b", "spc_c"]))).toContain(
-      "<p>true|Supprimer les mémoires dans…|spc_b,spc_c|</p>",
-    );
+    // Memory in Studio alone: greyed in Coffre, the page's space.
+    expect(
+      probe(true, "clearMemories", (qc) => seedMemories(qc, ["spc_b", "spc_b"]), "spc_c"),
+    ).toContain("<p>true|||disabled</p>");
     expect(probe(true, "clearMemories", (qc) => seedMemories(qc, []))).toContain("<p>false|||</p>");
   });
 
@@ -494,25 +464,31 @@ describe("« Lancer » in the mode", () => {
   });
 
   const label = (html: string) => button(html).match(/title="([^"]*)"/)?.[1] ?? null;
-
-  it("asks its space among several, « Lancer dans… »", () => {
-    const html = renderIn(
+  const split = (spaceIds: string[], picked?: string) =>
+    renderIn(
       true,
-      <AgentRunButton packageId={PACKAGE_ID} versionLabel={undefined} />,
-      seedDetail,
+      <AgentRunButton packageId={PACKAGE_ID} versionLabel={undefined} picker />,
+      (qc) =>
+        qc.setQueryData(
+          detailKey("spc_a"),
+          reporter({ space_ids: spaceIds, read_space_ids: spaceIds }),
+        ),
+      { initialEntries: ["/agents/@acme/reporter"], picked },
     );
-    expect(label(html)).toBe("Lancer dans…");
-    expect(html).toContain("Lancer dans…</button>");
+
+  it("reads plain « Lancer », its space picked in the split button's right half", () => {
+    const html = split(["spc_b", "spc_c"]);
+    expect(label(html)).toBe(i18n.t("detail.run", { ns: "agents" }));
+    expect(html).toContain('data-slot="button-group"');
+    // The agent's home (Studio) is the default; the picker names it and opens the choice.
+    expect(html).toContain('aria-label="Espace : Studio"');
+    expect(html).toContain('data-testid="page-space-picker"');
   });
 
-  it("names the one space it runs in", () => {
-    const html = renderIn(
-      true,
-      <AgentRunButton packageId={PACKAGE_ID} versionLabel={undefined} />,
-      (qc) => qc.setQueryData(detailKey("spc_a"), reporter({ space_ids: ["spc_b"] })),
-    );
-    expect(label(html)).toBe("Lancer dans Studio");
-    expect(html).toContain("Lancer dans Studio</button>");
+  it("follows the picked space, where it runs the agent", () => {
+    const html = split(["spc_b", "spc_c"], "spc_c");
+    expect(html).toContain('aria-label="Espace : Coffre"');
+    expect(button(html)).not.toContain('disabled=""');
   });
 
   it("CONTROL: reads plain « Lancer » with a space selected", () => {

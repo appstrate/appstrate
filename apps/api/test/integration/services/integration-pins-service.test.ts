@@ -395,7 +395,6 @@ describe("integration-pins-service — DB access/ownership", () => {
         .insert(integrationOauthClients)
         .values({
           orgId: scope.orgId,
-          allPersonalSpaces: false,
           allTeamSpaces: false,
           integrationId: INTEGRATION,
           authKey: "google",
@@ -1683,7 +1682,6 @@ describe("integration-pins-service — DB access/ownership", () => {
       });
       await db.insert(integrationOauthClients).values({
         orgId: ctx.orgId,
-        allPersonalSpaces: false,
         allTeamSpaces: false,
         integrationId: INTEGRATION,
         authKey: "google",
@@ -1743,6 +1741,8 @@ describe("integration-pins-service — DB access/ownership", () => {
         userId: memberId,
         sharedSpaceIds: [other],
       });
+      // An org-level row reaches a credential confined to a space only where its integration runs.
+      await seedSpacePackage(scope.spaceId, INTEGRATION);
       // Its shares are read as its own space's: `other` is neither named nor touched.
       expect((await shareInto(orgRow, scope.spaceId, bound)).added).toBe(true);
       await expect(shareInto(orgRow, other, bound)).rejects.toMatchObject({ status: 403 });

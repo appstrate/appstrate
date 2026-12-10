@@ -23,7 +23,7 @@ import { PackageOverviewSkeleton } from "./package-detail/package-overview";
 import { IntegrationOverviewSkeleton } from "./package-detail/integration-overview";
 import { ScheduleOverviewSkeleton } from "./schedule-overview-skeleton";
 import { RunOverviewSkeleton } from "./run-detail/run-snapshot-inspector";
-import { SkeletonBadge, SkeletonLine } from "./skeleton-line";
+import { DeedSkeleton, SkeletonBadge, SkeletonLine } from "./skeleton-line";
 import { MODEL_ROW_ACTIONS, MODEL_ROW_ITEM, MODEL_ROW_MENUS } from "./model-configs/row-layout";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -38,6 +38,7 @@ import { CATALOGUE_KINDS } from "../lib/catalogue-link";
 import { usePageBreadcrumb } from "../hooks/use-overlay-breadcrumb";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
 import { isSettingsIndex } from "../lib/route-access";
+import { setInEachSpace } from "../lib/settings-section-href";
 import {
   inSurface,
   SETTINGS_RAIL_PLACEHOLDER,
@@ -48,18 +49,7 @@ import { useCurrentOrgId } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
 import { useChatFilter } from "../modules/chat/use-chat-runtime";
 import { useListView } from "../stores/list-view-store";
-import { useAdmittingSpaces, useHereSpaceId, useOverviewMode } from "../hooks/use-overview-mode";
-import {
-  agentSectionVisible,
-  isSpaceSetting,
-  resolveAgentSettingsSection,
-  SECTION_PERMISSION,
-} from "../lib/agent-settings-sections";
-import {
-  isIntegrationSpaceSection,
-  resolveIntegrationSettingsSection,
-} from "../lib/integration-settings-sections";
-import { useSpacesFor } from "../hooks/use-space-action";
+import { useHereSpaceId, useOverviewMode } from "../hooks/use-overview-mode";
 import { CardGridSkeleton } from "./card-grid";
 import { FileTileSkeleton } from "./file-tile";
 import { ShellHeaderActions } from "./shell-header-slots";
@@ -112,25 +102,40 @@ export function TextSkeleton({ lines = 3, className }: { lines?: number; classNa
 function HeaderBlocks({
   breadcrumbs,
   deeds = 1,
+  inSpace = false,
+  picker = false,
   description = false,
 }: {
   breadcrumbs: BreadcrumbEntry[];
   /** The header's buttons: its primary deed and its « Actions » trigger (`PageActionsMenu`). */
   deeds?: 0 | 1 | 2;
+  inSpace?: boolean;
+  /** A standalone page space picker before the deeds (the dashboard). */
+  picker?: boolean;
   /** The page draws one line under its title (`PageHeader`'s `description`). */
   description?: boolean;
 }) {
   usePageBreadcrumb(breadcrumbs);
+  const { on } = useOverviewMode();
   return (
     <div data-page-header className="mb-4">
       <div className="flex min-h-9 items-center justify-between gap-4">
         <Skeleton className="h-7 w-44" />
         {deeds > 0 && (
           <div className="flex shrink-0 gap-2">
+            {on && picker && <Skeleton className="h-8 w-13.5" />}
             {/* On a phone each deed is a 32px icon square (`TOOLBAR_PHONE_ICON`). */}
-            {Array.from({ length: deeds }, (_, i) => (
-              <Skeleton key={i} className="h-8 w-28 max-sm:w-8" />
-            ))}
+            {Array.from({ length: deeds }, (_, i) => {
+              // Split, « Actions » leaves its chevron to the picker beside it.
+              const split = on && inSpace && i === deeds - 1;
+              return (
+                <DeedSkeleton
+                  key={i}
+                  className={split ? "w-24 max-sm:w-8" : "w-28 max-sm:w-8"}
+                  split={split}
+                />
+              );
+            })}
           </div>
         )}
       </div>
@@ -167,10 +172,12 @@ export function DetailPageSkeleton({
   meta,
   spaces,
   actions,
+  split,
 }: {
   title?: string;
   trail?: readonly BreadcrumbEntry[];
   tabCount: number;
+  split?: boolean;
   /** Whether the page draws an action at the bar's end (`DetailBarSkeleton`). */
   actions?: boolean;
   /** Whether the page draws a line under its title (`DetailBarSkeleton`). */
@@ -189,6 +196,7 @@ export function DetailPageSkeleton({
         meta={meta}
         spaces={spaces}
         actions={actions}
+        split={split}
       />
       {/* The first tab lays its blocks on the page, like `DetailTabPanel`: no frame around them. */}
       {panel ?? <CardBlocks count={3} />}
@@ -199,16 +207,6 @@ export function DetailPageSkeleton({
 /** The detail tab the address opens on (`useTabWithHash`): its skeleton is the one to draw. */
 function useOpenTab(): string {
   return useLocation().hash.replace(/^#/, "");
-}
-
-/** The space a per-space tab is read in (`ConfigurationSpace`): its label, then its button. */
-function SpaceLineBlocks() {
-  return (
-    <div className="mb-6 flex min-h-8 items-center gap-2">
-      <SkeletonLine className="w-36 text-sm" />
-      <Skeleton className="h-8 w-32" />
-    </div>
-  );
 }
 
 /** {@link ListTabBlocks} on its own, while a tab's rows load inside the page. */
@@ -222,16 +220,13 @@ export function ListTabSkeleton() {
 
 /** A list tab (runs, connections, usage): its toolbar over the table's own card. */
 function ListTabBlocks({
-  spaceLine = false,
   footerLine = false,
 }: {
-  spaceLine?: boolean;
   /** The one line under the table: an integration's default account (`DefaultConnectionLine`). */
   footerLine?: boolean;
 }) {
   return (
     <>
-      {spaceLine && <SpaceLineBlocks />}
       <ToolbarBlocks columns />
       <TableBlocks framed />
       {footerLine && <SkeletonLine className="mt-4 w-72 text-sm" />}
@@ -240,59 +235,10 @@ function ListTabBlocks({
 }
 
 /**
- * Whether a package's open tab starts with the space it is read in, in « Tous les espaces »
- * (`ConfigurationSpace`): the section the page opens (its own resolver, from the reader's grants
- * in any space, before the detail says which spaces are the package's), when it asks a permission
- * of its space: always for an agent's setting set there, else when the working space refuses it;
- * an integration's Connexions, and its Authentification or Accès.
- */
-function useOpensWithSpaceLine(type: PackageType, tab: string): boolean {
-  const { on } = useOverviewMode();
-  const { can } = usePermissions();
-  const search = new URLSearchParams(useLocation().search);
-  const configures = useSpacesFor({ permission: "agents:configure" }).offered;
-  const readsIntegrations = useSpacesFor({ permission: "integrations:read" }).offered;
-  const readsAgent = useSpacesFor({ permission: "agents:read" }).offered;
-  const readsSchedules = useAdmittingSpaces("schedules").length > 0;
-  const configuresIntegration = useSpacesFor({ permission: "integrations:configure" }).offered;
-  if (!on) return false;
-  if (type === "agent" && tab === "settings") {
-    const grants: Record<string, boolean> = {
-      "agents:configure": configures,
-      "integrations:read": readsIntegrations,
-      "agents:read": readsAgent,
-    };
-    // An organization agent, its definition read only: what most readers open.
-    const sectionGrants = {
-      grants: (permission: string) => !!grants[permission],
-      readsSchedules,
-      canEditDefinition: false,
-      isSystem: false,
-    };
-    const section = resolveAgentSettingsSection(search.get("agentSettings"), sectionGrants);
-    const permission = SECTION_PERMISSION[section];
-    return (
-      !!permission &&
-      agentSectionVisible(section, sectionGrants) &&
-      (isSpaceSetting(section) || !can(permission))
-    );
-  }
-  if (type !== "integration") return false;
-  if (tab !== "settings") return false;
-  // A section named in the address exists: the rail offers it.
-  const section = resolveIntegrationSettingsSection(search.get("integrationSettings"), {
-    canConfigure: configuresIntegration,
-    isOwned: true,
-    hasDefinition: true,
-  });
-  return isIntegrationSpaceSection(section);
-}
-
-/**
  * A framed two-pane tab (settings, a run's results): `AgentDetailSplit`'s rail beside its section,
- * in the tab panel's card.
+ * in the tab panel's card. `headingOnly`: a section that is its heading alone.
  */
-function RailPanelBlocks({ spaceLine = false }: { spaceLine?: boolean }) {
+function RailPanelBlocks({ headingOnly = false }: { headingOnly?: boolean }) {
   return (
     <Card className="@container/split overflow-hidden">
       <div className="grid min-h-[610px] grid-cols-1 @xl/split:grid-cols-[14rem_minmax(0,1fr)]">
@@ -307,7 +253,6 @@ function RailPanelBlocks({ spaceLine = false }: { spaceLine?: boolean }) {
             <Skeleton className="h-11 w-full" />
           </div>
           <div className="p-6">
-            {spaceLine && <SpaceLineBlocks />}
             {/* The open section's `SettingsHeading` (title over its hint), then its rows. */}
             <header className="mb-6">
               <SkeletonLine className="w-32 text-xl font-semibold" />
@@ -316,7 +261,7 @@ function RailPanelBlocks({ spaceLine = false }: { spaceLine?: boolean }) {
                 <SkeletonLine className="w-1/3 text-sm leading-relaxed" />
               </div>
             </header>
-            <SettingsSkeleton />
+            {!headingOnly && <SettingsSkeleton />}
           </div>
         </div>
       </div>
@@ -398,8 +343,12 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
   const listCrumb = usePackageListCrumb(type);
   const title = useCachedPackageName(type, packageId);
   const tab = useOpenTab();
-  const spaceLine = useOpensWithSpaceLine(type, tab);
   const { on: overview } = useOverviewMode();
+  // In « Tous les espaces » an agent's Connexions section, named in the address, is its heading
+  // alone: the accounts are chosen in each space.
+  const agentSection = new URLSearchParams(useLocation().search).get("agentSettings");
+  const headingOnly =
+    overview && type === "agent" && !!agentSection && setInEachSpace("agent", agentSection);
   return (
     <DetailPageSkeleton
       title={title}
@@ -409,14 +358,14 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
       // A package's line opens with the spaces it is active in where the reader reaches one, as
       // most do: a package active nowhere they reach draws none, which only its detail says.
       spaces
+      split
       panel={
         tab === "settings" ? (
-          <RailPanelBlocks spaceLine={spaceLine} />
+          <RailPanelBlocks headingOnly={headingOnly} />
         ) : tab === "memory" ? (
           <MemoryTabBlocks />
         ) : tab === "runs" || tab === "connections" || tab === "usedBy" ? (
           <ListTabBlocks
-            spaceLine={spaceLine}
             footerLine={type === "integration" && tab === "connections" && !overview}
           />
         ) : type === "agent" ? (
@@ -549,6 +498,7 @@ export function ListPageSkeleton({
   list,
   titleKey,
   deeds = 1,
+  inSpace = false,
   views = false,
 }: {
   list?: string;
@@ -556,13 +506,18 @@ export function ListPageSkeleton({
   titleKey?: string;
   /** The header's buttons (`HeaderBlocks`): `/files` has none, an index its catalogue and menu. */
   deeds?: 0 | 1 | 2;
+  inSpace?: boolean;
   /** The bar ends with the cards-or-table switch. */
   views?: boolean;
 }) {
   const { t } = useTranslation(["common", "settings", "agents"]);
   return (
     <Waiting>
-      <HeaderBlocks breadcrumbs={titleKey ? [{ label: t(titleKey) }] : []} deeds={deeds} />
+      <HeaderBlocks
+        breadcrumbs={titleKey ? [{ label: t(titleKey) }] : []}
+        deeds={deeds}
+        inSpace={inSpace}
+      />
       {list ? <ViewedCollectionBlocks list={list} views={views} /> : <CollectionBlocks columns />}
     </Waiting>
   );
@@ -612,9 +567,9 @@ function ToolbarBlocks({
 
 /**
  * `DataTable`'s head and rows: in its own card on a page, frameless (the head ruled above and
- * below) on an integrated surface.
+ * below) on an integrated surface. `twoLine`: rows that carry a name over a description.
  */
-function TableBlocks({ framed }: { framed: boolean }) {
+function TableBlocks({ framed, twoLine = false }: { framed: boolean; twoLine?: boolean }) {
   const body = (
     <>
       <div
@@ -629,7 +584,8 @@ function TableBlocks({ framed }: { framed: boolean }) {
         <div
           key={i}
           className={cn(
-            "border-border/60 flex h-12 items-center border-b px-3",
+            "border-border/60 flex items-center border-b px-3",
+            twoLine ? "h-16" : "h-12",
             framed && "last:border-b-0",
           )}
         >
@@ -816,6 +772,38 @@ export function SettingsTableSkeleton({
   );
 }
 
+/** Settings › Mon accès: the organization role, then the table of the role in each space. */
+export function MyAccessSkeleton() {
+  const heading = <SkeletonLine className="mb-4 w-48 text-base font-semibold" />;
+  const name = <SkeletonLine className="w-32 text-sm" />;
+  const sentence = <SkeletonLine className="mt-1 w-full max-w-2xl text-sm leading-relaxed" />;
+  return (
+    <Waiting>
+      <div className="mb-8">
+        {heading}
+        {name}
+        {sentence}
+      </div>
+      <div className="mb-8">
+        <div className="mb-4">
+          <SkeletonLine className="w-48 text-base font-semibold" />
+          {sentence}
+        </div>
+        <TableBlocks framed={false} twoLine />
+      </div>
+    </Waiting>
+  );
+}
+
+/** « Mon accès »'s permission matrix, in a space's rights modal, while its vocabulary loads. */
+export function PermissionMatrixSkeleton() {
+  return (
+    <Waiting>
+      <TableBlocks framed />
+    </Waiting>
+  );
+}
+
 /**
  * The editor's own box, drawn as text lines: the same block waits for the data
  * and for the lazy chunk, so the editor replaces it in place.
@@ -964,7 +952,7 @@ export function DashboardSkeleton() {
   const { t } = useTranslation("common");
   return (
     <div>
-      <HeaderBlocks breadcrumbs={[{ label: t("nav.dashboard") }]} description />
+      <HeaderBlocks breadcrumbs={[{ label: t("nav.dashboard") }]} picker description />
       <DashboardBodySkeleton />
     </div>
   );

@@ -20,12 +20,12 @@ import type {
   IntegrationPin,
 } from "@appstrate/shared-types";
 import { $api, client, type paths } from "../api/client";
-import { invalidatePaths } from "../lib/query-keys";
+import { invalidateOrgPackageSettings, invalidatePaths } from "../lib/query-keys";
 import { scopeHeader, spaceHeader } from "../lib/scoping-headers";
 import { splitPackageRef } from "../lib/package-paths";
 import { connectionChoiceBody } from "../lib/integration-server-sync";
 import { clientListsLoading } from "../lib/integration-client-choice";
-import type { ReachAccess, TeamReachAccess } from "../lib/reach-axes";
+import type { ReachAccess } from "../lib/reach-axes";
 
 // Spec-pinned: the generated response shape verbatim (a rename/removal of any non-`manifest`
 // field breaks compilation), narrowing only the freeform AFPS `manifest` to IntegrationManifestView.
@@ -83,7 +83,7 @@ export function invalidateIntegrationQueries(qc: QueryClient): Promise<void> {
       if (query.queryKey[0] === "packages" && path === "integrations") return true;
       return (
         path.startsWith("/api/integrations") ||
-        path === "/api/me/connections" ||
+        path.startsWith("/api/me/connections") ||
         // A request's state is derived from its recipients' connections.
         path.startsWith("/api/connection-requests") ||
         // Lives under /api/agents but is driven entirely by connection state.
@@ -275,33 +275,53 @@ export function useIntegrationConnections(packageId: string | undefined) {
   );
 }
 
-/** What the working space decided about the integration's tools (`integrations:configure` reads it to review). */
-export function useIntegrationToolPolicy(packageId: string | undefined, enabled: boolean) {
-  const scope = useOrgScope();
-  return $api.useQuery(
+/** Where a tool-policy decision lands: the working space, or every space of the organization. */
+export type ToolPolicyLevel = "space" | "organization";
+
+/**
+ * What was decided about the integration's tools at `level`: the working space's read (carrying
+ * the organization's rows too), or the organization's alone (`org-integrations:configure`).
+ */
+export function useIntegrationToolPolicy(
+  packageId: string | undefined,
+  enabled: boolean,
+  level: ToolPolicyLevel,
+) {
+  const spaceScope = useOrgScope();
+  const orgScope = useOrgOnlyScope();
+  const ready = enabled && !!packageId;
+  const space = $api.useQuery(
     "get",
     "/api/integrations/{packageId}/tool-policy",
-    { params: { path: { packageId: packageId ?? "" }, header: scope.header } },
-    { enabled: enabled && scope.enabled && !!packageId },
+    { params: { path: { packageId: packageId ?? "" }, header: spaceScope.header } },
+    { enabled: ready && level === "space" && spaceScope.enabled },
   );
+  const organization = $api.useQuery(
+    "get",
+    "/api/org-integrations/{scope}/{name}/tool-policy",
+    { params: { path: splitPackageRef(packageId ?? ""), header: orgScope.header } },
+    { enabled: ready && level === "organization" && orgScope.enabled },
+  );
+  return level === "space" ? space : organization;
 }
 
 export type ToolPolicyAction = "approve" | "revoke" | "block" | "unblock";
-
-/** Where a tool-policy write lands: the working space, or every space of the organization. */
-export type ToolPolicyLevel = "space" | "organization";
 
 type ApprovedTools =
   paths["/api/integrations/{packageId}/tool-policy/approvals"]["post"]["requestBody"]["content"]["application/json"]["tools"];
 
 /**
  * The tool policy's four writes at one level (the organization's need `org-integrations:configure`).
- * Each refreshes every integrations read: the detail's `tool_catalog` statuses move with the
- * policy. A refusal is toasted by the mutation cache.
+ * Each refreshes every integrations read and the organization's policy: the detail's
+ * `tool_catalog` statuses move with the policy. A refusal is toasted by the mutation cache.
  */
 export function useIntegrationToolPolicyActions(packageId: string, level: ToolPolicyLevel) {
   const qc = useQueryClient();
-  const onSuccess = () => invalidateIntegrationQueries(qc);
+  const onSuccess = () =>
+    Promise.all([
+      invalidateIntegrationQueries(qc),
+      invalidatePaths(qc, ["/api/org-integrations/{scope}/{name}/tool-policy"]),
+    ]);
   const org = level === "organization";
   const space = { packageId };
   const tool = (toolName: string) => ({ ...splitPackageRef(packageId), toolName });
@@ -789,6 +809,7 @@ export function useUpdateIntegrationSettings() {
   return $api.useMutation("patch", "/api/integrations/{packageId}/settings", {
     onSuccess: () => {
       void invalidatePaths(qc, ["/api/integrations/{packageId}"]);
+      void invalidateOrgPackageSettings(qc);
     },
   });
 }
@@ -900,12 +921,38 @@ export function useConnectionShare(
   });
 }
 
+/**
+ * Who a connection reaches, for its owner, through a space's door (`packageId` set, read from
+ * `spaceId`) or the account's (`orgId`, the connection's organization). Read only while `enabled`.
+ */
+export function useConnectionAudience(
+  connectionId: string,
+  door: { packageId?: string; orgId: string | null; spaceId: string | null },
+  enabled: boolean,
+) {
+  const header = scopeHeader(door.orgId, door.spaceId);
+  // One query per door: literal paths keep the client typed.
+  const viaSpace = $api.useQuery(
+    "get",
+    "/api/integrations/{packageId}/connections/{connectionId}/audience",
+    { params: { path: { packageId: door.packageId ?? "", connectionId }, header } },
+    { enabled: enabled && !!door.packageId, staleTime: 60_000 },
+  );
+  const viaAccount = $api.useQuery(
+    "get",
+    "/api/me/connections/{connectionId}/audience",
+    { params: { path: { connectionId }, header: { "X-Org-Id": header["X-Org-Id"] } } },
+    { enabled: enabled && !door.packageId, staleTime: 60_000 },
+  );
+  return door.packageId ? viaSpace : viaAccount;
+}
+
 /** Replaces a connection's whole access through a space's door (`packageId` set) or the account's. */
 export function useSetConnectionAccess(packageId?: string, doorSpaceId?: string) {
   const qc = useQueryClient();
   return useMutation({
     meta: { errorHandledByCaller: true },
-    mutationFn: async ({ connectionId, body }: { connectionId: string; body: TeamReachAccess }) => {
+    mutationFn: async ({ connectionId, body }: { connectionId: string; body: ReachAccess }) => {
       if (packageId) {
         await client.PUT("/api/integrations/{packageId}/connections/{connectionId}/access", {
           params: { path: { packageId, connectionId } },

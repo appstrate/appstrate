@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The personal-space branch of `reachesSpaceSql`: the personal space of U reaches X through a team
+ * space T of the organization where U holds `agents:run` and X reaches T (`personalVia`), plus X's
+ * home. Derived at read time; a subject without `personalVia` (a connection) never derives.
+ */
+
+import { beforeEach, describe, expect, it } from "bun:test";
+import { sql, type SQL } from "drizzle-orm";
+import type { OrgRole, SpaceRolePreset, SpaceVisibility } from "@appstrate/core/permissions";
+import { getTestApp } from "../../helpers/app.ts";
+import { db, truncateAll } from "../../helpers/db.ts";
+import { addOrgMember, createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { seedBareUser, seedSpace, seedSpaceMember } from "../../helpers/seed.ts";
+import { reachesSpaceSql } from "../../../src/services/space-reach.ts";
+
+getTestApp();
+
+let ctx: TestContext;
+
+beforeEach(async () => {
+  await truncateAll();
+  ctx = await createTestContext();
+});
+
+async function seedUser(orgRole: OrgRole | null): Promise<string> {
+  const id = await seedBareUser();
+  if (orgRole) await addOrgMember(ctx.orgId, id, orgRole);
+  return id;
+}
+
+async function personalOf(ownerUserId: string): Promise<string> {
+  return (await seedSpace({ orgId: ctx.orgId, name: "Mine", ownerUserId, visibility: "private" }))
+    .id;
+}
+
+function team(visibility: SpaceVisibility = "open", defaultRole: SpaceRolePreset = "viewer") {
+  return seedSpace({
+    orgId: ctx.orgId,
+    name: "Team",
+    visibility,
+    defaultRole,
+  });
+}
+
+/** A subject that reaches the team spaces `via` only (a package active there), with no home. */
+async function reaches(
+  personalId: string,
+  via: string | string[] | null,
+  home?: string,
+): Promise<boolean> {
+  const vias = via === null ? [] : [via].flat();
+  const subject = {
+    org: sql`${ctx.orgId}::uuid`,
+    ...(home ? { home: sql`${home}::text` } : {}),
+    team: sql`false`,
+    ...(via === null
+      ? {}
+      : {
+          personalVia: (t: SQL) =>
+            sql`${t} IN (${sql.join(
+              vias.map((v) => sql`${v}::text`),
+              sql`, `,
+            )})`,
+        }),
+  };
+  const [hit] = await db
+    .select({ ok: sql<boolean>`${reachesSpaceSql(personalId, subject)}` })
+    .from(sql`(SELECT 1) one`);
+  return hit!.ok;
+}
+
+describe("a personal space derives through a team space where its owner can run", () => {
+  it("a member with a preset granting agents:run in T: derived", async () => {
+    const u = await seedUser("member");
+    const t = await team("closed");
+    await seedSpaceMember({ spaceId: t.id, userId: u, presetRole: "operator" });
+    expect(await reaches(await personalOf(u), t.id)).toBe(true);
+  });
+
+  it("a viewer in T: not derived", async () => {
+    const u = await seedUser("member");
+    const t = await team("closed");
+    await seedSpaceMember({ spaceId: t.id, userId: u, presetRole: "viewer" });
+    expect(await reaches(await personalOf(u), t.id)).toBe(false);
+  });
+
+  it("one admissible team space among those the subject reaches is enough", async () => {
+    const u = await seedUser("member");
+    const watches = await team("closed");
+    const runs = await team("closed");
+    await seedSpaceMember({ spaceId: watches.id, userId: u, presetRole: "viewer" });
+    await seedSpaceMember({ spaceId: runs.id, userId: u, presetRole: "operator" });
+    const p = await personalOf(u);
+    expect(await reaches(p, [watches.id, runs.id])).toBe(true);
+    expect(await reaches(p, [watches.id])).toBe(false);
+  });
+
+  it("an org admin derives through every team space, a private one included", async () => {
+    const admin = await seedUser("admin");
+    const t = await team("private");
+    expect(await reaches(await personalOf(admin), t.id)).toBe(true);
+  });
+
+  it("the subject must reach the team space too", async () => {
+    const t = await team("open", "operator");
+    const p = await personalOf(await seedUser("member"));
+    expect(await reaches(p, t.id)).toBe(true);
+    expect(await reaches(p, "spc_unrelated")).toBe(false);
+  });
+
+  it("a subject with no personalVia (a connection share) never reaches a personal space", async () => {
+    const u = await seedUser("owner");
+    await team("open", "operator");
+    expect(await reaches(await personalOf(u), null)).toBe(false);
+  });
+
+  it("the home is always reached, with or without a derivation", async () => {
+    const u = await seedUser("member");
+    const p = await personalOf(u);
+    expect(await reaches(p, null, p)).toBe(true);
+  });
+});

@@ -15,8 +15,8 @@ import {
 } from "@appstrate/ui/components/empty";
 import { errorDetail } from "../lib/mutation-error";
 import { ApiError } from "../api/errors";
-import { replacingNavigation, type MenuAction } from "../lib/menu-action";
-import { SpaceChoiceDropdown } from "./space-choice-menu";
+import { emptyStateTestId, replacingNavigation, type MenuAction } from "../lib/menu-action";
+import { DisabledReasonTooltip } from "./disabled-reason-tooltip";
 
 /** The request failed, drawn like the empty state (a bare sentence would read as a rendering failure). Offers no Retry. */
 export function ErrorState({
@@ -162,47 +162,55 @@ export function SpaceFilterEmpty({ message, showAll }: { message: string; showAl
 }
 
 /**
- * The way out of an empty collection: it does what the page's Actions menu entry does (one
- * `MenuAction`, handed to both). `onSelect` acts in place, `to` goes to an app route (`onSelect`
- * replacing the navigation when both are given); a `hidden` action renders nothing, and one
- * asking for its space opens the menu of them. Drawn with the action's icon, the creation `+` when
- * it names none.
+ * The way out of an empty collection: it does what the page's own entry does (one `MenuAction`,
+ * handed to both). `onSelect` acts in place, `to` goes to an app route (`onSelect` replacing the
+ * navigation when both are given); a `hidden` action renders nothing, a `disabled` one stays,
+ * greyed, with its `reason` on it. Drawn with the action's icon, the creation `+` when it names none.
  */
 export function EmptyStateAction({
   action,
 }: {
-  action: Pick<MenuAction, "label" | "onSelect" | "hidden" | "inSpaces"> &
-    Partial<Pick<MenuAction, "icon" | "to">>;
+  action: Pick<MenuAction, "label" | "onSelect" | "hidden"> &
+    Partial<Pick<MenuAction, "icon" | "to" | "testId" | "disabled" | "reason">>;
 }) {
   if (action.hidden) return null;
   const Icon = action.icon ?? Plus;
+  const testId = action.testId && emptyStateTestId(action.testId);
   const content = (
     <>
       <Icon />
       {action.label}
     </>
   );
-  if (action.to !== undefined && !action.inSpaces)
+  if (action.disabled)
+    return (
+      <DisabledReasonTooltip reason={action.reason}>
+        <Button type="button" variant="outline" size="sm" data-testid={testId} disabled>
+          {content}
+        </Button>
+      </DisabledReasonTooltip>
+    );
+  if (action.to !== undefined)
     return (
       <Button
         variant="outline"
         size="sm"
+        data-testid={testId}
         render={<Link to={action.to} onClick={replacingNavigation(action.onSelect)} />}
       >
         {content}
       </Button>
     );
   return (
-    <SpaceChoiceDropdown choice={action.inSpaces}>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        onClick={action.inSpaces ? undefined : action.onSelect}
-      >
-        {content}
-      </Button>
-    </SpaceChoiceDropdown>
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      data-testid={testId}
+      onClick={action.onSelect}
+    >
+      {content}
+    </Button>
   );
 }
 

@@ -4,7 +4,6 @@ import { toast } from "sonner";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { integrationIdOfField } from "../lib/connection-choice";
-import { useSpaces } from "./use-spaces";
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { parseScopedName } from "@appstrate/core/naming";
 import { $api, client, type paths } from "../api/client";
@@ -18,8 +17,6 @@ import type { ReachAccess } from "../lib/reach-axes";
 import {
   activationGate,
   audienceAsked,
-  catalogueDeeds,
-  mayOpenAudience,
   offerUnset,
   runsIn,
   type ActivationGate,
@@ -254,56 +251,6 @@ export function libraryRow(
     : undefined;
 }
 
-/**
- * What `/api/library` says to the reader across spaces: `audience`, « Gérer l'accès… » is theirs
- * (`mayOpenAudience`, the one criterion of the page's menu and its availability card);
- * `activatable`, somewhere it does not run they may switch it on; `activatableIn` and
- * `deactivatableIn`, the spaces a switch acts in at once (one where activating asks the audience
- * first is « Accès »'s, {@link audienceAsked}). `enabled: false` reads nothing: all are empty.
- */
-export function usePackageAcrossSpaces(packageId: string, { enabled = true } = {}) {
-  const { data, isLoading } = useCatalogueLibrary({ enabled });
-  const { data: spaces } = useSpaces();
-  const row = enabled ? libraryRow(data, packageId) : undefined;
-  const spacesWhere = (switches: (row: LibraryPackageItem, spaceId: string) => boolean) =>
-    row ? (spaces ?? []).filter((space) => switches(row, space.id)) : [];
-  return {
-    loading: isLoading,
-    audience: !!row && mayOpenAudience(row),
-    activatable:
-      !!row &&
-      row.activation.some(
-        ({ spaceId }) => !runsIn(row, spaceId) && activationGate(row, spaceId, true).allowed,
-      ),
-    activatableIn: spacesWhere((pkg, spaceId) => {
-      const gate = activationGate(pkg, spaceId, true);
-      return !runsIn(pkg, spaceId) && gate.allowed && !audienceAsked(pkg, gate, pkg);
-    }),
-    deactivatableIn: spacesWhere(
-      (pkg, spaceId) => runsIn(pkg, spaceId) && activationGate(pkg, spaceId, false).allowed,
-    ),
-  };
-}
-
-/**
- * The working space's deeds on one package, from its library: `deactivatable` (runs here and may
- * be switched off) and `removable` (the catalogue's « Retirer »: a share the reader may take out,
- * unless an offer would place it again). `setActive` performs a switch.
- */
-export function usePackagePlacement(packageId: string, { enabled = true } = {}) {
-  const setActive = useSetPackageActive();
-  const here = useCurrentSpaceId();
-  const { data } = useSpaceLibrary({ enabled });
-  const row = enabled ? libraryRow(data, packageId) : undefined;
-  return {
-    deactivatable: !!row && !!here && runsIn(row, here) && activationGate(row, here, false).allowed,
-    removable: !!row && catalogueDeeds(row, here).revokeHere,
-    setActive: (spaceId: string, active: boolean, options?: { onSuccess?: () => void }) =>
-      setActive.mutate({ spaceId, packageId, active }, options),
-    pending: setActive.isPending,
-  };
-}
-
 /** The working space's « Activer »: whether its library row lets the reader switch it on, and the act. */
 export function usePackageActivation(
   packageId: string,
@@ -313,23 +260,16 @@ export function usePackageActivation(
   const spaceId = useCurrentSpaceId();
   const { data: library, isLoading: libraryLoading } = useSpaceLibrary({ enabled });
   const spaceRow = libraryRow(library, packageId);
-  const { data: spaces } = useSpaces();
-  const personal = !!spaces?.find((space) => space.id === spaceId)?.personal;
-  // A team space lacking the package answers from the org-wide verdicts; a personal space's
-  // absence is the refusal. The org-wide row is read only while the audience may be asked.
+  // A space lacking the package answers from the org-wide verdicts, read only while the audience
+  // may be asked.
   const activeHere = !!spaceRow && runsIn(spaceRow, spaceId);
   const audienceOpen = !spaceRow || offerUnset(spaceRow);
   const { data: orgLibrary, isLoading: orgLoading } = useCatalogueLibrary({
     enabled: enabled && !!library && !activeHere && audienceOpen,
   });
   const orgRow = libraryRow(orgLibrary, packageId);
-  const row = spaceRow ?? (personal ? undefined : orgRow);
-  const gate: ActivationGate | null =
-    spaceId && row
-      ? activationGate(row, spaceId, true)
-      : personal && library && !spaceRow
-        ? { allowed: false, refusal: "notOffered" }
-        : null;
+  const row = spaceRow ?? orgRow;
+  const gate: ActivationGate | null = spaceId && row ? activationGate(row, spaceId, true) : null;
   const subject = orgRow ?? spaceRow;
   const audience =
     subject && gate && audienceAsked(subject, gate, orgRow)
@@ -353,13 +293,12 @@ export function usePackageActivation(
 
 /**
  * Replaces the access of `packageId` (`PUT …/access`) and answers the access now in force with
- * the offer's `warnings[]`. Both axes off with no space is no access: the offer is withdrawn.
+ * the offer's `warnings[]`. The team axis off with no space is no access: the offer is withdrawn.
  */
 export async function setPackageAccess(packageId: string, access: ReachAccess) {
   const { data } = await client.PUT("/api/packages/{scope}/{name}/access", {
     params: { path: splitPackageRef(packageId) },
     body: {
-      all_personal_spaces: access.all_personal_spaces,
       all_team_spaces: access.all_team_spaces,
       space_ids: access.space_ids,
     },

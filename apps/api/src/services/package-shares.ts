@@ -14,6 +14,7 @@ import {
   type PlacementAuthority,
 } from "./space-packages.ts";
 import { withdrawPlacementPairs } from "./package-placement.ts";
+import { oneSpaceAccessChange, type OneSpaceAccessChange } from "./package-org-offers.ts";
 import type { PlacementRemovalAuthority } from "../lib/package-access.ts";
 
 const sharer = alias(user, "sharer");
@@ -46,14 +47,16 @@ export async function sharePackage(params: {
   orgId: string;
   placeAs: PlacementAuthority;
   enabled: boolean;
-}): Promise<{ placed: boolean; activated: boolean }> {
+}): Promise<{ placed: boolean; activated: boolean; access: OneSpaceAccessChange }> {
   const { packageId, spaceId, orgId, placeAs, enabled } = params;
   return db.transaction(async (tx) => {
     const pkg = await loadPlaceablePackage(tx, { orgId, spaceId }, packageId);
+    const access = await oneSpaceAccessChange(tx, orgId, pkg, spaceId, "add");
     const row = await placePackage(tx, pkg, spaceId, { ...placeAs, enabled });
     return {
       placed: row !== null,
       activated: row?.enabled ?? false,
+      access,
     };
   });
 }
@@ -69,7 +72,11 @@ export async function revokePackageShare(params: {
   orgId: string;
   /** The route's rule, asked against the locked home. */
   authorityFor: (homeSpaceId: string | null) => PlacementRemovalAuthority | null;
-}): Promise<{ authority: PlacementRemovalAuthority; disabledScheduleIds: string[] }> {
+}): Promise<{
+  authority: PlacementRemovalAuthority;
+  disabledScheduleIds: string[];
+  access: OneSpaceAccessChange;
+}> {
   const { packageId, spaceId, orgId, authorityFor } = params;
   const notPlaced = () => notFound(`Package '${packageId}' is not placed in that space`);
   return db.transaction(async (tx) => {
@@ -83,19 +90,25 @@ export async function revokePackageShare(params: {
     }
     if (pkg.homeSpaceId === spaceId || pkg.inPersonalSpace) throw notPlaced();
     assertNotCoveredByAxis(pkg, spaceId);
+    const access = await oneSpaceAccessChange(tx, orgId, pkg, spaceId, "remove");
     const { removed, disabledScheduleIds } = await withdrawPlacementPairs(tx, [
       { packageId, spaceId },
     ]);
     // Thrown so the schedules' disable rolls back too.
     if (removed.length === 0) throw notPlaced();
-    return { authority, disabledScheduleIds };
+    return { authority, disabledScheduleIds, access };
   });
 }
 
-/** The team-space placements outside the home; `spaceId` narrows to the entry `POST …/shares` answers. */
+/**
+ * The team-space placements outside the home that the caller can name (`nameableSpaceIds`: the
+ * spaces `access.space_ids` of the access door lists); `spaceId` narrows to the entry `POST …/shares`
+ * answers.
+ */
 export async function listPackageShares(
   packageId: string,
   orgId: string,
+  nameableSpaceIds: ReadonlySet<string>,
   spaceId?: string,
 ): Promise<PackageShareView[]> {
   const rows = await db
@@ -133,11 +146,13 @@ export async function listPackageShares(
     )
     .orderBy(spacePackages.installedAt);
 
-  return rows.map((row) => ({
-    spaceId: row.spaceId,
-    space_name: row.spaceName,
-    shared_by: sharerView(row),
-    enabled: row.enabled,
-    createdAt: row.createdAt.toISOString(),
-  }));
+  return rows
+    .filter((row) => nameableSpaceIds.has(row.spaceId))
+    .map((row) => ({
+      spaceId: row.spaceId,
+      space_name: row.spaceName,
+      shared_by: sharerView(row),
+      enabled: row.enabled,
+      createdAt: row.createdAt.toISOString(),
+    }));
 }

@@ -39,7 +39,7 @@ import { ScopeMultiSelect } from "../../components/scope-multi-select";
 import { SettingsGroup } from "../../components/settings/setting-row";
 import { SettingsPageActions } from "../../components/settings/settings-page-actions";
 import { ViewAsDialog } from "../../components/view-as-dialog";
-import { ErrorState, EmptyState } from "../../components/page-states";
+import { ErrorState, EmptyState, EmptyStateAction } from "../../components/page-states";
 import { TextSkeleton } from "../../components/loading-skeletons";
 import { useRoleColumns } from "./role-columns";
 import { RoleMatrix } from "./role-matrix";
@@ -221,7 +221,9 @@ export function OrgSettingsRolesPage() {
                       hint={t("roles.emptyHint")}
                       icon={ShieldCheck}
                       compact
-                    />
+                    >
+                      <EmptyStateAction action={create} />
+                    </EmptyState>
                   }
                 />
               </SettingsGroup>

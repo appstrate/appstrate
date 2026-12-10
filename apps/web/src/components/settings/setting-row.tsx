@@ -29,16 +29,19 @@ export function SettingValue({ label, children }: { label: ReactNode; children: 
 
 export function SettingsGroup({
   title,
+  description,
   children,
   className,
 }: {
   title?: ReactNode;
+  /** A sentence under the title, read only with one. */
+  description?: ReactNode;
   children: ReactNode;
   className?: string;
 }) {
   return (
     <section className={cn("mb-8", className)}>
-      {title && <SettingsHeading level="group" title={title} />}
+      {title && <SettingsHeading level="group" title={title} description={description} />}
       <div>{children}</div>
     </section>
   );
@@ -49,6 +52,7 @@ export function SettingRow({
   label,
   description,
   children,
+  note,
   status,
   details,
   className,
@@ -60,6 +64,8 @@ export function SettingRow({
   details?: ReactNode;
   /** A function receives the label's id, for controls the label does not name (select `aria-labelledby`). */
   children: ReactNode | ((labelId: string) => ReactNode);
+  /** Field variant: a quiet line under the control, where its value stands against the other level. */
+  note?: ReactNode;
   /** What the write says about itself: a `SaveFeedback`, under a field, beside a toggle or an action. */
   status?: ReactNode;
   className?: string;
@@ -91,6 +97,7 @@ export function SettingRow({
       >
         {copy}
         <div className="mt-3 flex w-full items-center gap-2">{control}</div>
+        {note && <div className="text-muted-foreground mt-1.5 text-xs">{note}</div>}
         {status && <div className="mt-1.5">{status}</div>}
       </div>
     );

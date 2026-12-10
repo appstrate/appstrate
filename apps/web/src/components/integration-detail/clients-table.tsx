@@ -433,8 +433,8 @@ export function ClientsTable({
   // reads. React Query dedupes, so this costs no request.
   const { data: detail } = useIntegrationDetail(packageId);
   const platformRedirectUri = detail?.platform_redirect_uri ?? "";
-  // Nothing offers the integration to the caller's personal space (`state: "none"`): it cannot run
-  // there, so the server refuses to record a default client (409 `personal_space_takes_offers_only`).
+  // None of the caller's teams uses the integration (`state: "none"`): it does not run in their
+  // personal space, so there is no default client to choose there.
   const runsNowhereHere = inPersonal && detail?.availability?.state === "none";
   const setSpaceDefault = useSetSpaceDefaultIntegrationClient();
   const setOrgDefault = useSetOrgDefaultIntegrationClient();

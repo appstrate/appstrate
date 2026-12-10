@@ -18,6 +18,7 @@ import {
   modelConfigs,
   modelProviderCredentials,
   orgModels,
+  orgPackageSettings,
   organizations,
 } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
@@ -277,21 +278,15 @@ describe("GET /api/model-configs", () => {
     const schedule = (orgId: string, spaceId: string, packageId: string, userId: string) =>
       seedSchedule({ orgId, spaceId, packageId, userId, modelIdOverride: modelA.id });
     // No placement row: the activation rule decides, not "has a row".
-    const offeredToAdmins = await seedPackage({ orgId: owner.orgId, id: "@configs/admins" });
     const offeredEverywhere = await seedPackage({ orgId: owner.orgId, id: "@configs/everywhere" });
     const system = await seedPackage({
       id: "@appstrate/system-agent",
       orgId: null,
       source: "system",
     });
-    // Offered to the personal spaces only: it reaches none of the team spaces.
-    await seedOrgOffer(owner.orgId, offeredToAdmins.id, {
-      allPersonalSpaces: true,
-      allTeamSpaces: false,
-    });
     await seedOrgOffer(owner.orgId, offeredEverywhere.id);
     const unplaced = await seedPackage({ orgId: owner.orgId, id: "@configs/unplaced" });
-    for (const pkg of [offeredToAdmins, offeredEverywhere, system, unplaced])
+    for (const pkg of [offeredEverywhere, system, unplaced])
       await schedule(owner.orgId, owner.defaultSpaceId, pkg.id, owner.user.id);
 
     // Another organization pointing at A's model id, by override and by pin: not A's.
@@ -338,6 +333,32 @@ describe("GET /api/model-configs", () => {
     // An agent left on the default is not pinned: only its schedule counts.
     expect(byId.get(a.id)).toMatchObject({ pinned_agent_count: 0, pinned_schedule_count: 1 });
     expect(byId.get(b.id)).toMatchObject({ pinned_agent_count: 1, pinned_schedule_count: 2 });
+  });
+
+  it("counts an agent pinned at the organization's level, and the schedules inheriting it", async () => {
+    const [a, b] = [
+      await create({ providerId: "openai" }),
+      await create({ providerId: "anthropic" }),
+    ];
+    const modelA = await seedOrgModel({ orgId: owner.orgId, configId: a.id, modelId: "gpt-5.5" });
+    const modelB = await seedOrgModel({ orgId: owner.orgId, configId: b.id });
+    const team = await seedSpace({ orgId: owner.orgId, name: "Team" });
+    const agent = await seedPackage({ orgId: owner.orgId, id: "@configs/org-pinned" });
+    await db
+      .insert(orgPackageSettings)
+      .values({ orgId: owner.orgId, packageId: agent.id, modelId: modelA.id });
+    // The org's pin and a space inheriting it count the agent once on A; a space pinning B
+    // counts it on B too.
+    await seedSpacePackage(owner.defaultSpaceId, agent.id);
+    await seedSpacePackage(team.id, agent.id, { modelId: modelB.id });
+    const schedule = (spaceId: string) =>
+      seedSchedule({ orgId: owner.orgId, spaceId, packageId: agent.id, userId: owner.user.id });
+    await schedule(owner.defaultSpaceId); // inherits the org's pin: A's
+    await schedule(team.id); // the space's pin: B's
+
+    const byId = new Map((await list()).map((c) => [c.id, c]));
+    expect(byId.get(a.id)).toMatchObject({ pinned_agent_count: 1, pinned_schedule_count: 1 });
+    expect(byId.get(b.id)).toMatchObject({ pinned_agent_count: 1, pinned_schedule_count: 1 });
   });
 
   it("lists only the caller's organization", async () => {

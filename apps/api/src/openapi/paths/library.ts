@@ -59,9 +59,8 @@ const PACKAGES_EXAMPLE = {
       home_space_id: "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
       home_writable: true,
       home_deletable: true,
-      home_shareable: true,
-      access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
-      org_offerable: true,
+      access: { all_team_spaces: false, space_ids: [] },
+      allowed_actions: ["set_axis", "choose_spaces"],
       active_by_default: false,
       placements: [
         {
@@ -102,9 +101,8 @@ const PACKAGES_EXAMPLE = {
       home_space_id: null,
       home_writable: false,
       home_deletable: false,
-      home_shareable: false,
-      access: { all_personal_spaces: false, all_team_spaces: false, space_ids: [] },
-      org_offerable: false,
+      access: { all_team_spaces: false, space_ids: [] },
+      allowed_actions: [],
       active_by_default: true,
       placements: [
         {
@@ -204,7 +202,7 @@ export const libraryPaths = {
       tags: ["Library"],
       summary: "One space's placements, and what the caller could still place there",
       description:
-        "Accessible to readers of the target space. Every row carries its `placements`, narrowed to this space: a package homed here, holding a `space_packages` row here, or shipped with the platform, with `state` saying whether the space runs it — a placement switched off reads `inactive` and is switched on with `POST /api/spaces/{id}/packages` like any other activation. The rows also include what the caller could still PLACE here, so the listing never proposes a package that door would refuse: for a TEAM destination, a package whose home grants them the type's `share` permission (`home_shareable`, since activating then places it); for a PERSONAL destination, nothing beyond what is already placed — placing into somebody's own space is somebody else's act. Such a candidate carries an EMPTY `placements` array. Each package type requires read permission in the target space. Activation remains subject to the target space's permissions, waived in the caller's own personal space. Personal spaces remain private and API keys remain pinned to their space.",
+        "Accessible to readers of the target space. Every row carries its `placements`, narrowed to this space: a package homed here, holding a `space_packages` row here, or shipped with the platform, with `state` saying whether the space runs it — a placement switched off reads `inactive` and is switched on with `POST /api/spaces/{id}/packages` like any other activation. The rows also include what the caller could still PLACE here, so the listing never proposes a package that door would refuse: for a TEAM destination, a package whose home grants them the type's `share` permission (`allowed_actions` holds `choose_spaces`, since activating then places it); for a PERSONAL destination, nothing beyond what is already placed — placing into somebody's own space is somebody else's act. Such a candidate carries an EMPTY `placements` array. Each package type requires read permission in the target space. Activation remains subject to the target space's permissions, waived in the caller's own personal space. Personal spaces remain private and API keys remain pinned to their space.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },

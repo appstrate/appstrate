@@ -25,7 +25,6 @@ import {
   integrationOauthClients,
   integrationOrgDefaults,
   integrationPins,
-  organizationMembers,
   organizations,
   packages,
   schedules,
@@ -34,12 +33,7 @@ import {
 } from "@appstrate/db/schema";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { truncateAll } from "../../helpers/db.ts";
-import {
-  authHeaders,
-  createTestContext,
-  createTestUser,
-  type TestContext,
-} from "../../helpers/auth.ts";
+import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
 import { seedOAuthClient, seedPackage, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
@@ -50,7 +44,7 @@ import {
   lockIntegrationGovernance,
   upsertIntegrationPin,
 } from "../../../src/services/integration-pins-service.ts";
-import { convertPersonalSpaceToTeam, deleteSpace } from "../../../src/services/spaces.ts";
+import { deleteSpace } from "../../../src/services/spaces.ts";
 import {
   setConnectionAccess,
   shareConnection,
@@ -114,7 +108,7 @@ describeRequiresPostgres(
         ctx.orgId,
         INTEGRATION,
         client,
-        { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [] },
+        { allTeamSpaces: false, spaceIds: [] },
         { configuresOrg: true, configuresSpace: () => true },
         new Set([space]),
       );
@@ -348,71 +342,6 @@ describeRequiresPostgres(
       expect(await chosenOf(client)).toEqual([]);
     });
 
-    it("sharing a connection into a personal space being converted, minted through a client it withdraws, deadlocks neither", async () => {
-      const owner = await createTestUser();
-      const personal = (
-        await seedSpace({
-          orgId: ctx.orgId,
-          name: "Orphaned",
-          ownerUserId: owner.id,
-          orphanedAt: new Date(),
-          visibility: "private",
-        })
-      ).id;
-      const client = await seedOAuthClient({
-        orgId: ctx.orgId,
-        integrationId: INTEGRATION,
-        authKey: AUTH,
-        clientId: "personal-axis",
-        access: { allPersonalSpaces: true },
-      });
-      const [row] = await db
-        .insert(integrationConnections)
-        .values({
-          integrationId: INTEGRATION,
-          authKey: AUTH,
-          accountId: "stored-account",
-          orgId: ctx.orgId,
-          spaceId: null,
-          originSpaceId: ctx.defaultSpaceId,
-          userId: ctx.user.id,
-          credentialsEncrypted: encryptCredentialEnvelope({ outputs: { access_token: "t" } }),
-          clientRef: client,
-          label: "Connexion 1",
-        })
-        .returning({ id: integrationConnections.id });
-      // The share locks the client, then waits on its owner's member row, before the space.
-      const holdOwner: Hold = (tx) =>
-        tx
-          .select({ userId: organizationMembers.userId })
-          .from(organizationMembers)
-          .where(
-            and(
-              eq(organizationMembers.orgId, ctx.orgId),
-              eq(organizationMembers.userId, ctx.user.id),
-            ),
-          )
-          .for("update");
-      const [share, conversion] = await raceBehind(
-        holdOwner,
-        () =>
-          shareConnection({
-            connectionId: row!.id,
-            spaceId: personal,
-            integrationId: INTEGRATION,
-            caller: testCaller(
-              { kind: "person", binding: null, actor: { type: "user", id: ctx.user.id } },
-              { spaceId: personal, governs: true, permissionsIn: async () => connectAndConfigure },
-            ),
-          }),
-        () => convertPersonalSpaceToTeam(ctx.orgId, personal),
-      );
-      // The share ran first, into a space still personal: refused, never a deadlock.
-      expect(share!.status).toBe("rejected");
-      expect(((share as PromiseRejectedResult).reason as { status?: number }).status).toBe(400);
-      expect(conversion!.status).toBe("fulfilled");
-    });
-
     /** The backend serving `tx`, whose locks a writer may wait on. */
     async function backendPid(
       tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
@@ -512,7 +441,7 @@ describeRequiresPostgres(
         ctx.orgId,
         INTEGRATION,
         client,
-        { allPersonalSpaces: false, allTeamSpaces: false, spaceIds: [] },
+        { allTeamSpaces: false, spaceIds: [] },
         { configuresOrg: true, configuresSpace: () => true },
         new Set([doomed, space]),
       );
@@ -593,88 +522,6 @@ describeRequiresPostgres(
       const settled = await Promise.allSettled([scheduleWrite, deletion]);
       expect(settled.map((outcome) => outcome.status)).toEqual(["fulfilled", "fulfilled"]);
       expect(await db.select().from(spaces).where(eq(spaces.id, space))).toEqual([]);
-    });
-
-    it("converting a personal space while an armed schedule is written there deadlocks neither", async () => {
-      const agent = "@lockorg/agent";
-      await seedPackage({ id: agent, orgId: ctx.orgId, type: "agent" });
-      const owner = await createTestUser();
-      const personal = (
-        await seedSpace({
-          orgId: ctx.orgId,
-          name: "Orphaned",
-          ownerUserId: owner.id,
-          orphanedAt: new Date(),
-          visibility: "private",
-        })
-      ).id;
-      // Reaching the personal space only through `all_personal_spaces`, so the conversion
-      // withdraws it, and a member pin there names what it minted.
-      const client = await seedOAuthClient({
-        orgId: ctx.orgId,
-        integrationId: INTEGRATION,
-        authKey: AUTH,
-        clientId: "byo-app",
-        access: { allPersonalSpaces: true },
-      });
-      const [minted] = await db
-        .insert(integrationConnections)
-        .values({
-          integrationId: INTEGRATION,
-          authKey: AUTH,
-          accountId: "stored-account",
-          orgId: ctx.orgId,
-          spaceId: null,
-          originSpaceId: personal,
-          userId: owner.id,
-          credentialsEncrypted: encryptCredentialEnvelope({ outputs: { access_token: "t" } }),
-          clientRef: client,
-          label: "Connexion 1",
-        })
-        .returning({ id: integrationConnections.id });
-      await db.insert(integrationPins).values({
-        spaceId: personal,
-        packageId: agent,
-        integrationId: INTEGRATION,
-        userId: owner.id,
-        connectionIds: [minted!.id],
-      });
-
-      // An armed schedule write: the governance first, its insert (which key-shares the space
-      // row) after.
-      const governed = Promise.withResolvers<void>();
-      const insert = Promise.withResolvers<void>();
-      const scheduleWrite = db.transaction(async (tx) => {
-        await lockIntegrationGovernance(tx, personal, INTEGRATION);
-        governed.resolve();
-        await insert.promise;
-        await tx.insert(schedules).values({
-          id: "sched_conversion",
-          cronExpression: "0 * * * *",
-          orgId: ctx.orgId,
-          spaceId: personal,
-          packageId: agent,
-          userId: owner.id,
-        });
-      });
-      await governed.promise;
-      const conversion = convertPersonalSpaceToTeam(ctx.orgId, personal);
-      await untilWaiting(1);
-      insert.resolve();
-
-      const settled = await Promise.allSettled([scheduleWrite, conversion]);
-      expect(settled.map((outcome) => outcome.status)).toEqual(["fulfilled", "fulfilled"]);
-      const [converted] = await db
-        .select({ ownerUserId: spaces.ownerUserId })
-        .from(spaces)
-        .where(eq(spaces.id, personal));
-      expect(converted).toEqual({ ownerUserId: null });
-      expect(
-        await db
-          .select({ id: schedules.id })
-          .from(schedules)
-          .where(eq(schedules.spaceId, personal)),
-      ).toEqual([{ id: "sched_conversion" }]);
     });
 
     it("moving a package's home into a space being deleted deadlocks neither", async () => {

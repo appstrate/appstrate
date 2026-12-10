@@ -199,7 +199,6 @@ function submittedConfirm(row: IntegrationClient, extra: Extra): Confirm | null 
 }
 
 const access = (space_ids: string[], over: Partial<Draft> = {}): Draft => ({
-  all_personal_spaces: false,
   all_team_spaces: false,
   space_ids,
   ...over,
@@ -208,7 +207,6 @@ const access = (space_ids: string[], over: Partial<Draft> = {}): Draft => ({
 const ROW = (id: string) => `oauth-client-access-team-icl_1-${id}`;
 
 const OWNER = settingsFr["reach.owner"];
-const PERSONAL_ROW = (id: string) => `oauth-client-access-personal-${id}`;
 /** The reader's own personal space, homing the integration. */
 const personalHome = () =>
   cache({
@@ -222,20 +220,30 @@ const personalHome = () =>
   });
 
 describe("ClientAccessForm", () => {
-  it("lists every team space the org's map names, members or not, the integration's home first, ticked and locked", () => {
-    const html = page(client());
+  it("lists every team space the org's map names under « Espaces choisis », members or not, the integration's home first, ticked and locked", () => {
+    const chosen = client({ space_ids: ["spc_b"] });
+    const html = page(chosen);
     for (const id of ["spc_b", "spc_c", "spc_hidden"]) expect(html).toContain(ROW(id));
     expect(html.indexOf(ROW(HOME))).toBeLessThan(html.indexOf(ROW("spc_b")));
     expect(html.indexOf(ROW(HOME))).toBeLessThan(html.indexOf(OWNER));
     expect(html.split(OWNER).length - 1).toBe(1);
-    expect(rows(client()).get(ROW(HOME))).toMatchObject({ checked: true, disabled: true });
+    expect(rows(chosen).get(ROW(HOME))).toMatchObject({ checked: true, disabled: true });
   });
 
-  it("draws a personal home as the locked row of the personal spaces, and no team row for it", () => {
-    const html = page(client(), personalHome());
+  it("stands on « {home} uniquement » with no team space chosen, listing no row", () => {
+    const html = page(client());
+    expect(html).not.toContain(ROW(HOME));
+    expect(html).not.toContain(ROW("spc_b"));
+    expect(rows(client()).get("oauth-client-access-team-icl_1-axis")?.value).toBe("own");
+    expect(html).toContain(" uniquement");
+  });
+
+  it("draws a personal home as the first, locked row of the team list", () => {
+    const chosen = client({ space_ids: ["spc_b"] });
+    const html = page(chosen, personalHome());
     expect(html).toContain(OWNER);
-    expect(html).not.toContain(ROW("spc_me"));
-    expect(rows(client(), personalHome()).get(PERSONAL_ROW("spc_me"))).toMatchObject({
+    expect(html.indexOf(ROW("spc_me"))).toBeLessThan(html.indexOf(ROW("spc_b")));
+    expect(rows(chosen, personalHome()).get(ROW("spc_me"))).toMatchObject({
       checked: true,
       disabled: true,
     });
@@ -245,7 +253,11 @@ describe("ClientAccessForm", () => {
     const html = page(client(), cache({ system: true }));
     expect(html).toContain(ROW(HOME));
     expect(html).not.toContain(OWNER);
-    expect(rows(client(), cache({ system: true })).get(ROW(HOME))?.disabled).toBeFalsy();
+    const found = rows(client(), cache({ system: true }));
+    expect(found.get(ROW(HOME))?.disabled).toBeFalsy();
+    // No home to stand on: « Espaces choisis », nothing of its own to pick.
+    expect(found.get("oauth-client-access-team-icl_1-axis")?.value).toBe("chosen");
+    expect(found.has("oauth-client-access-team-icl_1-own")).toBe(false);
   });
 
   it("keeps the home out of the access when another team space is ticked", () => {
@@ -254,13 +266,12 @@ describe("ClientAccessForm", () => {
     expect(drafts).toEqual([access(["spc_b", "spc_c"])]);
   });
 
-  it("ticks and locks every team space under « Tous les espaces d'équipe », the home first", () => {
+  it("lists no row under « Toute l'organisation », the home's neither", () => {
     const html = page(client({ all_team_spaces: true }));
-    expect(html).toContain(OWNER);
-    expect(html.indexOf(ROW(HOME))).toBeLessThan(html.indexOf(ROW("spc_b")));
+    expect(html).not.toContain(OWNER);
     const found = rows(client({ all_team_spaces: true }));
-    for (const id of [HOME, "spc_b", "spc_c", "spc_hidden"])
-      expect(found.get(ROW(id))).toMatchObject({ checked: true, disabled: true });
+    expect(found.get("oauth-client-access-team-icl_1-axis")?.value).toBe("all");
+    for (const id of [HOME, "spc_b", "spc_c", "spc_hidden"]) expect(found.has(ROW(id))).toBe(false);
   });
 
   it("leaves every team space to the integration's governor, with no grant asked there", () => {
@@ -282,14 +293,12 @@ describe("ClientAccessForm", () => {
     expect(html).toContain(settingsFr["integration.clients.accessDialog.allTeamsSummary"]);
   });
 
-  it("leaves the axes to the org's integration administrators, and says so", () => {
+  it("leaves the axis to the org's integration administrators, and says so", () => {
     const html = page(client(), cache({ orgOwner: false }));
     expect(html).toContain(settingsFr["integration.clients.accessDialog.orgAxisNote"]);
-    expect(html).toContain(ROW("spc_b"));
     const found = rows(client(), cache({ orgOwner: false }));
-    expect(found.get("oauth-client-access-personal")?.disabled).toBe(true);
-    expect(found.get("oauth-client-access-team-icl_1-axis")).toBeUndefined();
-    expect(rows(client()).get("oauth-client-access-personal")?.disabled).toBeFalsy();
+    expect(found.get("oauth-client-access-team-icl_1-all")?.disabled).toBe(true);
+    expect(found.get("oauth-client-access-team-icl_1-chosen")?.disabled).toBeFalsy();
   });
 
   it("offers nothing to save until something changes", () => {
@@ -316,11 +325,11 @@ describe("ClientAccessForm", () => {
     expect(confirm?.props.consequence).toMatch(/planifications.*épinglées.*par défaut/);
   });
 
-  it("asks before an org default leaves « Tous les espaces d'équipe », though every team space stays ticked", async () => {
-    const everywhere = client({ all_personal_spaces: true, all_team_spaces: true });
+  it("asks before an org default leaves « Toute l'organisation », though every team space stays chosen", async () => {
+    const everywhere = client({ all_team_spaces: true });
     const confirm = submittedConfirm(everywhere, {
       orgDefault: true,
-      draft: access(["spc_b", "spc_c", "spc_hidden"], { all_personal_spaces: true }),
+      draft: access(["spc_b", "spc_c", "spc_hidden"]),
     });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(puts).toEqual([]);
@@ -329,9 +338,9 @@ describe("ClientAccessForm", () => {
   });
 
   it("holds the save, and says why, while the locked org default would stop reaching every space", () => {
-    const everywhere = client({ all_personal_spaces: true, all_team_spaces: true });
+    const everywhere = client({ all_team_spaces: true });
     const locked = { ...everywhere, default_in_use: true };
-    const narrowed = { draft: access([], { all_team_spaces: true }) };
+    const narrowed = { draft: access(["spc_b"]) };
     const found = rows(locked, cache(), narrowed);
     expect(found.get("oauth-client-access-save-icl_1")?.disabled).toBe(true);
     expect(found.has("oauth-client-access-default-locked-icl_1")).toBe(true);

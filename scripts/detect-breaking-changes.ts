@@ -20,6 +20,8 @@
  * Usage:
  *   bun scripts/detect-breaking-changes.ts                  # Compare against baseline
  *   bun scripts/detect-breaking-changes.ts --update-baseline # Save current spec as baseline
+ *   bun scripts/detect-breaking-changes.ts --against <ref>  # Compare against the baseline at a git ref
+ *                                                            # (e.g. the last release tag); writes nothing
  */
 import { resolve } from "node:path";
 import { buildOpenApiSpec } from "../apps/api/src/openapi/index.ts";
@@ -421,6 +423,9 @@ function compareSpecs(baseline: Spec, current: Spec): Change[] {
 
 const updateBaseline = process.argv.includes("--update-baseline");
 
+const againstIndex = process.argv.indexOf("--against");
+const againstRef = againstIndex === -1 ? null : process.argv[againstIndex + 1];
+
 // Strip module-owned contributions (paths, schemas, tags) from the current spec —
 // the baseline tracks core API surface only, so disabling or removing a module is
 // never a breaking change.
@@ -447,26 +452,37 @@ if (updateBaseline) {
   process.exit(0);
 }
 
-// Read baseline
-const baselineFile = Bun.file(BASELINE_PATH);
-if (!(await baselineFile.exists())) {
-  console.error(`\n  No baseline found at ${BASELINE_PATH}`);
-  console.error(`  Run with --update-baseline to create one.\n`);
-  process.exit(1);
+// Read baseline: the file, or the one a git ref holds
+let baselineText: string;
+if (againstRef != null) {
+  const show = Bun.spawnSync(["git", "show", `${againstRef}:apps/api/src/openapi/baseline.json`], {
+    cwd: resolve(import.meta.dir, ".."),
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  if (show.exitCode !== 0) {
+    console.error(`\n  --against ${againstRef}: ${show.stderr.toString().trim()}\n`);
+    process.exit(1);
+  }
+  baselineText = show.stdout.toString();
+} else {
+  const baselineFile = Bun.file(BASELINE_PATH);
+  if (!(await baselineFile.exists())) {
+    console.error(`\n  No baseline found at ${BASELINE_PATH}`);
+    console.error(`  Run with --update-baseline to create one.\n`);
+    process.exit(1);
+  }
+  baselineText = await baselineFile.text();
 }
 
 // Also strip from the baseline in case an older baseline still contains
 // module-owned contributions — the comparison must be symmetric.
-const baseline = stripModuleContributions(
-  JSON.parse(await baselineFile.text()),
-  ownedContributions,
-);
+const baseline = stripModuleContributions(JSON.parse(baselineText), ownedContributions);
 const changes = compareSpecs(baseline, currentSpec);
 
 const breaking = changes.filter((c) => c.level === "breaking");
 const info = changes.filter((c) => c.level === "info");
 
-console.log(`\n  OpenAPI Breaking Change Detection`);
+console.log(`\n  OpenAPI Breaking Change Detection${againstRef ? ` (against ${againstRef})` : ""}`);
 console.log(`  ${"=".repeat(40)}`);
 
 if (breaking.length > 0) {

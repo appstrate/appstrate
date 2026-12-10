@@ -2,7 +2,7 @@
 
 /**
  * What offering an agent to the organization leaves behind: the integrations it declares that
- * the organization does not offer, so a personal space cannot switch them on. The offer's
+ * the organization does not offer, so the spaces it reaches cannot switch them on. The offer's
  * answer names them (`warnings[]`); offering them too is a decision of its own, one offer each,
  * reaching at least where the agent's does (`closureAccess`).
  */
@@ -20,9 +20,7 @@ export interface OfferClosureEntry {
   name: string;
   required: boolean;
   /**
-   * The integration's own access; none when the caller cannot see the package. Only an owner or
-   * admin offers, and an offer always reaches a space they read (every team space, or their own
-   * personal space).
+   * The integration's own access; none when the caller cannot see the package.
    */
   access: ReachAccess;
 }
@@ -45,13 +43,12 @@ export function offerClosureEntries(
 }
 
 /**
- * The access an integration is offered with alongside the agent: each axis on where either has it,
- * so neither is narrowed; its one-by-one spaces kept, none under the team axis.
+ * The access an integration is offered with alongside the agent: the team axis on where either has
+ * it, so neither is narrowed; its one-by-one spaces kept, none under the team axis.
  */
 export function closureAccess({ access }: OfferClosureEntry, agent: ReachAxes): ReachAccess {
   const all_team_spaces = access.all_team_spaces || agent.all_team_spaces;
   return {
-    all_personal_spaces: access.all_personal_spaces || agent.all_personal_spaces,
     all_team_spaces,
     space_ids: all_team_spaces ? [] : access.space_ids,
   };

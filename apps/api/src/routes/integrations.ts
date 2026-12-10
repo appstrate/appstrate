@@ -138,7 +138,13 @@ import {
   reachOutsideRun,
   reachOutsideRunIfPermitted,
 } from "../services/credential-proxy/access.ts";
-import { assertPackageMutationAccess, packageAccessSpaces } from "../lib/package-access.ts";
+import {
+  assertPackageMutationAccess,
+  blockBindsCaller,
+  callerBlockLifts,
+  configuresOrgIntegrations,
+  packageAccessSpaces,
+} from "../lib/package-access.ts";
 import { packageAvailabilityIn } from "../services/package-library.ts";
 import { getActor } from "../lib/actor.ts";
 import {
@@ -172,7 +178,7 @@ import {
   publicClient,
   updateIntegrationOAuthClient,
 } from "../services/oauth-clients.ts";
-import { reachAccessSchema, teamReachAccessSchema } from "../lib/reach-axes.ts";
+import { reachAccessSchema } from "../lib/reach-axes.ts";
 import { reachAccessFromBody, reachAccessWire } from "../services/space-reach.ts";
 import { resolveStrategy } from "../services/connect/registry.ts";
 import type {
@@ -220,6 +226,7 @@ import {
   shareConnection,
   unshareConnection,
 } from "../services/connection-shares.ts";
+import { connectionAudience } from "../services/connection-audience.ts";
 import {
   getOrgDefault,
   upsertOrgDefault,
@@ -561,9 +568,7 @@ export async function clientCaller(
   const listed = await callerSpacesSeen(c, c.get("orgId"), c.get("orgRole"));
   return {
     governor: {
-      // A credential confined to spaces (a pin, an allowlist) never holds the organization axis, as
-      // `callerAdministersOrg` and `canShareAllTeamSpaces` read it: the role alone is not enough.
-      configuresOrg: canConfigureIntegrations(c, true) && !credentialConfinedToSpaces(c),
+      configuresOrg: configuresOrgIntegrations(c, callerPermissions(c)),
       configuresSpace: (spaceId) =>
         spaceId === here
           ? canConfigureIntegrations(c)
@@ -800,7 +805,7 @@ function connectWriter(c: Context<AppEnv>) {
   return {
     actor: principal.actor,
     delegated: writesDelegated(principal),
-    canConfigure: canConfigureIntegrations(c),
+    lifts: callerBlockLifts(c),
   };
 }
 
@@ -1026,6 +1031,13 @@ async function integrationDetail(
     ...identity,
     active: availability.state === "active",
     availability,
+    user_connections_blocked: blockBindsCaller(
+      {
+        space: status.block_user_connections,
+        organization: status.organization.block_user_connections,
+      },
+      callerBlockLifts(c),
+    ),
   };
 }
 
@@ -1139,6 +1151,8 @@ export function createIntegrationsRouter() {
     "source",
     "active",
     "block_user_connections",
+    "organization",
+    "user_connections_blocked",
   ] as const;
 
   router.get("/", requirePermission("integrations", "read"), async (c) => {
@@ -1158,12 +1172,18 @@ export function createIntegrationsRouter() {
       summaries.map((s) => s.id),
       scope.spaceId,
     );
+    const lifts = callerBlockLifts(c);
     const enriched = summaries.map((s) => {
       const a = activations.get(s.id)!;
       return {
         ...s,
         active: a.active,
         block_user_connections: a.blockUserConnections,
+        organization: { block_user_connections: a.organizationBlocksUserConnections },
+        user_connections_blocked: blockBindsCaller(
+          { space: a.blockUserConnections, organization: a.organizationBlocksUserConnections },
+          lifts,
+        ),
       };
     });
     const { page, total, hasMore } = paginate(enriched, pagination);
@@ -2198,9 +2218,16 @@ export function createIntegrationsRouter() {
     "/:packageId{@[^/]+/[^/]+}/connections/:connectionId/access",
     requirePermission("integrations", "connect"),
     async (c) => {
-      const body = await readJsonBody(c, teamReachAccessSchema);
+      const body = await readJsonBody(c, reachAccessSchema);
       return c.json(await applyConnectionAccess(c, spaceEdit(c), readConnectionId(c), body));
     },
+  );
+
+  router.get(
+    "/:packageId{@[^/]+/[^/]+}/connections/:connectionId/audience",
+    requirePermission("integrations", "connect"),
+    async (c) =>
+      c.json(await connectionAudience({ ...spaceEdit(c), connectionId: readConnectionId(c) })),
   );
 
   router.put(
@@ -2234,11 +2261,8 @@ export function createIntegrationsRouter() {
  * governance mutations carry `requirePermission("integrations", "configure")`
  * as middleware instead.
  */
-function canConfigureIntegrations(c: import("hono").Context<AppEnv>, orgLevel = false): boolean {
-  return (
-    c.get("permissions")?.has(orgLevel ? "org-integrations:configure" : "integrations:configure") ??
-    false
-  );
+function canConfigureIntegrations(c: import("hono").Context<AppEnv>): boolean {
+  return c.get("permissions")?.has("integrations:configure") ?? false;
 }
 
 /**
@@ -2289,6 +2313,8 @@ export function connectionCaller(c: Context<AppEnv>, spaceId: string | null): Co
         ? ceilingAllows(c, "integrations:connect")
         : (c.get("permissions")?.has("integrations:connect") ?? false),
     governs: spaceId !== null && canConfigureIntegrations(c),
+    liftsOrgBlock: (permissions = callerPermissions(c)) =>
+      configuresOrgIntegrations(c, permissions),
     // `integrations:connect` is already `canConnect`, which `connectionActions` requires first.
     // Consent to every space is not given by a credential confined to some of them.
     canShareAllTeamSpaces: (orgId) =>
@@ -2352,7 +2378,7 @@ export async function applyConnectionAccess(
   c: Context<AppEnv>,
   edit: ConnectionEdit,
   connectionId: string,
-  body: z.infer<typeof teamReachAccessSchema>,
+  body: z.infer<typeof reachAccessSchema>,
 ) {
   const change = await setConnectionAccess({
     ...edit,
@@ -2381,7 +2407,37 @@ export async function applyConnectionAccess(
   });
 }
 
-/** Both share doors; the share is recorded in the space it opens. */
+/**
+ * A one-space change of a connection's access, recorded as the whole-access door records it:
+ * `access_changed` in the connection's space (the organization for an org-scoped row) and
+ * `space_entered` / `space_left` in the space. The item doors refuse while `all_team_spaces` is on,
+ * so the axis stands off on both ends; the shares are read once the change is committed.
+ */
+async function recordConnectionSpaceChange(
+  c: Context<AppEnv>,
+  connection: { id: string; orgId: string; spaceId: string | null },
+  change: { spaceId: string; entered: boolean; disabledScheduleIds: readonly string[] },
+): Promise<void> {
+  const { spaceId, entered, disabledScheduleIds } = change;
+  const current = (await loadConnectionShares(db, [connection.id])).get(connection.id) ?? [];
+  const others = current.filter((id) => id !== spaceId);
+  const withSpace = [...others, spaceId].sort();
+  const [before, after] = entered ? [others, withSpace] : [withSpace, others];
+  await recordReachChange(c, {
+    prefix: "integration.connection",
+    resourceType: "integration_connection",
+    resourceId: connection.id,
+    orgId: connection.orgId,
+    homeSpaceId: connection.spaceId,
+    before: { allTeamSpaces: false, spaceIds: before },
+    after: { allTeamSpaces: false, spaceIds: after },
+    left: entered ? [] : [spaceId],
+    entered: entered ? [spaceId] : [],
+    disabledScheduleIds,
+  });
+}
+
+/** Both share doors; recorded as the whole-access door records a space it enters. */
 export async function applyConnectionShare(
   c: Context<AppEnv>,
   edit: ConnectionEdit,
@@ -2390,17 +2446,14 @@ export async function applyConnectionShare(
 ): Promise<void> {
   const { connection, added } = await shareConnection({ ...edit, connectionId, spaceId });
   if (!added) return;
-  await recordAuditFromContext(c, {
-    action: "integration.connection.share_added",
-    resourceType: "integration_connection",
-    resourceId: connectionId,
-    after: { spaceId },
-    orgIdOverride: connection.orgId,
-    spaceIdOverride: spaceId,
+  await recordConnectionSpaceChange(c, connection, {
+    spaceId,
+    entered: true,
+    disabledScheduleIds: [],
   });
 }
 
-/** Both withdrawal doors: drop disabled schedules' jobs; recorded in the space it closes. */
+/** Both withdrawal doors: drop disabled schedules' jobs; recorded as the whole-access door records a space it leaves. */
 export async function applyConnectionUnshare(
   c: Context<AppEnv>,
   edit: ConnectionEdit,
@@ -2414,15 +2467,9 @@ export async function applyConnectionUnshare(
   });
   await removeScheduleJobs(disabledScheduleIds);
   if (!removed) return;
-  await recordAuditFromContext(c, {
-    action: "integration.connection.share_removed",
-    resourceType: "integration_connection",
-    resourceId: connectionId,
-    after: {
-      spaceId,
-      ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
-    },
-    orgIdOverride: connection.orgId,
-    spaceIdOverride: spaceId,
+  await recordConnectionSpaceChange(c, connection, {
+    spaceId,
+    entered: false,
+    disabledScheduleIds,
   });
 }

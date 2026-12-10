@@ -29,7 +29,8 @@ import {
   extractRunAgentDenorm,
 } from "./run-pipeline.ts";
 import { getPackageDisplayName, orgOrSystemFilter } from "../lib/package-helpers.ts";
-import { assertScheduleAgentActive, getSpacePackageSettings } from "./space-packages.ts";
+import { assertScheduleAgentActive } from "./space-packages.ts";
+import { getPackageSettingsInForce } from "./package-settings.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
 import { resolveAndValidateScheduleInput } from "./input-resolution.ts";
 import { withoutLockedFields } from "@appstrate/core/input-resolution";
@@ -583,9 +584,9 @@ export async function triggerScheduledRun(
       return row;
     }
 
-    // Per-space settings: editor defaults + locked fields for the input
+    // The settings in force: editor defaults + locked fields for the input
     // resolution below, and the model/proxy this fire launches with.
-    const packageSettings = await getSpacePackageSettings({ orgId, spaceId }, packageId);
+    const packageSettings = await getPackageSettingsInForce({ orgId, spaceId }, packageId);
 
     // Shared preflight: validate readiness
     try {
@@ -685,8 +686,14 @@ export async function triggerScheduledRun(
 
     const runId = `run_${crypto.randomUUID()}`;
 
-    const finalModelId = row.modelIdOverride ?? packageSettings.modelId;
-    const finalProxyId = row.proxyIdOverride ?? packageSettings.proxyId;
+    const finalModelIds = [
+      ...(row.modelIdOverride ? [row.modelIdOverride] : []),
+      ...packageSettings.modelIds,
+    ];
+    const finalProxyIds = [
+      ...(row.proxyIdOverride ? [row.proxyIdOverride] : []),
+      ...packageSettings.proxyIds,
+    ];
 
     try {
       await prepareAndExecuteRun({
@@ -697,10 +704,10 @@ export async function triggerScheduledRun(
         // A schedule never spends a personal credential: organization credentials only.
         payerUserId: null,
         input: resolvedInput,
-        modelId: finalModelId,
+        modelIds: finalModelIds,
         generationConfig: packageSettings.generationConfig,
         generationConfigOverride: row.generationConfigOverride ?? null,
-        proxyId: finalProxyId,
+        proxyIds: finalProxyIds,
         runSize: packageSettings.runSize,
         overrideVersionLabel,
         scheduleId,

@@ -2,7 +2,12 @@
 
 import { STD_RESPONSE_HEADERS, REQUEST_ID_ONLY_HEADERS } from "../headers.ts";
 import { agentNotActiveContent } from "../responses.ts";
-import { AGENT_INPUT_SETTINGS_PROPERTIES } from "../schemas.ts";
+import {
+  AGENT_INPUT_SETTINGS_PROPERTIES,
+  inForce,
+  NULLABLE_GENERATION,
+  NULLABLE_RUN_SIZE,
+} from "../schemas.ts";
 import { ORG_READ_REACH } from "../parameters.ts";
 import { SPACE_ID_RE } from "@appstrate/db/ids";
 import { RUN_SIZES } from "@appstrate/db/schema";
@@ -12,22 +17,33 @@ const RUN_SIZE = { type: "string", enum: [...RUN_SIZES] };
 /** The run-size resource of an agent in a space, answered by both verbs of `…/run-size`. */
 const AGENT_RUN_SIZE_RESPONSE = {
   type: "object",
-  required: ["run_size", "effective_size", "default_size", "applied", "sizes"],
+  required: ["run_size", "organization", "in_force", "default_size", "applied", "sizes"],
   properties: {
     run_size: {
-      type: ["string", "null"],
-      enum: [...RUN_SIZES, null],
-      description: "The size stored for this agent in this space; null = the default size.",
-    },
-    effective_size: {
-      ...RUN_SIZE,
+      ...NULLABLE_RUN_SIZE,
       description:
-        "The size a run launched now gets: the stored or default size, held under the ceiling.",
+        "The size stored for this agent in this space; null = inherit the organization's size, else the default size.",
     },
+    organization: {
+      type: "object",
+      required: ["run_size"],
+      description:
+        "The organization's level of this agent's settings, which the space inherits where it stores none (`PATCH /api/org-packages/{scope}/{name}/settings`).",
+      properties: {
+        run_size: {
+          ...NULLABLE_RUN_SIZE,
+          description: "The size the organization stores for this agent; null = none.",
+        },
+      },
+    },
+    in_force: inForce(
+      RUN_SIZE,
+      "The size a run launched now gets: the space's size, else the organization's, else the default size, held under the instance's ceiling, and the level that names it (`default` when neither does).",
+    ),
     default_size: {
       ...RUN_SIZE,
       description:
-        "The size a run gets on this instance when nothing is stored: the default size, held under the ceiling.",
+        "The size a run gets on this instance when nothing is stored at either level: the default size, held under the ceiling.",
     },
     applied: {
       type: "boolean",
@@ -39,7 +55,7 @@ const AGENT_RUN_SIZE_RESPONSE = {
       description: "Every size, smallest first.",
       items: {
         type: "object",
-        required: ["size", "memory_mb", "cpu", "allowed"],
+        required: ["size", "memory_mb", "cpu", "allowed", "held_size"],
         properties: {
           size: RUN_SIZE,
           memory_mb: { type: "integer", description: "Memory allocated to this size, in MiB." },
@@ -49,6 +65,11 @@ const AGENT_RUN_SIZE_RESPONSE = {
               "CPUs a run of this size gets on this instance: the size's CPUs, held under the execution backend's own CPU ceiling.",
           },
           allowed: { type: "boolean", description: "Whether the instance ceiling allows it." },
+          held_size: {
+            ...RUN_SIZE,
+            description:
+              "The size a run configured at this one gets: itself, or the largest size the instance ceiling allows.",
+          },
         },
       },
     },
@@ -266,6 +287,60 @@ const agentListResponses = {
 };
 
 /** Agents paths. */
+
+/** The proxy-setting resource of an agent in a space: GET and PUT …/proxy. */
+const AGENT_PROXY_RESPONSE = {
+  type: "object",
+  required: ["proxyId", "organization", "in_force"],
+  properties: {
+    proxyId: {
+      type: ["string", "null"],
+      description:
+        'The proxy chosen in this space: an id, "none" to opt out, or null to inherit the organization\'s choice for this agent, else the organization default.',
+    },
+    organization: {
+      type: "object",
+      required: ["proxyId"],
+      description:
+        "The organization's level of this agent's settings, which the space inherits where it sets none (`PATCH /api/org-packages/{scope}/{name}/settings`).",
+      properties: { proxyId: { type: ["string", "null"] } },
+    },
+    in_force: inForce(
+      { type: ["string", "null"] },
+      "The proxy a run starts from, and the level that names it: the space's, else the organization's, else `default` (value `null`: the organization default applies). `\"none\"` is a choice of no proxy.",
+    ),
+  },
+} as const;
+
+/** The model-setting resource of an agent in a space: GET and PATCH …/model. */
+const AGENT_MODEL_RESPONSE = {
+  type: "object",
+  required: ["modelId", "generation", "organization", "in_force"],
+  properties: {
+    modelId: {
+      type: ["string", "null"],
+      description:
+        "The model chosen in this space; null inherits the organization's choice for this agent, else the organization default.",
+    },
+    generation: NULLABLE_GENERATION,
+    organization: {
+      type: "object",
+      required: ["modelId", "generation"],
+      description:
+        "The organization's level of this agent's settings, which the space inherits where it sets none (`PATCH /api/org-packages/{scope}/{name}/settings`). The generation settings in force come from the level that names the model.",
+      properties: { modelId: { type: ["string", "null"] }, generation: NULLABLE_GENERATION },
+    },
+    in_force: inForce(
+      {
+        type: "object",
+        required: ["modelId", "generation"],
+        properties: { modelId: { type: ["string", "null"] }, generation: NULLABLE_GENERATION },
+      },
+      "The model and generation settings a run starts from, and the level that names the model (`default` when neither does). Generation settings come from the level that names the model.",
+    ),
+  },
+} as const;
+
 export const agentsPaths = {
   "/api/agents": {
     get: {
@@ -358,7 +433,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "Get agent proxy configuration",
       description:
-        "Returns the proxy configuration for an agent (override ID and resolution status).",
+        "Returns the proxy chosen for an agent in this space (null inherits) and the organization's choice beside it.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -371,13 +446,7 @@ export const agentsPaths = {
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/json": {
-              schema: {
-                type: "object",
-                properties: {
-                  proxyId: { type: ["string", "null"] },
-                  resolved: { type: "boolean" },
-                },
-              },
+              schema: AGENT_PROXY_RESPONSE,
             },
           },
         },
@@ -391,7 +460,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "Set agent proxy override",
       description:
-        'Set a proxy override for this agent. Pass a proxy ID, "none" to disable proxying, or null to use org default.',
+        "Set a proxy override for this agent in this space. Pass a proxy ID, \"none\" to disable proxying, or null to inherit the organization's choice for this agent, else the org default. A proxy ID naming no proxy of the organization (or built-in one) is a 404, as on the organization's level. At run time a proxy that has become unavailable (disabled) is skipped to the organization's choice for the agent, then the default.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -408,7 +477,8 @@ export const agentsPaths = {
               properties: {
                 proxyId: {
                   type: ["string", "null"],
-                  description: 'Proxy ID, "none" to opt out, or null for org default',
+                  description:
+                    'Proxy ID, "none" to opt out, or null to inherit the organization\'s choice for this agent, else the org default',
                 },
               },
               additionalProperties: false,
@@ -422,16 +492,8 @@ export const agentsPaths = {
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/json": {
-              // Bare proxy-setting resource — same shape as GET …/proxy,
-              // no `success` scrap.
-              schema: {
-                type: "object",
-                required: ["proxyId", "resolved"],
-                properties: {
-                  proxyId: { type: ["string", "null"] },
-                  resolved: { type: "boolean" },
-                },
-              },
+              // Bare proxy-setting resource — same shape as GET …/proxy.
+              schema: AGENT_PROXY_RESPONSE,
             },
           },
         },
@@ -471,7 +533,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "Set agent run size",
       description:
-        "Set the run size of this agent in the current space, or null to use the default size. A size above the instance ceiling is a 400 naming `run_size`.",
+        "Set the run size of this agent in the current space, or null to inherit the organization's size (else the default size). A size above the instance ceiling is a 400 naming `run_size`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -487,9 +549,9 @@ export const agentsPaths = {
               required: ["run_size"],
               properties: {
                 run_size: {
-                  type: ["string", "null"],
-                  enum: [...RUN_SIZES, null],
-                  description: "Run size, or null for the default size",
+                  ...NULLABLE_RUN_SIZE,
+                  description:
+                    "Run size, or null to inherit the organization's size, else the default size",
                 },
               },
               additionalProperties: false,
@@ -703,7 +765,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "Get agent model configuration",
       description:
-        "Returns the LLM model override and persisted generation defaults for an agent (null values inherit organization/runtime defaults). Readable with `agents:read` or `agents:run`: the launch form resolves the model a run will use from it, and the body carries no manifest and no prompt.",
+        "Returns the LLM model chosen for an agent in this space and its persisted generation defaults (null values inherit the organization's choice for this agent, else the organization/runtime defaults), with the organization's choice beside it. Readable with `agents:read` or `agents:run`: the launch form resolves the model a run will use from it, and the body carries no manifest and no prompt.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -716,19 +778,7 @@ export const agentsPaths = {
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/json": {
-              schema: {
-                type: "object",
-                required: ["modelId", "generation"],
-                properties: {
-                  modelId: { type: ["string", "null"] },
-                  generation: {
-                    oneOf: [
-                      { $ref: "#/components/schemas/ModelGenerationSettings" },
-                      { type: "null" },
-                    ],
-                  },
-                },
-              },
+              schema: AGENT_MODEL_RESPONSE,
             },
           },
         },
@@ -742,7 +792,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "Set agent model override",
       description:
-        "Set a model override and optional generation defaults for this agent. Pass a model ID or null to revert to org default; null generation settings inherit runtime defaults. The model ID must name a system model preset or an org model owned by the organization — unknown or cross-org IDs are rejected with 404. Merge semantics (RFC 7396): an absent `generation` keeps the stored settings, reconciled against the selected model.",
+        "Set a model override and optional generation defaults for this agent. Pass a model ID, or null to inherit the organization's choice for this agent, else the organization-wide default; null generation settings inherit runtime defaults. The model ID must name a system model preset or an org model owned by the organization — unknown or cross-org IDs are rejected with 404. Merge semantics (RFC 7396): an absent `generation` keeps the stored settings, reconciled against the selected model. While the organization's level names a model and this space names none, generation settings come from the organization's level: sent here they are a 400 on `generation`, and any write here leaving this space naming no model clears the ones it stored. Until such a write, those this space stored before the organization named a model stay stored, ignored while it names one, and are in force again if it clears it.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -759,14 +809,10 @@ export const agentsPaths = {
               properties: {
                 modelId: {
                   type: ["string", "null"],
-                  description: "Model ID or null to use org default",
+                  description:
+                    "Model ID, or null to inherit the organization's choice for this agent, else the organization-wide default",
                 },
-                generation: {
-                  oneOf: [
-                    { $ref: "#/components/schemas/ModelGenerationSettings" },
-                    { type: "null" },
-                  ],
-                },
+                generation: NULLABLE_GENERATION,
               },
               additionalProperties: false,
             },
@@ -781,19 +827,7 @@ export const agentsPaths = {
             "application/json": {
               // Bare model-setting resource — same shape as GET …/model,
               // no `success` scrap.
-              schema: {
-                type: "object",
-                required: ["modelId", "generation"],
-                properties: {
-                  modelId: { type: ["string", "null"] },
-                  generation: {
-                    oneOf: [
-                      { $ref: "#/components/schemas/ModelGenerationSettings" },
-                      { type: "null" },
-                    ],
-                  },
-                },
-              },
+              schema: AGENT_MODEL_RESPONSE,
             },
           },
         },

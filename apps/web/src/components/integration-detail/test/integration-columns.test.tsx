@@ -230,14 +230,8 @@ describe("the access column", () => {
     const access = (over: ClientOverrides) =>
       render(<>{clientColumnCell("access")(clientRow(over))}</>);
 
-    expect(access({ all_personal_spaces: true, all_team_spaces: true })).toContain(
-      "Tous les espaces",
-    );
     expect(access({})).toContain("Le propriétaire de l'intégration seulement");
-    expect(access({ all_personal_spaces: true, space_ids: ["spc_1", "spc_2"] })).toContain(
-      "Tous les espaces personnels · 2 espaces d'équipe",
-    );
-    expect(access({ all_personal_spaces: true })).toContain("Tous les espaces personnels");
+    expect(access({ space_ids: ["spc_1", "spc_2"] })).toContain("2 espaces d'équipe");
     expect(access({ all_team_spaces: true })).toContain("Tous les espaces d'équipe");
     expect(access({ space_ids: ["spc_1"] })).toContain("1 espace d'équipe");
   });
@@ -252,7 +246,7 @@ describe("the access column", () => {
 
 describe("the default-in and connections columns", () => {
   const orgRow: ClientRow = clientRow(
-    { all_personal_spaces: true, all_team_spaces: true, connection_count: 3 },
+    { all_team_spaces: true, connection_count: 3 },
     { orgDefault: true },
   );
 

@@ -2,9 +2,10 @@
 
 /**
  * Client view of input resolution. The server resolves
- * `schema.default` → stored value (per-space `values`) → schedule value → caller input, and refuses
- * a locked field (400 `locked_input_field`). Launch surfaces derive their display states from
- * `values` + `locked_fields` via `partitionInputFields` (`@appstrate/core/input-resolution`).
+ * `schema.default` → stored value (per field, the space's else the organization's) → schedule
+ * value → caller input, and refuses a locked field (400 `locked_input_field`). Launch surfaces read
+ * the agent's input through {@link launchInput}, then derive their display states from `values` +
+ * `locked_fields` via `partitionInputFields` (`@appstrate/core/input-resolution`).
  */
 
 import { jsonText } from "@appstrate/afps-shared/json-text";
@@ -59,6 +60,22 @@ function pickKeys<T>(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+type SpaceAgentInput = AgentInputSettings & { in_force: { values: Record<string, unknown> } };
+
+const launchInputs = new WeakMap<SpaceAgentInput, SpaceAgentInput>();
+
+/**
+ * An agent's input as a launch in the space reads it: the values in force (`in_force`, the server's
+ * merge of the organization's and the space's). The same object for the same detail, so a form's memoized partition holds.
+ */
+export function launchInput<T extends SpaceAgentInput>(input: T): T {
+  const cached = launchInputs.get(input);
+  if (cached) return cached as T;
+  const merged = { ...input, values: input.in_force.values };
+  launchInputs.set(input, merged);
+  return merged;
+}
+
 export function hasInputFields(wrapper: SchemaWrapper | undefined): boolean {
   return !!wrapper?.schema?.properties && Object.keys(wrapper.schema.properties).length > 0;
 }
@@ -91,7 +108,7 @@ export function formatInputValue(value: unknown): string {
 }
 
 /** Structural equality: values are arbitrary JSON, so `===` would freeze identical values onto the caller's layer. */
-function sameInputValue(a: unknown, b: unknown): boolean {
+export function sameInputValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
   if (Array.isArray(a) || Array.isArray(b)) {
@@ -103,6 +120,55 @@ function sameInputValue(a: unknown, b: unknown): boolean {
   const leftKeys = Object.keys(left);
   if (leftKeys.length !== Object.keys(right).length) return false;
   return leftKeys.every((key) => key in right && sameInputValue(left[key], right[key]));
+}
+
+/**
+ * The organization's input values as a merge patch (RFC 7396, `PATCH …/settings`) from `saved` to
+ * `draft`: a changed field carries its value, a removed one `null`, an unchanged one nothing.
+ */
+export function inputValuesPatch(
+  saved: Record<string, unknown>,
+  draft: Record<string, unknown>,
+): Record<string, unknown> {
+  const keys = new Set([...Object.keys(saved), ...Object.keys(draft)]);
+  return Object.fromEntries(
+    [...keys]
+      .filter((key) => !sameInputValue(saved[key], draft[key]))
+      .map((key) => [key, draft[key] === undefined ? null : draft[key]]),
+  );
+}
+
+/**
+ * A space's input settings draft with `key` locked (`on`) or unlocked. Locking a field the space
+ * leaves to the organization pins the organization's value (`inherited`) here: a lock holds the
+ * space's own value, which the organization's level can no longer pull away. Unlocking gives the
+ * field back to the organization while the space saved no value of its own (`saved`) and the
+ * pinned one is still the organization's.
+ */
+export function toggleInputLock(
+  draft: AgentInputSettings,
+  key: string,
+  on: boolean,
+  { saved, inherited }: { saved: Record<string, unknown>; inherited: Record<string, unknown> },
+): AgentInputSettings {
+  const values = { ...draft.values };
+  if (on && values[key] === undefined && inherited[key] !== undefined) {
+    values[key] = inherited[key];
+  }
+  if (
+    !on &&
+    saved[key] === undefined &&
+    inherited[key] !== undefined &&
+    sameInputValue(values[key], inherited[key])
+  ) {
+    delete values[key];
+  }
+  return {
+    values,
+    locked_fields: on
+      ? [...draft.locked_fields, key]
+      : draft.locked_fields.filter((field) => field !== key),
+  };
 }
 
 /**

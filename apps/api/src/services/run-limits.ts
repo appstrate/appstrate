@@ -226,17 +226,15 @@ function runSizeAllocation(
 }
 
 /** The size a run gets: the configured one (or the default), held under the ceiling. */
-function effectiveRunSize(
+export function effectiveRunSize(
   configuredSize: RunSize | null | undefined,
-  policy: AgentResourcePolicy,
+  policy: AgentResourcePolicy = getPlatformRunLimits(),
 ): RunSize {
   const configured = configuredSize ?? DEFAULT_RUN_SIZE;
   return isRunSizeAllowed(configured, policy) ? configured : policy.max_run_size;
 }
 
 export interface RunSizeSettings {
-  readonly run_size: RunSize | null;
-  readonly effective_size: RunSize;
   readonly default_size: RunSize;
   readonly applied: boolean;
   readonly sizes: readonly {
@@ -244,28 +242,32 @@ export interface RunSizeSettings {
     readonly memory_mb: number;
     readonly cpu: number;
     readonly allowed: boolean;
+    /** What a run configured at this size gets: itself, or the largest size the ceiling allows. */
+    readonly held_size: RunSize;
   }[];
 }
 
 /**
- * The run-size resource of an agent in a space: its stored size, the size a
- * run gets, the size a run gets with nothing stored, whether the backend
- * applies sizes at all, and every size of the catalogue with its allocation
- * and whether the operator ceiling allows it.
+ * What a run gets of none, whether the backend applies sizes at all, and every size of the
+ * catalogue with its allocation and whether the operator ceiling allows it. The size in force is
+ * the resource's `in_force` (`scalarsInForce`).
  */
 export function describeRunSizes(
-  configuredSize: RunSize | null,
   backendCapabilities: OrchestratorAgentResourceCapabilities | undefined,
   policy: AgentResourcePolicy = getPlatformRunLimits(),
 ): RunSizeSettings {
   return {
-    run_size: configuredSize,
-    effective_size: effectiveRunSize(configuredSize, policy),
     default_size: effectiveRunSize(null, policy),
     applied: backendCapabilities !== undefined,
     sizes: RUN_SIZES.map((size) => {
       const { memoryMb, cpu } = runSizeAllocation(size, backendCapabilities);
-      return { size, memory_mb: memoryMb, cpu, allowed: isRunSizeAllowed(size, policy) };
+      return {
+        size,
+        memory_mb: memoryMb,
+        cpu,
+        allowed: isRunSizeAllowed(size, policy),
+        held_size: effectiveRunSize(size, policy),
+      };
     }),
   };
 }

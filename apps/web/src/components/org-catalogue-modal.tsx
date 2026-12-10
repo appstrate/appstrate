@@ -30,6 +30,10 @@ import type { PackageType } from "@appstrate/core/validation";
 import { useHereSpaceId, useOverviewMode } from "../hooks/use-overview-mode";
 import { useListScope } from "../hooks/use-org-scope";
 import { PackageAudienceDialog, ACCESS_PARAM } from "./package-audience/audience-dialog";
+import { PackageActivationDialog } from "./package-activation/activation-dialog";
+import { MoveHomeSpaceDialog } from "./package-detail/move-home-space-dialog";
+import { useCatalogueDeeds } from "../hooks/use-catalogue-deeds";
+import type { CatalogueActs } from "./catalogue-row";
 import { ActivationClosureDialog } from "./catalogue-activation-dialog";
 import { RemoveFromSpaceConfirm, type RemovalTarget } from "./remove-from-space-confirm";
 import {
@@ -58,13 +62,13 @@ import {
   activationGate,
   audienceActivation,
   catalogueAdd,
-  catalogueDeeds,
   catalogueOpenPage,
   mayOpenAudience,
   type AddedThroughAudience,
 } from "../lib/catalogue-gates";
 import { isSpaceEnterable } from "../lib/space-lists";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
+import { useAudienceSpaceIds } from "../hooks/use-reach-space-targets";
 import {
   cataloguePlacement,
   detailSpace,
@@ -139,6 +143,7 @@ export function OrgCatalogueModal({
   const spaceId = useHereSpaceId();
   const { currentOrg } = useOrg();
   const { data: library, isLoading, error } = useCatalogueLibrary();
+  const audienceSpaces = useAudienceSpaceIds();
   const activate = useSetPackageActive();
   const list = useListParams(["state", "origin", "source"]);
   // Découvrir is BROWSING (cards); Par espace is the MAP (a read-only table of per-space state, a
@@ -284,9 +289,11 @@ export function OrgCatalogueModal({
   const canActivate = (item: CardItem) => addOf(item) === "activate";
   const addStateOf = (item: CardItem) =>
     placementById.get(item.id)?.here === "active" ? "added" : addOf(item) ? "addable" : null;
+  const deedsOfRow = useCatalogueDeeds();
+
   const deedsOf = (item: Pick<CardItem, "id">) => {
     const row = rowOf(item);
-    return row ? catalogueDeeds(row, spaceId) : undefined;
+    return row ? deedsOfRow(row) : undefined;
   };
   // Activations waiting on the missing-integrations question; a bulk activation queues several,
   // asked one at a time.
@@ -297,7 +304,9 @@ export function OrgCatalogueModal({
   const access = useUrlModalTarget(
     ACCESS_PARAM,
     library
-      ? CATALOGUE_KINDS.flatMap((kind) => library.packages[kind]).filter(mayOpenAudience)
+      ? CATALOGUE_KINDS.flatMap((kind) => library.packages[kind]).filter((row) =>
+          mayOpenAudience(row, audienceSpaces),
+        )
       : undefined,
   );
   const accessRow = access.target;
@@ -314,6 +323,11 @@ export function OrgCatalogueModal({
     access.close();
   };
   const [removing, setRemoving] = useState<RemovalTarget | null>(null);
+  // « Gérer l'activation… » on one package; « Changer de propriétaire… » mounts a fresh dialog per
+  // opening, kept while it fades out.
+  const [activationOf, setActivationOf] = useState<CardItem | null>(null);
+  const [moving, setMoving] = useState<{ row: LibraryPackageItem; opening: number } | null>(null);
+  const [moveOpen, setMoveOpen] = useState(false);
   // « Retirer » acts in the current space only (`revokeHere`).
   const revokeHere = (item: CardItem) => {
     if (!spaceId) return;
@@ -323,6 +337,17 @@ export function OrgCatalogueModal({
       target: spaceId,
       targetLabel: spaceNameOf(spaceId),
     });
+  };
+  const acts: CatalogueActs = {
+    access: (item) => openAccess(item.id),
+    activation: setActivationOf,
+    moveHome: (item) => {
+      const row = rowOf(item);
+      if (!row) return;
+      setMoving((last) => ({ row, opening: (last?.opening ?? 0) + 1 }));
+      setMoveOpen(true);
+    },
+    revoke: revokeHere,
   };
 
   // The STATE filter is for the map only; `catalogueListAddress` drops the key when the view
@@ -394,7 +419,9 @@ export function OrgCatalogueModal({
             if (addOf(row) === "audience") openAccess(item.id, spaceId);
             else void onSetActive(row, spaceId, true);
           }}
-          onOpenAudience={mayOpenAudience(item) ? () => openAccess(item.id) : undefined}
+          onOpenAudience={
+            mayOpenAudience(item, audienceSpaces) ? () => openAccess(item.id) : undefined
+          }
         />
       ),
       meta: (
@@ -523,8 +550,7 @@ export function OrgCatalogueModal({
     isPending: activate.isPending,
     deedsOf,
     onOpen: (item) => preview.open(item.id),
-    onAccess: (item) => openAccess(item.id),
-    onRevoke: revokeHere,
+    acts,
   });
 
   // The two VIEWS are one set seen two ways, so they sit in the bar with search and
@@ -656,7 +682,7 @@ export function OrgCatalogueModal({
             <PageActionsMenu>
               <CatalogueMenuItems
                 item={previewedItem}
-                deeds={catalogueDeeds(previewed, spaceId)}
+                deeds={deedsOfRow(previewed)}
                 // The page reads the package where it is placed: a space without it would 404.
                 open={
                   openPage
@@ -667,8 +693,7 @@ export function OrgCatalogueModal({
                       }
                     : undefined
                 }
-                onAccess={(item) => openAccess(item.id)}
-                onRevoke={revokeHere}
+                acts={acts}
               />
             </PageActionsMenu>
           }
@@ -774,6 +799,22 @@ export function OrgCatalogueModal({
       )}
 
       <RemoveFromSpaceConfirm removal={removing} onClose={() => setRemoving(null)} />
+      {activationOf && (
+        <PackageActivationDialog
+          item={{ id: activationOf.id, name: activationOf.displayName }}
+          onClose={() => setActivationOf(null)}
+        />
+      )}
+      {moving && (
+        <MoveHomeSpaceDialog
+          key={moving.opening}
+          open={moveOpen}
+          packageId={moving.row.id}
+          type={moving.row.type}
+          homeSpaceId={moving.row.home_space_id}
+          onClose={() => setMoveOpen(false)}
+        />
+      )}
       {accessRow && (
         <PackageAudienceDialog
           item={accessRow}

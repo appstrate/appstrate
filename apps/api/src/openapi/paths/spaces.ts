@@ -7,6 +7,8 @@ import { STD_RESPONSE_HEADERS, REQUEST_ID_ONLY_HEADERS } from "../headers.ts";
 import {
   CREDENTIAL_PROXY_OPEN_DESCRIPTION,
   EMOJI_ICON_WRITE_RULE,
+  NULLABLE_GENERATION,
+  NULLABLE_RUN_SIZE,
   SPACE_ROLE_ID_PATTERN,
   SPACE_ROLE_REFERENCE_ONE_OF,
 } from "../schemas.ts";
@@ -469,7 +471,7 @@ export const spacesPaths = {
         "Where it is not, this call places it, but only for a caller holding the package type's `share` permission in the package's HOME space and only when the package has a published version (`409 package_has_no_version`) — `403` without the permission, `404` when the package id is not reachable at all. " +
         "Without that permission the call only switches on a row that exists, so a placement withdrawn while the call is in flight is refused with `404` rather than recreated. An API key never carries `share`, so it activates only what is already placed. " +
         "In the caller's OWN personal space the type's activation grant is not required: ownership is the authorization, which is how the owner switches back on a package they switched off there, an offered one included (an offer that reaches the space already activates the package). " +
-        "A PERSONAL space takes only what is homed there, what an offer of the organization reaches there (`PUT /api/packages/{scope}/{name}/access`: every personal space for `all_personal_spaces: true`) and what the platform activates by default: any other package answers `409 personal_space_takes_offers_only`, and the call never places one there. " +
+        "A PERSONAL space has what is homed there, what the platform activates by default and what its owner's teams use (a package active in a team space where the owner may run agents); it is placed nowhere, so a package it does not have is `404`, whatever the caller holds. " +
         "The placement carries no version: the package runs its latest published version, and its draft runs for whoever can write it. " +
         "Activating an AGENT activates nothing else: each integration it declares that is not active here is a `warnings[]` item of the response (`code: integration_not_active`, `required` saying whether a launch here is refused until it is activated, or starts without it) — activate it with this same call and its `packageId`, or leave the agent on without it.",
       parameters: [
@@ -536,7 +538,7 @@ export const spacesPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "The space is a personal space and the package is neither homed there, reached by an offer of the organization nor active by default (`personal_space_takes_offers_only`), or the package has no published version to place (`package_has_no_version`). RFC 9457 problem+json.",
+            "The package has no published version to place (`package_has_no_version`). RFC 9457 problem+json.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -579,7 +581,8 @@ export const spacesPaths = {
       tags: ["Space Packages"],
       summary: "Configure how this space runs a placed package",
       description:
-        "Update the model/proxy overrides and generation settings of a package PLACED in this space. Merge semantics (RFC 7396): an absent field is left unchanged, `null` clears a nullable one. Requires the package type's `configure` grant, personal space included: selecting a model spends the organization's budget. " +
+        "Update the model/proxy overrides and generation settings of a package PLACED in this space. Merge semantics (RFC 7396): an absent field is left unchanged, `null` clears a nullable one. Requires the package type's `configure` grant, personal space included: selecting a model spends the organization's budget. While the organization's level names a model and this space names none, generation settings come from the organization's level: sent here they are a 400 on `generation`, and a write of `modelId` or `generation` leaving this space naming no model clears the ones it stored. Until such a write, those this space stored before the organization named a model stay stored, ignored while it names one, and are in force again if it clears it. " +
+        'A `proxyId` naming no proxy of the organization (or built-in one) and not `none` is a 404. Audited as `package.settings_updated` with `after.level: "space"`, `before` / `after` reduced to what changed. ' +
         "There is no `enabled` field: activating and deactivating are their own acts, on `POST /api/spaces/{id}/packages` and `DELETE /api/spaces/{id}/packages/{scope}/{name}`, where the placement rule and the placement that may have to be created with it are stated once. Sending it is a `400`. " +
         "There is no version field either: a placement carries no version — outside its home space a package runs its latest published version, and its draft runs for whoever can write it. The agent's stored input values are NOT settable here — use `PUT /api/agents/{scope}/{name}/input-settings`, which validates them against the manifest input schema.",
       parameters: [
@@ -594,19 +597,13 @@ export const spacesPaths = {
             schema: {
               type: "object",
               properties: {
-                generation_config: {
-                  oneOf: [
-                    { $ref: "#/components/schemas/ModelGenerationSettings" },
-                    { type: "null" },
-                  ],
-                },
+                generation: NULLABLE_GENERATION,
                 modelId: { type: ["string", "null"] },
                 proxyId: { type: ["string", "null"] },
                 run_size: {
-                  type: ["string", "null"],
-                  enum: [...RUN_SIZES, null],
+                  ...NULLABLE_RUN_SIZE,
                   description:
-                    "Run size of the agent in this space. `null` clears it. A size above the instance's largest allowed one (`PLATFORM_RUN_LIMITS.max_run_size`) is a 400.",
+                    "Run size of the agent in this space. `null` clears it: the agent then inherits the organization's size, else the default size. A size above the instance's largest allowed one (`PLATFORM_RUN_LIMITS.max_run_size`) is a 400.",
                 },
               },
               additionalProperties: false,
@@ -664,7 +661,7 @@ export const spacesPaths = {
       tags: ["Space Packages"],
       summary: "Get the resolved per-space run configuration",
       description:
-        "Returns the configuration applied when this space runs the given package: model override, generation settings, proxy override, and the stored input layer (editor values plus locked fields). It carries no version — which bytes run is decided per launch by the `version` selector, defaulting to the latest published version. Used by the CLI to reproduce a UI run without stitching together three separate calls; the UI uses the same source for its run-from-space flow.",
+        "Returns the configuration applied when this space runs the given agent: model override, generation settings, proxy override, and the stored input layer (editor values plus locked fields). It carries no version — which bytes run is decided per launch by the `version` selector, defaulting to the latest published version. Used by the CLI to reproduce a UI run without stitching together three separate calls; the UI uses the same source for its run-from-space flow. 404 `package_not_placed` for a package that is not an agent placed in the space.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
@@ -679,16 +676,17 @@ export const spacesPaths = {
             "application/json": {
               schema: {
                 type: "object",
-                required: ["generation", "modelId", "proxyId", "input"],
+                required: ["generation", "modelId", "proxyId", "run_size", "input"],
                 properties: {
-                  generation: {
-                    oneOf: [
-                      { $ref: "#/components/schemas/ModelGenerationSettings" },
-                      { type: "null" },
-                    ],
-                  },
+                  generation: NULLABLE_GENERATION,
                   modelId: { type: ["string", "null"] },
                   proxyId: { type: ["string", "null"] },
+                  run_size: {
+                    type: "string",
+                    enum: [...RUN_SIZES],
+                    description:
+                      "The run size a launch gets: the size in force (the space's, else the organization's, else the default size), held under the instance's ceiling.",
+                  },
                   input: {
                     type: "object",
                     allOf: [{ $ref: "#/components/schemas/AgentInputSettings" }],
@@ -701,6 +699,7 @@ export const spacesPaths = {
                 generation: { temperature: 0.2, reasoning_level: "high" },
                 modelId: "claude-sonnet-4-6",
                 proxyId: null,
+                run_size: "m",
                 input: { values: { dry_run: true }, locked_fields: ["dry_run"] },
               },
             },

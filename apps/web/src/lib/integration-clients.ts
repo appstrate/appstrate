@@ -10,7 +10,7 @@ import type {
   IntegrationClientDefault,
   IntegrationClientList,
 } from "../hooks/use-integrations";
-import type { ReachAccess, ReachAxes } from "./reach-axes";
+import { hasOrgAxis, type ReachAccess } from "./reach-axes";
 
 /** The two routes own the same published edit-modal parameter; only an integration scopes its value by auth. */
 export const EDIT_OAUTH_CLIENT_PARAM = "editOauthClient";
@@ -110,15 +110,9 @@ export function defaultBadges(row: ClientRow, workingSpaceId: string | null): De
 
 /** The access of a client registered for the whole organization. */
 export const WHOLE_ORGANIZATION_ACCESS: ReachAccess = {
-  all_personal_spaces: true,
   all_team_spaces: true,
   space_ids: [],
 };
-
-/** It reaches every space of the organization, present and future: what an org default must. */
-export function reachesEverySpace(access: ReachAxes) {
-  return access.all_personal_spaces && access.all_team_spaces;
-}
 
 /**
  * The access the dialog asks for, normalised: never the integration's home (always reached),
@@ -130,7 +124,6 @@ export function normalizeClientAccess(
 ): ReachAccess {
   const chosen = access.all_team_spaces ? [] : access.space_ids;
   return {
-    all_personal_spaces: access.all_personal_spaces,
     all_team_spaces: access.all_team_spaces,
     space_ids: [...new Set(chosen)].filter((id) => id !== homeSpaceId),
   };
@@ -156,7 +149,7 @@ function choiceOf({ client }: ClientRow): DefaultClientChoice {
   return {
     clientRef: client.client_ref,
     name: clientDisplayName(client),
-    everywhere: reachesEverySpace(client.access),
+    everywhere: hasOrgAxis(client.access),
   };
 }
 
@@ -167,9 +160,7 @@ export function spaceDefaultChoices(rows: readonly ClientRow[]): DefaultClientCh
 
 /** The clients the organization may choose as its default: those reaching every space. */
 export function orgDefaultChoices(rows: readonly ClientRow[]): DefaultClientChoice[] {
-  return rows
-    .filter((row) => reachesEverySpace(row.client.access) && mayBeDefault(row))
-    .map(choiceOf);
+  return rows.filter((row) => hasOrgAxis(row.client.access) && mayBeDefault(row)).map(choiceOf);
 }
 
 /** The value of the space field's « Automatique » option; never sent, see {@link spaceDefaultBody}. */

@@ -23,7 +23,7 @@ function modal(props: Partial<Props>) {
     walk(
       ReachNarrowingConfirm({
         open: true,
-        narrowing: { teamSpaceIds: [], personal: false },
+        narrowing: { teamSpaceIds: [] },
         consequence: "Les planifications seront désactivées.",
         spaceName: (id) => `Espace ${id}`,
         onConfirm: () => {},
@@ -39,22 +39,19 @@ function modal(props: Partial<Props>) {
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `s${i}`);
 
 describe("ReachNarrowingConfirm", () => {
-  it("counts the team spaces and the personal spaces in one sentence", () => {
-    expect(modal({ narrowing: { teamSpaceIds: ids(3), personal: true } }).description).toBe(
-      "L'accès sera retiré de 3 espaces d'équipe et des espaces personnels.",
+  it("counts the team spaces that lose the access", () => {
+    expect(modal({ narrowing: { teamSpaceIds: ids(3) } }).description).toBe(
+      "L'accès sera retiré de 3 espaces d'équipe.",
     );
-    expect(modal({ narrowing: { teamSpaceIds: ids(1), personal: false } }).description).toBe(
+    expect(modal({ narrowing: { teamSpaceIds: ids(1) } }).description).toBe(
       "L'accès sera retiré de 1 espace d'équipe.",
-    );
-    expect(modal({ narrowing: { teamSpaceIds: [], personal: true } }).description).toBe(
-      "L'accès sera retiré des espaces personnels.",
     );
   });
 
   it("says the subject's consequence, then its note when it has one", () => {
     const text = (props: Partial<Props>) =>
       (
-        modal({ narrowing: { teamSpaceIds: ids(1), personal: false }, ...props }).children as (
+        modal({ narrowing: { teamSpaceIds: ids(1) }, ...props }).children as (
           ReactElement<{ children: string }> | false | undefined
         )[]
       )
@@ -69,7 +66,7 @@ describe("ReachNarrowingConfirm", () => {
 
   it("names the spaces up to five, and only counts beyond", () => {
     const list = (n: number) =>
-      (modal({ narrowing: { teamSpaceIds: ids(n), personal: false } }).children as ReactNode[])[1];
+      (modal({ narrowing: { teamSpaceIds: ids(n) } }).children as ReactNode[])[1];
     expect(list(5)).toBeTruthy();
     expect(list(6)).toBeFalsy();
   });

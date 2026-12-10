@@ -54,6 +54,8 @@ function agent(over: Partial<AgentDetail> = {}): Versioned<AgentDetail> {
       schema: { type: "object", properties: { current_field: { type: "string" } } },
       values: {},
       locked_fields: [],
+      organization: { values: {} },
+      in_force: { values: {}, sources: {} },
     },
     running_runs: 0,
     last_run: null,

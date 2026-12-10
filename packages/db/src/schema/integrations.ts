@@ -158,14 +158,6 @@ export const integrationConnections = pgTable(
      * administers the org.
      */
     allTeamSpaces: boolean("all_team_spaces").notNull().default(false),
-    // Read only by scripts/migration/0044 and the `0044` entry of
-    // `PENDING_DATA_SCRIPTS` (apps/api/src/lib/boot-guards/pending-data-scripts.ts); no code writes
-    // it. Dropped with its CHECKs and that entry in the next release. Shares live in
-    // `integration_connection_shares`.
-    sharedSpaceIds: text("shared_space_ids")
-      .array()
-      .notNull()
-      .default(sql`'{}'::text[]`),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
@@ -221,13 +213,6 @@ export const integrationConnections = pgTable(
       "integration_conn_exactly_one_owner",
       sql`(user_id IS NOT NULL AND end_user_id IS NULL) OR (user_id IS NULL AND end_user_id IS NOT NULL)`,
     ),
-    // Only a member shares: an end user's connection serves that end user's runs, so it never
-    // enters an admin pin or an org default, and its `end_user_id` cascade strands no id in
-    // either (`assertConnectionShareable` refuses the share with 409 first).
-    check(
-      "integration_connections_end_user_not_shared",
-      sql`cardinality(shared_space_ids) = 0 OR user_id IS NOT NULL`,
-    ),
     check(
       "integration_connections_end_user_is_space",
       sql`end_user_id IS NULL OR space_id IS NOT NULL`,
@@ -239,11 +224,6 @@ export const integrationConnections = pgTable(
     check(
       "integration_connections_all_team_spaces_org_scoped_user",
       sql`NOT all_team_spaces OR (user_id IS NOT NULL AND space_id IS NULL)`,
-    ),
-    // A space-scoped row is shared with its own space or nowhere.
-    check(
-      "integration_connections_space_shares_own",
-      sql`space_id IS NULL OR shared_space_ids <@ ARRAY[space_id]`,
     ),
     // AFPS §7.2 (audit 03c §D-4): manifest auth keys MUST match
     // `^[a-z][a-z0-9_]*$`. The DB mirrors the manifest-side validation
@@ -312,9 +292,9 @@ export const integrationConnectionShares = pgTable(
 
 /**
  * OAuth2 clients of integration auths. A client has no home of its own: it REACHES its
- * integration's home (`packages.home_space_id`, none for a system integration) and the spaces of
- * its org on two axes: `all_personal_spaces` and the team spaces,
- * every one (`all_team_spaces`) or those chosen in `integration_oauth_client_spaces`.
+ * integration's home (`packages.home_space_id`, none for a system integration) and its org's
+ * team spaces: every one (`all_team_spaces`) or those chosen in
+ * `integration_oauth_client_spaces`; a personal space derives its reach from its owner's team spaces.
  * The one reach rule is `clientReachesSpaceSql` (apps/api `services/oauth-client-reach.ts`).
  * A row either holds its own credentials (BYO-app) or ADOPTS a client the deployment
  * ships (`system_client_ref`), in which case it holds none. `is_default` flags the
@@ -333,8 +313,6 @@ export const integrationOauthClients = pgTable(
      * code. Script `0070` turns it into reach and sets it NULL; the next release drops it.
      */
     spaceId: text("space_id").references(() => spaces.id, { onDelete: "cascade" }),
-    /** Every personal space of the org, current and future. */
-    allPersonalSpaces: boolean("all_personal_spaces").notNull(),
     /** Every team space of the org, current and future; otherwise the chosen ones only. */
     allTeamSpaces: boolean("all_team_spaces").notNull(),
     integrationId: text("integration_package_id")
@@ -421,15 +399,9 @@ export const integrationOauthClients = pgTable(
       .on(table.orgId, table.integrationId, table.authKey, sql`coalesce(${table.issuer}, '')`)
       .where(sql`${table.autoProvisioned}`),
     // The default every space inherits reaches every space.
-    check(
-      "ioc_default_reaches_all",
-      sql`NOT ${table.isDefault} OR (${table.allPersonalSpaces} AND ${table.allTeamSpaces})`,
-    ),
+    check("ioc_default_reaches_all", sql`NOT ${table.isDefault} OR ${table.allTeamSpaces}`),
     // A machine client serves the whole organization; its reach is not edited.
-    check(
-      "ioc_auto_reaches_all",
-      sql`NOT ${table.autoProvisioned} OR (${table.allPersonalSpaces} AND ${table.allTeamSpaces})`,
-    ),
+    check("ioc_auto_reaches_all", sql`NOT ${table.autoProvisioned} OR ${table.allTeamSpaces}`),
     // The refresh error and its date are written and cleared together.
     check(
       "ioc_refresh_error_dated",

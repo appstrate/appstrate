@@ -904,6 +904,27 @@
       "when": 1796666387420,
       "tag": "0128_space_reach",
       "breakpoints": true
+    },
+    {
+      "idx": 129,
+      "version": "7",
+      "when": 1796765916529,
+      "tag": "0129_org_package_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 130,
+      "version": "7",
+      "when": 1796851200000,
+      "tag": "0130_drop_connection_shared_space_ids",
+      "breakpoints": true
+    },
+    {
+      "idx": 131,
+      "version": "7",
+      "when": 1796860000000,
+      "tag": "0131_personal_reach_derived",
+      "breakpoints": true
     }
   ]
 }
