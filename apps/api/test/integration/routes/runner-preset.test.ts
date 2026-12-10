@@ -45,6 +45,9 @@ import {
   configIdOf,
 } from "../../helpers/seed.ts";
 import { deactivatePackage } from "../../../src/services/space-packages.ts";
+import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
+import { presetPermissions } from "../../../src/lib/permissions.ts";
+import { loopbackHeaders } from "../../helpers/loopback.ts";
 import { createApiKeyCredential } from "../../../src/services/model-providers/credentials.ts";
 import { createOrgModel, setDefaultModel } from "../../../src/services/org-models.ts";
 import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
@@ -298,6 +301,80 @@ describe("runner preset", () => {
       expect(`${route.label}: ${res.status}`).toBe(`${route.label}: 403`);
       expect(await res.text()).not.toContain("Do not reveal this prompt");
     }
+  });
+
+  it("serves none of the content from a space where the runner reads agents and the agent is not placed", async () => {
+    // Their personal space: a role reading agents there, the agent placed in the team alone.
+    const home = async (ctx: TestContext) =>
+      (await ensurePersonalSpaceFor(owner.orgId, ctx.user.id)).id;
+    const fromHome = async (ctx: TestContext) =>
+      authHeaders(ctx, { "X-Space-Id": await home(ctx) });
+    /** The runner's chat bearer for a conversation reaching both spaces. */
+    const chatFromHome = async () => ({
+      ...loopbackHeaders(runner, owner.orgId, {
+        orgRole: "member",
+        permissions: [...presetPermissions("admin")],
+        spaceIds: [await home(runner), owner.defaultSpaceId],
+        restricted: false,
+      }),
+      "X-Space-Id": await home(runner),
+    });
+    // A fork refuses a source of the organization's own scope: this one carries another.
+    const FORKABLE = "@elsewhere/agent";
+    await seedAgent({
+      id: FORKABLE,
+      orgId: owner.orgId,
+      homeSpaceId: owner.defaultSpaceId,
+      createdBy: owner.user.id,
+    });
+    await seedPublishedVersion(FORKABLE, "1.0.0");
+    const fork = (headers: Record<string, string>) =>
+      app.request(`/api/packages/${FORKABLE}/fork`, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: "{}",
+      });
+    const detailOf = async (res: Response) => ((await res.json()) as { detail?: string }).detail;
+    const read = (path: string) => (headers: Record<string, string>) =>
+      app.request(`${AGENT_DETAIL_PATH}${path}`, { headers });
+    const doors = [
+      { label: "versions", id: AGENT_ID, call: read("/versions") },
+      { label: "versions info", id: AGENT_ID, call: read("/versions/info") },
+      { label: "version detail", id: AGENT_ID, call: read("/versions/1.2.0") },
+      { label: "fork", id: FORKABLE, call: fork },
+    ];
+    // The session reaches the team too, the chat's bearer its conversation's space alone.
+    for (const [credential, headers] of [
+      ["session", await fromHome(runner)],
+      ["chat", await chatFromHome()],
+    ] as const) {
+      for (const door of doors) {
+        const res = await door.call(headers);
+        // The answer of an id that does not exist, word for word.
+        expect([credential, door.label, res.status, await detailOf(res)]).toEqual([
+          credential,
+          door.label,
+          404,
+          `Package '${door.id}' not found`,
+        ]);
+      }
+    }
+
+    const absent = await app.request("/api/packages/agents/@runner/absent/versions", {
+      headers: await fromHome(runner),
+    });
+    expect([absent.status, await detailOf(absent)]).toEqual([
+      404,
+      "Package '@runner/absent' not found",
+    ]);
+
+    // CONTROL: an operator reads the agents in the team, so the same requests serve them.
+    const asOperator = await fromHome(operator);
+    const served = await read("/versions/1.2.0")(asOperator);
+    expect(served.status, await served.clone().text()).toBe(200);
+    expect(await served.text()).toContain("Do not reveal this prompt");
+    const forked = await fork(asOperator);
+    expect(forked.status, await forked.clone().text()).toBe(201);
   });
 
   /** A minimal inline manifest, judged by the composing guard. */

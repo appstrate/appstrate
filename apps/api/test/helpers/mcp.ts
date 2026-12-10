@@ -71,6 +71,35 @@ export function mcpRpc(app: RequestTarget) {
 }
 
 /**
+ * `invoke_operation` with `args` on the MCP `endpoint`, as `bearer`: the status and body the
+ * re-entered route answered.
+ */
+export async function invokeOperation(
+  app: RequestTarget,
+  endpoint: string,
+  bearer: string,
+  args: { operation_id: string } & Record<string, unknown>,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await app.request(endpoint, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${bearer}`,
+      "content-type": "application/json",
+      Accept: MCP_ACCEPT,
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "invoke_operation", arguments: args },
+    }),
+  });
+  const envelope = (await res.json()) as JsonRpcEnvelope;
+  const content = envelope.result?.content as Array<{ text: string }>;
+  return JSON.parse(content[0]!.text) as { status: number; body: Record<string, unknown> };
+}
+
+/**
  * A request of MCP 2026-07-28 to the caller's endpoint on `app`, shaped as Claude Code sends it:
  * version, client identity and capabilities (the Skills extension included) in `_meta`, mirrored
  * by the `MCP-Protocol-Version`, `Mcp-Method` and, when the method names a target, `Mcp-Name`

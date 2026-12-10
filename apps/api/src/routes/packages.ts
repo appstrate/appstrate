@@ -98,7 +98,7 @@ import {
 } from "../services/audit.ts";
 import { reachAccessFromBody, reachAccessWire } from "../services/space-reach.ts";
 import {
-  assertCatalogPackageAccess,
+  assertCatalogPackageRead,
   assertDraftSelectorAllowed,
   assertPackageCopyAllowed,
   assertPackageDependenciesAccessible,
@@ -1120,12 +1120,16 @@ function makeDeleteHandler(rcfg: PackageRouteConfig) {
   };
 }
 
+/** The gate of the version doors: the read first, so a hidden id answers as an absent one. */
+async function assertVersionsReadable(c: Context<AppEnv>, rcfg: PackageRouteConfig, id: string) {
+  await assertCatalogPackageRead(c, id);
+  await loadOrgItemOr404(rcfg, c.get("orgId"), id);
+}
+
 function makeListVersionsHandler(rcfg: PackageRouteConfig) {
   return async (c: Context<AppEnv>) => {
-    const orgId = c.get("orgId");
     const itemId = getItemId(c);
-    await loadOrgItemOr404(rcfg, orgId, itemId);
-    await assertCatalogPackageAccess(c, itemId);
+    await assertVersionsReadable(c, rcfg, itemId);
     const versions = await listPackageVersions(itemId);
     return c.json(listResponse(versions));
   };
@@ -1164,12 +1168,10 @@ async function buildVersionDetailDto(
 
 function makeVersionDetailHandler(rcfg: PackageRouteConfig) {
   return async (c: Context<AppEnv>) => {
-    const orgId = c.get("orgId");
     const itemId = getItemId(c);
     const versionSpec = c.req.param("version")!;
 
-    await loadOrgItemOr404(rcfg, orgId, itemId);
-    await assertCatalogPackageAccess(c, itemId);
+    await assertVersionsReadable(c, rcfg, itemId);
 
     const detail = await getVersionDetail(itemId, versionSpec);
     if (!detail) {
@@ -1185,8 +1187,7 @@ function makeVersionInfoHandler(rcfg: PackageRouteConfig) {
   return async (c: Context<AppEnv>) => {
     const orgId = c.get("orgId");
     const itemId = getItemId(c);
-    await loadOrgItemOr404(rcfg, orgId, itemId);
-    await assertCatalogPackageAccess(c, itemId);
+    await assertVersionsReadable(c, rcfg, itemId);
     const info = await getVersionInfo(itemId, orgId);
     return c.json(info);
   };

@@ -17,7 +17,7 @@ import { getTestApp } from "../../../../../test/helpers/app.ts";
 import { truncateAll } from "../../../../../test/helpers/db.ts";
 import { flushRedis } from "../../../../../test/helpers/redis.ts";
 import { createTestContext, type TestContext } from "../../../../../test/helpers/auth.ts";
-import { MCP_ACCEPT, type JsonRpcEnvelope } from "../../../../../test/helpers/mcp.ts";
+import { invokeOperation } from "../../../../../test/helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../../../../test/helpers/platform-app.ts";
 import { loopbackHeaders } from "../../../../../test/helpers/loopback.ts";
 import {
@@ -150,37 +150,17 @@ describe("the organization's package settings, through every door", () => {
   });
 
   /** `operationId` on an MCP endpoint (the default space's pinned one unless named), relayed. */
-  async function invokeOn(
+  const invokeOn = (
     token: string,
     operationId: string,
     body?: unknown,
     endpoint = `/api/mcp/o/${ctx.orgId}/s/${ctx.defaultSpaceId}`,
-  ) {
-    const res = await app.request(endpoint, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-        Accept: MCP_ACCEPT,
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: {
-          name: "invoke_operation",
-          arguments: {
-            operation_id: operationId,
-            path_params: { scope: "@acme", name: "agent" },
-            ...(body === undefined ? {} : { body }),
-          },
-        },
-      }),
+  ) =>
+    invokeOperation(app, endpoint, token, {
+      operation_id: operationId,
+      path_params: { scope: "@acme", name: "agent" },
+      ...(body === undefined ? {} : { body }),
     });
-    const envelope = (await res.json()) as JsonRpcEnvelope;
-    const content = envelope.result?.content as Array<{ text: string }>;
-    return JSON.parse(content[0]!.text) as { status: number; body: Record<string, unknown> };
-  }
 
   it("refuses an owner's token pinned to a space the write, and lets it read what the space reads", async () => {
     const spaceBound = await mintInstanceToken(
