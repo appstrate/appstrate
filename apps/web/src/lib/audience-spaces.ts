@@ -57,7 +57,7 @@ interface SpaceSwitch {
 
 export type AudienceSpaceRow = AudienceSpace &
   SpaceSwitch & {
-    /** The owner a move in the draft leaves, kept in place. */
+    /** The owner a move in the draft leaves: its tick is whether the move keeps the package there. */
     previous: boolean;
     after: SpaceAfter;
     /** The write a tick away from what the offer leaves sends; `null` locks the checkbox. */
@@ -178,8 +178,8 @@ export interface AudienceInput {
   switches?: Readonly<Record<string, boolean>>;
   /** The reader's own personal space: its switch, when the package is there. */
   personalSpaceId?: string | null;
-  /** The owner a move in the draft leaves, kept in place: listed after the home, its tick locked. */
-  keptSpaceId?: string | null;
+  /** The team space a move in the draft leaves: listed after the home, ticked while it keeps it. */
+  leftSpaceId?: string | null;
   workingSpaceId: string | null;
   /** The space « Activer » opened the dialog for. */
   activation?: { spaceId: string; personal: boolean };
@@ -198,9 +198,9 @@ export function audiencePlan(
   const offerShown = !(row.active_by_default && !hasOrgAxis(current));
   const { ticks } = input;
   // One row per team space: the home, then the working space, then the others.
-  const keptId = input.keptSpaceId ?? null;
+  const leftId = input.leftSpaceId ?? null;
   const rank = (id: string) =>
-    id === row.home_space_id ? 0 : id === keptId ? 1 : id === input.workingSpaceId ? 2 : 3;
+    id === row.home_space_id ? 0 : id === leftId ? 1 : id === input.workingSpaceId ? 2 : 3;
   const ordered = [...spaces].sort((a, b) => rank(a.id) - rank(b.id));
   // A system package is the deployment's in every space: switched on there, never chosen.
   const choosable = row.source !== "system";
@@ -217,13 +217,17 @@ export function audiencePlan(
       choosable &&
       !chosen.all_team_spaces &&
       mayRemoveFromSpace(row, space.id, ["shared", "organization"]);
-    const previous = space.id === keptId;
-    const decided = byAccess
-      ? accessVerb(row, space, placement, projected, removable)
-      : spaceVerb(row, space, placement, projected);
-    // The owner a move leaves in place keeps its access: only the move's « Laisser en place » undoes it.
-    const { verb, refusal } = previous ? { verb: null, refusal: null } : decided;
-    const tick = verb ? ticks[space.id] : undefined;
+    const previous = space.id === leftId;
+    // The owner a move leaves: its tick is the move's own (`keep_in_previous_home`), written with
+    // it whatever the reader may do in the access. Under the offer the move keeps it anyway: an
+    // ordinary row.
+    const byMove = previous && !current.all_team_spaces && !chosen.all_team_spaces;
+    const { verb, refusal } = byMove
+      ? { verb: held(projected) ? ("remove" as const) : ("share" as const), refusal: null }
+      : byAccess
+        ? accessVerb(row, space, placement, projected, removable)
+        : spaceVerb(row, space, placement, projected);
+    const tick = verb && !byMove ? ticks[space.id] : undefined;
     // « Activer » opened the dialog for a space holding the package switched off: it switches it on.
     const switchedOn =
       byAccess &&
@@ -316,8 +320,14 @@ export function audiencePlan(
     rows,
     /** The reader's own personal space, when the package is there: its switch alone. */
     personal: own,
-    /** The access as it stands, the one a narrowing is measured from. */
-    stored: current,
+    /**
+     * The access as it stands, the one a narrowing is measured from: the owner a move leaves holds
+     * the package until the save.
+     */
+    stored:
+      leftId && !current.all_team_spaces && !current.space_ids.includes(leftId)
+        ? { ...current, space_ids: [...current.space_ids, leftId] }
+        : current,
     /** The access a save writes, `null` when it leaves it as it stands. */
     access,
     /** The access once saved, the withdrawals outside it included: what a narrowing measures. */
@@ -351,10 +361,6 @@ export function audiencePlan(
 
 export type AudiencePlan = ReturnType<typeof audiencePlan>;
 
-/** A team space beyond the owner and the owner a move keeps in place: what the mode is about. */
-const beyondOwner = (row: Pick<AudienceSpaceRow, "home" | "previous">) =>
-  !row.home && !row.previous;
-
 /**
  * Where the team spaces stand: the offer, else the spaces beyond the home ticked, else its home
  * alone.
@@ -362,7 +368,7 @@ const beyondOwner = (row: Pick<AudienceSpaceRow, "home" | "previous">) =>
 
 export function packageMode(plan: Pick<AudiencePlan, "chosen" | "rows">): ReachMode {
   if (plan.chosen.all_team_spaces) return "all";
-  return plan.rows.some((row) => beyondOwner(row) && row.checked) ? "chosen" : "own";
+  return plan.rows.some((row) => !row.home && row.checked) ? "chosen" : "own";
 }
 
 /**
@@ -370,12 +376,12 @@ export function packageMode(plan: Pick<AudiencePlan, "chosen" | "rows">): ReachM
  * ticked that the reader may untick (a removal, a switch-off, a tick of this session undone).
  */
 export function homeOnlyUnticks(rows: readonly AudienceSpaceRow[]): string[] {
-  return rows.filter((row) => beyondOwner(row) && row.checked && row.verb).map((row) => row.id);
+  return rows.filter((row) => !row.home && row.checked && row.verb).map((row) => row.id);
 }
 
 /** A ticked team space beyond the home the reader may not untick keeps « {home} uniquement » away. */
 export const homeOnlyBlocked = (rows: readonly AudienceSpaceRow[]) =>
-  rows.some((row) => beyondOwner(row) && row.checked && !row.verb);
+  rows.some((row) => !row.home && row.checked && !row.verb);
 
 /** The switch of the reader's own personal space, which takes no access: there when the package is. */
 export interface PersonalSpaceRow extends SpaceSwitch {
@@ -399,7 +405,7 @@ function personalRow(row: LibraryPackageItem, input: AudienceInput): PersonalSpa
 /** A new owner for the package: its space, and whether the space it leaves keeps it. */
 export interface OwnerMove {
   spaceId: string;
-  /** « Laisser en place » in the space being left. */
+  /** The space being left keeps it: its row stays ticked. */
   keep: boolean;
   /** The space being left is a team space: only a team space keeps its row. */
   leavingTeam: boolean;
@@ -408,8 +414,8 @@ export interface OwnerMove {
 /**
  * The library row as `PUT …/home` leaves it, to plan the rest of a save on before it is written:
  * the new home holds the package (switched on, unless it had switched it off), and the space left
- * keeps its placement as one of the access's chosen spaces (« Laisser en place », a team space
- * holding a row), as an offer row where the team axis reaches it, or loses it. The save re-reads
+ * keeps its placement as one of the access's chosen spaces (its row ticked, a team space holding
+ * a row), as an offer row where the team axis reaches it, or loses it. The save re-reads
  * the library once the move is written and plans again from what the server says.
  */
 export function projectMove(row: LibraryPackageItem, move: OwnerMove | null): LibraryPackageItem {
