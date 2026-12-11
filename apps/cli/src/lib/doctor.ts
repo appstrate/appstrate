@@ -78,13 +78,25 @@ export interface DoctorReport {
    */
   composeDrift?: ComposeFinding[];
   /**
+   * Sandbox backend the local install's `.env` names in `SANDBOX_ADAPTER`
+   * — only populated when a local install with a readable `.env` exists.
+   * A missing backend is a state, not an error: the instance then runs only
+   * agents with no local source.
+   */
+  sandboxBackend?: SandboxBackendState;
+  /**
    * Reachability of the Firecracker runner daemon — only populated when a
-   * local install's `.env` selects `RUN_ADAPTER=firecracker` and declares a
+   * local install's `.env` selects `SANDBOX_ADAPTER=firecracker` and declares a
    * `FIRECRACKER_RUNNER_URL`. A lightweight `GET /v1/health` probe (with the
    * bearer token) classifies it as ok / unauthorized / unreachable. The
    * deep validation lives in `appstrate runner doctor` (on the KVM host).
    */
   firecracker?: FirecrackerHealth;
+}
+
+export interface SandboxBackendState {
+  /** `SANDBOX_ADAPTER` as written in `.env`; `null` when unset or empty (both mean absent). */
+  adapter: string | null;
 }
 
 export interface FirecrackerHealth {
@@ -273,6 +285,7 @@ export async function runDoctor(opts: RunDoctorOptions = {}): Promise<DoctorRepo
   // error: an unreadable/absent `.env` is normal for the "no local install"
   // case (already gated by `localInstall`), and a probe failure surfaces as
   // an `unreachable` status rather than perturbing the rest of the report.
+  let sandboxBackend: SandboxBackendState | undefined;
   let firecracker: FirecrackerHealth | undefined;
   if (localInstall) {
     const readEnv = opts.readEnvFile ?? defaultReadEnvFile;
@@ -280,7 +293,9 @@ export async function runDoctor(opts: RunDoctorOptions = {}): Promise<DoctorRepo
       const envText = await readEnv(localInstall.dir);
       if (envText !== null) {
         const env = parseEnvFile(envText);
-        if (env.RUN_ADAPTER === "firecracker" && env.FIRECRACKER_RUNNER_URL) {
+        const adapter = env.SANDBOX_ADAPTER?.trim() || null;
+        sandboxBackend = { adapter };
+        if (adapter === "firecracker" && env.FIRECRACKER_RUNNER_URL) {
           const probe = opts.probeFirecracker ?? defaultProbeFirecracker;
           firecracker = await probe(env.FIRECRACKER_RUNNER_URL, env.FIRECRACKER_RUNNER_TOKEN ?? "");
         }
@@ -297,6 +312,7 @@ export async function runDoctor(opts: RunDoctorOptions = {}): Promise<DoctorRepo
     multiSource: sources.size > 1,
     ...(localInstall ? { localInstall } : {}),
     ...(composeDrift ? { composeDrift } : {}),
+    ...(sandboxBackend ? { sandboxBackend } : {}),
     ...(firecracker ? { firecracker } : {}),
   };
 }
@@ -480,6 +496,10 @@ export function formatDoctorReport(report: DoctorReport, runningExecPath: string
     lines.push(...formatComposeDrift(report.composeDrift));
   }
 
+  if (report.sandboxBackend) {
+    lines.push(...formatSandboxBackend(report.sandboxBackend, report.localInstall?.dir));
+  }
+
   if (report.firecracker) {
     lines.push(...formatFirecrackerHealth(report.firecracker));
   }
@@ -552,6 +572,25 @@ function formatComposeDrift(findings: ComposeFinding[]): string[] {
   }
 
   return lines;
+}
+
+/**
+ * Render the sandbox backend line. An absent backend is reported as a
+ * state with its consequence — the instance is healthy, it just runs only
+ * agents with no local source.
+ */
+function formatSandboxBackend(state: SandboxBackendState, dir: string | undefined): string[] {
+  if (state.adapter !== null) {
+    return ["", `Sandbox backend: ${state.adapter} (SANDBOX_ADAPTER).`];
+  }
+  return [
+    "",
+    `Sandbox backend: none (SANDBOX_ADAPTER is not set).`,
+    `  Only agents with no local source run; a run that needs a sandbox (an agent`,
+    `  declaring @appstrate/sandbox, or any integration with a local source) is`,
+    `  refused at launch. To enable one, set SANDBOX_ADAPTER=docker in ${dir ?? "<dir>"}/.env`,
+    `  and restart the stack (appstrate stop && appstrate start).`,
+  ];
 }
 
 /**

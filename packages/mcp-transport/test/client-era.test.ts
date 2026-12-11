@@ -1144,6 +1144,65 @@ describe("tools/list pagination on every SDK line", () => {
     }
   });
 
+  /** A v1 in-process server whose every page holds `tools(cursor)` and names the next page. */
+  async function pagesPair(tools: (page: number) => AppstrateToolDefinition[], pages: number) {
+    const server = createMcpServer(paged(1));
+    server.setRequestHandler(ListToolsRequestSchema, async (request) => {
+      const page = Number(request.params?.cursor ?? 0);
+      return {
+        tools: tools(page).map((d) => d.descriptor),
+        ...(page + 1 < pages ? { nextCursor: String(page + 1) } : {}),
+      };
+    });
+    const client = new Client({ name: "pages-test", version: "0.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    return wrapClient(client, { close: () => server.close() });
+  }
+
+  it("refuses a listing past 1000 tools, and accepts one of exactly 1000", async () => {
+    const at = await pagesPair(() => paged(250), 4);
+    try {
+      expect((await at.listTools()).tools).toHaveLength(1000);
+    } finally {
+      await at.close();
+    }
+    const past = await pagesPair((page) => paged(page === 4 ? 1 : 250), 5);
+    try {
+      await expect(past.listTools()).rejects.toThrow("tools/list holds more than 1000 tools");
+    } finally {
+      await past.close();
+    }
+  });
+
+  it("refuses a listing past 8 MiB of descriptors, with no partial list", async () => {
+    // One tool per page, each with a 600 KiB description: 14 pages pass 8 MiB.
+    const big = (page: number): AppstrateToolDefinition[] => [
+      {
+        descriptor: {
+          name: `b${page}`,
+          description: "x".repeat(600 * 1024),
+          inputSchema: { type: "object" as const },
+        },
+        handler: async () => ({ content: [] }),
+      },
+    ];
+    const client = await pagesPair(big, 20);
+    try {
+      await expect(client.listTools()).rejects.toThrow(
+        `tools/list holds more than ${8 * 1024 * 1024} bytes of descriptors`,
+      );
+    } finally {
+      await client.close();
+    }
+    const fits = await pagesPair(big, 13);
+    try {
+      expect((await fits.listTools()).tools).toHaveLength(13);
+    } finally {
+      await fits.close();
+    }
+  });
+
   it("a legacy HTTP server's pages are all listed", async () => {
     const fetch = handlerFetch(legacyMcpHandler({ tools: tools(5), pageSize: 2 }));
     const client = await createMcpHttpClient(freshUrl(), { fetch });

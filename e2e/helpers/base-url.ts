@@ -17,3 +17,13 @@
 export const E2E_PORT = Number(process.env.E2E_PORT ?? 3000);
 
 export const E2E_BASE_URL = `http://localhost:${E2E_PORT}`;
+
+/**
+ * The scripted OpenAI-compatible model the suite's instance runs its agents against
+ * (`scripted-model.ts`, started by `playwright.config.ts`): nothing reaches a real provider.
+ * `E2E_MODEL_PORT` moves it, as `E2E_PORT` moves the instance; unset it is the port above
+ * the instance's.
+ */
+export const E2E_MODEL_PORT = Number(process.env.E2E_MODEL_PORT ?? E2E_PORT + 1);
+
+export const E2E_MODEL_URL = `http://127.0.0.1:${E2E_MODEL_PORT}`;

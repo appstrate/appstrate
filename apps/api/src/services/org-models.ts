@@ -68,7 +68,7 @@ import type { SpaceScope } from "../lib/scope.ts";
 import { mapFetchErrorToTestResult } from "../lib/network-error.ts";
 import { getModelProvider, isOAuthModelProvider } from "./model-providers/registry.ts";
 import { listedModelIds } from "./model-providers/model-listing.ts";
-import { resolveOAuthTokenForSidecar } from "./model-providers/token-resolver.ts";
+import { resolveOAuthModelProviderToken } from "./model-providers/token-resolver.ts";
 import {
   MODEL_REASONING_LEVELS,
   ModelGenerationError,
@@ -2034,7 +2034,7 @@ export async function testModelConnection(orgId: string, modelDbId: string): Pro
   // tokens and persists needsReconnection on missing/revoked refresh tokens.
   if (model.credentialId && getModelProvider(model.providerId)?.authMode === "oauth2") {
     try {
-      const token = await resolveOAuthTokenForSidecar(model.credentialId, orgId);
+      const token = await resolveOAuthModelProviderToken(model.credentialId, orgId);
       return testModelConfig({
         ...model,
         apiKey: token.accessToken,

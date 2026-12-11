@@ -832,7 +832,7 @@ interface OAuthCredentialSeed {
 
 /**
  * Companion to `seedOrgModelProviderKey` for OAuth-backed model provider
- * credentials. Both call-sites (`/internal/oauth-token` route tests,
+ * credentials. Its call-sites (the run's OAuth door tests,
  * `/api/models/seed` integration tests, token-resolver tests, etc.)
  * were repeating the same `db.insert(modelProviderCredentials)` boilerplate
  * with slightly different blob fields — centralizing here keeps drift

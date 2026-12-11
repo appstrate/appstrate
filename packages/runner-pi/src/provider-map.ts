@@ -3,38 +3,36 @@
 /**
  * The Pi `MODEL_API` shape → Pi SDK {@link ModelRuntime} provider-key map.
  *
- * Kept in its own module — with NO Pi SDK import — so the boot-critical
- * consumers (`runtime-pi/entrypoint.ts` builds `model.provider` here; the
- * `appstrate` CLI resolves the same key) can pull it WITHOUT dragging
- * `pi-runner.ts` and, through it, the heavy `@earendil-works/pi-coding-agent`
- * module. `pi-runner.ts` and the package barrel re-export from here so every
- * existing import path (`@appstrate/runner-pi`) keeps working.
+ * Kept in its own module — with NO Pi SDK import — so a consumer that only
+ * resolves the key (the `appstrate` CLI, the platform's model resolver) pulls
+ * it WITHOUT dragging `pi-runner.ts` and, through it, the heavy
+ * `@earendil-works/pi-coding-agent` module. The package barrel re-exports it.
  */
 
 import type { ModelApiShape } from "@appstrate/core/sidecar-types";
 
 /**
- * Pi provider key an aliased container is bound to — canonical, naming no
+ * Pi provider key an aliased model is bound to — canonical, naming no
  * vendor. {@link PROVIDER_BY_API} resolves `pi-messages` to it; not a built-in
  * pi provider id, so its credential goes in via `setPiRuntimeCredential`.
  */
 export const ALIAS_PI_PROVIDER_KEY = "appstrate";
 
 /**
- * `@earendil-works/pi-ai` build this image was compiled against, stamped onto
+ * `@earendil-works/pi-ai` build this package is pinned to, stamped onto
  * {@link PI_SDK_VERSION_HEADER}. A proxy for `pi-messages` compatibility, not a
  * protocol version.
  */
 export const PI_SDK_VERSION = "1.8.0";
 /* Pinned against every manifest in the repo by `test/pi-sdk-version.test.ts`. */
 
-/** Container → sidecar only; never forwarded to a backing. */
+/** Pi session → the platform's LLM proxy only; never forwarded to a backing. */
 export const PI_SDK_VERSION_HEADER = "x-appstrate-pi-sdk";
 
 /**
- * Single source of truth for both the in-container path (entrypoint builds
- * `model.provider` from it) and the CLI's local-run resolver, which imports
- * this const + {@link deriveProviderFromApi} rather than keeping its own copy.
+ * Single source of truth for the api→provider translation: the CLI's local-run
+ * resolver imports this const + {@link deriveProviderFromApi} rather than
+ * keeping its own copy.
  */
 export const PROVIDER_BY_API: Record<ModelApiShape, string> = {
   "pi-messages": ALIAS_PI_PROVIDER_KEY,

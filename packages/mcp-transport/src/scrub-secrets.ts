@@ -16,9 +16,7 @@
  * THE single scrubber for upstream text. There were two: this one covered only
  * `sk-ant-…` and `Bearer …`, while `integrations-boot.scrubStderrLine` covered
  * a strict superset — and the two lived in the same process with no trust
- * boundary between them, so the weaker one simply leaked more. A `ghp_…`, a
- * JWT or an `AKIA…` in an upstream error body survived into the operator log
- * on the `/llm` path and was masked on the runner-stderr path. The superset
+ * boundary between them, so the weaker one simply leaked more. The superset
  * won; callers that also need a length cap apply it themselves.
  *
  * Separator-prefixed families (`sk-…`, `ghp_…`, `xoxb-…`) keep the mandatory
@@ -62,8 +60,8 @@ const CRED_START = String.raw`(?<=^|%[0-9A-Fa-f]{2}|[^A-Za-z0-9_])`;
  * `FOO_TOKEN=value` is the dominant shape on the paths this scrubber is
  * routed through: docker's `--env-file` parser quotes the offending
  * `NAME=value` line back in its diagnostics, and runner stderr prints env
- * names. Both end up in `failed[].error` on the UNAUTHENTICATED
- * `GET /integrations/boot-report` the agent container reads.
+ * names. Both end up in an integration's `failed` error on the sidecar's
+ * `GET /integrations`, which the platform relays into the run's log.
  *
  * It stays as strict as `\b` on every OTHER left-hand character, which is what
  * keeps `mytoken=abc` and `9secret=z` readable prose: a keyword glued to a
@@ -100,7 +98,7 @@ const KEYWORD_START = String.raw`(?<=^|%[0-9A-Fa-f]{2}|[^A-Za-z0-9])`;
  * This tier is UPPERCASE-ONLY and requires an ASSIGNMENT separator, and those
  * two constraints are what stop the widening from costing legibility. Both
  * were absent when it shipped, and between them they redacted the next word of
- * 38 prose strings in `apps/api/src`, `runtime-pi/` and `packages/core/src`,
+ * 38 prose strings in `apps/api/src`, `sandbox/` and `packages/core/src`,
  * none of them a secret:
  *
  *   - Whitespace as a separator turned `<NAME> <word>` into `<NAME> [redacted]`
@@ -141,7 +139,7 @@ const KEYWORD_START = String.raw`(?<=^|%[0-9A-Fa-f]{2}|[^A-Za-z0-9])`;
  * That is the sixth bug on this rule, and the first five fixes each stopped one
  * tier short of it. Tier 2 accepted bare WHITESPACE, so `<keyword> <word>` lost
  * the word: measured over the 68,449 string literals and comment lines in
- * `apps/api/src`, `runtime-pi/` and `packages/core/src`, requiring an
+ * `apps/api/src`, `sandbox/` and `packages/core/src`, requiring an
  * assignment here hands back 1,545 of them and re-redacts none. Four of the six
  * worked examples were pure tier-2 whitespace damage — `token budget exceeded`,
  * `invalid password format (must contain a digit)`, `RUN_TOKEN_SECRET produced
@@ -162,7 +160,7 @@ const KEYWORD_START = String.raw`(?<=^|%[0-9A-Fa-f]{2}|[^A-Za-z0-9])`;
  *     (`apps/cli/src/commands/install.ts`: "NOT argv: a `--token <secret>` on
  *     the sudo command line is visible to any process").
  *   - Outside those two, the shape appears nowhere in `apps/api/src`,
- *     `runtime-pi/` or `packages/core/src` except in this docstring's own
+ *     `sandbox/` or `packages/core/src` except in this docstring's own
  *     previous claim.
  *
  * The cost is stated rather than hidden: a bare `token <value>` with no

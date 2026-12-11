@@ -66,7 +66,7 @@ import {
   bundleIdentity,
   ReportConfigError,
   ReportStartError,
-  unavailableIntegrations,
+  localRunIntegrations,
   withoutIntegrations,
   type ReportMode,
   type ReportFallback,
@@ -319,7 +319,11 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
   const snapshot = opts.snapshot ? await loadSnapshotFile(path.resolve(opts.snapshot)) : {};
   const context = mergeSnapshotIntoContext(baseContext, snapshot);
   // The integrations the platform bound this run to none of: told to the agent, tools withheld.
-  const unavailable = unavailableIntegrations(reportSession?.warnings ?? []);
+  // One that gives the run its workspace is served here by Pi's own tools, never withheld.
+  const { served: servedLocally, unavailable } = localRunIntegrations(
+    bundle,
+    reportSession?.warnings ?? [],
+  );
   const boundBundle = withoutIntegrations(
     bundle,
     unavailable.map((entry) => entry.id),
@@ -446,8 +450,8 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
     // ─── 9a. Integration tools ─────────────────────────────────────────
     // One `{ns}__api_call` tool per serverless `apiCall` integration, the
     // integration resolver injecting its credential: the same surface as the
-    // platform sidecar's `{ns}__api_call` MCP tool, so prompts are identical
-    // regardless of execution mode. Then the MCP tools of the unauthenticated
+    // `{ns}__api_call` tool of a run the platform executes, so prompts are
+    // identical regardless of execution mode. Then the MCP tools of the unauthenticated
     // remote integrations: no credential to inject, so the CLI connects to
     // `source.remote.url` itself (to the run's MCP server on the instance for an
     // integration bound to the runtime) and exposes each selected tool as
@@ -489,15 +493,14 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
       bundle,
       context,
       [...unavailable, ...remoteMcp.unavailable],
-      new Set([...apiCall.integrationIds, ...remoteMcp.integrationIds]),
+      new Set([...apiCall.integrationIds, ...remoteMcp.integrationIds, ...servedLocally]),
     );
 
     // Emit the "runtime ready" heartbeat through the same sink that
     // receives every downstream event — the console sink renders it for the
     // user, and when a reporting session is active HttpSink forwards
     // it to the platform, flipping the remote run from pending to
-    // running on the first ingested sequence. Identical signal shape
-    // to the one runtime-pi emits inside the Docker container.
+    // running on the first ingested sequence.
     //
     // `performance.now()` is measured from `performance.timeOrigin` (the
     // wall-clock instant the CLI process started), so the reported
@@ -520,7 +523,7 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
     });
 
     // Start the sink liveness heartbeat when reporting to a platform.
-    // Shared helper with runtime-pi: POSTs to `{url}/heartbeat` over
+    // The `@appstrate/runner-pi` helper: POSTs to `{url}/heartbeat` over
     // the same HMAC channel, bumps `runs.last_heartbeat_at`, the server
     // watchdog sweeps rows whose heartbeat slipped past the threshold
     // and finalises them as `failed`. A local-only CLI run (no
@@ -871,8 +874,9 @@ export async function emitReducedTools(
 
 /**
  * Prompt inputs of a local run. The integrations catalog lists only the ones
- * the run wired tools for (none under `--integrations none`), so the agent is
- * never pointed at the doc of an integration it cannot call.
+ * the run wired tools for, plus the ones it serves with Pi's own tools
+ * (`localRunIntegrations`), so the agent is never pointed at the doc of an
+ * integration it cannot call.
  */
 export function cliPromptInputs(
   bundle: Bundle,

@@ -185,7 +185,9 @@ describe("resolveIntegrationSpawns — one spec per bound connection", () => {
       integrations: specs,
     } as Partial<AppstrateRunPlan> as AppstrateRunPlan;
 
-    const prompt = buildPlatformSystemPrompt({ runId: "run_test", input: {} }, plan);
+    const prompt = buildPlatformSystemPrompt({ runId: "run_test", input: {} }, plan, {
+      sandboxReadTool: "sandbox__read",
+    });
     expect(prompt.split(`<name>${INTEG}</name>`)).toHaveLength(2);
     expect(prompt).not.toContain("## Unavailable Integrations");
   });

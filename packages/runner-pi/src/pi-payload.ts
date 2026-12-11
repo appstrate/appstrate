@@ -21,8 +21,8 @@ type Payload = Record<string, unknown>;
 // `api.openai.com` as a ChatGPT sign-in and shapes the request for it.
 export const PAYLOAD_API_KEY = "sk-test-key";
 
-// A run's Pi talks to the sidecar or the llm-proxy, never the upstream endpoint.
-export const RUN_BASE_URL = "http://sidecar.test/llm";
+// A run's Pi talks to the llm-proxy, never the upstream endpoint.
+export const RUN_BASE_URL = "http://llm-proxy.test/llm";
 
 // pi-ai reads the ChatGPT account id off a codex token's JWT claims.
 const CODEX_PAYLOAD_TOKEN = `h.${btoa(

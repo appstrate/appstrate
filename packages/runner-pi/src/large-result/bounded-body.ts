@@ -2,9 +2,8 @@
 // Copyright 2026 Appstrate
 
 /**
- * Bounds on what a run's `api_call` holds in the process that runs it. Inside a sidecar that
- * memory was the run's container's; a loop the platform runs in-process shares it with every
- * other tenant, so the calls a run has in flight are capped per run, and a large response body
+ * Bounds on what a run's `api_call` holds in the process that runs it. A loop the platform runs
+ * in-process shares that memory with every other tenant, so the calls a run has in flight are capped per run, and a large response body
  * holds a process-wide slot while it is buffered: the worst case is a known number of large
  * bodies, not runs × parallel calls × the response cap.
  */
@@ -15,8 +14,7 @@ import { createConcurrencyGate, type ConcurrencySlot } from "../concurrency-gate
 /**
  * A run's `api_call`s in flight at once; the others wait their turn. Three matches the browsing
  * concurrency one model turn usefully exploits while leaving headroom under most providers' per-IP
- * rate limits. The sidecar's default too (`SIDECAR_API_CALL_CONCURRENCY` overrides it there), so a
- * run gets the same parallelism on either path.
+ * rate limits.
  */
 export const API_CALLS_IN_FLIGHT_PER_RUN = 3;
 

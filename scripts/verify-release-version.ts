@@ -17,7 +17,7 @@
  * `.env.example` said `1.0.0-beta.51` — a third value again.
  *
  * The image-trio guard structurally cannot catch this. It compares the
- * platform, `PI_IMAGE` and `SIDECAR_IMAGE` refs to EACH OTHER, and all three
+ * platform, `SIDECAR_IMAGE` and `RUNNER_IMAGE_PI` refs to EACH OTHER, and all three
  * take the same stale fallback from the same `${APPSTRATE_VERSION}`, so the
  * trio is perfectly coherent — coherently twelve releases old. Agreement
  * between the three says nothing about whether the shared value is current;
@@ -172,7 +172,7 @@ export interface Scan {
 
 /**
  * `${APPSTRATE_VERSION:-<version>}` — the compose fallback. The capture stops
- * at `}` so a ref like `…/appstrate-pi:${APPSTRATE_VERSION:-1.0.0-beta.53}`
+ * at `}` so a ref like `…/appstrate-sidecar:${APPSTRATE_VERSION:-1.0.0-beta.53}`
  * yields just the version.
  */
 const COMPOSE_FALLBACK = /\$\{APPSTRATE_VERSION:-([^}]+)\}/g;
@@ -183,7 +183,7 @@ const ENV_ASSIGNMENT = /^\s*#?\s*APPSTRATE_VERSION=(.+)$/;
 /**
  * A literal `ghcr.io/appstrate/<image>:<version>` pin — no interpolation.
  *
- * These are the commented `PI_IMAGE` / `SIDECAR_IMAGE` example pins in
+ * These are the commented `SIDECAR_IMAGE` / `RUNNER_IMAGE_PI` example pins in
  * `.env.example`, and they are in scope for the same reason the fallbacks are:
  * an operator copies them. They were the third value in the drift (`beta.51`
  * against the compose files' `beta.41`), so leaving them out would leave the
@@ -192,7 +192,7 @@ const ENV_ASSIGNMENT = /^\s*#?\s*APPSTRATE_VERSION=(.+)$/;
  * The character class excludes `$`, `{` and a backtick, and that is load-bearing
  * now that a non-parsing capture is REPORTED rather than dropped. Without the
  * first two, this pattern also matches the interpolated form — the tag part of
- * `ghcr.io/appstrate/appstrate-pi:${APPSTRATE_VERSION:-1.0.0-beta.53}` captures
+ * `ghcr.io/appstrate/appstrate-sidecar:${APPSTRATE_VERSION:-1.0.0-beta.53}` captures
  * as the whole `${…}` expression, which parses as nothing. `COMPOSE_FALLBACK`
  * has already recorded that line's real version, so the second match was pure
  * noise: 84 of them across the tracked files, every one of which would now be a

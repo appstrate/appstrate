@@ -3,7 +3,7 @@
 
 /**
  * How an integration's upstream tool reaches the agent, shared by every host that exposes MCP
- * tools to it (the sidecar's McpHost, the CLI's remote integrations): which upstream tools the
+ * tools to it (a hosted run's loop, the sidecar's McpHost, the CLI's remote integrations): which upstream tools the
  * agent's selection admits ({@link toolExclusion}), then the descriptor the model sees under the
  * exposed `{namespace}__{tool}` name ({@link exposeTool}).
  */

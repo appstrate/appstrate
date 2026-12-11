@@ -287,6 +287,34 @@ export function mergeEnv(existing: EnvVars, fresh: EnvVars): EnvVars {
 }
 
 /**
+ * The sandbox backend an existing Docker-tier install runs, read from its current `.env`: the
+ * `SANDBOX_ADAPTER` it names, else `firecracker` when its `MODULES` loads that module (the
+ * backend's only provider), else `docker`. Empty reads as absent.
+ */
+function installedSandboxAdapter(existing: EnvVars): string {
+  const named = existing.SANDBOX_ADAPTER?.trim();
+  if (named) return named;
+  const modules = (existing.MODULES ?? "").split(",").map((id) => id.trim());
+  return modules.includes("firecracker") ? "firecracker" : "docker";
+}
+
+/**
+ * `mergeEnv` for an upgrade of a Docker-tier install. With `keepInstalledBackend` (no backend
+ * named by flag or env) the install keeps the backend it runs: an `.env` written before
+ * `SANDBOX_ADAPTER` existed has no such key, and the fresh `docker` would otherwise be added
+ * to it whatever the install runs.
+ */
+export function mergeUpgradeEnv(
+  existing: EnvVars,
+  fresh: EnvVars,
+  opts: { keepInstalledBackend: boolean },
+): EnvVars {
+  const merged = mergeEnv(existing, fresh);
+  if (opts.keepInstalledBackend) merged.SANDBOX_ADAPTER = installedSandboxAdapter(existing);
+  return merged;
+}
+
+/**
  * Copy each of `files` (relative to `dir`, skipping any that don't
  * exist) to `<name>.backup` in the same dir. Returns the list of
  * basenames that were actually backed up — the caller passes this to

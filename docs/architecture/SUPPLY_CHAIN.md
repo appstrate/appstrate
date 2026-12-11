@@ -38,8 +38,8 @@ The entire import surface, after this hardening, is **four barrel files**, `pi-m
 | Package                | Barrel                             | Symbols consumed                                                                                                                                                                                                                                                                                                                                                                               |
 | ---------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@appstrate/runner-pi` | `packages/runner-pi/src/pi-sdk.ts` | `unsafeSchema`, `InMemoryCredentialStore` (values), plus `createAgentSession`, `DefaultResourceLoader`, `SessionManager`, `SettingsManager` through the `loadPiCodingAgentSdk()` dynamic loader; `ExtensionAPI`, `ExtensionFactory`, `ModelRuntime`, `Api`, `KnownApi`, `Model`, `Transport`, `Message`, `AgentSessionEvent`, `AssistantMessageEvent`, `Usage` (types)                         |
-| `runtime-pi` (image)   | `runtime-pi/pi-sdk.ts`             | `unsafeSchema` (value); `ExtensionAPI`, `ExtensionFactory`, `Api`, `Model` (types)                                                                                                                                                                                                                                                                                                             |
-| `runtime-pi` (sidecar) | `runtime-pi/sidecar/pi-sdk.ts`     | `streamSimple` from the five `pi-ai/api/*` protocol entrypoints, `builtinProviders` from `pi-ai/providers/all` and `normalizeContext` (values, wrapped as `streamBacking`); `Api`, `AssistantMessage`, `AssistantMessageEvent`, `AssistantMessageEventStream`, `Context`, `Model`, `SimpleStreamOptions`, `ThinkingLevel`, `ToolCall`, `TranscriptContext`, `Usage`, `PiMessagesEvent` (types) |
+| `runtime-pi` (image)   | `sandbox/pi-sdk.ts`                | `unsafeSchema` (value); `ExtensionAPI`, `ExtensionFactory`, `Api`, `Model` (types)                                                                                                                                                                                                                                                                                                             |
+| `runtime-pi` (sidecar) | `sandbox/sidecar/pi-sdk.ts`        | `streamSimple` from the five `pi-ai/api/*` protocol entrypoints, `builtinProviders` from `pi-ai/providers/all` and `normalizeContext` (values, wrapped as `streamBacking`); `Api`, `AssistantMessage`, `AssistantMessageEvent`, `AssistantMessageEventStream`, `Context`, `Model`, `SimpleStreamOptions`, `ThinkingLevel`, `ToolCall`, `TranscriptContext`, `Usage`, `PiMessagesEvent` (types) |
 | `@appstrate/cli`       | `apps/cli/src/lib/pi-sdk.ts`       | `Api`, `Model` (types)                                                                                                                                                                                                                                                                                                                                                                         |
 
 Every other module imports these symbols from its package-local barrel, never
@@ -77,7 +77,7 @@ grep -rn '"@earendil-works/pi-' --include=package.json . | grep -v node_modules
 ```
 
 The seven manifests carrying the pin: `package.json` (root), `apps/api`,
-`apps/cli`, `runtime-pi`, `runtime-pi/sidecar`, `packages/runner-pi`
+`apps/cli`, `sandbox`, `sandbox/sidecar`, `packages/runner-pi`
 (peer + dev), `packages/afps-runtime` (peer, optional). Combined with the
 committed `bun.lock`
 (integrity hashes), this blocks **silent minor/patch bumps** of a single-author
@@ -97,7 +97,7 @@ agent logic moves.
 A `no-restricted-imports` rule in `eslint.config.mjs` forbids any direct
 `@earendil-works/pi-*` import (the whole vendor family — including subpaths) outside
 the barrels (the barrels, `pi-model.ts` and `pi-payload.ts` are exempted via `ignores`). The guard covers every
-declared SDK consumer tree: `packages/runner-pi/src`, `runtime-pi`, `apps/cli/src`,
+declared SDK consumer tree: `packages/runner-pi/src`, `sandbox`, `apps/cli/src`,
 `apps/api/src`, and `packages/afps-runtime/src`. `afps-runtime` is SDK-agnostic and
 imports zero pi-\* symbols today, so it has no barrel — the guard simply keeps it
 that way (a future direct import there fails `bun run check`). This keeps the

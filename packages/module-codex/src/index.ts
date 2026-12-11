@@ -39,7 +39,7 @@ import type {
   ModelProviderIdentity,
 } from "@appstrate/core/module";
 import { validateOfflineExpiry } from "@appstrate/core/module";
-import { base64UrlEncode, decodeJwtPayload } from "@appstrate/core/jwt";
+import { decodeJwtPayload } from "@appstrate/core/jwt";
 
 // ---------------------------------------------------------------------------
 // Codex JWT decoder
@@ -59,7 +59,7 @@ import { base64UrlEncode, decodeJwtPayload } from "@appstrate/core/jwt";
  * server-side.
  *
  * Module-private — consumers go through `extractTokenIdentity` /
- * `buildApiKeyPlaceholder` on the provider's `hooks`.
+ * `validateCredential` on the provider's `hooks`.
  */
 function decodeCodexJwtPayload(accessToken: string): {
   chatgpt_account_id?: string;
@@ -90,10 +90,7 @@ const codexHooks: ModelProviderHooks = {
    *  - `chatgpt_account_id` → `accountId`
    *  - `email` → `email`
    *
-   * Identity/display only (credential label, dedup). At request time the
-   * `chatgpt-account-id` header is emitted by pi-ai INSIDE the container,
-   * decoded from the placeholder JWT built by `buildApiKeyPlaceholder`
-   * below — the sidecar only swaps the bearer and sets no headers itself.
+   * Identity/display only (credential label, dedup).
    */
   extractTokenIdentity(accessToken: string): ModelProviderIdentity | null {
     const claims = decodeCodexJwtPayload(accessToken);
@@ -102,30 +99,6 @@ const codexHooks: ModelProviderHooks = {
     if (claims.chatgpt_account_id) out.accountId = claims.chatgpt_account_id;
     if (claims.email) out.email = claims.email;
     return out.accountId || out.email ? out : null;
-  },
-
-  /**
-   * Build the `MODEL_API_KEY` placeholder the agent container sees. pi-ai's
-   * `openai-codex-responses` provider decodes the apiKey as a JWT to read
-   * `https://api.openai.com/auth.chatgpt_account_id`, so the placeholder
-   * must be a parseable JWT carrying only that claim — anything else
-   * either fails to parse or leaks signature material into the container.
-   *
-   * Returns `null` when the access token has no decodable account id so
-   * the platform falls back to its generic dash-stripped placeholder.
-   */
-  buildApiKeyPlaceholder(accessToken: string): string | null {
-    const claims = decodeCodexJwtPayload(accessToken);
-    const accountId = claims?.chatgpt_account_id;
-    if (!accountId) return null;
-    const headerB64 = base64UrlEncode(JSON.stringify({ alg: "none", typ: "JWT" }));
-    const payloadB64 = base64UrlEncode(
-      JSON.stringify({
-        "https://api.openai.com/auth": { chatgpt_account_id: accountId },
-      }),
-    );
-    // Fixed, recognisable fake signature — never derived from the real one.
-    return `${headerB64}.${payloadB64}.placeholder`;
   },
 
   /**
@@ -224,8 +197,8 @@ const codexProvider: ModelProviderDefinition = {
   // (`@earendil-works/pi-coding-agent`) like any other subscription provider.
   // Pi's SDK (`@earendil-works/pi-ai`) natively emits the codex-responses OAuth
   // request shape (`chatgpt-account-id`, the codex user-agent), so the platform
-  // forges nothing — the sidecar `/llm` oauth branch only swaps the placeholder
-  // bearer for the real subscription token server-side. The run path is
+  // forges nothing — the run's loop, in the platform process, sends the real
+  // subscription token with each request. The run path is
   // provider-neutral: no per-provider execution-engine binding. See
   // docs/architecture/SUBSCRIPTION_COMPLIANCE.md.
 };

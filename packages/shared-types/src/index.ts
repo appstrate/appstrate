@@ -298,9 +298,8 @@ export interface AppConfigFeatures {
    */
   bootstrapTokenPending: boolean;
   /**
-   * The run adapter can isolate a runner process (`RUN_ADAPTER` is not `process`), so an
-   * integration whose source is a local MCP server can actually run. The SPA flags those as
-   * unavailable here when false.
+   * The instance has a sandbox backend (`SANDBOX_ADAPTER`), so an integration whose source is a
+   * local MCP server can actually run. The SPA flags those as unavailable here when false.
    */
   localIntegrations: boolean;
   [key: string]: boolean;

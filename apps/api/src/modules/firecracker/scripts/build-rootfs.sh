@@ -5,7 +5,8 @@
 #
 #   apps/api/src/modules/firecracker/scripts/build-rootfs.sh [output.ext4]
 #
-# Pipeline: docker build (Dockerfile.rootfs, merged pi+sidecar+guest image)
+# Pipeline: docker build (Dockerfile.rootfs, merged pi-runner+sidecar+guest
+# image, from the same Dockerfiles as the Docker backend's images)
 # → docker create + export → ext4 image via mkfs.ext4 -d. The extraction
 # and mkfs run under `sudo -n` when not already root: the in-guest uid
 # separation depends on baked ownership and on the setuid runner wrapper,
@@ -15,14 +16,14 @@
 # inside the Lima dev VM (bun run firecracker:dev / apps/api/src/modules/firecracker/scripts/dev/).
 #
 # Env overrides:
-#   PI_IMAGE / SIDECAR_IMAGE   base image refs (default local :latest)
-#   ROOTFS_SIZE_MB             ext4 size (default: content + 40% headroom)
-#   SKIP_BASE_BUILD=1          reuse existing pi/sidecar images
+#   RUNNER_IMAGE_PI / SIDECAR_IMAGE  base image refs (default local :latest)
+#   ROOTFS_SIZE_MB                   ext4 size (default: content + 40% headroom)
+#   SKIP_BASE_BUILD=1                reuse existing pi-runner/sidecar images
 set -euo pipefail
 
 cd "$(dirname "$0")/../../../../../.."
 OUT="${1:-./data/firecracker/rootfs.ext4}"
-PI_IMAGE="${PI_IMAGE:-appstrate-pi:latest}"
+RUNNER_IMAGE_PI="${RUNNER_IMAGE_PI:-appstrate-mcp-runner-pi:latest}"
 SIDECAR_IMAGE="${SIDECAR_IMAGE:-appstrate-sidecar:latest}"
 ROOTFS_IMAGE_TAG="appstrate-fc-rootfs:latest"
 ARCH="$(uname -m)"
@@ -31,16 +32,16 @@ command -v docker >/dev/null || { echo "docker is required" >&2; exit 1; }
 command -v mkfs.ext4 >/dev/null || { echo "mkfs.ext4 (e2fsprogs) is required" >&2; exit 1; }
 
 if [ "${SKIP_BASE_BUILD:-0}" != "1" ]; then
-  echo "==> Building base images (pi + sidecar) for $ARCH"
+  echo "==> Building base images (pi runner + sidecar) for $ARCH"
   docker build --platform "linux/$([ "$ARCH" = "aarch64" ] && echo arm64 || echo amd64)" \
-    -t "$PI_IMAGE" -f runtime-pi/Dockerfile .
+    -t "$RUNNER_IMAGE_PI" -f sandbox/runners/pi/Dockerfile .
   docker build --platform "linux/$([ "$ARCH" = "aarch64" ] && echo arm64 || echo amd64)" \
-    -t "$SIDECAR_IMAGE" -f runtime-pi/sidecar/Dockerfile .
+    -t "$SIDECAR_IMAGE" -f sandbox/sidecar/Dockerfile .
 fi
 
 echo "==> Building merged guest image"
 docker build \
-  --build-arg "PI_IMAGE=$PI_IMAGE" \
+  --build-arg "RUNNER_IMAGE_PI=$RUNNER_IMAGE_PI" \
   --build-arg "SIDECAR_IMAGE=$SIDECAR_IMAGE" \
   -t "$ROOTFS_IMAGE_TAG" -f apps/api/src/modules/firecracker/scripts/Dockerfile.rootfs .
 
@@ -71,7 +72,7 @@ rm -f "$OUT"
 truncate -s "${ROOTFS_SIZE_MB}M" "$OUT"
 $SUDO mkfs.ext4 -q -d "$STAGING" "$OUT"
 # The image file itself must stay owned by the invoking user (the
-# orchestrator reads it unprivileged).
+# engine reads it unprivileged).
 $SUDO chown "$(id -u):$(id -g)" "$OUT"
 
 echo "==> Done: $OUT ($(du -h "$OUT" | cut -f1), arch $ARCH)"

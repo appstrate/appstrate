@@ -51,7 +51,7 @@ export const runnerEnvSchema = z.object({
     .string()
     .regex(/^0?[0-7]{3}$/, 'must be a 3-digit octal mode like "0660" or "660"')
     .default("0660"),
-  // Base URL guest workloads use to reach the platform API, e.g.
+  // Base URL the guest's sidecar uses to reach the platform API, e.g.
   // "http://10.0.0.5:3000". REQUIRED and IPv4-literal-only — the daemon
   // cannot guess where the platform lives when it runs in a container on
   // another host, and guests have no DNS. Validated + normalized by the

@@ -199,9 +199,6 @@ const UNDECLARED_OPERATIONS: Readonly<Record<string, Classification>> = {
 
   // internal — runner/sidecar channels authenticated by an HMAC-signed run
   // token or signature; an API key or OIDC bearer fails verification.
-  fetchRunFile: { category: "internal", reason: "verifyRunSignature" },
-  fetchRunFilesManifest: { category: "internal", reason: "verifyRunSignature" },
-  fetchRunWorkspace: { category: "internal", reason: "verifyRunSignature" },
   finalizeRemoteRun: { category: "internal", reason: "verifyRunSignature" },
   getIntegrationCredentials: {
     category: "internal",
@@ -211,18 +208,12 @@ const UNDECLARED_OPERATIONS: Readonly<Record<string, Classification>> = {
     category: "internal",
     reason: "signed connect-run grant or verifyRunToken",
   },
-  getOAuthModelProviderToken: { category: "internal", reason: "verifyRunToken" },
   heartbeatRemoteRun: { category: "internal", reason: "verifyRunSignature" },
   ingestRunEvent: { category: "internal", reason: "verifyRunSignature" },
-  internalRunToolsMcpGet: { category: "internal", reason: "405 on every verb but POST" },
-  internalRunToolsMcpPost: { category: "internal", reason: "verifyRunToken" },
-  publishRunFile: { category: "internal", reason: "verifyRunUploadSignature" },
   refreshIntegrationCredentials: {
     category: "internal",
     reason: "signed connect-run grant or verifyRunToken",
   },
-  refreshOAuthModelProviderToken: { category: "internal", reason: "verifyRunToken" },
-  reportIntegrationToolsObserved: { category: "internal", reason: "verifyRunToken" },
   reportIntegrationCalls: { category: "internal", reason: "verifyRunToken" },
   runLlmProxyAnthropicMessages: { category: "internal", reason: "verifyRunToken" },
   runLlmProxyMistralChatCompletions: { category: "internal", reason: "verifyRunToken" },

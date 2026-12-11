@@ -260,11 +260,44 @@ export function findMaterialisableBareNames(content: string): Omit<BareNameFindi
     .map((entry) => ({ line: entry.line, varName: entry.match[1]! }));
 }
 
+/** A `SANDBOX_ADAPTER` interpolation that supplies a value when the operator set none. */
+export interface SandboxFallbackFinding {
+  file: string;
+  line: number;
+  fallback: string;
+}
+
+/**
+ * `${SANDBOX_ADAPTER:-x}` (unset or empty) and `${SANDBOX_ADAPTER-x}` (unset): both forms compose
+ * substitutes when the operator named nothing. An empty `x` supplies no backend and is not one.
+ */
+const SANDBOX_ADAPTER_FALLBACK = /\$\{SANDBOX_ADAPTER:?-([^}]*)\}/g;
+
+/**
+ * Every line of one compose file that gives `SANDBOX_ADAPTER` a fallback value. Pure, so the test
+ * drives both verdicts on synthetic content.
+ *
+ * Not a schema default (the variable has none, so Class 1 never sees it): a sandbox backend is
+ * named by the operator or absent, and an instance must never fall back to one its operator did
+ * not name. The bare passthrough `${SANDBOX_ADAPTER}` is the only shipped form.
+ */
+export function findSandboxAdapterFallbacks(
+  content: string,
+): Omit<SandboxFallbackFinding, "file">[] {
+  return content.split("\n").flatMap((line, index) =>
+    [...line.matchAll(SANDBOX_ADAPTER_FALLBACK)]
+      .map((match) => match[1]!.trim())
+      .filter((fallback) => fallback !== "")
+      .map((fallback) => ({ line: index + 1, fallback })),
+  );
+}
+
 async function main(): Promise<number> {
   const findings: FileFinding[] = [];
   const gaps: TableGapFinding[] = [];
   const passThrough: PassThroughGap[] = [];
   const bare: BareNameFinding[] = [];
+  const sandboxFallbacks: SandboxFallbackFinding[] = [];
 
   const { keys: platformKeys, defaulted: platformDefaulted } = readSchemaDefaults();
   const moduleEnv = await moduleEnvSchemas(REPO_ROOT);
@@ -305,6 +338,9 @@ async function main(): Promise<number> {
     for (const gap of findPassThroughGaps(content, modules)) {
       passThrough.push({ ...gap, file });
     }
+    for (const finding of findSandboxAdapterFallbacks(content)) {
+      sandboxFallbacks.push({ ...finding, file });
+    }
     if (ORCHESTRATED_COMPOSE_FILES.includes(file as (typeof ORCHESTRATED_COMPOSE_FILES)[number])) {
       for (const finding of findMaterialisableBareNames(content)) {
         bare.push({ ...finding, file });
@@ -312,7 +348,13 @@ async function main(): Promise<number> {
     }
   }
 
-  if (findings.length === 0 && gaps.length === 0 && passThrough.length === 0 && bare.length === 0) {
+  if (
+    findings.length === 0 &&
+    gaps.length === 0 &&
+    passThrough.length === 0 &&
+    bare.length === 0 &&
+    sandboxFallbacks.length === 0
+  ) {
     // What was compared, so a reader can tell at a glance which two populations
     // met: the compose files scanned, and the schema vars they were checked
     // against. Not a diagnostic — nothing here is load-bearing for correctness.
@@ -323,7 +365,7 @@ async function main(): Promise<number> {
         `${SCHEMA_SOURCE} plus ${moduleKeyCount} var(s) from ${modules.length} module schema(s); ` +
         `all compose-pinned vars covered by the table, every module pass-through block complete; ` +
         `no bare name in the ` +
-        `${ORCHESTRATED_COMPOSE_FILES.length} orchestrated file(s)).`,
+        `${ORCHESTRATED_COMPOSE_FILES.length} orchestrated file(s); no SANDBOX_ADAPTER fallback).`,
     );
     return 0;
   }
@@ -333,11 +375,30 @@ async function main(): Promise<number> {
 
   console.error(
     `\x1b[31m✗\x1b[0m verify-compose-defaults: ` +
-      `${findings.length + gaps.length + passThrough.length + bare.length} ` +
+      `${findings.length + gaps.length + passThrough.length + bare.length + sandboxFallbacks.length} ` +
       `issue(s) found (${duplicates.length} duplicates, ${drifts.length} ALLOWLIST drift, ` +
       `${gaps.length} table gap, ${passThrough.length} incomplete module pass-through, ` +
-      `${bare.length} materialisable bare name).\n`,
+      `${bare.length} materialisable bare name, ` +
+      `${sandboxFallbacks.length} SANDBOX_ADAPTER fallback).\n`,
   );
+
+  if (sandboxFallbacks.length > 0) {
+    console.error(`\x1b[1m── Class 6: SANDBOX_ADAPTER falls back to a backend ──\x1b[0m`);
+    console.error(
+      `SANDBOX_ADAPTER names the backend that starts a run's sandbox, and it has no default: an\n` +
+        `instance must never fall back to a backend its operator did not name. Unset, the instance\n` +
+        `has no sandbox and refuses at launch the runs that need one, naming the variable; a\n` +
+        `fallback here would instead start sandboxes on a backend nobody chose.\n` +
+        "Fix: pass it through bare, `- SANDBOX_ADAPTER=${SANDBOX_ADAPTER}`. The installer writes the\n" +
+        `operator's choice to .env.\n`,
+    );
+    for (const f of sandboxFallbacks) {
+      console.error(
+        `  \x1b[1m${f.file}:${f.line}\x1b[0m  SANDBOX_ADAPTER falls back to ${JSON.stringify(f.fallback)}`,
+      );
+    }
+    console.error("");
+  }
 
   if (bare.length > 0) {
     console.error(

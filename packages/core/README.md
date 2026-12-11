@@ -67,7 +67,7 @@ import type { AppstrateModule } from "@appstrate/core/module";
 | `./telemetry`                                                              | OpenTelemetry façade — a no-op unless an observability module is loaded.                                  |
 | `./env` · `./errors` · `./api-errors` · `./safe-json` · `./sse` · `./html` | Environment access, error taxonomy, JSON/SSE/HTML helpers.                                                |
 | `./ssrf`                                                                   | SSRF guards (re-exported from `@appstrate/afps-shared`).                                                  |
-| `./jwt` · `./pairing-token` · `./oauth-bearer-swap`                        | Token minting, device pairing, OAuth bearer swapping.                                                     |
+| `./jwt` · `./pairing-token`                                                | Token minting, device pairing.                                                                            |
 
 The full list lives in the `exports` map of `package.json`.
 

@@ -37,6 +37,7 @@ import {
   httpHeaderDelivery,
   twoAuthApiIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
+import { useFakeSandboxBackend } from "../../helpers/fake-sandbox.ts";
 
 const app = getTestApp();
 
@@ -222,8 +223,10 @@ describe("GET /api/agents/:scope/:name/connection-readiness", () => {
     expect(integ?.inert).toBe(false);
     expect(integ?.resolution).toMatchObject({ source: null, error_code: "not_connected" });
 
-    // Parity: the run gate rejects with 409.
-    expect((await postRun()).status).toBe(409);
+    // Parity: the run gate rejects with 409, on the connection (not the instance's sandbox).
+    const run = await postRun();
+    expect(run.status).toBe(409);
+    expect(((await run.json()) as { code?: string }).code).toBe("missing_integration_connection");
   });
 
   // Absence degrades: no error, no block, and the entry reads as unbound.
@@ -300,8 +303,15 @@ describe("GET /api/agents/:scope/:name/connection-readiness", () => {
     await seedAgentWith(buildAgentManifest([INTEGRATION], true));
     await seedIntegration(false);
     await seedConnection();
-
-    const body = (await (await getReadiness()).json()) as ReadinessBody;
+    // The run carries this local integration: it needs a sandbox, which this instance has
+    // (without one, readiness blocks on `sandbox_backend_missing`: sandbox-integration-launch.test.ts).
+    const sandbox = useFakeSandboxBackend();
+    let body: ReadinessBody;
+    try {
+      body = (await (await getReadiness()).json()) as ReadinessBody;
+    } finally {
+      sandbox.close();
+    }
     expect(body.blocks_run).toBe(false);
     expect(body.errors).toHaveLength(0);
     const integ = body.integrations.find((i) => i.integration_package_id === INTEGRATION);

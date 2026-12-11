@@ -7,8 +7,8 @@
  * Such an integration injects no credential, so the CLI reaches its server directly: one
  * connection per integration, `tools/list`, the agent's effective selection
  * (`integrations_configuration.<id>.tools`, else `default_tools`) and `hidden_tools` applied to
- * the upstream names, then one Pi tool per admitted tool, named `{ns}__{tool}` exactly as the
- * platform sidecar's McpHost names it, in one allocation with the run's `api_call` tools.
+ * the upstream names, then one Pi tool per admitted tool, named `{ns}__{tool}` exactly as a run
+ * the platform executes names it, in one allocation with the run's `api_call` tools.
  * Admission and descriptors follow the platform's rules (`toolExclusion`, `exposeTool`) before
  * they reach the model; each tool spills its resources to the run's workspace and reports its
  * calls as events.
@@ -77,7 +77,7 @@ export interface RemoteMcpExtensions {
   integrationIds: ReadonlySet<string>;
   /** Integrations the run starts without: `reason` worded for the prompt, `detail` the cause. */
   unavailable: UnavailableIntegration[];
-  /** Tools exposed with a descriptor cut to fit the schema budget, as the sidecar reports them. */
+  /** Tools exposed with a descriptor cut to fit the schema budget. */
   reducedTools: ReducedTool[];
   /** Closes every connection opened; the run's cleanup calls it once. */
   close(): Promise<void>;
@@ -310,7 +310,7 @@ function remoteTarget(
   if (source.transport !== "streamable-http") {
     return {
       reason: UNAVAILABLE_INTEGRATION_REASONS.resolve_error,
-      detail: "the CLI speaks Streamable HTTP only; an SSE server is reached by the sidecar alone",
+      detail: "the CLI speaks Streamable HTTP only",
     };
   }
   return { url, ...filters };

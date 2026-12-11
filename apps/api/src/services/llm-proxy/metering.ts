@@ -63,8 +63,8 @@ const cloneResponseHeaders = stripUpstreamResponseHeaders;
  * That clone forwards `server: cloudflare`, `cf-ray`, `anthropic-*`,
  * `openai-organization`, … — headers that fingerprint the backing provider
  * even when every body field is swapped. An aliased model therefore gets only
- * the shared allowlist ({@link LLM_PASSTHROUGH_RESPONSE_HEADERS} — same
- * posture as the sidecar), copying just the entries present upstream.
+ * the shared allowlist ({@link LLM_PASSTHROUGH_RESPONSE_HEADERS}), copying
+ * just the entries present upstream.
  */
 function buildClientHeaders(upstream: Headers, swap: ModelSwap | null | undefined): Headers {
   if (!swap) return cloneResponseHeaders(upstream);
@@ -95,8 +95,7 @@ function syntheticAliasErrorResponse(
   // Project BEFORE disclosing. A vendor- or CDN-specific code (Anthropic's 529,
   // Cloudflare's 520-526) fingerprints the backing as surely as its prose does,
   // and here the status is disclosed twice over: in the body and as the HTTP
-  // status itself. The sidecar's re-originated error event calls the same
-  // helper, so the two boundaries cannot drift apart again.
+  // status itself.
   const projected = projectAliasUpstreamStatus(status);
   return new Response(syntheticAliasErrorBody(swap, projected), {
     status: projected,

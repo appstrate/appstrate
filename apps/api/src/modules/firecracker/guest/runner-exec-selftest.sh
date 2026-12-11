@@ -33,7 +33,7 @@ probe=$(
   cat <<'EOF'
 umask
 echo "$HOME"
-awk '/^(Uid|Gid|Groups|NoNewPrivs):/ { $1 = $1; print }' /proc/self/status
+awk '/^(Uid|Gid|Groups|NoNewPrivs|CapInh|CapPrm|CapEff|CapAmb):/ { $1 = $1; print }' /proc/self/status
 if [ -e /proc/self/fd/7 ]; then echo fd7-open; else echo fd7-closed; fi
 EOF
 )
@@ -41,6 +41,10 @@ base='0007
 /home/runner0
 Uid: 1100 1100 1100 1100
 Gid: 1100 1100 1100 1100'
+caps='CapInh: 0000000000000000
+CapPrm: 0000000000000000
+CapEff: 0000000000000000
+CapAmb: 0000000000000000'
 
 # An fd the caller leaked without CLOEXEC, which the wrapper must close.
 exec 7</etc/passwd
@@ -49,6 +53,7 @@ exec 7</etc/passwd
 out=$("$bin" 1100 sh -c "$probe") || fail "drop exited $?"
 want="$base
 Groups:
+$caps
 NoNewPrivs: 1
 fd7-closed"
 [ "$out" = "$want" ] || fail "drop without --workspace: got
@@ -59,9 +64,24 @@ $want"
 out=$("$bin" --workspace 1100 sh -c "$probe") || fail "--workspace drop exited $?"
 want="$base
 Groups: 1003
+$caps
 NoNewPrivs: 1
 fd7-closed"
 [ "$out" = "$want" ] || fail "drop with --workspace: got
+$out
+want
+$want"
+
+# Started the way the sidecar starts it: net_bind_service and kill raised in
+# the inheritable and ambient sets. The runner holds neither.
+out=$(setpriv --inh-caps +net_bind_service,+kill --ambient-caps +net_bind_service,+kill -- \
+  "$bin" 1100 sh -c "$probe") || fail "drop from raised capabilities exited $?"
+want="$base
+Groups:
+$caps
+NoNewPrivs: 1
+fd7-closed"
+[ "$out" = "$want" ] || fail "drop from raised capabilities: got
 $out
 want
 $want"

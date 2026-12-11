@@ -28,7 +28,8 @@
 import { HttpSink, runServiceUrl, sameOriginRunUrl } from "@appstrate/afps-runtime/sinks";
 import { UNAVAILABLE_INTEGRATION_REASONS, type Bundle } from "@appstrate/afps-runtime/bundle";
 import { parseScopedName } from "@appstrate/core/naming";
-import type { ConnectionOverrides } from "@appstrate/core/integration";
+import { providesWorkspace, type ConnectionOverrides } from "@appstrate/core/integration";
+import { readIntegrationManifest, readIntegrationRefs } from "@appstrate/afps-runtime/resolvers";
 import { instanceFetch } from "../../lib/instance-url.ts";
 import { connectionRefusalLines, parseLaunchItems, type LaunchItem } from "./launch-warnings.ts";
 
@@ -260,6 +261,32 @@ export function unavailableIntegrations(
     }
   }
   return [...byId].map(([id, reason]) => ({ id, reason }));
+}
+
+/**
+ * How a run executed locally treats the bundle's integrations before any tool is wired.
+ *
+ * `served`: every integration that gives the run its workspace ({@link providesWorkspace}, e.g.
+ * `@appstrate/sandbox`). The run already has Pi's own tools working on its temp workspace, under
+ * their unprefixed names (`bash`, `read`, …), so the CLI serves such an integration itself: it is
+ * listed in the catalog and never reported unavailable, whatever the platform bound.
+ *
+ * `unavailable`: the integrations the platform bound to none of ({@link unavailableIntegrations}),
+ * minus the served ones.
+ */
+export function localRunIntegrations(
+  bundle: Bundle,
+  warnings: readonly LaunchItem[],
+): { served: ReadonlySet<string>; unavailable: Array<{ id: string; reason: string }> } {
+  const served = new Set(
+    readIntegrationRefs(bundle)
+      .filter((ref) => providesWorkspace(readIntegrationManifest(bundle, ref)))
+      .map((ref) => ref.name),
+  );
+  return {
+    served,
+    unavailable: unavailableIntegrations(warnings).filter((entry) => !served.has(entry.id)),
+  };
 }
 
 /** The bundle minus the root's `ids` integrations, whose proxy calls would be refused. */

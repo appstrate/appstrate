@@ -15,10 +15,8 @@
  * connection is decrypted is `selectAccessibleConnection`'s call: a member of the
  * `X-Run-Id` run's bound set, else one {@link listConnectionsOutsideRun} lists.
  *
- * Both this path and the in-container sidecar path
- * (`api-call-credentials.ts`) build the payload via the shared
- * `buildProxyCredentialsPayload` helper in `@appstrate/connect`, so the
- * payload shape and injection contract cannot drift between them.
+ * The payload is built by `buildProxyCredentialsPayload` (`@appstrate/connect`),
+ * the one definition of its shape and injection contract.
  */
 
 import {
@@ -647,8 +645,7 @@ function declaredUrisOf(manifest: IntegrationManifest, authKey: string): readonl
 
 /**
  * Map an integration auth's decrypted fields + `delivery.http` plan into a
- * {@link ProxyCredentialsPayload}. Mirrors the sidecar's
- * `api-call-credentials.ts:toPayload`.
+ * {@link ProxyCredentialsPayload}.
  */
 function buildPayloadFromFields(
   manifest: IntegrationManifest,

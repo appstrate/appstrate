@@ -13,7 +13,7 @@
  * `invoke_operation runInline` that dispatches to it.
  */
 
-import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from "bun:test";
+import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
@@ -41,11 +41,9 @@ import { createFileFromStream, createFileFromUpload } from "../../../src/service
 import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
 import { fileUri } from "@appstrate/core/file-uri";
 import {
-  createFakeOrchestrator,
   seedDefaultOrgModel,
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { MCP_ACCEPT, type JsonRpcEnvelope } from "../../helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
@@ -60,14 +58,6 @@ describe("run inputs across spaces", () => {
   let ctx: TestContext;
   let teamB: string;
   let restoreSystemPackages: () => void;
-
-  beforeAll(() => {
-    _setOrchestratorForTesting(createFakeOrchestrator());
-  });
-
-  afterAll(() => {
-    _setOrchestratorForTesting(null);
-  });
 
   beforeEach(async () => {
     await truncateAll();

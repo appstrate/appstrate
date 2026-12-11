@@ -4,40 +4,38 @@
  * Container image reference parsing, and the one consistency rule the platform
  * enforces over the runtime images it launches.
  *
- * The **platform itself**, `PI_IMAGE` (agent runtime) and `SIDECAR_IMAGE`
- * (credential-isolating proxy) are a *version contract*, not three independent
- * knobs. Two boundaries cut across the trio and both move in the same commit:
+ * The **platform itself**, `SIDECAR_IMAGE` (the gateway of a run's sandbox) and
+ * `RUNNER_IMAGE_PI` (the runner of the `pi` runtime, which serves the
+ * terminal and file tools) are a *version contract*, not three independent
+ * knobs. Three boundaries cut across the trio and all of them move in the same
+ * commit:
  *
- *  - **pi ↔ sidecar** speak a wire protocol to each other (LLM reverse proxy,
- *    `/mcp`, credential injection). A pair built from two different commits
- *    starts normally, passes every health check, and then fails runs with an
- *    error that names neither image (one side sends a zstd-compressed body the other
- *    buffers as text and corrupts — neither version is buggy alone, only the
- *    pair is).
- *  - **platform ↔ runtime images** speak the container boundary (workspace
- *    layout, the routes the in-container uploader posts to). The same class of
- *    silent failure lives there: a runtime image posts published
- *    files to `/runs/{id}/files`, which a platform that does not register it
- *    answers 404: the run finishes with no
- *    deliverable, and nothing in the platform log says why.
+ *  - **platform ↔ sidecar**: the platform drives the sidecar's control port
+ *    (`/mcp`, `/integrations`, the workspace gateway, `/connect/result`) and
+ *    hands it its launch spec. A sidecar from another commit starts, answers
+ *    `/health`, and then refuses or misreads what the platform asks of it.
+ *  - **sidecar ↔ pi runner**: the sidecar starts the runner, mounts its
+ *    workspace and speaks MCP to it over stdio.
+ *  - **platform ↔ pi runner**: the sandbox server the runner executes ships
+ *    with the platform (the `@appstrate/sandbox` system package) and imports
+ *    the Pi SDK the runner image carries, at the version the repository pins.
+ *    A runner from another commit carries another SDK under that server.
  *
- * Which is why the rule is over the *trio*, not over the pair. Comparing the
- * two images only to each other leaves the platform-vs-runtime skew wide open:
- * a platform at version X with a matched pair at X−1 satisfies a pair rule
- * perfectly and still fails runs.
+ * Which is why the rule is over the *trio*. Comparing the two images only to
+ * each other leaves the platform skew wide open: a platform at version X with a
+ * matched pair at X−1 satisfies a pair rule perfectly and still fails runs.
  *
  * Lives in core, not in the API, because the rule is enforced by the env schema
- * (`@appstrate/env`) at boot AND consulted by the platform's Docker
- * orchestrator. Nothing here talks to a container runtime — it is string
- * parsing over configuration.
+ * (`@appstrate/env`) at boot. Nothing here talks to a container runtime — it is
+ * string parsing over configuration.
  *
  * Tag comparison is one of two complementary guards, and it is the only one
  * answerable from configuration alone. The other —
  * `apps/api/src/services/orchestrator/runtime-image-pair.ts` — needs a live
  * Docker host: it compares the `org.opencontainers.image.revision` build stamps
  * of the two images actually present, catching a *same tag, two builds* drift
- * (`:latest` rebuilt on one side only) that tag comparison structurally cannot
- * see. Neither subsumes the other.
+ * (`:latest` pulled at two different releases) that tag comparison
+ * structurally cannot see. Neither subsumes the other.
  */
 
 import { isValidVersion, normalizeVersion } from "./semver.ts";
@@ -58,7 +56,7 @@ export interface ParsedImageRef {
  * Split a container image reference into repository / tag / digest.
  *
  * The one subtlety is that a registry host may carry a port
- * (`localhost:5000/appstrate-pi`), so a bare "last colon wins" split is wrong —
+ * (`localhost:5000/appstrate-sidecar`), so a bare "last colon wins" split is wrong —
  * the tag separator is the last colon that appears *after* the last slash.
  */
 export function parseImageRef(ref: string): ParsedImageRef {
@@ -80,8 +78,8 @@ export function parseImageRef(ref: string): ParsedImageRef {
   };
 }
 
-/** One member of the platform / pi / sidecar version trio. */
-export type RuntimeImageMember = "platform" | "pi" | "sidecar";
+/** One member of the platform / sidecar / pi runner version trio. */
+export type RuntimeImageMember = "platform" | "sidecar" | "runner";
 
 /** The three refs the version contract holds over. */
 export interface RuntimeImageTrio {
@@ -92,8 +90,10 @@ export interface RuntimeImageTrio {
    * the platform out of the comparison entirely.
    */
   readonly platformVersion: string | undefined;
-  readonly piImage: string;
+  /** `SIDECAR_IMAGE`. */
   readonly sidecarImage: string;
+  /** `RUNNER_IMAGE_PI`. */
+  readonly runnerImage: string;
 }
 
 export interface RuntimeImageTagMismatch {
@@ -102,8 +102,8 @@ export interface RuntimeImageTagMismatch {
    * `undefined` when the platform took no part in the comparison.
    */
   readonly platformVersion: string | undefined;
-  readonly piTag: string | undefined;
   readonly sidecarTag: string | undefined;
+  readonly runnerTag: string | undefined;
   /**
    * The member carrying a value the other two do not share, when exactly one
    * does. `undefined` when only two members were comparable, or when all three
@@ -182,10 +182,10 @@ function findOddOneOut(members: readonly ComparedMember[]): RuntimeImageMember |
  * The two halves of the rule are not symmetric, and conflating them is what
  * made an earlier version of it unsatisfiable outside a release build:
  *
- *  - **pi ↔ sidecar is always compared, literally.** Every shipped compose
- *    file sets both refs from one `${APPSTRATE_VERSION}`, and `.env.example`
- *    presents them as a pair, so any difference between the two is a half-done
- *    edit — whatever tag family it is in. `:latest` against `:1.0.0` is caught
+ *  - **sidecar ↔ runner is always compared, literally.** Every shipped
+ *    compose file sets both refs from one `${APPSTRATE_VERSION}`, so any
+ *    difference between the two is a half-done edit — whatever tag family it
+ *    is in. `:latest` against `:1.0.0` is caught
  *    for the same reason `:1.0.0` against `:0.9.0` is.
  *  - **The platform joins only when all three values are release versions.**
  *    Its value is a git ref name, not a tag, so it can be *equal* to a tag only
@@ -202,8 +202,8 @@ function findOddOneOut(members: readonly ComparedMember[]): RuntimeImageMember |
  *    taken explicit control of image identity.
  *  - **The platform has no release identity** (unset / empty / `dev` / any
  *    other non-version build stamp). It drops out and the rule degrades to
- *    exactly the pair rule it grew from — which is what keeps the zero-config
- *    dev box (`appstrate-pi:latest` + `appstrate-sidecar:latest`, run from
+ *    exactly the pair rule — which is what keeps the zero-config dev box
+ *    (`appstrate-sidecar:latest` + `appstrate-mcp-runner-pi:latest`, run from
  *    source), every preview deployment, and the health-container e2e
  *    (`APP_VERSION=health-container-e2e` against `:local` images) passing.
  *  - **The images are pinned to a non-version tag family.** Same reason, from
@@ -226,23 +226,23 @@ function findOddOneOut(members: readonly ComparedMember[]): RuntimeImageMember |
 export function findRuntimeImageTagMismatch(
   trio: RuntimeImageTrio,
 ): RuntimeImageTagMismatch | null {
-  const pi = parseImageRef(trio.piImage);
   const sidecar = parseImageRef(trio.sidecarImage);
+  const runner = parseImageRef(trio.runnerImage);
 
-  if (!pi.tag || !sidecar.tag) return null;
+  if (!sidecar.tag || !runner.tag) return null;
 
   const platformRelease = releaseVersion(trio.platformVersion);
   const platformVersion =
     platformRelease !== undefined &&
-    releaseVersion(pi.tag) === pi.tag &&
-    releaseVersion(sidecar.tag) === sidecar.tag
+    releaseVersion(sidecar.tag) === sidecar.tag &&
+    releaseVersion(runner.tag) === runner.tag
       ? platformRelease
       : undefined;
 
   const members: ComparedMember[] = [
     ...(platformVersion ? [{ member: "platform" as const, value: platformVersion }] : []),
-    { member: "pi" as const, value: pi.tag },
     { member: "sidecar" as const, value: sidecar.tag },
+    { member: "runner" as const, value: runner.tag },
   ];
 
   const [first] = members;
@@ -250,8 +250,8 @@ export function findRuntimeImageTagMismatch(
 
   return {
     platformVersion,
-    piTag: pi.tag,
     sidecarTag: sidecar.tag,
+    runnerTag: runner.tag,
     oddOneOut: findOddOneOut(members),
   };
 }

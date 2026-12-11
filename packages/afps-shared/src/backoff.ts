@@ -2,7 +2,7 @@
 
 /**
  * Shared retry primitives for the isolated runtime packages
- * (`afps-runtime` sinks, `runtime-pi` provisioning). One place for the
+ * (`afps-runtime` sinks, the sidecar's posts to the platform). One place for the
  * exponential-backoff arithmetic and the "is this HTTP status worth
  * retrying" rule, so the policies can't silently drift between copies.
  *

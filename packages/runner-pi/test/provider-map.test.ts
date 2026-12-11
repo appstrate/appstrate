@@ -2,10 +2,9 @@
 
 /**
  * `deriveProviderFromApi` is the single source of truth mapping a Pi
- * `MODEL_API` shape to the Pi SDK `ModelRuntime` provider key. The entrypoint
- * uses it to populate `model.provider`, which the runner then reads verbatim
- * to register + resolve the API key — so this table is the only place the
- * api→provider translation lives.
+ * `MODEL_API` shape to the Pi SDK `ModelRuntime` provider key, which the
+ * runner reads verbatim to register + resolve the API key — so this table is
+ * the only place the api→provider translation lives.
  */
 
 import { describe, it, expect } from "bun:test";

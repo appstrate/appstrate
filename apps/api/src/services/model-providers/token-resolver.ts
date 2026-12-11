@@ -3,16 +3,17 @@
 /**
  * OAuth Model Providers — token resolution and refresh.
  *
- * Backs the `/internal/oauth-token/:credentialId(/refresh)?` routes that the
- * sidecar polls during `/llm/*` request lifecycle (cf. SPEC §5.2). Reads
- * from the unified `model_provider_credentials` table; the row's blob has
- * `kind: "oauth"` and carries the access/refresh tokens.
+ * Read by the hosted run loop through the run's own door
+ * ({@link resolveRunOAuthToken} / {@link refreshRunOAuthToken}: the run's pin and
+ * payer checked first), by the chat and the model test, and by the refresh
+ * sweep. Reads from the unified `model_provider_credentials` table; the row's
+ * blob has `kind: "oauth"` and carries the access/refresh tokens.
  *
  * Concurrency: a single in-process `Map<credentialId, Promise<...>>` mutex
- * serializes refresh attempts for the same credential — multiple sidecars
- * hitting the API at the same time can each end up calling the provider,
- * so this singleflight is best-effort defense in depth (the sidecar's own
- * cache provides the primary deduplication).
+ * serializes refresh attempts for the same credential in this process;
+ * replicas can each end up calling the provider, so this singleflight is
+ * best-effort defense in depth (each loop's token cache provides the primary
+ * deduplication).
  */
 
 import { RefreshError, performRefreshTokenExchange } from "@appstrate/connect";
@@ -28,14 +29,18 @@ import {
   type OAuthBlob,
   type OAuthToken,
 } from "./credentials.ts";
+import { eq } from "drizzle-orm";
+import { db } from "@appstrate/db/client";
+import { modelProviderCredentials, runs } from "@appstrate/db/schema";
 import { getEnv } from "@appstrate/env";
-import { badGateway, gone, notFound, type ApiError } from "../../lib/errors.ts";
+import { badGateway, forbidden, gone, notFound, type ApiError } from "../../lib/errors.ts";
+import { isInvalidTextRepresentation } from "../../lib/db-helpers.ts";
 import { logger } from "../../lib/logger.ts";
 import { dedupedRefresh } from "../../lib/deduped-refresh.ts";
 import { CREDENTIAL_FAILURE_SENTENCES } from "../../lib/credential-failure.ts";
 import { OAUTH_REFRESH_LEAD_MS, type CredentialFailureCause } from "@appstrate/core/sidecar-types";
 
-/** 410: the credential is flagged `needsReconnection`; the sidecar answers the agent a 401. */
+/** 410: the credential is flagged `needsReconnection`; a hosted loop ends its run with it. */
 function needsReconnection(credentialId: string, cause: CredentialFailureCause): ApiError {
   return gone(
     "oauth_connection_needs_reconnection",
@@ -101,7 +106,7 @@ async function loadCredentialState(
 function buildResolvedToken(state: CredentialState): OAuthToken {
   // Trust the stored identity claims — they were populated by
   // `extractTokenIdentity` at import time and re-populated on every
-  // refresh in `doRefresh`. Re-decoding the JWT on every sidecar poll
+  // refresh in `doRefresh`. Re-decoding the JWT on every read
   // would burn cycles for no gain.
   const missing = findMissingIdentityClaims(state.config.requiredIdentityClaims, {
     accountId: state.blob.accountId,
@@ -118,16 +123,16 @@ function buildResolvedToken(state: CredentialState): OAuthToken {
 }
 
 /**
- * Resolve a fresh access token for the sidecar. Refreshes proactively if
+ * Resolve a fresh access token. Refreshes proactively if
  * the token expires within {@link OAUTH_REFRESH_LEAD_MS}.
  *
  * `expectedOrgId` is forwarded to {@link loadCredentialState} as
  * defense-in-depth — see that function's comment.
  *
  * Throws the 410 `oauth_connection_needs_reconnection` when the credential is
- * flagged as needing reconnection — sidecar surfaces this as 401 to the agent.
+ * flagged as needing reconnection.
  */
-export async function resolveOAuthTokenForSidecar(
+export async function resolveOAuthModelProviderToken(
   credentialId: string,
   expectedOrgId?: string,
 ): Promise<OAuthToken> {
@@ -173,10 +178,10 @@ export async function resolveOAuthTokenForSidecar(
  * on the row and throws the 410; a failure that leaves it usable throws a 502.
  *
  * `options.force` defaults to TRUE — "regardless of expiry" is the contract
- * this function's name promises, and the sidecar calls it precisely because it
+ * this function's name promises, and a hosted loop calls it precisely because it
  * just saw a 401 from the provider, so remaining lifetime is not evidence the
  * token works. The freshness short-circuit in (2) is therefore skipped unless
- * a caller that is merely PROACTIVE opts in ({@link resolveOAuthTokenForSidecar}
+ * a caller that is merely PROACTIVE opts in ({@link resolveOAuthModelProviderToken}
  * does). The re-read itself always runs: `doRefresh` reloads the credential
  * state under the lock, so a peer's just-rotated `refresh_token` is what gets
  * spent either way.
@@ -200,7 +205,7 @@ export async function forceRefreshOAuthModelProviderToken(
         throw needsReconnection(credentialId, "connection_flagged");
       }
       // Forced: the caller has upstream evidence this token is dead, so an
-      // unexpired `expiresAt` must not send it back down to the sidecar.
+      // unexpired `expiresAt` must not send it back to the caller.
       if (force) return null;
       if (state.blob.expiresAt && state.blob.expiresAt - Date.now() > OAUTH_REFRESH_LEAD_MS) {
         return buildResolvedToken(state);
@@ -306,4 +311,78 @@ async function doRefresh(credentialId: string, expectedOrgId?: string): Promise<
     expiresAt: expiresAtMs,
     accountId,
   });
+}
+
+/**
+ * Whether run `runId` may spend OAuth credential `credentialId`; its organization when it may.
+ * Refused (403) unless the run is pinned to that credential (`runs.model_credential_id`; a run
+ * with no pin reads none, so a leaked run token cannot enumerate the organization's
+ * credentials), the credential is the run's organization's, and a personal credential
+ * (`owner_user_id` set) is its recorded payer's (`runs.payer_user_id`: a run no member pays,
+ * an API key's, never matches). An unknown or malformed id is a 404.
+ */
+async function assertRunModelCredential(runId: string, credentialId: string): Promise<string> {
+  const [run] = await db
+    .select({
+      orgId: runs.orgId,
+      modelCredentialId: runs.modelCredentialId,
+      payerUserId: runs.payerUserId,
+    })
+    .from(runs)
+    .where(eq(runs.id, runId))
+    .limit(1);
+  if (!run) throw notFound(`Run ${runId} not found`);
+  if (run.modelCredentialId === null) {
+    throw forbidden("Run has no OAuth model provider credential pinned");
+  }
+  // Keyed by the pin alone: the run can only ever read its own credential.
+  const pinned: string = run.modelCredentialId;
+  if (pinned !== credentialId) {
+    throw forbidden(`Credential ${credentialId} not pinned to this run`);
+  }
+  let row: { orgId: string; ownerUserId: string | null } | undefined;
+  try {
+    [row] = await db
+      .select({
+        orgId: modelProviderCredentials.orgId,
+        ownerUserId: modelProviderCredentials.ownerUserId,
+      })
+      .from(modelProviderCredentials)
+      .where(eq(modelProviderCredentials.id, pinned))
+      .limit(1);
+  } catch (err) {
+    // A pin that is not a UUID: not found rather than a 500.
+    if (isInvalidTextRepresentation(err)) {
+      throw notFound(`OAuth model provider credential ${credentialId} not found`);
+    }
+    throw err;
+  }
+  if (!row) throw notFound(`OAuth model provider credential ${credentialId} not found`);
+  if (row.orgId !== run.orgId) throw forbidden(`Credential ${credentialId} not in run org`);
+  if (row.ownerUserId !== null && row.ownerUserId !== run.payerUserId) {
+    throw forbidden(`Credential ${credentialId} is another member's`);
+  }
+  return run.orgId;
+}
+
+/** The token of `credentialId` for run `runId`'s loop, once {@link assertRunModelCredential} admits it. */
+export async function resolveRunOAuthToken(
+  runId: string,
+  credentialId: string,
+): Promise<OAuthToken> {
+  return resolveOAuthModelProviderToken(
+    credentialId,
+    await assertRunModelCredential(runId, credentialId),
+  );
+}
+
+/** A new token of `credentialId` for run `runId`'s loop, after the provider refused the last one. */
+export async function refreshRunOAuthToken(
+  runId: string,
+  credentialId: string,
+): Promise<OAuthToken> {
+  return forceRefreshOAuthModelProviderToken(
+    credentialId,
+    await assertRunModelCredential(runId, credentialId),
+  );
 }

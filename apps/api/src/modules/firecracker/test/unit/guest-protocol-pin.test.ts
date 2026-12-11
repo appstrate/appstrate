@@ -83,6 +83,20 @@ const CONTRACT_BY_PROTOCOL: Record<number, string[]> = {
     "sidecar.env",
     "sidecar.env.RUN_TOKEN",
   ],
+  // The guest runs no agent: the agent block and the exit-marker nonce are
+  // gone, the guest admits the relay from `network.host_ip`.
+  5: [
+    "credentials",
+    "credentials.source",
+    "network",
+    "network.host_ip",
+    "network.platform_ip",
+    "network.platform_port",
+    "sandbox_id",
+    "sidecar",
+    "sidecar.env",
+    "sidecar.env.RUN_TOKEN",
+  ],
 };
 
 describe("guest config ↔ GUEST_PROTOCOL_VERSION pin", () => {
@@ -95,14 +109,12 @@ describe("guest config ↔ GUEST_PROTOCOL_VERSION pin", () => {
       );
     }
     const config = buildGuestConfig({
-      runId: "run_pin",
-      exitMarkerNonce: "00ff",
+      sandboxId: "run_pin",
       platformIp: "10.231.255.1",
       platformPort: 3000,
+      hostIp: "10.231.0.1",
       sidecarEnv: { RUN_TOKEN: "tok" },
-      agentEnv: { MODEL_API_KEY: "sk-x" },
       credentialSource: "mmds",
-      agentArgv: ["/bin/sh", "-c", "true"],
     });
     expect(keyPaths(config)).toEqual(expected);
   });

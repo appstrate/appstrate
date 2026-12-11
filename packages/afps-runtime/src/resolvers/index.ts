@@ -108,7 +108,7 @@ export {
   type SerializeFetchResponseContext,
 } from "./http-call-core.ts";
 
-// The outbound half of every api_call path (platform proxy, sidecar, local CLI):
+// The outbound half of every api_call path (platform proxy, local CLI):
 // allowlist + SSRF gate per hop, pinned transport, credential rule across
 // redirects, cookie capture, deadline.
 export {

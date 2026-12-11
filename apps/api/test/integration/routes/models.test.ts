@@ -480,7 +480,7 @@ describe("Models API", () => {
     });
 
     it("rejects an alias in a subscription provider's configuration (bearer-swap-only path) — 400", async () => {
-      // The oauth run path is a pure sidecar bearer-swap: no body rewrite
+      // The oauth run path sends the token with Pi's own request: no body rewrite
       // exists there, so an alias could neither be swapped nor masked.
       const row = await seedOrgModelProviderOAuth({
         orgId: ctx.orgId,

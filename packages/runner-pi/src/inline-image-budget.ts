@@ -6,8 +6,8 @@
  * An image a tool returns stays in the session for the whole run, and every
  * later request re-sends it. Pi re-encodes resized tool-result images PNG-first
  * (`normalizeToolResultImages`), so one photo thumbnail can sit in history as
- * ~2 MB of base64, and a handful of them reach the sidecar `/llm` proxy's
- * 10 MiB body cap, which fails the run with a non-retryable 413 (#2111).
+ * ~2 MB of base64, and a handful of them reach the LLM proxy's 10 MiB body
+ * cap, which fails the run with a non-retryable 413 (#2111).
  *
  * Rule, applied to what is SENT only (Pi's `context` event; the session keeps
  * every image): walking newest → oldest, tool-result images are kept while the

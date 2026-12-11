@@ -11,7 +11,7 @@
  */
 
 import { ifMatch } from "../../helpers/etag.ts";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { and, eq, ne } from "drizzle-orm";
 import { auditEvents, packages, schedules, spacePackages, spaces } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
@@ -38,11 +38,9 @@ import {
   seedSpaceRole,
 } from "../../helpers/seed.ts";
 import {
-  createFakeOrchestrator,
   seedDefaultOrgModel,
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
 import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
 import {
   setPermissionDenialHandler,
@@ -136,16 +134,6 @@ async function unarchivedChanges(): Promise<boolean> {
   expect(res.status, await res.clone().text()).toBe(200);
   return ((await res.json()) as { has_unarchived_changes: boolean }).has_unarchived_changes;
 }
-
-// One run actually launches here (the positive control of the execution gate),
-// so the orchestrator is replaced with the inert one rather than reaching Docker.
-beforeAll(() => {
-  _setOrchestratorForTesting(createFakeOrchestrator());
-});
-
-afterAll(() => {
-  _setOrchestratorForTesting(null);
-});
 
 beforeEach(async () => {
   await truncateAll();

@@ -4,23 +4,29 @@
  * Unit tests for the FirecrackerOrchestrator's host-side state machine —
  * everything that does NOT need KVM: the fail-closed initialization gate,
  * TAP/subnet rollback and index accounting, the orphan sweep's PID-reuse
- * guard, and shutdown teardown ordering. The boot path itself (config
- * drive, guest firewall, exit-marker round-trip) is covered by the smoke
- * harness on a real KVM host (scripts/firecracker-dev/smoke.ts).
+ * guard, the credential broker around a stubbed VMM spawn, and shutdown
+ * teardown ordering. The real boot path (config drive, guest firewall,
+ * guest supervisor) is covered by the smoke harness on a real KVM host
+ * (scripts/dev/smoke.ts).
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { _resetFirecrackerEnvCacheForTesting as _resetCacheForTesting } from "../../runner/host-env.ts";
+import { dirname, join } from "node:path";
+import {
+  _resetFirecrackerEnvCacheForTesting as _resetCacheForTesting,
+  getFirecrackerEnv,
+} from "../../runner/host-env.ts";
 import { FirecrackerOrchestrator, type FirecrackerOrchestratorDeps } from "../../orchestrator.ts";
 import { deriveJailId, jailChrootBase } from "../../jail.ts";
-import { workloadSpecSchema } from "../../runner/protocol.ts";
+import { SandboxExistsError, startSandboxBodySchema } from "../../runner/protocol.ts";
 import type { GuestConfig } from "../../guest/guest-config.ts";
 import { fakeHostExec as fakeExec, defaultRespond } from "../helpers/fake-host-exec.ts";
 import {
+  allocateSandbox,
   installFirecrackerDataDir,
+  minimalStartSpec,
   readyOrchestrator,
   reservedIndexes,
   vmsOf as vmsOfInternal,
@@ -29,7 +35,6 @@ import {
 /** The VmRecord fields these tests assert on (private map, read via Reflect). */
 interface VmRecordView {
   stopping: boolean;
-  teardownReason?: string;
   exitedAt?: number;
 }
 
@@ -44,17 +49,40 @@ installFirecrackerDataDir("fc-orch-test-", (d) => {
 });
 
 describe("fail-closed initialization gate", () => {
-  it("refuses to create a boundary when initialize() never succeeded", async () => {
-    const { exec } = fakeExec();
+  it("refuses to start a sandbox when initialize() never succeeded", async () => {
+    const { exec, calls } = fakeExec();
     const orch = new FirecrackerOrchestrator({ hostExec: exec });
     // Boot's parallel init swallows initialize() errors — the run-time
     // gate is what actually keeps VMs from starting without the host
     // firewall.
-    await expect(orch.createIsolationBoundary("run_1")).rejects.toThrow(/not initialized/);
+    await expect(orch.startSandbox(minimalStartSpec("run_1"))).rejects.toThrow(/not initialized/);
+    // Nothing was allocated behind the refusal.
+    expect(calls).toHaveLength(0);
+    expect(vmsOfInternal(orch).size).toBe(0);
   });
 });
 
-describe("createIsolationBoundary rollback", () => {
+describe("start spec validation", () => {
+  it("rejects an invalid run size or lifetime before allocating anything", async () => {
+    const { exec, calls } = fakeExec();
+    const orch = readyOrchestrator(exec);
+
+    await expect(
+      orch.startSandbox({
+        ...minimalStartSpec("run_1"),
+        resources: { memoryBytes: 0, nanoCpus: 1 },
+      }),
+    ).rejects.toThrow(/Invalid sandbox resources/);
+    await expect(
+      orch.startSandbox({ ...minimalStartSpec("run_1"), maxLifetimeSeconds: 0 }),
+    ).rejects.toThrow(/Invalid sandbox lifetime/);
+
+    expect(calls).toHaveLength(0);
+    expect(reservedIndexes(orch).size).toBe(0);
+  });
+});
+
+describe("allocate rollback", () => {
   it("releases the subnet index and removes the run dir when TAP creation fails", async () => {
     let failTap = true;
     const { exec } = fakeExec((cmd) => {
@@ -64,114 +92,139 @@ describe("createIsolationBoundary rollback", () => {
     });
     const orch = readyOrchestrator(exec);
 
-    await expect(orch.createIsolationBoundary("run_1")).rejects.toThrow("tap boom");
+    await expect(allocateSandbox(orch, "run_1")).rejects.toThrow("tap boom");
 
-    // The failed attempt must not leak its index or its run dir.
+    // The failed attempt must not leak its index, its slot or its run dir.
     expect(reservedIndexes(orch).size).toBe(0);
+    expect(vmsOf(orch).size).toBe(0);
     expect(await Bun.file(join(dataDir, "run_1", "state.json")).exists()).toBe(false);
+    expect(await Bun.file(join(dataDir, "run_1")).exists()).toBe(false);
 
     // And the orchestrator still works afterwards.
     failTap = false;
-    const boundary = await orch.createIsolationBoundary("run_2");
-    expect(boundary.name).toBe("firecracker-run_2");
+    await allocateSandbox(orch, "run_2");
+    expect(vmsOf(orch).has("run_2")).toBe(true);
     expect(reservedIndexes(orch).size).toBe(1);
+  });
+});
+
+describe("host IPv6 stack, asked once at initialize()", () => {
+  /** The firewall step of initialize(), then one TAP: what each sends to the host. */
+  async function bootAndAllocate(hasIpv6: boolean) {
+    const { exec, calls } = fakeExec();
+    const asked: number[] = [];
+    const orch = readyOrchestrator(exec, {
+      hostHasIpv6: async () => (asked.push(1), hasIpv6),
+    });
+    const setupHostFirewall = Reflect.get(orch, "setupHostFirewall") as (
+      this: unknown,
+      env: unknown,
+    ) => Promise<void>;
+    await setupHostFirewall.call(orch, getFirecrackerEnv());
+    const nft = calls.find((c) => c.cmd.join(" ") === "nft -f -")?.stdin ?? "";
+    const before = calls.length;
+    await allocateSandbox(orch, "run_v6");
+    const tap = calls.slice(before).map((c) => c.cmd.join(" "));
+    return { asked, nft, tap, exec };
+  }
+
+  it("with a stack: the ip6 table and the per-TAP IPv6 setting, as always", async () => {
+    const { asked, nft, tap } = await bootAndAllocate(true);
+    expect(asked).toHaveLength(1);
+    expect(nft).toContain("table ip6 appstrate_fc {");
+    expect(tap.some((c) => /^sysctl -qw net\.ipv6\.conf\.afc\d+\.disable_ipv6=1$/.test(c))).toBe(
+      true,
+    );
+  });
+
+  it("without one: no ip6 table, no IPv6 key on the TAP, every IPv4 rule kept", async () => {
+    const { asked, nft, tap } = await bootAndAllocate(false);
+    expect(asked).toHaveLength(1);
+    expect(nft).not.toContain("ip6");
+    expect(nft).toContain("table ip appstrate_fc {");
+    expect(tap.some((c) => c.includes("ipv6"))).toBe(false);
+    expect(tap).toContain("sysctl -qw net.ipv4.conf.all.rp_filter=1");
+  });
+
+  it("with a stack, a refused IPv6 setting still fails the start", async () => {
+    const { exec } = fakeExec((cmd) =>
+      cmd.join(" ").includes("disable_ipv6") ? new Error("no such key") : defaultRespond(cmd),
+    );
+    const orch = readyOrchestrator(exec, { hostHasIpv6: async () => true });
+    const setupHostFirewall = Reflect.get(orch, "setupHostFirewall") as (
+      this: unknown,
+      env: unknown,
+    ) => Promise<void>;
+    await setupHostFirewall.call(orch, getFirecrackerEnv());
+    await expect(allocateSandbox(orch, "run_v6_refused")).rejects.toThrow("no such key");
+    expect(vmsOf(orch).size).toBe(0);
   });
 });
 
 describe("TAP index accounting on teardown", () => {
   it("keeps the index reserved when the TAP delete fails (poisoned device)", async () => {
-    let failDelete = true;
     const { exec } = fakeExec((cmd) => {
-      if (failDelete && cmd.join(" ").startsWith("ip link del")) return new Error("busy");
+      if (cmd.join(" ").startsWith("ip link del")) return new Error("busy");
       return defaultRespond(cmd);
     });
     const orch = readyOrchestrator(exec);
+    // Retry backoff shrunk from the production 200ms base.
+    Reflect.set(orch, "cleanupRetryBaseMs", 1);
 
-    const b1 = await orch.createIsolationBoundary("run_1");
-    await orch.removeIsolationBoundary(b1);
+    await allocateSandbox(orch, "run_1");
+    await orch.stopSandbox("run_1");
 
     // afc1 still exists on the host — its index must stay reserved so no
-    // future run collides with the lingering device.
+    // future sandbox collides with the lingering device.
     expect(reservedIndexes(orch).has(1)).toBe(true);
-    failDelete = false;
   });
 
   it("releases the index after a successful delete", async () => {
     const { exec } = fakeExec();
     const orch = readyOrchestrator(exec);
 
-    const b1 = await orch.createIsolationBoundary("run_1");
+    await allocateSandbox(orch, "run_1");
     expect(reservedIndexes(orch).has(1)).toBe(true);
-    await orch.removeIsolationBoundary(b1);
+    await orch.stopSandbox("run_1");
     expect(reservedIndexes(orch).size).toBe(0);
   });
 });
 
-describe("runId charset guard", () => {
-  it("rejects a runId that reaches outside the safe filesystem charset", async () => {
+describe("sandbox id charset guard", () => {
+  it("rejects an id that reaches outside the safe filesystem charset", async () => {
     const { exec } = fakeExec();
     const orch = readyOrchestrator(exec);
-    // Dots are rejected too (RUN_ID_RE admits no `.` — kills `..` traversal).
+    // Dots are rejected too (SANDBOX_ID_RE admits no `.` — kills `..` traversal).
     for (const bad of ["../escape", "a/b", "run 1", "run\0x", "run.1"]) {
-      await expect(orch.createIsolationBoundary(bad)).rejects.toThrow(
-        /safe run-identifier charset/,
+      await expect(orch.startSandbox(minimalStartSpec(bad))).rejects.toThrow(
+        /safe identifier\s+charset/,
       );
     }
-    // Nothing was allocated for the rejected runs.
+    // Nothing was allocated for the rejected ids.
     expect(reservedIndexes(orch).size).toBe(0);
-  });
-});
-
-describe("boundary-id path containment", () => {
-  it("refuses to remove a boundary whose id resolves outside FIRECRACKER_DATA_DIR", async () => {
-    const { exec } = fakeExec();
-    const orch = readyOrchestrator(exec);
-    // A crafted wire boundary — name matches no live VM, id points at host
-    // state outside the run tree. The containment guard must throw before rm.
-    await expect(
-      orch.removeIsolationBoundary({
-        id: "/etc",
-        name: "firecracker-run_x",
-        workspace: { kind: "directory", path: "/workspace" },
-        sidecarEndpoints: {
-          sidecarUrl: "http://127.0.0.1:8080",
-          llmProxyUrl: "http://127.0.0.1:8080/llm",
-          forwardProxyUrl: "http://127.0.0.1:8081",
-          noProxy: "127.0.0.1",
-        },
-      }),
-    ).rejects.toThrow(/outside\s+FIRECRACKER_DATA_DIR/);
-  });
-
-  it("removes a legitimately-contained boundary id", async () => {
-    const { exec } = fakeExec();
-    const orch = readyOrchestrator(exec);
-    const boundary = await orch.createIsolationBoundary("run_ok");
-    // boundary.id is the run dir under dataDir — the guard admits it.
-    await orch.removeIsolationBoundary(boundary);
-    expect(await Bun.file(join(dataDir, "run_ok", "state.json")).exists()).toBe(false);
+    expect(vmsOf(orch).size).toBe(0);
   });
 });
 
 describe("admission control (FIRECRACKER_MAX_CONCURRENT_VMS)", () => {
-  it("refuses a new boundary once the cap is reached", async () => {
+  it("refuses a new sandbox once the cap is reached", async () => {
     process.env.FIRECRACKER_MAX_CONCURRENT_VMS = "1";
     _resetCacheForTesting();
     try {
       const { exec } = fakeExec();
       const orch = readyOrchestrator(exec);
-      const b1 = await orch.createIsolationBoundary("run_1");
-      await expect(orch.createIsolationBoundary("run_2")).rejects.toThrow(/at capacity/);
-      // Freeing the slot admits the next run.
-      await orch.removeIsolationBoundary(b1);
-      await expect(orch.createIsolationBoundary("run_2")).resolves.toBeDefined();
+      await allocateSandbox(orch, "run_1");
+      await expect(allocateSandbox(orch, "run_2")).rejects.toThrow(/at capacity/);
+      // Freeing the slot admits the next sandbox.
+      await orch.stopSandbox("run_1");
+      await expect(allocateSandbox(orch, "run_2")).resolves.toBeDefined();
     } finally {
       delete process.env.FIRECRACKER_MAX_CONCURRENT_VMS;
       _resetCacheForTesting();
     }
   });
 
-  it("admits at most `maxVms` under concurrent creation (slot reserved before the awaits)", async () => {
+  it("admits at most `maxVms` under concurrent starts (slot reserved before the awaits)", async () => {
     process.env.FIRECRACKER_MAX_CONCURRENT_VMS = "1";
     _resetCacheForTesting();
     try {
@@ -181,8 +234,8 @@ describe("admission control (FIRECRACKER_MAX_CONCURRENT_VMS)", () => {
       // would let both through (TOCTOU); the synchronous reservation caps
       // it at one admission, one rejection.
       const results = await Promise.allSettled([
-        orch.createIsolationBoundary("run_a"),
-        orch.createIsolationBoundary("run_b"),
+        allocateSandbox(orch, "run_a"),
+        allocateSandbox(orch, "run_b"),
       ]);
       const fulfilled = results.filter((r) => r.status === "fulfilled");
       const rejected = results.filter((r) => r.status === "rejected");
@@ -204,12 +257,13 @@ describe("pre-spawn state persistence", () => {
   it("records the api socket path before the VMM spawns (orphan-sweep anchor)", async () => {
     const { exec } = fakeExec();
     const orch = readyOrchestrator(exec);
-    await orch.createIsolationBoundary("run_pre");
+    await allocateSandbox(orch, "run_pre");
     const state = JSON.parse(
       await Bun.file(join(dataDir, "run_pre", "state.json")).text(),
     ) as Record<string, unknown>;
-    // The socket path is on disk pre-spawn; the pid is not (added later by
-    // startWorkload) — this is exactly the window the /proc fallback covers.
+    // The socket path is on disk pre-spawn; the pid is not (added once the
+    // VMM spawned) — this is exactly the window the /proc fallback covers.
+    expect(state.runId).toBe("run_pre");
     expect(typeof state.apiSocketPath).toBe("string");
     expect(String(state.apiSocketPath)).toContain("afc-");
     expect(state.pid).toBeUndefined();
@@ -237,14 +291,14 @@ describe("cleanupOrphans PID-reuse guard", () => {
     const orch = readyOrchestrator(exec);
     const report = await orch.cleanupOrphans();
 
-    expect(report.workloads).toBe(0); // no kill issued
-    expect(report.isolationBoundaries).toBe(1); // dir still reclaimed
+    expect(report.vmms).toBe(0); // no kill issued
+    expect(report.sandboxes).toBe(1); // dir still reclaimed
     // The TAP device is still reclaimed regardless of the pid decision.
     expect(calls.map((c) => c.cmd.join(" "))).toContain("ip link del afc7");
     expect(await Bun.file(join(runDir, "state.json")).exists()).toBe(false);
   });
 
-  it("skips dead pids without counting them as reclaimed workloads", async () => {
+  it("skips dead pids without counting them as reclaimed VMMs", async () => {
     const runDir = join(dataDir, "run_dead");
     await mkdir(runDir, { recursive: true });
     await writeFile(
@@ -255,8 +309,8 @@ describe("cleanupOrphans PID-reuse guard", () => {
     const { exec } = fakeExec();
     const orch = readyOrchestrator(exec);
     const report = await orch.cleanupOrphans();
-    expect(report.workloads).toBe(0);
-    expect(report.isolationBoundaries).toBe(1);
+    expect(report.vmms).toBe(0);
+    expect(report.sandboxes).toBe(1);
   });
 
   it("leaves the host-lock pidfile alone (only run DIRECTORIES are swept)", async () => {
@@ -267,7 +321,7 @@ describe("cleanupOrphans PID-reuse guard", () => {
     const orch = readyOrchestrator(exec);
     const report = await orch.cleanupOrphans();
 
-    expect(report.isolationBoundaries).toBe(0);
+    expect(report.sandboxes).toBe(0);
     expect(await Bun.file(lockPath).exists()).toBe(true);
   });
 });
@@ -315,33 +369,11 @@ describe("orphan sweep containment (corrupted state.json)", () => {
   });
 });
 
-describe("streamLogs partial-line cap", () => {
-  it("flushes an overlong newline-less line instead of buffering it unbounded", async () => {
-    const { exec } = fakeExec();
-    const orch = readyOrchestrator(exec);
-    await orch.createIsolationBoundary("run_1");
-    // proc stays null → the tail loop sees "exited" and drains to EOF.
-    const big = "x".repeat(100 * 1024);
-    await writeFile(join(dataDir, "run_1", "console.log"), big);
-
-    const chunks: string[] = [];
-    for await (const line of orch.streamLogs({ id: "x", runId: "run_1", role: "agent" })) {
-      chunks.push(line);
-    }
-
-    // Flushed mid-stream (not one giant buffered line), nothing lost.
-    expect(chunks.length).toBeGreaterThan(1);
-    expect(chunks.join("")).toBe(big);
-    // Bounded by the 64 KiB flush cap + one 16 KiB read.
-    expect(Math.max(...chunks.map((c) => c.length))).toBeLessThanOrEqual(80 * 1024);
-  });
-});
-
 describe("shutdown", () => {
-  it("tears down per-run resources BEFORE removing the host firewall", async () => {
+  it("tears down per-sandbox resources BEFORE removing the host firewall", async () => {
     const { exec, calls } = fakeExec();
     const orch = readyOrchestrator(exec);
-    await orch.createIsolationBoundary("run_1");
+    await allocateSandbox(orch, "run_1");
 
     await orch.shutdown();
 
@@ -360,18 +392,27 @@ describe("shutdown", () => {
 describe("remote platform URL override (deps.platformApiUrl)", () => {
   const REMOTE_URL = "http://172.17.0.1:3000";
 
-  it("resolvePlatformApiUrl returns the override verbatim (no alias/PORT computation)", async () => {
+  /** The sidecar env the engine builds for a start spec (private seam). */
+  function sidecarEnvOf(orch: FirecrackerOrchestrator): Record<string, string> {
+    const build = Reflect.get(orch, "buildSidecarEnv") as (
+      this: FirecrackerOrchestrator,
+      spec: unknown,
+    ) => Record<string, string>;
+    return build.call(orch, minimalStartSpec("run_1"));
+  }
+
+  it("hands the sidecar the override verbatim (no alias/PORT computation)", () => {
     const { exec } = fakeExec();
     const orch = new FirecrackerOrchestrator({ hostExec: exec, platformApiUrl: REMOTE_URL });
-    expect(await orch.resolvePlatformApiUrl()).toBe(REMOTE_URL);
+    expect(sidecarEnvOf(orch).PLATFORM_API_URL).toBe(REMOTE_URL);
   });
 
-  it("keeps the lo-alias URL when no platformApiUrl is set (dev smoke-harness topology)", async () => {
+  it("keeps the lo-alias URL when no platformApiUrl is set (dev smoke-harness topology)", () => {
     const { exec } = fakeExec();
     const orch = readyOrchestrator(exec);
     // Default FIRECRACKER_SUBNET_CIDR (10.231.0.0/16) → alias 10.231.255.1;
     // port comes from the platform env, not from any override machinery.
-    await expect(orch.resolvePlatformApiUrl()).resolves.toMatch(/^http:\/\/10\.231\.255\.1:\d+$/);
+    expect(sidecarEnvOf(orch).PLATFORM_API_URL).toMatch(/^http:\/\/10\.231\.255\.1:\d+$/);
   });
 
   it("defaults the port from the scheme (80 http / 443 https)", () => {
@@ -410,238 +451,93 @@ describe("remote platform URL override (deps.platformApiUrl)", () => {
       () => new FirecrackerOrchestrator({ hostExec: exec, platformApiUrl: "ftp://10.0.0.1:21" }),
     ).toThrow(/must use http or https/);
   });
+});
 
-  it("exempts the remote platform ip (not the lo alias) from the forward proxy", async () => {
-    const { exec } = fakeExec();
-    const orch = readyOrchestrator(exec, { platformApiUrl: REMOTE_URL });
-    const boundary = await orch.createIsolationBoundary("run_1");
-    expect(boundary.sidecarEndpoints.noProxy).toBe("localhost,127.0.0.1,172.17.0.1");
-  });
+describe("boot-window stop latch", () => {
+  // A sandbox allocated but not yet booted has a VmRecord with `proc: null`.
+  // A stop landing in that window must latch `stopping` so boot's post-spawn
+  // recheck refuses the just-spawned VMM.
 
-  it("keeps the lo alias in noProxy when no platformApiUrl is set (dev smoke-harness topology: lo-alias delivery)", async () => {
+  it("stopSandbox latches stopping on a proc-less record and releases it", async () => {
     const { exec } = fakeExec();
     const orch = readyOrchestrator(exec);
-    const boundary = await orch.createIsolationBoundary("run_1");
-    expect(boundary.sidecarEndpoints.noProxy).toBe("localhost,127.0.0.1,10.231.255.1");
+    const vm = await allocateSandbox<VmRecordView>(orch, "run_boot");
+
+    await orch.stopSandbox("run_boot");
+
+    expect(vm.stopping).toBe(true);
+    expect(vmsOf(orch).has("run_boot")).toBe(false);
+    expect(reservedIndexes(orch).size).toBe(0);
   });
 });
 
-describe("waitForExit without a booted VM", () => {
-  it("reports a non-clean exit for an unknown run", async () => {
+describe("exit reaper (periodic pass)", () => {
+  type ReapExitedVms = (
+    this: FirecrackerOrchestrator,
+    now: number,
+    graceMs: number,
+  ) => Promise<number>;
+
+  it("reaps only records whose VMM exited past the grace", async () => {
     const { exec } = fakeExec();
     const orch = readyOrchestrator(exec);
-    expect(await orch.waitForExit({ id: "x", runId: "nope", role: "agent" })).toBe(1);
-  });
-});
-
-describe("boot-window cancel latch (B4)", () => {
-  // A boundary created but never started has a VmRecord with `proc: null`
-  // — exactly the window where a cancel used to be a silent no-op and the
-  // VM booted anyway. Both stop paths must latch `stopping` so
-  // startWorkload's post-spawn recheck kills the just-spawned VMM.
-
-  it("stopByRunId returns already_stopped AND latches stopping on a proc-less record", async () => {
-    const { exec } = fakeExec();
-    const orch = readyOrchestrator(exec);
-    await orch.createIsolationBoundary("run_boot");
-
-    expect(await orch.stopByRunId("run_boot")).toBe("already_stopped");
-
-    const vm = vmsOf(orch).get("run_boot");
-    expect(vm?.stopping).toBe(true);
-    expect(vm?.teardownReason).toBe("watchdog-kill");
-  });
-
-  it("stopWorkload latches stopping on a proc-less record", async () => {
-    const { exec } = fakeExec();
-    const orch = readyOrchestrator(exec);
-    await orch.createIsolationBoundary("run_boot2");
-
-    await orch.stopWorkload({ id: "x", runId: "run_boot2", role: "agent" });
-
-    expect(vmsOf(orch).get("run_boot2")?.stopping).toBe(true);
-  });
-});
-
-describe("exit reaper (ROB-1 layer 2)", () => {
-  it("reaps only records whose VMM exited past the threshold", async () => {
-    const { exec } = fakeExec();
-    const orch = readyOrchestrator(exec);
-    await orch.createIsolationBoundary("run_stale");
-    await orch.createIsolationBoundary("run_fresh");
+    await allocateSandbox(orch, "run_stale");
+    await allocateSandbox(orch, "run_fresh");
     // A VMM that exited 6 min ago and was never claimed by any platform —
-    // vs a live boundary (exitedAt undefined) the reaper must not touch.
+    // vs a live sandbox (exitedAt undefined) the reaper must not touch.
     const stale = vmsOf(orch).get("run_stale");
     expect(stale).toBeDefined();
     if (stale) stale.exitedAt = Date.now() - 6 * 60_000;
 
-    const reapExitedVms = Reflect.get(orch, "reapExitedVms") as (
-      this: FirecrackerOrchestrator,
-      now?: number,
-    ) => Promise<number>;
-    const reaped = await reapExitedVms.call(orch);
+    const reapExitedVms = Reflect.get(orch, "reapExitedVms") as ReapExitedVms;
+    const reaped = await reapExitedVms.call(orch, Date.now(), 5 * 60_000);
 
     expect(reaped).toBe(1);
     expect(vmsOf(orch).has("run_stale")).toBe(false);
     expect(vmsOf(orch).has("run_fresh")).toBe(true);
-    // The stale run's workspace was reclaimed with the record.
+    // The stale sandbox's run dir was reclaimed with the record.
     expect(await Bun.file(join(dataDir, "run_stale", "state.json")).exists()).toBe(false);
   });
 
   it("leaves a recently-exited record alone (the platform may still claim it)", async () => {
     const { exec } = fakeExec();
     const orch = readyOrchestrator(exec);
-    await orch.createIsolationBoundary("run_recent");
+    await allocateSandbox(orch, "run_recent");
     const recent = vmsOf(orch).get("run_recent");
     expect(recent).toBeDefined();
     if (recent) recent.exitedAt = Date.now() - 10_000;
 
-    const reapExitedVms = Reflect.get(orch, "reapExitedVms") as (
-      this: FirecrackerOrchestrator,
-      now?: number,
-    ) => Promise<number>;
-    expect(await reapExitedVms.call(orch)).toBe(0);
+    const reapExitedVms = Reflect.get(orch, "reapExitedVms") as ReapExitedVms;
+    expect(await reapExitedVms.call(orch, Date.now(), 5 * 60_000)).toBe(0);
     expect(vmsOf(orch).has("run_recent")).toBe(true);
   });
-
-  it("reaps a never-booted boundary past the threshold — TAP, index and slot freed, runId creatable again", async () => {
-    const { exec, calls } = fakeExec();
-    const orch = readyOrchestrator(exec);
-    // Platform crash (or captured-bearer replay) right after the boundary
-    // create: a VmRecord with `proc: null` and no VMM ever spawned — no
-    // exit event can ever stamp `exitedAt`, so only its age can reap it.
-    await orch.createIsolationBoundary("run_neverboot");
-    expect(reservedIndexes(orch).size).toBe(1);
-
-    const reapExitedVms = Reflect.get(orch, "reapExitedVms") as (
-      this: FirecrackerOrchestrator,
-      now?: number,
-    ) => Promise<number>;
-
-    // Within the threshold the boundary is left alone — the platform may
-    // still be about to call startWorkload.
-    expect(await reapExitedVms.call(orch)).toBe(0);
-    expect(vmsOf(orch).has("run_neverboot")).toBe(true);
-
-    // Past the threshold the reaper frees everything the create allocated.
-    expect(await reapExitedVms.call(orch, Date.now() + 6 * 60_000)).toBe(1);
-    expect(vmsOf(orch).has("run_neverboot")).toBe(false);
-    expect(calls.filter((c) => c.cmd.join(" ") === "ip link del afc1")).toHaveLength(1);
-    expect(reservedIndexes(orch).size).toBe(0);
-
-    // The admission slot AND the per-runId guard are released — a fresh
-    // run may reuse the id (the leaked boundary no longer pins them).
-    await orch.createIsolationBoundary("run_neverboot");
-    expect(vmsOf(orch).has("run_neverboot")).toBe(true);
-    expect(reservedIndexes(orch).size).toBe(1);
-  });
-
-  it("wipes the run's credential-bearing pending maps when it reaps a never-booted boundary", async () => {
-    const { exec } = fakeExec();
-    const orch = readyOrchestrator(exec);
-    const pending = (name: string) => Reflect.get(orch, name) as Map<string, unknown>;
-
-    // Boundary + sidecar + workload staged, but startWorkload never runs
-    // (platform died) — so the run token / credential env sit in the pending
-    // maps with a `proc: null` VmRecord.
-    const boundary = await orch.createIsolationBoundary("run_leak");
-    await orch.createSidecar("run_leak", boundary, { runToken: "secret-run-token" });
-    await orch.createWorkload(
-      {
-        runId: "run_leak",
-        role: "agent",
-        image: "unused",
-        env: { MODEL_API_KEY: "sk-secret" },
-        resources: { memoryBytes: 256 * 1024 * 1024, nanoCpus: 1_000_000_000 },
-      },
-      boundary,
-    );
-    expect(pending("pendingSidecarEnv").has("run_leak")).toBe(true);
-    expect(pending("pendingAgentSpecs").has("run_leak")).toBe(true);
-
-    const reapExitedVms = Reflect.get(orch, "reapExitedVms") as (
-      this: FirecrackerOrchestrator,
-      now?: number,
-    ) => Promise<number>;
-    expect(await reapExitedVms.call(orch, Date.now() + 6 * 60_000)).toBe(1);
-
-    // Reaping the record must also drop the secrets it never got to use —
-    // otherwise they linger in daemon heap until restart.
-    expect(pending("pendingSidecarEnv").has("run_leak")).toBe(false);
-    expect(pending("pendingAgentSpecs").has("run_leak")).toBe(false);
-  });
 });
 
-describe("create* admission gate (no orphan credential maps)", () => {
-  const spec = {
-    runId: "run_x",
-    role: "agent",
-    image: "img",
-    env: { MODEL_API_KEY: "sk" },
-    resources: { memoryBytes: 256 * 1024 * 1024, nanoCpus: 1_000_000_000 },
-  };
-  const endpoints = {
-    sidecarUrl: "http://127.0.0.1:8080",
-    llmProxyUrl: "http://127.0.0.1:8080/llm",
-    forwardProxyUrl: "http://127.0.0.1:8081",
-    noProxy: "127.0.0.1",
-  };
-  const boundary = {
-    id: "/tmp/x",
-    name: "firecracker-run_x",
-    workspace: { kind: "directory" as const, path: "/workspace" },
-    sidecarEndpoints: endpoints,
-  };
-
-  it("refuses createWorkload / createSidecar for a run with no boundary", async () => {
-    const { exec } = fakeExec();
-    const orch = readyOrchestrator(exec);
-    const pending = (name: string) => Reflect.get(orch, name) as Map<string, unknown>;
-
-    await expect(orch.createWorkload(spec, boundary)).rejects.toThrow(/no isolation boundary/);
-    await expect(
-      orch.createSidecar("run_x", boundary, { runToken: "tok-secret-000000000000" }),
-    ).rejects.toThrow(/no isolation boundary/);
-    // The credential maps stayed empty — no orphan entry with no VmRecord.
-    expect(pending("pendingSidecarEnv").size).toBe(0);
-    expect(pending("pendingAgentSpecs").size).toBe(0);
-  });
-
-  it("accepts them once the boundary exists", async () => {
-    const { exec } = fakeExec();
-    const orch = readyOrchestrator(exec);
-    const live = await orch.createIsolationBoundary("run_x");
-    await expect(orch.createWorkload({ ...spec }, live)).resolves.toMatchObject({ runId: "run_x" });
-    await expect(
-      orch.createSidecar("run_x", live, { runToken: "tok-secret-000000000000" }),
-    ).resolves.toMatchObject({ role: "sidecar" });
-  });
-});
-
-describe("workloadSpecSchema maxLifetimeSeconds (B2)", () => {
+describe("start spec wire schema", () => {
   const base = {
-    runId: "run_1",
-    role: "agent",
-    image: "img",
-    env: {},
+    id: "run_1",
+    sidecar: { runToken: "t" },
+    workspace: false,
     resources: { memoryBytes: 1024, nanoCpus: 1_000_000_000 },
   };
 
-  it("accepts a positive integer ceiling (and its absence)", () => {
-    expect(workloadSpecSchema.safeParse({ ...base, maxLifetimeSeconds: 3600 }).success).toBe(true);
-    expect(workloadSpecSchema.safeParse(base).success).toBe(true);
+  it("accepts a positive integer lifetime ceiling", () => {
+    expect(startSandboxBodySchema.safeParse({ ...base, maxLifetimeSeconds: 3600 }).success).toBe(
+      true,
+    );
   });
 
-  it("rejects zero, negative and fractional ceilings", () => {
+  it("rejects zero, negative, fractional and absent ceilings", () => {
     for (const bad of [0, -1, 1.5]) {
-      expect(workloadSpecSchema.safeParse({ ...base, maxLifetimeSeconds: bad }).success).toBe(
+      expect(startSandboxBodySchema.safeParse({ ...base, maxLifetimeSeconds: bad }).success).toBe(
         false,
       );
     }
+    expect(startSandboxBodySchema.safeParse(base).success).toBe(false);
   });
 });
 
-describe("jailer-mode boundary (FIRECRACKER_JAILER=on)", () => {
+describe("jailer-mode sandbox (FIRECRACKER_JAILER=on)", () => {
   // A SHORT root (mkdtemp under /tmp, not os.tmpdir()): the in-chroot API
   // socket host path is guarded against the AF_UNIX sun_path cap, and
   // macOS per-user tmpdirs (/var/folders/…) are long enough to trip it.
@@ -661,12 +557,12 @@ describe("jailer-mode boundary (FIRECRACKER_JAILER=on)", () => {
   it("persists the jail identity + in-chroot socket path, and owns the TAP by the jail uid", async () => {
     const { exec, calls } = fakeExec();
     const orch = readyOrchestrator(exec);
-    const boundary = await orch.createIsolationBoundary("run_1");
+    await allocateSandbox(orch, "run_1");
 
     const state = JSON.parse(
       await Bun.file(join(jailTestRoot, "runs", "run_1", "state.json")).text(),
     ) as Record<string, unknown>;
-    // jailId = short runId digest + the run's subnet index (jailer charset,
+    // jailId = short id digest + the sandbox's subnet index (jailer charset,
     // AF_UNIX socket-path budget, collision-proofing).
     const jailId = deriveJailId("run_1", 1);
     expect(state.jailId).toBe(jailId);
@@ -676,7 +572,6 @@ describe("jailer-mode boundary (FIRECRACKER_JAILER=on)", () => {
     expect(state.apiSocketPath).toBe(join(expectedRoot, "run", "firecracker.socket"));
     // The unprivileged jailed VMM can only TUNSETIFF a TAP born as its own.
     expect(calls[0]?.stdin).toContain("tuntap add dev afc1 mode tap user 200001\n");
-    expect(boundary.name).toBe("firecracker-run_1");
   });
 
   it("rejects a data dir whose jail socket path exceeds the AF_UNIX cap — fully rolled back", async () => {
@@ -685,24 +580,24 @@ describe("jailer-mode boundary (FIRECRACKER_JAILER=on)", () => {
     const { exec, calls } = fakeExec();
     const orch = readyOrchestrator(exec);
 
-    await expect(orch.createIsolationBoundary("run_1")).rejects.toThrow(/AF_UNIX/);
+    await expect(allocateSandbox(orch, "run_1")).rejects.toThrow(/AF_UNIX/);
 
     // Index released, and the guard fired BEFORE any TAP was created.
     expect(reservedIndexes(orch).size).toBe(0);
     expect(calls.some((c) => c.cmd.join(" ") === "ip -batch -")).toBe(false);
   });
 
-  it("removes the whole jail tree on boundary teardown", async () => {
+  it("removes the whole jail tree on stop", async () => {
     const { exec } = fakeExec();
     const orch = readyOrchestrator(exec);
-    const boundary = await orch.createIsolationBoundary("run_1");
+    await allocateSandbox(orch, "run_1");
 
     // Simulate the chroot a spawn would have populated.
     const jailDir = join(jailTestRoot, "jail", "firecracker", deriveJailId("run_1", 1));
     await mkdir(join(jailDir, "root", "run"), { recursive: true });
     await writeFile(join(jailDir, "root", "vmconfig.json"), "{}");
 
-    await orch.removeIsolationBoundary(boundary);
+    await orch.stopSandbox("run_1");
     expect(await Bun.file(join(jailDir, "root", "vmconfig.json")).exists()).toBe(false);
     expect(await Bun.file(join(jailTestRoot, "runs", "run_1", "state.json")).exists()).toBe(false);
   });
@@ -739,7 +634,7 @@ describe("cleanupOrphans jail residue reclamation", () => {
 
       // No live VMM to kill (fail-closed on hosts without /proc), but the
       // run dir, TAP and the whole jail tree are reclaimed.
-      expect(report.isolationBoundaries).toBe(1);
+      expect(report.sandboxes).toBe(1);
       expect(calls.map((c) => c.cmd.join(" "))).toContain("ip link del afc12");
       expect(await Bun.file(join(chrootPath, "config.img")).exists()).toBe(false);
       expect(await Bun.file(runDir + "/state.json").exists()).toBe(false);
@@ -778,7 +673,7 @@ describe("MMDS credential broker (FIRECRACKER_CREDENTIAL_BROKER)", () => {
     _resetCacheForTesting();
   });
 
-  /** Minimal BunProcess stand-in: no streams, already-exited (drainStream no-ops). */
+  /** Minimal BunProcess stand-in: no streams (drainStream no-ops), already exited. */
   function fakeVmmProc(): unknown {
     return {
       pid: 4321,
@@ -790,24 +685,50 @@ describe("MMDS credential broker (FIRECRACKER_CREDENTIAL_BROKER)", () => {
     };
   }
 
+  /** A VMM stand-in that keeps running until it is killed. */
+  function runningVmmProc(): { proc: unknown; kills: string[] } {
+    const kills: string[] = [];
+    let done = false;
+    let exit!: (code: number) => void;
+    const exited = new Promise<number>((resolve) => {
+      exit = resolve;
+    });
+    const proc = {
+      pid: 4322,
+      stderr: null,
+      stdout: null,
+      exited,
+      exitCode: null,
+      // Like a real process: a signal to one that already exited does nothing.
+      kill(signal: string) {
+        if (done) return;
+        done = true;
+        kills.push(signal);
+        exit(137);
+      },
+    };
+    return { proc, kills };
+  }
+
   /**
-   * Drive an orchestrator to `startWorkload(agent)` with the KVM-touching
-   * seams stubbed: `spawnVmm` (no real VMM), `buildConfigDrive` (no
-   * mkfs.ext4 on macOS CI), `startConsoleWatch` (no leaked timer). The MMDS
-   * PUT stays live so the broker contract is what is exercised.
+   * Drive an orchestrator to `startSandbox` with the KVM-touching seams
+   * stubbed: `spawnVmm` (no real VMM), `buildConfigDrive` (no mkfs.ext4 on
+   * macOS CI), `startConsoleWatch` (no leaked timer). The MMDS PUT stays
+   * live so the broker contract is what is exercised.
    */
-  async function primeToStart(
-    runId: string,
+  function primeToStart(
+    id: string,
     mmdsPut: (socketPath: string, payload: unknown) => Promise<void>,
-    withSidecar = true,
-  ): Promise<{
+    deps: Omit<FirecrackerOrchestratorDeps, "hostExec" | "mmdsPut"> = {},
+  ): {
     orch: FirecrackerOrchestrator;
     start: () => Promise<void>;
     guestConfigs: GuestConfig[];
-  }> {
+  } {
     const { exec } = fakeExec();
     const orch = readyOrchestrator(exec, {
       mmdsPut: mmdsPut as FirecrackerOrchestratorDeps["mmdsPut"],
+      ...deps,
     });
     const guestConfigs: GuestConfig[] = [];
     Reflect.set(orch, "spawnVmm", async () => fakeVmmProc());
@@ -815,47 +736,55 @@ describe("MMDS credential broker (FIRECRACKER_CREDENTIAL_BROKER)", () => {
       guestConfigs.push(cfg);
     });
     Reflect.set(orch, "startConsoleWatch", () => {});
-
-    const boundary = await orch.createIsolationBoundary(runId);
-    if (withSidecar) await orch.createSidecar(runId, boundary, { runToken: "broker-run-token" });
-    const agent = await orch.createWorkload(
-      {
-        runId,
-        role: "agent",
-        image: "unused",
-        env: withSidecar ? {} : { APPSTRATE_SINK_SECRET: "hmac" },
-        resources: { memoryBytes: 256 * 1024 * 1024, nanoCpus: 1_000_000_000 },
-      },
-      boundary,
-    );
-    return { orch, start: () => orch.startWorkload(agent), guestConfigs };
+    return {
+      orch,
+      start: () =>
+        orch.startSandbox({
+          ...minimalStartSpec(id),
+          sidecar: { runToken: "broker-run-token" } as never,
+        }),
+      guestConfigs,
+    };
   }
 
   it("PUTs the secret payload exactly once on the happy path (default broker)", async () => {
     delete process.env.FIRECRACKER_CREDENTIAL_BROKER; // default = mmds
     _resetCacheForTesting();
     const calls: Array<{ socketPath: string; payload: unknown }> = [];
-    const { orch, start } = await primeToStart("run_mmds_ok", async (socketPath, payload) => {
-      // Deep-copy: the orchestrator scrubs the payload in place after the
-      // PUT, so a live reference would read back as blanked values.
-      calls.push({ socketPath, payload: JSON.parse(JSON.stringify(payload)) });
-    });
+    const { orch, start, guestConfigs } = primeToStart(
+      "run_mmds_ok",
+      async (socketPath, payload) => {
+        // Deep-copy: the orchestrator scrubs the payload in place after the
+        // PUT, so a live reference would read back as blanked values.
+        calls.push({ socketPath, payload: JSON.parse(JSON.stringify(payload)) });
+      },
+    );
+    const running = runningVmmProc();
+    Reflect.set(orch, "spawnVmm", async () => running.proc);
     await start();
 
     expect(calls).toHaveLength(1);
     const payload = calls[0]?.payload as { sidecar_env: Record<string, string> };
     // The run token was brokered via MMDS, not left on the drive.
     expect(payload.sidecar_env.RUN_TOKEN).toBe("broker-run-token");
-    // The VM is live (not destroyed).
-    expect((Reflect.get(orch, "vms") as Map<string, unknown>).size).toBe(1);
-    await orch.shutdown();
+    expect(guestConfigs).toHaveLength(1);
+    expect(guestConfigs[0]?.credentials.source).toBe("mmds");
+    expect(guestConfigs[0]?.sidecar.env.RUN_TOKEN).toBeUndefined();
+    // The VM is live (not destroyed) and its control origin is served.
+    expect(vmsOfInternal(orch).size).toBe(1);
+    expect(orch.controlUpstream("run_mmds_ok")?.origin ?? null).toMatch(
+      /^http:\/\/\d+\.\d+\.\d+\.\d+:8080$/,
+    );
+    await orch.stopSandbox("run_mmds_ok");
+    expect(running.kills).toEqual(["SIGKILL"]);
+    expect(orch.controlUpstream("run_mmds_ok")?.origin ?? null).toBeNull();
   });
 
-  it("destroys the VM and fails the run when the MMDS PUT never succeeds", async () => {
+  it("destroys the VM and fails the start when the MMDS PUT never succeeds", async () => {
     delete process.env.FIRECRACKER_CREDENTIAL_BROKER;
     _resetCacheForTesting();
     let attempts = 0;
-    const { orch, start } = await primeToStart("run_mmds_fail", async () => {
+    const { orch, start } = primeToStart("run_mmds_fail", async () => {
       attempts++;
       throw new Error("socket refused");
     });
@@ -863,7 +792,8 @@ describe("MMDS credential broker (FIRECRACKER_CREDENTIAL_BROKER)", () => {
     // Retried (5 attempts) then gave up.
     expect(attempts).toBe(5);
     // Fail-closed: the VM was torn down, not left booted without credentials.
-    expect((Reflect.get(orch, "vms") as Map<string, unknown>).size).toBe(0);
+    expect(vmsOfInternal(orch).size).toBe(0);
+    expect(reservedIndexes(orch).size).toBe(0);
     await orch.shutdown();
   });
 
@@ -871,26 +801,417 @@ describe("MMDS credential broker (FIRECRACKER_CREDENTIAL_BROKER)", () => {
     process.env.FIRECRACKER_CREDENTIAL_BROKER = "config-drive";
     _resetCacheForTesting();
     let called = 0;
-    const { orch, start } = await primeToStart("run_drive", async () => {
+    const { orch, start, guestConfigs } = primeToStart("run_drive", async () => {
       called++;
     });
     await start();
     expect(called).toBe(0);
+    expect(guestConfigs[0]?.credentials.source).toBe("inline");
+    expect(guestConfigs[0]?.sidecar.env.RUN_TOKEN).toBe("broker-run-token");
     await orch.shutdown();
   });
 
-  // Every VM boots its sidecar: an agent staged without one is refused before
-  // any VMM is spawned.
-  it("refuses to start an agent whose run has no sidecar", async () => {
+  it("kills a sandbox nobody stopped at its lifetime, cutting its control streams, and reaps it", async () => {
     process.env.FIRECRACKER_CREDENTIAL_BROKER = "config-drive";
     _resetCacheForTesting();
-    const { orch, start, guestConfigs } = await primeToStart(
-      "run_no_sidecar",
-      async () => {},
+    const { orch } = primeToStart("run_lifetime", async () => {});
+    const running = runningVmmProc();
+    Reflect.set(orch, "spawnVmm", async () => running.proc);
+    await orch.startSandbox({
+      ...minimalStartSpec("run_lifetime"),
+      sidecar: { runToken: "broker-run-token" } as never,
+      maxLifetimeSeconds: 1,
+    });
+    const streams = orch.controlUpstream("run_lifetime")?.signal;
+    expect(streams?.aborted).toBe(false);
+
+    await Bun.sleep(1_300);
+    expect(running.kills).toEqual(["SIGKILL"]);
+    expect(streams?.aborted).toBe(true);
+    expect(orch.controlUpstream("run_lifetime")?.origin ?? null).toBeNull();
+    expect(await orch.reapExited()).toBe(1);
+    expect(vmsOfInternal(orch).size).toBe(0);
+    expect(reservedIndexes(orch).size).toBe(0);
+    await orch.shutdown();
+  });
+
+  /** A VMM stand-in that a kill never ends: only what the engine does itself acts. */
+  function stubbornVmmProc(): { proc: unknown; kills: string[] } {
+    const kills: string[] = [];
+    const proc = {
+      pid: 4323,
+      stderr: null,
+      stdout: null,
+      exited: new Promise<number>(() => {}),
+      exitCode: null,
+      kill(signal: string) {
+        kills.push(signal);
+      },
+    };
+    return { proc, kills };
+  }
+
+  /**
+   * A started sandbox, with its record. `stubborn`: its VMM never exits,
+   * so the exit watcher never runs and the reap wait is cut short.
+   */
+  async function startedSandbox(id: string, maxLifetimeSeconds = 600, stubborn = false) {
+    process.env.FIRECRACKER_CREDENTIAL_BROKER = "config-drive";
+    _resetCacheForTesting();
+    const { orch } = primeToStart(id, async () => {});
+    const running = stubborn ? stubbornVmmProc() : runningVmmProc();
+    if (stubborn) Reflect.set(orch, "vmmReapTimeoutMs", 20);
+    Reflect.set(orch, "spawnVmm", async () => running.proc);
+    await orch.startSandbox({
+      ...minimalStartSpec(id),
+      sidecar: { runToken: "broker-run-token" } as never,
+      maxLifetimeSeconds,
+    });
+    const vm = vmsOfInternal<{ consolePath: string; runDir: string }>(orch).get(id);
+    if (!vm) throw new Error(`no record for ${id}`);
+    const streams = orch.controlUpstream(id)?.signal;
+    if (!streams) throw new Error(`no control upstream for ${id}`);
+    return { orch, running, vm, streams };
+  }
+
+  /** Arm the real console watchdog on a record, polling every `intervalMs`. */
+  function watchConsole(orch: FirecrackerOrchestrator, vm: unknown, maxBytes: number) {
+    Reflect.set(orch, "consoleWatchIntervalMs", 10);
+    const watch = Reflect.get(FirecrackerOrchestrator.prototype, "startConsoleWatch") as (
+      this: FirecrackerOrchestrator,
+      vm: unknown,
+      maxBytes: number,
+    ) => void;
+    watch.call(orch, vm, maxBytes);
+  }
+
+  it("cuts a sandbox's control streams when its console runs away, before the VMM is gone", async () => {
+    const { orch, running, vm, streams } = await startedSandbox("run_console_cap", 600, true);
+    await mkdir(dirname(vm.consolePath), { recursive: true });
+    await writeFile(vm.consolePath, "x".repeat(100));
+    watchConsole(orch, vm, 10);
+    await Bun.sleep(100);
+    expect(running.kills).toEqual(["SIGKILL"]);
+    expect(streams.aborted).toBe(true);
+    await orch.stopSandbox("run_console_cap");
+    await orch.shutdown();
+  });
+
+  it("cuts a sandbox's control streams when its VMM exits on its own", async () => {
+    const { orch, running, streams } = await startedSandbox("run_vmm_exit");
+    expect(streams.aborted).toBe(false);
+    // The guest powered off: the VMM process ends without anyone stopping it.
+    (running.proc as { kill(signal: string): void }).kill("EXIT");
+    await Bun.sleep(0);
+    expect(streams.aborted).toBe(true);
+    await orch.shutdown();
+  });
+
+  it("disarms the lifetime timer and the console watchdog at teardown", async () => {
+    // A VMM the kill does not end: the teardown alone must disarm both.
+    const { orch, vm } = await startedSandbox("run_disarm", 1, true);
+    watchConsole(orch, vm, 10);
+    await orch.stopSandbox("run_disarm");
+    let kills = 0;
+    Reflect.set(orch, "killVm", async () => {
+      kills++;
+      return true;
+    });
+    // A runaway console at the same path, and the lifetime past: neither
+    // armed watcher may act on the torn-down sandbox.
+    await mkdir(dirname(vm.consolePath), { recursive: true });
+    await writeFile(vm.consolePath, "x".repeat(100));
+    await Bun.sleep(1_300);
+    expect(kills).toBe(0);
+    await rm(vm.runDir, { recursive: true, force: true });
+    await orch.shutdown();
+  });
+
+  it("refuses every start once the engine is shutting down, touching nothing on the host", async () => {
+    const { exec, calls } = fakeExec();
+    const orch = readyOrchestrator(exec);
+    await orch.shutdown();
+    const before = calls.length;
+    await expect(
+      orch.startSandbox({
+        ...minimalStartSpec("run_after_shutdown"),
+        sidecar: { runToken: "broker-run-token" } as never,
+      }),
+    ).rejects.toThrow(/shutting down/);
+    expect(calls.length).toBe(before);
+    expect(await orch.listSandboxes()).toEqual([]);
+  });
+
+  it("refuses a second start of an id whose start is still allocating, without touching the host", async () => {
+    process.env.FIRECRACKER_CREDENTIAL_BROKER = "config-drive";
+    _resetCacheForTesting();
+    const { exec, calls } = fakeExec();
+    const tap = hold();
+    let tapHeld = false;
+    const orch = readyOrchestrator({
+      async run(cmd, opts) {
+        if (!tapHeld && cmd[0] === "ip" && cmd[1] === "-batch") {
+          tapHeld = true;
+          await tap.enter();
+        }
+        return exec.run(cmd, opts);
+      },
+    });
+    Reflect.set(orch, "spawnVmm", async () => runningVmmProc().proc);
+    Reflect.set(orch, "buildConfigDrive", async () => {});
+    Reflect.set(orch, "startConsoleWatch", () => {});
+    const spec = {
+      ...minimalStartSpec("run_dup_in_alloc"),
+      sidecar: { runToken: "broker-run-token" } as never,
+    };
+    const first = orch.startSandbox(spec);
+    await tap.reached;
+    const before = calls.length;
+    await expect(orch.startSandbox(spec)).rejects.toBeInstanceOf(SandboxExistsError);
+    expect(calls.length).toBe(before);
+    // The refused duplicate leaves the first start registered: a stop or
+    // a listing still finds it.
+    expect(await orch.listSandboxes()).toEqual(["run_dup_in_alloc"]);
+    tap.release();
+    await first;
+    expect(await orch.listSandboxes()).toEqual(["run_dup_in_alloc"]);
+    await orch.stopSandbox("run_dup_in_alloc");
+    await orch.shutdown();
+  });
+
+  /** A promise held open until `release()`, and one that resolves when the hold is reached. */
+  function hold(): { reached: Promise<void>; enter: () => Promise<void>; release: () => void } {
+    let release!: () => void;
+    let reach!: () => void;
+    const released = new Promise<void>((resolveHold) => {
+      release = resolveHold;
+    });
+    const reached = new Promise<void>((resolveReached) => {
+      reach = resolveReached;
+    });
+    return {
+      reached,
+      enter: () => {
+        reach();
+        return released;
+      },
+      release,
+    };
+  }
+
+  it("a stop during the allocation waits for the start, which aborts: nothing runs or remains", async () => {
+    process.env.FIRECRACKER_CREDENTIAL_BROKER = "config-drive";
+    _resetCacheForTesting();
+    const { exec } = fakeExec();
+    const tap = hold();
+    let tapHeld = false;
+    const orch = readyOrchestrator({
+      async run(cmd, opts) {
+        if (!tapHeld && cmd[0] === "ip" && cmd[1] === "-batch") {
+          tapHeld = true;
+          await tap.enter();
+        }
+        return exec.run(cmd, opts);
+      },
+    });
+    let spawned = 0;
+    Reflect.set(orch, "spawnVmm", async () => {
+      spawned++;
+      return runningVmmProc().proc;
+    });
+    Reflect.set(orch, "buildConfigDrive", async () => {});
+    Reflect.set(orch, "startConsoleWatch", () => {});
+    const started = orch.startSandbox({
+      ...minimalStartSpec("run_stop_in_alloc"),
+      sidecar: { runToken: "broker-run-token" } as never,
+    });
+    const startOutcome = started.then(
+      () => "started",
+      (err: unknown) => String(err),
+    );
+    await tap.reached;
+    // Listed while it allocates, before any record exists: the reconciler
+    // may stop it, and that stop follows this test's rule.
+    expect(await orch.listSandboxes()).toEqual(["run_stop_in_alloc"]);
+    let stopDone = false;
+    const stopped = orch.stopSandbox("run_stop_in_alloc").then(() => {
+      stopDone = true;
+    });
+    await Bun.sleep(20);
+    expect(stopDone).toBe(false);
+
+    tap.release();
+    await stopped;
+    expect(await orch.listSandboxes()).toEqual([]);
+    expect(await startOutcome).toMatch(/stopped while starting/);
+    expect(spawned).toBe(0);
+    expect(vmsOfInternal(orch).size).toBe(0);
+    expect(reservedIndexes(orch).size).toBe(0);
+    expect(await Bun.file(join(dataDir, "run_stop_in_alloc", "state.json")).exists()).toBe(false);
+    await orch.shutdown();
+  });
+
+  it("a stop during the boot waits for it: what the boot builds after the stop is removed too", async () => {
+    process.env.FIRECRACKER_CREDENTIAL_BROKER = "config-drive";
+    _resetCacheForTesting();
+    const { orch, start } = primeToStart("run_stop_mid_boot", async () => {});
+    const drive = hold();
+    const running = runningVmmProc();
+    Reflect.set(orch, "spawnVmm", async () => running.proc);
+    // The config image is written after the hold: a teardown that ran
+    // beside the boot would have removed the run dir before it.
+    Reflect.set(orch, "buildConfigDrive", async (dir: string) => {
+      await drive.enter();
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "config.img"), "credentials");
+    });
+    const startOutcome = start().then(
+      () => "started",
+      (err: unknown) => String(err),
+    );
+    await drive.reached;
+    // Booting: a start in flight and a record, listed once.
+    expect(await orch.listSandboxes()).toEqual(["run_stop_mid_boot"]);
+    let stopDone = false;
+    const stopped = orch.stopSandbox("run_stop_mid_boot").then(() => {
+      stopDone = true;
+    });
+    await Bun.sleep(20);
+    expect(stopDone).toBe(false);
+
+    drive.release();
+    await stopped;
+    expect(await orch.listSandboxes()).toEqual([]);
+    expect(await startOutcome).toMatch(/stopped during boot/);
+    expect(running.kills).toEqual(["SIGKILL"]);
+    expect(vmsOfInternal(orch).size).toBe(0);
+    expect(reservedIndexes(orch).size).toBe(0);
+    expect(await Bun.file(join(dataDir, "run_stop_mid_boot", "config.img")).exists()).toBe(false);
+    await orch.shutdown();
+  });
+
+  it("a shutdown during the allocation stops the start: nothing runs or remains", async () => {
+    process.env.FIRECRACKER_CREDENTIAL_BROKER = "config-drive";
+    _resetCacheForTesting();
+    const { exec } = fakeExec();
+    const tap = hold();
+    let tapHeld = false;
+    const orch = readyOrchestrator({
+      async run(cmd, opts) {
+        if (!tapHeld && cmd[0] === "ip" && cmd[1] === "-batch") {
+          tapHeld = true;
+          await tap.enter();
+        }
+        return exec.run(cmd, opts);
+      },
+    });
+    let spawned = 0;
+    Reflect.set(orch, "spawnVmm", async () => {
+      spawned++;
+      return runningVmmProc().proc;
+    });
+    Reflect.set(orch, "buildConfigDrive", async () => {});
+    Reflect.set(orch, "startConsoleWatch", () => {});
+    const startOutcome = orch
+      .startSandbox({
+        ...minimalStartSpec("run_shutdown_in_alloc"),
+        sidecar: { runToken: "broker-run-token" } as never,
+      })
+      .then(
+        () => "started",
+        (err: unknown) => String(err),
+      );
+    await tap.reached;
+    const shut = orch.shutdown();
+    await Bun.sleep(20);
+    tap.release();
+    await shut;
+    expect(await startOutcome).toMatch(/stopped while starting/);
+    expect(spawned).toBe(0);
+    expect(vmsOfInternal(orch).size).toBe(0);
+    expect(reservedIndexes(orch).size).toBe(0);
+    expect(await Bun.file(join(dataDir, "run_shutdown_in_alloc", "state.json")).exists()).toBe(
       false,
     );
-    await expect(start()).rejects.toThrow(/createSidecar/);
-    expect(guestConfigs).toHaveLength(0);
+  });
+
+  it("a shutdown during the VMM spawn kills the VMM the spawn returns: nothing runs or remains", async () => {
+    process.env.FIRECRACKER_CREDENTIAL_BROKER = "config-drive";
+    _resetCacheForTesting();
+    const { orch, start } = primeToStart("run_shutdown_in_spawn", async () => {});
+    const spawn = hold();
+    const running = runningVmmProc();
+    Reflect.set(orch, "spawnVmm", async () => {
+      await spawn.enter();
+      return running.proc;
+    });
+    const startOutcome = start().then(
+      () => "started",
+      (err: unknown) => String(err),
+    );
+    await spawn.reached;
+    const shut = orch.shutdown();
+    await Bun.sleep(20);
+    spawn.release();
+    await shut;
+    expect(await startOutcome).toMatch(/stopped during boot/);
+    expect(running.kills).toEqual(["SIGKILL"]);
+    expect(vmsOfInternal(orch).size).toBe(0);
+    expect(reservedIndexes(orch).size).toBe(0);
+    expect(await Bun.file(join(dataDir, "run_shutdown_in_spawn")).exists()).toBe(false);
+  });
+
+  it("a shutdown during the guest boot fails the start and tears it down: nothing runs or remains", async () => {
+    const mmds = hold();
+    const { orch, start } = primeToStart("run_shutdown_in_boot", async () => {
+      await mmds.enter();
+    });
+    const running = runningVmmProc();
+    Reflect.set(orch, "spawnVmm", async () => running.proc);
+    let armed = 0;
+    Reflect.set(orch, "startConsoleWatch", () => {
+      armed++;
+    });
+    const startOutcome = start().then(
+      () => "started",
+      (err: unknown) => String(err),
+    );
+    await mmds.reached;
+    const shut = orch.shutdown();
+    await Bun.sleep(20);
+    mmds.release();
+    await shut;
+    expect(await startOutcome).toMatch(/stopped during boot/);
+    expect(armed).toBe(0);
+    expect(running.kills).toEqual(["SIGKILL"]);
+    expect(vmsOfInternal(orch).size).toBe(0);
+    expect(reservedIndexes(orch).size).toBe(0);
+    expect(await Bun.file(join(dataDir, "run_shutdown_in_boot")).exists()).toBe(false);
+  });
+
+  it("refuses a sandbox stopped while its VMM was spawning, and releases everything", async () => {
+    process.env.FIRECRACKER_CREDENTIAL_BROKER = "config-drive";
+    _resetCacheForTesting();
+    let called = 0;
+    const { orch, start } = primeToStart("run_stop_in_boot", async () => {
+      called++;
+    });
+    // The stop lands while the VMM spawn is in flight: its teardown finds no
+    // process yet, so the fresh VMM must still be killed.
+    let stopped: Promise<void> | undefined;
+    const running = runningVmmProc();
+    Reflect.set(orch, "spawnVmm", async () => {
+      stopped = orch.stopSandbox("run_stop_in_boot");
+      return running.proc;
+    });
+
+    await expect(start()).rejects.toThrow(/stopped during boot/);
+    await stopped;
+
+    expect(running.kills).toEqual(["SIGKILL"]);
+    expect(called).toBe(0);
+    expect(vmsOfInternal(orch).size).toBe(0);
+    expect(reservedIndexes(orch).size).toBe(0);
     await orch.shutdown();
   });
 });

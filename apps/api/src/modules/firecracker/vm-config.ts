@@ -21,34 +21,30 @@ import type { GuestConfig } from "./guest/guest-config.ts";
 import { MMDS_IPV4_ADDRESS } from "./guest/firewall.ts";
 
 interface BuildGuestConfigInput {
-  runId: string;
-  /** Per-run random nonce authenticating the exit marker (see GuestConfig). */
-  exitMarkerNonce: string;
+  sandboxId: string;
   platformIp: string;
   platformPort: number;
+  /** The host end of the sandbox's /30 — the one address the guest admits on its control port. */
+  hostIp: string;
   sidecarEnv: Record<string, string>;
-  agentEnv: Record<string, string>;
   /**
    * Where the guest's secrets come from — `"mmds"` (broker; the drive env
-   * maps are stripped of secret keys) or `"inline"` (drive carries them).
+   * map is stripped of secret keys) or `"inline"` (drive carries them).
    * See {@link GuestConfig.credentials}.
    */
   credentialSource: "mmds" | "inline";
-  /** Smoke-harness only — see GuestConfig.agent.argv. */
-  agentArgv?: string[];
 }
 
 export function buildGuestConfig(input: BuildGuestConfigInput): GuestConfig {
   return {
-    run_id: input.runId,
+    sandbox_id: input.sandboxId,
     credentials: { source: input.credentialSource },
-    exit_marker_nonce: input.exitMarkerNonce,
-    network: { platform_ip: input.platformIp, platform_port: input.platformPort },
-    sidecar: { env: input.sidecarEnv },
-    agent: {
-      env: input.agentEnv,
-      ...(input.agentArgv ? { argv: input.agentArgv } : {}),
+    network: {
+      platform_ip: input.platformIp,
+      platform_port: input.platformPort,
+      host_ip: input.hostIp,
     },
+    sidecar: { env: input.sidecarEnv },
   };
 }
 
@@ -57,14 +53,14 @@ export function buildGuestConfig(input: BuildGuestConfigInput): GuestConfig {
  * (no DHCP in the guest); `init=` hands PID 1 to the Appstrate guest init,
  * which sets up the tmpfs overlay and executes the supervisor.
  * `reboot=k panic=1` make any guest reboot/panic terminate the VMM
- * process — the platform's `waitForExit` observes that as run completion.
+ * process — the engine observes that as the sandbox's end.
  */
 export function buildKernelBootArgs(subnet: RunSubnet): string {
   return [
     "console=ttyS0",
     // Boot-latency trim: every kernel printk over the emulated 16550 UART
     // is a per-character VM exit. `quiet loglevel=1` silences boot chatter
-    // (userspace writes — init/supervisor logs, the exit marker — are
+    // (userspace writes — init/supervisor/sidecar logs — are
     // unaffected); the i8042.* stubs skip PS/2 controller probing on
     // hardware Firecracker doesn't emulate; random.trust_cpu seeds the
     // CRNG from RDRAND so early boot never blocks on the entropy pool.
@@ -78,9 +74,9 @@ export function buildKernelBootArgs(subnet: RunSubnet): string {
     "reboot=k",
     "panic=1",
     "pci=off",
-    // The host firewall (table `ip appstrate_fc`) and the in-guest uid
-    // rules are IPv4-only — no IPv6 in the guest means no unfiltered v6
-    // path to link-local host services.
+    // No IPv6 in the guest: the in-guest uid rules filter IPv4 addresses
+    // only. The host side holds without it too — every TAP has IPv6 off and
+    // the host's ip6 table drops IPv6 on every TAP (host-net.ts).
     "ipv6.disable=1",
     `ip=${subnet.guestIp}::${subnet.hostIp}:${SUBNET_NETMASK}::eth0:off`,
     "init=/sbin/appstrate-init",
@@ -190,47 +186,32 @@ export function buildVmConfig(input: BuildVmConfigInput): Record<string, unknown
   };
 }
 
+/** Guest memory for the sidecar and the runners of a sandbox started without a run size. */
+const UNSIZED_RUNNERS_MIB = 512;
+
 /**
- * VM sizing from the agent's workload resources. The microVM hosts the
- * agent AND the sidecar (+ kernel/init overhead), so the guest budget is
- * the agent budget plus a fixed envelope.
+ * VM sizing from the run size. The microVM hosts the sized runner AND the
+ * sidecar with its other runners (+ kernel/init overhead), so the guest
+ * budget is the run size plus a fixed envelope. A sandbox without a run
+ * size (a connect run, a run whose runners ask for none) gets the envelope
+ * and a fixed runner budget.
  */
-export function vmSizing(agent: { memoryBytes: number; nanoCpus: number }): {
+export function vmSizing(resources: { memoryBytes: number; nanoCpus: number } | null): {
   vcpuCount: number;
   memSizeMib: number;
 } {
-  const agentMib = Math.ceil(agent.memoryBytes / (1024 * 1024));
   const sidecarMib = 256;
   const systemMib = 256; // kernel + init + tmpfs overlay headroom
-  const vcpuFromSpec = Math.ceil(agent.nanoCpus / 1_000_000_000);
-  return {
-    // The sidecar and the agent cold-start concurrently — on a single
-    // vCPU they starve each other and the agent's first sink event can
-    // slip past the platform's heartbeat deadline. Budget one extra
-    // vCPU for the sidecar and never go below two.
-    vcpuCount: Math.min(8, Math.max(2, vcpuFromSpec + 1)),
-    memSizeMib: agentMib + sidecarMib + systemMib,
-  };
-}
-
-/**
- * Extract the guest's exit code from the tail of the serial console log.
- * The supervisor prints `APPSTRATE_EXIT:<nonce>:<code>` as its last line
- * before powering the VM off. Only markers carrying THIS run's nonce
- * count: the serial console is shared with workload stdout, so an
- * un-nonced (or wrong-nonce) marker is a potential forgery and is
- * ignored — the caller then falls back to its killed/crashed handling.
- */
-export function parseExitMarker(consoleTail: string, nonce: string): number | null {
-  if (nonce.length === 0) return null;
-  // The nonce is a daemon-generated random hex token (randomBytes(...).
-  // toString("hex") in orchestrator.ts) — [0-9a-f] only, no regex
-  // metacharacters — so it interpolates into the pattern directly.
-  const marker = new RegExp(`APPSTRATE_EXIT:${nonce}:(\\d+)`);
-  let last: number | null = null;
-  for (const line of consoleTail.split("\n")) {
-    const match = marker.exec(line);
-    if (match) last = Number(match[1]);
+  if (resources === null) {
+    return { vcpuCount: 2, memSizeMib: UNSIZED_RUNNERS_MIB + sidecarMib + systemMib };
   }
-  return last;
+  const runnerMib = Math.ceil(resources.memoryBytes / (1024 * 1024));
+  const vcpuFromSpec = Math.ceil(resources.nanoCpus / 1_000_000_000);
+  return {
+    // The sidecar and the sized runner cold-start concurrently — on a
+    // single vCPU they starve each other. Budget one extra vCPU for the
+    // sidecar and never go below two.
+    vcpuCount: Math.min(8, Math.max(2, vcpuFromSpec + 1)),
+    memSizeMib: runnerMib + sidecarMib + systemMib,
+  };
 }

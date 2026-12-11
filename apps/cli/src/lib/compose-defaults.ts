@@ -99,15 +99,11 @@ export const CODE_DEFAULTS: Record<string, string> = {
   // `DOCKER_SOCKET` is a code default but compose mirrors the YAML
   // volume mount (intentional override territory — see ALLOWLIST).
   DOCKER_SOCKET: "/var/run/docker.sock",
-  // `RUN_ADAPTER` code default is `process`; compose intentionally
-  // overrides to `docker` (see ALLOWLIST).
-  RUN_ADAPTER: "process",
   // `MIGRATIONS_ON_BOOT` code default is `apply`; a compose with a migrate
   // service intentionally overrides to `verify` (see ALLOWLIST).
   MIGRATIONS_ON_BOOT: "apply",
-  // `PI_IMAGE` / `SIDECAR_IMAGE` code default is Docker Hub `:latest`;
-  // compose intentionally overrides to GHCR (see ALLOWLIST).
-  PI_IMAGE: "appstrate-pi:latest",
+  // `SIDECAR_IMAGE` code default is Docker Hub `:latest`; compose
+  // intentionally overrides to GHCR (see ALLOWLIST).
   SIDECAR_IMAGE: "appstrate-sidecar:latest",
   // `PGLITE_DATA_DIR` / `FS_STORAGE_PATH` defaults exist but compose
   // doesn't usually reference them with a default.
@@ -139,11 +135,6 @@ export const ALLOWLIST: Record<string, { yamlDefault: string; reason: string }> 
     reason:
       "Code default `apply` migrates at boot; the compose runs a one-shot `appstrate-migrate` service the app depends on, so the app only verifies.",
   },
-  RUN_ADAPTER: {
-    yamlDefault: "docker",
-    reason:
-      "Code default `process` is for OSS dev; containerized self-host requires Docker isolation.",
-  },
   S3_BUCKET: {
     yamlDefault: "appstrate",
     reason:
@@ -161,11 +152,6 @@ export const ALLOWLIST: Record<string, { yamlDefault: string; reason: string }> 
   DOCKER_SOCKET: {
     yamlDefault: "/var/run/docker.sock",
     reason: "Mirrors the YAML `volumes:` mount — keep coupled.",
-  },
-  PI_IMAGE: {
-    yamlDefault: "ghcr.io/appstrate/appstrate-pi:${APPSTRATE_VERSION:-latest}",
-    reason:
-      "Override to GHCR registry + APPSTRATE_VERSION coupling (code default points at Docker Hub).",
   },
   SIDECAR_IMAGE: {
     yamlDefault: "ghcr.io/appstrate/appstrate-sidecar:${APPSTRATE_VERSION:-latest}",

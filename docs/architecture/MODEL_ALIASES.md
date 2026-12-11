@@ -121,10 +121,10 @@ always-on unit job:
   reaches the terminal event, so a refusal must arrive as an error EVENT to read
   as a failed turn rather than an opaque one.
 - **Re-origination is byte-identical to a native call.**
-  `runtime-pi/sidecar/test/pi-messages-backend.test.ts` captures the request the
+  `sandbox/sidecar/test/pi-messages-backend.test.ts` captures the request the
   sidecar originates through pi-ai's `onPayload` hook and compares it against
   the payload a direct call for the same backing produces, per protocol family.
-  `runtime-pi/test/alias-dialect-opacity.test.ts` is its mirror on the other
+  `sandbox/test/alias-dialect-opacity.test.ts` is its mirror on the other
   side: it builds the container model from `buildRuntimePiEnv`'s ACTUAL output
   and asserts the captured payload is identical across every backing vendor.
   Both are behavioral — this design transcribes nothing from pi-ai, so it must
@@ -725,7 +725,7 @@ alias route speaking `pi-messages` — the vendor-neutral dialect the sidecar
 already terminates and re-originates — and refuse aliases on the four
 vendor-shaped routes. Files: `apps/api/src/routes/llm-proxy.ts` (mount),
 a new gateway-side `pi-messages` backend mirroring
-`runtime-pi/sidecar/pi-messages-backend.ts`, plus the same three files as
+`sandbox/sidecar/pi-messages-backend.ts`, plus the same three files as
 Option 1.
 
 - Closes the oracle **and** items (2) and (3): a closed event union carries no
@@ -741,7 +741,7 @@ Option 1.
 **Recommendation: Option 2, staged** — mount the `pi-messages` alias route
 first, migrate callers, and only then refuse aliases on the vendor-shaped
 routes, so the capability is never absent. Extract the projection from
-`runtime-pi/sidecar/pi-messages-backend.ts` into a shared module rather than
+`sandbox/sidecar/pi-messages-backend.ts` into a shared module rather than
 mirroring it; two copies of a whitelist projection is precisely the drift this
 document warns about elsewhere.
 
@@ -842,7 +842,7 @@ variables an aliased container receives as an exact set, and pins the
 non-aliased set beside it so the assertion states the difference rather than one
 side of it. Any new variable fails it until someone adds it deliberately.
 
-`runtime-pi/sidecar/test/pi-messages-backend.test.ts` does the same for the
+`sandbox/sidecar/test/pi-messages-backend.test.ts` does the same for the
 reply: it pins the exact field set `projectAssistantEvent` emits for every member
 of the event union, in both directions. A new vendor-revealing field cannot join
 the residual list above without someone adding it there and answering for it, and

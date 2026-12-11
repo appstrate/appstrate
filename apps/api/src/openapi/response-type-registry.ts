@@ -304,7 +304,6 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
   AccessGrant: "OIDC access-grants wire; no shared-type (SPA uses the generated spec type)",
   OrgAccessGrant: "OIDC access-grants wire; no shared-type (SPA uses the generated spec type)",
   OAuthClientWithSecret: "OIDC client-create wire; no shared-type",
-  OAuthTokenResponse: "internal credential-proxy wire; mirrors @appstrate/core/sidecar-types",
   IntegrationCredentialsResponse: "sidecar↔platform credential-proxy wire; no SPA consumer",
   User: "Better-Auth-shaped minimal user; no shared-type",
   ProfileBatchItem: "profiles/batch list item; SPA uses the generated spec type",

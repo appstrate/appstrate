@@ -14,9 +14,9 @@ name: Preview Images
 #
 # A tag is never moved one image at a time. Each image is pushed under
 # `<tag>-<sha>` only, and `promote` points `<tag>` at all 8 once the last one is
-# up: the platform, `PI_IMAGE` and `SIDECAR_IMAGE` are one version contract
-# (AGENTS.md), and a tag half-moved by a failed or superseded build is a trio
-# that disagrees.
+# up: the platform, `SIDECAR_IMAGE` and `RUNNER_IMAGE_PI` are one version
+# contract (AGENTS.md), and a tag half-moved by a failed or superseded build
+# is a trio that disagrees.
 
 on:
   push:
@@ -101,27 +101,27 @@ jobs:
           - name: appstrate
             context: .
             dockerfile: Dockerfile
-          - name: appstrate-pi
-            context: .
-            dockerfile: ./runtime-pi/Dockerfile
           - name: appstrate-sidecar
             context: .
-            dockerfile: ./runtime-pi/sidecar/Dockerfile
+            dockerfile: ./sandbox/sidecar/Dockerfile
+          - name: appstrate-mcp-runner-pi
+            context: .
+            dockerfile: ./sandbox/runners/pi/Dockerfile
           - name: appstrate-mcp-runner-node
-            context: ./runtime-pi/runners/node
-            dockerfile: ./runtime-pi/runners/node/Dockerfile
+            context: ./sandbox/runners/node
+            dockerfile: ./sandbox/runners/node/Dockerfile
           - name: appstrate-mcp-runner-python
-            context: ./runtime-pi/runners/python
-            dockerfile: ./runtime-pi/runners/python/Dockerfile
+            context: ./sandbox/runners/python
+            dockerfile: ./sandbox/runners/python/Dockerfile
           - name: appstrate-mcp-runner-bun
-            context: ./runtime-pi/runners/bun
-            dockerfile: ./runtime-pi/runners/bun/Dockerfile
+            context: ./sandbox/runners/bun
+            dockerfile: ./sandbox/runners/bun/Dockerfile
           - name: appstrate-mcp-runner-uv
-            context: ./runtime-pi/runners/uv
-            dockerfile: ./runtime-pi/runners/uv/Dockerfile
+            context: ./sandbox/runners/uv
+            dockerfile: ./sandbox/runners/uv/Dockerfile
           - name: appstrate-mcp-runner-binary
-            context: ./runtime-pi/runners/binary
-            dockerfile: ./runtime-pi/runners/binary/Dockerfile
+            context: ./sandbox/runners/binary
+            dockerfile: ./sandbox/runners/binary/Dockerfile
 
     steps:
       - name: Checkout
@@ -155,11 +155,9 @@ jobs:
           platforms: linux/amd64
           push: true
           # Unlike release.yml, this job has no metadata-action `labels:` input,
-          # so runtime-pi + sidecar get their OCI labels from these ARGs. The
-          # platform compares the two `org.opencontainers.image.revision` labels
-          # and warns on a pair built from different commits (#1200); unstamped
-          # preview images read `unknown` on both sides and disable that check
-          # silently. APP_VERSION + GIT_SHA are the platform image's own stamp,
+          # so the sidecar gets its OCI labels from these ARGs: an unstamped
+          # preview image reads `unknown` as its
+          # `org.opencontainers.image.revision`. APP_VERSION + GIT_SHA are the platform image's own stamp,
           # what `/health` and the SPA footer report. Images declaring no such
           # ARG ignore them.
           build-args: |

@@ -74,7 +74,7 @@ import {
 import {
   detectInstallMode,
   inferInstalledTier,
-  mergeEnv,
+  mergeUpgradeEnv,
   backupFiles,
   cleanupBackups,
   runWithRollback,
@@ -138,12 +138,13 @@ export interface InstallOptions {
    */
   autoConfirm?: boolean;
   /**
-   * Agent execution backend: `docker` (default) or `firecracker`. Also
-   * honored via `APPSTRATE_RUN_ADAPTER`. Only meaningful on Docker tiers
-   * (1/2/3); an explicit `firecracker` request on tier 0 is a hard error
-   * (see `assertRunAdapterCompatibleWithTier`). See `resolveRunBackend`.
+   * Sandbox backend: `docker` (default) or `firecracker`. Also honored via
+   * `APPSTRATE_SANDBOX_ADAPTER`. On Docker tiers (1/2/3) it is always
+   * written (see `resolveRunBackend`); on tier 0 only an explicit `docker`
+   * is written, and an explicit `firecracker` is a hard error (see
+   * `assertSandboxAdapterCompatibleWithTier`).
    */
-  runAdapter?: string;
+  sandboxAdapter?: string;
   /** Firecracker/remote: URL of an existing appstrate-runner daemon (http://<ipv4>:3100). */
   runnerUrl?: string;
   /** Firecracker: shared bearer token for the runner daemon. */
@@ -328,7 +329,8 @@ export async function installCommand(
     // Fail fast on an EXPLICIT firecracker request on tier 0 — before any
     // install work starts. Absence of the flag stays silent (tier 0 simply
     // never offers the backend choice).
-    assertRunAdapterCompatibleWithTier(tier, readRawRunAdapter(opts.runAdapter));
+    const rawSandboxAdapter = readRawSandboxAdapter(opts.sandboxAdapter);
+    assertSandboxAdapterCompatibleWithTier(tier, rawSandboxAdapter);
 
     // For docker tiers, resolve the compose project name BEFORE port
     // resolution so the resolver can cross-check with `docker compose ls`:
@@ -371,20 +373,32 @@ export async function installCommand(
     });
 
     if (tier === 0) {
-      await d.installTier0(dir, port, appUrl, { autoConfirm, bootstrap });
-    } else {
-      // Agent execution backend (docker | firecracker) — offered only on
-      // Docker tiers. Docker stays the default; firecracker mints a runner
-      // token, writes the runner env, and (same-host) drives the daemon
-      // install after the stack is up.
-      const runBackend = await resolveRunBackend({
-        runAdapter: opts.runAdapter,
-        runnerUrl: opts.runnerUrl,
-        runnerToken: opts.runnerToken,
-        hostIp: opts.hostIp,
-        appPort: port,
-        nonInteractive,
+      // Tier 0 offers no backend choice: it names Docker only when the
+      // operator did, and writes nothing otherwise.
+      await d.installTier0(dir, port, appUrl, {
+        autoConfirm,
+        bootstrap,
+        ...(rawSandboxAdapter === "docker" ? { runBackend: { adapter: "docker" } } : {}),
       });
+    } else {
+      // Sandbox backend (docker | firecracker) — offered only on Docker
+      // tiers, and always written to `.env` there as SANDBOX_ADAPTER.
+      // Docker stays the default; firecracker mints a runner token, writes
+      // the runner env, and (same-host) drives the daemon install after the
+      // stack is up. An upgrade that names no backend asks nothing and keeps
+      // the one the install runs (`mergeUpgradeEnv`).
+      const keepInstalledBackend =
+        installState.mode === "upgrade" && rawSandboxAdapter === undefined;
+      const runBackend: RunBackendConfig = keepInstalledBackend
+        ? { adapter: "docker" }
+        : await resolveRunBackend({
+            sandboxAdapter: opts.sandboxAdapter,
+            runnerUrl: opts.runnerUrl,
+            runnerToken: opts.runnerToken,
+            hostIp: opts.hostIp,
+            appPort: port,
+            nonInteractive,
+          });
       await d.installDockerTier(dir, tier, port, appUrl, {
         force: opts.force ?? false,
         mode: installState.mode,
@@ -394,6 +408,7 @@ export async function installCommand(
         nonInteractive,
         bootstrap,
         runBackend,
+        keepInstalledBackend,
       });
     }
   } catch (err) {
@@ -969,11 +984,12 @@ export async function resolveDir(
   return resolve(chosen);
 }
 
-// ─── Agent execution backend (docker | firecracker) ──────────────────
+// ─── Sandbox backend (docker | firecracker) ──────────────────────────
 //
-// An execution-backend *option*, NOT a tier. Offered only on Docker tiers
-// (1/2/3). `docker` (the default) runs agents in local containers;
-// `firecracker` runs them in microVMs on a KVM host running the
+// A sandbox-backend *option*, NOT a tier. Offered only on Docker tiers
+// (1/2/3), which always write SANDBOX_ADAPTER; tier 0 writes none and has
+// no sandbox. `docker` (the default) starts a run's sandbox in local
+// containers; `firecracker` starts it in a microVM on a KVM host running the
 // `appstrate-runner` daemon. Two firecracker topologies: the daemon lives
 // on THIS host (same-host — we drive `appstrate runner install` via sudo
 // after the stack is up) or on a REMOTE KVM host (we print the one-liner
@@ -1020,8 +1036,8 @@ export type RunBackendConfig =
     };
 
 interface RunBackendInputs {
-  /** `--run-adapter` flag (env `APPSTRATE_RUN_ADAPTER` applied as fallback here). */
-  runAdapter?: string;
+  /** `--sandbox-adapter` flag (env `APPSTRATE_SANDBOX_ADAPTER` applied as fallback here). */
+  sandboxAdapter?: string;
   /** `--runner-url` — an existing remote daemon URL (implies the remote topology). */
   runnerUrl?: string;
   /** `--runner-token` — shared bearer token. */
@@ -1121,39 +1137,41 @@ const IPV4_HINT =
   "Firecracker guests have no DNS resolver, so it must be an IPv4 literal — a hostname would fail inside every microVM.";
 
 /**
- * Normalize the explicitly-requested run adapter: `--run-adapter` flag >
- * `APPSTRATE_RUN_ADAPTER` env, trimmed; `undefined` when the operator
- * expressed no choice. Single source shared by the tier-0 conflict guard
- * in `installCommand` and `resolveRunBackend` — both must see the exact
- * same input.
+ * Normalize the explicitly-requested sandbox backend: `--sandbox-adapter`
+ * flag > `APPSTRATE_SANDBOX_ADAPTER` env, trimmed; `undefined` when the
+ * operator expressed no choice. Single source shared by the tier-0 conflict
+ * guard in `installCommand` and `resolveRunBackend` — both must see the
+ * exact same input.
  */
-export function readRawRunAdapter(flagValue?: string): string | undefined {
-  const raw = (flagValue ?? process.env.APPSTRATE_RUN_ADAPTER)?.trim();
+export function readRawSandboxAdapter(flagValue?: string): string | undefined {
+  const raw = (flagValue ?? process.env.APPSTRATE_SANDBOX_ADAPTER)?.trim();
   return raw === undefined || raw === "" ? undefined : raw;
 }
 
 /**
  * Tier-0 conflict guard (pure, exported for tests): `firecracker` is a
  * Docker-tier (1/2/3) option, so an EXPLICIT firecracker request on tier 0
- * must fail loudly instead of being silently ignored. No explicit request
- * (`undefined`) stays silent — tier 0 simply never offers the choice.
+ * must fail loudly instead of being silently ignored. An explicit `docker`
+ * passes (tier 0 then writes `SANDBOX_ADAPTER=docker`), and no explicit
+ * request (`undefined`) stays silent — tier 0 simply never offers the choice.
  */
-export function assertRunAdapterCompatibleWithTier(
+export function assertSandboxAdapterCompatibleWithTier(
   tier: Tier,
   rawAdapter: string | undefined,
 ): void {
   if (tier === 0 && rawAdapter === "firecracker") {
     throw new Error(
-      "--run-adapter firecracker requires a Docker tier (1-3); tier 0 runs agents in-process.",
+      "--sandbox-adapter firecracker requires a Docker tier (1-3); tier 0 names no firecracker runner.",
     );
   }
 }
 
 /**
- * Resolve the agent execution backend for a Docker-tier install.
+ * Resolve the sandbox backend for a Docker-tier install.
  *
- * Precedence for the adapter: `--run-adapter` flag > `APPSTRATE_RUN_ADAPTER`
- * env > interactive select (docker default) > docker (non-interactive).
+ * Precedence for the adapter: `--sandbox-adapter` flag >
+ * `APPSTRATE_SANDBOX_ADAPTER` env > interactive select (docker default) >
+ * docker (non-interactive).
  * Docker returns immediately. Firecracker then resolves a topology and the
  * runner URL / token / host IP it needs.
  *
@@ -1174,12 +1192,12 @@ export async function resolveRunBackend(
   const { appPort, nonInteractive } = inputs;
 
   // 1. Which adapter? Flag > env > prompt (interactive) > docker.
-  const rawAdapter = readRawRunAdapter(inputs.runAdapter);
+  const rawAdapter = readRawSandboxAdapter(inputs.sandboxAdapter);
   let adapter: "docker" | "firecracker";
   if (rawAdapter !== undefined) {
     if (rawAdapter !== "docker" && rawAdapter !== "firecracker") {
       throw new Error(
-        `Invalid --run-adapter value "${rawAdapter}". Expected "docker" or "firecracker".`,
+        `Invalid --sandbox-adapter value "${rawAdapter}". Expected "docker" or "firecracker".`,
       );
     }
     adapter = rawAdapter;
@@ -1187,10 +1205,10 @@ export async function resolveRunBackend(
     adapter = "docker";
   } else {
     const chosen = await select<"docker" | "firecracker">({
-      message: "Agent execution backend?",
+      message: "Sandbox backend?",
       initialValue: "docker",
       options: [
-        { value: "docker", label: "Docker — run agents in local containers (default)" },
+        { value: "docker", label: "Docker — run sandboxes in local containers (default)" },
         {
           value: "firecracker",
           label: "Firecracker — microVMs (requires a KVM host running the appstrate-runner daemon)",
@@ -1213,7 +1231,7 @@ export async function resolveRunBackend(
   else if (hasHostIp) topology = "same-host";
   else if (nonInteractive) {
     throw new Error(
-      "--run-adapter firecracker in non-interactive mode requires either " +
+      "--sandbox-adapter firecracker in non-interactive mode requires either " +
         "(--runner-url <url> --runner-token <token>) for a remote KVM host, " +
         "or --host-ip <ipv4> to install the runner daemon on this host.",
     );
@@ -1239,7 +1257,7 @@ export async function resolveRunBackend(
   // yet to preserve one from, and we can't prompt).
   if (nonInteractive && topology === "remote" && !(inputs.runnerToken ?? "").trim()) {
     throw new Error(
-      "--run-adapter firecracker --runner-url also requires --runner-token in non-interactive mode.",
+      "--sandbox-adapter firecracker --runner-url also requires --runner-token in non-interactive mode.",
     );
   }
 
@@ -1554,7 +1572,7 @@ async function installTier0(
   dir: string,
   port: number,
   appUrl: string,
-  opts: { autoConfirm: boolean; bootstrap: BootstrapOverrides },
+  opts: { autoConfirm: boolean; bootstrap: BootstrapOverrides; runBackend?: RunBackendEnv },
 ): Promise<void> {
   // The public URL may sit behind a not-yet-configured reverse proxy;
   // everything that must reach the platform NOW (dev-server readiness
@@ -1600,7 +1618,7 @@ async function installTier0(
   await withSpinner("Installing dependencies", () => runBunInstall(dir), "Dependencies installed");
 
   // `.env`.
-  const env = generateEnvForTier(0, appUrl, { port }, opts.bootstrap);
+  const env = generateEnvForTier(0, appUrl, { port }, opts.bootstrap, opts.runBackend);
   await writeTier0Env(dir, renderEnvFile(env));
 
   // Run dev server? Under --yes, auto-start matches the "curl|bash and
@@ -1738,6 +1756,8 @@ async function installDockerTier(
     nonInteractive: boolean;
     bootstrap: BootstrapOverrides;
     runBackend: RunBackendConfig;
+    /** Upgrade with no named backend: keep the installed one (`mergeUpgradeEnv`). */
+    keepInstalledBackend: boolean;
   },
 ): Promise<void> {
   // Resolve the runner token ONCE, up front, so every downstream consumer
@@ -1745,7 +1765,8 @@ async function installDockerTier(
   // the follow-up note) reads the same value — no in-place mutation of the
   // passed-in config threaded across the function.
   const runBackend = seedUpgradeRunnerToken(opts.runBackend, opts.mode, opts.existing);
-  // Firecracker `.env` keys (RUN_ADAPTER/MODULES/FIRECRACKER_RUNNER_*).
+  // Backend `.env` keys (SANDBOX_ADAPTER, plus MODULES/FIRECRACKER_RUNNER_*
+  // for firecracker).
   // FIRECRACKER_RUNNER_URL/_TOKEN are re-applied AFTER `mergeEnv` on upgrade
   // (see below) — the same-host `runner install` step re-pairs the daemon
   // with `runBackend.token`, so letting the OLD platform token win the merge
@@ -1840,7 +1861,12 @@ async function installDockerTier(
         async () => {
           await writeComposeFile(dir, tier);
           const fresh = generateEnvForTier(tier, appUrl, { port }, opts.bootstrap, runBackendEnv);
-          let envVars = mode === "upgrade" ? mergeEnv(existing.existingEnv, fresh) : fresh;
+          let envVars =
+            mode === "upgrade"
+              ? mergeUpgradeEnv(existing.existingEnv, fresh, {
+                  keepInstalledBackend: opts.keepInstalledBackend,
+                })
+              : fresh;
           // Firecracker pairing token/URL must track the CURRENT install, not
           // whatever `mergeEnv` happened to keep: `runSameHostRunnerInstall` below
           // (and the remote one-liner) pair the daemon with `runBackend.token`, so

@@ -45,12 +45,11 @@ import { invalidRequest } from "../../lib/errors.ts";
  * which meant a browser tab left open held a dead upstream connection
  * indefinitely.
  *
- * Deliberately IDENTICAL to the sidecar's `LLM_FIRST_RESPONSE_TIMEOUT_MS`
- * (`runtime-pi/sidecar/helpers.ts`): same concept, same default, so an operator
- * reading a timeout in one log does not have to ask which proxy produced it.
+ * The hosted run loop bounds its own model streams with the same value
+ * (`services/run-launcher/in-process.ts`), so an operator reading a timeout in
+ * one log does not have to ask which path produced it.
  *
- * Operator-overridable via `LLM_PROXY_FIRST_RESPONSE_TIMEOUT_MS` (the sidecar's
- * twin is `SIDECAR_LLM_FIRST_RESPONSE_TIMEOUT_MS`). The "first frame within
+ * Operator-overridable via `LLM_PROXY_FIRST_RESPONSE_TIMEOUT_MS`. The "first frame within
  * seconds" reasoning above describes hosted vendors; an `org_models` row may
  * point at a self-hosted `baseUrl` (Ollama / llama.cpp / vLLM) whose cold model
  * load holds the headers for minutes, and self-hosting is a first-class
@@ -72,8 +71,8 @@ export const LLM_FIRST_RESPONSE_TIMEOUT_MS =
  * — while a genuinely dead connection still gets reclaimed instead of living
  * as long as the caller's socket.
  *
- * The sidecar has no twin for this constant on purpose: its `/llm/*` clients
- * are pi-ai provider adapters, which always send `stream: true`.
+ * A run's loop never meets it: its model clients are pi-ai provider adapters,
+ * which always send `stream: true`.
  */
 export const LLM_NON_STREAMING_TIMEOUT_MS = 600_000;
 
@@ -87,8 +86,7 @@ export const LLM_NON_STREAMING_TIMEOUT_MS = 600_000;
  *
  * The value and the reasoning behind it live with the shared default
  * ({@link DEFAULT_LLM_STREAM_IDLE_TIMEOUT_MS} in
- * `@appstrate/connect/proxy-primitives`), which the sidecar's `/llm/*` forward
- * reads too — same instrument, one definition. What is local here is the
+ * `@appstrate/connect/proxy-primitives`). What is local here is the
  * operator override: `LLM_PROXY_STREAM_IDLE_TIMEOUT_MS`, for the self-hosted
  * `baseUrl` providers whose inter-chunk gaps a hosted-vendor default does not
  * describe.
@@ -167,8 +165,8 @@ const PI_BETAS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Upstream request headers: the caller's, under the policy shared with the
- * sidecar (`@appstrate/connect/llm-request-headers`), plus this upstream's auth.
+ * Upstream request headers: the caller's, under the policy of
+ * `@appstrate/connect/llm-request-headers`, plus this upstream's auth.
  * The body is re-serialised JSON, hence the forced `content-type`.
  *
  * Billing guard, on every wire (an anthropic-compatible gateway can sit behind
@@ -176,7 +174,7 @@ const PI_BETAS: ReadonlySet<string> = new Set([
  * a beta can switch on a feature billed outside the reported tokens, and an
  * allowlist also closes the ones not shipped yet. `x-anthropic-beta`, an alias
  * some gateways honour, is dropped. It lives here and not in the shared
- * policy: the sidecar's subscription passthrough needs Pi's OAuth betas.
+ * policy, which leaves header-level billing guards to its caller.
  */
 export function upstreamHeaders(incoming: Headers, auth: Record<string, string>): Headers {
   const headers = forwardedLlmRequestHeaders(incoming);

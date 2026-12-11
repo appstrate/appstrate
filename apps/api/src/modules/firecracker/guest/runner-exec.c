@@ -9,16 +9,18 @@
 // Each --own <file> is a credential file the sidecar wrote for this runner
 // (`delivery.files`): before dropping, the wrapper hands it to <uid> and its
 // private group and strips every group and other bit, so the runner reads it
-// and neither the agent nor a sibling runner does. Only a regular file with
+// and no sibling runner does. Only a regular file with
 // one link, owned by the calling uid, is given away, and no component of its
 // path may be a symlink: the wrapper resolves the path as root, so a link
-// planted in a directory the agent can write would point it at another file
+// planted in a directory a runner can write would point it at another file
 // of the caller's.
 //
 // It drops to <uid> — one uid of the runner pool, allocated by the sidecar
 // per spawned integration runner — with that pool user's private group
 // (gid == uid) as primary group, sets HOME to its 0700 home, umask 007 and
-// no_new_privs, closes every inherited fd above stdio, and execs the
+// no_new_privs, clears the inheritable capability set (the one the uid change
+// keeps: the sidecar runs with net_bind_service and kill raised in it),
+// closes every inherited fd above stdio, and execs the
 // integration MCP server command. The only supplementary group is
 // `workspace` (1003), and only with --workspace (the integration opted into
 // /workspace); otherwise there is none.
@@ -26,7 +28,7 @@
 // One uid and one group per runner lets the kernel attribute every socket
 // to exactly one runner (the sidecar enforces per-runner egress on that
 // attribution) and keeps each runner's HOME, files and /proc/<pid>/environ
-// (decrypted credentials) out of its siblings' and the agent's reach (0700
+// (decrypted credentials) out of its siblings' reach (0700
 // home, umask 007 on a private group, hidepid=2) — and the sidecar's
 // environ out of every runner's.
 //
@@ -43,6 +45,7 @@
 
 #include <fcntl.h>
 #include <grp.h>
+#include <linux/capability.h>
 #include <linux/openat2.h>
 #include <pwd.h>
 #include <stdio.h>
@@ -150,10 +153,20 @@ int main(int argc, char **argv) {
     return 126;
   }
   // Owner + group only: the group is private, except in the setgid
-  // /workspace where it is `workspace` (shared with the agent on purpose).
+  // /workspace where it is `workspace` (shared with the sidecar on purpose).
   umask(007);
   if (setenv("HOME", pw->pw_dir, 1) != 0) {
     perror("appstrate-runner-exec: setenv(HOME)");
+    return 126;
+  }
+  // The drop from uid 0 cleared the permitted, effective and ambient sets;
+  // the inheritable set survives it. Clear it too, so the runner holds no
+  // capability in any set but the bounding one.
+  struct __user_cap_header_struct cap_header = {_LINUX_CAPABILITY_VERSION_3, 0};
+  struct __user_cap_data_struct cap_data[_LINUX_CAPABILITY_U32S_3];
+  memset(cap_data, 0, sizeof(cap_data));
+  if (syscall(SYS_capset, &cap_header, cap_data) != 0) {
+    perror("appstrate-runner-exec: capset");
     return 126;
   }
   // The runner must never re-escalate through another setuid exec.

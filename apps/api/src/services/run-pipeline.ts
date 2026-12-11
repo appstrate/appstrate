@@ -28,6 +28,7 @@ import { validateAgentReadiness } from "./agent-readiness.ts";
 import { versionRefOf } from "./agent-version-resolver.ts";
 import {
   resolveRunConnectionsOrError,
+  sandboxMissingFor,
   type LaunchOverrides,
 } from "./integration-connection-resolver.ts";
 import {
@@ -37,14 +38,18 @@ import {
   type ResolvedIntegrationVersionMap,
 } from "./integration-service.ts";
 import { assertDependencyOverrideKeysDeclared } from "../lib/launch-schemas.ts";
-import type { ResolvedConnectionMap, RunIntegrationUnbound } from "@appstrate/core/integration";
+import {
+  type ResolvedConnectionMap,
+  type RunIntegrationUnbound,
+} from "@appstrate/core/integration";
 import { parseScopedName } from "@appstrate/core/naming";
 import type { ModelCost } from "@appstrate/core/module";
 import { mintSinkCredentials } from "../lib/mint-sink-credentials.ts";
 import { encrypt } from "@appstrate/connect";
 import type { DbOrTx } from "../lib/db-helpers.ts";
 import { getEnv } from "@appstrate/env";
-import { getOrchestrator } from "./orchestrator/index.ts";
+import { assertSandboxBackend } from "./orchestrator/sandbox-backends.ts";
+import { IN_PROCESS_PLATFORM_ORIGIN } from "./run-launcher/run-transport.ts";
 import { assertRunCapacityReady } from "./orchestrator/agent-runtime-readiness.ts";
 import { ApiError, type ResolutionFieldError } from "../lib/errors.ts";
 import type { LoadedPackage } from "../types/index.ts";
@@ -517,10 +522,26 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     integrationsUnbound = outcome.integrationsUnbound;
   }
 
+  // A local integration the run carries has its tools in a sandbox: on an instance with no
+  // sandbox backend the run is refused here, before any write or credential decrypt. The refusals
+  // a member or an administrator can fix come first: a connection (the cascade above, which also
+  // decides what the run carries) and the organization's model (`model_not_configured`, raised by
+  // `buildRunContext`). A local integration the run starts without (nothing to bind, switched off
+  // in the space) needs no sandbox.
+  if (
+    modelCascade &&
+    (await sandboxMissingFor(
+      agent.manifest as Record<string, unknown>,
+      { resolved: resolvedConnections },
+      manifestCache,
+    ))
+  ) {
+    assertSandboxBackend();
+  }
+
   // --- Step 3: Build run context ---
   let context;
   let plan;
-  let agentPackage: Buffer | null;
   let versionLabel: string | null;
   let versionRef: string;
   let proxyLabel: string | null;
@@ -542,7 +563,6 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     ({
       context,
       plan,
-      agentPackage,
       versionLabel,
       versionRef,
       proxyLabel,
@@ -616,22 +636,14 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     throw err;
   }
 
-  // --- Step 4: Mint sink credentials ---
-  // Every run — platform and remote — uses the same signed-event
-  // protocol. The container reads `APPSTRATE_SINK_URL` +
-  // `APPSTRATE_SINK_SECRET` from its env and POSTs CloudEvents back;
-  // the platform's event-ingestion pipeline is the single writer.
-  //
-  // The base URL comes from the orchestrator — `APP_URL` is a public
-  // hostname meant for OAuth redirects and CLI clients, not for
-  // container-to-platform traffic. Docker orchestrator resolves to the
-  // platform's Docker-network hostname (bridge-internal, survives
-  // container renames); process orchestrator resolves to loopback.
+  // --- Step 4: Mint the run's sink secret ---
+  // Every run — platform and remote — goes through the same event ingestion, which opens a
+  // run's sink from its row: the loop this process hosts reaches it in-process
+  // (`openInProcessEventSink`), so only the secret is kept, never the URLs.
   const env = getEnv();
-  const sinkBaseUrl = await getOrchestrator().resolvePlatformApiUrl();
   const sinkCredentials = mintSinkCredentials({
     runId,
-    appUrl: sinkBaseUrl,
+    appUrl: IN_PROCESS_PLATFORM_ORIGIN,
     ttlSeconds: env.REMOTE_RUN_SINK_DEFAULT_TTL_SECONDS,
   });
 
@@ -772,9 +784,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     agent,
     context,
     plan,
-    agentPackage,
     modelSource,
-    sinkCredentials,
     integrationsUnbound,
   }).catch((err) => {
     logger.error("Unhandled error in background run", {

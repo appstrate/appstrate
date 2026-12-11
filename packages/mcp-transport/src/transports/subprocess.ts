@@ -27,7 +27,7 @@
  * What it does NOT do (deferred to deployment-side hardening):
  *   - cgroup attachment (Linux-only, requires the runtime to be built
  *     into a container image with cgroup tooling). The transport
- *     surfaces resource-limit hooks; the orchestrator wires them.
+ *     surfaces resource-limit hooks; the runtime adapter wires them.
  *   - gVisor / Firecracker isolation. Those are tenant-policy decisions,
  *     not per-server transport concerns.
  *   - Seccomp profile. Also deployment-side.
@@ -36,7 +36,7 @@
  *     memory regardless of what this transport passes it. Confinement
  *     is the spawner's job (container, microVM + separate uid, or a
  *     refusal to spawn — see
- *     `runtime-pi/sidecar/integration-runtime-adapter-process.ts`).
+ *     `sandbox/sidecar/integration-runtime-adapter-process.ts`).
  *
  * These are layered defences applied above this transport, not inside
  * it. The transport handles framing, capture, and lifecycle — the
@@ -120,6 +120,24 @@ class SubprocessTransportError extends Error {
   override readonly name = "SubprocessTransportError";
 }
 
+/** Characters kept from each end of a line over the cap, to find the request it answers. */
+const OVERSIZED_EDGE_CHARS = 256;
+
+/**
+ * The id of the request a line over the cap answers, read from its edges only when it is the
+ * top-level object's: its first member (`{"id":` or `{"jsonrpc":"2.0","id":`) or its last
+ * (`"id":7}` closing the line; a nested object would close with `}}`). Integer ids only, which
+ * is what this client sends. `undefined` when neither edge states one.
+ */
+function oversizedLineId(head: string, tail: string): number | undefined {
+  const match =
+    /^\s*\{\s*(?:"jsonrpc"\s*:\s*"2\.0"\s*,\s*)?"id"\s*:\s*(-?\d{1,16})\s*[,}]/.exec(head) ??
+    /"id"\s*:\s*(-?\d{1,16})\s*\}\s*$/.exec(tail);
+  if (!match) return undefined;
+  const id = Number(match[1]);
+  return Number.isSafeInteger(id) ? id : undefined;
+}
+
 /** Minimal shape of `Bun.spawn` we rely on — typed locally so the file
  * compiles outside `tsconfig.types: ["bun-types"]` consumers. */
 interface BunSubprocessLike {
@@ -145,6 +163,8 @@ export class SubprocessTransport implements Transport {
   private readonly options: SubprocessTransportOptions;
   private child?: BunSubprocessLike;
   private stdoutBuffer = "";
+  /** The start, and the latest end, of a line over the cap being skipped until its newline. */
+  private oversized: { head: string; tail: string } | null = null;
   private stderrBuffer = "";
   private readonly stdoutLimiter: RateLimiter;
   private readonly stderrLimiter: RateLimiter;
@@ -328,34 +348,66 @@ export class SubprocessTransport implements Transport {
   }
 
   private handleStdout(chunk: string): void {
-    this.stdoutBuffer += chunk;
     // The cap is a UTF-8 BYTE budget; `String.length` counts UTF-16 code
     // units, so measuring `.length` lets a line of multibyte characters carry
     // up to ~4× the intended bytes past the guard. Measure bytes on both the
     // extracted complete line and the un-terminated residual.
     const lineCap = this.options.maxLineBytes ?? DEFAULT_MAX_LINE_BYTES;
+    if (this.oversized) {
+      // The rest of a line over the cap: skipped to its newline, its end kept.
+      const newlineIdx = chunk.indexOf("\n");
+      const skipped = newlineIdx === -1 ? chunk : chunk.slice(0, newlineIdx);
+      this.oversized.tail = (this.oversized.tail + skipped).slice(-OVERSIZED_EDGE_CHARS);
+      if (newlineIdx === -1) return;
+      const { head, tail } = this.oversized;
+      this.oversized = null;
+      this.refuseOversized(head, tail, lineCap);
+      chunk = chunk.slice(newlineIdx + 1);
+    }
+    this.stdoutBuffer += chunk;
     while (true) {
       const newlineIdx = this.stdoutBuffer.indexOf("\n");
       if (newlineIdx === -1) break;
       const line = this.stdoutBuffer.slice(0, newlineIdx);
       this.stdoutBuffer = this.stdoutBuffer.slice(newlineIdx + 1);
       // A fully-newline-terminated giant line bypasses the trailing-buffer guard.
-      // Drop and report any line over the byte cap before it reaches JSON.parse.
+      // Refuse any line over the byte cap before it reaches JSON.parse.
       if (this.byteLength(line) > lineCap) {
-        this.onerror?.(
-          new SubprocessTransportError(`stdout line exceeds ${lineCap} bytes — dropped`),
+        this.refuseOversized(
+          line.slice(0, OVERSIZED_EDGE_CHARS),
+          line.slice(-OVERSIZED_EDGE_CHARS),
+          lineCap,
         );
         continue;
       }
       this.dispatchLine(line);
     }
-    // Per-line size guard — refuse half-line buffers above the cap.
+    // Per-line size guard: a half line above the cap is skipped to its newline.
     if (this.byteLength(this.stdoutBuffer) > lineCap) {
+      this.oversized = {
+        head: this.stdoutBuffer.slice(0, OVERSIZED_EDGE_CHARS),
+        tail: this.stdoutBuffer.slice(-OVERSIZED_EDGE_CHARS),
+      };
       this.stdoutBuffer = "";
-      this.onerror?.(
-        new SubprocessTransportError(`stdout line exceeds ${lineCap} bytes — buffer reset`),
-      );
     }
+  }
+
+  /**
+   * A line over the cap is never parsed. When it answers one of this client's requests, that
+   * request gets an error answer at once rather than waiting for one that will never come.
+   */
+  private refuseOversized(head: string, tail: string, lineCap: number): void {
+    this.onerror?.(new SubprocessTransportError(`stdout line exceeds ${lineCap} bytes — dropped`));
+    const id = oversizedLineId(head, tail);
+    if (id === undefined) return;
+    this.onmessage?.({
+      jsonrpc: "2.0",
+      id,
+      error: {
+        code: -32603,
+        message: `The server's answer exceeds the ${lineCap}-byte message cap`,
+      },
+    } as JSONRPCMessage);
   }
 
   /** UTF-8 byte length of a string (line/buffer caps are byte budgets). */

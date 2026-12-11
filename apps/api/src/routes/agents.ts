@@ -35,7 +35,6 @@ import {
 } from "../services/agent-version-resolver.ts";
 import { readPublishedIntegrationManifests } from "../services/integration-service.ts";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
-import { getIntegrationSourceKind } from "@appstrate/core/integration";
 import { asRecord } from "@appstrate/core/safe-json";
 import { launchSpacesLookup } from "../lib/launch-spaces.ts";
 import { requireActiveAgent, requireAgent, requireAgentOrInlineRun } from "../middleware/guards.ts";
@@ -81,8 +80,7 @@ import {
   runIsSized,
   runSizeSchema,
 } from "../services/run-limits.ts";
-import { getExecutionMode } from "../infra/mode.ts";
-import { orchestratorAgentResources } from "../services/orchestrator/registry.ts";
+import { sandboxBackendResources } from "../services/orchestrator/sandbox-backends.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
 export const proxyIdSchema = z.object({ proxyId: z.string().nullable() }).strict();
@@ -362,11 +360,7 @@ async function runSizeSetting(
     run_size: space.runSize,
     organization: { run_size: organization.runSize },
     in_force: scalarsInForce(space, organization).run_size,
-    ...describeRunSizes(
-      orchestratorAgentResources(getExecutionMode()),
-      getPlatformRunLimits(),
-      runIsSized([...manifests.values()].map(getIntegrationSourceKind)),
-    ),
+    ...describeRunSizes(sandboxBackendResources(), getPlatformRunLimits(), runIsSized(manifests)),
   };
 }
 

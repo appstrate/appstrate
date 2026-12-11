@@ -121,7 +121,7 @@ function assertApiKeyShapeProxied(def: ModelProviderDefinition): void {
 }
 
 /**
- * `pi-messages` is what an aliased run's container speaks to its sidecar, never
+ * `pi-messages` is what an aliased run's loop speaks to its llm-proxy mount, never
  * a vendor protocol, whatever the auth mode.
  */
 function assertNotAliasClientShape(def: ModelProviderDefinition): void {

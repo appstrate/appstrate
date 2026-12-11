@@ -15,7 +15,7 @@
       "entry_point": "server/index.ts",
       "mcp_config": {
         "command": "bun",
-        "args": ["server/index.ts"]
+        "args": ["--no-install", "server/index.ts"]
       },
       "tools": [
         {
@@ -55,14 +55,15 @@
       "author": "Appstrate"
     },
     "dev.appstrate/mcp-server": {
-      "runtime": "bun"
+      "runtime": "pi"
     },
     "dev.appstrate/workspace": {
       "mount": "/workspace",
       "access": "rw"
     },
     "dev.appstrate/runner": {
-      "sized": true
+      "sized": true,
+      "network": "proxy"
     }
   }
 }

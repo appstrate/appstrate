@@ -53,6 +53,7 @@
     "./bundle": "./src/bundle/index.ts",
     "./runner": "./src/runner/index.ts",
     "./resolvers": "./src/resolvers/index.ts",
+    "./resolvers/upload": "./src/resolvers/upload/index.ts",
     "./conformance": "./src/conformance/index.ts"
   },
   "scripts": {

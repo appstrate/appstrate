@@ -102,11 +102,12 @@ interface PortOverrides {
  * open mode (status quo).
  */
 /**
- * Optional agent-execution-backend selection written into `.env` (the
- * `firecracker` install option). `docker` (the default) writes nothing —
- * the compose file already defaults `RUN_ADAPTER` to `docker`. When
- * `firecracker` is chosen the four keys below are emitted so the platform
- * loads the firecracker module and points at the runner daemon.
+ * Sandbox-backend selection written into `.env` as `SANDBOX_ADAPTER`: always
+ * on Docker tiers (1/2/3), where the compose files pass that variable through
+ * with no fallback, so the installer is what names the backend; on tier 0
+ * only when the operator named `docker`. When `firecracker` is chosen (Docker
+ * tiers only) the keys below are emitted too, so the platform loads the
+ * firecracker module and points at the runner daemon.
  *
  * Only the two `runner*` values are secrets/deployment-specific; they are
  * preserved across upgrades by `mergeEnv` (existing wins) like every other
@@ -217,7 +218,7 @@ export function generateEnvForTier(
   appUrl = "http://localhost:3000",
   ports: PortOverrides = {},
   bootstrap: BootstrapOverrides = {},
-  runBackend: RunBackendEnv = { adapter: "docker" },
+  runBackend?: RunBackendEnv,
 ): EnvVars {
   const env: EnvVars = {
     APP_URL: appUrl,
@@ -258,13 +259,15 @@ export function generateEnvForTier(
   }
 
   if (tier === 0) {
-    // Tier 0 runs directly against PGlite + filesystem, no infra passwords needed.
+    // Tier 0 runs directly against PGlite + filesystem, no infra passwords
+    // needed. It names a sandbox backend only when the operator named Docker.
+    if (runBackend?.adapter === "docker") env.SANDBOX_ADAPTER = "docker";
     return env;
   }
 
   // Tiers 1/2/3: pin the image tag to the CLI's own version (lockstep
   // versioned) so `docker compose pull` can't silently drag in a
-  // newer or older appstrate/appstrate-pi/appstrate-sidecar image than
+  // newer or older appstrate/appstrate-sidecar/runner image than
   // the CLI was built to orchestrate. Without this, compose falls back
   // to `${APPSTRATE_VERSION:-latest}` — and `latest` may not exist on
   // GHCR during pre-release trains.
@@ -282,13 +285,12 @@ export function generateEnvForTier(
     env.S3_REGION = "us-east-1";
   }
 
-  // Firecracker execution backend (Docker tiers only — never reached on
-  // tier 0, which returns above). Switches RUN_ADAPTER away from the
-  // compose default `docker` and loads the `firecracker` module so the
-  // platform talks to the runner daemon — over TCP (remote KVM host) or
-  // the co-located unix socket (same-host, unix:// runner URL).
-  if (runBackend.adapter === "firecracker") {
-    env.RUN_ADAPTER = "firecracker";
+  // Sandbox backend, always written on Docker tiers (`docker` unless named).
+  // Firecracker also loads the `firecracker` module so the platform talks
+  // to the runner daemon — over TCP (remote KVM host) or the co-located
+  // unix socket (same-host, unix:// runner URL).
+  env.SANDBOX_ADAPTER = runBackend?.adapter ?? "docker";
+  if (runBackend?.adapter === "firecracker") {
     env.MODULES = FIRECRACKER_MODULES;
     if (runBackend.runnerUrl) env.FIRECRACKER_RUNNER_URL = runBackend.runnerUrl;
     if (runBackend.runnerToken) env.FIRECRACKER_RUNNER_TOKEN = runBackend.runnerToken;

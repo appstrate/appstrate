@@ -762,7 +762,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
       mime: "text/html",
       size: 1234,
       sha256: "f".repeat(64),
-      // Version skew (issue #1177): an older runtime-pi image still emits the
+      // Version skew (issue #1177): an older runner still emits the
       // retired `presentation` field. Ingestion must accept the event and drop
       // the field, never fail on it.
       presentation: "primary",
@@ -827,7 +827,13 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
     const artifacts = {
       status: "partial",
       published: 2,
-      failed: [{ name: "outputs/big.csv", code: "file_too_large" }],
+      // Every failure code the runner's summary (`summarizeArtifacts`) produces.
+      failed: [
+        { name: "outputs/", code: "listing_truncated" },
+        { name: "outputs/", code: "unsafe_name" },
+        { name: "outputs/big.csv", code: "file_too_large" },
+        { name: "outputs/n201.txt", code: "file_limit" },
+      ],
     } satisfies RunArtifactsSummary;
     const res = await postFinalize(runId, {
       output: { ok: true },

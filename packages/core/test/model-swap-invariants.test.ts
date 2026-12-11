@@ -2,11 +2,8 @@
 
 /**
  * The shared alias-boundary predicates, in the always-on tier so a regression
- * fails every pre-merge run:
- *   - `checkAliasInvariants` — behind every surface that ACCEPTS an alias.
- *     Route-level coverage lives in the label-gated integration suite.
- *   - `isAliasInferenceCall` — behind the sidecar's narrowed `/llm/*` surface for
- *     a run that already HAS an alias.
+ * fails every pre-merge run: `checkAliasInvariants` is behind every surface that
+ * ACCEPTS an alias. Route-level coverage lives in the label-gated integration suite.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -15,7 +12,6 @@ import {
   checkAliasInvariants,
   isAliasBackingShape,
   isAliasClientShape,
-  isAliasInferenceCall,
   projectAliasUpstreamStatus,
   ALIAS_CLIENT_API_SHAPE,
   ALIAS_COLLAPSED_TRANSIENT_UPSTREAM_STATUS,
@@ -70,53 +66,6 @@ describe("checkAliasInvariants", () => {
 });
 
 /**
- * `isAliasInferenceCall` — the allowlist the sidecar narrows an ALIASED run's
- * `/llm/*` surface to. The container speaks one dialect (pinned at sidecar boot),
- * so the surface is one method on one path; anything else re-opens the
- * passthrough, and a wrong path breaks every aliased run.
- */
-describe("isAliasInferenceCall", () => {
-  it("accepts the one inference call an aliased container makes", () => {
-    expect(isAliasInferenceCall("POST", "/messages")).toBe(true);
-  });
-
-  it("accepts a lower-cased method (HTTP does not fix the casing a client sends)", () => {
-    expect(isAliasInferenceCall("post", "/messages")).toBe(true);
-  });
-
-  it("refuses the vendor catalogue read that motivated the allowlist", () => {
-    expect(isAliasInferenceCall("GET", "/v1/models")).toBe(false);
-    expect(isAliasInferenceCall("POST", "/v1/models")).toBe(false);
-  });
-
-  it("refuses every other vendor inference path", () => {
-    for (const path of [
-      "/v1/messages",
-      "/chat/completions",
-      "/v1/chat/completions",
-      "/responses",
-      "/codex/responses",
-    ]) {
-      expect(isAliasInferenceCall("POST", path)).toBe(false);
-    }
-  });
-
-  it("matches the path exactly — no prefix, suffix or trailing-slash slack", () => {
-    expect(isAliasInferenceCall("POST", "/messages/")).toBe(false);
-    expect(isAliasInferenceCall("POST", "/messages/extra")).toBe(false);
-    expect(isAliasInferenceCall("POST", "messages")).toBe(false);
-    expect(isAliasInferenceCall("POST", "/v1/messages")).toBe(false);
-    expect(isAliasInferenceCall("POST", "/Messages")).toBe(false);
-  });
-
-  it("refuses every non-POST method, including on the right path", () => {
-    for (const method of ["GET", "HEAD", "PUT", "DELETE", "PATCH", "OPTIONS"]) {
-      expect(isAliasInferenceCall(method, "/messages")).toBe(false);
-    }
-  });
-});
-
-/**
  * The status projection answers TWO questions per status, and an earlier draft
  * traded one for the other in each direction:
  *
@@ -124,15 +73,17 @@ describe("isAliasInferenceCall", () => {
  *   - if not, what does the collapsed number MEAN to pi-ai's retry classifier?
  *     (RETRYABILITY — `RETRYABLE_PROVIDER_ERROR_PATTERN` matches the literal
  *     `"502"`, so collapsing everything to 502 makes permanent failures
- *     retryable, and the container burns its whole budget on a request that
- *     can never succeed.)
+ *     retryable, and the run's model loop burns its whole retry budget on a
+ *     request that can never succeed.)
  *
  * Two collapse targets exist for exactly that reason:
  * {@link ALIAS_COLLAPSED_TERMINAL_UPSTREAM_STATUS} (400) for a 4xx and
  * {@link ALIAS_COLLAPSED_TRANSIENT_UPSTREAM_STATUS} (502) for anything else.
  * The retryability half is asserted against pi-ai's REAL classifier in
- * `runtime-pi/sidecar/test/pi-messages-backend.test.ts`; what is checked here
- * is the projection's own algebra.
+ * `packages/runner-pi/test/model-error-divergence.test.ts` ("both classifiers
+ * agree on every forwardable alias status", the two collapse targets
+ * included); core cannot import the SDK. What is checked here is the
+ * projection's own algebra.
  */
 describe("projectAliasUpstreamStatus", () => {
   /**
@@ -242,7 +193,7 @@ describe("projectAliasUpstreamStatus", () => {
  * `syntheticAliasClassifierMessage` takes no `ModelSwap` (nothing to
  * interpolate), and the alias rides `error.model` in the wire body. The pi-ai
  * half is asserted against the real SDK in
- * `runtime-pi/sidecar/test/pi-messages-backend.test.ts`; this file owns the
+ * `packages/runner-pi/test/model-error-divergence.test.ts`; this file owns the
  * half whose classifier lives in this package.
  */
 describe("alias error text stays out of every classifier's reach", () => {

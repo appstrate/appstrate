@@ -1,0 +1,23 @@
+{
+  "name": "appstrate-sidecar",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@appstrate/afps-runtime": "workspace:*",
+    "@appstrate/afps-shared": "workspace:*",
+    "@appstrate/connect": "workspace:*",
+    "@appstrate/core": "workspace:*",
+    "@appstrate/mcp-transport": "workspace:*",
+    "@appstrate/runner-pi": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "fflate": "^0.8.3",
+    "hono": "^4.13.23"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "1.8.0"
+  }
+}

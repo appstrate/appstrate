@@ -2,9 +2,8 @@
 // Copyright 2026 Appstrate
 
 /**
- * Adapters shared by every Pi tool that forwards to an MCP server: the
- * runtime container's integration tools (`runtime-pi/mcp/direct.ts`) and the
- * CLI's remote MCP tools.
+ * Adapters for a Pi tool that forwards to an MCP server: the CLI's remote MCP
+ * tools.
  */
 
 import { assistantVisibleMcpResult } from "@appstrate/core/mcp-result";

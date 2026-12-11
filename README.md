@@ -206,7 +206,7 @@ appstrate/
 │
 ├── system-packages/           # System package `.afps` archives — integrations (a local integration carries its MCP server), loaded at boot
 │
-├── runtime-pi/               # Docker image: Pi Coding Agent SDK
+├── sandbox/               # Docker image: Pi Coding Agent SDK
 │   ├── entrypoint.ts         # SDK session → HMAC-signed CloudEvents to platform sink
 │   ├── runners/              # Per-runtime MCP runner images (node, bun, python, uv, binary)
 │   └── sidecar/server.ts     # Credential-isolating MCP server — every tool of the run's integrations as {ns}__{tool}, incl. per-integration {ns}__api_call (+ optional {ns}__api_upload)
@@ -261,7 +261,7 @@ Agents inside the sandboxed container interact with the platform exclusively thr
 
 The runner itself registers the harness tools: `output` when the agent declares an `output.schema`, and `publish_file` on every platform run.
 
-The agent's primary completions are served by the sidecar's `/llm/*` HTTP passthrough route the Pi SDK calls natively; sub-agent flows are handled by spawning a separate run via the platform API. See `packages/mcp-transport/README.md` and `runtime-pi/sidecar/README.md`.
+The agent's primary completions are served by the sidecar's `/llm/*` HTTP passthrough route the Pi SDK calls natively; sub-agent flows are handled by spawning a separate run via the platform API. See `packages/mcp-transport/README.md` and `sandbox/sidecar/README.md`.
 
 ### API Documentation
 
@@ -334,7 +334,7 @@ bun run db:generate      # Generate Drizzle migrations from schema changes
 bun run db:migrate       # Apply migrations manually (boot applies them automatically)
 bun run build            # Build everything (turbo)
 bun run build-runtime    # Rebuild the runtime image PAIR — appstrate-pi + appstrate-sidecar
-                         # (only if you modify runtime-pi/; the two are a version contract
+                         # (only if you modify sandbox/; the two are a version contract
                          #  and are never built one at a time)
 ```
 
@@ -344,7 +344,7 @@ bun run build-runtime    # Rebuild the runtime image PAIR — appstrate-pi + app
 bun test                          # All tests, all packages — requires Docker
 bun test apps/api/test/unit/      # API unit tests only (fast, no DB)
 bun test apps/api/test/           # API unit + integration
-bun test runtime-pi/              # Runtime + sidecar tests
+bun test sandbox/              # Runtime + sidecar tests
 ```
 
 Test infrastructure (PostgreSQL, Redis, MinIO, DinD) is started automatically by the preload script on first run. Framework: `bun:test`. See `AGENTS.md` Testing section for conventions and patterns.

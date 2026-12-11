@@ -2,7 +2,7 @@
 
 /**
  * Unit tests for spawnCollect, the shared subprocess collector behind the
- * process/firecracker orchestrators and the firecracker host-net executor.
+ * firecracker engine and its host-net executor.
  * Covers the normal collect path and the timeoutMs guard (B3): a wedged
  * privileged host op must be SIGKILLed and reported loudly instead of
  * hanging destroyVm/shutdown forever.

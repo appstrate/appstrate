@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect, beforeEach, afterAll } from "bun:test";
+import { describe, it, expect, beforeEach, afterAll, afterEach } from "bun:test";
 import {
   _resetRunLimitsForTesting,
   _setRunLimitsForTesting,
@@ -18,6 +18,11 @@ import {
   type AgentResourcePolicy,
 } from "../../src/services/run-limits.ts";
 import { RUN_SIZES } from "@appstrate/db/schema";
+import {
+  _setSystemPackagesForTesting,
+  type SystemPackageEntry,
+} from "../../src/services/system-packages.ts";
+import { runnerGrants } from "../../src/services/runner-grants.ts";
 
 describe("run-limits registry", () => {
   beforeEach(() => {
@@ -208,7 +213,7 @@ describe("resolveAgentResources", () => {
   it("also clamps CPU to a backend-specific maximum", () => {
     const resolved = resolveAgentResources("xl", generousPolicy, {
       semantics: "sizing",
-      maxAgentCpu: 3,
+      maxCpu: 3,
       writableRootTmpfsPercent: 50,
     });
     expect(resolved.effective).toEqual({ memoryMb: 8192, cpu: 3 });
@@ -263,7 +268,7 @@ describe("describeRunSizes", () => {
     expect(describeRunSizes(undefined, { max_run_size: "s" }).default_size).toBe("s");
   });
 
-  it("is applied only when the backend declares agent resource semantics", () => {
+  it("is applied only when the sandbox backend declares resource semantics", () => {
     expect(describeRunSizes(undefined, { max_run_size: "m" }).applied).toBe(false);
     expect(describeRunSizes({ semantics: "limits" }, { max_run_size: "m" }).applied).toBe(true);
   });
@@ -276,10 +281,7 @@ describe("describeRunSizes", () => {
   });
 
   it("lists the CPU a run gets on a backend with a lower CPU ceiling", () => {
-    const described = describeRunSizes(
-      { semantics: "sizing", maxAgentCpu: 3 },
-      { max_run_size: "xl" },
-    );
+    const described = describeRunSizes({ semantics: "sizing", maxCpu: 3 }, { max_run_size: "xl" });
     expect(described.sizes.map((s) => s.cpu)).toEqual([1, 2, 2, 3]);
   });
 });
@@ -313,12 +315,50 @@ describe("effectiveRunSize", () => {
 });
 
 describe("runIsSized", () => {
-  it("is sized when a declared integration has a local source", () => {
-    expect(runIsSized(["remote", "local"])).toBe(true);
+  const SYSTEM_ID = "@appstrate/sandbox";
+  let restoreRegistry: () => void;
+  beforeEach(() => {
+    restoreRegistry = _setSystemPackagesForTesting(
+      new Map([[SYSTEM_ID, { packageId: SYSTEM_ID } as SystemPackageEntry]]),
+    );
+  });
+  afterEach(() => restoreRegistry());
+
+  const runner = (runner: Record<string, unknown>) => ({
+    source: { kind: "local" },
+    _meta: { "dev.appstrate/runner": runner },
   });
 
-  it("is not sized with remote integrations, integrations without a server, or none", () => {
-    expect(runIsSized(["remote", "none", undefined])).toBe(false);
+  it("is sized when a system integration declares a sized runner", () => {
+    expect(
+      runIsSized([
+        ["@acme/remote", { source: { kind: "remote" } }],
+        [SYSTEM_ID, runner({ sized: true })],
+      ]),
+    ).toBe(true);
+  });
+
+  it("grants a system package's runner both the run size and the proxy network it asks for", () => {
+    expect(runnerGrants(SYSTEM_ID, runner({ sized: true, network: "proxy" }))).toEqual({
+      sized: true,
+      proxyNetwork: true,
+    });
+  });
+
+  it("grants an organization package's runner neither, whatever its stored manifest asks", () => {
+    expect(runnerGrants("@acme/box", runner({ sized: true, network: "proxy" }))).toEqual({
+      sized: false,
+      proxyNetwork: false,
+    });
+  });
+
+  it("is not sized by an organization package whose stored manifest declares a sized runner", () => {
+    expect(runIsSized([["@acme/box", runner({ sized: true })]])).toBe(false);
+  });
+
+  it("is not sized by a local integration whose runner asks for no size", () => {
+    expect(runIsSized([[SYSTEM_ID, runner({ network: "proxy" })]])).toBe(false);
+    expect(runIsSized([[SYSTEM_ID, runner({ sized: "yes" })]])).toBe(false);
     expect(runIsSized([])).toBe(false);
   });
 });

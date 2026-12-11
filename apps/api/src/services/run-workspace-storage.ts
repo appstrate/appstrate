@@ -1,29 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Per-run workspace provisioning storage.
+ * Per-run input-file storage.
  *
- * The agent container self-provisions its workspace at startup. Two payloads,
- * delivered separately by nature:
- *
- *   - **Bundle** (`agent-package.afps` = manifest + prompt + skills): small and
- *     constant. Stored verbatim, fetched via `GET /api/runs/:id/workspace`,
- *     and written straight to the workspace root.
- *   - **Input files** (user uploads): large and variable. Each is stored as
- *     its own object and fetched via `GET /api/runs/:id/files/:name`,
- *     enumerated through the manifest at `GET /api/runs/:id/files`. The
- *     agent streams each straight to `files/<name>` on disk, so it never
- *     buffers the whole payload — bounding agent memory regardless of upload
- *     size.
- *
- * Routing delivery through a platform fetch (rather than seeding a shared run
- * volume) makes the workspace volume pure agent-local scratch, so its backing
- * (disk or tmpfs) is a free performance choice — a tmpfs-backed `local` volume
- * is NOT shared between the seed helper and the agent.
+ * A run's input files (user uploads) are streamed in during upload-consume,
+ * each as its own object keyed by its workspace name, so neither the platform
+ * nor the sandbox buffers a whole file. The hosted loop places them into the
+ * run's sandbox workspace and serves their text to `read_resource`, both
+ * through {@link downloadRunFileStream}.
  *
  * Everything for a run is keyed under its runId and deleted through the
- * transactional outbox on teardown. The manifest doubles as the deletion
- * index, so cleanup needs no storage `list` primitive.
+ * transactional outbox on teardown. The files manifest is the deletion index,
+ * so cleanup needs no storage `list` primitive.
  */
 
 import * as storage from "@appstrate/db/storage";
@@ -34,26 +22,21 @@ import { assertUniqueWorkspaceNames } from "./run-file-naming.ts";
 import { enqueueStorageDeletion, type StorageDeletionJobInput } from "./storage-deletion.ts";
 import {
   RUN_WORKSPACE_BUCKET,
-  runWorkspaceBundleKey,
   runWorkspaceFileKey,
   runWorkspaceManifestKey,
-  parseRunFilesManifest,
   type RunFileMeta,
   type RunFilesManifest,
 } from "./run-workspace-manifest.ts";
 
 /**
- * The deletion-outbox jobs that purge every object of a run's workspace: the
- * bundle plus the manifest, which the worker expands into the run's file
- * objects. Two bounded rows per run, no storage I/O — so ANY caller (run
- * finalize, org/space cascade) can enqueue them inside the very
- * transaction that makes the run's deletion durable.
+ * The deletion-outbox job that purges every object of a run's workspace: the
+ * manifest, which the worker expands into the run's file objects. One bounded
+ * row per run, no storage I/O — so ANY caller (run finalize, org/space
+ * cascade) can enqueue it inside the very transaction that makes the run's
+ * deletion durable.
  */
 export function runWorkspaceDeletionJobs(runId: string, reason: string): StorageDeletionJobInput[] {
-  return [
-    { bucket: RUN_WORKSPACE_BUCKET, storageKey: runWorkspaceBundleKey(runId), reason },
-    { bucket: RUN_WORKSPACE_BUCKET, storageKey: runWorkspaceManifestKey(runId), reason },
-  ];
+  return [{ bucket: RUN_WORKSPACE_BUCKET, storageKey: runWorkspaceManifestKey(runId), reason }];
 }
 
 /**
@@ -62,8 +45,7 @@ export function runWorkspaceDeletionJobs(runId: string, reason: string): Storage
  * being buffered in API memory — the platform never holds the whole file.
  *
  * Files are streamed in during upload-consume (before the run launches),
- * not packaged with the bundle, so the manifest is written separately once all
- * files have streamed (see {@link writeRunFilesManifest}).
+ * so the manifest is written separately once all files have streamed (see {@link writeRunFilesManifest}).
  */
 export function streamRunFile(
   runId: string,
@@ -74,11 +56,11 @@ export function streamRunFile(
 }
 
 /**
- * Write the files manifest the agent uses to enumerate + fetch its inputs.
- * Called once, after every file for the run has been streamed in. Asserts
- * the workspace names are unique before persisting — the manifest doubles as
- * the container provisioning index, and a duplicate would silently overwrite a
- * file on disk (400 `duplicate_file_name`).
+ * Write the files manifest, the run's deletion index. Called once, after every
+ * file for the run has been streamed in. Asserts the workspace names are unique
+ * before persisting: a run's input files are keyed by workspace name in
+ * storage and in the sandbox workspace, so a duplicate would silently overwrite
+ * one file with another (400 `duplicate_file_name`).
  */
 export function writeRunFilesManifest(runId: string, files: RunFileMeta[]): Promise<string> {
   assertUniqueWorkspaceNames(files.map((d) => d.workspace_name));
@@ -88,39 +70,6 @@ export function writeRunFilesManifest(runId: string, files: RunFileMeta[]): Prom
     runWorkspaceManifestKey(runId),
     new TextEncoder().encode(JSON.stringify(manifest)),
   );
-}
-
-/**
- * Upload the run's AFPS bundle (`agent-package.afps` = manifest + prompt +
- * skills). Small and constant — stored verbatim; the agent writes it straight
- * to its workspace root. Input files are streamed separately during
- * upload-consume. No-op when the run has no package.
- */
-export async function uploadRunBundle(
-  runId: string,
-  bundle: Buffer | Uint8Array | undefined,
-): Promise<void> {
-  if (!bundle) return;
-  await storage.uploadFile(RUN_WORKSPACE_BUCKET, runWorkspaceBundleKey(runId), bundle);
-}
-
-/** Fetch the run's bundle (`agent-package.afps` bytes). Returns null when none. */
-export async function downloadRunWorkspace(runId: string): Promise<Buffer | null> {
-  const data = await storage.downloadFile(RUN_WORKSPACE_BUCKET, runWorkspaceBundleKey(runId));
-  return data ? Buffer.from(data) : null;
-}
-
-/**
- * Fetch + validate the run's files manifest. Returns null when the run has
- * none. Parsing goes through the ONE strict reader shared with the deletion
- * worker, so a corrupted manifest is rejected here instead of being served to
- * the container as-is.
- */
-export async function downloadRunFilesManifest(runId: string): Promise<RunFilesManifest | null> {
-  const key = runWorkspaceManifestKey(runId);
-  const data = await storage.downloadFile(RUN_WORKSPACE_BUCKET, key);
-  if (!data) return null;
-  return parseRunFilesManifest(data, key);
 }
 
 /** Stream a single run file. Returns null when absent. */
@@ -133,7 +82,7 @@ export function downloadRunFileStream(
 
 /**
  * Roll back files streamed in during upload-consume when a run aborts
- * before its row + bundle exist (e.g. a size/MIME mismatch or input-validation
+ * before its row exists (e.g. a size/MIME mismatch or input-validation
  * failure mid-trigger). The manifest is not yet the deletion index at this
  * stage — it may be absent or partial — so the caller passes the doc names it
  * attempted.
@@ -166,10 +115,10 @@ export async function deleteRunFiles(runId: string, names: string[]): Promise<vo
 }
 
 /**
- * Delete all of a run's workspace storage — bundle, files, and manifest.
+ * Delete all of a run's workspace storage — files and manifest.
  * Never throws (best-effort caller contract).
  *
- * NO storage read happens here. The two keys are enqueued unconditionally and
+ * NO storage read happens here. The manifest key is enqueued unconditionally and
  * the WORKER expands the manifest into the run's file objects (with retry,
  * backoff and dead-letter visibility). Reading the manifest first — to derive
  * the file keys eagerly — made a transient storage failure (S3 503, MinIO

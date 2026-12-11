@@ -22,10 +22,8 @@ import { seedSpace, seedSpaceMember, seedSpaceRole } from "../../helpers/seed.ts
 import { parseRequestInput, isStrippedInlineMarker } from "../../../src/services/input-parser.ts";
 import { createFileFromUpload, createFileFromStream } from "../../../src/services/files.ts";
 import { _resetCacheForTesting } from "@appstrate/env";
-import {
-  downloadRunFileStream,
-  downloadRunFilesManifest,
-} from "../../../src/services/run-workspace-storage.ts";
+import { downloadRunFileStream } from "../../../src/services/run-workspace-storage.ts";
+import { readRunFilesManifest } from "../../helpers/files.ts";
 import { processStorageDeletionJobs } from "../../../src/services/storage-deletion.ts";
 import { uploadFile as storagePut, fileExists as storageExists } from "@appstrate/db/storage";
 import { ApiError } from "../../../src/lib/errors.ts";
@@ -162,7 +160,7 @@ describe("parseRequestInput — streamed file consume", () => {
     expect(new Uint8Array(await new Response(docStream!).arrayBuffer())).toEqual(
       new Uint8Array(PDF_BYTES),
     );
-    const manifest = await downloadRunFilesManifest(runId);
+    const manifest = await readRunFilesManifest(runId);
     expect(manifest?.files).toEqual([
       { name: "file.pdf", workspace_name: "file.pdf", size: PDF_BYTES.length },
     ]);
@@ -190,7 +188,7 @@ describe("parseRequestInput — streamed file consume", () => {
     // purges any streamed file + manifest (no orphaned object).
     await processStorageDeletionJobs();
     expect(await downloadRunFileStream(runId, "file.pdf")).toBeNull();
-    expect(await downloadRunFilesManifest(runId)).toBeNull();
+    expect(await readRunFilesManifest(runId)).toBeNull();
     // Claim released so the client can re-upload + retry.
     const [row] = await db.select().from(uploads).where(eq(uploads.id, id)).limit(1);
     expect(row?.consumedAt).toBeNull();
@@ -215,7 +213,7 @@ describe("parseRequestInput — streamed file consume", () => {
     // (the rollback purge runs through the deletion outbox).
     await processStorageDeletionJobs();
     expect(await downloadRunFileStream(runId, "file.pdf")).toBeNull();
-    expect(await downloadRunFilesManifest(runId)).toBeNull();
+    expect(await readRunFilesManifest(runId)).toBeNull();
     const [row] = await db.select().from(uploads).where(eq(uploads.id, id)).limit(1);
     expect(row?.consumedAt).toBeNull();
   });
@@ -248,7 +246,7 @@ describe("parseRequestInput — streamed file consume", () => {
     // Rollback purge runs through the deletion outbox — drain it, then gone.
     await processStorageDeletionJobs();
     expect(await downloadRunFileStream(runId, "file.pdf")).toBeNull();
-    expect(await downloadRunFilesManifest(runId)).toBeNull();
+    expect(await readRunFilesManifest(runId)).toBeNull();
   });
 });
 
@@ -751,7 +749,7 @@ describe("parseRequestInput — colliding file names (workspace-name hardening)"
 
     // The manifest served to the container carries three UNIQUE workspace names,
     // display names preserved — no silent overwrite.
-    const manifest = await downloadRunFilesManifest(runId);
+    const manifest = await readRunFilesManifest(runId);
     expect(manifest?.files).toHaveLength(3);
     expect(manifest!.files.map((d) => d.name)).toEqual(["report.pdf", "report.pdf", "report.pdf"]);
     const workspaceNames = manifest!.files.map((d) => d.workspace_name);

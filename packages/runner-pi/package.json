@@ -45,8 +45,7 @@
     "./pi-model": "./src/pi-model.ts",
     "./pi-reasoning-off": "./src/pi-reasoning-off.ts",
     "./provider-map": "./src/provider-map.ts",
-    "./read-resource-tool": "./src/read-resource-tool.ts",
-    "./secret-env": "./src/secret-env.ts"
+    "./read-resource-tool": "./src/read-resource-tool.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

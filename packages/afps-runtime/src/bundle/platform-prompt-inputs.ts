@@ -30,7 +30,7 @@ import type {
   PlatformPromptOptions,
   PlatformPromptSchema,
 } from "./platform-prompt.ts";
-import { PI_INTEGRATIONS_DIR } from "./workspace-layout.ts";
+import { PI_INTEGRATIONS_DIR, PI_SKILLS_DIR } from "./workspace-layout.ts";
 import { integrationDocUri, skillsFromBundle } from "./bundle-resources.ts";
 import { readIntegrationRefs } from "../resolvers/integration-api-call.ts";
 import { resolvePackageRef } from "../resolvers/bundle-adapter.ts";
@@ -113,7 +113,7 @@ export function integrationsFromBundle(
 }
 
 export type BuildPlatformPromptInputsOverrides = Partial<
-  Omit<PlatformPromptOptions, "context" | "integrations" | "noSandbox">
+  Omit<PlatformPromptOptions, "context" | "integrations" | "noSandbox" | "sandbox">
 > & {
   /**
    * Ids of the integrations this run actually starts. The catalog lists
@@ -126,6 +126,13 @@ export type BuildPlatformPromptInputsOverrides = Partial<
    * located by their URI (`bundle-resources.ts`).
    */
   noSandboxReadTool?: string;
+  /**
+   * The run's workspace is a sandbox the loop reaches through its tools, and
+   * this tool reads one of its files: the prompt takes its sandbox form, with
+   * the bundle's skills and integration docs located by their path in the
+   * workspace, where the run places them. Exclusive with `noSandboxReadTool`.
+   */
+  sandboxReadTool?: string;
 };
 
 /**
@@ -150,7 +157,13 @@ export function buildPlatformPromptInputs(
   const root = bundle.packages.get(bundle.root);
   const rootManifest = root?.manifest as Record<string, unknown> | undefined;
 
-  const { availableIntegrationIds, noSandboxReadTool, ...promptOverrides } = overrides;
+  const { availableIntegrationIds, noSandboxReadTool, sandboxReadTool, ...promptOverrides } =
+    overrides;
+  if (noSandboxReadTool !== undefined && sandboxReadTool !== undefined) {
+    throw new Error(
+      "buildPlatformPromptInputs: `noSandboxReadTool` and `sandboxReadTool` are exclusive",
+    );
+  }
   const available = new Set(availableIntegrationIds ?? []);
 
   const inputSchema = asPromptSchema(readInputSchema(rootManifest));
@@ -168,6 +181,14 @@ export function buildPlatformPromptInputs(
     ).filter((integ) => available.has(integ.id)),
     ...(noSandboxReadTool !== undefined
       ? { noSandbox: { readTool: noSandboxReadTool, skills: skillsFromBundle(bundle) } }
+      : {}),
+    ...(sandboxReadTool !== undefined
+      ? {
+          sandbox: {
+            readTool: sandboxReadTool,
+            skills: skillsFromBundle(bundle, (id, file) => `${PI_SKILLS_DIR}/${id}/${file}`),
+          },
+        }
       : {}),
     ...(inputSchema ? { inputSchema } : {}),
     ...(outputSchema ? { outputSchema } : {}),

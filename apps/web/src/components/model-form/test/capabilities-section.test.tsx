@@ -90,7 +90,8 @@ describe("CapabilitiesSection — on", () => {
   });
 
   it("suggests the runtime's own fallbacks as the placeholders", () => {
-    // `runtime-pi/env.ts` — 128k context, 16k output. The old 200000 hint
+    // `DEFAULT_CONTEXT_WINDOW` / `DEFAULT_MAX_TOKENS` (`@appstrate/core/token-budget`) — 128k
+    // context, 16k output. The old 200000 hint
     // described no default the platform actually applies.
     expect(html).toContain('placeholder="128000"');
     expect(html).toContain('placeholder="16384"');

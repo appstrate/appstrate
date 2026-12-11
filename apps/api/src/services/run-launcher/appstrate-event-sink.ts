@@ -71,7 +71,7 @@ export async function persistRunEvent(
     }
 
     case FILE_PUBLISHED_EVENT_TYPE: {
-      // The `files` row already exists (POST /api/runs/:id/files); this event
+      // The `files` row already exists (`storeRunFile`); this event
       // only persists a run_log so the file streams over the run_log SSE. The
       // tag comes from `PUBLISHED_FILE_LOG_EVENT` (`@appstrate/core/file-uri`),
       // which is also what the readers' membership set is built from — writing

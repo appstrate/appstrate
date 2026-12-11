@@ -379,7 +379,6 @@ const TERMINAL_CATCH_ALLS: ReadonlyArray<{ route: string; why: string }> = [
     route: "ALL /api/runs/:id/mcp",
     why: "405 `Allow: POST` for every verb the POST route leaves",
   },
-  { route: "ALL /internal/mcp", why: "405 `Allow: POST` for every verb the POST route leaves" },
   { route: "ALL /api/credential-proxy/proxy", why: "forwards the caller's method upstream" },
 ];
 
@@ -430,15 +429,6 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
   { path: "/api/runs/{id}/events", why: "runner ingestion — HMAC `verifyRunSignature`" },
   { path: "/api/runs/{id}/events/*", why: "runner ingestion — HMAC `verifyRunSignature`" },
   // NOT `/api/runs/{id}*`: `sink/extend` carries `agents:run`.
-  {
-    path: "/api/runs/{id}/files",
-    why: "runner I/O — HMAC `verifyRunSignature` / `verifyRunUploadSignature`",
-  },
-  {
-    path: "/api/runs/{id}/files/*",
-    why: "runner I/O — HMAC `verifyRunSignature` / `verifyRunUploadSignature`",
-  },
-  { path: "/api/runs/{id}/workspace", why: "runner input — HMAC `verifyRunSignature`" },
   { path: "/api/oauth/logout", why: "ends the session its own cookie names" },
   { path: "/api/uploads/_content", why: "HMAC upload sink — skips the auth pipeline outright" },
   // Only with `@appstrate/module-billing` loaded (Postgres tiers): see PRESENT_ONLY_WITH_EE.

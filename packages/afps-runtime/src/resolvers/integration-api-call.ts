@@ -8,10 +8,10 @@
  * vendor extension — backed by an auth whose `delivery.http` describes how to
  * inject the credential — exposes a generic credential-injecting HTTP tool per
  * opted-in auth (orthogonal to `source.kind`). On the
- * platform this surfaces as the sidecar's `{ns}__api_call` MCP tool
- * (`runtime-pi/sidecar/mcp.ts` + `api-call-credentials.ts`). This module is
- * the portable equivalent that the standalone `appstrate run` CLI uses to
- * inject credentials locally — no sidecar, no container.
+ * platform this surfaces as the `{ns}__api_call` tool a run's loop serves
+ * in-process (`apps/api/src/services/run-loop/tool-sources/api-source.ts`).
+ * This module is the portable equivalent that the standalone `appstrate run`
+ * CLI uses to inject credentials locally.
  *
  * The reusable HTTP core lives in {@link makeApiCallTool} / {@link ApiCallFn}
  * (body streaming, `authorized_uris` matching, response serialisation), and

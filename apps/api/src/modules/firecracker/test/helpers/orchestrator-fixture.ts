@@ -4,8 +4,13 @@
  * Shared no-KVM fixture for the FirecrackerOrchestrator unit tests: the env
  * save/restore hooks, a ready (initialization-gate-bypassed) orchestrator
  * factory, and the Reflect accessors into the orchestrator's private state.
- * Extracted from firecracker-orchestrator / -lifecycle / boundary-idempotency
- * / console-archive, which each rebuilt these inline.
+ * Shared by firecracker-orchestrator / -lifecycle / sandbox-idempotency /
+ * console-archive.
+ *
+ * The real `boot` needs Linux, KVM and mkfs, so tests that only need a
+ * sandbox's host resources (run dir, subnet index, TAP, state file, `vms`
+ * record) go through {@link allocateSandbox}, which runs the engine's own
+ * `allocate` and stops before any VMM is spawned.
  */
 
 import { afterAll, afterEach, beforeEach } from "bun:test";
@@ -15,6 +20,7 @@ import { join } from "node:path";
 import { _resetFirecrackerEnvCacheForTesting as _resetCacheForTesting } from "../../runner/host-env.ts";
 import { FirecrackerOrchestrator, type FirecrackerOrchestratorDeps } from "../../orchestrator.ts";
 import type { HostExec } from "../../host-net.ts";
+import type { SandboxStartSpec } from "@appstrate/core/platform-types";
 
 /**
  * Registers the direct-spawn env fixture at module scope: a fresh
@@ -22,7 +28,7 @@ import type { HostExec } from "../../host-net.ts";
  * save/restore in afterAll. `onDataDir` receives the fresh data dir each
  * `beforeEach` for tests that reference it directly.
  *
- * Direct-spawn is the contract these files pin; jail-mode boundary shapes
+ * Direct-spawn is the contract these files pin; jail-mode sandbox shapes
  * have their own (short-data-dir) coverage in firecracker-orchestrator.test.ts.
  */
 export function installFirecrackerDataDir(
@@ -64,10 +70,8 @@ export function readyOrchestrator(
   deps: Omit<FirecrackerOrchestratorDeps, "hostExec"> = {},
 ): FirecrackerOrchestrator {
   // `sigtermGraceSeconds: 0` by default — a unit test must never wait out the
-  // real 5-second SIGTERM grace. The stop paths used to take it as a call
-  // argument, so each test passed its own 0; now that it is a construction-time
-  // seam, the fixture owns the default and a test that forgets it can no longer
-  // blow bun's 5s per-test timeout. Pass an explicit value to exercise the wait.
+  // real SIGTERM grace, or blow bun's 5s per-test timeout. Pass an explicit
+  // value to exercise the wait.
   const orch = new FirecrackerOrchestrator({ sigtermGraceSeconds: 0, hostExec: exec, ...deps });
   Reflect.set(orch, "initialized", true);
   return orch;
@@ -82,19 +86,37 @@ export function reservedIndexes(orch: FirecrackerOrchestrator): Set<number> {
   return Reflect.get(allocator, "inUse") as Set<number>;
 }
 
-/** The orchestrator's private per-run record map, via the Reflect precedent. */
+/** The orchestrator's private per-sandbox record map, via the Reflect precedent. */
 export function vmsOf<T = unknown>(orch: FirecrackerOrchestrator): Map<string, T> {
   return Reflect.get(orch, "vms") as Map<string, T>;
-}
-
-/** A single private VmRecord by runId (throws if absent). */
-export function getVm<T = unknown>(orch: FirecrackerOrchestrator, runId: string): T {
-  const vm = vmsOf<T>(orch).get(runId);
-  if (!vm) throw new Error(`no VmRecord for ${runId}`);
-  return vm;
 }
 
 /** Live VM count (size of the private record map). */
 export function vmCount(orch: FirecrackerOrchestrator): number {
   return vmsOf(orch).size;
+}
+
+/**
+ * Runs the engine's private `allocate(id)` — the id and admission guards, run
+ * dir, subnet index, TAP and pre-spawn state file — and returns the resulting
+ * private VmRecord (`proc: null`: nothing booted). `startSandbox` is
+ * `allocate` followed by `boot`; this is the part that needs no KVM.
+ */
+export async function allocateSandbox<T = unknown>(
+  orch: FirecrackerOrchestrator,
+  id: string,
+): Promise<T> {
+  const allocate = Reflect.get(orch, "allocate") as (this: unknown, id: string) => Promise<T>;
+  return allocate.call(orch, id);
+}
+
+/** The smallest valid start spec for `id` — enough to reach the engine's guards. */
+export function minimalStartSpec(id: string): SandboxStartSpec {
+  return {
+    id,
+    sidecar: { runToken: "t" } as never,
+    workspace: false,
+    resources: null,
+    maxLifetimeSeconds: 60,
+  };
 }

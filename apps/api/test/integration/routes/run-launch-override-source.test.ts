@@ -31,9 +31,8 @@ import { activatePackage, deactivatePackage } from "../../../src/services/space-
 import { setBlockUserConnections } from "../../../src/services/integration-pins-service.ts";
 import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/run-and-wait-client";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
+import { useFakeSandboxBackend, type FakeSandbox } from "../../helpers/fake-sandbox.ts";
 import {
-  createFakeOrchestrator,
   seedConnectionTestIntegration,
   seedDefaultOrgModel,
   seedIntegrationConnection,
@@ -41,6 +40,9 @@ import {
 } from "../../helpers/run-connection-fixtures.ts";
 
 const app = getTestApp();
+
+/** The instance's sandbox backend for these launches: their agents declare a local integration. */
+let fakeSandbox: FakeSandbox | undefined;
 
 const AGENT = "@launchorg/agent";
 const INTEGRATION = "@launchorg/svc";
@@ -74,11 +76,11 @@ describe("launch override — the bound set names the launch it came from", () =
   let other: string;
 
   beforeAll(() => {
-    _setOrchestratorForTesting(createFakeOrchestrator());
+    fakeSandbox = useFakeSandboxBackend();
   });
 
   afterAll(() => {
-    _setOrchestratorForTesting(null);
+    fakeSandbox?.close();
   });
 
   beforeEach(async () => {

@@ -1,0 +1,149 @@
+# syntax=docker/dockerfile:1.20
+#
+# Appstrate Sidecar — the gateway of a run's sandbox: credential injection, integration runners,
+# workspace, egress.
+#
+# Build from the repo root so the sidecar's `@appstrate/connect` +
+# `@appstrate/afps-runtime` workspace deps resolve via the root bun.lock:
+#
+#   docker build \
+#     -t appstrate-sidecar \
+#     -f sandbox/sidecar/Dockerfile \
+#     .
+#
+# No `--platform` flag: build the HOST architecture — an emulated amd64
+# sidecar on an arm64 dev host is many times slower to start than a native
+# one, and its start sits on the run's boot critical path.
+# CI's release pipeline builds its own multi-arch images via buildx.
+#
+# Paths below are relative to the repo root.
+
+ARG BUN_IMAGE=oven/bun:1.4.2-alpine
+ARG RUNTIME_IMAGE=alpine:3.22.4
+
+# ── Stage 1 — compile to a single-file binary ─────────────────────
+FROM ${BUN_IMAGE} AS builder
+
+WORKDIR /build
+
+# Root manifest + lockfile + EVERY workspace manifest referenced by the
+# lockfile. `bun install --frozen-lockfile` walks the full graph, so any
+# workspace package depended on transitively (e.g. apps/api → @appstrate/
+# module-chat) must have its manifest on disk even when its sources aren't
+# pulled. The `--parents` glob copies all of them at their real paths, so a
+# newly added workspace package never breaks this build (no hand-maintained
+# list to forget to update).
+COPY package.json bun.lock ./
+COPY --parents */package.json */*/package.json ./
+
+# `--filter=appstrate-sidecar` restricts the install to the sidecar's
+# subgraph. Same root lockfile, subset of the workspace. `--frozen-lockfile`
+# fails the build when bun.lock is out of step with the manifests.
+#
+# No `--production`: it would gain nothing, since the runtime stage ships only
+# the compiled binary, never this node_modules. (It also freezes the lockfile
+# implicitly — on bun 1.4.2 a drifted manifest fails it with "lockfile had
+# changes, but lockfile is frozen".)
+RUN --mount=type=cache,target=/root/.bun/install/cache,sharing=locked \
+    bun install \
+        --frozen-lockfile \
+        --filter=appstrate-sidecar \
+        --no-progress
+
+# Workspace sources consumed at `bun build --compile` time:
+#   - @appstrate/connect/{integration-credentials,integration-mitm-planner,
+#       afps-delivery,proxy-ca-planner,connect}   credential payload, MITM plan + CA, delivery
+#   - @appstrate/afps-runtime/resolvers       credential delivery + body/timeout constants
+#   - @appstrate/afps-shared/authorized-uris  `authorized_uris` matcher + egress policy
+#   - @appstrate/mcp-transport                MCP adapter on the official SDK,
+#                                             used by mcp.ts to expose `tools/*`
+#   - @appstrate/core/{errors,ssrf}           getErrorMessage + isBlockedHost/Url
+#   - @appstrate/core/{url,log-line}          env.ts's URL check and logger.ts's
+#                                             pino-compatible line (import-free)
+#   - @appstrate/runner-pi/large-result       tool-output token budget, blob store
+#                                             and spill, shared with the platform's
+#                                             in-process loops (`src/large-result/`,
+#                                             under the directory copied below).
+COPY packages/connect/src        packages/connect/src
+COPY packages/afps-runtime/src   packages/afps-runtime/src
+COPY packages/afps-shared/src    packages/afps-shared/src
+COPY packages/mcp-transport/src  packages/mcp-transport/src
+COPY packages/core/src           packages/core/src
+COPY packages/runner-pi/src      packages/runner-pi/src
+
+# Sidecar sources. Glob is single-level (no recursion into `test/`),
+# so adding a new `.ts` file at `sandbox/sidecar/*.ts` is picked up
+# automatically — no Dockerfile edit required.
+COPY sandbox/sidecar/*.ts sandbox/sidecar/
+
+WORKDIR /build/sandbox/sidecar
+# `--define` is REQUIRED, not decoration. `bun build --compile` substitutes
+# `process.env.NODE_ENV` as a literal at BUNDLE time, so an `ENV NODE_ENV=` in
+# the runtime stage below is read by nothing — the value is already welded into
+# the binary. `token-budget.record()` guards its input validation with
+# `NODE_ENV !== "production"` precisely so a runtime misuse fails loudly in dev
+# and degrades to a silent no-op in production, where crashing a live run costs
+# more than a swallowed bad number. Without this flag the builder's ambient
+# (absent) NODE_ENV bakes in `"development"`, the guard is permanently true, and the
+# shipped sidecar THROWS on exactly the path documented as defensive.
+# Verified empirically: `bun build --compile` ignores runtime env (a binary
+# built with NODE_ENV unset prints "development", not `undefined`, and setting
+# NODE_ENV=production at run time does not change it); `--define` fixes it.
+RUN bun build --compile --minify server.ts \
+      --define 'process.env.NODE_ENV="production"' \
+      --outfile sidecar
+
+# ── Stage 2 — minimal runtime ─────────────────────────────────────
+FROM ${RUNTIME_IMAGE} AS runtime
+
+ARG BUILD_VERSION=unknown
+ARG BUILD_REVISION=unknown
+ARG BUILD_CREATED
+
+LABEL org.opencontainers.image.title="Appstrate Sidecar" \
+      org.opencontainers.image.description="Sandbox gateway: credential injection, integration runners, workspace, egress" \
+      org.opencontainers.image.source="https://github.com/appstrate/appstrate" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.vendor="Appstrate" \
+      org.opencontainers.image.version="${BUILD_VERSION}" \
+      org.opencontainers.image.revision="${BUILD_REVISION}" \
+      org.opencontainers.image.created="${BUILD_CREATED}"
+
+# Runtime dependencies:
+#   - libstdc++, libgcc  glibc-like symbols the Bun-compiled binary links against
+#   - ca-certificates    TLS trust store for outbound provider calls
+#   - docker-cli         used to spawn per-connection runner containers
+#                        (`appstrate-mcp-runner-{node,python,binary,bun,uv}`) when
+#                        a manifest declares `server.type: <runtime>`. The
+#                        sidecar shells out to `docker run -i ...` and pipes
+#                        stdio through to the runner; the runner image carries
+#                        the language interpreter, never the sidecar itself.
+#   - openssl            Mint the per-run CA + leaf certs for the
+#                        MITM HTTPS proxy that injects integration credentials
+#                        transparently on `delivery.http` auths. Without
+#                        openssl, sidecar falls back to env-delivery only and
+#                        in-run OAuth refresh is unavailable for those auths.
+# `wget` ships with busybox in Alpine → HEALTHCHECK adds no install cost.
+RUN apk add --no-cache libstdc++ libgcc ca-certificates docker-cli openssl
+
+COPY --from=builder --chmod=0555 /build/sandbox/sidecar/sidecar /usr/local/bin/sidecar
+
+# Belt-and-braces for any bundled dependency that reads NODE_ENV *dynamically*
+# (`process.env["NODE_ENV"]`, a destructure, an indirect lookup) — `--define`
+# rewrites the literal `process.env.NODE_ENV` textually and cannot reach those.
+# The sidecar's OWN reads are all static and were already substituted at bundle
+# time by the `--define` above, so this line does not serve them. It does not
+# serve subprocesses either: `docker` is a Go binary that ignores NODE_ENV and
+# passes its containers an explicit env map, and the process adapter spawns with
+# an explicit `env:` rather than inheriting. Cheap, and the only remaining hole
+# `--define` leaves open.
+ENV NODE_ENV=production
+
+USER nobody:nobody
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=10s --timeout=5s --start-period=5s --retries=3 \
+  CMD wget -q -O /dev/null http://127.0.0.1:8080/health || exit 1
+
+ENTRYPOINT ["/usr/local/bin/sidecar"]

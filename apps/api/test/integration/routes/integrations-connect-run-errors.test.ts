@@ -14,8 +14,8 @@
  * come out of the HTTP boundary with the right status, message — and, for the
  * hosted form, WITHOUT operator- or sidecar-internal detail.
  *
- * The real `createConnectRunExecutor()` runs: only the orchestrator singleton is
- * swapped for a fake that emits the sidecar's stdout sentinels verbatim.
+ * The real `createConnectRunExecutor()` runs: only the instance's sandbox backend is swapped for
+ * a fake whose sidecar answers the connect result verbatim.
  */
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { truncateAll } from "../../helpers/db.ts";
@@ -27,17 +27,8 @@ import {
   httpHeaderDelivery,
   connectToolBlock,
 } from "../../helpers/integration-manifests.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
-import {
-  registerOrchestrator,
-  _resetOrchestratorRegistryForTesting,
-} from "../../../src/services/orchestrator/registry.ts";
-import { _resetCacheForTesting } from "@appstrate/env";
-import type {
-  RunOrchestrator,
-  IsolationBoundary,
-  WorkloadHandle,
-} from "@appstrate/core/platform-types";
+import { startFakeSandbox, type FakeSandbox } from "../../helpers/fake-sandbox.ts";
+import { _setSandboxBackendForTesting } from "../../../src/services/orchestrator/sandbox-backends.ts";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 
 const INTEGRATION_ID = "@myorg/portal";
@@ -63,40 +54,11 @@ function connectToolManifest(): IntegrationManifest {
   });
 }
 
-/**
- * Orchestrator fake that boots "a sidecar" which writes `stdoutLines` and exits.
- * Only the members `ConnectRunExecutor` touches are implemented.
- */
-function sentinelOrchestrator(stdoutLines: string[]): RunOrchestrator {
-  const orch: Partial<RunOrchestrator> = {
-    async createIsolationBoundary(runId: string): Promise<IsolationBoundary> {
-      return {
-        id: `net-${runId}`,
-        name: `net-${runId}`,
-        workspace: { kind: "directory", path: `/tmp/test-ws-${runId}` },
-        sidecarEndpoints: {
-          sidecarUrl: "http://sidecar:8080",
-          llmProxyUrl: "http://sidecar:8080/llm",
-          forwardProxyUrl: "http://sidecar:8081",
-          noProxy: "sidecar,localhost,127.0.0.1",
-        },
-      };
-    },
-    async createSidecar(runId: string): Promise<WorkloadHandle> {
-      return { id: `sc-${runId}`, runId, role: "sidecar" };
-    },
-    async startWorkload(): Promise<void> {},
-    async stopWorkload(): Promise<void> {},
-    async removeWorkload(): Promise<void> {},
-    async removeIsolationBoundary(): Promise<void> {},
-    async waitForExit(): Promise<number> {
-      return 1;
-    },
-    async *streamLogs(): AsyncGenerator<string> {
-      for (const line of stdoutLines) yield line;
-    },
-  };
-  return orch as RunOrchestrator;
+let fake: FakeSandbox | undefined;
+/** A sandbox backend whose connect sidecar answers `error`. */
+function failingSandbox(error: string): void {
+  fake = startFakeSandbox({ connectResult: () => ({ error }) });
+  _setSandboxBackendForTesting(fake.backend);
 }
 
 /** Both connect doors for this integration's `session` auth. */
@@ -121,15 +83,13 @@ describe("connect-run failures at the route boundary", () => {
   });
 
   afterEach(() => {
-    _setOrchestratorForTesting(null);
+    fake?.close();
+    fake = undefined;
+    _setSandboxBackendForTesting(undefined);
   });
 
   it("surfaces a login-tool rejection to the member flow as a 400 naming cause and remedy", async () => {
-    _setOrchestratorForTesting(
-      sentinelOrchestrator([
-        "APPSTRATE_CONNECT_ERROR:connect-login: login tool reported an error: MFA code required",
-      ]),
-    );
+    failingSandbox("connect-login: login tool reported an error: MFA code required");
 
     const res = await submitFields(ctx);
 
@@ -142,11 +102,7 @@ describe("connect-run failures at the route boundary", () => {
   });
 
   it("surfaces a login-tool rejection to the HOSTED end-user form as a 400 with the same diagnostic", async () => {
-    _setOrchestratorForTesting(
-      sentinelOrchestrator([
-        "APPSTRATE_CONNECT_ERROR:connect-login: login tool reported an error: Wrong password",
-      ]),
-    );
+    failingSandbox("connect-login: login tool reported an error: Wrong password");
 
     const res = await submitHosted(ctx, { email: "a@b.c", password: "nope" });
 
@@ -158,12 +114,10 @@ describe("connect-run failures at the route boundary", () => {
   });
 
   it("keeps a sidecar-internal failure a generic 500 that leaks no internals", async () => {
-    // A runner-spawn fault lands on the SAME stdout sentinel as the login
-    // diagnostic, but its text carries namespaces / host paths / env-var names.
-    _setOrchestratorForTesting(
-      sentinelOrchestrator([
-        "APPSTRATE_CONNECT_ERROR:runConnectOnce: spec has no manifest.server to spawn (/tmp/afps-ca-connect-9f2/ca.pem, CONNECT_RESULT_KEY)",
-      ]),
+    // A runner-spawn fault lands on the SAME channel as the login diagnostic, but its text
+    // carries namespaces / host paths / env-var names.
+    failingSandbox(
+      "runConnectOnce: spec has no manifest.server to spawn (/tmp/afps-ca-connect-9f2/ca.pem, CONNECT_RESULT_KEY)",
     );
 
     const res = await submitFields(ctx);
@@ -181,34 +135,15 @@ describe("connect-run failures at the route boundary", () => {
     }
   });
 
-  it("returns the hosted form a generic 503 when the backend cannot host connect-runs — no operator config leaked", async () => {
-    // The capability gate fires on the GLOBAL backend, before any boundary
-    // exists. Its remedy (`RUN_ADAPTER=docker`) is operator-facing deployment
-    // configuration and must stay in the logs, not in an end user's browser.
-    const prevAdapter = process.env.RUN_ADAPTER;
-    process.env.RUN_ADAPTER = "fake-vm";
-    registerOrchestrator(
-      "fake-vm",
-      { isolatesWorkloads: true, supportsSidecarOnly: false, create: () => ({}) as never },
-      "test",
-    );
-    _resetCacheForTesting();
-    try {
-      const res = await submitHosted(ctx, { email: "a@b.c", password: "pw" });
+  it("refuses both doors with 409 sandbox_backend_missing on an instance with no sandbox backend", async () => {
+    _setSandboxBackendForTesting(null);
 
-      expect(res.status).toBe(503);
-      const raw = await res.text();
-      const body = JSON.parse(raw) as ProblemBody;
-      expect(body.code).toBe("connect_unavailable");
-      expect(body.detail).toContain("unavailable");
-      for (const operatorDetail of ["RUN_ADAPTER", "fake-vm", "sidecar"]) {
-        expect(raw).not.toContain(operatorDetail);
-      }
-    } finally {
-      if (prevAdapter === undefined) delete process.env.RUN_ADAPTER;
-      else process.env.RUN_ADAPTER = prevAdapter;
-      _resetOrchestratorRegistryForTesting();
-      _resetCacheForTesting();
+    for (const res of [
+      await submitFields(ctx),
+      await submitHosted(ctx, { email: "a@b.c", password: "pw" }),
+    ]) {
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as ProblemBody).code).toBe("sandbox_backend_missing");
     }
   });
 });

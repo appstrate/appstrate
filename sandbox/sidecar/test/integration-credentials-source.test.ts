@@ -1,0 +1,803 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Unit tests for the Phase 1.5 platform-backed `MitmCredentialSource`
+ * factory. Covers:
+ *
+ *   - Initial payload is exposed verbatim via `current()` /
+ *     `deliveryPlans()`.
+ *   - `refreshOnUnauthorized()` POSTs to the right URL with the right
+ *     Authorization header, then swaps in the response payload so the
+ *     listener sees the new credentials on the NEXT request.
+ *   - 410 (refresh token revoked) yields `false` and arms the cooldown
+ *     so subsequent attempts back off.
+ *   - 5xx / fetch failure yields `false` without crashing.
+ *   - Cooldown suppresses bursts; in-flight dedup coalesces parallel
+ *     refresh calls.
+ *   - The boot-time `fetchInitialIntegrationCredentials` helper
+ *     surfaces the body on success and the platform's `detail` on
+ *     failure.
+ */
+
+import { describe, it, expect, spyOn } from "bun:test";
+import {
+  createIntegrationCredentialsSource,
+  fetchInitialIntegrationCredentials,
+  type IntegrationCredentialsWire,
+} from "../integration-credentials-source.ts";
+import { logger } from "../logger.ts";
+
+function makePayload(token: string): IntegrationCredentialsWire {
+  return {
+    auths: [
+      {
+        authKey: "primary",
+        authType: "api_key",
+        fields: { apiKey: token },
+        authorizedUris: ["https://api.test.appstrate.dev/**"],
+      },
+    ],
+    deliveryPlans: {
+      primary: {
+        headerName: "X-Test-Token",
+        headerPrefix: "",
+        value: token,
+        allowServerOverride: false,
+      },
+    },
+    expiresAtEpochMs: { primary: null },
+  };
+}
+
+/**
+ * Build the snake_case JSON shape the platform emits over the wire (per AFPS).
+ * The sidecar's `normalizeIntegrationCredentialsWire` is the
+ * deserialization boundary that flips these snake_case keys back to the TS
+ * camelCase `IntegrationCredentialsWire` shape — tests must mock the wire,
+ * not the TS shape.
+ */
+function makeWireJson(token: string): Record<string, unknown> {
+  return {
+    auths: [
+      {
+        auth_key: "primary",
+        auth_type: "api_key",
+        fields: { apiKey: token },
+        authorized_uris: ["https://api.test.appstrate.dev/**"],
+      },
+    ],
+    delivery_plans: {
+      primary: {
+        header_name: "X-Test-Token",
+        header_prefix: "",
+        value: token,
+        allow_server_override: false,
+      },
+    },
+    expires_at_epoch_ms: { primary: null },
+  };
+}
+
+describe("createIntegrationCredentialsSource", () => {
+  it("exposes the initial payload via current() and deliveryPlans()", () => {
+    const initial = makePayload("tok-1");
+    const fetchFn = (async () => new Response("", { status: 500 })) as unknown as typeof fetch;
+    const source = createIntegrationCredentialsSource({
+      connectionId: "conn-a",
+      integrationId: "@test/integ",
+      platformApiUrl: "http://api",
+      runToken: "run-tok",
+      initialPayload: initial,
+      fetchFn,
+    });
+    const cur = source.current();
+    expect(cur.auths.length).toBe(1);
+    expect(cur.auths[0]!.fields.apiKey).toBe("tok-1");
+    expect(source.deliveryPlans().primary?.value).toBe("tok-1");
+  });
+
+  it("POSTs to /refresh with bearer token and swaps in the new payload", async () => {
+    const initial = makePayload("tok-1");
+    const calls: Array<{ url: string; headers: Record<string, string>; method: string }> = [];
+    const fetchFn = (async (url: string, init: RequestInit) => {
+      const headers: Record<string, string> = {};
+      const rawHeaders = init.headers as Record<string, string> | undefined;
+      if (rawHeaders) {
+        for (const [k, v] of Object.entries(rawHeaders)) headers[k] = v;
+      }
+      calls.push({ url, headers, method: init.method ?? "GET" });
+      return new Response(JSON.stringify(makeWireJson("tok-2")), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const source = createIntegrationCredentialsSource({
+      connectionId: "conn-a",
+      integrationId: "@test/integ",
+      platformApiUrl: "http://api",
+      runToken: "run-tok",
+      initialPayload: initial,
+      fetchFn,
+    });
+
+    expect(source.current().auths[0]!.fields.apiKey).toBe("tok-1");
+    const ok = await source.refreshOnUnauthorized("primary", undefined);
+    expect(ok).toBe(true);
+    expect(calls.length).toBe(1);
+    expect(calls[0]!.method).toBe("POST");
+    expect(calls[0]!.url).toBe(
+      "http://api/internal/integration-credentials/@test/integ/refresh?connection_id=conn-a",
+    );
+    expect(calls[0]!.headers.Authorization).toBe("Bearer run-tok");
+    expect(source.current().auths[0]!.fields.apiKey).toBe("tok-2");
+    expect(source.deliveryPlans().primary?.value).toBe("tok-2");
+  });
+
+  it("returns false on 410 (revoked) and arms the cooldown", async () => {
+    const initial = makePayload("tok-1");
+    let calls = 0;
+    const fetchFn = (async () => {
+      calls += 1;
+      return new Response("", { status: 410 });
+    }) as unknown as typeof fetch;
+
+    const source = createIntegrationCredentialsSource({
+      connectionId: "conn-a",
+      integrationId: "@test/integ",
+      platformApiUrl: "http://api",
+      runToken: "run-tok",
+      initialPayload: initial,
+      fetchFn,
+      minRefreshIntervalMs: 60_000,
+    });
+
+    expect(await source.refreshOnUnauthorized("primary", undefined)).toBe(false);
+    // Cooldown should suppress the second attempt without firing fetch.
+    expect(await source.refreshOnUnauthorized("primary", undefined)).toBe(false);
+    expect(calls).toBe(1);
+  });
+
+  it("names the rejected revision and records the 410 flag", async () => {
+    const urls: string[] = [];
+    const fetchFn = (async (url: string) => {
+      urls.push(url);
+      return new Response("", { status: 410 });
+    }) as unknown as typeof fetch;
+    const source = createIntegrationCredentialsSource({
+      connectionId: "conn-a",
+      integrationId: "@test/integ",
+      platformApiUrl: "http://api",
+      runToken: "run-tok",
+      initialPayload: makePayload("tok-1"),
+      fetchFn,
+    });
+
+    expect(source.needsReconnection()).toBe(false);
+    expect(await source.refreshOnUnauthorized("primary", "rev-a")).toBe(false);
+    expect(urls).toEqual([
+      "http://api/internal/integration-credentials/@test/integ/refresh?connection_id=conn-a&credential_revision=rev-a",
+    ]);
+    expect(source.needsReconnection()).toBe(true);
+  });
+
+  it("leaves needsReconnection() false on a counted rejection (502)", async () => {
+    const fetchFn = (async () => new Response("", { status: 502 })) as unknown as typeof fetch;
+    const source = createIntegrationCredentialsSource({
+      connectionId: "conn-a",
+      integrationId: "@test/integ",
+      platformApiUrl: "http://api",
+      runToken: "run-tok",
+      initialPayload: makePayload("tok-1"),
+      fetchFn,
+    });
+    expect(await source.refreshOnUnauthorized("primary", "rev-a")).toBe(false);
+    expect(source.needsReconnection()).toBe(false);
+  });
+
+  it("returns false on fetch network failure without crashing", async () => {
+    const initial = makePayload("tok-1");
+    const fetchFn = (async () => {
+      throw new TypeError("ConnectionRefused");
+    }) as unknown as typeof fetch;
+    const source = createIntegrationCredentialsSource({
+      connectionId: "conn-a",
+      integrationId: "@test/integ",
+      platformApiUrl: "http://api",
+      runToken: "run-tok",
+      initialPayload: initial,
+      fetchFn,
+    });
+    expect(await source.refreshOnUnauthorized("primary", undefined)).toBe(false);
+    // Payload unchanged.
+    expect(source.current().auths[0]!.fields.apiKey).toBe("tok-1");
+  });
+
+  // 502 on a non-oauth2 auth is the platform counting the rejection: the POST
+  // is still sent, `false` means no caller replays, and nothing is warned.
+  // The same 502 on oauth2 is a real refresh failure and keeps its warning.
+  for (const [authType, warns] of [
+    ["api_key", false],
+    ["oauth2", true],
+  ] as const) {
+    it(`returns false on 502 for ${authType} (warns: ${warns})`, async () => {
+      const initial = makePayload("tok-1");
+      initial.auths[0]!.authType = authType;
+      const methods: string[] = [];
+      const fetchFn = (async (_url: string, init: RequestInit) => {
+        methods.push(init.method ?? "GET");
+        return new Response("upstream broke", { status: 502 });
+      }) as unknown as typeof fetch;
+      const source = createIntegrationCredentialsSource({
+        connectionId: "conn-a",
+        integrationId: "@test/integ",
+        platformApiUrl: "http://api",
+        runToken: "run-tok",
+        initialPayload: initial,
+        fetchFn,
+      });
+      const warnSpy = spyOn(logger, "warn").mockImplementation(() => {});
+      try {
+        expect(await source.refreshOnUnauthorized("primary", undefined)).toBe(false);
+        expect(methods).toEqual(["POST"]);
+        expect(warnSpy).toHaveBeenCalledTimes(warns ? 1 : 0);
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
+  }
+
+  it("coalesces concurrent refresh calls for the same authKey", async () => {
+    const initial = makePayload("tok-1");
+    let calls = 0;
+    let resolvePending: ((value: Response) => void) | null = null;
+    const pending = new Promise<Response>((resolve) => {
+      resolvePending = resolve;
+    });
+    const fetchFn = (async () => {
+      calls += 1;
+      return pending;
+    }) as unknown as typeof fetch;
+
+    const source = createIntegrationCredentialsSource({
+      connectionId: "conn-a",
+      integrationId: "@test/integ",
+      platformApiUrl: "http://api",
+      runToken: "run-tok",
+      initialPayload: initial,
+      fetchFn,
+    });
+
+    // Three concurrent refresh calls — should fire ONE network call.
+    const p1 = source.refreshOnUnauthorized("primary", undefined);
+    const p2 = source.refreshOnUnauthorized("primary", undefined);
+    const p3 = source.refreshOnUnauthorized("primary", undefined);
+    expect(calls).toBe(1);
+    resolvePending!(new Response(JSON.stringify(makeWireJson("tok-2")), { status: 200 }));
+    expect(await p1).toBe(true);
+    expect(await p2).toBe(true);
+    expect(await p3).toBe(true);
+    expect(calls).toBe(1);
+  });
+
+  it("returns false on malformed JSON without leaving stale in-flight state", async () => {
+    const initial = makePayload("tok-1");
+    let calls = 0;
+    const fetchFn = (async () => {
+      calls += 1;
+      return new Response("not json", { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const source = createIntegrationCredentialsSource({
+      connectionId: "conn-a",
+      integrationId: "@test/integ",
+      platformApiUrl: "http://api",
+      runToken: "run-tok",
+      initialPayload: initial,
+      fetchFn,
+      // Avoid cooldown blocking the second attempt.
+      minRefreshIntervalMs: 0,
+    });
+
+    expect(await source.refreshOnUnauthorized("primary", undefined)).toBe(false);
+    expect(await source.refreshOnUnauthorized("primary", undefined)).toBe(false);
+    expect(calls).toBe(2);
+  });
+});
+
+describe("createIntegrationCredentialsSource — setSessionOutputs (per-auth)", () => {
+  // Two-auth payload: `session` (connect.tool, empty at rest) + `apikey`
+  // (a static api_key auth). Proves that minting
+  // the connect.tool session does NOT wipe the sibling api_key auth from the
+  // shared source — the regression guard for the W0 source-unification.
+  function twoAuthPayload(): IntegrationCredentialsWire {
+    return {
+      auths: [
+        { authKey: "session", authType: "custom", fields: {}, authorizedUris: ["https://x/**"] },
+        {
+          authKey: "apikey",
+          authType: "api_key",
+          fields: { apiKey: "KEEP" },
+          authorizedUris: ["https://x/**"],
+        },
+      ],
+      deliveryPlans: {
+        apikey: {
+          headerName: "X-Api-Key",
+          headerPrefix: "",
+          value: "KEEP",
+          allowServerOverride: false,
+        },
+      },
+      expiresAtEpochMs: { apikey: null },
+    };
+  }
+
+  it("replaces only the matching authKey, preserving sibling auths + plans", () => {
+    const source = createIntegrationCredentialsSource({
+      connectionId: "conn-a",
+      integrationId: "@test/integ",
+      platformApiUrl: "http://api",
+      runToken: "run-tok",
+      initialPayload: twoAuthPayload(),
+    });
+
+    source.setSessionOutputs(
+      {
+        authKey: "session",
+        authType: "custom",
+        fields: { session_token: "SESS" },
+        authorizedUris: ["https://x/**"],
+      },
+      { headerName: "Cookie", headerPrefix: "session=", value: "SESS", allowServerOverride: false },
+    );
+
+    const cur = source.current();
+    const byKey = Object.fromEntries(cur.auths.map((a) => [a.authKey, a]));
+    // Sibling api_key auth survives untouched.
+    expect(byKey.apikey?.fields.apiKey).toBe("KEEP");
+    // Captured session replaced the connect.tool auth entry.
+    expect(byKey.session?.fields.session_token).toBe("SESS");
+    expect(cur.auths.length).toBe(2);
+
+    // Both delivery plans are injectable — the MITM sink on either
+    // authKey reads its own plan from the shared source.
+    const plans = source.deliveryPlans();
+    expect(plans.apikey?.value).toBe("KEEP");
+    expect(plans.session?.value).toBe("SESS");
+    expect(plans.session?.headerName).toBe("Cookie");
+  });
+
+  it("does not duplicate the auth entry on a re-mint (re-login)", () => {
+    const source = createIntegrationCredentialsSource({
+      connectionId: "conn-a",
+      integrationId: "@test/integ",
+      platformApiUrl: "http://api",
+      runToken: "run-tok",
+      initialPayload: twoAuthPayload(),
+    });
+    const mint = (val: string) =>
+      source.setSessionOutputs(
+        {
+          authKey: "session",
+          authType: "custom",
+          fields: { session_token: val },
+          authorizedUris: ["https://x/**"],
+        },
+        { headerName: "Cookie", headerPrefix: "session=", value: val, allowServerOverride: false },
+      );
+    mint("FIRST");
+    mint("SECOND");
+    const cur = source.current();
+    expect(cur.auths.filter((a) => a.authKey === "session").length).toBe(1);
+    expect(cur.auths.length).toBe(2);
+    expect(source.deliveryPlans().session?.value).toBe("SECOND");
+  });
+});
+
+describe("createIntegrationCredentialsSource — connect.tool re-login (P3)", () => {
+  it("shouldReauth is true only for a registered authKey + declared status", () => {
+    const source = createIntegrationCredentialsSource({
+      connectionId: "conn-a",
+      integrationId: "@test/integ",
+      platformApiUrl: "http://api",
+      runToken: "run-tok",
+      initialPayload: makePayload("tok-1"),
+      fetchFn: (async () => new Response("", { status: 500 })) as unknown as typeof fetch,
+    });
+    // Nothing registered yet → always false.
+    expect(source.shouldReauth("primary", 401)).toBe(false);
+
+    source.setReloginHandler("primary", async () => true, [401, 419]);
+    expect(source.shouldReauth("primary", 401)).toBe(true);
+    expect(source.shouldReauth("primary", 419)).toBe(true);
+    // Status not in the declared set → false.
+    expect(source.shouldReauth("primary", 403)).toBe(false);
+    // Unregistered authKey → false.
+    expect(source.shouldReauth("other", 401)).toBe(false);
+  });
+
+  it("refreshOnUnauthorized routes to the re-login handler (NOT the platform POST)", async () => {
+    let postCalls = 0;
+    const fetchFn = (async () => {
+      postCalls += 1;
+      return new Response(JSON.stringify(makeWireJson("tok-platform")), { status: 200 });
+    }) as unknown as typeof fetch;
+    const source = createIntegrationCredentialsSource({
+      connectionId: "conn-a",
+      integrationId: "@test/integ",
+      platformApiUrl: "http://api",
+      runToken: "run-tok",
+      initialPayload: makePayload("tok-1"),
+      fetchFn,
+    });
+
+    let handlerRan = 0;
+    source.setReloginHandler(
+      "primary",
+      async () => {
+        handlerRan += 1;
+        return true;
+      },
+      [401],
+    );
+
+    const ok = await source.refreshOnUnauthorized("primary", undefined);
+    expect(ok).toBe(true);
+    expect(handlerRan).toBe(1);
+    // The platform refresh endpoint must NOT have been called.
+    expect(postCalls).toBe(0);
+  });
+
+  it("still POSTs the platform when no re-login handler is registered", async () => {
+    let postCalls = 0;
+    const fetchFn = (async () => {
+      postCalls += 1;
+      return new Response(JSON.stringify(makeWireJson("tok-2")), { status: 200 });
+    }) as unknown as typeof fetch;
+    const source = createIntegrationCredentialsSource({
+      connectionId: "conn-a",
+      integrationId: "@test/integ",
+      platformApiUrl: "http://api",
+      runToken: "run-tok",
+      initialPayload: makePayload("tok-1"),
+      fetchFn,
+    });
+    // Handler registered for a DIFFERENT authKey — primary still uses POST.
+    source.setReloginHandler("other", async () => true, [401]);
+
+    expect(await source.refreshOnUnauthorized("primary", undefined)).toBe(true);
+    expect(postCalls).toBe(1);
+    expect(source.current().auths[0]!.fields.apiKey).toBe("tok-2");
+  });
+
+  it("applies cooldown + in-flight dedup to the re-login path", async () => {
+    const source = createIntegrationCredentialsSource({
+      connectionId: "conn-a",
+      integrationId: "@test/integ",
+      platformApiUrl: "http://api",
+      runToken: "run-tok",
+      initialPayload: makePayload("tok-1"),
+      fetchFn: (async () => new Response("", { status: 500 })) as unknown as typeof fetch,
+      minRefreshIntervalMs: 60_000,
+    });
+
+    let handlerRan = 0;
+    let resolvePending: ((v: boolean) => void) | null = null;
+    const pending = new Promise<boolean>((resolve) => {
+      resolvePending = resolve;
+    });
+    source.setReloginHandler(
+      "primary",
+      () => {
+        handlerRan += 1;
+        return pending;
+      },
+      [401],
+    );
+
+    // In-flight dedup: two concurrent calls run the handler once.
+    const p1 = source.refreshOnUnauthorized("primary", undefined);
+    const p2 = source.refreshOnUnauthorized("primary", undefined);
+    expect(handlerRan).toBe(1);
+    resolvePending!(true);
+    expect(await p1).toBe(true);
+    expect(await p2).toBe(true);
+
+    // Cooldown: a subsequent call within the interval is suppressed without
+    // re-running the handler.
+    expect(await source.refreshOnUnauthorized("primary", undefined)).toBe(false);
+    expect(handlerRan).toBe(1);
+  });
+
+  it("returns false (and arms cooldown) when the re-login handler throws", async () => {
+    const source = createIntegrationCredentialsSource({
+      connectionId: "conn-a",
+      integrationId: "@test/integ",
+      platformApiUrl: "http://api",
+      runToken: "run-tok",
+      initialPayload: makePayload("tok-1"),
+      fetchFn: (async () => new Response("", { status: 500 })) as unknown as typeof fetch,
+      minRefreshIntervalMs: 60_000,
+    });
+    let handlerRan = 0;
+    source.setReloginHandler(
+      "primary",
+      async () => {
+        handlerRan += 1;
+        throw new Error("login tool exploded");
+      },
+      [401],
+    );
+    expect(await source.refreshOnUnauthorized("primary", undefined)).toBe(false);
+    // Cooldown armed → second attempt suppressed.
+    expect(await source.refreshOnUnauthorized("primary", undefined)).toBe(false);
+    expect(handlerRan).toBe(1);
+  });
+});
+
+describe("createIntegrationCredentialsSource — streak-ending revision", () => {
+  const held = (payload: IntegrationCredentialsWire): IntegrationCredentialsWire => ({
+    ...payload,
+    credentialRevision: "rev-a",
+  });
+
+  function sourceWith(initialPayload: IntegrationCredentialsWire) {
+    const calls: Array<{ url: string; method: string }> = [];
+    const fetchFn = (async (url: string, init: RequestInit) => {
+      calls.push({ url, method: init.method ?? "GET" });
+      return new Response(null, {
+        status: url.includes("/refresh") ? 502 : 204,
+      });
+    }) as unknown as typeof fetch;
+    const source = createIntegrationCredentialsSource({
+      connectionId: "conn-a",
+      integrationId: "@test/integ",
+      platformApiUrl: "http://api",
+      runToken: "run-tok",
+      initialPayload,
+      fetchFn,
+      minRefreshIntervalMs: 0,
+    });
+    const refreshCalls = () => calls.filter((c) => c.url.includes("/refresh"));
+    return { source, calls, refreshCalls };
+  }
+
+  it("names the revision on the first success only when the payload announced a streak", () => {
+    const { source, calls } = sourceWith({
+      ...held(makePayload("tok")),
+      rejectionStreak: 2,
+    });
+    expect(source.streakEndingRevision("rev-a")).toBe("rev-a");
+    expect(source.streakEndingRevision("rev-a")).toBeUndefined();
+    // The revision rides on the journal record: the source itself sends nothing.
+    expect(calls).toEqual([]);
+  });
+
+  it("names the revision again once the record that carried it was not delivered", () => {
+    const { source } = sourceWith({ ...held(makePayload("tok")), rejectionStreak: 2 });
+    expect(source.streakEndingRevision("rev-a")).toBe("rev-a");
+    expect(source.streakEndingRevision("rev-a")).toBeUndefined();
+    source.streakNotEnded("rev-a");
+    expect(source.streakEndingRevision("rev-a")).toBe("rev-a");
+    // A lost record on a superseded credential re-arms nothing for the held one.
+    source.streakNotEnded("rev-old");
+    expect(source.streakEndingRevision("rev-a")).toBeUndefined();
+  });
+
+  it("names nothing when no streak is pending", () => {
+    const { source } = sourceWith(held(makePayload("tok")));
+    expect(source.streakEndingRevision("rev-a")).toBeUndefined();
+  });
+
+  it("names nothing for a call that carried no revision", () => {
+    const { source } = sourceWith({ ...held(makePayload("tok")), rejectionStreak: 1 });
+    expect(source.streakEndingRevision(undefined)).toBeUndefined();
+    expect(source.streakEndingRevision("rev-a")).toBe("rev-a");
+  });
+
+  it("names the credential it holds on /refresh", async () => {
+    const { source, refreshCalls } = sourceWith(held(makePayload("tok")));
+    await source.refreshOnUnauthorized("primary", "rev-a");
+    expect(refreshCalls()[0]!.url).toBe(
+      "http://api/internal/integration-credentials/@test/integ/refresh?connection_id=conn-a&credential_revision=rev-a",
+    );
+  });
+
+  it("names the revision on a success that follows a rejection counted in this run", async () => {
+    const { source } = sourceWith(held(makePayload("tok")));
+    expect(await source.refreshOnUnauthorized("primary", "rev-a")).toBe(false);
+    expect(source.streakEndingRevision("rev-a")).toBe("rev-a");
+    expect(source.streakEndingRevision("rev-a")).toBeUndefined();
+  });
+
+  it("an OAuth2 refresh failure is not a rejection streak", async () => {
+    const payload = makePayload("tok");
+    const { source } = sourceWith({
+      ...held(payload),
+      auths: [{ ...payload.auths[0]!, authType: "oauth2" }],
+    });
+    await source.refreshOnUnauthorized("primary", "rev-a");
+    expect(source.streakEndingRevision("rev-a")).toBeUndefined();
+  });
+
+  it("credits a late verdict to the revision its call carried, not the one held now", async () => {
+    const calls: string[] = [];
+    const fetchFn = (async (url: string) => {
+      calls.push(url);
+      if (!url.includes("/refresh")) return new Response(null, { status: 204 });
+      const body = { ...makeWireJson("tok-2"), rejection_streak: 1, credential_revision: "rev-b" };
+      return new Response(JSON.stringify(body), { status: 200 });
+    }) as unknown as typeof fetch;
+    const source = createIntegrationCredentialsSource({
+      connectionId: "conn-a",
+      integrationId: "@test/integ",
+      platformApiUrl: "http://api",
+      runToken: "run-tok",
+      initialPayload: { ...held(makePayload("tok")), rejectionStreak: 2 },
+      fetchFn,
+      minRefreshIntervalMs: 0,
+    });
+    // Two calls built on rev-a; the first one's 401 swaps the payload to rev-b.
+    const late = source.current().credentialRevision;
+    expect(late).toBe("rev-a");
+    expect(await source.refreshOnUnauthorized("primary", late)).toBe(true);
+    expect(source.current().credentialRevision).toBe("rev-b");
+    await source.refreshOnUnauthorized("primary", late);
+    expect(source.streakEndingRevision(late)).toBe("rev-a");
+    // rev-b's own streak is still pending: its success names it too, and ends it.
+    expect(source.streakEndingRevision("rev-b")).toBe("rev-b");
+    expect(source.streakEndingRevision("rev-b")).toBeUndefined();
+    const revisions = calls.map((u) => new URL(u).searchParams.get("credential_revision"));
+    expect(revisions).toEqual(["rev-a", "rev-a"]);
+  });
+
+  it("reads `rejection_streak` and `credential_revision` off the wire", async () => {
+    const fetchFn = (async () =>
+      new Response(
+        JSON.stringify({
+          ...makeWireJson("tok"),
+          rejection_streak: 3,
+          credential_revision: "rev-a",
+        }),
+        { status: 200 },
+      )) as unknown as typeof fetch;
+    const wire = await fetchInitialIntegrationCredentials("@test/integ", "conn-a", {
+      platformApiUrl: "http://api",
+      runToken: "run-tok",
+      fetchFn,
+    });
+    expect(wire.rejectionStreak).toBe(3);
+    expect(wire.credentialRevision).toBe("rev-a");
+  });
+});
+
+describe("fetchInitialIntegrationCredentials", () => {
+  it("GETs the right URL with the bearer and returns the body", async () => {
+    const payload = makeWireJson("tok-x");
+    const seen: { url?: string; auth?: string } = {};
+    const fetchFn = (async (url: string, init: RequestInit) => {
+      seen.url = url;
+      const headers = init.headers as Record<string, string> | undefined;
+      seen.auth = headers?.Authorization;
+      return new Response(JSON.stringify(payload), { status: 200 });
+    }) as unknown as typeof fetch;
+    const out = await fetchInitialIntegrationCredentials("@scope/name", "conn-a", {
+      platformApiUrl: "http://api",
+      runToken: "tok",
+      fetchFn,
+    });
+    // The connection id is REQUIRED on the wire — the platform rejects a
+    // credentials read that does not name one.
+    expect(seen.url).toBe(
+      "http://api/internal/integration-credentials/@scope/name?connection_id=conn-a",
+    );
+    expect(seen.auth).toBe("Bearer tok");
+    expect(out.auths[0]!.fields.apiKey).toBe("tok-x");
+  });
+
+  it("CONTROL — omits the query entirely when there is no connection (connect run)", async () => {
+    // A connect run is minting the credential that becomes a connection, so
+    // there is no id to send; the platform answers it from the grant branch.
+    const seen: { url?: string } = {};
+    const fetchFn = (async (url: string) => {
+      seen.url = url;
+      return new Response(JSON.stringify(makeWireJson("tok-x")), { status: 200 });
+    }) as unknown as typeof fetch;
+    await fetchInitialIntegrationCredentials("@scope/name", undefined, {
+      platformApiUrl: "http://api",
+      runToken: "tok",
+      fetchFn,
+    });
+    expect(seen.url).toBe("http://api/internal/integration-credentials/@scope/name");
+  });
+
+  it("surfaces the platform's `detail` on HTTP failure", async () => {
+    const fetchFn = (async () =>
+      new Response(JSON.stringify({ detail: "Integration not installed" }), {
+        status: 404,
+      })) as unknown as typeof fetch;
+    await expect(
+      fetchInitialIntegrationCredentials("@scope/name", "conn-a", {
+        platformApiUrl: "http://api",
+        runToken: "tok",
+        fetchFn,
+      }),
+    ).rejects.toThrow("Integration not installed");
+  });
+
+  it("falls back to a generic message when the body isn't structured", async () => {
+    const fetchFn = (async () => new Response("oops", { status: 500 })) as unknown as typeof fetch;
+    await expect(
+      fetchInitialIntegrationCredentials("@scope/name", "conn-a", {
+        platformApiUrl: "http://api",
+        runToken: "tok",
+        fetchFn,
+      }),
+    ).rejects.toThrow("HTTP 500");
+  });
+
+  it("REQUIRES a JSON body on success — a 204 aborts boot", async () => {
+    // Pins why the platform's connect-run branch answers `200` with an EMPTY
+    // payload rather than `204`. The success path is
+    // `normalizeIntegrationCredentialsWire(await res.json())` — unconditional,
+    // with no no-content branch — so a bodyless 2xx throws just as hard as a
+    // 4xx, from one line further down. `204` is therefore NOT an equally
+    // workable choice on this endpoint: it would require shipping a matching
+    // sidecar change, and the sidecar is a separately built image the platform
+    // is version-locked to at boot.
+    const fetchFn = (async () => new Response(null, { status: 204 })) as unknown as typeof fetch;
+    await expect(
+      fetchInitialIntegrationCredentials("@scope/name", "conn-a", {
+        platformApiUrl: "http://api",
+        runToken: "tok",
+        fetchFn,
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("an EMPTY payload yields a source that injects NOTHING, and still accepts the minted session", async () => {
+    // The other half of that justification: `200` + empty is not read as "we
+    // have credentials". This is the EXACT wire the platform's connect branch
+    // emits (`serializeIntegrationCredentialsWire` of an empty wire), fed
+    // through the real deserialization boundary into the real source.
+    const emptyWire = { auths: [], delivery_plans: {}, expires_at_epoch_ms: {} };
+    const fetchFn = (async () =>
+      new Response(JSON.stringify(emptyWire), { status: 200 })) as unknown as typeof fetch;
+    const initialPayload = await fetchInitialIntegrationCredentials("@scope/name", "conn-a", {
+      platformApiUrl: "http://api",
+      runToken: "tok",
+      fetchFn,
+    });
+
+    const source = createIntegrationCredentialsSource({
+      connectionId: "conn-a",
+      integrationId: "@scope/name",
+      platformApiUrl: "http://api",
+      runToken: "tok",
+      initialPayload,
+      fetchFn,
+    });
+
+    // Nothing to inject: the MITM listener reads these on every request, so an
+    // empty pair means it adds no header rather than replaying a phantom one.
+    expect(source.current().auths).toEqual([]);
+    expect(source.deliveryPlans()).toEqual({});
+
+    // …and the session the login tool mints still lands on the same source —
+    // which is where a connect run's credentials actually come from.
+    source.setSessionOutputs(
+      {
+        authKey: "session",
+        authType: "custom",
+        fields: { session_token: "sess-1" },
+        authorizedUris: ["https://api.example.test/**"],
+      },
+      {
+        headerName: "Authorization",
+        headerPrefix: "Bearer ",
+        value: "sess-1",
+        allowServerOverride: false,
+      },
+    );
+    expect(source.deliveryPlans().session?.value).toBe("sess-1");
+    expect(source.current().auths).toHaveLength(1);
+  });
+});

@@ -3,24 +3,24 @@
 /**
  * Credential broker split (FIRECRACKER_CREDENTIAL_BROKER=mmds).
  *
- * Pure function: given the sidecar + agent env maps a run would otherwise
- * carry wholesale on the config drive, it moves the KNOWN-SECRET keys into
- * an MMDS payload the daemon serves in-memory (see
- * orchestrator.startWorkload → PUT /mmds) and leaves every non-secret key
- * on the drive. The guest supervisor fetches the MMDS payload at boot and
- * merges it back over the drive maps (see guest/supervisor.ts).
+ * Pure function: given the sidecar env a sandbox would otherwise carry
+ * wholesale on the config drive, it moves the KNOWN-SECRET keys into an
+ * MMDS payload the daemon serves in-memory (see the engine's boot →
+ * PUT /mmds) and leaves every non-secret key on the drive. The guest
+ * supervisor fetches the MMDS payload at boot and merges it back over the
+ * drive map (see guest/supervisor.ts).
  *
- * Why a split, not a wholesale move: the drive still carries the run's
- * non-secret configuration (URLs, ids, feature flags) — only secrets need
- * the in-memory path.
+ * Why a split, not a wholesale move: the drive still carries the
+ * sandbox's non-secret configuration (URLs, ids, feature flags) — only
+ * secrets need the in-memory path.
  *
  * A known secret NEVER falls back onto the drive. When the serialized
- * payload exceeds Firecracker's default 50 KiB store, the orchestrator
- * raises the VMM's store/API payload limits at spawn
+ * payload exceeds Firecracker's default 50 KiB store, the engine raises
+ * the VMM's store/API payload limits at spawn
  * (`--mmds-size-limit` / `--http-api-max-payload-size`) up to
- * FIRECRACKER_MMDS_MAX_BYTES, and FAIL-CLOSES the run beyond that ceiling
- * — silently degrading a known secret to at-rest storage is worse than
- * failing the run loudly.
+ * FIRECRACKER_MMDS_MAX_BYTES, and FAIL-CLOSES the start beyond that
+ * ceiling — silently degrading a known secret to at-rest storage is worse
+ * than failing the start loudly.
  *
  * No I/O here — the caller PUTs the payload.
  */
@@ -43,50 +43,37 @@ export const MMDS_STORE_LIMIT_BYTES = 51_200;
 export const MMDS_SAFETY_MARGIN_BYTES = 4_096;
 
 /**
- * Sidecar-env keys that carry secrets (run token, OAuth config,
- * per-integration spawn env with live credentials, cookie-session logins,
- * the forward-proxy URL — it can embed `user:pass@host` credentials).
+ * Sidecar-env keys that carry secrets (run token, control-port bearer,
+ * per-integration spawn env with live credentials, cookie-session logins
+ * and the key their captured result is encrypted with, the outbound proxy
+ * URL — it can embed `user:pass@host` credentials).
  * Everything else in the sidecar env is non-secret configuration.
  *
  * Coverage-enforced: test/unit/credential-classification.test.ts fails
- * whenever the sidecar env builders emit a key not classified here or
+ * whenever the sidecar env builder emits a key not classified here or
  * there.
  */
 export const SIDECAR_SECRET_KEYS: readonly string[] = [
   "RUN_TOKEN",
-  // Agent↔sidecar bearer. Not platform authority, but whoever holds it spends
-  // the org's provider credential through `/llm/*` — it must not sit at rest
-  // on the config drive.
+  // The sidecar control-port bearer. Whoever holds it drives the sandbox's
+  // tools with the run's connections — it must not sit at rest on the
+  // config drive.
   "SIDECAR_AUTH_TOKEN",
-  "PI_LLM_OAUTH_CONFIG_JSON",
   "CONNECT_LOGIN_JSON",
+  // The AES key a connect run encrypts its captured credential bundle with.
+  "CONNECT_RESULT_KEY",
   "INTEGRATIONS_TO_SPAWN_JSON",
   "PROXY_URL",
-];
-
-/**
- * Agent-env keys that carry secrets: the HMAC sink signing secret and the
- * agent↔sidecar bearer (the other half of the sidecar's SIDECAR_AUTH_TOKEN).
- * MODEL_API_KEY only ever holds the placeholder; it is brokered anyway, so a
- * credential-named key never lands on the drive whatever its value.
- */
-export const AGENT_SECRET_KEYS: readonly string[] = [
-  "APPSTRATE_SINK_SECRET",
-  "MODEL_API_KEY",
-  "SIDECAR_AUTH_TOKEN",
 ];
 
 /** MMDS store contents (snake_case wire — the guest supervisor reads these). */
 export interface MmdsPayload {
   sidecar_env: Record<string, string>;
-  agent_env: Record<string, string>;
 }
 
 interface CredentialSplit {
   /** Sidecar env for the config drive — the input minus the brokered secrets. */
   driveSidecarEnv: Record<string, string>;
-  /** Agent env for the config drive — the input minus the brokered secrets. */
-  driveAgentEnv: Record<string, string>;
   /** Secrets served in-memory via MMDS. */
   mmdsPayload: MmdsPayload;
 }
@@ -97,31 +84,19 @@ export function mmdsPayloadBytes(payload: MmdsPayload): number {
 }
 
 /**
- * Split the run's env maps into a config-drive part and an MMDS part.
+ * Split the sidecar env into a config-drive part and an MMDS part.
  * Known-secret keys move to MMDS unconditionally; non-secret keys never
  * enter MMDS. Capacity enforcement is the caller's job (see the module
  * doc-comment) — this function never moves a secret back to the drive.
  */
-export function splitCredentials(
-  sidecarEnv: Record<string, string>,
-  agentEnv: Record<string, string>,
-): CredentialSplit {
+export function splitCredentials(sidecarEnv: Record<string, string>): CredentialSplit {
   const driveSidecarEnv = { ...sidecarEnv };
-  const driveAgentEnv = { ...agentEnv };
-  const payload: MmdsPayload = { sidecar_env: {}, agent_env: {} };
-
+  const payload: MmdsPayload = { sidecar_env: {} };
   for (const key of SIDECAR_SECRET_KEYS) {
     if (key in driveSidecarEnv) {
       payload.sidecar_env[key] = driveSidecarEnv[key] as string;
       delete driveSidecarEnv[key];
     }
   }
-  for (const key of AGENT_SECRET_KEYS) {
-    if (key in driveAgentEnv) {
-      payload.agent_env[key] = driveAgentEnv[key] as string;
-      delete driveAgentEnv[key];
-    }
-  }
-
-  return { driveSidecarEnv, driveAgentEnv, mmdsPayload: payload };
+  return { driveSidecarEnv, mmdsPayload: payload };
 }

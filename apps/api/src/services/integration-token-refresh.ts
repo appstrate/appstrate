@@ -321,14 +321,10 @@ type ConnectionRefreshOutcome =
 
 export type RefreshTrigger =
   | { kind: "expiring" }
-  /**
-   * Upstream rejected the credential of `revision`; `null`: the one the connection holds.
-   * `handshake`: the rejected request is the MCP handshake the sidecar writes itself.
-   */
+  /** Upstream rejected the credential of `revision`; `null`: the one the connection holds. */
   | {
       kind: "rejected";
       revision: string | null;
-      handshake?: boolean;
       /** The caller a counted rejection is attributed to; a background refresh has none. */
       reach: { spaceId: string; actor: Actor };
     };
@@ -364,7 +360,6 @@ export async function refreshConnectionCredential(input: {
 
   // One 401 on a call can be a transient upstream fault, or a permission error the agent provoked,
   // so a forced refresh nothing can perform is counted: `retry` until the threshold, then `dead`.
-  // A rejected handshake is a request no agent shapes: it flags at once.
   const unrefreshable = async (detail: string): Promise<ConnectionRefreshOutcome> => {
     const cause = "unrefreshable";
     if (!rejection) return { status: "kept", cause, detail };
@@ -373,7 +368,7 @@ export async function refreshConnectionCredential(input: {
       integrationId,
       rejection.reach,
       connection.credentialRevision,
-      rejection.handshake ? 1 : getEnv().INTEGRATION_REFRESH_MAX_FAILURES,
+      getEnv().INTEGRATION_REFRESH_MAX_FAILURES,
     );
     if (!counted) return { status: "kept" };
     if (counted.needsReconnection) return { status: "dead", cause, detail };

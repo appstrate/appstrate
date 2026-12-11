@@ -63,6 +63,6 @@ plan whose every item has landed is deleted, not archived.
 | -------------------------------- | ------------------------------------------------------------------------------- |
 | Security policy and architecture | [`../SECURITY.md`](../SECURITY.md)                                              |
 | Module authoring                 | [`../apps/api/src/modules/README.md`](../apps/api/src/modules/README.md)        |
-| Sidecar implementation           | [`../runtime-pi/sidecar/README.md`](../runtime-pi/sidecar/README.md)            |
+| Sidecar implementation           | [`../sandbox/sidecar/README.md`](../sandbox/sidecar/README.md)                  |
 | AFPS wire specification          | [appstrate/afps-spec](https://github.com/appstrate/afps-spec/blob/main/spec.md) |
 | Contributing                     | [`../CONTRIBUTING.md`](../CONTRIBUTING.md)                                      |

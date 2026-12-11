@@ -3,18 +3,16 @@
 /**
  * Model-alias swap: callers see a vanity id (`alias`); the real upstream id
  * (`real`) stays server-side. Requests are rewritten alias→real and responses
- * real→alias, in JSON and in SSE, by both the sidecar proxy (`runtime-pi/sidecar`)
- * and the platform gateway (`apps/api`, `/api/llm-proxy/*`). Matching is by exact
+ * real→alias, in JSON and in SSE, by the platform gateway (`apps/api`,
+ * `/api/llm-proxy/*`). Matching is by exact
  * value at known JSON locations, never a blind replace.
  */
 
 import { MODEL_API_SHAPES, type ModelApiShape, type ModelSwap } from "./sidecar-types.ts";
 
 /**
- * The protocol an ALIASED run's container speaks — pi-ai's vendor-neutral
- * `pi-messages`. `buildRuntimePiEnv` emits it as `MODEL_API` and the launcher
- * stamps it on `ModelSwap.clientApiShape`; split the two and the sidecar's inbound
- * allowlist refuses every call the container makes.
+ * The protocol an ALIASED run's loop speaks — pi-ai's vendor-neutral
+ * `pi-messages`, stamped on `ModelSwap.clientApiShape`.
  */
 export const ALIAS_CLIENT_API_SHAPE = "pi-messages" as const satisfies ModelApiShape;
 
@@ -35,20 +33,6 @@ export function isAliasBackingShape(shape: ModelApiShape): shape is AliasBacking
 /** Every {@link AliasBackingApiShape}: the vendor protocols a provider can declare. */
 export const ALIAS_BACKING_API_SHAPES: readonly AliasBackingApiShape[] =
   MODEL_API_SHAPES.filter(isAliasBackingShape);
-
-// Sidecar boot pins `clientApiShape` to the client dialect, so one path is exact.
-const ALIAS_INFERENCE_PATH = "/messages";
-
-/**
- * True when `(method, path)` is exactly the inference call an aliased client
- * makes — the allowlist that narrows an ALIASED run's `/llm/*` surface. Without
- * it, `GET <MODEL_BASE_URL>/v1/models` returns the vendor catalogue in a 2xx body
- * that neither the error synthesis nor the field rewrite touches. Fails closed:
- * the path is matched whole, never by prefix.
- */
-export function isAliasInferenceCall(method: string, path: string): boolean {
-  return method.toUpperCase() === "POST" && path === ALIAS_INFERENCE_PATH;
-}
 
 /**
  * Reason an aliased model fails its configuration invariants, or `null`:
@@ -326,7 +310,7 @@ export function syntheticAliasErrorBody(swap: ModelSwap, status?: number): strin
 }
 
 /**
- * Error envelope for refusals the sidecar's `/llm/*` proxy answers itself. One
+ * Error envelope for refusals an LLM proxy answers itself. One
  * body parses in every dialect: Anthropic's SDK keys on `type: "error"` +
  * `error.{type,message}`, the OpenAI family reads `error.{message,type}`.
  */

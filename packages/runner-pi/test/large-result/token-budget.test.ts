@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Unit tests for the token-aware context-budget primitives that the
- * sidecar uses to gate `api_call` tool outputs against the agent's run-level context budget.
+ * Unit tests for the token-aware context-budget primitives that gate tool
+ * outputs against the agent's run-level context budget.
  *
  * Coverage focus:
  *   - estimateTokens — chars/3.5 heuristic, edge cases (empty, unicode,

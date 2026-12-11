@@ -112,8 +112,8 @@ async function seedSinkRun(
 ): Promise<string> {
   const runId = `run_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
   const runOrigin = overrides.runOrigin ?? "platform";
-  // A platform run defaults to an OAuth run: its sidecar serves it, so its runner
-  // row is its ledger. A remote run records no platform model.
+  // A platform run defaults to an OAuth run (`inference_route = 'sidecar'`): its loop
+  // calls the subscription, so its runner row is its ledger. A remote run records no platform model.
   const platform = runOrigin === "platform";
   await db.insert(runs).values({
     id: runId,

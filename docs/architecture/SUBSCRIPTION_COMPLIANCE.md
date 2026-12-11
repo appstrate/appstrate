@@ -73,7 +73,7 @@ endpoint, and the sidecar's OAuth branch resolves the real token of the
 subscription pinned to the run **server-side** and swaps it onto the outbound request
 (`applyOauthBearerSwap` from `@appstrate/core/oauth-bearer-swap`): it forces the
 real bearer onto `authorization`, drops any stray `x-api-key`, and forwards
-**every other header Pi signed verbatim** (`runtime-pi/sidecar/app.ts`, oauth
+**every other header Pi signed verbatim** (`sandbox/sidecar/app.ts`, oauth
 `/llm` branch). The swap is provider-neutral — the same code serves Claude and
 Codex; Pi's fingerprint (user-agent, `anthropic-beta`, `chatgpt-account-id`, …)
 rides through unchanged.

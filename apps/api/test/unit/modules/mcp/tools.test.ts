@@ -118,9 +118,8 @@ describe("mcp catalog", () => {
     expect(operations).not.toContain("getServedSkillArchive");
   });
 
-  it("keeps both mounts of the run MCP server out: they are a transport", () => {
+  it("keeps the run MCP server's mount out: it is a transport", () => {
     const paths = [...getCatalog().operations.values()].map((op) => op.pathTemplate);
-    expect(paths).not.toContain("/internal/mcp");
     expect(paths).not.toContain("/api/runs/{id}/mcp");
   });
 
@@ -1213,6 +1212,23 @@ describe("buildMcpTools helpers", () => {
             _meta: { "dev.appstrate/mcp-server": { runtime: "bun" } },
           },
         },
+        {
+          runtime: "pi",
+          server_type: "node",
+          manifest_template: {
+            source: {
+              kind: "local",
+              server: {
+                type: "node",
+                mcp_config: {
+                  command: "bun",
+                  args: ["--no-install", "<archive-relative-entry-point>"],
+                },
+              },
+            },
+            _meta: { "dev.appstrate/mcp-server": { runtime: "pi" } },
+          },
+        },
         { runtime: "python", server_type: "python" },
         { runtime: "uv", server_type: "uv" },
         { runtime: "binary", server_type: "binary" },
@@ -1223,12 +1239,14 @@ describe("buildMcpTools helpers", () => {
     expect(runtimes.map((entry) => entry.runtime)).toEqual([
       "node",
       "bun",
+      "pi",
       "python",
       "uv",
       "binary",
     ]);
     for (const runtime of runtimes) {
-      const entryPoint = runtime.runtime === "bun" ? "server.ts" : "server.js";
+      const entryPoint =
+        runtime.runtime === "bun" || runtime.runtime === "pi" ? "server.ts" : "server.js";
       const template = structuredClone(runtime.manifest_template) as Record<string, unknown>;
       template.name = "@test/authored-server";
       template.display_name = "Authored server";

@@ -48,7 +48,6 @@ import {
   updateJudgedSchedule,
 } from "../../helpers/schedule-fixtures.ts";
 import {
-  createFakeOrchestrator,
   seedConnectionTestIntegration,
   seedDefaultOrgModel,
   seedIntegrationConnection,
@@ -57,10 +56,22 @@ import {
 import { twoAuthApiIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { getSchedule, triggerScheduledRun } from "../../../src/services/scheduler.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
+import { useFakeSandboxBackend, type FakeSandbox } from "../../helpers/fake-sandbox.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
 
 const app = getTestApp();
+
+/**
+ * The instance's sandbox backend: these agents declare a local integration, so a write arming a
+ * schedule that would carry it is refused on an instance with none (`sandbox_backend_missing`).
+ */
+let fakeSandbox: FakeSandbox | undefined;
+beforeAll(() => {
+  fakeSandbox = useFakeSandboxBackend();
+});
+afterAll(() => {
+  fakeSandbox?.close();
+});
 // `invoke_operation` dispatches in-process to the registered app.
 await registerTestPlatformApp();
 
@@ -1027,14 +1038,6 @@ describe("schedule writes — one rule whatever the door", () => {
 
 describe("schedule fires — a named set binds, an unnamed one takes the fallback", () => {
   let ctx: TestContext;
-
-  beforeAll(() => {
-    _setOrchestratorForTesting(createFakeOrchestrator());
-  });
-
-  afterAll(() => {
-    _setOrchestratorForTesting(null);
-  });
 
   beforeEach(async () => {
     await truncateAll();

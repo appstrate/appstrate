@@ -83,7 +83,7 @@ describe("buildLogEntries — progress entry projection", () => {
   });
 
   it("keeps data-bearing progress events as distinct entries (boot breadcrumbs)", () => {
-    // The runtime-pi boot breadcrumbs carry `data` (at least `{ boot: true }`)
+    // Boot breadcrumbs carry `data` (at least `{ boot: true }`)
     // and their own level; each is a discrete phase marker, so each keeps its
     // own row rather than being folded into the one before it.
     const logs: RawLog[] = [

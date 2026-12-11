@@ -65,8 +65,8 @@ export type {
 // is hoisted to an eager top-level import, and even a static import reached
 // only through a dynamically-imported internal module is hoisted eager — so the
 // laziness MUST land on this external specifier directly. Callers await
-// `loadPiCodingAgentSdk()` at session-build time; the container entrypoint warms
-// it during the network-bound provisioning phase so the eval overlaps that I/O.
+// `loadPiCodingAgentSdk()` at session-build time; a host may warm it earlier
+// (the chat module does at init) so the eval overlaps other work.
 export type PiCodingAgentSdk = typeof import("@earendil-works/pi-coding-agent");
 export function loadPiCodingAgentSdk(): Promise<PiCodingAgentSdk> {
   return import("@earendil-works/pi-coding-agent");

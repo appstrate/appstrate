@@ -291,13 +291,8 @@ describe("buildAgentPackage — bundle output invariants", () => {
     ORG_ID = ctx.org.id;
   });
 
-  it("always emits a non-empty root package — the invariant behind the runtime's 404=fatal workspace fetch", async () => {
-    // The agent runtime treats a 404 on GET /api/runs/:id/workspace as a
-    // FATAL provisioning fault, never a legitimately-empty workspace
-    // (runtime-pi/entrypoint.ts `provisionWorkspace`). That 404=fatal
-    // contract is sound ONLY because this chain never produces an empty
-    // upload. This test pins the load-bearing end of that contract: even the
-    // barest agent (no skills, no deps) yields a non-empty root package.
+  it("always emits a non-empty root package, even for the barest agent", async () => {
+    // No skills, no deps: the root package still carries its manifest and prompt.
     const manifest = {
       name: "@bundlehost/bare-agent",
       version: "0.0.1",

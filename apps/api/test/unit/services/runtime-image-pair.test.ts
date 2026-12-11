@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Runtime-image build-stamp drift — the half of the `PI_IMAGE` /
- * `SIDECAR_IMAGE` version contract that only a Docker host can answer. The
+ * Runtime-image build-stamp drift — the half of the `SIDECAR_IMAGE` /
+ * `RUNNER_IMAGE_PI` version contract that only a Docker host can answer. The
  * same tag can still mean two different builds (`:latest` rebuilt on one side
  * only), so the platform compares `org.opencontainers.image.revision` on the
  * two images actually present after the pre-pull.
  *
  * The detection IS the warning: a drifted pair and a matched pair return the
- * same `{ piRevision, sidecarRevision }` shape, so asserting on the return
+ * same `{ sidecarRevision, runnerRevision }` shape, so asserting on the return
  * value alone cannot tell the two apart — deleting the comparison entirely
  * leaves every such assertion green. These therefore take the logger by
  * injection (same idiom as `local-queue-shutdown.test.ts`) and assert on the
@@ -57,15 +57,15 @@ describe("warnOnRuntimeImageRevisionDrift", () => {
   it("reads the revision label of both images, and says nothing about a matched pair", async () => {
     const { lines, logger } = recordingLogger();
     const result = await warnOnRuntimeImageRevisionDrift({
-      piImage: "appstrate-pi",
       sidecarImage: "appstrate-sidecar",
+      runnerImage: "appstrate-mcp-runner-pi",
       readImageLabels: labelsFor({
-        "appstrate-pi": "abc123def456",
         "appstrate-sidecar": "abc123def456",
+        "appstrate-mcp-runner-pi": "abc123def456",
       }),
       logger,
     });
-    expect(result).toEqual({ piRevision: "abc123def456", sidecarRevision: "abc123def456" });
+    expect(result).toEqual({ sidecarRevision: "abc123def456", runnerRevision: "abc123def456" });
     // The negative half of the drift case below: without it, a function that
     // warned unconditionally would satisfy that one.
     expect(lines).toEqual([]);
@@ -74,15 +74,15 @@ describe("warnOnRuntimeImageRevisionDrift", () => {
   it("warns, naming both images and both revisions, when the pair drifted", async () => {
     const { lines, logger } = recordingLogger();
     const result = await warnOnRuntimeImageRevisionDrift({
-      piImage: "appstrate-pi",
       sidecarImage: "appstrate-sidecar",
+      runnerImage: "appstrate-mcp-runner-pi",
       readImageLabels: labelsFor({
-        "appstrate-pi": "aaaaaaaaaaaa",
-        "appstrate-sidecar": "bbbbbbbbbbbb",
+        "appstrate-sidecar": "aaaaaaaaaaaa",
+        "appstrate-mcp-runner-pi": "bbbbbbbbbbbb",
       }),
       logger,
     });
-    expect(result).toEqual({ piRevision: "aaaaaaaaaaaa", sidecarRevision: "bbbbbbbbbbbb" });
+    expect(result).toEqual({ sidecarRevision: "aaaaaaaaaaaa", runnerRevision: "bbbbbbbbbbbb" });
 
     // This is the whole product of the function, so it is asserted whole. The
     // operator reading it in a boot log has to be able to act on it without
@@ -91,22 +91,22 @@ describe("warnOnRuntimeImageRevisionDrift", () => {
     const drift = driftLines(lines);
     expect(drift).toHaveLength(1);
     expect(drift[0]!.level).toBe("warn");
-    expect(drift[0]!.data?.piImage).toBe("appstrate-pi");
-    expect(drift[0]!.data?.piRevision).toBe("aaaaaaaaaaaa");
     expect(drift[0]!.data?.sidecarImage).toBe("appstrate-sidecar");
-    expect(drift[0]!.data?.sidecarRevision).toBe("bbbbbbbbbbbb");
+    expect(drift[0]!.data?.sidecarRevision).toBe("aaaaaaaaaaaa");
+    expect(drift[0]!.data?.runnerImage).toBe("appstrate-mcp-runner-pi");
+    expect(drift[0]!.data?.runnerRevision).toBe("bbbbbbbbbbbb");
     expect(drift[0]!.data?.hint).toContain("bun run docker:build:runtime");
   });
 
   it("reports `unknown` for an unstamped image, and stays silent about it", async () => {
     const { lines, logger } = recordingLogger();
     const result = await warnOnRuntimeImageRevisionDrift({
-      piImage: "appstrate-pi",
       sidecarImage: "appstrate-sidecar",
-      readImageLabels: labelsFor({ "appstrate-pi": "aaaaaaaaaaaa" }),
+      runnerImage: "appstrate-mcp-runner-pi",
+      readImageLabels: labelsFor({ "appstrate-sidecar": "aaaaaaaaaaaa" }),
       logger,
     });
-    expect(result).toEqual({ piRevision: "aaaaaaaaaaaa", sidecarRevision: "unknown" });
+    expect(result).toEqual({ sidecarRevision: "aaaaaaaaaaaa", runnerRevision: "unknown" });
     // `unknown !== "aaaaaaaaaaaa"` is a string mismatch, not evidence of drift.
     // Without the short-circuit this would warn on every image built before
     // stamping — a warning nobody can act on.
@@ -116,12 +116,12 @@ describe("warnOnRuntimeImageRevisionDrift", () => {
   it("never throws when the Docker inspect fails, and says why", async () => {
     const { lines, logger } = recordingLogger();
     const result = await warnOnRuntimeImageRevisionDrift({
-      piImage: "appstrate-pi",
       sidecarImage: "appstrate-sidecar",
+      runnerImage: "appstrate-mcp-runner-pi",
       readImageLabels: () => Promise.reject(new Error("docker daemon unreachable")),
       logger,
     });
-    expect(result).toEqual({ piRevision: "unknown", sidecarRevision: "unknown" });
+    expect(result).toEqual({ sidecarRevision: "unknown", runnerRevision: "unknown" });
 
     // Two unknowns are indistinguishable from an unstamped pair, so the reason
     // the comparison did not happen is only ever visible in this line.

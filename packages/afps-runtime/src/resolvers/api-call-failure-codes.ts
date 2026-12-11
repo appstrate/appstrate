@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Appstrate
 
-/** The failure codes every `api_call` path (platform proxy, sidecar, CLI) reports. */
+/** The failure codes every `api_call` path (platform proxy, CLI) reports. */
 
 import type { UrlPolicyRefusal } from "./credential-guard.ts";
 

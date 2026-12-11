@@ -159,8 +159,8 @@ interface ProcessStorageDeletionResult {
  * Delete one outbox target. A run-workspace manifest is a durable deletion
  * index: delete every file it names first, then the manifest itself. If a
  * file delete fails, the manifest remains available and the whole job can
- * be retried idempotently. This lets parent-row cascades enqueue two bounded
- * jobs per run (bundle + manifest) without storage I/O inside their DB
+ * be retried idempotently. This lets parent-row cascades enqueue one bounded
+ * job per run (the manifest) without storage I/O inside their DB
  * transaction or silently orphaning the run's `{runId}/files/*` objects (see
  * {@link runWorkspaceFileKey}).
  */

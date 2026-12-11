@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Runtime-image warmer — keeps `PI_IMAGE` / `SIDECAR_IMAGE` present on the
- * Docker host between runs, so no run ever pays a cold image pull on its boot
- * critical path.
+ * Runtime-image warmer — keeps `SIDECAR_IMAGE` / `RUNNER_IMAGE_PI` present on
+ * the Docker host between runs, so no sandbox ever pays a cold image pull on
+ * its start.
  *
- * ## Why a loop, when the orchestrator already pulls at boot
+ * ## Why a loop, when the backend already pulls at boot
  *
- * `DockerOrchestrator.initialize()` pre-pulls both images at boot (retried until it succeeds)
+ * `DockerSandboxBackend.initialize()` pre-pulls both images at boot (retried until it succeeds)
  * and caches "verified" for the process lifetime. That cache is a claim about
  * the host, and the host is shared: any external janitor — Coolify's nightly
  * automated cleanup, a cron `docker system prune`, a disk-pressure sweep —
@@ -39,7 +39,7 @@
  * Docker-specific by construction: it manipulates images and containers on a
  * Docker daemon. Other backends manage image locality themselves (the
  * Firecracker daemon owns its own artifact cache), so boot only starts this
- * for `RUN_ADAPTER=docker`.
+ * for `SANDBOX_ADAPTER=docker`.
  */
 
 import * as docker from "../docker.ts";

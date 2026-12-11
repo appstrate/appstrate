@@ -522,8 +522,8 @@ describe("forwardMeteredResponse — aliased error synthesis and header allowlis
     alias: "appstrate-medium",
     real: "deepseek-SECRET",
     // The gateway PROXIES: its caller already speaks the backing's protocol,
-    // so both fields carry the same shape (unlike the sidecar on an aliased
-    // agent run, whose client speaks `pi-messages`).
+    // so both fields carry the same shape (unlike an aliased agent run, whose
+    // loop speaks `pi-messages`).
     clientApiShape: "anthropic-messages" as const,
     backingApiShape: "anthropic-messages" as const,
   };

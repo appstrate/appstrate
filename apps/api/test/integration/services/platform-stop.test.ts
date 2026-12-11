@@ -21,6 +21,7 @@ import { seedPackage } from "../../helpers/seed.ts";
 import {
   PLATFORM_STOPPED_RUN_ERROR,
   finalizeHostedRunsOnStop,
+  finalizeOrphanRun,
   isHostedLoopInference,
 } from "../../../src/services/run-loop/platform-stop.ts";
 import {
@@ -33,6 +34,7 @@ import {
 import { createRunGate } from "../../../src/services/run-loop/run-gate.ts";
 import { finalizeOrphanedRuns } from "../../../src/lib/boot.ts";
 import { signRunToken } from "../../../src/lib/run-token.ts";
+import { useFakeSandboxBackend } from "../../helpers/fake-sandbox.ts";
 
 getTestApp();
 
@@ -106,7 +108,7 @@ describe("platform stop — hosted and queued runs", () => {
       },
     });
 
-    expect(count).toBe(3);
+    expect(count).toEqual({ finalized: 3, unstopped: [] });
     for (const runId of [hostedId, queuedId]) {
       const row = await readRun(runId);
       expect(row.status).toBe("failed");
@@ -171,8 +173,30 @@ describe("platform stop — hosted and queued runs", () => {
       },
       timeoutMs: 20,
     });
-    expect(count).toBe(0);
+    expect(count).toEqual({ finalized: 0, unstopped: [] });
     expect(order).toEqual(["backend"]);
+  });
+
+  it("sends every run's sandbox stop at once, apart from the finalisation, and names the runs finalised unstopped", async () => {
+    // 30 runs, a stop of 100 ms each and a finalisation as slow, under a 1 s budget: serial
+    // behind six finalisations at a time, the stops would not all be sent in it.
+    const runIds = Array.from({ length: 30 }, (_, i) => `run_${i}`);
+    const stopped = new Set<string>();
+    const report = await finalizeHostedRunsOnStop({
+      hostedRuns: () => runIds,
+      queuedRuns: () => [],
+      finalize: () => Bun.sleep(100),
+      abort: () => {},
+      stopSandbox: async (runId) => {
+        if (runId === "run_7") return new Promise(() => {});
+        await Bun.sleep(100);
+        stopped.add(runId);
+      },
+      shutdownBackend: async () => {},
+      timeoutMs: 1_000,
+    });
+    expect(stopped.size).toBe(29);
+    expect(report).toEqual({ finalized: 30, unstopped: ["run_7"] });
   });
 
   it("keeps going when one run's finalisation throws", async () => {
@@ -188,7 +212,7 @@ describe("platform stop — hosted and queued runs", () => {
       stopSandbox: async () => {},
       shutdownBackend: async () => {},
     });
-    expect(count).toBe(1);
+    expect(count).toEqual({ finalized: 1, unstopped: [] });
     expect(finalized).toEqual(["run_good"]);
   });
 
@@ -211,19 +235,66 @@ describe("boot orphan pass", () => {
     await seedPackage({ orgId: ctx.orgId, id: PACKAGE_ID, type: "agent" });
   });
 
-  it("stops the workload and finalises with the same error as the platform stop", async () => {
+  it("stops the orphan's sandbox and finalises with the same error as the platform stop", async () => {
+    const sandbox = useFakeSandboxBackend();
+    try {
+      const orphanId = await seedRun(ctx, { lastHeartbeatAt: new Date(Date.now() - 3600_000) });
+      const liveId = await seedRun(ctx);
+
+      const count = await finalizeOrphanedRuns();
+
+      expect(count).toBe(1);
+      expect(sandbox.stops).toEqual([orphanId]);
+      const orphan = await readRun(orphanId);
+      expect(orphan.status).toBe("failed");
+      expect(orphan.error).toBe(PLATFORM_STOPPED_RUN_ERROR);
+      expect((await readRun(liveId)).status).toBe("running");
+    } finally {
+      sandbox.close();
+    }
+  });
+
+  it("still finalises the orphans of an instance without a sandbox backend", async () => {
     const orphanId = await seedRun(ctx, { lastHeartbeatAt: new Date(Date.now() - 3600_000) });
-    const liveId = await seedRun(ctx);
-    const stopped: string[] = [];
 
-    const count = await finalizeOrphanedRuns(async (runId) => stopped.push(runId));
+    expect(await finalizeOrphanedRuns()).toBe(1);
 
-    expect(count).toBe(1);
-    expect(stopped).toEqual([orphanId]);
     const orphan = await readRun(orphanId);
     expect(orphan.status).toBe("failed");
     expect(orphan.error).toBe(PLATFORM_STOPPED_RUN_ERROR);
-    expect((await readRun(liveId)).status).toBe("running");
+  });
+});
+
+describe("finalizeOrphanRun", () => {
+  let ctx: TestContext;
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext({ email: "orphan-one@test.dev", orgSlug: "orphan-one-org" });
+    await seedPackage({ orgId: ctx.orgId, id: PACKAGE_ID, type: "agent" });
+  });
+
+  it("stops the run's sandbox by id before failing it with the platform-stop error", async () => {
+    const sandbox = useFakeSandboxBackend();
+    const finalisedAtStop: string[] = [];
+    const stopSandbox = sandbox.backend.stopSandbox.bind(sandbox.backend);
+    sandbox.backend.stopSandbox = async (id) => {
+      finalisedAtStop.push((await readRun(id)).status);
+      return stopSandbox(id);
+    };
+    try {
+      const runId = await seedRun(ctx);
+
+      await finalizeOrphanRun(runId);
+
+      expect(sandbox.stops).toEqual([runId]);
+      expect(finalisedAtStop).toEqual(["running"]);
+      const row = await readRun(runId);
+      expect(row.status).toBe("failed");
+      expect(row.error).toBe(PLATFORM_STOPPED_RUN_ERROR);
+    } finally {
+      sandbox.close();
+    }
   });
 });
 

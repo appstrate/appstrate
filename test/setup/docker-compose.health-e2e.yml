@@ -1,8 +1,8 @@
 services:
   # Reuse the platform image as a local, already-present stand-in for the two
-  # images the Docker orchestrator verifies at boot. These one-shot services
+  # images the Docker backend verifies at boot. These one-shot services
   # inherit `entrypoint: ["true"]` from the production compose file.
-  appstrate-pi:
+  appstrate-mcp-runner-pi:
     image: "${HEALTH_E2E_IMAGE:-appstrate-health-e2e:local}"
 
   appstrate-sidecar:
@@ -12,7 +12,10 @@ services:
     image: "${HEALTH_E2E_IMAGE:-appstrate-health-e2e:local}"
     environment:
       DOCKER_SOCKET: "${HEALTH_E2E_DOCKER_SOCKET:-/var/run/docker.sock}"
-      PI_IMAGE: "${HEALTH_E2E_IMAGE:-appstrate-health-e2e:local}"
+      # Named, not inherited: the production file passes SANDBOX_ADAPTER through
+      # with no fallback, and this e2e is about the Docker backend's health.
+      SANDBOX_ADAPTER: docker
+      RUNNER_IMAGE_PI: "${HEALTH_E2E_IMAGE:-appstrate-health-e2e:local}"
       SIDECAR_IMAGE: "${HEALTH_E2E_IMAGE:-appstrate-health-e2e:local}"
       # MODULES / SYSTEM_PROVIDER_KEYS / SYSTEM_PROXIES / SYSTEM_INTEGRATIONS are
       # deliberately NOT pinned here. They used to be, at values byte-identical

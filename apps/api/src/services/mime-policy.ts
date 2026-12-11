@@ -10,7 +10,7 @@
  *  - Staged-upload consume (`services/uploads.ts` → run workspace / durable doc)
  *  - Proxy-upload sink (`routes/uploads.ts` — signed-vs-declared Content-Type)
  *  - Inline `data:` URI input (`services/input-parser.ts`)
- *  - Agent-output ingestion (`services/files.ts` → `POST /runs/:id/files`)
+ *  - Agent-output ingestion (`services/files.ts` ← `services/run-files-publish.ts`)
  *  - File preview classification (`services/file-preview.ts`)
  *  - MCP `resources/read` inlining (`modules/mcp/tools.ts`)
  *
@@ -31,9 +31,8 @@
 /**
  * {@link normalizeMime} and {@link isTextShapedMime} are re-exported from
  * `@appstrate/core/mime`, NOT defined here. The "is this text or an opaque
- * binary?" question is also asked by the AFPS runtime (`http-call-core.ts`) and
- * by the sidecar (`runtime-pi/sidecar/mcp.ts`), neither of which can import
- * from `apps/api` — core sits below all three. Every copy that lived at a call
+ * binary?" question is also asked by the AFPS runtime (`http-call-core.ts`),
+ * which cannot import from `apps/api` — core sits below both. Every copy that lived at a call
  * site drifted from the others and shipped a bug; add a format in core, not
  * here.
  */

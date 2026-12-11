@@ -208,12 +208,12 @@ const LEDGER: Record<ContractMember, LedgerEntry> = {
     justification:
       "Structured (non-boolean) injection into core buildAppConfig(); features holds booleans only.",
   },
-  orchestrators: {
+  sandboxBackends: {
     kind: "seam",
     owners: ["firecracker"],
     justification:
-      "Execution backends beyond core docker/process plug into the orchestrator registry — " +
-      "firecracker is the reference (and only) contributor; core stays free of KVM/Linux code.",
+      "Sandbox backends beyond core docker plug into the sandbox backend registry, so core " +
+      "stays free of KVM/Linux code — firecracker is the reference (and only) contributor.",
   },
   principalPermissions: {
     kind: "seam",

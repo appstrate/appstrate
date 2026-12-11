@@ -11,12 +11,13 @@
  * usable connection for its payer is refused at kickoff
  * (`model_credential_required`).
  *
- * The sidecar OAuth door serves an organization credential to every run pinned
- * to it, and a personal one only to runs its owner pays: the same pin that gates
- * the run, plus the payer check.
+ * The run's OAuth door (`resolveRunOAuthToken`, what the hosted loop reads its
+ * subscription token through) serves an organization credential to every run
+ * pinned to it, and a personal one only to runs its owner pays: the same pin that
+ * gates the run, plus the payer check.
  */
 
-import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from "bun:test";
+import { describe, it, expect, beforeEach, afterEach, afterAll } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
@@ -45,7 +46,6 @@ import {
   setModelConfigSide,
 } from "../../helpers/seed.ts";
 import {
-  createFakeOrchestrator,
   inlineAgentManifest,
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
@@ -57,8 +57,19 @@ import { clearResolvedModelCache } from "../../../src/services/resolved-model-ca
 import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
 import { restoreDiscoveredModules } from "../../helpers/test-modules.ts";
 import type { AppstrateModule, BeforeUsageParams, ModuleInitContext } from "@appstrate/core/module";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
-import { signRunToken } from "../../../src/lib/run-token.ts";
+import { resolveRunOAuthToken } from "../../../src/services/model-providers/token-resolver.ts";
+import { ApiError } from "../../../src/lib/errors.ts";
+
+/** The door's answer for run `runId`: 200 when it serves the token, the refusal's status otherwise. */
+async function doorStatus(runId: string, credentialId: string): Promise<number> {
+  try {
+    await resolveRunOAuthToken(runId, credentialId);
+    return 200;
+  } catch (err) {
+    if (err instanceof ApiError) return err.status;
+    throw err;
+  }
+}
 import { TEST_OAUTH_MODEL_ID } from "../../helpers/test-oauth-provider.ts";
 
 const app = getTestApp();
@@ -87,14 +98,6 @@ async function seedPersonalOnlyModel(ctx: TestContext): Promise<string> {
 
 describe("run payer — personal model credentials", () => {
   let ctx: TestContext;
-
-  beforeAll(() => {
-    _setOrchestratorForTesting(createFakeOrchestrator());
-  });
-
-  afterAll(() => {
-    _setOrchestratorForTesting(null);
-  });
 
   beforeEach(async () => {
     await truncateAll();
@@ -257,18 +260,13 @@ describe("run payer — personal model credentials", () => {
         status: "running",
         modelCredentialId: oauth.id,
       });
-    const tokenOf = async (userId: string) => signRunToken((await pinnedRun(userId)).id);
-    const read = (token: string) =>
-      app.request(`/internal/oauth-token/${oauth.id}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+    const read = async (userId: string) => doorStatus((await pinnedRun(userId)).id, oauth.id);
 
     try {
-      expect((await read(await tokenOf(member.user.id))).status).toBe(403);
-      expect((await read(await tokenOf(ctx.user.id))).status).toBe(200);
+      expect(await read(member.user.id)).toBe(403);
+      expect(await read(ctx.user.id)).toBe(200);
     } finally {
-      // The door serves only runs still `running`; settle them so the afterEach
-      // pipeline wait sees every run terminal.
+      // Settle the runs so the afterEach pipeline wait sees every run terminal.
       await db.update(runs).set({ status: "success" }).where(eq(runs.modelCredentialId, oauth.id));
     }
   });
@@ -291,13 +289,8 @@ describe("run payer — personal model credentials", () => {
       status: "running",
       modelCredentialId: oauth.id,
     });
-    const token = await signRunToken(run.id);
-
     try {
-      const res = await app.request(`/internal/oauth-token/${oauth.id}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      expect(res.status).toBe(403);
+      expect(await doorStatus(run.id, oauth.id)).toBe(403);
     } finally {
       await db.update(runs).set({ status: "success" }).where(eq(runs.modelCredentialId, oauth.id));
     }
@@ -309,8 +302,8 @@ describe("run payer — personal model credentials", () => {
     await seedAgent({ id: agentId, orgId: ctx.orgId, createdBy: ctx.user.id });
     const oauth = await seedOrgModelProviderOAuth({ orgId: ctx.orgId, createdBy: ctx.user.id });
     // A run on an organization credential records no payer, whoever launched it.
-    const tokenOf = async (userId: string | null) =>
-      signRunToken(
+    const read = async (userId: string | null) =>
+      doorStatus(
         (
           await seedRun({
             packageId: agentId,
@@ -323,17 +316,13 @@ describe("run payer — personal model credentials", () => {
             modelCredentialId: oauth.id,
           })
         ).id,
+        oauth.id,
       );
-    const read = (token: string) =>
-      app.request(`/internal/oauth-token/${oauth.id}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
 
     try {
       // A schedule or an API key launches with no user at all.
-      const unattended = await tokenOf(null);
-      expect((await read(unattended)).status).toBe(200);
-      expect((await read(await tokenOf(member.user.id))).status).toBe(200);
+      expect(await read(null)).toBe(200);
+      expect(await read(member.user.id)).toBe(200);
     } finally {
       await db.update(runs).set({ status: "success" }).where(eq(runs.modelCredentialId, oauth.id));
     }
@@ -396,14 +385,7 @@ describe("run payer — personal model credentials", () => {
         payerUserId: null,
         inferenceRoute: "sidecar",
       });
-      // Without an isolating orchestrator an OAuth run ends at boot; the door
-      // serves a run still running, so it is asked as one.
-      await db.update(runs).set({ status: "running" }).where(eq(runs.id, id));
-      const door = await app.request(`/internal/oauth-token/${oauth.id}`, {
-        headers: { Authorization: `Bearer ${await signRunToken(id)}` },
-      });
-      await db.update(runs).set({ status: "failed" }).where(eq(runs.id, id));
-      expect(door.status).toBe(200);
+      expect(await doorStatus(id, oauth.id)).toBe(200);
     }
   });
 
@@ -526,10 +508,6 @@ describe("run admission — the credential a run spends is the one admitted", ()
       .from(runs)
       .where(eq(runs.orgId, ctx.orgId));
 
-  beforeAll(() => {
-    _setOrchestratorForTesting(createFakeOrchestrator());
-  });
-
   beforeEach(async () => {
     await truncateAll();
     resetModules();
@@ -559,7 +537,6 @@ describe("run admission — the credential a run spends is the one admitted", ()
   afterEach(waitForRunPipelineSettled);
 
   afterAll(async () => {
-    _setOrchestratorForTesting(null);
     resetModules();
     initSystemModelProviderKeys([]);
     await restoreDiscoveredModules();

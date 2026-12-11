@@ -5,8 +5,8 @@
  *
  * One write with two callers: the signed heartbeat route, for a runner in a container or on a
  * remote host, and {@link startRunHeartbeat}, the pump the platform process runs for each loop it
- * hosts itself. Unlike the boot pump (`run-boot-heartbeat.ts`) this one is not bounded by the
- * first event: the host IS the runner, so it attests for the whole life of the loop.
+ * hosts itself. It is not bounded by the first event: the host IS the runner, so it attests for
+ * the whole life of the loop, the start of its sandbox included.
  */
 
 import { and, eq, isNull } from "drizzle-orm";

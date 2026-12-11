@@ -7,7 +7,7 @@ Appstrate is a TypeScript monorepo on Bun and Hono, with a React dashboard. The 
 
 ## Code layout
 
-The API is in `apps/api`, the dashboard in `apps/web` and the `appstrate` CLI in `apps/cli`. Shared libraries and the workspace modules are under `packages/`, the run container images (agent runtime, sidecar, integration runners) under `runtime-pi/`, and the packages shipped with the platform under `system-packages/`. The full layout is in [AGENTS.md](https://github.com/appstrate/appstrate/blob/main/AGENTS.md).
+The API is in `apps/api`, the dashboard in `apps/web` and the `appstrate` CLI in `apps/cli`. Shared libraries and the workspace modules are under `packages/`, the run container images (agent runtime, sidecar, integration runners) under `sandbox/`, and the packages shipped with the platform under `system-packages/`. The full layout is in [AGENTS.md](https://github.com/appstrate/appstrate/blob/main/AGENTS.md).
 
 The stack is Bun, Hono, PostgreSQL 16 with Drizzle (or PGlite when no `DATABASE_URL` is set), Better Auth for sessions, and the Pi coding agent SDK (`@earendil-works/pi-coding-agent`) as the agent harness. All tenant data is isolated at the application level: every query filters by organization, and by space for space-scoped resources.
 

@@ -476,10 +476,10 @@ describe("compose-drift check (#515)", () => {
           {
             kind: "allowlist-drift",
             line: 9,
-            varName: "RUN_ADAPTER",
-            yamlDefault: "process",
-            expectedYamlDefault: "docker",
-            raw: "      - RUN_ADAPTER=${RUN_ADAPTER:-process}",
+            varName: "MIGRATIONS_ON_BOOT",
+            yamlDefault: "apply",
+            expectedYamlDefault: "verify",
+            raw: "      - MIGRATIONS_ON_BOOT=${MIGRATIONS_ON_BOOT:-apply}",
             form: "interpolation",
           },
         ],
@@ -487,7 +487,7 @@ describe("compose-drift check (#515)", () => {
       "/usr/local/bin/appstrate",
     );
     expect(text).toContain("Intentional overrides");
-    expect(text).toContain("RUN_ADAPTER");
+    expect(text).toContain("MIGRATIONS_ON_BOOT");
     expect(text).toContain("review by hand");
   });
 
@@ -517,7 +517,7 @@ describe("compose-drift check (#515)", () => {
 describe("runDoctor — Firecracker runner reachability (#819)", () => {
   const localInstall = { dir: "/srv/appstrate", projectName: "appstrate-prod-cafebabe" };
   const firecrackerEnv =
-    "RUN_ADAPTER=firecracker\nFIRECRACKER_RUNNER_URL=http://10.0.0.9:3100\nFIRECRACKER_RUNNER_TOKEN=tok-abcdef1234567890\n";
+    "SANDBOX_ADAPTER=firecracker\nFIRECRACKER_RUNNER_URL=http://10.0.0.9:3100\nFIRECRACKER_RUNNER_TOKEN=tok-abcdef1234567890\n";
 
   async function run(
     readEnv: string | null,
@@ -575,7 +575,7 @@ describe("runDoctor — Firecracker runner reachability (#819)", () => {
 
   it("skips the probe entirely for a docker-backend install", async () => {
     let probed = false;
-    const report = await run("RUN_ADAPTER=docker\n", async (url) => {
+    const report = await run("SANDBOX_ADAPTER=docker\n", async (url) => {
       probed = true;
       return { status: "ok", url };
     });
@@ -591,6 +591,66 @@ describe("runDoctor — Firecracker runner reachability (#819)", () => {
     });
     expect(report.firecracker).toBeUndefined();
     expect(probed).toBe(false);
+  });
+
+  it("does not read the retired RUN_ADAPTER name", async () => {
+    let probed = false;
+    const report = await run(
+      "RUN_ADAPTER=firecracker\nFIRECRACKER_RUNNER_URL=http://10.0.0.9:3100\n",
+      async (url) => {
+        probed = true;
+        return { status: "ok", url };
+      },
+    );
+    expect(probed).toBe(false);
+    expect(report.sandboxBackend).toEqual({ adapter: null });
+  });
+});
+
+describe("runDoctor — sandbox backend state", () => {
+  const localInstall = { dir: "/srv/appstrate", projectName: "appstrate-prod-cafebabe" };
+
+  async function run(readEnv: string | null) {
+    return runDoctor({
+      pathEnv: "/usr/local/bin",
+      pathScanFs: fs({ "/usr/local/bin/appstrate": { exec: true } }),
+      probeBinary: probe({ "/usr/local/bin/appstrate": { version: "1.2.3", source: "curl" } }),
+      execPath: "/usr/local/bin/appstrate",
+      probeLocalInstall: async () => localInstall,
+      readComposeFile: async () => null,
+      readEnvFile: async () => readEnv,
+    });
+  }
+
+  it("reports the backend the .env names", async () => {
+    const report = await run("SANDBOX_ADAPTER=docker\n");
+    expect(report.sandboxBackend).toEqual({ adapter: "docker" });
+    expect(formatDoctorReport(report, "/usr/local/bin/appstrate")).toContain(
+      "Sandbox backend: docker (SANDBOX_ADAPTER).",
+    );
+  });
+
+  it("reports a missing backend as a state with its consequence, not an error", async () => {
+    for (const envText of [
+      "POSTGRES_USER=appstrate\n",
+      "SANDBOX_ADAPTER=\n",
+      "SANDBOX_ADAPTER=  \n",
+    ]) {
+      const report = await run(envText);
+      expect(report.sandboxBackend).toEqual({ adapter: null });
+      const text = formatDoctorReport(report, "/usr/local/bin/appstrate");
+      expect(text).toContain("Sandbox backend: none (SANDBOX_ADAPTER is not set).");
+      expect(text).toContain("Only agents with no local source run");
+      expect(text).toContain("refused at launch");
+      expect(text).toContain("SANDBOX_ADAPTER=docker in /srv/appstrate/.env");
+      expect(text).not.toContain("✗");
+    }
+  });
+
+  it("omits the section when there is no .env to read", async () => {
+    const report = await run(null);
+    expect(report.sandboxBackend).toBeUndefined();
+    expect(formatDoctorReport(report, "/usr/local/bin/appstrate")).not.toContain("Sandbox backend");
   });
 });
 

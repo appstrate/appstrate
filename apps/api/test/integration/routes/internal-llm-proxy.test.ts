@@ -3,8 +3,9 @@
 /**
  * `/internal/llm-proxy/*` — the run's own inference entry. A platform run on an
  * API-key model — platform-provided or the org's own — reaches the metered
- * llm-proxy through its sidecar, authenticated by the run token, so the vendor
- * key never leaves the API.
+ * llm-proxy from the loop the platform hosts, dispatched in process and
+ * authenticated by the run token, so the vendor key never leaves the API. The
+ * same path over a socket does not exist, whatever token it carries.
  */
 
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test";
@@ -23,6 +24,10 @@ import { initSystemModelProviderKeys } from "../../../src/services/model-registr
 import { seedTestModelProviders } from "../../helpers/model-providers.ts";
 import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
 import { restoreDiscoveredModules } from "../../helpers/test-modules.ts";
+import {
+  IN_PROCESS_PLATFORM_ORIGIN,
+  inProcessRunTransport,
+} from "../../../src/services/run-launcher/run-transport.ts";
 
 const app = getTestApp();
 const SYSTEM_PRESET = "system-run-preset";
@@ -66,8 +71,13 @@ function seedSystemRun(ctx: TestContext, overrides: Partial<Parameters<typeof se
   });
 }
 
+/** A request of the hosted loop: through this process's in-process transport, as production sends it. */
+function inProcess(path: string, init: RequestInit): Promise<Response> {
+  return inProcessRunTransport().platform(`${IN_PROCESS_PLATFORM_ORIGIN}${path}`, init);
+}
+
 function call(token: string, body: Record<string, unknown>, init: RequestInit = {}) {
-  return app.request(PATH, {
+  return inProcess(PATH, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -207,9 +217,33 @@ describe("POST /internal/llm-proxy — a run's own inference", () => {
     expect(upstream).toHaveLength(0);
   });
 
+  it("does not exist over a socket: a running run's token buys no inference there", async () => {
+    const run = await seedSystemRun(ctx);
+    const init = {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${signRunToken(run.id)}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ model: SYSTEM_PRESET, messages: [{ role: "user", content: "hi" }] }),
+    };
+    // What a run's sandbox holding the run token can send: the request as is, then with a forged
+    // in-process mark.
+    expect((await app.request(PATH, init)).status).toBe(404);
+    const forged = await app.request(PATH, {
+      ...init,
+      headers: { ...init.headers, "x-appstrate-in-process": crypto.randomUUID() },
+    });
+    expect(forged.status).toBe(404);
+    expect(upstream).toHaveLength(0);
+    // The same request from the hosted loop is served.
+    expect((await inProcess(PATH, init)).status).toBe(200);
+    expect(upstream).toHaveLength(1);
+  });
+
   it("serves only the inference endpoint", async () => {
     const run = await seedSystemRun(ctx);
-    const res = await app.request("/internal/llm-proxy/openai-completions/v1/models", {
+    const res = await inProcess("/internal/llm-proxy/openai-completions/v1/models", {
       headers: { authorization: `Bearer ${signRunToken(run.id)}` },
     });
     expect(res.status).toBe(404);
@@ -292,7 +326,7 @@ describe("POST /internal/llm-proxy — a run's own inference", () => {
 
   it("refuses another protocol's endpoint without an upstream call", async () => {
     const run = await seedSystemRun(ctx);
-    const res = await app.request("/internal/llm-proxy/anthropic-messages/v1/messages", {
+    const res = await inProcess("/internal/llm-proxy/anthropic-messages/v1/messages", {
       method: "POST",
       headers: {
         authorization: `Bearer ${signRunToken(run.id)}`,

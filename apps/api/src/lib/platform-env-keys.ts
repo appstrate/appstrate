@@ -8,8 +8,14 @@ import { SIDECAR_OPERATOR_ENV_KEYS } from "@appstrate/runner-pi";
  * `AUTH_FAST_TEST_HASH` is set by `test/setup/preload.ts` and read by
  * `packages/db/src/auth.ts` to swap in a fast password hasher outside production.
  * `MIGRATIONS_DATA_SCRIPTS` is read by the compose `appstrate-data-scripts` service (`apps/api/src/apply-data-scripts.ts`), not by boot.
+ * `SIDECAR_MAX_REQUEST_BODY_BYTES` is read at module init by `@appstrate/afps-runtime/resolvers`
+ * (`http-call-core.ts`), the request-body cap of the `api_call` the platform serves.
  */
-const DIRECT_READ_ENV_KEYS = ["AUTH_FAST_TEST_HASH", "MIGRATIONS_DATA_SCRIPTS"] as const;
+const DIRECT_READ_ENV_KEYS = [
+  "AUTH_FAST_TEST_HASH",
+  "MIGRATIONS_DATA_SCRIPTS",
+  "SIDECAR_MAX_REQUEST_BODY_BYTES",
+] as const;
 
 /**
  * Every environment key the platform itself consumes: the schema keys, the

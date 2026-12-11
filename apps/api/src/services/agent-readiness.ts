@@ -19,7 +19,10 @@ import {
 } from "./integration-service.ts";
 import { resolveDeclaredSkills } from "./package-catalog.ts";
 import { isPromptEmpty } from "@appstrate/core/validation";
-import type { ConnectionResolutionError } from "@appstrate/core/integration";
+import type {
+  ConnectionResolutionError,
+  ConnectionResolutionResult,
+} from "@appstrate/core/integration";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { ApiError, type ResolutionFieldError, type ValidationFieldError } from "../lib/errors.ts";
 import type { Actor } from "../lib/actor.ts";
@@ -105,6 +108,8 @@ function manifestFailureError(
 export async function collectAgentReadiness(params: AgentReadinessParams): Promise<{
   errors: ValidationFieldError[];
   resolutionErrors: ConnectionResolutionError[];
+  /** The cascade's connection sets (`ConnectionResolutionResult.resolved`). */
+  resolved: ConnectionResolutionResult["resolved"];
   warnings: ResolutionFieldError[];
 }> {
   const { agent, orgId, spaceId, actor, launchOverrides } = params;
@@ -181,6 +186,7 @@ export async function collectAgentReadiness(params: AgentReadinessParams): Promi
   return {
     errors,
     resolutionErrors: resolution.errors,
+    resolved: resolution.resolved,
     warnings: resolution.warnings.map(translateResolutionError),
   };
 }

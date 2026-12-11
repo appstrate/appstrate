@@ -37,12 +37,12 @@ export {
   llmProxyUrlPath,
   type ProxiedApiShape,
 } from "./llm-proxy-routes.ts";
-// `isProxiedApiShape` and `trimTrailingSlashes` are read through the
-// `./llm-proxy-routes` subpath, not the barrel.
+// `isProxiedApiShape` is read through the `./llm-proxy-routes` subpath, not
+// the barrel.
 
-// Warms `@earendil-works/pi-coding-agent` (dynamic import) so the container
-// entrypoint can overlap its ~200ms eval with network-bound provisioning
-// instead of paying it on the pre-session boot path. `Type` (pi-ai, cheap) is a
+// Warms `@earendil-works/pi-coding-agent` (dynamic import) so a host can
+// overlap its ~200ms eval with other boot work instead of paying it on the
+// first session's path. `Type` (pi-ai, cheap) is a
 // static value export for building tool parameter schemas; the SDK type surface
 // (Model/Api/Message/ExtensionFactory/ExtensionAPI) rides through here so
 // consumers (e.g. the chat module's Pi engine) never import the vendor SDK
@@ -65,7 +65,7 @@ export type { PiSdkAgentSessionEvent, PiSdkAssistantMessageEvent, PiSdkUsage } f
 
 export { completeText, type CompleteTextInput } from "./one-shot.ts";
 
-export { bundleMemberDir, prepareBundleForPi } from "./bundle-extensions.ts";
+export { prepareBundleForPi } from "./bundle-extensions.ts";
 
 export { INLINE_IMAGE_BUDGET_BYTES } from "./inline-image-budget.ts";
 
@@ -79,28 +79,17 @@ export {
 
 export { buildApiCallExtensionFactory } from "./api-call-bridge.ts";
 
-export {
-  buildRuntimePiEnv,
-  pickOperatorSidecarEnv,
-  SIDECAR_OPERATOR_ENV_KEYS,
-} from "./container-env.ts";
+export { pickOperatorSidecarEnv, SIDECAR_OPERATOR_ENV_KEYS } from "./sidecar-operator-env.ts";
 // `SIDECAR_OPERATOR_ENV_KEYS` is read by the API boot warning on unread env keys
 // (`apps/api/src/lib/unread-env-keys.ts`), which needs every key the platform consumes.
 
-export { emitRuntimeReady, emitBootProgress } from "./runtime-ready.ts";
+export { emitRuntimeReady } from "./runtime-ready.ts";
 
 export { startSinkHeartbeat, type SinkHeartbeatHandle } from "./sink-heartbeat.ts";
 
-export { piToolResultOrThrow } from "./pi-tool-result.ts";
+export { mcpContentToPi, mcpToolForwardFactory } from "./mcp-forward.ts";
 
-export {
-  callToolResultToPi,
-  mcpContentToPi,
-  mcpToolForwardFactory,
-  type McpToolCallPlan,
-} from "./mcp-forward.ts";
-
-export { integrationOf, registerIntegrationTool } from "./tool-integration.ts";
+export { integrationOf } from "./tool-integration.ts";
 
 export {
   toolSourceFactories,
@@ -112,6 +101,33 @@ export {
 
 export type { RuntimeEventEmitter } from "./runtime-event.ts";
 
-export { spillResourcesToWorkspace } from "./resource-spill.ts";
+export {
+  localWorkspacePort,
+  portFileReader,
+  type WorkspaceEntry,
+  type WorkspacePort,
+} from "./workspace-port.ts";
+export type { WorkspaceListing } from "./workspace-port.ts";
+
+export {
+  ARTIFACT_FAILURE_CODES,
+  createPortFileUploader,
+  inputFilePath,
+  placeRunFiles,
+  portOutputsSource,
+  summarizeArtifacts,
+  sweepOutputs,
+  UploadError,
+  type PublishFileBytes,
+  type RunInputFile,
+  type UploadFailureCode,
+} from "./workspace-files.ts";
+
+export {
+  apiCallSurface,
+  type ApiCallSurface,
+  apiUploadCallThrough,
+  shapeApiCallResponse,
+} from "./api-call-files.ts";
 
 export { createConcurrencyGate, type ConcurrencySlot } from "./concurrency-gate.ts";

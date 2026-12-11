@@ -6,14 +6,12 @@
  * type a text payload or an opaque binary container?".
  *
  * Lives in the zero-internal-dependency shared package because the question is asked at
- * four layers that cannot import each other:
+ * three layers that cannot import each other:
  *
  *  - **Platform API** (`apps/api/src/services/mime-policy.ts`) — sniff
  *    enforcement on uploads, MCP `resources/read` inlining.
  *  - **AFPS runtime** (`packages/afps-runtime` → `http-call-core.ts`) — decides
  *    whether an `http_call` response body is decoded as text or base64'd.
- *  - **Sidecar** (`runtime-pi/sidecar/mcp.ts`) — decides whether an `api_call`
- *    response is inlined as text or spilled to the blob store as bytes.
  *  - **Core** (`@appstrate/core/mime`) — re-exports this module verbatim, so
  *    the platform surface is unchanged.
  *

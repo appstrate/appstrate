@@ -3,11 +3,9 @@
 /**
  * Bounded workload-stop before terminal finalization.
  *
- * The cancel route and the stall watchdog used to fire `stopByRunId(runId)`
- * fire-and-forget and immediately synthesise the terminal state + close the
- * sink. If the container/microVM/remote daemon is slow or wedged, the run was
- * marked terminal and its sink closed while the workload kept executing with
- * live credentials until the host timeout — a credential-exposure window.
+ * A stop fired and forgotten before the terminal is written would leave a
+ * slow or wedged sandbox executing with live credentials after its run was
+ * marked terminal and its sink closed — a credential-exposure window.
  *
  * This helper AWAITS the stop with a bounded timeout so the common case
  * finalizes only AFTER the workload is actually stopped (ack). It never throws
@@ -17,7 +15,7 @@
  * the overwhelming majority of cancels/stalls where the stop completes quickly.
  */
 
-import { getOrchestrator } from "./orchestrator/index.ts";
+import { getSandboxBackend } from "./orchestrator/sandbox-backends.ts";
 import { hostedRunReleased } from "./run-tracker.ts";
 import { logger } from "../lib/logger.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
@@ -30,9 +28,10 @@ const STOP_ACK_TIMEOUT_MS = 10_000;
  * Resolves `true` when the stop acknowledged within the timeout, `false` when
  * it failed or timed out (caller should force-finalize). Never rejects.
  *
- * A run whose loop this process hosts has no sandbox: its stop is the abort the
- * caller already sent, acknowledged when the loop has released its session, its
- * tool sources and its slot.
+ * A run whose loop this process hosts stops with the abort the caller already
+ * sent, acknowledged when the loop has released its sandbox, its session, its
+ * tool sources and its slot. A run hosted elsewhere, or by no live process, has
+ * its sandbox stopped here by id, when the instance has a sandbox backend.
  */
 export async function stopWorkloadAndWait(
   runId: string,
@@ -44,7 +43,7 @@ export async function stopWorkloadAndWait(
   });
   try {
     const hosted = hostedRunReleased(runId);
-    const stop = (hosted ?? getOrchestrator().stopByRunId(runId))
+    const stop = (hosted ?? getSandboxBackend()?.stopSandbox(runId) ?? Promise.resolve())
       .then(() => "stopped" as const)
       .catch((err) => {
         logger.warn("stopWorkloadAndWait: workload stop failed; will force-finalize", {
@@ -58,7 +57,7 @@ export async function stopWorkloadAndWait(
       logger.warn(
         hosted
           ? "stopWorkloadAndWait: hosted loop not released in time; force-finalizing"
-          : "stopWorkloadAndWait: workload stop did not ack in time; force-finalizing",
+          : "stopWorkloadAndWait: sandbox stop did not ack in time; force-finalizing",
         { runId, timeoutMs },
       );
       // Leave the stop promise running in the background so a slow-but-eventual

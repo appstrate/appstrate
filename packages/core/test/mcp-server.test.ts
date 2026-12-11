@@ -12,6 +12,10 @@ import {
   getMcpServerRuntime,
   getMcpServerWorkspaceMount,
   MCP_SERVER_WORKSPACE_META_KEY,
+  pathsOverlap,
+  RUNNER_BUNDLE_PATH,
+  RUNNER_CA_PATH,
+  workspaceMountCollision,
 } from "../src/mcp-server.ts";
 import { integrationManifestSchema } from "../src/integration.ts";
 
@@ -32,6 +36,56 @@ function manifest(
     ...(meta ? { _meta: meta } : {}),
   } as unknown as IntegrationManifest;
 }
+
+describe("workspaceMountCollision", () => {
+  it("refuses a mount equal to, containing or under a reserved path, naming that path", () => {
+    for (const [mount, path] of [
+      ["/", "/proc"],
+      ["/tmp", "/tmp"],
+      ["/tmp/work", "/tmp"],
+      ["/var", "/var/run"],
+      ["/var/run/x", "/var/run"],
+      ["/run/secrets", "/run"],
+      ["/bundle", RUNNER_BUNDLE_PATH],
+      ["/bundle/out", RUNNER_BUNDLE_PATH],
+      ["/opt/agent-venv", "/opt"],
+      ["/node_modules", "/node_modules"],
+      ["/home/runner", "/home"],
+      ["/root", "/root"],
+      ["/usr/local", "/usr"],
+      ["/lib64", "/lib64"],
+      ["/etc/vendor", "/etc"],
+      ["//tmp/./w/", "/tmp"],
+    ] as const) {
+      expect(workspaceMountCollision(mount, []), mount).toBe(path);
+    }
+    // The run CA sits under a reserved path.
+    expect(workspaceMountCollision(RUNNER_CA_PATH, [])).toBe("/tmp");
+  });
+
+  it("refuses a mount overlapping a credential path the sidecar writes, in either direction", () => {
+    expect(workspaceMountCollision("/var/lib/acme", ["/var/lib/acme/key.pem"])).toBe(
+      "/var/lib/acme/key.pem",
+    );
+    expect(workspaceMountCollision("/srv/creds/key.pem", ["/srv/creds"])).toBe("/srv/creds");
+    expect(workspaceMountCollision("/srv/key.pem", ["/srv/key.pem"])).toBe("/srv/key.pem");
+    expect(workspaceMountCollision("/data", ["/data/../srv/k"])).toBeNull();
+  });
+
+  it("accepts a mount clear of every one of them", () => {
+    for (const mount of ["/workspace", "/data", "/srv/work", "/mnt/ws", "/var/lib/acme", "/tmpx"]) {
+      expect(workspaceMountCollision(mount, ["/var/lib/other/key", "/run/k"]), mount).toBeNull();
+    }
+  });
+
+  it("compares whole segments, never string prefixes", () => {
+    expect(pathsOverlap("/tmp", "/tmpx")).toBe(false);
+    expect(pathsOverlap("/a/b", "/a/bc")).toBe(false);
+    expect(pathsOverlap("/a/b/", "/a/b/c")).toBe(true);
+    expect(pathsOverlap("/a/./b", "/a//b")).toBe(true);
+    expect(pathsOverlap("/a/x/../b", "/a/b")).toBe(true);
+  });
+});
 
 describe("getMcpServerWorkspaceMount", () => {
   it("returns undefined when _meta.workspace is absent (default: no workspace access)", () => {
@@ -163,6 +217,12 @@ describe("effectiveMcpServerType", () => {
     expect(effectiveMcpServerType(m)).toBe("bun");
   });
 
+  it("reads the pi runtime, a node-typed server run by bun with the Pi SDK image", () => {
+    const m = manifest({ "dev.appstrate/mcp-server": { runtime: "pi" } });
+    expect(effectiveMcpServerType(m)).toBe("pi");
+    expect(integrationManifestSchema.safeParse(m).success).toBe(true);
+  });
+
   it("falls back to the source.server.type when no override is declared", () => {
     expect(effectiveMcpServerType(manifest())).toBe("node");
     expect(effectiveMcpServerType(manifest({ "dev.appstrate/mcp-server": {} }))).toBe("node");
@@ -226,7 +286,7 @@ describe("getMcpServerRuntime", () => {
         r.error.issues.some(
           (i) =>
             i.path.join(".") === "_meta.dev.appstrate/mcp-server.runtime" &&
-            i.message.includes("node, bun, python, uv, binary"),
+            i.message.includes("node, bun, pi, python, uv, binary"),
         ),
       ).toBe(true);
     }

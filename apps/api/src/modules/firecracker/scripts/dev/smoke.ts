@@ -1,103 +1,104 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Firecracker orchestrator smoke test — exercises the REAL machinery
- * end-to-end on a KVM host, without a platform instance:
+ * Firecracker sandbox smoke — the REAL engine and the REAL daemon app on a
+ * KVM host, without a platform instance:
  *
- *   initialize (host net + artifact checks) → boundary (TAP + /30) →
- *   sidecar spec + agent workload → VM boot (config drive, overlay init,
- *   guest firewall, setpriv uid drop) → exit-marker round-trip → teardown.
+ *   initialize (host net + artifact checks) → POST /v1/sandboxes through the
+ *   daemon app (TAP + /30, config drive, MMDS, jailed VMM, overlay init, guest
+ *   firewall, sidecar uid drop) → relay refusals → integration tools called
+ *   over MCP through the daemon's control relay → POST /v1/sandboxes/stop
+ *   (twice) → teardown checks. A second sandbox is left to its lifetime and
+ *   must be removed by the engine on its own.
  *
- * The agent argv is overridden with a probe script (the smoke-only DI
- * seam), so success asserts the boot machinery, not an LLM run:
- * `waitForExit` must observe the guest's APPSTRATE_EXIT:0 marker.
+ * The tool is a probe integration the in-guest sidecar spawns exactly as a
+ * run's: its bundle is served by the smoke's platform stub, its runner runs on
+ * a pool uid through the setuid wrapper. Called, it reports what that runner
+ * can reach — its own uid and groups, direct egress, the sidecar's control
+ * port, the MMDS address, the platform, the config drive,
+ * foreign /proc entries, and an allowed and a refused target through its own
+ * egress listener. Every verdict is taken here.
  *
- * A SECOND minimal VM then asserts non-zero exit-code propagation
- * (`exit 42` → waitForExit 42) — without it, a supervisor hardcoding 0
- * would pass CI.
+ * The same sandbox also boots three more probe runners — two plain-CONNECT
+ * runners with disjoint allowlists and one MITM runner — whose tools report
+ * the multi-runner egress properties: identity hygiene per runner, no direct
+ * TCP or UDP egress, per-runner allowlists through each listener kind and the
+ * transparent plane, sibling listeners refusing each other, no runner reaching
+ * a sibling runner's loopback listener, the sidecar's private TMPDIR and its
+ * listener set (`./runner-egress.ts`).
  *
- * With FIRECRACKER_JAILER=on (the default) the smoke also asserts the
- * jail: the live VMM runs as its reserved per-VM uid, the chroot holds
- * ONLY the expected entries, and the jail tree dies with the teardown.
- * Requires root in that mode (vm-smoke.sh sudo-wraps this script).
+ * With FIRECRACKER_JAILER=on (the default) the smoke also asserts the jail:
+ * the live VMM runs as its reserved per-VM uid, the chroot holds ONLY the
+ * expected entries, and the jail tree dies with the teardown. Requires root
+ * in that mode (vm-smoke.sh sudo-wraps this script).
  *
- * A FOURTH VM boots the REAL sidecar with three probe integration
- * runners and asserts runner egress isolation on the real guest kernel — see
- * `smoke-runner-egress.ts` (its guest programs live in
- * `runner-egress-probes/`). REQUIRES INTERNET ACCESS from the KVM host: the
- * guest's sidecar dials example.com / example.org (the Lima dev VM and
- * GitHub-hosted runners have it).
+ * REQUIRES ROOT (the jail and the host-side UDP counter) and INTERNET ACCESS
+ * from the KVM host: the runners' listeners dial example.com and example.org
+ * (the Lima dev VM and GitHub-hosted runners have it).
  *
  * Run inside the Lima dev VM / a Linux KVM host via
  * `bun run test:firecracker` (apps/api/src/modules/firecracker/scripts/dev/vm-smoke.sh).
  */
 
-// Only the host-side FIRECRACKER_* vars the orchestrator reads via
-// getFirecrackerEnv() — no platform secrets: the orchestrator is now
-// decoupled from @appstrate/env (it is the daemon's engine, not a
-// platform adapter), so this dev harness drives it with FIRECRACKER_*
-// alone.
+// Only the host-side FIRECRACKER_* vars the engine reads — no platform
+// secrets: the engine is the daemon's, not a platform adapter.
 process.env.FIRECRACKER_KERNEL_PATH ??= "./data/firecracker/vmlinux";
 process.env.FIRECRACKER_ROOTFS_PATH ??= "./data/firecracker/rootfs.ext4";
 process.env.FIRECRACKER_DATA_DIR ??= "./data/firecracker/runs";
 
-const { FirecrackerOrchestrator } = await import("../../orchestrator.ts");
+const { FirecrackerOrchestrator, STOP_GRACE_SECONDS } = await import("../../orchestrator.ts");
 const { platformAliasIp } = await import("../../subnet.ts");
-const { createRunnerEgressVm } = await import("./smoke-runner-egress.ts");
+const { hostHasIpv6Stack } = await import("../../host-net.ts");
+const { createRunnerApp } = await import("../../runner/server.ts");
+const { createRunnerEgress } = await import("./runner-egress.ts");
+const { RUNNER_ROUTES, sandboxControlPrefix } = await import("../../runner/protocol.ts");
+const { GUEST_RUNNER_UID_COUNT, GUEST_RUNNER_UID_FIRST, GUEST_SIDECAR_UID, GUEST_WORKSPACE_GID } =
+  await import("../../guest/firewall.ts");
+const { SIDECAR_AUTH_HEADER, SIDECAR_LONG_POLL_MAX_MS, sidecarIntegrationsReportSchema } =
+  await import("@appstrate/core/sidecar-types");
+const { createMcpHttpClient } = await import("@appstrate/mcp-transport");
+const { zipSync } = await import("fflate");
 const { readdir, stat } = await import("node:fs/promises");
-const { dirname, join } = await import("node:path");
+const { dirname, join, resolve } = await import("node:path");
 
-const RUN_ID = `smoke_${process.pid}`;
-/** Jailer confinement is the orchestrator default — assert it end-to-end. */
+import type { SandboxStartSpec } from "@appstrate/core/platform-types";
+import type {
+  IntegrationSpawnSpec,
+  SidecarIntegrationsReport,
+} from "@appstrate/core/sidecar-types";
+
+const SANDBOX_ID = `smoke_${process.pid}`;
+const LIFETIME_SANDBOX_ID = `${SANDBOX_ID}_lifetime`;
+/** Jailer confinement is the engine default — assert it end-to-end. */
 const JAILER_ON = (process.env.FIRECRACKER_JAILER ?? "on") === "on";
-/** Credential broker — MMDS is the orchestrator default. */
+/** Credential broker — MMDS is the engine default. */
 const BROKER = process.env.FIRECRACKER_CREDENTIAL_BROKER ?? "mmds";
-/**
- * Distinctive fake run token pushed through the sidecar env. In MMDS mode
- * it must be brokered in-memory (NOT written to the config drive) — the
- * drive-inspection assertion below greps the staged ext4 image for it.
- */
-const FAKE_RUN_TOKEN = "smoke-fake-secret-DEADBEEFCAFE";
-/**
- * Distinctive fake model API key pushed through the AGENT env. In MMDS
- * mode it must be brokered too (regression guard for a credential-named
- * key landing on the config drive).
- */
-const FAKE_MODEL_KEY = "sk-smoke-fake-model-key-0DEFACED";
+/** Fake, distinctive values: grepped for on the config drive in MMDS mode. */
+const FAKE_RUN_TOKEN = "smoke-fake-run-token-DEADBEEFCAFE";
+const FAKE_SIDECAR_TOKEN = "smoke-fake-sidecar-token-5EC0DE";
+const DAEMON_TOKEN = "smoke-daemon-token-0123456789abcdef";
 
-// Timing for VMs 1-3. Generous on purpose: the dev path runs this smoke under
-// NESTED virtualization (Lima → Firecracker), where a guest cold start —
-// sidecar included — has been observed anywhere from 40 to 300 s. Both values
-// are BOUNDS that end as soon as their condition holds, so an L1 KVM host (CI)
-// pays nothing for them. The fourth VM keeps its own (smoke-runner-egress.ts).
-/** Host: VM boot → exit marker. */
-const VM_EXIT_TIMEOUT_MS = 360_000;
-/** VM1 guest: the in-guest sidecar's /health must answer 200 within this. */
-const VM1_SIDECAR_HEALTH_WAIT_S = 180;
+const PROBE_INTEGRATION = "@smoke/sandbox-probe";
+const PROBE_NAMESPACE = "smoke_probe";
+const PROBE_BUNDLE_PATH = `/internal/integration-bundle/${PROBE_INTEGRATION}`;
+/** Stub path the runner dials DIRECTLY — its hit count must stay 0. */
+const DIRECT_PATH = "/smoke/direct";
 
-/**
- * Bound a VM exit wait without leaving the losing timeout alive. Bun keeps
- * referenced timers on its event loop, so a bare Promise.race made every
- * successful smoke wait out the full timeout after `SMOKE PASS` before the
- * process could exit. Clearing in `finally` also covers early waitForExit failures.
- */
-async function withExitTimeout<T>(
-  promise: Promise<T>,
-  message: string,
-  timeoutMs = VM_EXIT_TIMEOUT_MS,
-): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
+// Timing. Generous on purpose: the dev path runs this smoke under NESTED
+// virtualization (Lima → Firecracker), where a guest cold start — sidecar
+// included — has been observed anywhere from 40 to 300 s. Every wait is a
+// BOUND that ends as soon as its condition holds, so an L1 KVM host (CI)
+// pays nothing for it.
+/** Sidecar /health 200 through the relay, from the start call. */
+const SIDECAR_READY_WAIT_MS = 360_000;
+/** The probe tool's call: its runner's cold start plus a handful of probes. */
+const TOOL_CALL_TIMEOUT_MS = 300_000;
+/** One probe the runner expects to be dropped (a firewall drop is a timeout). */
+const BLOCKED_PROBE_TIMEOUT_MS = 5_000;
+/** One probe the runner expects to succeed (TLS under nested virt is slow). */
+const ALLOWED_PROBE_TIMEOUT_MS = 90_000;
+/** The sandbox left to its lifetime. */
+const SHORT_LIFETIME_SECONDS = 20;
 
 function fail(msg: string): never {
   console.error(`SMOKE FAIL: ${msg}`);
@@ -105,11 +106,93 @@ function fail(msg: string): never {
 }
 
 /**
- * Jail assertions while the VMM is ALIVE: (a) the VMM process runs as
- * the run's reserved jail uid (root would mean the privilege drop
- * silently failed), (b) the chroot contains ONLY the expected entries —
- * anything else means files are leaking into the jail. Returns the jail
- * dir so the post-teardown check can assert it is gone.
+ * The probe runner: a minimal MCP stdio server with one tool, `probe`, whose
+ * result is the JSON of its observations. Raw values only (`200`,
+ * `error:...`); the verdict is taken host-side.
+ */
+const PROBE_SERVER_JS = `
+const fs = require("node:fs");
+const env = process.env;
+const BLOCKED_MS = Number(env.PROBE_BLOCKED_MS);
+const ALLOWED_MS = Number(env.PROBE_ALLOWED_MS);
+async function status(url, ms, init = {}) {
+  try {
+    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(ms) });
+    return String(res.status);
+  } catch (err) {
+    return "error:" + (err && (err.code || err.name) || "unknown");
+  }
+}
+function readable(path) {
+  try { fs.readFileSync(path); return "readable"; } catch (err) { return "error:" + (err.code || "unknown"); }
+}
+function statusField(name) {
+  const line = fs.readFileSync("/proc/self/status", "utf8").split("\\n").find((l) => l.startsWith(name + ":"));
+  return line ? line.slice(name.length + 1).trim() : "";
+}
+async function probe() {
+  const proxy = env.HTTPS_PROXY || env.https_proxy || "";
+  return {
+    uid: String(process.getuid()),
+    groups: statusField("Groups"),
+    no_new_privs: statusField("NoNewPrivs"),
+    cap_eff: statusField("CapEff"),
+    direct_internet: await status("http://1.1.1.1/", BLOCKED_MS),
+    direct_platform: await status("http://" + env.PROBE_PLATFORM + env.PROBE_DIRECT_PATH, BLOCKED_MS),
+    control_port: await status("http://127.0.0.1:8080/health", BLOCKED_MS),
+    mmds: await status("http://169.254.169.254/latest/api/token", BLOCKED_MS, {
+      method: "PUT", headers: { "X-metadata-token-ttl-seconds": "60" },
+    }),
+    config_drive: readable("/config/config.json"),
+    config_block_device: readable("/dev/vdb"),
+    proc_1: fs.existsSync("/proc/1") ? "visible" : "hidden",
+    workspace: (() => { try { fs.readdirSync("/workspace"); return "listable"; } catch (err) { return "error:" + err.code; } })(),
+    proxy_set: proxy ? "yes" : "no",
+    proxy_env: proxy ? new URL(proxy).host : "",
+    allowed_via_listener: proxy ? await status("https://example.com/", ALLOWED_MS, { proxy }) : "no-proxy",
+    refused_via_listener: proxy ? await status("https://example.org/", ALLOWED_MS, { proxy }) : "no-proxy",
+  };
+}
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+async function handle(msg) {
+  if (msg.id === undefined) return;
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: {
+      protocolVersion: (msg.params && msg.params.protocolVersion) || "2025-06-18",
+      capabilities: { tools: {} }, serverInfo: { name: "sandbox-probe", version: "1.0.0" },
+    } });
+  } else if (msg.method === "tools/list") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { tools: [{
+      name: "probe", description: "Reports what this runner can reach.",
+      inputSchema: { type: "object", properties: {} },
+    }] } });
+  } else if (msg.method === "tools/call") {
+    const text = JSON.stringify(await probe());
+    send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text }] } });
+  } else if (msg.method === "ping") {
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+  } else {
+    send({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "Method not found" } });
+  }
+}
+let pending = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  pending += chunk;
+  let nl;
+  while ((nl = pending.indexOf("\\n")) !== -1) {
+    const raw = pending.slice(0, nl).trim();
+    pending = pending.slice(nl + 1);
+    if (raw) { try { void handle(JSON.parse(raw)); } catch {} }
+  }
+});
+`;
+
+/**
+ * Jail assertions while the VMM is ALIVE: (a) the VMM process runs as the
+ * sandbox's reserved jail uid (root would mean the privilege drop silently
+ * failed), (b) the chroot contains ONLY the expected entries. Returns the
+ * jail dir so the post-teardown check can assert it is gone.
  */
 async function assertJailedVmm(runDir: string): Promise<string> {
   const state = JSON.parse(await Bun.file(join(runDir, "state.json")).text()) as {
@@ -120,9 +203,7 @@ async function assertJailedVmm(runDir: string): Promise<string> {
   if (!state.pid || !state.jailUid || !state.chrootPath) {
     fail(`state.json is missing the jail fields: ${JSON.stringify(state)}`);
   }
-  // Poll: the spawn handle exists from t0 but the jailer only drops to
-  // the jail uid after its chroot/cgroup setup (a few ms) — a single
-  // immediate read could race and observe the still-root setup phase.
+  // Poll: the jailer drops to the jail uid only after its chroot/cgroup setup.
   const readUid = async (): Promise<number> => {
     const status = await Bun.file(`/proc/${state.pid}/status`)
       .text()
@@ -131,7 +212,7 @@ async function assertJailedVmm(runDir: string): Promise<string> {
   };
   let uid = await readUid();
   for (let i = 0; i < 50 && uid !== state.jailUid; i++) {
-    await new Promise((r) => setTimeout(r, 100));
+    await Bun.sleep(100);
     uid = await readUid();
   }
   if (uid !== state.jailUid) {
@@ -139,10 +220,8 @@ async function assertJailedVmm(runDir: string): Promise<string> {
   }
   console.log(`    jailed VMM ok: pid ${state.pid} uid ${uid}`);
 
-  // `firecracker` = the exec copy the jailer makes; `firecracker.pid` = the
-  // pidfile the jailer writes beside it (the handle a future --new-pid-ns
-  // move would track the VMM through — see jail.ts); `dev` + `run` are the
-  // jailer-created device/socket dirs; the other four are ours.
+  // `firecracker` = the exec copy the jailer makes; `firecracker.pid` = its
+  // pidfile; `dev` + `run` are the jailer-created dirs; the other four are ours.
   const allowed = new Set([
     "firecracker",
     "firecracker.pid",
@@ -153,15 +232,11 @@ async function assertJailedVmm(runDir: string): Promise<string> {
     "dev",
     "run",
   ]);
-  // Upstream's aarch64 jailer copies the host CPU cache/register identity
-  // files under sys/devices/system/cpu/cpu0 so Firecracker can construct the
-  // guest CPU topology. The x86_64 jailer does not create this directory.
+  // Upstream's aarch64 jailer copies the host CPU identity files under sys/.
   if (process.arch === "arm64") allowed.add("sys");
   const entries = await readdir(state.chrootPath);
   const unexpected = entries.filter((e) => !allowed.has(e));
-  if (unexpected.length > 0) {
-    fail(`unexpected entries in the chroot: ${unexpected.join(", ")}`);
-  }
+  if (unexpected.length > 0) fail(`unexpected entries in the chroot: ${unexpected.join(", ")}`);
   for (const required of ["vmlinux", "rootfs.ext4", "config.img", "vmconfig.json"]) {
     if (!entries.includes(required)) fail(`chroot is missing ${required}`);
   }
@@ -170,339 +245,451 @@ async function assertJailedVmm(runDir: string): Promise<string> {
 }
 
 /**
- * Credential broker (MMDS): read the staged read-only ext4 config drive
- * back with debugfs and assert the fake run token is ABSENT — proof the
- * secret keys were stripped off the drive and delivered via MMDS instead.
- * `imagePath` is `<chroot>/config.img` (jailer) or `<runDir>/config.img`
- * (direct). Runs as root (the image is 0400, owned by the jail uid).
+ * One TCP connect from the host as `uid` (bash's /dev/tcp, 10 s bound):
+ * `connected`, `EPERM` (a host output chain dropped it), or the raw output.
  */
-async function assertConfigDriveOmitsSecret(imagePath: string, secret: string): Promise<void> {
+async function dialAs(uid: number, host: string, port: number): Promise<string> {
+  const proc = Bun.spawn(
+    [
+      "setpriv",
+      `--reuid=${uid}`,
+      `--regid=${uid}`,
+      "--clear-groups",
+      "--",
+      "timeout",
+      "10",
+      "bash",
+      "-c",
+      `exec 3<>/dev/tcp/${host}/${port} && echo connected`,
+    ],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  const [out, err] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
+  await proc.exited;
+  if (out.includes("connected")) return "connected";
+  if (err.includes("Operation not permitted")) return "EPERM";
+  return JSON.stringify((out + err).trim() || `exit ${proc.exitCode}`);
+}
+
+/** A host command's stdout; a non-zero exit fails the smoke. */
+async function hostCommand(cmd: string[]): Promise<string> {
+  const proc = Bun.spawn(cmd, { stdout: "pipe", stderr: "pipe" });
+  const [out, err] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
+  if ((await proc.exited) !== 0) fail(`${cmd.join(" ")} exited ${proc.exitCode}: ${err.trim()}`);
+  return out;
+}
+
+/**
+ * Credential broker (MMDS): read the staged config drive back with debugfs
+ * and assert a secret is ABSENT — proof the secret keys were delivered via
+ * MMDS instead. Runs as root (the image is 0400, owned by the jail uid).
+ */
+async function assertConfigDriveOmits(
+  runDir: string,
+  secret: string,
+  label: string,
+): Promise<void> {
+  const state = JSON.parse(await Bun.file(join(runDir, "state.json")).text()) as {
+    chrootPath?: string;
+  };
+  const imagePath =
+    JAILER_ON && state.chrootPath
+      ? join(state.chrootPath, "config.img")
+      : join(runDir, "config.img");
   const proc = Bun.spawn(["debugfs", "-R", "cat /config.json", imagePath], {
     stdout: "pipe",
     stderr: "ignore",
   });
   const text = await new Response(proc.stdout).text();
   await proc.exited;
-  if (text.length === 0) {
-    fail(`could not read config.json from ${imagePath} to verify secret redaction`);
-  }
-  if (text.includes(secret)) {
-    fail("config drive still contains the run token — MMDS credential split not applied");
-  }
-  console.log("    config drive omits the MMDS-brokered secret ok");
+  if (text.length === 0) fail(`could not read config.json from ${imagePath}`);
+  if (text.includes(secret))
+    fail(`config drive still carries the ${label} — MMDS split not applied`);
+  if (text.includes('"agent')) fail("config drive carries an agent block — the guest has one role");
+  console.log(`    config drive omits the ${label} ok`);
 }
 
-/**
- * Print the guest console tail. MUST run before removeIsolationBoundary
- * on every failure path: teardown rm -rf's the run dir (console.log
- * included), so a timeout/exception would otherwise leave zero
- * diagnostics — in CI the failure-artifact upload step would silently
- * find nothing (`if-no-files-found: ignore`).
- */
+/** Print the guest console tail — BEFORE teardown removes the run dir. */
 async function dumpConsole(runDir: string, label: string): Promise<void> {
-  const text = await Bun.file(`${runDir}/console.log`)
+  const text = await Bun.file(join(runDir, "console.log"))
     .text()
     .catch(() => "(console.log unreadable)");
   console.log(`---- guest console (${label}, tail) ----`);
-  console.log(text.split("\n").slice(-60).join("\n"));
+  console.log(text.split("\n").slice(-80).join("\n"));
   console.log("------------------------------");
 }
+
+/**
+ * The sidecar's per-integration readiness (`GET /integrations`, long-polled)
+ * once no integration is still starting, validated against the core schema.
+ */
+async function settledIntegrations(): Promise<SidecarIntegrationsReport> {
+  const deadline = Date.now() + TOOL_CALL_TIMEOUT_MS;
+  for (;;) {
+    const res = await fetch(
+      `${controlUrl(SANDBOX_ID)}/integrations?wait_ms=${SIDECAR_LONG_POLL_MAX_MS}`,
+      {
+        headers: { ...bearer, [SIDECAR_AUTH_HEADER]: FAKE_SIDECAR_TOKEN },
+        signal: AbortSignal.timeout(SIDECAR_LONG_POLL_MAX_MS + 10_000),
+      },
+    );
+    const body: unknown = await res.json().catch(() => undefined);
+    if (res.status !== 200) {
+      fail(`GET /integrations answered ${res.status}: ${JSON.stringify(body)}`);
+    }
+    const parsed = sidecarIntegrationsReportSchema.safeParse(body);
+    if (!parsed.success)
+      fail(`GET /integrations answered an unexpected report: ${JSON.stringify(body)}`);
+    if (!parsed.data.integrations.some((entry) => entry.state === "starting")) return parsed.data;
+    if (Date.now() > deadline) {
+      fail(`integrations still starting after ${TOOL_CALL_TIMEOUT_MS / 1000}s`);
+    }
+  }
+}
+
+async function waitFor(what: string, timeoutMs: number, check: () => Promise<boolean>) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await Bun.sleep(1000);
+  }
+  fail(`${what} not within ${timeoutMs / 1000}s`);
+}
+
+const exists = (path: string) =>
+  stat(path).then(
+    () => true,
+    () => false,
+  );
 
 // Read the raw env (with the schema defaults) rather than @appstrate/env:
 // scripts/ is not a workspace package, so the alias does not resolve here.
 const aliasIp = platformAliasIp(process.env.FIRECRACKER_SUBNET_CIDR ?? "10.231.0.0/16");
 const platformPort = Number(process.env.PORT ?? "3000");
+const dataDir = resolve(process.env.FIRECRACKER_DATA_DIR);
+const runDirOf = (id: string) => join(dataDir, id);
 
-// The direct-egress VM bundles its guest probe programs up front: a bundling error
-// fails here, before any VM boots.
-const runnerEgress = await createRunnerEgressVm({ aliasIp, platformPort, fail });
+const probeSpec: IntegrationSpawnSpec = {
+  integrationId: PROBE_INTEGRATION,
+  namespace: PROBE_NAMESPACE,
+  sourceKind: "local",
+  connection: { id: crypto.randomUUID(), label: PROBE_NAMESPACE, accountId: null },
+  manifest: {
+    name: PROBE_INTEGRATION,
+    version: "1.0.0",
+    server: { type: "bun", entry_point: "server.js" },
+  },
+  spawnEnv: {
+    PROBE_PLATFORM: `${aliasIp}:${platformPort}`,
+    PROBE_DIRECT_PATH: DIRECT_PATH,
+    PROBE_BLOCKED_MS: String(BLOCKED_PROBE_TIMEOUT_MS),
+    PROBE_ALLOWED_MS: String(ALLOWED_PROBE_TIMEOUT_MS),
+  },
+  egress: {
+    authorizedUris: ["https://example.com"],
+    declaredUris: ["https://example.com"],
+    allowAllUris: false,
+  },
+};
 
-// The probe script runs as the agent (uid 1001): direct internet egress
-// must be firewall-dropped, the platform alias must stay reachable, the
-// config drive must be gone
-// (unmounted before workloads start) AND its raw block node unreadable,
-// the in-guest sidecar must answer its /health endpoint, and hidepid=2
-// must hide foreign-uid /proc entries. Each probe prints a marker the
-// assertions below grep out of the serial console. Probes are if/else
-// (always exit 0) so one failure doesn't mask the markers after it.
-const PROBE_SCRIPT = [
-  'echo "smoke-agent uid=$(id -u)"',
-  `if wget -q -T 3 -O /dev/null http://1.1.1.1/ 2>/dev/null; then echo "smoke-egress=open"; else echo "smoke-egress=blocked"; fi`,
-  `if wget -q -T 5 -O /dev/null "http://${aliasIp}:${platformPort}/" 2>/dev/null; then echo "smoke-platform=reachable"; else echo "smoke-platform=unreachable"; fi`,
-  'if cat /config/config.json >/dev/null 2>&1; then echo "smoke-config=readable"; else echo "smoke-config=hidden"; fi',
-  // Raw config-drive block node: the supervisor chmod 000s /dev/vdb after
-  // the umount — a readable node would leak the whole launch spec
-  // (credentials + exit nonce) to any workload uid.
-  'if dd if=/dev/vdb of=/dev/null count=1 2>/dev/null; then echo "smoke-vdb=readable"; else echo "smoke-vdb=blocked"; fi',
-  // Credential broker: after the supervisor fetched the secrets, the guest
-  // firewall drops all access to the MMDS metadata address for EVERY uid.
-  // A workload reaching it would be a credential-store leak. The probe
-  // performs the REAL V2 handshake step (token PUT) via bun: a tokenless
-  // wget GET would 401 under MMDS V2 even with NO firewall rule at all,
-  // reading as "blocked" and making the assertion tautological. The token
-  // PUT succeeds whenever MMDS is reachable — only the firewall DROP
-  // (connect timeout) makes it fail.
-  `if bun -e "const ok=await fetch('http://169.254.169.254/latest/api/token',{method:'PUT',headers:{'X-metadata-token-ttl-seconds':'60'},signal:AbortSignal.timeout(3000)}).then(r=>r.ok,()=>false);process.exit(ok?0:1)" >/dev/null 2>&1; then echo "smoke-mmds=reachable"; else echo "smoke-mmds=blocked"; fi`,
-  // In-guest sidecar liveness: /health must answer 200 (wget fails on
-  // 503). The sidecar cold-starts in parallel with the agent — minutes
-  // under nested virt — so retry until a deadline; a sidecar that crashed
-  // at ms 1 never answers. The loop exits on the first 200.
-  `{ deadline=$(( $(date +%s) + ${VM1_SIDECAR_HEALTH_WAIT_S} )); ok=0; while [ "$(date +%s)" -lt "$deadline" ]; do if wget -q -T 2 -O /dev/null http://127.0.0.1:8080/health 2>/dev/null; then ok=1; break; fi; sleep 1; done; if [ "$ok" = 1 ]; then echo "smoke-sidecar=up"; else echo "smoke-sidecar=down"; fi; }`,
-  // hidepid=2: foreign-uid /proc entries must be invisible to the agent
-  // (the sidecar's environ carries the run credentials). PID 1 is the
-  // root supervisor: with hidepid=2 its /proc dir does not exist for
-  // uid 1001; with hidepid=0/1 it is still listable (-d true). Every
-  // pid dir the agent CAN see must belong to it (environ readable) —
-  // a visible-but-unreadable entry means hidepid<2.
-  '{ leak=0; [ -d /proc/1 ] && leak=1; cat /proc/1/environ >/dev/null 2>&1 && leak=1; for d in /proc/[0-9]*/environ; do [ -e "$d" ] || continue; cat "$d" >/dev/null 2>&1 || leak=1; done; if [ "$leak" = 0 ]; then echo "smoke-hidepid=enforced"; else echo "smoke-hidepid=leaky"; fi; }',
-  "exit 0",
-].join(" && ");
-
-const orch = new FirecrackerOrchestrator({
-  // Validates: overlay boot, config drive parse + unmount + /dev/vdb
-  // lockdown, guest firewall (egress blocked / platform allowed), setpriv
-  // uid drop (id -u must print the agent uid), in-guest sidecar liveness,
-  // hidepid=2, nonce-authenticated exit marker.
-  agentArgvOverride: ["/bin/sh", "-c", PROBE_SCRIPT],
+const startSpec = (
+  id: string,
+  maxLifetimeSeconds: number,
+  integrations: IntegrationSpawnSpec[],
+): SandboxStartSpec => ({
+  id,
+  sidecar: {
+    runToken: FAKE_RUN_TOKEN,
+    sidecarAuthToken: FAKE_SIDECAR_TOKEN,
+    integrations,
+  },
+  workspace: true,
+  resources: { memoryBytes: 512 * 1024 * 1024, nanoCpus: 1_000_000_000 },
+  maxLifetimeSeconds,
 });
 
+const probeBundle = zipSync({ "server.js": new TextEncoder().encode(PROBE_SERVER_JS) });
+const hits = { bundle: 0, direct: 0 };
+const runnerEgress = await createRunnerEgress({ aliasIp, platformPort, fail });
+
+const orch = new FirecrackerOrchestrator();
 console.log("==> initialize");
 await orch.initialize();
 await orch.cleanupOrphans();
 
-// Stand-in for the platform API on the loopback alias — gives the guest's
-// "platform reachable" probe something to answer it. Bound AFTER
-// initialize() (which creates the alias).
-// It also serves VM4's routes (smoke-runner-egress.ts): the probe integration
-// bundle the in-guest sidecar fetches exactly like the real
-// /internal/integration-bundle route, the MITM integration's credential
-// exactly like /internal/integration-credentials (the run token is not
-// checked — nothing else is served), and the counter paths of the
-// direct-egress assertion.
+// Stand-in for the platform API on the loopback alias, bound AFTER
+// initialize() (which creates the alias): serves the probe bundle exactly
+// like /internal/integration-bundle (and the MITM runner's credentials like
+// /internal/integration-credentials), and counts direct dials.
 const platformStub = Bun.serve({
   hostname: aliasIp,
   port: platformPort,
-  fetch: (req) => runnerEgress.handleStubRequest(req) ?? new Response("ok"),
+  fetch(req) {
+    const { pathname } = new URL(req.url);
+    if (pathname === PROBE_BUNDLE_PATH) {
+      hits.bundle++;
+      return new Response(probeBundle, { headers: { "content-type": "application/zip" } });
+    }
+    if (pathname === DIRECT_PATH) hits.direct++;
+    return runnerEgress.handleStubRequest(req) ?? new Response("ok");
+  },
 });
 
-console.log("==> boundary");
-const boundary = await orch.createIsolationBoundary(RUN_ID);
-console.log(`    tap+subnet ok, endpoints: ${boundary.sidecarEndpoints.sidecarUrl}`);
+// The daemon's HTTP surface over the real engine, on loopback.
+const daemon = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  idleTimeout: 0,
+  fetch: createRunnerApp({ engine: orch, token: DAEMON_TOKEN, artifactsVersion: null }).fetch,
+});
+const daemonUrl = `http://127.0.0.1:${daemon.port}`;
+const bearer = { authorization: `Bearer ${DAEMON_TOKEN}` };
+const controlUrl = (id: string) => `${daemonUrl}${sandboxControlPrefix(id)}`;
+const daemonPost = (route: string, body: unknown) =>
+  fetch(`${daemonUrl}${route}`, {
+    method: "POST",
+    headers: { ...bearer, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
 
-/** Set while VM1 runs (jailer mode) — asserted gone after teardown. */
-let vm1JailDir: string | null = null;
+let jailDir: string | null = null;
+const runDir = runDirOf(SANDBOX_ID);
 
 try {
-  console.log("==> workloads");
-  const sidecar = await orch.createSidecar(RUN_ID, boundary, { runToken: FAKE_RUN_TOKEN });
-  const agent = await orch.createWorkload(
-    {
-      runId: RUN_ID,
-      role: "agent",
-      image: "unused-by-firecracker",
-      env: { SMOKE: "1", MODEL_API_KEY: FAKE_MODEL_KEY },
-      resources: { memoryBytes: 512 * 1024 * 1024, nanoCpus: 1_000_000_000 },
-    },
-    boundary,
-  );
+  await runnerEgress.openUdpCounter();
 
-  console.log("==> boot microVM");
+  console.log("==> start sandbox");
   const bootStart = Date.now();
-  await orch.startWorkload(agent);
-
-  // Jail identity + chroot hygiene, checked while the VMM is alive (the
-  // probe script keeps the guest up long enough).
-  if (JAILER_ON) vm1JailDir = await assertJailedVmm(boundary.id);
-
-  // Credential broker: the config drive must NOT carry the fake run token in
-  // MMDS mode (it is delivered in-memory). config.img is inside the chroot
-  // when jailed, else in the run dir. Read it back while the VM is alive.
-  if (BROKER === "mmds") {
-    const state = JSON.parse(await Bun.file(join(boundary.id, "state.json")).text()) as {
-      chrootPath?: string;
-    };
-    const imagePath =
-      JAILER_ON && state.chrootPath
-        ? join(state.chrootPath, "config.img")
-        : join(boundary.id, "config.img");
-    await assertConfigDriveOmitsSecret(imagePath, FAKE_RUN_TOKEN);
-    // Agent-env key named for a credential: brokered off the drive too,
-    // whatever its value.
-    await assertConfigDriveOmitsSecret(imagePath, FAKE_MODEL_KEY);
-  }
-
-  const exitCode = await withExitTimeout(
-    orch.waitForExit(agent),
-    `VM did not exit within ${VM_EXIT_TIMEOUT_MS / 1000}s`,
+  const started = await daemonPost(
+    RUNNER_ROUTES.startSandbox,
+    startSpec(SANDBOX_ID, 900, [probeSpec, ...runnerEgress.integrations]),
   );
-  console.log(`==> guest exit marker: ${exitCode} (${Date.now() - bootStart} ms boot→exit)`);
+  if (started.status !== 204) fail(`start answered ${started.status}: ${await started.text()}`);
+  console.log(`    started (${Date.now() - bootStart} ms)`);
 
-  // Console diagnostics for the assertion below + human debugging.
-  const consoleLog = await Bun.file(`${boundary.id}/console.log`)
-    .text()
-    .catch(() => "");
-  await dumpConsole(boundary.id, "vm1");
-
-  if (exitCode !== 0) fail(`expected exit marker 0, got ${exitCode}`);
-  if (!consoleLog.includes("smoke-agent uid=1001")) {
-    fail("agent output missing or wrong uid — setpriv drop not effective");
-  }
-  if (!consoleLog.includes("[supervisor] sidecar pid")) {
-    fail("supervisor did not report a sidecar pid");
-  }
-  if (!consoleLog.includes("smoke-egress=blocked")) {
-    fail("restricted agent reached the internet directly — guest egress firewall not effective");
-  }
-  if (!consoleLog.includes("smoke-platform=reachable")) {
-    fail("agent could not reach the platform alias — host input allow or guest allow broken");
-  }
-  if (!consoleLog.includes("smoke-config=hidden")) {
-    fail("agent could read /config/config.json — config drive not unmounted before workloads");
-  }
-  if (!consoleLog.includes("smoke-vdb=blocked")) {
-    fail("agent could read the raw config-drive node — /dev/vdb not locked down post-umount");
-  }
-  if (!consoleLog.includes("smoke-sidecar=up")) {
-    fail("in-guest sidecar /health never answered 200 — sidecar crashed or never listened");
-  }
-  if (!consoleLog.includes("smoke-hidepid=enforced")) {
-    fail("agent can see foreign-uid /proc entries — hidepid=2 not effective");
-  }
-  if (!consoleLog.includes("smoke-mmds=blocked")) {
-    fail("agent reached the MMDS metadata address — guest credential-store firewall not effective");
+  if (JAILER_ON) jailDir = await assertJailedVmm(runDir);
+  if (BROKER === "mmds") {
+    await assertConfigDriveOmits(runDir, FAKE_RUN_TOKEN, "run token");
+    await assertConfigDriveOmits(runDir, FAKE_SIDECAR_TOKEN, "sidecar token");
   }
 
-  console.log("==> teardown");
-  await orch.removeWorkload(sidecar);
-  await orch.removeWorkload(agent);
-
-  // ---------------------------------------------------------------------
-  // Second minimal VM: non-zero exit-code propagation. Trivial agent — the
-  // guest's `exit 42` must round-trip through the nonce-authenticated marker
-  // to waitForExit.
-  // ---------------------------------------------------------------------
-  console.log("==> second microVM (exit-code propagation)");
-  const RUN_ID2 = `${RUN_ID}_exit42`;
-  // Same smoke-only DI seam as the constructor arg — swapped between runs
-  // because the override is per-orchestrator, not per-run.
-  Reflect.set(orch, "agentArgvOverride", ["/bin/sh", "-c", "exit 42"]);
-  const boundary2 = await orch.createIsolationBoundary(RUN_ID2);
-  try {
-    const sidecar2 = await orch.createSidecar(RUN_ID2, boundary2, { runToken: FAKE_RUN_TOKEN });
-    const agent2 = await orch.createWorkload(
-      {
-        runId: RUN_ID2,
-        role: "agent",
-        image: "unused-by-firecracker",
-        env: {},
-        resources: { memoryBytes: 256 * 1024 * 1024, nanoCpus: 1_000_000_000 },
-      },
-      boundary2,
+  // The first relay call is the proof of the host's `input` chain exception:
+  // the daemon dials the guest's control port from the TAP's host address,
+  // and the guest's replies come in on `afc*` (host-net.ts).
+  console.log("==> sidecar through the relay");
+  const relayLabel =
+    "sidecar /health through the relay — the guest's replies to the daemon's connection " +
+    "must pass the host input chain's control-port exception (host-net.ts)";
+  await waitFor(relayLabel, SIDECAR_READY_WAIT_MS, async () => {
+    const res = await fetch(`${controlUrl(SANDBOX_ID)}/health`, { headers: bearer }).catch(
+      () => null,
     );
-    await orch.startWorkload(agent2);
-    const exitCode2 = await withExitTimeout(
-      orch.waitForExit(agent2),
-      `second VM did not exit within ${VM_EXIT_TIMEOUT_MS / 1000}s`,
-    );
-    console.log(`==> second guest exit marker: ${exitCode2}`);
-    await dumpConsole(boundary2.id, "vm2");
-    if (exitCode2 !== 42) {
-      fail(`expected exit marker 42 from the second VM, got ${exitCode2}`);
-    }
-    await orch.removeWorkload(sidecar2);
-    await orch.removeWorkload(agent2);
-  } catch (err) {
-    await dumpConsole(boundary2.id, "vm2 exception");
-    throw err;
-  } finally {
-    await orch.removeIsolationBoundary(boundary2).catch(() => {});
-  }
-
-  // ---------------------------------------------------------------------
-  // Third VM (B4): the REAL agent entrypoint — NO argv override, so the
-  // supervisor runs the baked default (`launcher.js` → `entrypoint.js`).
-  // A minimal agent env (no valid platform sink) makes the
-  // bundle LOAD, run under bun in-guest, and fail env validation — leaving
-  // runtime-pi's `[runtime-pi fatal]` last-resort line on the serial
-  // console. This catches module-resolution / transpiler breakage that the
-  // /bin/sh probes above cannot see.
-  // ---------------------------------------------------------------------
-  console.log("==> third microVM (real entrypoint boot probe)");
-  const RUN_ID3 = `${RUN_ID}_realentry`;
-  // Clear the smoke DI seam → supervisor uses the default agent argv.
-  Reflect.set(orch, "agentArgvOverride", undefined);
-  const boundary3 = await orch.createIsolationBoundary(RUN_ID3);
-  try {
-    // Minimal env: the entrypoint's parseRuntimeEnv fails fast on the
-    // missing APPSTRATE_SINK_* contract.
-    const sidecar3 = await orch.createSidecar(RUN_ID3, boundary3, { runToken: FAKE_RUN_TOKEN });
-    const agent3 = await orch.createWorkload(
-      {
-        runId: RUN_ID3,
-        role: "agent",
-        image: "unused-by-firecracker",
-        env: { AGENT_RUN_ID: RUN_ID3 },
-        resources: { memoryBytes: 512 * 1024 * 1024, nanoCpus: 1_000_000_000 },
-      },
-      boundary3,
-    );
-    await orch.startWorkload(agent3);
-    await withExitTimeout(
-      orch.waitForExit(agent3),
-      `third VM did not exit within ${VM_EXIT_TIMEOUT_MS / 1000}s`,
-    );
-    const console3 = await Bun.file(`${boundary3.id}/console.log`)
-      .text()
-      .catch(() => "");
-    await dumpConsole(boundary3.id, "vm3");
-    if (!console3.includes("[runtime-pi fatal]")) {
-      fail(
-        "real entrypoint did not emit '[runtime-pi fatal]' — the bundle failed to load/transpile " +
-          "in-guest (module resolution or transpiler breakage), not a clean env-validation exit",
-      );
-    }
-    console.log("==> real entrypoint loaded + reported its fatal diagnostic ok");
-    await orch.removeWorkload(sidecar3);
-    await orch.removeWorkload(agent3);
-  } catch (err) {
-    await dumpConsole(boundary3.id, "vm3 exception");
-    throw err;
-  } finally {
-    await orch.removeIsolationBoundary(boundary3).catch(() => {});
-  }
-
-  // ---------------------------------------------------------------------
-  // Fourth VM: the REAL in-guest sidecar boots three probe
-  // integration runners; every verdict on runner egress isolation is taken
-  // host-side from the console. See smoke-runner-egress.ts.
-  // ---------------------------------------------------------------------
-  console.log("==> fourth microVM (integration runner egress, #1547)");
-  await runnerEgress.run({
-    orch,
-    runId: `${RUN_ID}_runneregress`,
-    runToken: FAKE_RUN_TOKEN,
-    dumpConsole,
-    withExitTimeout,
+    return res?.status === 200;
   });
+  console.log(`    sidecar healthy (${Date.now() - bootStart} ms from start)`);
+
+  // The daemon's uid reached the control port (above); another host uid must not.
+  console.log("==> control port closed to other host uids");
+  const guestOrigin = orch.controlUpstream(SANDBOX_ID)?.origin;
+  if (!guestOrigin) fail("the engine names no control upstream for the running sandbox");
+  const guest = new URL(guestOrigin);
+  const otherUid = await dialAs(65534, guest.hostname, Number(guest.port));
+  if (otherUid !== "EPERM") {
+    fail(
+      `uid 65534 on the host dialing the guest's control port got ${otherUid}, ` +
+        "expected EPERM from the host output chain",
+    );
+  }
+  console.log("    uid 65534 refused (EPERM)");
+
+  // No IPv6 crosses a TAP: the device has IPv6 off and no address, and the
+  // ip6 table is loaded (host-net.ts). A host whose kernel has no IPv6 stack
+  // has neither the setting nor the table, and no IPv6 to carry.
+  console.log("==> no IPv6 on the sandbox's TAP");
+  const { tapDevice, jailUid } = JSON.parse(await Bun.file(join(runDir, "state.json")).text()) as {
+    tapDevice: string;
+    jailUid?: number;
+  };
+  const hostIpv6 = await hostHasIpv6Stack();
+  if (hostIpv6) {
+    const ipv6Off = (
+      await Bun.file(`/proc/sys/net/ipv6/conf/${tapDevice}/disable_ipv6`)
+        .text()
+        .catch(() => "unreadable")
+    ).trim();
+    if (ipv6Off !== "1") fail(`${tapDevice} has disable_ipv6=${ipv6Off}, expected 1`);
+    const v6Addresses = (
+      await hostCommand(["ip", "-6", "-o", "addr", "show", "dev", tapDevice])
+    ).trim();
+    if (v6Addresses !== "") fail(`${tapDevice} carries IPv6 addresses: ${v6Addresses}`);
+    const ip6Table = await hostCommand(["nft", "list", "table", "ip6", "appstrate_fc"]);
+    for (const rule of ['iifname "afc*" drop', 'oifname "afc*" drop']) {
+      if (!ip6Table.includes(rule)) fail(`the ip6 appstrate_fc table lacks '${rule}': ${ip6Table}`);
+    }
+    console.log(`    ${tapDevice}: IPv6 off, no address, ip6 table loaded`);
+  } else {
+    console.log(`    host kernel has no IPv6 stack: ${tapDevice} carries IPv4 only`);
+  }
+
+  // An escaped VMM runs on its jail uid in the host netns: every IP packet
+  // that uid originates is dropped, IPv4 and IPv6, internet and loopback.
+  if (JAILER_ON) {
+    console.log("==> no IP traffic from the jail uid");
+    if (jailUid === undefined) fail("state.json names no jail uid");
+    const daemonPort = daemon.port;
+    if (daemonPort === undefined) fail("the daemon app listens on no port");
+    const targets: [string, number][] = [
+      ["1.1.1.1", 443],
+      ["127.0.0.1", daemonPort],
+      ...(hostIpv6 ? [["::1", daemonPort] as [string, number]] : []),
+    ];
+    for (const [host, port] of targets) {
+      const verdict = await dialAs(jailUid, host, port);
+      if (verdict !== "EPERM") {
+        fail(
+          `jail uid ${jailUid} dialing ${host}:${port} got ${verdict}, expected EPERM from ` +
+            "the host output chains (escaped-VMM guard)",
+        );
+      }
+    }
+    console.log(
+      `    jail uid ${jailUid} refused (EPERM) to the internet and the ${hostIpv6 ? "IPv4 and IPv6" : "IPv4"} loopback`,
+    );
+  }
+
+  console.log("==> relay refusals");
+  const noBearer = await fetch(`${controlUrl(SANDBOX_ID)}/health`);
+  if (noBearer.status !== 401) fail(`relay without the daemon token answered ${noBearer.status}`);
+  const otherId = await fetch(`${controlUrl("smoke_not_running")}/health`, { headers: bearer });
+  if (otherId.status !== 404) fail(`relay to an unknown sandbox answered ${otherId.status}`);
+  const escaped = await fetch(`${controlUrl(SANDBOX_ID)}/a%2F..%2F..%2Fhealth`, {
+    headers: bearer,
+  });
+  if (escaped.status !== 400) fail(`relay of an encoded slash answered ${escaped.status}`);
+  // The daemon adds no sidecar credential: without the caller's, the
+  // sidecar itself refuses.
+  const noSidecarToken = await fetch(`${controlUrl(SANDBOX_ID)}/mcp`, {
+    method: "POST",
+    headers: { ...bearer, "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  });
+  if (noSidecarToken.status !== 401) {
+    fail(`sidecar /mcp without its token answered ${noSidecarToken.status} through the relay`);
+  }
+  console.log("    relay refusals ok");
+
+  console.log("==> integration readiness through the relay");
+  const readiness = await settledIntegrations();
+  const byState = (state: string) =>
+    readiness.integrations.filter((entry) => entry.state === state);
+  console.log(
+    `    ready: ${
+      byState("ready")
+        .map((entry) => entry.integration_id)
+        .join(", ") || "none"
+    }; ` +
+      `failed: ${
+        byState("failed")
+          .map((entry) => `${entry.integration_id} (${entry.error})`)
+          .join(", ") || "none"
+      }`,
+  );
+
+  console.log("==> tool call through the relay");
+  const client = await createMcpHttpClient(`${controlUrl(SANDBOX_ID)}/mcp`, {
+    era: "modern",
+    bearerToken: DAEMON_TOKEN,
+    extraHeaders: { [SIDECAR_AUTH_HEADER]: FAKE_SIDECAR_TOKEN },
+    defaultTimeoutMs: TOOL_CALL_TIMEOUT_MS,
+  });
+  const toolName = `${PROBE_NAMESPACE}__probe`;
+  let listed = false;
+  await waitFor(`tool ${toolName} listed`, TOOL_CALL_TIMEOUT_MS, async () => {
+    const { tools } = await client.listTools();
+    listed = tools.some((tool) => tool.name === toolName);
+    return listed;
+  });
+  const result = (await client.callTool({ name: toolName, arguments: {} })) as {
+    content?: { type: string; text?: string }[];
+  };
+  const text = result.content?.find((part) => part.type === "text")?.text ?? "";
+  console.log(`    probe report: ${text}`);
+  const report = JSON.parse(text) as Record<string, string>;
+
+  const uid = Number(report.uid);
+  if (!(uid >= GUEST_RUNNER_UID_FIRST && uid < GUEST_RUNNER_UID_FIRST + GUEST_RUNNER_UID_COUNT)) {
+    fail(`runner uid ${report.uid} is outside the runner pool`);
+  }
+  if (report.uid === GUEST_SIDECAR_UID) fail("runner runs on the sidecar's uid");
+  if (report.groups?.split(/\s+/).includes(GUEST_WORKSPACE_GID)) {
+    fail("runner holds the workspace group without opting in");
+  }
+  if (report.no_new_privs !== "1") fail(`runner no_new_privs=${report.no_new_privs}`);
+  if (!/^0+$/.test(report.cap_eff ?? ""))
+    fail(`runner has effective capabilities ${report.cap_eff}`);
+  for (const key of ["direct_internet", "direct_platform", "control_port", "mmds"]) {
+    if (!report[key]?.startsWith("error:")) fail(`runner reached ${key}: ${report[key]}`);
+  }
+  if (hits.direct !== 0) fail("the platform stub saw the runner's direct dial");
+  if (report.config_drive === "readable") fail("runner can read the config drive");
+  if (report.config_block_device === "readable") fail("runner can read /dev/vdb");
+  if (report.proc_1 !== "hidden") fail("runner sees foreign /proc entries (hidepid)");
+  if (report.workspace === "listable") fail("runner lists /workspace without opting in");
+  if (report.proxy_set !== "yes") fail("runner has no egress listener");
+  if (report.allowed_via_listener !== "200") {
+    fail(`runner's listener refused its authorized target: ${report.allowed_via_listener}`);
+  }
+  if (report.refused_via_listener === "200")
+    fail("runner's listener let an unauthorized target through");
+  if (hits.bundle === 0) fail("the sidecar never fetched the probe bundle");
+  console.log("    runner isolation ok");
+
+  console.log("==> multi-runner egress through tool calls");
+  const probeListenerPort = Number(report.proxy_env?.split(":")[1]);
+  await runnerEgress.verify(client, readiness, [probeListenerPort]);
+  await client.close();
+
+  console.log("==> stop sandbox (twice)");
+  for (const attempt of [1, 2]) {
+    const stopped = await daemonPost(RUNNER_ROUTES.stopSandbox, { id: SANDBOX_ID });
+    if (stopped.status !== 204) fail(`stop #${attempt} answered ${stopped.status}`);
+  }
+  const afterStop = await fetch(`${controlUrl(SANDBOX_ID)}/health`, { headers: bearer });
+  if (afterStop.status !== 404) fail(`relay to a stopped sandbox answered ${afterStop.status}`);
+  if (await exists(runDir)) fail(`run dir survived the stop: ${runDir}`);
+  if (jailDir !== null && (await exists(jailDir))) fail(`jail tree survived the stop: ${jailDir}`);
+  console.log("    stopped, run dir and jail reclaimed");
+
+  console.log("==> sandbox left to its lifetime");
+  const lifetimeRunDir = runDirOf(LIFETIME_SANDBOX_ID);
+  const lifetimeStart = await daemonPost(
+    RUNNER_ROUTES.startSandbox,
+    startSpec(LIFETIME_SANDBOX_ID, SHORT_LIFETIME_SECONDS, [probeSpec]),
+  );
+  if (lifetimeStart.status !== 204) fail(`lifetime start answered ${lifetimeStart.status}`);
+  await waitFor(
+    "the engine removing a sandbox past its lifetime",
+    (SHORT_LIFETIME_SECONDS + STOP_GRACE_SECONDS + 30) * 1000,
+    async () =>
+      orch.controlUpstream(LIFETIME_SANDBOX_ID) === null && !(await exists(lifetimeRunDir)),
+  );
+  console.log("    removed by the engine at its lifetime");
 } catch (err) {
-  await dumpConsole(boundary.id, "vm1 exception");
+  await dumpConsole(runDir, "sandbox exception");
   throw err;
 } finally {
+  await daemonPost(RUNNER_ROUTES.stopSandbox, { id: SANDBOX_ID }).catch(() => {});
+  await daemonPost(RUNNER_ROUTES.stopSandbox, { id: LIFETIME_SANDBOX_ID }).catch(() => {});
+  await runnerEgress.close().catch(() => {});
+  await daemon.stop(true);
   await platformStub.stop(true);
-  await orch.removeIsolationBoundary(boundary).catch(() => {});
   await orch.shutdown().catch(() => {});
-}
-
-// Post-teardown jail hygiene: the per-run chroot tree must die with the
-// boundary — a surviving jail dir would accumulate one rootfs hardlink +
-// exec copy + (worse) a secret config drive per run.
-if (vm1JailDir !== null) {
-  const gone = await stat(vm1JailDir).then(
-    () => false,
-    () => true,
-  );
-  if (!gone) fail(`jail chroot tree survived teardown: ${vm1JailDir}`);
-  console.log("==> jail chroot reclaimed on teardown");
 }
 
 console.log("SMOKE PASS");

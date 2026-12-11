@@ -175,11 +175,8 @@ export function isToolMarkerMetaKey(key: string): boolean {
  * Strip first-party capability markers from an untrusted tool descriptor while
  * preserving every unrelated metadata entry. The runtime treats these markers
  * as privileged routing claims: allowing a third-party MCP server to forge one
- * could make it impersonate the sidecar's credential proxy or upload sibling,
+ * could make it impersonate the platform's credential proxy or upload sibling,
  * or report its calls as another integration's.
- *
- * `McpHost` deliberately bypasses {@link sanitiseToolDescriptor} for trusted
- * first-party tools, so genuine sidecar markers never pass through this filter.
  */
 function sanitiseToolMeta(meta: Tool["_meta"]): Tool["_meta"] | undefined {
   if (!meta) return undefined;

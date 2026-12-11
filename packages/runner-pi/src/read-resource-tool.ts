@@ -2,8 +2,9 @@
 // Copyright 2026 Appstrate
 
 /**
- * `read_resource`, the one read tool of a loop with no file system, and the link
- * form a large tool result takes in such a loop. The caller plugs what a URI
+ * `read_resource`, the one read tool of a loop with no file system, and the form
+ * a large tool result takes in a loop outside its workspace: a link read with
+ * `read_resource` when there is no workspace, a file of the workspace otherwise. The caller plugs what a URI
  * resolves to (`skill://`, an integration's docs, `appfile://`, a large-result
  * link); the tool serves the text by range or by pattern through the shared
  * reader (`./large-result/reader.ts`).
@@ -24,6 +25,9 @@ import {
   type ToolOutputBudgetDeps,
 } from "./large-result/tool-output-spill.ts";
 import { callToolResultToPi } from "./mcp-forward.ts";
+import { spillResourcesToWorkspace } from "./resource-spill.ts";
+import type { RuntimeEventEmitter } from "./runtime-event.ts";
+import type { WorkspacePort } from "./workspace-port.ts";
 import { unsafeSchema, type ExtensionAPI, type ExtensionFactory } from "./pi-sdk.ts";
 import type { PiToolResult } from "./pi-tool-result.ts";
 
@@ -99,16 +103,53 @@ export type LargeResultFinish = (
   ctx: { toolCallId: string; integrationId: string },
 ) => Promise<PiToolResult>;
 
+/** The workspace a loop reaches through a port, as {@link largeResultFinisher} writes to it. */
+interface FinisherWorkspace {
+  port: WorkspacePort;
+  runId: string;
+  /** Receives `resource.spilled` for each file written. */
+  emit: RuntimeEventEmitter;
+}
+
 /**
- * Finish a tool result for a loop with no workspace: text over the budget is kept
- * in `budget`'s store and replaced by a link the model reads with
- * {@link READ_RESOURCE_TOOL}. Embedded text resources are budgeted like text; an embedded binary
- * one is named, never shown. Images keep the inline-image policy.
- * An error result is never spilled (the model must read its failure), only cut.
+ * Finish a tool result for a loop outside its workspace. Text over the budget
+ * is kept in `budget`'s store first; then
+ *
+ * - with a `workspace`, everything kept and every embedded resource or image is
+ *   copied into the workspace under `resources/<file>` and the model is given
+ *   its path (`spillResourcesToWorkspace`);
+ * - without one, a kept text is replaced by a link the model reads with
+ *   {@link READ_RESOURCE_TOOL}, embedded text resources are budgeted like text,
+ *   an embedded binary one is named, never shown, and an error result is never
+ *   spilled (the model must read its failure), only cut.
+ *
+ * Images keep the inline-image policy.
  */
-export function largeResultFinisher(budget: ToolOutputBudgetDeps): LargeResultFinish {
-  return async (result, { integrationId }) => {
+export function largeResultFinisher(
+  budget: ToolOutputBudgetDeps,
+  opts: { workspace?: FinisherWorkspace } = {},
+): LargeResultFinish {
+  const { workspace } = opts;
+  return async (result, { toolCallId, integrationId }) => {
     const budgeted = budgetMcpToolResult(result, budget, integrationId);
+    if (workspace) {
+      const spilled = await spillResourcesToWorkspace(budgeted, {
+        workspace: workspace.port,
+        toolCallId,
+        runId: workspace.runId,
+        emit: workspace.emit,
+        readResource: async (uri) => {
+          const kept = budget.blobStore.read(uri);
+          if (!kept) throw new Error(`${uri} is not kept by this loop`);
+          return {
+            contents: [
+              { uri, mimeType: kept.mimeType, blob: Buffer.from(kept.bytes).toString("base64") },
+            ],
+          };
+        },
+      });
+      return callToolResultToPi(spilled);
+    }
     const content = budgeted.content.map((block) => {
       if (block.type === "resource" && "blob" in block.resource)
         return binaryNotice(block.resource);

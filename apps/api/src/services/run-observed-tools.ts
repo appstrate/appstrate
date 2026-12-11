@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What a run observed of an integration's tools, recorded the same way whoever served them: the
- * sidecar (`POST /internal/integrations/tools-observed`) or the platform's in-process tool sources.
+ * What a run observed of an integration's tools, recorded by the platform's tool sources: the
+ * remote and platform sources from their own listing, a local one from its sandbox's report.
  */
 
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";

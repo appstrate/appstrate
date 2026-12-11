@@ -43,9 +43,9 @@ import { dirname, resolve, join } from "node:path";
 import type { AppEnv } from "../../types/index.ts";
 import { logger } from "../logger.ts";
 import {
-  registerOrchestrator,
-  _resetOrchestratorRegistryForTesting,
-} from "../../services/orchestrator/registry.ts";
+  registerSandboxBackend,
+  _resetSandboxBackendRegistryForTesting,
+} from "../../services/orchestrator/sandbox-backends.ts";
 
 // ---------------------------------------------------------------------------
 // Singleton state
@@ -378,14 +378,14 @@ async function initSortedModules(
     if (_modules.has(mod.manifest.id)) {
       logger.warn("Duplicate module ID, overwriting", { id: mod.manifest.id });
     }
-    // Execution backends must be registered before anything resolves
-    // RUN_ADAPTER (first `getOrchestrator()` happens later in boot).
-    // `registerOrchestrator` throws on a duplicate id — fatal, same
+    // Sandbox backends must be registered before anything resolves
+    // SANDBOX_ADAPTER (checked right after the modules load, in boot).
+    // `registerSandboxBackend` throws on a duplicate id — fatal, same
     // uniqueness posture as model providers.
-    const orchestrators = mod.orchestrators?.();
-    if (orchestrators) {
-      for (const [id, registration] of Object.entries(orchestrators)) {
-        registerOrchestrator(id, registration, mod.manifest.id);
+    const sandboxBackends = mod.sandboxBackends?.();
+    if (sandboxBackends) {
+      for (const [id, registration] of Object.entries(sandboxBackends)) {
+        registerSandboxBackend(id, registration, mod.manifest.id);
       }
     }
     _modules.set(mod.manifest.id, mod);
@@ -1030,9 +1030,9 @@ function clearAllState(): void {
   _initialized = false;
   setModulePermissionsProvider(null);
   setPrincipalPermissionsProviders(null);
-  // Drop module-contributed execution backends so a reload (tests) does not
+  // Drop module-contributed sandbox backends so a reload (tests) does not
   // trip the duplicate-id guard. Core backends are re-registered inside.
-  _resetOrchestratorRegistryForTesting();
+  _resetSandboxBackendRegistryForTesting();
 }
 
 // ---------------------------------------------------------------------------

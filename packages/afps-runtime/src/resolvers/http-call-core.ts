@@ -32,9 +32,7 @@ import { ResolverError } from "../errors.ts";
 
 /**
  * Default inline cap for response bodies that come back without an
- * explicit `responseMode.maxInlineBytes`. Mirrors `MAX_RESPONSE_SIZE`
- * in `runtime-pi/sidecar/helpers.ts` (256 KB) so the two layers stay
- * in sync — both truncate at the same boundary.
+ * explicit `responseMode.maxInlineBytes`: 256 KB.
  */
 const defaultInlineLimit = 256 * 1024;
 
@@ -58,7 +56,7 @@ export const ABSOLUTE_MAX_RESPONSE_SIZE = 1_000_000;
  * (a streaming refactor, chunked uploads), so an override past it is
  * refused rather than honoured.
  *
- * Single-sourced: `runtime-pi/sidecar/helpers.ts` imports this rather than
+ * Single-sourced: `sandbox/sidecar/helpers.ts` imports this rather than
  * spelling `100 * 1024 * 1024` a second time, and applies it to its own
  * `SIDECAR_MAX_MCP_ENVELOPE_BYTES` knob too.
  */
@@ -101,16 +99,8 @@ function readRequestBodyCapEnv(): number {
  * typed error instead of a 413. Default 10 MB, configurable via
  * `SIDECAR_MAX_REQUEST_BODY_BYTES`.
  *
- * SOLE reader of that variable, read before touching: `runtime-pi/sidecar/
- * helpers.ts` re-exports THIS constant instead of parsing the variable
- * again. It used to parse it independently, and the two parsers disagreed
- * on failure policy — the sidecar's threw at boot on a malformed or
- * over-ceiling override, this one silently returned 10 MB. Both module
- * graphs load in the sidecar process (it imports these resolvers for
- * `executeApiCall`), so which policy an operator observed was decided by
- * import order: a typo'd override either wedged the sidecar or quietly ran
- * at the default. One parser, one policy, and the strict one, since a cap
- * that silently did not take effect is the worse of the two failures.
+ * SOLE reader of that variable, and strict: a cap that silently did not
+ * take effect is worse than a process that refuses to start.
  *
  * The 10 MB literal is the default for the standalone/CLI resolver path,
  * which has no sidecar to align with.
@@ -132,10 +122,10 @@ export const STREAMING_THRESHOLD = 1 * 1024 * 1024;
  * uploads larger than this fail client-side with a typed error before any
  * bytes hit the wire, and streamed responses are cut off at it.
  *
- * Sole source, same history as {@link STREAMING_THRESHOLD}: the sidecar's
- * same-named constant is gone. The in-container resolvers
- * (`runtime-pi/mcp/api-upload-resolver.ts`) and the platform's
- * `/api/credential-proxy/proxy` route both import this one.
+ * Sole source, like {@link STREAMING_THRESHOLD}: the `api_upload` engine
+ * (`resolvers/upload/engine.ts`, run by the sidecar and by a loop in the
+ * platform's process) and the platform's `/api/credential-proxy/proxy` route
+ * both import this one.
  */
 export const MAX_STREAMED_BODY_SIZE = 100 * 1024 * 1024;
 
@@ -145,8 +135,8 @@ export const MAX_STREAMED_BODY_SIZE = 100 * 1024 * 1024;
 // § "Validation (Zod)": every JSON body is read through a schema, never cast.
 
 /**
- * The request-body rule both `api_call` surfaces state in their `body`
- * description (this file and `runtime-pi/sidecar/mcp.ts`): a model that
+ * The request-body rule the `api_call` `body` description states (the schema
+ * below, which the platform's `api_call` and the CLI's announce): a model that
  * re-types a long generated string into tool arguments truncates it, and the
  * upstream accepts the truncated value.
  */
@@ -511,7 +501,7 @@ export function isReproducibleBody(body: ApiCallRequest["body"]): boolean {
 /**
  * Set the transport control headers of the CLI's call to the platform's
  * `/api/credential-proxy/proxy` route ({@link RemoteAppstrateIntegrationResolver}).
- * Container runs reach the sidecar's `executeApiCall` over MCP and bypass it.
+ * A run the platform executes calls its `api_call` in-process and bypasses it.
  * These headers belong to the transport: any copy already in `headers` is replaced.
  *  - `wantsFile` → `X-Stream-Response: 1` (server pipes the response as a stream).
  *  - otherwise → `X-Max-Response-Size: <cap>` when the agent asked for a larger inline payload.
@@ -686,17 +676,16 @@ function defaultApiCallToolName(integrationId: string): string {
 /**
  * Absolute roots beyond the workspace under which `{ fromFile }` and
  * `responseMode.toFile` paths are permitted to resolve. The workspace
- * itself is always the primary root; this list adds container-private
- * scratch directories the agent can legitimately write to before
- * uploading.
+ * itself is always the primary root; this list adds the scratch
+ * directories the agent can legitimately write to before uploading.
  *
  * `/tmp` is included because every agent that writes a file then
  * uploads it via `api_call` defaults to `/tmp/output.xlsx` (Python
- * `tempfile`, bash `mktemp`, …). The agent container is isolated
- * (per-run, no host bind-mount) and the sidecar — which performs the
- * actual upstream call — has no workspace mount, so the file is read
- * locally by the resolver running inside the agent. There is no
- * exfiltration path beyond what the workspace itself already exposes.
+ * `tempfile`, bash `mktemp`, …). These roots apply to a loop running
+ * beside its workspace on one machine (`appstrate run`), whose resolver
+ * reads the file in the loop's own process. A loop whose workspace sits
+ * in a sandbox reads files through its workspace port, never through
+ * these roots.
  */
 const ABSOLUTE_ALLOWED_ROOTS: readonly string[] = ["/tmp"];
 

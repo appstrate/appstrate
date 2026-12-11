@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect, beforeEach } from "bun:test";
+import { describe, it, expect, beforeEach, beforeAll, afterAll } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { asc, eq } from "drizzle-orm";
@@ -31,8 +31,21 @@ import {
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { schedulesPaths } from "../../../src/openapi/paths/schedules.ts";
 import { responses } from "../../../src/openapi/responses.ts";
+import { useFakeSandboxBackend, type FakeSandbox } from "../../helpers/fake-sandbox.ts";
 
 const app = getTestApp();
+
+/**
+ * The instance's sandbox backend: these agents declare a local integration, so a write arming a
+ * schedule that would carry it is refused on an instance with none (`sandbox_backend_missing`).
+ */
+let fakeSandbox: FakeSandbox | undefined;
+beforeAll(() => {
+  fakeSandbox = useFakeSandboxBackend();
+});
+afterAll(() => {
+  fakeSandbox?.close();
+});
 
 describe("Schedules API", () => {
   let ctx: TestContext;

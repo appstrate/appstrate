@@ -9,6 +9,7 @@ import { createServer } from "node:http";
 import { expect, type Page } from "@playwright/test";
 import type { ApiClient } from "./api-client.ts";
 import { seedGateway } from "./models.ts";
+import { completionStream, type CompletionAnswer } from "./completion-stream.ts";
 
 interface ChatCompletionBody {
   model: string;
@@ -29,9 +30,7 @@ export async function withLocalChatModel<T>(
     modelId: string;
     input: Array<"text" | "image">;
     /** The assistant's reply to a request; receives the parsed Chat Completions body. */
-    reply: (
-      body: ChatCompletionBody,
-    ) => string | Response | { name: string; arguments: Record<string, unknown> };
+    reply: (body: ChatCompletionBody) => CompletionAnswer | Response;
   },
   run: (model: LocalChatModel) => Promise<T>,
 ): Promise<T> {
@@ -49,30 +48,9 @@ export async function withLocalChatModel<T>(
       res.writeHead(answer.status, Object.fromEntries(answer.headers)).end(await answer.text());
       return;
     }
-    const toolCall =
-      typeof answer === "string"
-        ? undefined
-        : {
-            index: 0,
-            id: `call_${answer.name}`,
-            type: "function",
-            function: { name: answer.name, arguments: JSON.stringify(answer.arguments) },
-          };
-    const delta = toolCall ? { tool_calls: [toolCall] } : { content: answer };
-    const frame = {
-      id: "e2e-chat",
-      model: modelId,
-      object: "chat.completion.chunk",
-      choices: [{ index: 0, delta: { role: "assistant", ...delta }, finish_reason: null }],
-    };
-    const end = {
-      ...frame,
-      choices: [{ index: 0, delta: {}, finish_reason: toolCall ? "tool_calls" : "stop" }],
-      usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 },
-    };
     res
       .writeHead(200, { "content-type": "text/event-stream" })
-      .end(`data: ${JSON.stringify(frame)}\n\ndata: ${JSON.stringify(end)}\n\ndata: [DONE]\n\n`);
+      .end(completionStream("e2e-chat", modelId, answer));
   });
   await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
   try {

@@ -55,8 +55,9 @@ const SOURCES = [
 ];
 // The MCP module's `code` literals, and `core`'s MCP tool-result helpers (`mcp-result.ts`,
 // `mcp-spaces.ts`: `missing_argument`, `unknown_space`), are tool-result refusals read by the model, never a problem body.
+// The Firecracker runner daemon answers the platform's sandbox backend, never a browser.
 const NOT_A_SOURCE =
-  /\/test\/|\.test\.ts$|\/openapi\/|\/openapi\.ts$|\/ui\/|^apps\/api\/src\/modules\/mcp\/|^packages\/core\/src\/mcp-(?:result|spaces)\.ts$/;
+  /\/test\/|\.test\.ts$|\/openapi\/|\/openapi\.ts$|\/ui\/|^apps\/api\/src\/modules\/mcp\/|^apps\/api\/src\/modules\/firecracker\/runner\/|^packages\/core\/src\/mcp-(?:result|spaces)\.ts$/;
 
 /** Literal codes, wherever a problem can be raised. */
 const CODE_PATTERNS = [

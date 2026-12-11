@@ -4,7 +4,7 @@
  * Wire contract of the Firecracker guest config drive (`config.json`,
  * snake_case) — the SINGLE definition shared by both sides of the wire:
  *
- *   - producer: `apps/api/src/services/orchestrator/firecracker/vm-config.ts`
+ *   - producer: `apps/api/src/modules/firecracker/vm-config.ts`
  *     (`buildGuestConfig`, host side)
  *   - consumer: `apps/api/src/modules/firecracker/guest/supervisor.ts` (inside the microVM)
  *
@@ -17,14 +17,20 @@ export interface GuestNetworkConfig {
   /** Loopback-alias IP of the platform API, reachable via the guest's gateway. */
   platform_ip: string;
   platform_port: number;
+  /**
+   * The host end of the sandbox's /30 (the guest's gateway). The one source
+   * address the guest admits on the sidecar's control port: the daemon's
+   * relay dials from it.
+   */
+  host_ip: string;
 }
 
 /**
- * Where the run's raw credentials come from.
+ * Where the sandbox's raw credentials come from.
  *   - `"mmds"`: the secret keys are NOT on the config drive — the
  *     supervisor fetches them from the Firecracker MMDS store at boot and
- *     merges them over the drive env maps (FIRECRACKER_CREDENTIAL_BROKER=mmds).
- *   - `"inline"`: the drive env maps already carry every credential
+ *     merges them over the drive env map (FIRECRACKER_CREDENTIAL_BROKER=mmds).
+ *   - `"inline"`: the drive env map already carries every credential
  *     (FIRECRACKER_CREDENTIAL_BROKER=config-drive).
  */
 export interface GuestCredentialsConfig {
@@ -33,33 +39,15 @@ export interface GuestCredentialsConfig {
 
 /** `config.json` consumed by the guest supervisor (snake_case wire). */
 export interface GuestConfig {
-  run_id: string;
+  sandbox_id: string;
   /**
-   * How the supervisor obtains the run's secrets — see
+   * How the supervisor obtains the sandbox's secrets — see
    * {@link GuestCredentialsConfig}. Always emitted by `buildGuestConfig`.
    */
   credentials: GuestCredentialsConfig;
-  /**
-   * Per-run random nonce the supervisor embeds in its serial-console exit
-   * marker (`APPSTRATE_EXIT:<nonce>:<code>`). Workloads share the console
-   * but never see the config drive (unmounted before they start), so a
-   * marker carrying the nonce provably came from the supervisor — a
-   * pre-printed forgery cannot turn a killed run into a success.
-   */
-  exit_marker_nonce: string;
   network: GuestNetworkConfig;
+  /** The guest's one long-lived process: the sidecar, and through it the runners. */
   sidecar: {
     env: Record<string, string>;
-  };
-  /** The supervisor confines the agent to loopback (sidecar) + the platform sink. */
-  agent: {
-    env: Record<string, string>;
-    /**
-     * Agent command override — NEVER set on production runs (the guest
-     * supervisor defaults to the baked runtime entrypoint). Exists for
-     * the dev smoke harness, which validates the boot machinery with a
-     * trivial command instead of a live platform run.
-     */
-    argv?: string[];
   };
 }

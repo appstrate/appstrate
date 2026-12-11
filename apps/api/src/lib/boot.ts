@@ -49,8 +49,7 @@ import { initRunLimits } from "../services/run-limits.ts";
 import { initProxyLimits } from "../services/proxy-limits.ts";
 import { initSystemPackages, syncSystemPackagesToDb } from "../services/system-packages.ts";
 import { listOrphanRunIds } from "../services/state/runs.ts";
-import { synthesiseFinalize } from "../services/run-event-ingestion.ts";
-import { PLATFORM_STOPPED_RUN_ERROR } from "../services/run-loop/platform-stop.ts";
+import { finalizeOrphanRun } from "../services/run-loop/platform-stop.ts";
 import { initScheduleWorker } from "../services/scheduler.ts";
 import { initInlineCompactionWorker } from "../services/inline-compaction.ts";
 import { initPersonalSpaceSweeperWorker } from "../services/personal-space-sweeper.ts";
@@ -61,8 +60,11 @@ import { initLlmUsageRetryWorker } from "../services/llm-usage-retry.ts";
 import { initCancelSubscriber } from "../services/run-tracker.ts";
 import { startRunWatchdog } from "../services/run-watchdog.ts";
 import { startRuntimeImageWarmer } from "../services/orchestrator/runtime-image-warmer.ts";
-import { getExecutionMode } from "../infra/mode.ts";
-import { getOrchestrator } from "../services/orchestrator/index.ts";
+import { startSandboxReconciler } from "../services/orchestrator/sandbox-reconciler.ts";
+import {
+  assertSandboxAdapterRegistered,
+  getSandboxBackend,
+} from "../services/orchestrator/sandbox-backends.ts";
 import {
   initializeAgentRuntime,
   markRunCapacityReady,
@@ -173,6 +175,10 @@ export async function bootCritical(): Promise<void> {
   await bootStep("critical", "load-modules", () =>
     loadModules(getModuleRegistry(), buildModuleInitContext()),
   );
+
+  // SANDBOX_ADAPTER may name a backend a module registers, so it is checked once the
+  // modules have loaded: an id no backend registers fails boot here.
+  await bootStep("critical", "sandbox-adapter", () => assertSandboxAdapterRegistered());
 
   // Aggregate model provider contributions from every loaded module into
   // the runtime registry. The three core API-key providers (openai,
@@ -354,7 +360,7 @@ export async function bootServing(): Promise<void> {
 }
 
 /**
- * Phase 2b — run capacity. Orphan cleanup then the runtime's first
+ * Phase 2b — run capacity. Orphan cleanup then the sandbox backend's first
  * `initialize()` attempt (image pre-pull); only execution needs them. When they
  * are done {@link markRunCapacityReady} lifts the launch refusal
  * (`assertRunCapacityReady`) and the run-related workers start. A rejection is
@@ -363,18 +369,19 @@ export async function bootServing(): Promise<void> {
 export async function bootRunCapacity(): Promise<void> {
   const startedAt = performance.now();
   const env = (await import("@appstrate/env")).getEnv();
-  // Sequential cleanup: orphan runs must be finalized before container
-  // cleanup, and containers must be cleaned before orchestrator init.
+  // Sequential cleanup: orphan runs must be finalized before sandbox
+  // cleanup, and sandboxes must be cleaned before the backend's init. An
+  // instance without a sandbox backend still finalises its orphan runs.
   //
   // Each orphan flows through `synthesiseFinalize` → `finalizeRun` so the
   // `onRunStatusChange` event fires (billing, observability, ...) for runs that
   // burned LLM tokens before the previous process died. The CAS in `finalizeRun`
   // makes this race-safe against a delayed metric POST that lands during
   // the same boot window.
-  const orchestrator = getOrchestrator();
+  const backend = getSandboxBackend();
   await bootStep("run-capacity", "orphan-runs", async () => {
     try {
-      await finalizeOrphanedRuns((runId) => orchestrator.stopByRunId(runId));
+      await finalizeOrphanedRuns();
     } catch (err) {
       logger.warn("Could not clean orphaned runs", {
         error: getErrorMessage(err),
@@ -383,9 +390,10 @@ export async function bootRunCapacity(): Promise<void> {
   });
 
   await bootStep("run-capacity", "orphan-resources", async () => {
+    if (!backend) return;
     try {
-      const report = await orchestrator.cleanupOrphans();
-      if (report.workloads > 0 || report.isolationBoundaries > 0) {
+      const report = await backend.cleanupOrphans();
+      if (report.sandboxes > 0 || report.workspaces > 0) {
         logger.info("Cleaned up orphaned resources", { ...report });
       }
     } catch (err) {
@@ -395,7 +403,7 @@ export async function bootRunCapacity(): Promise<void> {
     }
   });
 
-  await bootStep("run-capacity", "agent-runtime", () => initializeAgentRuntime(orchestrator));
+  await bootStep("run-capacity", "agent-runtime", () => initializeAgentRuntime(backend));
   markRunCapacityReady();
   logger.info("Run capacity ready", { runCapacityMs: Math.round(performance.now() - startedAt) });
 
@@ -425,18 +433,22 @@ export async function bootRunCapacity(): Promise<void> {
         });
       }),
     ),
-    // Keep the runtime images warm + pinned on the Docker host. Docker-only:
+    // Stops the sandboxes still running for runs finished minutes ago, which
+    // neither a run's own teardown nor the orphan pass above reached: once
+    // now, then periodically (services/orchestrator/sandbox-reconciler.ts).
+    bootStep("run-capacity", "sandbox-reconciler", () => startSandboxReconciler(backend)),
+    // Keep the sandbox images warm + pinned on the Docker host. Docker-only:
     // it reconciles Docker images and containers, and every other backend
     // owns its own artifact locality. `initialize()` above pre-pulls once;
     // this is what keeps that true against host-level image pruning between
     // runs (see services/orchestrator/runtime-image-warmer.ts).
     bootStep("run-capacity", "runtime-image-warmer", () => {
-      if (getExecutionMode() !== "docker") return;
+      if (env.SANDBOX_ADAPTER !== "docker") return;
       startRuntimeImageWarmer({
         intervalSeconds: env.RUNTIME_IMAGE_WARM_INTERVAL_SECONDS,
         images: [
-          { image: env.PI_IMAGE, slot: "pi" },
           { image: env.SIDECAR_IMAGE, slot: "sidecar" },
+          { image: env.RUNNER_IMAGE_PI, slot: "runner-pi" },
         ],
       });
     }),
@@ -529,52 +541,37 @@ export async function bootHousekeeping(): Promise<void> {
 
 /**
  * The boot orphan pass: every run left `pending`/`running` by a previous process that no live
- * instance still heartbeats has its workload stopped and is finalised as failed with
- * {@link PLATFORM_STOPPED_RUN_ERROR}, the error the stopping process itself would have set.
- * Returns how many runs it finalised. Exported for tests.
+ * instance still heartbeats goes through {@link finalizeOrphanRun} — its sandbox stopped when
+ * the instance has a sandbox backend, then the run finalised as failed with the error the
+ * stopping process itself would have set. Returns how many runs it finalised. Exported for tests.
  */
-export async function finalizeOrphanedRuns(
-  stopWorkload: (runId: string) => Promise<unknown>,
-): Promise<number> {
+export async function finalizeOrphanedRuns(): Promise<number> {
   const orphanIds = await listOrphanRunIds();
   if (orphanIds.length === 0) return 0;
   let finalized = 0;
-  // Bounded parallelism, NOT a serial loop. Each orphan costs a Docker
-  // `POST /containers/{id}/stop?t=5`, which blocks for up to the full
-  // grace period when the container ignores SIGTERM — serially that is
-  // 5 s × orphan count added to boot, at exactly the moment (restart
+  // Bounded parallelism, NOT a serial loop. Each orphan may cost a sandbox
+  // stop, which blocks for up to the full grace period when the sidecar
+  // ignores SIGTERM — serially that is the grace × orphan count added to boot, at exactly the moment (restart
   // after an incident) the API should come back fastest. The grace
   // period itself is deliberately left alone: it is what lets a still
   // running sidecar flush its final events before the SIGKILL.
   //
   // Concurrency is capped well under the postgres.js pool (`max: 20`)
-  // because `synthesiseFinalize` writes.
+  // because the finalisation writes.
   // The pool aborts on the first rejection (no new orphan is picked up
   // once one worker throws). It cannot fire here: the callback body below
   // catches everything it can raise and degrades to a `logger.warn`, so a
   // boot with N orphans still attempts all N.
   await mapWithConcurrency(orphanIds, ORPHAN_CLEANUP_CONCURRENCY, async (runId) => {
     try {
-      // An orphaned run may still have a live remote workload — a
-      // firecracker microVM on the runner host keeps executing (and
-      // billing) across a platform restart, and holds a concurrency
-      // slot. Stop it before synthesising the failed terminal. This
-      // is safe for every adapter: docker stops idempotently, process
-      // finds nothing after a restart, firecracker proxies the stop
-      // to the daemon which kills the microVM. `listOrphanRunIds`
-      // already excludes runs a live sibling instance heartbeats
-      // (stall-threshold cutoff), so this never kills another
+      // An orphaned run may still have a live sandbox — a firecracker
+      // microVM on the runner host keeps running across a platform
+      // restart and holds a concurrency slot. `finalizeOrphanRun` stops
+      // it by id (bounded, never throws) before the failed terminal.
+      // `listOrphanRunIds` already excludes runs a live sibling instance
+      // heartbeats (stall-threshold cutoff), so this never stops another
       // instance's in-flight run.
-      await stopWorkload(runId).catch((err) => {
-        logger.warn("Could not stop orphaned run's workload", {
-          runId,
-          error: getErrorMessage(err),
-        });
-      });
-      await synthesiseFinalize(runId, {
-        status: "failed",
-        error: { message: PLATFORM_STOPPED_RUN_ERROR },
-      });
+      await finalizeOrphanRun(runId);
       finalized++;
     } catch (err) {
       logger.warn("Could not finalize orphaned run", {

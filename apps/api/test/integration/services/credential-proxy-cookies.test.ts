@@ -6,8 +6,8 @@
  * Successive `proxyCall()` invocations sharing one session id replay the
  * cookies upstreams set: merged with an injected `Cookie` credential (the
  * upstream's value wins by name, a deletion falls back to the credential),
- * stripped of attributes, accumulated across calls, scoped by origin exactly
- * like the in-container sidecar, and kept per connection.
+ * stripped of attributes, accumulated across calls, scoped by origin, and
+ * kept per connection.
  */
 
 import { describe, it, expect, beforeEach, afterEach, setSystemTime } from "bun:test";
@@ -279,7 +279,7 @@ describe("proxyCall — session cookie jar (#1613)", () => {
       "POST https://1.1.1.1/cart",
       "POST https://8.8.8.8/landing",
     ]);
-    // An origin the allowlist names keeps the credential cookie, as on the sidecar (#1641).
+    // An origin the allowlist names keeps the credential cookie (#1641).
     expect(cookiePairs(upstream.seen[1]?.cookie)).toEqual(["PHPSESSID=sess-abc"]);
     expect(cookiePairs(upstream.seen[2]?.cookie)).toEqual(["PHPSESSID=sess-abc"]);
     expect(cookiePairs(upstream.seen[3]?.cookie)).toEqual(["PHPSESSID=planted"]);

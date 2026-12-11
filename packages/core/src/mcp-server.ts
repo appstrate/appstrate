@@ -36,6 +36,16 @@ export const MCP_SERVER_RUNTIME_CAPABILITIES = {
     entryPoint: "JavaScript or TypeScript entry point present in the archive",
     runtimeOverride: "bun",
   },
+  // Bun with the Pi coding-agent SDK at the platform's pin, `ripgrep` and `fd`, and no package
+  // install at start (`--no-install`): the entry imports only what the archive or the image carries.
+  pi: {
+    manifestServerType: "node",
+    manifestCommand: "bun",
+    manifestArgsBeforeEntryPoint: ["--no-install"],
+    entryPoint:
+      "JavaScript or TypeScript entry point present in the archive; imports resolve against the archive and the image's Pi SDK",
+    runtimeOverride: "pi",
+  },
   python: {
     manifestServerType: "python",
     manifestCommand: "python3",
@@ -133,17 +143,86 @@ export interface McpServerWorkspaceMount {
 const DEFAULT_WORKSPACE_MOUNT = "/workspace";
 
 /**
- * POSIX-only path canonicaliser — collapses `./` segments, drops empty
- * segments (`//` runs, trailing `/`), preserves leading `/`. Local to
- * this module so core stays node-builtin-free and works in browsers
- * (some core consumers are bundled into the web app).
- *
- * Does NOT resolve `..` — the validator rejects any path containing
- * one before canonicalisation, so this only ever sees clean inputs.
+ * POSIX-only path canonicaliser for an absolute path — drops empty and `.` segments (`//` runs,
+ * trailing `/`) and resolves `..` lexically, never above `/`. Local to this module so core stays
+ * node-builtin-free and works in browsers (some core consumers are bundled into the web app).
  */
 function canonicaliseMount(path: string): string {
-  const parts = path.split("/").filter((p) => p !== "" && p !== ".");
+  const parts: string[] = [];
+  for (const part of path.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") parts.pop();
+    else parts.push(part);
+  }
   return "/" + parts.join("/");
+}
+
+/** Where the sidecar copies a docker runner's package code: the runner images' working directory. */
+export const RUNNER_BUNDLE_PATH = "/bundle";
+
+/** Where the sidecar copies the run CA certificate into a docker runner that gets one. */
+export const RUNNER_CA_PATH = "/tmp/appstrate-ca.pem";
+
+/**
+ * The paths a runner's workspace mount never overlaps, whatever the integration declares. The
+ * workspace is the model's to write, so a mount over any of them hands the model a path the runner
+ * — which holds the integration's credentials — trusts:
+ *   - `/proc`, `/sys`, `/dev`: kernel-managed; the runtime mounts its own there.
+ *   - `/etc`: configuration the runner reads on its own (resolver, users, trust store, loader);
+ *     credential files may be delivered under `/etc/<vendor>/`.
+ *   - `/usr`, `/bin`, `/sbin`, `/lib`, `/lib32`, `/lib64`, `/libexec`, `/opt`, `/node_modules`:
+ *     executables, the loader's search path, the pi runner's Python venv (`/opt/agent-venv`, first
+ *     on its PATH) and SDK (`/node_modules`, resolved by every import under `/bundle`): a mount
+ *     there runs the model's code in the runner.
+ *   - {@link RUNNER_BUNDLE_PATH}: the runner's own code, copied there by the sidecar — into the
+ *     volume, under a mount there.
+ *   - `/root`, `/home`: the home directories, whose dotfiles and tool configuration the runner reads.
+ *   - `/run`, `/var/run`, `/tmp`, `/var/tmp`: where credential files are delivered and the run CA
+ *     ({@link RUNNER_CA_PATH}) is copied.
+ * `/` overlaps every one of them.
+ */
+const WORKSPACE_MOUNT_RESERVED_PATHS: readonly string[] = [
+  "/proc",
+  "/sys",
+  "/dev",
+  "/etc",
+  "/usr",
+  "/bin",
+  "/sbin",
+  "/lib",
+  "/lib32",
+  "/lib64",
+  "/libexec",
+  "/opt",
+  "/node_modules",
+  RUNNER_BUNDLE_PATH,
+  "/root",
+  "/home",
+  "/run",
+  "/var/run",
+  "/tmp",
+  "/var/tmp",
+];
+
+/** Absolute paths `a` and `b` (canonicalised here) are the same path or one contains the other. */
+export function pathsOverlap(a: string, b: string): boolean {
+  const [x, y] = [canonicaliseMount(a), canonicaliseMount(b)];
+  const under = (child: string, parent: string) =>
+    parent === "/" || child === parent || child.startsWith(parent + "/");
+  return under(x, y) || under(y, x);
+}
+
+/**
+ * THE rule for where a runner's workspace mount may sit: the first path it equals, contains or
+ * sits under among {@link WORKSPACE_MOUNT_RESERVED_PATHS} and `written` (the paths the sidecar
+ * writes into that runner beyond those: its `delivery.files` credential paths), or `null` when it
+ * overlaps none. The write path refuses such a manifest; the sidecar refuses to start such a runner.
+ */
+export function workspaceMountCollision(mount: string, written: Iterable<string>): string | null {
+  for (const path of [...WORKSPACE_MOUNT_RESERVED_PATHS, ...written]) {
+    if (pathsOverlap(mount, path)) return canonicaliseMount(path);
+  }
+  return null;
 }
 
 /**

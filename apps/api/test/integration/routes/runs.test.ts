@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect, beforeEach, beforeAll, afterAll } from "bun:test";
+import { describe, it, expect, beforeEach } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { auditEvents, modelProviderCredentials, runLogs, runs } from "@appstrate/db/schema";
@@ -29,11 +29,7 @@ import {
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { createApiKeyCredential } from "../../../src/services/model-providers/credentials.ts";
 import { createOrgModel, setDefaultModel } from "../../../src/services/org-models.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
-import {
-  createFakeOrchestrator,
-  waitForRunPipelineSettled,
-} from "../../helpers/run-connection-fixtures.ts";
+import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
 import { TEST_OAUTH_MODEL_ID, TEST_OAUTH_PROVIDER_ID } from "../../helpers/test-oauth-provider.ts";
 
 const app = getTestApp();
@@ -295,17 +291,9 @@ describe("Runs API", () => {
   // pins a model via the `modelId` body field.
   //
   // These are the only tests in this file that take the trigger to a 200 —
-  // the fire-and-forget background execution runs against a fake
-  // orchestrator (no Docker) so it settles in-process within the test,
-  // instead of a slow real image pull racing the next test's truncateAll.
+  // the fire-and-forget background execution settles in-process within the
+  // test.
   describe("POST /api/agents/:scope/:name/run — resolved model echo", () => {
-    beforeAll(() => {
-      _setOrchestratorForTesting(createFakeOrchestrator());
-    });
-
-    afterAll(() => {
-      _setOrchestratorForTesting(null);
-    });
     async function seedRunnableAgent() {
       await seedAgent({
         id: "@runorg/echo-agent",

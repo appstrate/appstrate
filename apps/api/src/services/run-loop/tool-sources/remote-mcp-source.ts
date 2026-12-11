@@ -43,8 +43,6 @@ interface RemoteMcpRun extends ApiCallRun {
 export interface RemoteMcpToolSource extends ToolSource {
   /** `null`: no snapshot to announce from; the session waits for {@link ToolSource.ready}. */
   readonly announcedFromSnapshot: readonly ToolSourceDefinition[] | null;
-  /** The listing's exposure, once ready. */
-  exposure(): SpecExposure | null;
   close(): Promise<void>;
 }
 
@@ -87,7 +85,7 @@ export function remoteMcpToolSource(input: {
     });
   /**
    * What the model is told of a failed call: the failure, and the server's own JSON-RPC error
-   * text scrubbed and bounded, as the sidecar relays it.
+   * text scrubbed and bounded.
    */
   const callFailure = (operation: McpOperation, err: unknown): Error => {
     const detail = getErrorMessage(failure(operation, err, true));
@@ -156,9 +154,8 @@ export function remoteMcpToolSource(input: {
   let reopening: Promise<Session> | undefined;
   /**
    * The session a call goes through. An exchange that failed the operation (the server refusing
-   * the credential, an answer over the bound) ends that operation's client: like the sidecar, where
-   * such a call fails alone and the next one goes out with the credential as it then stands, the
-   * next call opens a new client, once.
+   * the credential, an answer over the bound) ends that operation's client: such a call fails
+   * alone, and the next call opens a new client, once, with the credential as it then stands.
    */
   const current = async (): Promise<Session> => {
     const failed = session!;
@@ -190,7 +187,7 @@ export function remoteMcpToolSource(input: {
     await assertRunDeclaresIntegration(integrationId, run, run.id);
     if (spec.connection) {
       requireRunBoundConnection(integrationId, run, run.id, spec.connection.id, "connection");
-      // A run with no actor reads no credential, as the sidecar's credential route refuses it.
+      // A run with no actor reads no credential.
       requireRunActor(integrationId, run.actor);
     }
     const opening = newSession();
@@ -238,7 +235,6 @@ export function remoteMcpToolSource(input: {
     announced: announcedFromSnapshot ?? [],
     announcedFromSnapshot,
     ready,
-    exposure: () => listed,
     call: async (name, args, signal) => {
       await ready;
       const upstream = listed?.upstreamNames.get(name);

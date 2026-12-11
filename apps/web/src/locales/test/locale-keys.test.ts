@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join, relative } from "node:path";
 import { CREDENTIAL_DEATH_CAUSES } from "@appstrate/core/sidecar-types";
 import type { ScheduleWireDto } from "@appstrate/shared-types";
+import { ARTIFACT_FAILURE_CODES, artifactFailureCodeKey } from "../../components/run-artifacts.ts";
 
 /**
  * These three guards read every source file of three workspaces on each run.
@@ -434,6 +435,17 @@ describe("credential death causes", () => {
       const common = bundle.get("common")!;
       for (const cause of CREDENTIAL_DEATH_CAUSES) {
         expect(common[`notifications.credentialCause.${cause}`]).toBeTruthy();
+      }
+    }
+  });
+});
+
+describe("artifact failure codes", () => {
+  it("each have a sentence in en and fr", () => {
+    for (const bundle of [en, fr]) {
+      const agents = bundle.get("agents")!;
+      for (const code of ARTIFACT_FAILURE_CODES) {
+        expect(agents[artifactFailureCodeKey(code)]).toBeTruthy();
       }
     }
   });

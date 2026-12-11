@@ -27,6 +27,8 @@ import {
   collectModulePermissions,
 } from "../../../src/lib/modules/module-loader.ts";
 import { restoreDiscoveredModules } from "../../helpers/test-modules.ts";
+import { selectSandboxBackend } from "../../../src/services/orchestrator/sandbox-backends.ts";
+import type { SandboxBackend } from "@appstrate/core/platform-types";
 import type {
   AppstrateModule,
   ModelProviderDefinition,
@@ -150,6 +152,52 @@ describe("module-loader", () => {
       await loadModulesFromInstances([mod], mockCtx());
       await loadModulesFromInstances([mod], mockCtx());
       expect(initFn).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("sandboxBackends()", () => {
+    const vmBackend: SandboxBackend = {
+      initialize: async () => {},
+      shutdown: async () => {},
+      cleanupOrphans: async () => ({ sandboxes: 0, workspaces: 0 }),
+      ensureImages: async () => {},
+      startSandbox: async (spec) => ({ id: spec.id, controlUrl: "http://127.0.0.1:1" }),
+      stopSandbox: async () => {},
+      listSandboxes: async () => [],
+    };
+
+    it("makes a contributed backend selectable under its id", async () => {
+      const mod = mockModule("vm-module", {
+        sandboxBackends: () => ({ vm: { create: () => vmBackend } }),
+      });
+      expect(selectSandboxBackend("vm")).toBeNull();
+      await loadModulesFromInstances([mod], mockCtx());
+      expect(selectSandboxBackend("vm")).toBe(vmBackend);
+      // A reset drops the contribution with the module.
+      resetModules();
+      expect(selectSandboxBackend("vm")).toBeNull();
+    });
+
+    it("fails the load on an id core already registers, naming both owners", async () => {
+      const mod = mockModule("rogue-module", {
+        sandboxBackends: () => ({ docker: { create: () => vmBackend } }),
+      });
+      await expect(loadModulesFromInstances([mod], mockCtx())).rejects.toThrow(
+        /"core" and "rogue-module" both declared sandbox backend "docker"/,
+      );
+      expect(selectSandboxBackend("docker")).not.toBe(vmBackend);
+    });
+
+    it("fails the load when two modules declare the same id", async () => {
+      const first = mockModule("vm-a", {
+        sandboxBackends: () => ({ vm: { create: () => vmBackend } }),
+      });
+      const second = mockModule("vm-b", {
+        sandboxBackends: () => ({ vm: { create: () => vmBackend } }),
+      });
+      await expect(loadModulesFromInstances([first, second], mockCtx())).rejects.toThrow(
+        /"vm-a" and "vm-b" both declared sandbox backend "vm"/,
+      );
     });
   });
 

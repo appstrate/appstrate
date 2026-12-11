@@ -197,22 +197,6 @@ export function sanitizeFilename(name: string): string {
 }
 
 /**
- * Ceiling on the ENCODED header value accepted by
- * {@link decodeFilenameHeader}. A {@link MAX_FILENAME_LEN}-char name made of
- * 3-byte code points percent-encodes to 255 * 3 * 3 = 2295 chars; 4096 leaves
- * headroom for 4-byte code points while keeping the decode bounded.
- */
-const MAX_ENCODED_FILENAME_HEADER_LEN = 4096;
-
-/**
- * The exact alphabet `encodeURIComponent` can emit: the unreserved characters
- * plus the `%` that introduces an escape. Anything else (a raw non-ASCII byte,
- * a space, a `/`) proves the sender did NOT encode, and is rejected rather than
- * guessed at.
- */
-const ENCODED_FILENAME_RE = /^[A-Za-z0-9\-_.!~*'()%]+$/;
-
-/**
  * A surrogate with no partner: a high one not followed by a low, or a low one
  * not preceded by a high.
  */
@@ -222,7 +206,7 @@ const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF
  * Make a name encodable.
  *
  * `encodeURIComponent` THROWS `URIError` on a lone surrogate — it has no UTF-8
- * byte sequence to emit — and the two encoders below sit on the last line
+ * byte sequence to emit — and {@link encodeExtValue} sits on the last line
  * before a response header is written, where a throw is a 500 on a download
  * that would otherwise have worked. Substituting U+FFFD is the standard
  * WHATWG/Unicode replacement for an unpaired half; it is lossy only for input
@@ -231,40 +215,6 @@ const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF
  */
 function toWellFormedName(name: string): string {
   return name.replace(LONE_SURROGATE_RE, "\uFFFD");
-}
-
-/**
- * Encode a filename for transport in an HTTP header value. HTTP field values
- * are ISO-8859-1 by spec, so a non-ASCII name sent raw is either REFUSED by the
- * sender (Bun's `Headers` throws on a CJK filename) or silently mojibaked (an
- * accented name written UTF-8, read back Latin-1). Percent-encoding always
- * lands inside {@link ENCODED_FILENAME_RE}, round-trips byte-for-byte, and
- * leaves a plain ASCII name unchanged so logs stay readable.
- *
- * Total: {@link toWellFormedName} runs first, so a name carrying an unpaired
- * surrogate encodes to a U+FFFD instead of throwing. Only such a name fails to
- * round-trip through {@link decodeFilenameHeader} — it had no UTF-8 form to
- * come back from.
- */
-export function encodeFilenameHeader(name: string): string {
-  return encodeURIComponent(toWellFormedName(name));
-}
-
-/**
- * Inverse of {@link encodeFilenameHeader}. Returns `null` (never a guess) for
- * an over-long value, a value outside the encoder's alphabet (i.e. a raw,
- * un-encoded name), or a malformed / invalid-UTF-8 escape sequence. Callers
- * turn that `null` into a typed 400.
- */
-export function decodeFilenameHeader(raw: string): string | null {
-  if (raw.length === 0 || raw.length > MAX_ENCODED_FILENAME_HEADER_LEN) return null;
-  if (!ENCODED_FILENAME_RE.test(raw)) return null;
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    // Malformed escape (`%zz`, a truncated `%E4%`) or invalid UTF-8 (`%FF`).
-    return null;
-  }
 }
 
 /**
@@ -363,9 +313,9 @@ export function attachmentDisposition(name: string): string {
  * puts a third one in the value region and invites a parser to split there.
  * `!` IS in `attr-char`, so it stays raw.
  *
- * Total for the same reason as {@link encodeFilenameHeader}: this is the last
- * call before the `Content-Disposition` value reaches the response, on BOTH
- * serving branches, so it must not throw on a name the store already holds.
+ * Total through {@link toWellFormedName}: this is the last call before the
+ * `Content-Disposition` value reaches the response, on BOTH serving branches,
+ * so it must not throw on a name the store already holds.
  */
 function encodeExtValue(name: string): string {
   return encodeURIComponent(toWellFormedName(name)).replace(

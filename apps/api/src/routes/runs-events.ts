@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * HMAC-signed event ingestion routes. Both platform containers
- * and remote CLIs post here — the auth model, the wire format, and the
- * handler logic are identical.
+ * HMAC-signed routes of a run executed outside the platform process (the
+ * remote CLI): its events, its terminal result, its heartbeat, and its run
+ * MCP server.
  *
  *   POST /api/runs/:id/events           — one signed CloudEvent
  *   POST /api/runs/:id/events/finalize  — terminal RunResult, idempotent
  *   POST /api/runs/:id/mcp              — the run MCP server of a remote run
  *
- * Authentication is Standard Webhooks HMAC (via `verifyRunSignature`,
- * `verifyRunUploadSignature` and `verifyRunCallSignature`). No
+ * Authentication is Standard Webhooks HMAC (via `verifyRunSignature` and
+ * `verifyRunCallSignature`). No
  * user principal — the request's legitimacy is proven cryptographically.
  * The middleware populates `c.get("run")` with the sink context; handlers
  * consume that and never dereference `c.get("user")` (there isn't one).
@@ -22,37 +22,17 @@
 
 import { Hono } from "hono";
 import { z } from "zod";
-import { eq } from "drizzle-orm";
-import { db } from "@appstrate/db/client";
-import { runs } from "@appstrate/db/schema";
-import { invalidRequest, methodNotAllowed, notFound, conflict } from "../lib/errors.ts";
+import { methodNotAllowed, notFound } from "../lib/errors.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
 import {
   RUN_ROUTE_RATE_PER_MIN,
   rateLimitByRunId,
-  rateLimitRunFiles,
   rateLimitRunMcp,
 } from "../middleware/rate-limit.ts";
-import {
-  verifyRunCallSignature,
-  verifyRunSignature,
-  verifyRunUploadSignature,
-} from "../middleware/verify-run-signature.ts";
+import { verifyRunCallSignature, verifyRunSignature } from "../middleware/verify-run-signature.ts";
 import { ingestRunEvent, finalizeRun } from "../services/run-event-ingestion.ts";
 import { recordRunHeartbeat } from "../services/run-heartbeat.ts";
 import { serveRunMcp } from "../services/run-tools-mcp.ts";
-import { createFileFromStream } from "../services/files.ts";
-import { getRunAttribution } from "../services/state/runs.ts";
-import { recordAudit } from "../services/audit.ts";
-import { actorFromIds } from "../lib/actor.ts";
-import { decodeFilenameHeader, sanitizeFilename } from "@appstrate/core/naming";
-import { fileUri } from "@appstrate/core/file-uri";
-import {
-  downloadRunWorkspace,
-  downloadRunFilesManifest,
-  downloadRunFileStream,
-} from "../services/run-workspace-storage.ts";
-import { assertUniqueWorkspaceNames } from "../services/run-file-naming.ts";
 import { parseTokenUsage } from "@appstrate/afps-shared/token-usage";
 import { terminalRunStatusValues } from "@appstrate/core/run-status";
 import type { TerminalRunResult } from "@appstrate/afps-runtime/runner";
@@ -96,7 +76,7 @@ export const CloudEventEnvelopeSchema = z
  * The outcome fields stay strict: `status` is required, and so is `usage` on
  * a `success` (zero tokens → `failed`, see `finalizeRun`).
  */
-/** Ingest bounds for the artifacts summary — mirror runtime-pi/publish.ts. */
+/** Ingest bounds for the artifacts summary: the producer's, `summarizeArtifacts` in `packages/runner-pi/src/workspace-files.ts`. */
 const MAX_ARTIFACTS_FAILED = 1000;
 const MAX_ARTIFACT_NAME_LEN = 512;
 const MAX_ARTIFACT_CODE_LEN = 64;
@@ -171,7 +151,7 @@ export const RunResultSchema = z
     // successful run reported as failed). It is therefore tolerant end to end:
     //   - size overruns are CLAMPED by `clampArtifacts` before validation (an
     //     over-long `failed` list, over-long name/code strings), mirroring the
-    //     producer bounds in runtime-pi/publish.ts;
+    //     producer bounds in `packages/runner-pi/src/workspace-files.ts`;
     //   - unknown keys are STRIPPED rather than rejected. The trio tag rule
     //     (`findRuntimeImageTagMismatch`) refuses a runtime image newer than
     //     the platform at boot, but not in the three places it is blind: a
@@ -181,7 +161,7 @@ export const RunResultSchema = z
     //     cosmetic key must not cost the run its finalize;
     //   - anything still invalid degrades to `undefined` via `.catch`, leaving
     //     the column null while the run finalizes normally.
-    // Absence is fine too: older containers do not send it.
+    // Absence is fine too: a run with no workspace has no sweep to report.
     artifacts: z
       .preprocess(
         clampArtifacts,
@@ -192,6 +172,9 @@ export const RunResultSchema = z
             .array(
               z.object({
                 name: z.string().max(512),
+                // Any code, not the runner's current list: a remote run from a CLI of another
+                // version may name one this platform does not know, and an enum would drop its
+                // whole summary.
                 code: z.string().max(64),
               }),
             )
@@ -239,21 +222,16 @@ export function createRunsEventsRouter(mcpRatePerMin = RUN_ROUTE_RATE_PER_MIN) {
   // factory (points, windowSec) — seconds window with the burst cap gives
   // per-second bucket semantics, simple and predictable.
   const eventLimiter = rateLimitByRunId(limits.burst, 1);
-  // Uploads get their own per-run budget (30 in any 6s window ≈ 5/s sustained,
-  // burst 30) so the finalize `outputs/` sweep's many small POSTs never exhaust
-  // — or get starved by — the high-rate event-ingestion budget above.
-  const fileLimiter = rateLimitRunFiles(30, 6);
   // The run MCP server gets a per-minute budget of its own: one point per
   // POST, which carries one MCP message (`initialize`, `tools/list`, a tool
-  // call; `serveRunMcp` refuses batches) — the figure the sidecar's mount of
-  // the same server has (`/internal/mcp`).
+  // call; `serveRunMcp` refuses batches).
   const mcpLimiter = rateLimitRunMcp(mcpRatePerMin, 60);
 
   // MIDDLEWARE ORDER — the signature guard runs FIRST on every route below,
-  // the per-run limiter second. The three limiters key on the `:id` from the
+  // the per-run limiter second. The two limiters key on the `:id` from the
   // URL, so a limiter placed first would let anyone who merely knows a runId
   // burn a legitimate run's ingestion budget with unsigned garbage — a remote
-  // DoS on that run's event stream and finalize sweep. Verifying first means
+  // DoS on that run's event stream and its tool calls. Verifying first means
   // only the authentic run can spend its own budget.
   //
   // What bounds the work done BEFORE authentication (one `getRunSinkContext`
@@ -264,7 +242,7 @@ export function createRunsEventsRouter(mcpRatePerMin = RUN_ROUTE_RATE_PER_MIN) {
   // traffic from a fleet of runners behind one NAT egress address is never
   // throttled while an unauthenticated flood is capped.
   //
-  // No handler depends on the limiter having run: the three limiters are
+  // No handler depends on the limiter having run: the two limiters are
   // `emitHeaders: false` (no response header the handler reads) and their only
   // effect is consuming a point or throwing 429.
 
@@ -319,9 +297,8 @@ export function createRunsEventsRouter(mcpRatePerMin = RUN_ROUTE_RATE_PER_MIN) {
 
   // POST /api/runs/:id/events/heartbeat — runner-driven keep-alive.
   //
-  // Same HMAC auth as event ingestion, so both platform containers
-  // (runSecret only, no user principal) and remote CLIs can call it
-  // through the same helper. Intentionally distinct from
+  // Same HMAC auth as event ingestion (the run secret, no user principal),
+  // so the runner calls it through the same helper. Intentionally distinct from
   // `PATCH /sink/extend` which uses API-key auth for the human/CLI-user
   // owner-side lifecycle control: here the runner itself proves it is
   // alive without touching the event stream.
@@ -336,171 +313,6 @@ export function createRunsEventsRouter(mcpRatePerMin = RUN_ROUTE_RATE_PER_MIN) {
     // event will observe 410 anyway, no need to race.
     await recordRunHeartbeat(run.id);
     return c.json({ ok: true });
-  });
-
-  // The three routes below let the agent self-provision its workspace at
-  // startup. This replaces the old seed-via-helper-volume delivery, whose
-  // correctness depended on the run volume's driver — a tmpfs-backed `local`
-  // volume is not shared between the seed helper and the agent container, so
-  // the bundle silently vanished and skills never materialised.
-  // All three carry the same HMAC auth as the event routes: the runner proves
-  // it is the run via a signature over the (empty) GET body, so no user
-  // principal is involved.
-
-  // GET /api/runs/:id/workspace — the AFPS bundle (`agent-package.afps`,
-  // manifest + prompt + skills; itself a ZIP). Small and constant, served
-  // verbatim; the agent writes it straight to its workspace root. A 404 means
-  // no bundle was provisioned, which the runtime treats as a fatal
-  // provisioning fault (never a legitimately-empty workspace — the platform
-  // always uploads the agent package).
-  router.get("/runs/:id/workspace", verifyRunSignature, eventLimiter, async (c) => {
-    const run = c.get("run")!;
-    const archive = await downloadRunWorkspace(run.id);
-    if (!archive) throw notFound(`no workspace provisioned for run ${run.id}`);
-    // Hono's body() takes an ArrayBuffer; hand it a tightly-bounded view of
-    // the Buffer's backing store (a Buffer may be a slice of a larger pool).
-    const bytes = archive.buffer.slice(
-      archive.byteOffset,
-      archive.byteOffset + archive.byteLength,
-    ) as ArrayBuffer;
-    c.header("Content-Type", "application/zip");
-    c.header("Content-Length", String(archive.length));
-    return c.body(bytes);
-  });
-
-  // GET /api/runs/:id/files — the input-file manifest. The agent
-  // enumerates this, then fetches each file by name. A 404 means the run
-  // carries no input files (the common case), which the runtime treats as
-  // an empty file set — not a fault.
-  router.get("/runs/:id/files", verifyRunSignature, eventLimiter, async (c) => {
-    const run = c.get("run")!;
-    const manifest = await downloadRunFilesManifest(run.id);
-    if (!manifest) throw notFound(`no input files for run ${run.id}`);
-    // Never serve a manifest whose workspace names collide — the container keys
-    // its `workspace/files/` writes on `workspace_name`, so a duplicate
-    // would silently overwrite one file with another. The platform build
-    // path can't produce one (assignWorkspaceNames dedupes); this guards a
-    // corrupted / hand-built manifest with a typed 400 instead.
-    // `workspace_name` is guaranteed present: `parseRunFilesManifest` (the
-    // single reader, shared with the deletion path) rejects any entry without a
-    // safe single-segment name before this point.
-    assertUniqueWorkspaceNames(manifest.files.map((d) => d.workspace_name));
-    return c.json(manifest);
-  });
-
-  // POST /api/runs/:id/files — agent-published run output.
-  //
-  // The agent container streams a file it produced (an HTML report, a CSV, …)
-  // here, either via the runner's `publish_file` tool or the entrypoint's
-  // end-of-run `outputs/` sweep. Authenticated by the SAME run HMAC as the GET
-  // provisioning routes (verified over an empty body so the up-to-100 MiB
-  // payload streams straight to storage without being buffered for the hash).
-  //
-  // The bytes stream through a counting/hashing/cap transform into the durable
-  // file bucket (`files`, see FILES_BUCKET): the per-file cap and per-run
-  // output budget cut the
-  // stream mid-flight (413, deleting any partial object), the org quota is
-  // enforced transactionally (403). Idempotent for the sweep's retries: an
-  // identical (run, sha256, name) upload returns the existing file (200).
-  //
-  // Signature before limiter — see the MIDDLEWARE ORDER note at the top of
-  // this router. Here the budget being protected is the run's finalize
-  // `outputs/` sweep.
-  router.post("/runs/:id/files", verifyRunUploadSignature, fileLimiter, async (c) => {
-    const run = c.get("run")!;
-
-    // Only a live run may publish — a file arriving after finalize (or
-    // before the run started) has no valid container state to attach to.
-    const [runRow] = await db
-      .select({ status: runs.status, packageId: runs.packageId })
-      .from(runs)
-      .where(eq(runs.id, run.id))
-      .limit(1);
-    if (!runRow) throw notFound(`run ${run.id} not found`);
-    if (runRow.status !== "running") {
-      throw conflict("run_not_running", `run ${run.id} is not running (status: ${runRow.status})`);
-    }
-
-    // `X-File-Name` carries a percent-encoded (encodeURIComponent) UTF-8
-    // filename, because an HTTP field value is ISO-8859-1 by spec and cannot
-    // carry a raw `report.md` in CJK or even a French accent without being
-    // rejected by the sender or mojibaked in transit. Decoding is strict: a
-    // value outside the encoder's alphabet, an over-long one, or a malformed
-    // escape is a typed 400 rather than a guess, so a mis-encoded client fails
-    // loudly instead of silently storing a corrupted deliverable name.
-    const rawName = c.req.header("X-File-Name");
-    if (!rawName) throw invalidRequest("X-File-Name header is required", "X-File-Name");
-    const decodedName = decodeFilenameHeader(rawName);
-    if (decodedName === null) {
-      throw invalidRequest(
-        "X-File-Name must be a percent-encoded (encodeURIComponent) UTF-8 filename",
-        "X-File-Name",
-      );
-    }
-    const name = sanitizeFilename(decodedName);
-    const mime = c.req.header("Content-Type");
-    if (!mime) throw invalidRequest("Content-Type header is required", "Content-Type");
-
-    const body = c.req.raw.body;
-    if (!body) throw invalidRequest("request body is required");
-
-    // Attribution is copied from the run row (never trusted from the agent):
-    // the run's creator + end-user, and the run's producing package.
-    const attribution = await getRunAttribution(run.orgId, run.id);
-    const { row, deduped } = await createFileFromStream(
-      { orgId: run.orgId, spaceId: run.spaceId },
-      run.id,
-      { userId: attribution?.userId ?? null, endUserId: attribution?.endUserId ?? null },
-      runRow.packageId,
-      { name, mime, body },
-    );
-
-    // Audit a genuinely new publish. A dedup replay remains silent.
-    // No request context here (HMAC-run-authenticated, no user session), so
-    // this is the direct-service `recordAudit`, attributed to the run's actor.
-    if (!deduped) {
-      const actor = actorFromIds(attribution?.userId ?? null, attribution?.endUserId ?? null);
-      await recordAudit({
-        orgId: run.orgId,
-        spaceId: run.spaceId,
-        actorType: actor ? actor.type : "system",
-        actorId: actor?.id ?? null,
-        action: "file.published",
-        resourceType: "file",
-        resourceId: row.id,
-        after: {
-          name: row.name,
-          size: row.size,
-          mime: row.mime,
-          runId: run.id,
-        },
-      });
-    }
-
-    return c.json(
-      {
-        id: row.id,
-        uri: fileUri(row.id),
-        name: row.name,
-        mime: row.mime,
-        size: row.size,
-        sha256: row.sha256,
-      },
-      deduped ? 200 : 201,
-    );
-  });
-
-  // GET /api/runs/:id/files/:name — a single input file, streamed
-  // straight from storage so neither the platform nor the agent buffers the
-  // whole payload. The agent streams the response body to `files/<name>`.
-  // A 404 on a file the manifest listed is a fatal provisioning fault.
-  router.get("/runs/:id/files/:name", verifyRunSignature, eventLimiter, async (c) => {
-    const run = c.get("run")!;
-    const name = c.req.param("name")!;
-    const stream = await downloadRunFileStream(run.id, name);
-    if (!stream) throw notFound(`file ${name} not found for run ${run.id}`);
-    c.header("Content-Type", "application/octet-stream");
-    return c.body(stream);
   });
 
   // POST /api/runs/:id/mcp — the run MCP server (`@appstrate/platform`

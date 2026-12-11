@@ -20,7 +20,7 @@
  * `initialize` handshake), and `createInProcessPair` connects such a server to
  * a client over `InMemoryTransport`. The rest of the file re-exports the HTTP
  * client, the stateless POST helpers and the wire constants shared by the
- * sidecar, runtime-pi and the platform.
+ * sidecar and the platform.
  */
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -213,7 +213,6 @@ export {
 } from "./client.ts";
 
 export {
-  createStatelessTransport,
   parseMcpPost,
   serveAuthenticatedStatelessPost,
   serveStatelessPost,
@@ -270,12 +269,11 @@ export {
 export { toolDefinitionFingerprint } from "./tool-fingerprint.ts";
 
 // The `fetch` an MCP client transport is given, built from a `(url, init)` sender.
-export { boundResourceResponse } from "./resource-response.ts";
 export { isMcpOperationExchange, mcpFetch } from "./mcp-fetch.ts";
 
 // Upstream-response metadata wire format — `_meta` key, header
-// allowlist, and `UpstreamMeta` type shared by the sidecar serializer
-// and the runtime-pi parser. Hosted here so both sides agree without
+// allowlist, and `UpstreamMeta` type shared by the platform's `api_call`
+// serializer and the runner's parser (`readUpstreamMeta`, `@appstrate/runner-pi`). Hosted here so both sides agree without
 // duplicating constants.
 export {
   API_CALL_ERROR_META_KEY,
@@ -284,25 +282,17 @@ export {
   markRelayedResult,
   UPSTREAM_META_KEY,
   UPSTREAM_HEADER_ALLOWLIST,
-  type ApiCallErrorMeta,
   type UpstreamMeta,
 } from "./upstream-meta.ts";
 
-// Tool-descriptor `_meta` capability markers — let the agent runtime route
-// the api_call / api_upload tools by an explicit marker rather than the
-// tool name. Shared so the sidecar (stamps them) and runtime-pi (reads
-// them) agree on the key strings.
+// Tool-descriptor `_meta` first-party keys — stripped from every untrusted
+// descriptor (`sanitiseToolDescriptor`); `readToolIntegration` reads the
+// integration tool an exposed descriptor serves.
 export {
   API_CALL_TOOL_META_KEY,
   API_UPLOAD_TOOL_META_KEY,
-  isApiCallTool,
-  isApiUploadTool,
-  readApiCallToolKey,
-  readApiUploadSiblingKey,
   readToolIntegration,
   TOOL_INTEGRATION_META_KEY,
-  type ApiCallToolMeta,
-  type ApiUploadToolMeta,
 } from "./tool-meta.ts";
 
 // Agent launch prompt `_meta` — the agent's package id, space, icon, colour and integrations on `prompts/list`.

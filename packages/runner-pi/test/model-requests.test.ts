@@ -4,8 +4,8 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai";
 import { streamSimple } from "@earendil-works/pi-ai/compat";
 import { buildPiModel } from "../src/pi-model.ts";
-import { OAUTH_TOKEN_REREAD_MS } from "@appstrate/core/sidecar-types";
 import {
+  OAUTH_TOKEN_REREAD_MS,
   routeModelRequests,
   tokenRequestAuth,
   type ModelRequestRoute,

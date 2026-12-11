@@ -3,8 +3,8 @@
 /**
  * OAuth model providers token-resolver hardening (cf. SPEC §10).
  *
- * Covers the platform-side service that the sidecar's `/internal/oauth-token/*`
- * routes proxy to. The PROVIDER refresh URL is intercepted via `globalThis.fetch`
+ * Covers the service behind the run's OAuth door (`resolveRunOAuthToken`, the
+ * hosted loop's token source), the chat and the refresh sweep. The PROVIDER refresh URL is intercepted via `globalThis.fetch`
  * swap — same pattern as `llm-proxy.test.ts` — so no real network call leaves
  * the test process.
  *
@@ -19,7 +19,7 @@
  *   - Successful refresh rotates `accessToken`+`refreshToken`+`expiresAt` in DB.
  *   - Network error → 502 `upstream_transient`, nothing flagged.
  *   - A refused client → 502 `oauth_client_rejected`, never counted.
- *   - `resolveOAuthTokenForSidecar` returns the cached token when far from expiry.
+ *   - `resolveOAuthModelProviderToken` returns the cached token when far from expiry.
  */
 
 import { describe, it, expect, beforeEach, afterEach, afterAll } from "bun:test";
@@ -35,7 +35,7 @@ import {
 } from "../../../src/services/model-providers/credentials.ts";
 import {
   forceRefreshOAuthModelProviderToken,
-  resolveOAuthTokenForSidecar,
+  resolveOAuthModelProviderToken,
 } from "../../../src/services/model-providers/token-resolver.ts";
 import { ApiError } from "../../../src/lib/errors.ts";
 import { getEnv } from "@appstrate/env";
@@ -393,7 +393,7 @@ describe("OAuth model providers — token-resolver hardening", () => {
     });
   });
 
-  describe("resolveOAuthTokenForSidecar", () => {
+  describe("resolveOAuthModelProviderToken", () => {
     it("returns the cached token when expiry is far from now (no refresh fetch)", async () => {
       const id = await seedOAuthCredential({
         orgId,
@@ -410,7 +410,7 @@ describe("OAuth model providers — token-resolver hardening", () => {
         return new Response("{}", { status: 200 });
       });
 
-      const result = await resolveOAuthTokenForSidecar(id);
+      const result = await resolveOAuthModelProviderToken(id);
       expect(result.accessToken).toBe("cached-access");
       expect(fetchCalled).toBe(false);
     });
@@ -438,7 +438,7 @@ describe("OAuth model providers — token-resolver hardening", () => {
           ),
       );
 
-      const result = await resolveOAuthTokenForSidecar(id);
+      const result = await resolveOAuthModelProviderToken(id);
       expect(result.accessToken).toBe("rotated-eagerly");
     });
 
@@ -458,7 +458,7 @@ describe("OAuth model providers — token-resolver hardening", () => {
         return new Response("{}", { status: 200 });
       });
 
-      expect(await refusal(() => resolveOAuthTokenForSidecar(id))).toMatchObject({
+      expect(await refusal(() => resolveOAuthModelProviderToken(id))).toMatchObject({
         code: NEEDS_RECONNECTION,
         status: 410,
         extensions: { cause: "connection_flagged" },
@@ -469,7 +469,7 @@ describe("OAuth model providers — token-resolver hardening", () => {
     it("on unknown credential: throws notFound (404, not a 5xx crash)", async () => {
       let caught: unknown;
       try {
-        await resolveOAuthTokenForSidecar("00000000-0000-0000-0000-000000000000");
+        await resolveOAuthModelProviderToken("00000000-0000-0000-0000-000000000000");
       } catch (e) {
         caught = e;
       }

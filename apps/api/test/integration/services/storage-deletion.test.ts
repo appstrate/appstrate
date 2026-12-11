@@ -366,14 +366,12 @@ describe("storage-deletion outbox", () => {
     expect(upJob[0]!.bucket).toBe(upBucket);
     expect(upJob[0]!.reason).toBe("org_deleted");
 
-    // Run-workspace bundle + manifest keys enqueued per run.
+    // The run-workspace manifest key enqueued per run.
     const runJobs = await db
       .select()
       .from(storageDeletionJobs)
       .where(eq(storageDeletionJobs.bucket, "run-workspace"));
-    const runKeys = new Set(runJobs.map((r) => r.storageKey));
-    expect(runKeys.has(`${runId}.afps`)).toBe(true);
-    expect(runKeys.has(`${runId}/manifest.json`)).toBe(true);
+    expect(runJobs.map((r) => r.storageKey)).toEqual([`${runId}/manifest.json`]);
   });
 
   it("deleteSpace keeps the org quota exact and queues all cascade-owned storage", async () => {
@@ -409,9 +407,7 @@ describe("storage-deletion outbox", () => {
       .select({ storageKey: storageDeletionJobs.storageKey, reason: storageDeletionJobs.reason })
       .from(storageDeletionJobs)
       .where(eq(storageDeletionJobs.bucket, "run-workspace"));
-    expect(new Set(workspaceJobs.map((job) => job.storageKey))).toEqual(
-      new Set([`${runId}.afps`, `${runId}/manifest.json`]),
-    );
+    expect(workspaceJobs.map((job) => job.storageKey)).toEqual([`${runId}/manifest.json`]);
     expect(new Set(workspaceJobs.map((job) => job.reason))).toEqual(new Set(["space_deleted"]));
   });
 

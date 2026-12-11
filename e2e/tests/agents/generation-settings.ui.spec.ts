@@ -12,9 +12,10 @@
  * reload, or as an "Auto" that never clears the stored level.
  *
  * The model is the suite's built-in `e2e` system key (`SYSTEM_PROVIDER_KEYS` in
- * CI), `claude-opus-4-5`, whose catalog entry declares every reasoning level
- * supported — the level select is enabled without a real provider key. Its
- * reasoning is NOT temperature-compatible, so the level is set alone.
+ * `playwright.config.ts`), `e2e-scripted` on the scripted OpenAI-compatible
+ * endpoint, declared `reasoning: true`: the gateway's levels (`off`, `low`,
+ * `medium`, `high`) are supported, so the level select is enabled. The level
+ * is set alone.
  */
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";

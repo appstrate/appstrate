@@ -27,7 +27,6 @@ import {
   seedSpaceMember,
 } from "../../../../../../test/helpers/seed.ts";
 import {
-  createFakeOrchestrator,
   inlineAgentManifest,
   waitForRunPipelineSettled,
 } from "../../../../../../test/helpers/run-connection-fixtures.ts";
@@ -82,17 +81,11 @@ beforeAll(async () => {
   const { getTestApp } = await import("../../../../../../test/helpers/app.ts");
   const { default: oidcModule } = await import("../../../index.ts");
   const { overrideJwks } = await import("../../../services/enduser-token.ts");
-  const { _setOrchestratorForTesting } =
-    await import("../../../../../services/orchestrator/index.ts");
   overrideJwks(async () => ({ keys: [publicJwk] }));
-  _setOrchestratorForTesting(createFakeOrchestrator());
   app = getTestApp({ modules: [oidcModule] });
 });
 
 afterAll(async () => {
-  const { _setOrchestratorForTesting } =
-    await import("../../../../../services/orchestrator/index.ts");
-  _setOrchestratorForTesting(null);
   jwksServer?.stop(true);
   if (originalAppUrl === undefined) delete process.env.APP_URL;
   else process.env.APP_URL = originalAppUrl;

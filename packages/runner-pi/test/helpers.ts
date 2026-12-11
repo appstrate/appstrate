@@ -274,6 +274,7 @@ export class ScriptedPiRunner extends PiRunner {
       onOutputSettled: () => {
         session.aborts += 1;
       },
+      ...(signal ? { stopSignal: signal } : {}),
     });
     onBridgeReady?.(bridge);
     await this.script(session, context, signal);
@@ -316,12 +317,14 @@ export function stubGatewayModel(
  * Drive a real {@link PiRunner} session against a local stub standing in for
  * the model provider, and return every request it received. The stub answers
  * `respond(request)`, by default a non-retryable 400 that ends the run after
- * its first request. `cwd` and `agentDir` default to a scratch directory.
+ * its first request. `cwd` and `agentDir` default to a scratch directory;
+ * `context` overrides the run's {@link makeContext}.
  */
 export async function runAgainstStub(opts: {
   model: (origin: string) => PiModelConfig;
-  respond?: (request: StubRequest) => Response;
+  respond?: (request: StubRequest) => Response | Promise<Response>;
   runner?: Partial<Omit<PiRunnerOptions, "model">>;
+  context?: Partial<ExecutionContext>;
 }): Promise<{ requests: StubRequest[]; sink: CaptureSink }> {
   const scratch = await mkdtemp(join(tmpdir(), "runner-pi-stub-"));
   const requests: StubRequest[] = [];
@@ -354,7 +357,7 @@ export async function runAgainstStub(opts: {
     });
     await runner.run({
       bundle: makeTestBundle(makeBundlePackage("@test/stub-run", "0.0.0", "agent", {})),
-      context: makeContext(),
+      context: makeContext(opts.context),
       eventSink: sink,
     });
     return { requests, sink };

@@ -15,8 +15,8 @@
  * machinery behind the sidecar's `/internal/integration-credentials/*`
  * surface) via {@link resolveIntegrationProxyCredentials}.
  *
- * The sidecar and the CLI resolver source their credentials elsewhere; all three
- * run the call through `runApiCall` (`@appstrate/afps-runtime`).
+ * The CLI resolver sources its credentials elsewhere; both run the call through
+ * `runApiCall` (`@appstrate/afps-runtime`).
  *
  * The module deliberately does NOT implement rate-limiting, authz, or
  * audit logging — those are the caller's responsibility. This function
@@ -127,7 +127,7 @@ type ProxyCallInput = {
   /** A stream body's byte length from the request's own framing; omitted = sent chunked. */
   bodyLength?: number;
   /**
-   * The run's outbound proxy, as the sidecar's `api_call` sends through it (Bun's `fetch`
+   * The run's outbound proxy, every `api_call` of the run sent through it (Bun's `fetch`
    * `proxy`). The SSRF check still resolves and checks the target; only the pin to the resolved
    * address is dropped, the proxy resolving the name itself. May carry `user:password@`: it
    * goes on the wire only.
@@ -310,7 +310,7 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
     });
 
   // The jar is saved on both ways out: hops received before a throw (off-allowlist redirect,
-  // SSRF, timeout) keep their Set-Cookie, as in the sidecar.
+  // SSRF, timeout) keep their Set-Cookie.
   let outcome;
   try {
     outcome = await runApiCall({

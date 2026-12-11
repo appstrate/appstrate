@@ -292,7 +292,7 @@ if (import.meta.main) {
   const platformRoots: { dir: string; includeTests: boolean }[] = [
     { dir: resolve(ROOT, "apps/api/src"), includeTests: false },
     { dir: resolve(ROOT, "apps/cli/src"), includeTests: false },
-    { dir: resolve(ROOT, "runtime-pi"), includeTests: false },
+    { dir: resolve(ROOT, "sandbox"), includeTests: false },
     { dir: resolve(ROOT, "scripts"), includeTests: true },
     { dir: resolve(ROOT, "e2e"), includeTests: false },
   ];

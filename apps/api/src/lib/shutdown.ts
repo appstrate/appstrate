@@ -21,6 +21,7 @@ import { drainAudits } from "../services/audit.ts";
 import { drainProxyMetering } from "../services/llm-proxy/metering.ts";
 import { stopRunWatchdog } from "../services/run-watchdog.ts";
 import { stopRuntimeImageWarmer } from "../services/orchestrator/runtime-image-warmer.ts";
+import { stopSandboxReconciler } from "../services/orchestrator/sandbox-reconciler.ts";
 import {
   finalizeHostedRunsOnStop,
   PLATFORM_STOP_FINALIZE_TIMEOUT_MS,
@@ -146,6 +147,8 @@ export function createShutdownHandler(setShuttingDown: () => void): () => Promis
     stopUploadGc();
     stopFileGc();
     stopStorageDeletionWorker();
+    // Before the runs' drain, which ends by shutting the sandbox backend down.
+    await stopSandboxReconciler();
     await drainRuns();
 
     logger.info("Stopping run watchdog...");

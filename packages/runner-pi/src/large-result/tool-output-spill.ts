@@ -3,11 +3,10 @@
 
 /**
  * The one inline-vs-spill decision for text tool output, shared by every
- * path that hands text to the agent: in the sidecar, `{ns}__api_call` /
- * platform tools (`responseToToolResult`, `runtime-pi/sidecar/mcp.ts`) and
- * third-party MCP tool results multiplexed by `McpHost`
- * (`runtime-pi/sidecar/mcp-host.ts`); in a loop running in the platform
- * process, every tool result (`largeResultFinisher`). All paths of one loop
+ * path that hands text to the agent: in the sidecar, the local runners' tool
+ * results multiplexed by `McpHost` (`sandbox/sidecar/mcp-host.ts`); in a
+ * loop running in the platform process, every tool result
+ * (`largeResultFinisher`). All paths of one loop
  * draw on the same {@link TokenBudget} and {@link BlobStore}, so a call on one
  * path tightens the inline threshold of the others.
  */

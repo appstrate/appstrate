@@ -5,27 +5,46 @@
  * call is checked against the run's access rule (`run-integration-access.ts`), then sent through
  * the credential proxy's core (`proxyCall`, over `runApiCall`) on the run's bound connection, and
  * journaled as one connection call of the run.
+ *
+ * A run whose sandbox gives it a workspace also gets each auth's `{ns}__api_upload` when the auth
+ * declares an upload protocol: the file is read from the workspace through its port and sent in
+ * chunks, each one an `api_call` of this source. The credential stays here and the bytes never
+ * pass through the model. A run without a workspace has no file to upload, and no `api_upload`.
  */
 
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { z } from "zod";
 import type { ApiCallSpec, IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
-import type { ResolvedConnectionMap } from "@appstrate/core/integration";
+import { apiUploadToolNameFor, type ResolvedConnectionMap } from "@appstrate/core/integration";
 import { isRasterImageMime, isTextShapedContentType, normalizeMime } from "@appstrate/core/mime";
 import { isPlatformRequestHeader } from "@appstrate/connect/platform-request-headers";
 import {
   decodeStrictBase64,
-  inlineApiCallRequestJsonSchema,
   inlineApiCallRequestSchema,
   invalidApiCallArguments,
   templateHost,
 } from "@appstrate/afps-runtime/resolvers";
 import {
+  apiUploadToolDescriptor,
+  createApiUploadEngine,
+  type ApiUploadEngine,
+  type UploadProtocol,
+} from "@appstrate/afps-runtime/resolvers/upload";
+import {
   UPSTREAM_HEADER_ALLOWLIST,
   UPSTREAM_META_KEY,
   type UpstreamMeta,
 } from "@appstrate/mcp-transport";
-import type { ToolSource } from "@appstrate/runner-pi";
+import {
+  apiCallSurface,
+  apiUploadCallThrough,
+  portFileReader,
+  shapeApiCallResponse,
+  type ApiCallSurface,
+  type RuntimeEventEmitter,
+  type ToolSource,
+  type WorkspacePort,
+} from "@appstrate/runner-pi";
 import { withBufferedBody, type runCallGate } from "@appstrate/runner-pi/large-result";
 import type { Actor } from "../../../lib/actor.ts";
 import { ApiError } from "../../../lib/errors.ts";
@@ -40,7 +59,7 @@ import {
   requireRunBoundConnection,
   type RunIntegrationAccessRun,
 } from "../../run-integration-access.ts";
-import { exposeSpecTools, upstreamTool, type SpecExposure } from "./exposure.ts";
+import { exposeSpecTools, upstreamTool } from "./exposure.ts";
 
 /** The run an `api_call` acts for, as its access rule and journal read it. */
 export interface ApiCallRun extends RunIntegrationAccessRun {
@@ -63,16 +82,60 @@ export type RunCallGate = ReturnType<typeof runCallGate>;
 /** How a run's in-process `api_call` is recorded in the connection-call journal. */
 export const RUN_LOOP_AUTH_METHOD = "run_token";
 
-const apiCallDescriptor = (spec: IntegrationSpawnSpec, cfg: ApiCallSpec): Tool => ({
+const apiCallDescriptor = (
+  spec: IntegrationSpawnSpec,
+  cfg: ApiCallSpec,
+  surface: ApiCallSurface,
+): Tool => ({
   name: cfg.toolName,
   description:
     `Make an authenticated request through the "${spec.integrationId}" integration's ` +
     "credential-injecting proxy. Supply method, target URL, optional headers and body. The " +
     "target must match the integration auth's authorized_uris.",
-  inputSchema: inlineApiCallRequestJsonSchema as Tool["inputSchema"],
+  inputSchema: surface.inputSchema as Tool["inputSchema"],
 });
 
 type ApiCallArgs = z.infer<typeof inlineApiCallRequestSchema>;
+
+/** An auth's `api_upload`: its descriptor, and the protocols the auth declares. */
+interface ApiUploadTool {
+  descriptor: Tool;
+  protocols: ReadonlySet<string>;
+  /** The upstream name of the `api_call` its chunks go through. */
+  apiCallToolName: string;
+}
+
+/**
+ * The `api_upload` of `cfg` (`apiUploadToolDescriptor`), or `null`
+ * when the auth declares no upload protocol.
+ */
+function apiUploadTool(spec: IntegrationSpawnSpec, cfg: ApiCallSpec): ApiUploadTool | null {
+  const descriptor = apiUploadToolDescriptor({
+    apiCallToolName: cfg.toolName,
+    integrationId: spec.integrationId,
+    uploadProtocols: cfg.uploadProtocols,
+  });
+  if (!descriptor) return null;
+  return {
+    descriptor: descriptor as Tool,
+    protocols: new Set(cfg.uploadProtocols),
+    apiCallToolName: cfg.toolName,
+  };
+}
+
+/**
+ * The tools of `spec`'s `api_call` server: every one it lists (the
+ * platform already kept only what the selection grants and the space does not block), its
+ * `api_upload` hidden with its `api_call`.
+ */
+function apiToolsSpec(spec: IntegrationSpawnSpec): IntegrationSpawnSpec {
+  const hidden = new Set(spec.hiddenTools ?? []);
+  for (const cfg of spec.apiCalls ?? []) {
+    if (hidden.has(cfg.toolName)) hidden.add(apiUploadToolNameFor(cfg.toolName));
+  }
+  const { toolAllowlist: _selection, ...rest } = spec;
+  return { ...rest, ...(hidden.size > 0 ? { hiddenTools: [...hidden] } : {}) };
+}
 
 export function apiToolSource(input: {
   spec: IntegrationSpawnSpec;
@@ -81,37 +144,138 @@ export function apiToolSource(input: {
   signal: AbortSignal;
   /** The run's ceiling on calls in flight, shared by every `api_call` source of the run. */
   inFlight: RunCallGate;
-  /** The run's outbound proxy: every `api_call` leaves through it, as in the sidecar. */
+  /** The run's outbound proxy: every `api_call` leaves through it. */
   proxyUrl: string | null;
-}): ToolSource & { exposure: SpecExposure } {
-  const { spec, run } = input;
+  /**
+   * The run's workspace in its sandbox: a `{ fromFile }` body is read from it and
+   * `responseMode.toFile` writes to it. `null`: the inline arguments only.
+   */
+  workspace: WorkspacePort | null;
+  /** Receives what the run's workspace writes emit. */
+  emit: RuntimeEventEmitter;
+}): ToolSource {
+  const { spec, run, workspace } = input;
+  const surface = apiCallSurface(workspace);
+  /** Each `api_upload` by its upstream name, with a workspace only. */
+  const uploads = new Map<string, ApiUploadTool>();
+  if (surface.upload) {
+    for (const cfg of spec.apiCalls ?? []) {
+      const upload = apiUploadTool(spec, cfg);
+      if (upload) uploads.set(upload.descriptor.name, upload);
+    }
+  }
   const exposure = exposeSpecTools(
-    spec,
-    (spec.apiCalls ?? []).map((cfg) => upstreamTool(apiCallDescriptor(spec, cfg))),
+    apiToolsSpec(spec),
+    (spec.apiCalls ?? []).flatMap((cfg) => {
+      const upload = uploads.get(apiUploadToolNameFor(cfg.toolName));
+      return [
+        upstreamTool(apiCallDescriptor(spec, cfg, surface)),
+        ...(upload ? [upstreamTool(upload.descriptor)] : []),
+      ];
+    }),
     { trusted: true },
   );
+
+  /** One `api_call`: its arguments planned against the workspace, then sent once. */
+  const callApiTool = async (
+    args: Record<string, unknown>,
+    callSignal: AbortSignal,
+  ): Promise<CallToolResult> => {
+    // A file body is read from the workspace, and `responseMode` taken off for the result.
+    const planned = await surface.plan(args, callSignal);
+    if ("error" in planned) throw new Error(planned.error);
+    // The arguments the announced schema admits, and nothing else.
+    const parsed = inlineApiCallRequestSchema.safeParse(planned.args);
+    if (!parsed.success) throw new Error(invalidApiCallArguments(parsed.error));
+    // Past the run's ceiling the call waits its turn; the run's abort takes it out of the queue.
+    const slot = await input.inFlight.acquire(callSignal);
+    let result: CallToolResult;
+    try {
+      result = await callApi(spec, run, parsed.data, input.proxyUrl, callSignal);
+    } finally {
+      slot.release();
+    }
+    if (!workspace || planned.responseToFile === undefined) return result;
+    return shapeApiCallResponse(result, {
+      workspace,
+      toFile: planned.responseToFile,
+      signal: callSignal,
+      // Read only to spill a result kept aside, which a written response never is.
+      toolCallId: "",
+      runId: run.id,
+      emit: input.emit,
+      readResource: (uri) => Promise.reject(new Error(`${uri} is not kept by this call`)),
+    });
+  };
+
+  // Each chunk of an upload is one `api_call` of this source, whichever auth's: the connection
+  // the source acts on decides the credential.
+  const uploadEngine: ApiUploadEngine | null =
+    workspace && uploads.size > 0
+      ? createApiUploadEngine({
+          files: portFileReader(workspace),
+          callApi: apiUploadCallThrough((_name, args, signal) => callApiTool(args, signal)),
+        })
+      : null;
   return {
     integrationId: spec.integrationId,
     required: input.required,
     ...connectionOf(spec),
     announced: exposure.definitions,
     ready: Promise.resolve(exposure.definitions),
-    exposure,
     call: async (name, args, signal) => {
-      if (!exposure.upstreamNames.has(name)) throw new Error(`Tool '${name}' is not served`);
-      // The arguments the announced schema admits, and nothing else.
-      const parsed = inlineApiCallRequestSchema.safeParse(args);
-      if (!parsed.success) throw new Error(invalidApiCallArguments(parsed.error));
+      const upstream = exposure.upstreamNames.get(name);
+      if (upstream === undefined) throw new Error(`Tool '${name}' is not served`);
       const callSignal = AbortSignal.any([input.signal, ...(signal ? [signal] : [])]);
-      // Past the run's ceiling the call waits its turn; the run's abort takes it out of the queue.
-      const slot = await input.inFlight.acquire(callSignal);
-      try {
-        return await callApi(spec, run, parsed.data, input.proxyUrl, callSignal);
-      } finally {
-        slot.release();
+      const upload = uploads.get(upstream);
+      if (upload && uploadEngine) {
+        return runUpload(uploadEngine, name, upload, args, callSignal);
       }
+      return callApiTool(args, callSignal);
     },
   };
+}
+
+/**
+ * One `api_upload`, as the agent-side extension of a sandboxed run answers it: the engine's
+ * result as JSON text, an error when it did not complete.
+ */
+async function runUpload(
+  engine: ApiUploadEngine,
+  exposedName: string,
+  { protocols, apiCallToolName }: ApiUploadTool,
+  args: Record<string, unknown>,
+  signal: AbortSignal,
+): Promise<CallToolResult> {
+  const refuse = (text: string): CallToolResult => ({
+    content: [{ type: "text", text: `${exposedName}: ${text}` }],
+    isError: true,
+  });
+  const { target, fromFile, uploadProtocol, metadata, sourceMimeType, partSizeBytes } = args;
+  if (typeof target !== "string" || typeof fromFile !== "string" || !uploadProtocol) {
+    return refuse("missing one of target/fromFile/uploadProtocol");
+  }
+  if (typeof uploadProtocol !== "string" || !protocols.has(uploadProtocol)) {
+    return refuse(
+      `protocol '${String(uploadProtocol)}' not declared by this integration. ` +
+        `Allowed: ${[...protocols].join(", ")}`,
+    );
+  }
+  const result = await engine.executeUpload(
+    {
+      apiCallToolName,
+      target,
+      fromFile,
+      uploadProtocol: uploadProtocol as UploadProtocol,
+      ...(metadata && typeof metadata === "object"
+        ? { metadata: metadata as Record<string, unknown> }
+        : {}),
+      ...(typeof sourceMimeType === "string" ? { sourceMimeType } : {}),
+      ...(typeof partSizeBytes === "number" ? { partSizeBytes } : {}),
+    },
+    { signal },
+  );
+  return { content: [{ type: "text", text: JSON.stringify(result) }], isError: !result.ok };
 }
 
 async function callApi(
@@ -131,7 +295,7 @@ async function callApi(
     spec.connection?.id,
     "connection",
   );
-  // A run with no actor reads no credential, as the sidecar's credential route refuses it.
+  // A run with no actor reads no credential.
   const actor = requireRunActor(integrationId, run.actor);
   const method = args.method ?? "GET";
   const started = Date.now();
@@ -252,8 +416,8 @@ function responseBlock(
 }
 
 /**
- * The request body the proxy sends: a string as is, `fromBytes` decoded as the sidecar decodes it
- * (strict RFC 4648 §4), within the credential proxy's request cap.
+ * The request body the proxy sends: a string as is, `fromBytes` decoded as strict base64
+ * (RFC 4648 §4), within the credential proxy's request cap.
  */
 function requestBody(args: ApiCallArgs, maxBytes: number): string | Uint8Array | null {
   const { body } = args;

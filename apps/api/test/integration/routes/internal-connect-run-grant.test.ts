@@ -19,7 +19,7 @@
  *
  * These tests drive the REAL router with a REAL grant store (the tier-0
  * in-memory `KeyValueCache`), which is what
- * `runtime-pi/sidecar/test/connect-run-spec-contract.test.ts` cannot do — it
+ * `sandbox/sidecar/test/connect-run-spec-contract.test.ts` cannot do — it
  * drives a fake platform whose `fetch` answers 200 unconditionally, which is
  * exactly why this gap survived.
  */
@@ -506,14 +506,11 @@ describe("/internal/* — connect-run grant authorization", () => {
   it("a live grant opens NO other /internal endpoint", async () => {
     // The grant is scoped to the two surfaces a connect run actually calls
     // (pinned from the sidecar side in
-    // `runtime-pi/sidecar/test/connect-run-spec-contract.test.ts`). Everything
+    // `sandbox/sidecar/test/connect-run-spec-contract.test.ts`). Everything
     // else on `/internal/*` still runs `verifyRunToken` alone, which finds no
     // `runs` row for a connect id. Catches: hoisting the connect branch into a
     // router-wide middleware, or teaching `verifyRunToken` about connect ids.
-    for (const [method, path] of [
-      ["POST", "/internal/mcp"],
-      ["GET", "/internal/oauth-token/some-credential-id"],
-    ] as const) {
+    for (const [method, path] of [["POST", "/internal/integration-calls"]] as const) {
       const res = await app.request(path, {
         method,
         headers: { Authorization: `Bearer ${connectToken}` },

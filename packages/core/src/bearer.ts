@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Inbound `Authorization: Bearer …` parsing — the read side of the header
- * policy whose write side lives in `./oauth-bearer-swap.ts`.
+ * Inbound `Authorization: Bearer …` parsing.
  *
  * Lives in core rather than `apps/api/src/lib/` because the
  * `appstrate-runner` daemon (`apps/api/src/modules/firecracker/runner/`)

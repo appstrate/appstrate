@@ -15,7 +15,7 @@
  * opt-in via `version=draft` only).
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { packages, runs } from "@appstrate/db/schema";
@@ -41,11 +41,9 @@ import {
 } from "../../helpers/seed.ts";
 import { uploadPackageFiles } from "../../../src/services/package-items/storage.ts";
 import {
-  createFakeOrchestrator,
   seedDefaultOrgModel,
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { readBundleFromBuffer } from "@appstrate/afps-runtime/bundle";
 
@@ -150,19 +148,11 @@ describe("POST /api/agents/:scope/:name/run — who may run the draft", () => {
       body: JSON.stringify({ input: {} }),
     });
 
-  beforeAll(() => {
-    _setOrchestratorForTesting(createFakeOrchestrator());
-  });
-
-  afterAll(() => {
-    _setOrchestratorForTesting(null);
-  });
-
   beforeEach(async () => {
     await truncateAll();
     ctx = await createTestContext({ orgSlug: "verorg" });
-    // Two of the cases below LAUNCH, so the org needs a model and the pipeline
-    // an inert orchestrator; without them a 201 arrives as `model_not_configured`.
+    // Two of the cases below LAUNCH, so the org needs a model; without one a 201
+    // arrives as `model_not_configured`.
     await seedDefaultOrgModel(ctx);
     homeId = (await seedSpace({ orgId: ctx.orgId, name: "Home", visibility: "closed" })).id;
     teamId = (await seedSpace({ orgId: ctx.orgId, name: "Team", visibility: "closed" })).id;

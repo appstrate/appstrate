@@ -81,9 +81,10 @@ app.post("/mcp", async (c) => {
 });
 ```
 
-The sidecar (`runtime-pi/sidecar/mcp.ts`) and the platform's run-tools server
-(`apps/api/src/services/run-tools-mcp.ts`) serve POSTs this way, on the 2025 era
-only. The platform's MCP module router serves both eras: 2025 requests this way
+The platform's run-tools server (`apps/api/src/services/run-tools-mcp.ts`)
+serves POSTs this way, on the 2025 era only; the sidecar's `/mcp`
+(`sandbox/sidecar/mcp.ts`) serves 2026-07-28 ones only, through
+`serveModernPost`. The platform's MCP module router serves both eras: 2025 requests this way
 (`serveAuthenticatedStatelessPost`), 2026-07-28 ones on the v2 SDK's
 `createMcpHandler`, both from one `createMcpSurface`. A tool handler reports progress without risking its
 result with `notifyDetached(extra, notification, onError)`, and a client
@@ -142,14 +143,14 @@ picks a **protocol era**; other documents link here rather than restate it.
   connection, timeout, 5xx) keeps the verdict and surfaces its own error.
 - **`era: "modern"`** pins 2026-07-28 (the SDK's pin mode), for a
   first-party server modern by construction: the platform's own `/api/mcp`,
-  which the chat reaches in-process. The probe is the whole handshake, under
+  which the chat reaches in-process, and the sidecar's `/mcp`, which the
+  platform reaches through the sandbox. The probe is the whole handshake, under
   the same 10 s bound: a 5xx, a timeout, an auth refusal or a fault of the
   injected `fetch` fails the connect as itself, and a server answering with no
   modern evidence fails it too. `initialize` is never sent, and the verdict
   cache is neither read nor written.
 - **`era: "legacy"`** skips the probe, for a first-party server legacy by
-  construction: the sidecar's `/mcp`, and the platform's run-tools server
-  the CLI reaches. It neither reads nor writes the verdict cache either.
+  construction: the platform's run-tools server the CLI reaches. It neither reads nor writes the verdict cache either.
 
 `getProtocol()` says which era was negotiated.
 

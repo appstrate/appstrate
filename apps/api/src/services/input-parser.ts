@@ -763,14 +763,14 @@ export async function parseRequestInput(
         });
 
         // Separate each file's DISPLAY name (its human name) from its
-        // WORKSPACE name (the unique single-segment filename written into the
-        // run container). Unnamed inline files derive a display name from their
+        // WORKSPACE name (the unique single-segment filename it is stored under
+        // and placed at in the run's workspace). Unnamed inline files derive a display name from their
         // field (array entries get an index suffix). `assignWorkspaceNames`
         // then deterministically resolves any display-name collision so two
         // files never overwrite each other on disk — `report.pdf`,
         // `report-2.pdf`, … The ordered list [uploads, inline, files] is
-        // the single source of truth for provisioning, the manifest, and the
-        // prompt path (see run-file-naming.ts).
+        // the single source of truth for storage, placement, the manifest, and
+        // the prompt path (see run-file-naming.ts).
         const uploadDisplayNames = resolved.map(({ id }) => metas.get(id)!.name);
         const inlineDisplayNames = inline.map(({ ref, file }, i) => {
           if (file.name) return file.name;

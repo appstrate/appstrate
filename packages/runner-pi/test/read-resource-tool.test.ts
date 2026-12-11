@@ -13,6 +13,7 @@ import {
   createLargeResultStore,
   type LargeResultOwner,
 } from "../src/large-result/index.ts";
+import { memoryWorkspace } from "./memory-workspace.ts";
 
 interface Registered {
   name: string;
@@ -197,5 +198,89 @@ describe("largeResultFinisher", () => {
     expect(finished.content).toEqual([
       { type: "text", text: "[resource drive://file/1 (report)]" },
     ]);
+  });
+});
+
+describe("largeResultFinisher with a workspace", () => {
+  const finisher = (port = memoryWorkspace()) => {
+    const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
+    const events: unknown[] = [];
+    const finish = largeResultFinisher(store.open(owner), {
+      workspace: { port, runId: "run_1", emit: (e) => void events.push(e) },
+    });
+    return { port, store, events, finish };
+  };
+
+  it("copies text above the inline cap into resources/ and gives the model its path", async () => {
+    const { port, events, finish } = finisher();
+    const large = JSON.stringify({ rows: "r".repeat(DEFAULT_INLINE_OUTPUT_TOKENS * 4) });
+    const finished = await finish({ content: [{ type: "text", text: large }] }, ctx);
+
+    const written = [...port.files.keys()];
+    expect(written).toHaveLength(1);
+    expect(written[0]!.startsWith("resources/call_1-")).toBe(true);
+    expect(port.text(written[0]!)).toBe(large);
+    const text = finished.content.map((b) => (b as { text?: string }).text ?? "").join("\n");
+    expect(text).toContain(written[0]!);
+    expect(text).not.toContain(READ_RESOURCE_TOOL);
+    expect(events).toHaveLength(1);
+  });
+
+  it("copies a binary resource into the workspace instead of naming it unseen", async () => {
+    const { port, finish } = finisher();
+    const bytes = new Uint8Array(4096).fill(7);
+    const finished = await finish(
+      {
+        content: [
+          {
+            type: "resource",
+            resource: {
+              uri: "api-call://x/response",
+              mimeType: "application/octet-stream",
+              blob: bytes.toBase64(),
+            },
+          },
+        ],
+      },
+      ctx,
+    );
+    const written = [...port.files.keys()];
+    expect(written).toHaveLength(1);
+    expect(port.files.get(written[0]!)).toEqual(bytes);
+    expect(JSON.stringify(finished.content)).toContain(written[0]!);
+  });
+
+  it("passes a result within budget through, writing nothing", async () => {
+    const { port, finish } = finisher();
+    expect(await finish({ content: [{ type: "text", text: "ok" }] }, ctx)).toEqual({
+      content: [{ type: "text", text: "ok" }],
+    } as never);
+    expect(port.files.size).toBe(0);
+  });
+
+  it("still never spills an error", async () => {
+    const { port, finish } = finisher();
+    await expect(
+      finish(
+        {
+          content: [{ type: "text", text: "e".repeat(DEFAULT_INLINE_OUTPUT_TOKENS * 4) }],
+          isError: true,
+        },
+        ctx,
+      ),
+    ).rejects.toThrow("error output over the inline cap");
+    expect(port.files.size).toBe(0);
+  });
+
+  it("leaves a link to another server as its pointer", async () => {
+    const { port, finish } = finisher();
+    const finished = await finish(
+      { content: [{ type: "resource_link", uri: "drive://file/1", name: "report" }] },
+      ctx,
+    );
+    expect(finished.content).toEqual([
+      { type: "text", text: "[resource drive://file/1 (report)]" },
+    ]);
+    expect(port.files.size).toBe(0);
   });
 });

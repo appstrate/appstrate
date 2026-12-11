@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Build the runtime image PAIR — `appstrate-pi` + `appstrate-sidecar`.
+ * Build the runtime image PAIR — `appstrate-mcp-runner-pi` + `appstrate-sidecar`.
  *
  * ## Why one command builds two images
  *
- * `PI_IMAGE` and `SIDECAR_IMAGE` are a **version contract**, not two
- * independent artifacts: the agent runtime speaks a wire protocol to the
- * sidecar (LLM reverse proxy, `/mcp`, credential injection), and both halves
- * of that protocol evolve in the same commit. A pair built from two different
- * commits starts normally, passes every health check, and then fails somewhere
- * upstream with a message that names neither image (one side sends a zstd-compressed
- * body the other buffers as text and corrupts — neither version is buggy
- * alone, only the pair is).
+ * `SIDECAR_IMAGE` and `RUNNER_IMAGE_PI` are a **version contract**, not two
+ * independent artifacts: the sidecar starts the `pi` runner and speaks MCP to
+ * the sandbox server it executes, and both halves evolve in the same commit.
+ * A pair built from two different commits starts normally and then fails
+ * sandbox runs with a message that names neither image.
  *
  * The pair is the only buildable unit: on a dev host, where images are rebuilt
  * by hand, a command building one half would leave the other silently weeks
- * behind.
+ * behind. The other MCP runner images are built by `docker:build:runners`.
  *
  * ## Build stamp
  *
@@ -24,8 +21,7 @@
  * git HEAD. The platform compares the two revisions after pre-pulling at boot
  * and warns when they differ (`services/orchestrator/runtime-image-pair.ts`).
  * Without a stamp both labels read `unknown`, compare equal, and a mismatched
- * pair stays invisible — the state dev builds were in before this script
- * existed.
+ * pair stays invisible.
  *
  * CI does not use this script: release.yml gets the same label from
  * metadata-action, preview.yml from its own `BUILD_REVISION` build-arg.
@@ -42,12 +38,12 @@ interface RuntimeImage {
 
 /**
  * The pair, in build order. Sidecar second because it is the smaller build:
- * when the pi build fails the sidecar is skipped, which leaves the previous
+ * when the runner build fails the sidecar is skipped, which leaves the previous
  * (matching) pair on the host rather than a half-updated one.
  */
 const IMAGES: readonly RuntimeImage[] = [
-  { tag: "appstrate-pi", dockerfile: "runtime-pi/Dockerfile" },
-  { tag: "appstrate-sidecar", dockerfile: "runtime-pi/sidecar/Dockerfile" },
+  { tag: "appstrate-mcp-runner-pi", dockerfile: "sandbox/runners/pi/Dockerfile" },
+  { tag: "appstrate-sidecar", dockerfile: "sandbox/sidecar/Dockerfile" },
 ];
 
 async function git(...args: string[]): Promise<string> {

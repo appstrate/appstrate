@@ -15,6 +15,7 @@ import {
   findConnectionlessVariables,
   findUnexposedDefaultTools,
   findRuntimeBinding,
+  findWorkspaceMountCollisions,
 } from "@appstrate/core/integration";
 import { PACKAGE_CONTENT_ENTRY, PACKAGE_MANIFEST_FILE } from "@appstrate/core/package-files";
 import { isAllowedInternalIdpHost } from "@appstrate/connect";
@@ -88,6 +89,7 @@ export const CONFIG_BY_TYPE: Record<PackageType, PackageTypeConfig> = {
       ...findConnectionlessVariables(manifest),
       ...findUnexposedDefaultTools(manifest),
       ...findRuntimeBinding(manifest),
+      ...findWorkspaceMountCollisions(manifest),
     ],
     manifestIsStoredFile: true,
   },

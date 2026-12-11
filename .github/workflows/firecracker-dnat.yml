@@ -16,10 +16,9 @@ on:
       - "apps/api/src/lib/modules/**"
       - "packages/core/**"
       - "packages/env/**"
-      - "runtime-pi/Dockerfile"
-      - "runtime-pi/entrypoint.ts"
+      - "sandbox/runners/pi/Dockerfile"
       - "packages/runner-pi/**"
-      - "runtime-pi/sidecar/**"
+      - "sandbox/sidecar/**"
       - ".github/workflows/firecracker-dnat.yml"
   pull_request:
     branches: [main]
@@ -31,10 +30,9 @@ on:
       - "apps/api/src/lib/modules/**"
       - "packages/core/**"
       - "packages/env/**"
-      - "runtime-pi/Dockerfile"
-      - "runtime-pi/entrypoint.ts"
+      - "sandbox/runners/pi/Dockerfile"
       - "packages/runner-pi/**"
-      - "runtime-pi/sidecar/**"
+      - "sandbox/sidecar/**"
       - ".github/workflows/firecracker-dnat.yml"
   workflow_dispatch:
 
@@ -54,7 +52,11 @@ jobs:
   # build — through the DAEMON'S REAL nft script (buildNftScript output). If
   # someone reverts the `ct original` forward rule to a plain `ip daddr`, the
   # generated script changes, the DNAT'd packet hits the deny, and the curl
-  # below fails the job. Fast (<1 min) and self-cleaning.
+  # below fails the job. The same netns then proves the rest of the host
+  # policy on a real kernel: the loopback alias is closed under a remote
+  # platform, no IPv6 crosses a TAP, createTap brings a TAP up with IPv6
+  # off, and a jailed-VMM uid sends no IP packet. Fast (<1 min) and
+  # self-cleaning.
   dnat-regression:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -93,26 +95,6 @@ jobs:
 
           sudo sysctl -qw net.ipv4.ip_forward=1
 
-          # Render the DAEMON'S nft policy with the published port as the
-          # remote platform endpoint, then apply it verbatim.
-          bun -e 'import { buildNftScript } from "./apps/api/src/modules/firecracker/host-net.ts";
-            process.stdout.write(buildNftScript({
-              subnetCidr: "10.231.0.0/16",
-              aliasIp: "10.231.255.1",
-              platformPort: 3000,
-              egressDenyCidrs: ["169.254.0.0/16","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"],
-              platformForward: { ip: process.env.HOST_IP, port: 18080 },
-            }));' > /tmp/appstrate_fc.nft
-          echo "----- rendered nft ruleset -----"; cat /tmp/appstrate_fc.nft
-          # HOST_IP is already baked into the rendered file — nft -f is static.
-          sudo nft -f /tmp/appstrate_fc.nft
-
-          # Docker sets the iptables FORWARD policy to DROP; mirror what the
-          # daemon does (allowForwardInIptables) so the ONLY differentiator
-          # between pass and fail is the appstrate_fc nft table under test.
-          sudo iptables -I FORWARD -i afc+ -j ACCEPT
-          sudo iptables -I FORWARD -o afc+ -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-
           # A "guest": a netns whose HOST-side veth carries the afc* prefix
           # (so the iifname rules fire) addressed in a run /30 (index 1).
           sudo ip netns add guest
@@ -126,6 +108,39 @@ jobs:
           sudo ip -n guest link set lo up
           sudo ip -n guest route add default via 10.231.0.5
 
+          # IPv6 control, before any policy: the guest reaches the host end's
+          # link-local address, so the drop asserted below is the policy's.
+          for _ in $(seq 1 20); do
+            HOST_LL="$(ip -6 -o addr show dev afcprobe0 scope link -tentative | awk '{print $4; exit}' | cut -d/ -f1)"
+            [ -n "${HOST_LL}" ] && break
+            sleep 0.5
+          done
+          [ -n "${HOST_LL}" ] || { echo "no link-local address on afcprobe0"; exit 1; }
+          sudo ip netns exec guest ping -6 -c 1 -W 3 "${HOST_LL}%afcprobe0p" >/dev/null
+          echo "IPv6 control: guest reaches ${HOST_LL} without the policy"
+
+          # Render the DAEMON'S nft policy with the published port as the
+          # remote platform endpoint and a jailed-VMM uid range, then apply
+          # it verbatim.
+          bun -e 'import { buildNftScript } from "./apps/api/src/modules/firecracker/host-net.ts";
+            process.stdout.write(buildNftScript({
+              subnetCidr: "10.231.0.0/16",
+              platform: { kind: "forward", ip: process.env.HOST_IP, port: 18080 },
+              egressDenyCidrs: ["169.254.0.0/16","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"],
+              vmmUidRange: { base: 60000, hi: 60010 },
+              daemonUid: 0,
+              ipv6: true,
+            }));' > /tmp/appstrate_fc.nft
+          echo "----- rendered nft ruleset -----"; cat /tmp/appstrate_fc.nft
+          # HOST_IP is already baked into the rendered file — nft -f is static.
+          sudo nft -f /tmp/appstrate_fc.nft
+
+          # Docker sets the iptables FORWARD policy to DROP; mirror what the
+          # daemon does (allowForwardInIptables) so the ONLY differentiator
+          # between pass and fail is the appstrate_fc nft table under test.
+          sudo iptables -I FORWARD -i afc+ -j ACCEPT
+          sudo iptables -I FORWARD -o afc+ -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+
           echo "curling http://${HOST_IP}:18080 from the guest netns..."
           # MUST succeed. A reverted `ct original` rule → DNAT'd packet hits
           # the RFC1918 deny → timeout → this fails the job (the regression).
@@ -133,12 +148,68 @@ jobs:
           echo "" # http-echo omits a trailing newline
           echo "guest→platform path OK through the nft policy"
 
+          # With a remote platform the loopback alias is no endpoint: even
+          # bound, with a host service on the platform port, a guest reaches
+          # nothing there.
+          sudo ip addr add 10.231.255.1/32 dev lo
+          python3 -m http.server 3000 --bind 0.0.0.0 >/dev/null 2>&1 &
+          echo $! > /tmp/fc-alias-server.pid
+          for _ in $(seq 1 20); do
+            curl -fsS --max-time 2 "http://10.231.255.1:3000" >/dev/null 2>&1 && break
+            sleep 0.5
+          done
+          curl -fsS --max-time 2 "http://10.231.255.1:3000" >/dev/null
+          if sudo ip netns exec guest curl -fsS --max-time 3 "http://10.231.255.1:3000" >/dev/null 2>&1; then
+            echo "a guest reached the loopback alias under a remote platform"; exit 1
+          fi
+          echo "loopback alias closed to guests under a remote platform"
+
+          # No IPv6 crosses a TAP: the same ping now dies in the ip6 table.
+          if sudo ip netns exec guest ping -6 -c 1 -W 3 "${HOST_LL}%afcprobe0p" >/dev/null 2>&1; then
+            echo "a guest reached the host over IPv6 through the policy"; exit 1
+          fi
+          echo "IPv6 dropped between guest and host"
+
+          # The daemon's IPv6-stack probe reads this runner (whose IPv6 the
+          # control ping above proved) as having one, and a TAP made by its
+          # own createTap then has IPv6 off and no IPv6 address once up. A
+          # kernel WITHOUT a stack cannot be produced here (a network
+          # namespace shares the host kernel): that branch is unit-tested.
+          bun -e 'import { createHostExec, createTap, hostHasIpv6Stack } from "./apps/api/src/modules/firecracker/host-net.ts";
+            import { subnetForIndex } from "./apps/api/src/modules/firecracker/subnet.ts";
+            const ipv6 = await hostHasIpv6Stack();
+            if (!ipv6) throw new Error("hostHasIpv6Stack: a host with IPv6 read as without");
+            await createTap(createHostExec(), subnetForIndex("10.231.0.0/16", 9), { ipv6 });'
+          [ "$(cat /proc/sys/net/ipv6/conf/afc9/disable_ipv6)" = "1" ] || { echo "afc9: IPv6 on"; exit 1; }
+          [ -z "$(ip -6 -o addr show dev afc9)" ] || { echo "afc9 carries IPv6 addresses"; exit 1; }
+          echo "createTap: IPv6 off, no address"
+
+          # An escaped VMM (a jail uid in the host netns) sends no IP packet,
+          # IPv4 or IPv6, internet or loopback; a uid outside the range does.
+          dial() {
+            sudo setpriv --reuid="$1" --regid="$1" --clear-groups -- \
+              timeout 10 bash -c "exec 3<>/dev/tcp/$2/$3 && echo connected" 2>&1 || true
+          }
+          [ "$(dial 60011 127.0.0.1 18080)" = "connected" ] || { echo "control dial failed"; exit 1; }
+          for target in "1.1.1.1 443" "127.0.0.1 18080" "::1 18080"; do
+            # ${target} unquoted: host and port are two arguments.
+            out="$(dial 60000 ${target})"
+            case "${out}" in
+              *"Operation not permitted"*) echo "jail uid → ${target}: EPERM" ;;
+              *) echo "jail uid → ${target}: ${out}"; exit 1 ;;
+            esac
+          done
+
       - name: Cleanup
         if: always()
         run: |
           sudo ip netns del guest 2>/dev/null || true
           sudo ip link del afcprobe0 2>/dev/null || true
+          sudo ip link del afc9 2>/dev/null || true
+          if [ -f /tmp/fc-alias-server.pid ]; then kill "$(cat /tmp/fc-alias-server.pid)" 2>/dev/null || true; fi
+          sudo ip addr del 10.231.255.1/32 dev lo 2>/dev/null || true
           sudo nft delete table ip appstrate_fc 2>/dev/null || true
+          sudo nft delete table ip6 appstrate_fc 2>/dev/null || true
           sudo iptables -D FORWARD -i afc+ -j ACCEPT 2>/dev/null || true
           sudo iptables -D FORWARD -o afc+ -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || true
           docker rm -f fc-dnat-target 2>/dev/null || true

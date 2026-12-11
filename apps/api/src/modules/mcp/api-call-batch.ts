@@ -57,7 +57,7 @@ export interface ToolCallOutcome {
  * `rate_limited` entry.
  */
 const MAX_REQUESTS = 50;
-/** Requests in flight: the sidecar's own `api_call` fan-out. */
+/** Requests in flight: a run's own `api_call` fan-out (`API_CALLS_IN_FLIGHT_PER_RUN`). */
 const CONCURRENCY = 3;
 /**
  * What one batch may take, below an MCP client's 60 s request timeout: past it nothing more is

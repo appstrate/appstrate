@@ -6,7 +6,8 @@
  *
  * The tools ARE the Pi SDK's (`@earendil-works/pi-coding-agent`): this file builds them with the
  * workspace as their working directory and relays their results; it re-implements none of them.
- * The SDK comes from the runner image, which already carries it.
+ * The SDK comes from the runner image (`runtime: "pi"`), which carries it; the server starts with
+ * `bun --no-install`, so nothing is fetched at run time.
  *
  * Workspace contract:
  *
@@ -20,10 +21,15 @@
  *     isolation, not this file's.
  *
  * Nothing listens on the network: the only channel is stdin/stdout. The server holds no secret:
- * the integration declares no auth, so nothing is delivered to it.
+ * the integration declares no auth, so nothing is delivered to it. The runner's outbound traffic
+ * goes through the forward proxy the sidecar gives it (`_meta["dev.appstrate/runner"].network`).
+ *
+ * Both protocol eras: the 2025 revisions after an `initialize` handshake, and 2026-07-28, whose
+ * requests name their revision in `_meta` (`server/discover` answers a negotiating client). A
+ * cancelled call (`notifications/cancelled`, both eras) kills the command it runs.
  *
  * Why hand-rolled JSON-RPC (not `@modelcontextprotocol/sdk`): the runner image carries the Pi SDK
- * and nothing else, and the surface is four methods plus cancellation.
+ * and nothing else, and the surface is five methods plus cancellation.
  */
 
 import { lstat, mkdtemp, realpath } from "node:fs/promises";
@@ -223,7 +229,26 @@ type JsonRpcResponse =
   | { jsonrpc: "2.0"; id: number | string | null; result: unknown }
   | { jsonrpc: "2.0"; id: number | string | null; error: { code: number; message: string } };
 
+/** The 2025 revisions, negotiated by `initialize`; the first is the answer to an unknown one. */
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
+
+/**
+ * The 2026-07-28 revision: no handshake, every request names its revision in `_meta`, and
+ * `server/discover` tells a negotiating client this server speaks it. Cancellation is
+ * `notifications/cancelled` in both eras.
+ */
+export const MODERN_PROTOCOL_VERSION = "2026-07-28";
+const PROTOCOL_VERSION_META = "io.modelcontextprotocol/protocolVersion";
+const SERVER_INFO_META = "io.modelcontextprotocol/serverInfo";
+const SERVER_INFO = { name: "appstrate-sandbox", version: "1.0.0" };
+
+/** The 2026-07-28 revision a request claims in its `_meta`, if any. */
+function claimedRevision(message: JsonRpcRequest): unknown {
+  const meta = message.params?._meta;
+  return meta && typeof meta === "object"
+    ? (meta as Record<string, unknown>)[PROTOCOL_VERSION_META]
+    : undefined;
+}
 
 /** MCP content blocks of a Pi tool result: its text and image blocks, nothing else. */
 function toMcpContent(blocks: readonly ToolResultBlock[]): ToolResultBlock[] {
@@ -244,93 +269,142 @@ export function createServer(sandbox: Sandbox): {
 } {
   const inFlight = new Map<number | string, AbortController>();
 
-  return {
-    async handle(message) {
-      const id = message.id ?? null;
-      switch (message.method) {
-        case "initialize": {
-          const asked = message.params?.protocolVersion;
-          const protocolVersion =
-            typeof asked === "string" && SUPPORTED_PROTOCOL_VERSIONS.includes(asked)
-              ? asked
-              : SUPPORTED_PROTOCOL_VERSIONS[0];
-          return {
-            jsonrpc: "2.0",
-            id,
-            result: {
-              protocolVersion,
-              capabilities: { tools: {} },
-              serverInfo: { name: "appstrate-sandbox", version: "1.0.0" },
-            },
-          };
+  async function serve(message: JsonRpcRequest): Promise<JsonRpcResponse | null> {
+    const id = message.id ?? null;
+    switch (message.method) {
+      case "server/discover":
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            supportedVersions: [MODERN_PROTOCOL_VERSION],
+            capabilities: { tools: {} },
+          },
+        };
+      case "initialize": {
+        const asked = message.params?.protocolVersion;
+        const protocolVersion =
+          typeof asked === "string" && SUPPORTED_PROTOCOL_VERSIONS.includes(asked)
+            ? asked
+            : SUPPORTED_PROTOCOL_VERSIONS[0];
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            protocolVersion,
+            capabilities: { tools: {} },
+            serverInfo: SERVER_INFO,
+          },
+        };
+      }
+      case "ping":
+        return { jsonrpc: "2.0", id, result: {} };
+      case "tools/list":
+        return { jsonrpc: "2.0", id, result: { tools: sandbox.list() } };
+      case "notifications/cancelled": {
+        const requestId = message.params?.requestId;
+        if (typeof requestId === "string" || typeof requestId === "number") {
+          inFlight.get(requestId)?.abort();
         }
-        case "ping":
-          return { jsonrpc: "2.0", id, result: {} };
-        case "tools/list":
-          return { jsonrpc: "2.0", id, result: { tools: sandbox.list() } };
-        case "notifications/cancelled": {
-          const requestId = message.params?.requestId;
-          if (typeof requestId === "string" || typeof requestId === "number") {
-            inFlight.get(requestId)?.abort();
-          }
+        return null;
+      }
+      case "tools/call": {
+        // A call without an id is a notification: nothing could carry its result back, and
+        // `notifications/cancelled` names a request id, so nothing could stop it either. A
+        // command nobody sees or can stop is not run.
+        if (id === null) {
+          process.stderr.write("[sandbox-mcp] ignoring a tools/call without an id\n");
           return null;
         }
-        case "tools/call": {
-          // A call without an id is a notification: nothing could carry its result back, and
-          // `notifications/cancelled` names a request id, so nothing could stop it either. A
-          // command nobody sees or can stop is not run.
-          if (id === null) {
-            process.stderr.write("[sandbox-mcp] ignoring a tools/call without an id\n");
-            return null;
-          }
-          if (inFlight.has(id)) {
-            return {
-              jsonrpc: "2.0",
-              id,
-              error: { code: -32600, message: `Request id ${String(id)} is already in flight` },
-            };
-          }
-          const name = message.params?.name;
-          if (typeof name !== "string") {
-            return {
-              jsonrpc: "2.0",
-              id,
-              error: { code: -32602, message: "name must be a string" },
-            };
-          }
-          const controller = new AbortController();
-          inFlight.set(id, controller);
-          try {
-            const result = await sandbox.call(
-              name,
-              message.params?.arguments ?? {},
-              controller.signal,
-            );
-            if (controller.signal.aborted) return null;
-            return { jsonrpc: "2.0", id, result: { content: toMcpContent(result.content) } };
-          } catch (err) {
-            if (controller.signal.aborted) return null;
-            if (err instanceof UnknownToolError) {
-              return { jsonrpc: "2.0", id, error: { code: -32602, message: err.message } };
-            }
-            const text = err instanceof Error ? err.message : String(err);
-            return {
-              jsonrpc: "2.0",
-              id,
-              result: { isError: true, content: [{ type: "text", text }] },
-            };
-          } finally {
-            inFlight.delete(id);
-          }
-        }
-        default:
-          if (id === null) return null;
+        if (inFlight.has(id)) {
           return {
             jsonrpc: "2.0",
             id,
-            error: { code: -32601, message: `Method not found: ${message.method}` },
+            error: { code: -32600, message: `Request id ${String(id)} is already in flight` },
           };
+        }
+        const name = message.params?.name;
+        if (typeof name !== "string") {
+          return {
+            jsonrpc: "2.0",
+            id,
+            error: { code: -32602, message: "name must be a string" },
+          };
+        }
+        const controller = new AbortController();
+        inFlight.set(id, controller);
+        try {
+          const result = await sandbox.call(
+            name,
+            message.params?.arguments ?? {},
+            controller.signal,
+          );
+          if (controller.signal.aborted) return null;
+          return { jsonrpc: "2.0", id, result: { content: toMcpContent(result.content) } };
+        } catch (err) {
+          if (controller.signal.aborted) return null;
+          if (err instanceof UnknownToolError) {
+            return { jsonrpc: "2.0", id, error: { code: -32602, message: err.message } };
+          }
+          const text = err instanceof Error ? err.message : String(err);
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: { isError: true, content: [{ type: "text", text }] },
+          };
+        } finally {
+          inFlight.delete(id);
+        }
       }
+      default:
+        if (id === null) return null;
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32601, message: `Method not found: ${message.method}` },
+        };
+    }
+  }
+
+  /**
+   * A 2026-07-28 result states that it is complete (`resultType`) and names its server in `_meta`,
+   * and a `tools/list` says how long a client may keep it (not at all: `ttlMs: 0`, private to this
+   * client); a 2025 one is answered as it was.
+   */
+  const answer = (
+    message: JsonRpcRequest,
+    response: JsonRpcResponse | null,
+  ): JsonRpcResponse | null => {
+    if (!response || !("result" in response) || claimedRevision(message) === undefined) {
+      return response;
+    }
+    const result = response.result as Record<string, unknown>;
+    return {
+      ...response,
+      result: {
+        resultType: "complete",
+        ...result,
+        ...(message.method === "tools/list" ? { ttlMs: 0, cacheScope: "private" } : {}),
+        _meta: { [SERVER_INFO_META]: SERVER_INFO },
+      },
+    };
+  };
+
+  return {
+    async handle(message) {
+      const revision = claimedRevision(message);
+      if (revision !== undefined && revision !== MODERN_PROTOCOL_VERSION) {
+        if (message.id === undefined || message.id === null) return null;
+        return {
+          jsonrpc: "2.0",
+          id: message.id,
+          error: {
+            code: -32602,
+            message: `Unsupported protocol version: ${String(revision)} (supported: ${MODERN_PROTOCOL_VERSION})`,
+          },
+        };
+      }
+      return answer(message, await serve(message));
     },
   };
 }
@@ -338,7 +412,7 @@ export function createServer(sandbox: Sandbox): {
 /**
  * The longest JSON-RPC line read, in bytes. A `tools/call` reaches this server inside one MCP
  * envelope of the run's sidecar, whose size is capped by `SIDECAR_MAX_MCP_ENVELOPE_BYTES` (16 MiB by
- * default, at most `ABSOLUTE_BODY_CEILING`, 100 MiB: `runtime-pi/sidecar/helpers.ts`), so no
+ * default, at most `ABSOLUTE_BODY_CEILING`, 100 MiB: `sandbox/sidecar/helpers.ts`), so no
  * legitimate `write` is longer than that ceiling.
  */
 export const MAX_LINE_BYTES = 100 * 1024 * 1024;

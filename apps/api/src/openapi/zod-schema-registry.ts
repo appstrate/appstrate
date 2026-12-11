@@ -40,7 +40,7 @@ import { createModelConfigSchema, updateModelConfigSchema } from "../routes/mode
 // --- API Key schemas (routes/api-keys.ts) ---
 import { createApiKeySchema } from "../routes/api-keys.ts";
 import { callRemoteToolSchema } from "../routes/credential-proxy.ts";
-import { integrationCallsBodySchema, toolsObservedSchema } from "@appstrate/core/sidecar-types";
+import { integrationCallsBodySchema } from "@appstrate/core/sidecar-types";
 
 // --- Organization schemas (routes/organizations.ts) ---
 import {
@@ -610,14 +610,6 @@ const coreSchemas: OpenApiSchemaEntry[] = [
 
   // ─── Package draft file tree ────────────────────────────────────────────
 
-  // ─── Sidecar reports ────────────────────────────────────────────────────
-  {
-    method: "POST",
-    path: "/internal/integration-credentials/{scope}/{name}/tools-observed",
-    jsonSchema: toJsonSchema(toolsObservedSchema),
-    description: "Report the tools a run listed from a remote integration",
-  },
-
   // ─── Credential proxy ───────────────────────────────────────────────────
   {
     method: "POST",
@@ -904,8 +896,6 @@ export const EXEMPT_REQUEST_BODIES: Record<string, string> = {
   "POST /api/mcp/o/{org}/s/{space}":
     "JSON-RPC 2.0 envelope; params are validated per MCP method, not by a single body schema",
   "POST /api/runs/{id}/mcp":
-    "JSON-RPC 2.0 envelope; params are validated per MCP method, not by a single body schema",
-  "POST /internal/mcp":
     "JSON-RPC 2.0 envelope; params are validated per MCP method, not by a single body schema",
 
   // ─── Module-owned surfaces with no single comparable body ───────────────

@@ -241,7 +241,7 @@ export const CREDENTIAL_PROXY_OPEN_DESCRIPTION =
   "`call_integration_tool`). `false` answers those routes " +
   "`403 credential_proxy_closed` and withholds those tools, for every role, organization owners " +
   "and admins included. Runs keep their connections: a run the platform executes reaches them " +
-  "through its sidecar, a remote run (`X-Run-Id`) its bound ones. Closing it does not stop a " +
+  "from its own loop, a remote run (`X-Run-Id`) its bound ones. Closing it does not stop a " +
   "member who may launch an inline run from having an agent make the call inside that run; " +
   "that is governed by the inline-run permission of the member's role. Default `true`.";
 
@@ -2776,24 +2776,6 @@ export const schemas = {
       },
     },
   },
-  OAuthTokenResponse: {
-    type: "object",
-    description:
-      "Resolved access token returned by `GET /internal/oauth-token/{id}` and `POST .../refresh`. Carries only the fields that change per refresh — provider invariants (baseUrl, …) live in the sidecar's boot-time `LlmProxyOauthConfig`. Wire-equivalent to the `OAuthTokenResponse` TS interface in `@appstrate/core/sidecar-types`.",
-    required: ["access_token", "expiresAt"],
-    properties: {
-      access_token: { type: "string" },
-      expiresAt: {
-        type: ["integer", "null"],
-        description: "Epoch milliseconds. null when expiry is unknown.",
-      },
-      account_id: {
-        type: "string",
-        description:
-          "Abstract account/tenant identifier surfaced by the provider's `extractTokenIdentity` hook. Omitted when the provider surfaced none. The sidecar's identity layer (keyed by providerId from the boot config) decides which routing header to echo it as.",
-      },
-    },
-  },
   IntegrationCredentialsResponse: {
     type: "object",
     description:
@@ -2998,12 +2980,12 @@ export const schemas = {
       blocks_run: {
         type: "boolean",
         description:
-          "True iff `POST /api/agents/{scope}/{name}/run` would refuse — a connection the resolver rejects (409), or the agent being switched off in this space (404 `agent_not_active_in_space`). Equivalently: `errors` is non-empty.",
+          "True iff `POST /api/agents/{scope}/{name}/run` would refuse — a connection the resolver rejects (409), the agent being switched off in this space (404 `agent_not_active_in_space`), or a local integration the run carries on an instance with no sandbox backend (409 `sandbox_backend_missing`). Equivalently: `errors` is non-empty.",
       },
       errors: {
         type: "array",
         description:
-          'What blocks the run. The integration portion of the 409 envelope (same `field: integrations.<id>` shape as ProblemDetail.errors), plus, FIRST when it applies, `{ field: "agent", code: "agent_not_active" }` — the space has switched the agent off, so the run doors answer `404 agent_not_active_in_space` while this read answers 200 and says why. The remedy is `POST /api/spaces/{id}/packages`. Shares the single ResolutionFieldError component so the shape can\'t drift from the 409 error items.',
+          'What blocks the run. The integration portion of the 409 envelope (same `field: integrations.<id>` shape as ProblemDetail.errors), plus, FIRST when it applies, `{ field: "agent", code: "agent_not_active" }` — the space has switched the agent off, so the run doors answer `404 agent_not_active_in_space` while this read answers 200 and says why. The remedy is `POST /api/spaces/{id}/packages`. Last, `{ field: "sandbox", code: "sandbox_backend_missing" }` when the run would carry a local integration (bound, or needing no connection, and active here) and this instance has no sandbox backend: the launch answers `409 sandbox_backend_missing` once its connections resolve. Shares the single ResolutionFieldError component so the shape can\'t drift from the 409 error items.',
         items: {
           allOf: [
             { $ref: "#/components/schemas/ResolutionFieldError" },

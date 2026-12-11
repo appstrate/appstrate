@@ -38,7 +38,6 @@ import {
   type TestContext,
 } from "../../../../../test/helpers/auth.ts";
 import {
-  createFakeOrchestrator,
   inlineAgentManifest,
   seedConnectionTestIntegration,
   seedIntegrationConnection,
@@ -46,7 +45,10 @@ import {
   waitForRunPipelineSettled,
 } from "../../../../../test/helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../../../../test/helpers/runtime-bound-system-packages.ts";
-import { _setOrchestratorForTesting } from "../../../../services/orchestrator/index.ts";
+import {
+  useFakeSandboxBackend,
+  type FakeSandbox,
+} from "../../../../../test/helpers/fake-sandbox.ts";
 import { registerTestPlatformApp } from "../../../../../test/helpers/platform-app.ts";
 import {
   MCP_ACCEPT,
@@ -122,14 +124,13 @@ describe("mcp run_and_wait — connection_overrides", () => {
   let ctx: TestContext;
   let headers: Record<string, string>;
   let restoreSystemPackages: () => void;
+  let sandbox: FakeSandbox;
 
   beforeAll(() => {
-    _setOrchestratorForTesting(createFakeOrchestrator());
+    sandbox = useFakeSandboxBackend();
   });
 
-  afterAll(() => {
-    _setOrchestratorForTesting(null);
-  });
+  afterAll(() => sandbox.close());
 
   beforeEach(async () => {
     await truncateAll();
@@ -270,7 +271,7 @@ describe("mcp run_and_wait — connection_overrides", () => {
     // launch failure. A launch failure payload is `{ status: <number>, body }`;
     // a launched one is the run projection `{ id, packageId, status, done }`,
     // whose `status` is a run status string. (Which terminal status the fake
-    // orchestrator lands on is not this test's business — only that the launch
+    // sandbox lands on is not this test's business — only that the launch
     // was accepted and the run exists.)
     expect(result.data.body).toBeUndefined();
     expect(typeof result.data.status).toBe("string");

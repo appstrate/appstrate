@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The three `api_call` paths — the platform's `proxyCall`, the sidecar's `executeApiCall` and the
- * CLI's `LocalIntegrationResolver` — put the same request on the wire for the same call and the
- * same connection, hostile credential values included, and refuse the same ones.
+ * The two `api_call` paths — the platform's `proxyCall` and the CLI's `LocalIntegrationResolver`
+ * — put the expected request on the wire for the same call and the same connection, hostile
+ * credential values included, and refuse the same ones.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
@@ -17,7 +17,6 @@ import {
   type BundlePackage,
   type PackageIdentity,
 } from "@appstrate/afps-runtime/bundle";
-import { executeApiCall } from "../../../../../runtime-pi/sidecar/credential-proxy.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { proxyCall } from "../../../src/services/credential-proxy/core.ts";
@@ -49,8 +48,6 @@ interface Call {
   target: string;
   headers?: Record<string, string>;
   body?: string;
-  /** A structured JSON body, which only the sidecar takes (the other two take text). */
-  json?: unknown;
   /** Defaults to true. */
   substituteBody?: boolean;
 }
@@ -107,7 +104,7 @@ function bundleOf(fields: Record<string, string>): { bundle: Bundle; fields: typ
   };
 }
 
-describe("api_call — one prepared request on the three paths", () => {
+describe("api_call — one prepared request on the two paths", () => {
   let ctx: TestContext;
 
   beforeEach(async () => {
@@ -137,47 +134,6 @@ describe("api_call — one prepared request on the three paths", () => {
       (e: { code: string }) => e.code,
     );
     return outcome(sent, refusal);
-  }
-
-  async function sidecar(call: Call, fields: Record<string, string>): Promise<Outcome> {
-    const { fetchImpl, sent } = wire(call);
-    const result = await executeApiCall(
-      {
-        integrationId: PACKAGE_ID,
-        connectionId: "conn-1",
-        targetUrl: call.target,
-        method: "POST",
-        callerHeaders: call.headers ?? {},
-        body:
-          call.json !== undefined
-            ? { kind: "json", value: call.json }
-            : call.body === undefined
-              ? { kind: "none" }
-              : {
-                  kind: "buffered",
-                  bytes: new TextEncoder().encode(call.body).buffer as ArrayBuffer,
-                  text: call.body,
-                },
-        substituteBody: call.substituteBody ?? true,
-      },
-      {
-        config: { runToken: "rt", platformApiUrl: "http://platform" },
-        cookieJar: new Map(),
-        fetchFn: fetchImpl,
-        declaredUris: ALLOWLIST,
-        fetchCredentials: async () => ({
-          credentials: fields,
-          authorizedUris: ALLOWLIST,
-          allowAllUris: false,
-          credentialHeaderName: "X-Api-Key",
-          credentialFieldName: "api_key",
-        }),
-        reportedAuthFailures: new Set<string>(),
-        journal: () => {},
-        resolveHost,
-      },
-    );
-    return outcome(sent, result.ok ? undefined : (result.code ?? result.error));
   }
 
   async function cli(call: Call, fields: Record<string, string>): Promise<Outcome> {
@@ -287,16 +243,7 @@ describe("api_call — one prepared request on the three paths", () => {
     ],
   ])("sends %s encoded for its place, identically", async (_place, call, expected) => {
     expect(await platform(call, fields)).toEqual(expected);
-    expect(await sidecar(call, fields)).toEqual(expected);
     expect(await cli(call, fields)).toEqual(expected);
-  });
-
-  it("the sidecar's structured JSON body puts the same bytes on the wire as the text one", async () => {
-    const target = "https://api.acme.com/x";
-    const headers = { "Content-Type": "application/json" };
-    const text = await platform({ target, headers, body: '{"k":"{{v}}","n":1}' }, fields);
-    expect(await sidecar({ target, headers, json: { k: "{{v}}", n: 1 } }, fields)).toEqual(text);
-    expect(text).toMatchObject({ body: `{"k":${JSON.stringify(HOSTILE)},"n":1}` });
   });
 
   it.each<[string, Call, string]>([
@@ -319,19 +266,16 @@ describe("api_call — one prepared request on the three paths", () => {
   ])("refuses %s as an unusable credential, sending nothing", async (_what, call, v) => {
     const refused = { refused: "credential_unusable" };
     expect(await platform(call, { ...fields, v })).toEqual(refused);
-    expect(await sidecar(call, { ...fields, v })).toEqual(refused);
     expect(await cli(call, { ...fields, v })).toEqual(refused);
   });
 
   // One refusal of the shared preparation, under each door's own code for it.
   const BODY = {
     platform: "invalid_request",
-    sidecar: "invalid_body",
     cli: "RESOLVER_BODY_INVALID",
   };
   const HEADER = {
     platform: "invalid_request",
-    sidecar: "invalid_header",
     cli: "RESOLVER_HEADER_INVALID",
   };
   const json = '{"k":"{{v}}"}';
@@ -359,7 +303,6 @@ describe("api_call — one prepared request on the three paths", () => {
   ])("refuses %s as the request's fault, sending nothing", async (_what, call, codes) => {
     const request = { target: "https://api.acme.com/x", ...call };
     expect(await platform(request, fields)).toEqual({ refused: codes.platform });
-    expect(await sidecar(request, fields)).toEqual({ refused: codes.sidecar });
     expect(await cli(request, fields)).toEqual({ refused: codes.cli });
   });
 });

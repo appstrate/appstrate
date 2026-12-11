@@ -2,10 +2,9 @@
 
 import { Hono } from "hono";
 import type { Context } from "hono";
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { eq, and } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { modelProviderCredentials, packages, packageVersions } from "@appstrate/db/schema";
+import { packages, packageVersions } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { parseBearer } from "@appstrate/core/bearer";
@@ -15,7 +14,6 @@ import { downloadVersionZipForExecution } from "../services/package-storage.ts";
 import { readPackageSnapshot } from "../services/package-files.ts";
 import { getSystemPackages } from "../services/system-packages.ts";
 import { logger } from "../lib/logger.ts";
-import { isInvalidTextRepresentation } from "../lib/db-helpers.ts";
 import { parseSignedToken } from "../lib/run-token.ts";
 import { verifyRunToken } from "../lib/verify-run-token.ts";
 import { requireRunBoundMember } from "../lib/run-bound-connection.ts";
@@ -23,37 +21,18 @@ import {
   insertConnectionCalls,
   warnRunCallsNotJournaled,
 } from "../services/credential-proxy/call-journal.ts";
-import { serveRunMcp } from "../services/run-tools-mcp.ts";
 import { RUN_ROUTE_RATE_PER_MIN, rateLimitByBearer } from "../middleware/rate-limit.ts";
 import { recordRunDegradedIntegration } from "../services/state/runs.ts";
-import { recordRunObservedTools } from "../services/run-observed-tools.ts";
 import {
-  OBSERVED_TOOLS_MAX_BYTES,
   credentialRevisionSchema,
   integrationCallsBodySchema,
-  observedToolSchema,
-  toolsObservedSchema,
 } from "@appstrate/core/sidecar-types";
-import { bodyLimit } from "../middleware/body-limit.ts";
 import {
   assertRunDeclaresIntegration,
   requireRunBoundConnection,
 } from "../services/run-integration-access.ts";
-import {
-  ApiError,
-  forbidden,
-  notFound,
-  conflict,
-  invalidRequest,
-  internalError,
-  methodNotAllowed,
-} from "../lib/errors.ts";
+import { ApiError, notFound, conflict, invalidRequest, internalError } from "../lib/errors.ts";
 import { actorFromIds, type Actor } from "../lib/actor.ts";
-import {
-  forceRefreshOAuthModelProviderToken,
-  resolveOAuthTokenForSidecar,
-} from "../services/model-providers/token-resolver.ts";
-import { serializeOAuthTokenResponse } from "../services/model-providers/credentials.ts";
 import {
   resolveLiveIntegrationCredentials,
   serializeIntegrationCredentialsWire,
@@ -209,7 +188,7 @@ function assertConnectGrantCoversIntegration(packageId: string, caller: ConnectC
  * `200` + empty rather than `204`: the sidecar's success path is
  * `normalizeIntegrationCredentialsWire(await res.json())` — unconditional,
  * with no no-content branch — so a bodyless 2xx aborts boot exactly like a 4xx
- * (pinned in `runtime-pi/sidecar/test/integration-credentials-source.test.ts`,
+ * (pinned in `sandbox/sidecar/test/integration-credentials-source.test.ts`,
  * "REQUIRES a JSON body on success"). A `204` would therefore need a matching
  * change in a separately built image the platform is version-locked to at
  * boot. It is not a narrower shape, only a differently broken one.
@@ -220,13 +199,6 @@ const EMPTY_CREDENTIALS_WIRE = {
   expiresAtEpochMs: {},
 };
 
-/**
- * The body bound: the sidecar cuts `tools` at `OBSERVED_TOOLS_MAX_BYTES`; the rest is the envelope
- * (`truncated`, and up to `OBSERVED_TOOLS_MAX_COUNT` unavailable entries of ~300 bytes each),
- * which the margin covers with room for JSON escaping.
- */
-const TOOLS_OBSERVED_MAX_BODY_BYTES = OBSERVED_TOOLS_MAX_BYTES + 256 * 1024;
-
 /** The `auth_method` of a call a platform run's sidecar journals: its run token. */
 const RUN_SIDECAR_AUTH_METHOD = "run_token";
 
@@ -234,59 +206,8 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
   const router = new Hono<AppEnv>();
 
   // Rate limit all internal endpoints per run token and per concrete path
-  // (`limiterPath` falls back to the path under a `*` pattern), so
-  // `/internal/mcp` has a budget of its own, apart from the credential and
-  // token fetches — the figure the remote mount of the same server has.
+  // (`limiterPath` falls back to the path under a `*` pattern).
   router.use("/*", rateLimitByBearer(ratePerMin));
-
-  // POST /internal/mcp — the run MCP server (`@appstrate/platform` tools) for
-  // the sidecar. The run token names the run; `verifyRunToken` refuses a run
-  // that is not `running`. Every other verb is a 405 (`Allow: POST`): the
-  // stateless server has no GET stream and no session.
-  router.post("/mcp", async (c) => {
-    const { runId, run } = await verifyRunToken(c);
-    return serveRunMcp(c, { ...run, id: runId });
-  });
-  router.all("/mcp", () => {
-    throw methodNotAllowed(["POST"]);
-  });
-
-  // ─── OAuth Model Provider tokens ──────────────────────────────────────
-  //
-  // Sidecar polls these endpoints during /llm/* request lifecycle (cf.
-  // SPEC §5.2). Auth is the same Bearer run-token mechanism as the rest
-  // of /internal/* — `assertOAuthModelCredential` additionally verifies
-  // the requested credentialId resolves to a `model_provider_credentials`
-  // row owned by the run's org AND is pinned to this run.
-  //
-  // Remote-origin runs execute on the customer's host with their own
-  // model provider (e.g. local Claude Code subscription) — they have no
-  // platform sidecar to consume these tokens, and `model_credential_id`
-  // is always NULL for that origin. Rejecting them up-front is defense in
-  // depth: `assertOAuthModelCredential` already fails closed on a NULL
-  // pin, so no run without a pinned OAuth credential can read any token.
-
-  router.get("/oauth-token/:credentialId", async (c) => {
-    const { run } = await verifyRunToken(c);
-    assertPlatformOriginOAuthAccess(run.runOrigin);
-    const credentialId = c.req.param("credentialId");
-    await assertOAuthModelCredential(credentialId, run);
-    return c.json(
-      serializeOAuthTokenResponse(await resolveOAuthTokenForSidecar(credentialId, run.orgId)),
-    );
-  });
-
-  router.post("/oauth-token/:credentialId/refresh", async (c) => {
-    const { run } = await verifyRunToken(c);
-    assertPlatformOriginOAuthAccess(run.runOrigin);
-    const credentialId = c.req.param("credentialId");
-    await assertOAuthModelCredential(credentialId, run);
-    return c.json(
-      serializeOAuthTokenResponse(
-        await forceRefreshOAuthModelProviderToken(credentialId, run.orgId),
-      ),
-    );
-  });
 
   /**
    * A connect run holds no stored credential: the platform has nothing for this connection yet,
@@ -322,19 +243,6 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
     return parsed.data;
   }
 
-  /** `?rejected_request=handshake` names the MCP handshake as the rejected request; else 400. */
-  function rejectedHandshakeQuery(c: Context): boolean {
-    const raw = c.req.query("rejected_request");
-    if (raw === undefined) return false;
-    if (raw !== "handshake") {
-      throw invalidRequest(
-        "`rejected_request` must be `handshake` when present.",
-        "rejected_request",
-      );
-    }
-    return true;
-  }
-
   /**
    * A terminal credential failure (410) is recorded on the run exactly once,
    * from whichever endpoint sees it. `resolveLiveIntegrationCredentials` has
@@ -358,7 +266,10 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
 
   // GET /internal/integration-credentials/:scope/:name
   // Sidecar-only. Returns the LIVE credential payload + per-auth HTTP
-  // delivery plans for ONE connection the run bound to an integration it depends on.
+  // delivery plans for ONE connection the run bound to a LOCAL integration it
+  // depends on: the sandbox runs local integrations alone, so the credentials of
+  // any other source (remote MCP, the credential proxy's `api_call`) never leave
+  // this process, whoever holds the run token.
   // OAuth tokens are refreshed proactively if within the lead window;
   // POST .../refresh forces a refresh regardless.
   //
@@ -386,7 +297,7 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
       return c.json(serializeIntegrationCredentialsWire(EMPTY_CREDENTIALS_WIRE));
     }
     const { runId, run } = await verifyRunToken(c);
-    await assertRunDeclaresIntegration(packageId, run, runId);
+    await assertRunLocalIntegration(packageId, run, runId);
     const bound = requireRunBoundConnection(
       packageId,
       run,
@@ -422,17 +333,17 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
   });
 
   // POST /internal/integration-credentials/:scope/:name/refresh
-  // Sidecar-only, on an upstream 401: force-refreshes that connection's credential (200).
+  // Sidecar-only, on an upstream 401: force-refreshes that connection's credential (200), for
+  // a local integration only, as the GET.
   // An auth with nothing to refresh (api_key, basic, unrefreshable OAuth) answers 502 below
-  // the reconnect threshold and 410 once reached, or at once for a rejected MCP handshake
-  // (`?rejected_request=handshake`); a revoked refresh token is 410 at once.
+  // the reconnect threshold and 410 once reached; a revoked refresh token is 410 at once.
   // A 410 has flagged the connection `needsReconnection`, is stamped onto the run, and
   // tells the sidecar not to retry.
   router.post(`/integration-credentials/${SCOPED_PACKAGE_ROUTE}/refresh`, async (c) => {
     const packageId = `${c.req.param("scope")}/${c.req.param("name")}`;
     await refuseConnectRun(c, packageId);
     const { runId, run } = await verifyRunToken(c);
-    await assertRunDeclaresIntegration(packageId, run, runId);
+    await assertRunLocalIntegration(packageId, run, runId);
     const bound = requireRunBoundConnection(
       packageId,
       run,
@@ -458,7 +369,6 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
         {
           kind: "rejected",
           revision: credentialRevisionQuery(c) ?? null,
-          handshake: rejectedHandshakeQuery(c),
         },
       );
     } catch (err) {
@@ -480,21 +390,31 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
   // POST /internal/integration-calls
   // Sidecar-only. Attribution reads the run's FROZEN snapshot alone, never the live agent or the
   // space's activation, so a call that left stays journaled when the run's integrations change.
+  // Every record names a LOCAL integration the run froze: the sandbox runs those alone, so it
+  // journals no call, ends no rejection streak and asks no scope for any other source's
+  // connections, whose calls this process journals itself.
   router.post("/integration-calls", async (c) => {
     const { runId, run } = await verifyRunToken(c);
     const { calls } = await readJsonBody(c, integrationCallsBodySchema);
-    const connectionIds = calls.map((call, i) => {
-      if (call.connection_id === null) {
-        if (run.resolvedIntegrationVersions?.[call.integration_id]) return null;
-        logger.warn("integration calls refused — the run froze no such integration", {
-          runId,
-          integrationId: call.integration_id,
-        });
-        throw invalidRequest(
-          `This run resolved no integration '${call.integration_id}'.`,
-          `calls[${i}].integration_id`,
-        );
+    const local = new Map<string, boolean>();
+    for (const [i, call] of calls.entries()) {
+      const id = call.integration_id;
+      if (!local.has(id)) {
+        const frozen = run.resolvedIntegrationVersions?.[id];
+        local.set(id, frozen ? await isFrozenLocal(id, frozen) : false);
       }
+      if (local.get(id)) continue;
+      logger.warn("integration calls refused — not a local integration the run froze", {
+        runId,
+        integrationId: id,
+      });
+      throw invalidRequest(
+        `This run resolved no local integration '${id}'.`,
+        `calls[${i}].integration_id`,
+      );
+    }
+    const connectionIds = calls.map((call, i) => {
+      if (call.connection_id === null) return null;
       return requireRunBoundMember({
         runId,
         packageId: call.integration_id,
@@ -565,55 +485,6 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
     return c.body(null, 204);
   });
 
-  // POST /internal/integration-credentials/:scope/:name/tools-observed
-  // Sidecar-only: what a run's boot listed from a remote integration's server (the raw MCP
-  // descriptors) and which selected tools it could not expose. Same run checks as the credentials GET.
-  // The run's metadata always records the unavailable tools; the listing becomes the integration's
-  // snapshot only for a platform-origin run (a remote-origin sidecar runs on the caller's
-  // machine and is no authority on org state) and never for the platform's own endpoint integration.
-  router.post(
-    `/integration-credentials/${SCOPED_PACKAGE_ROUTE}/tools-observed`,
-    bodyLimit(TOOLS_OBSERVED_MAX_BODY_BYTES),
-    async (c) => {
-      const packageId = `${c.req.param("scope")}/${c.req.param("name")}`;
-      await refuseConnectRun(c, packageId);
-      const { runId, run } = await verifyRunToken(c);
-      await assertRunDeclaresIntegration(packageId, run, runId);
-      let connectionId: string | null = null;
-      if (c.req.query("connection_id") !== undefined) {
-        connectionId = requireRunBoundConnection(
-          packageId,
-          run,
-          runId,
-          c.req.query("connection_id"),
-          "connection_id",
-        ).connectionId;
-      } else if ((run.resolvedConnections?.[packageId] ?? []).length > 0) {
-        throw invalidRequest(
-          `\`connection_id\` is required: this run bound connections to '${packageId}'.`,
-          "connection_id",
-        );
-      }
-      const body = await readJsonBody(c, toolsObservedSchema);
-      let listing: { tools: Tool[]; truncated: boolean } | undefined;
-      if (body.tools !== undefined) {
-        const tools = body.tools.flatMap((tool) => {
-          const parsed = observedToolSchema.safeParse(tool);
-          return parsed.success ? [parsed.data] : [];
-        });
-        listing = { tools, truncated: body.truncated === true || tools.length < body.tools.length };
-      }
-      await recordRunObservedTools({
-        run: { id: runId, orgId: run.orgId, runOrigin: run.runOrigin },
-        integrationId: packageId,
-        connectionId,
-        unavailable: body.unavailable,
-        ...(listing ? { listing } : {}),
-      });
-      return c.body(null, 204);
-    },
-  );
-
   // GET /internal/integration-bundle/:scope/:name[?version=]
   // Returns a LOCAL integration's own archive (manifest, INTEGRATION.md and the runnable server
   // payload `server.entry_point` is relative to); the sidecar fetches it before spawning a
@@ -641,17 +512,7 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
       });
     }
     const { runId, run } = await verifyRunToken(c);
-    // Every launch path freezes each declared integration (`freezeRunSpawnDependencies`), so a
-    // missing entry is not "serve the draft" — it is a run that never resolved this integration.
-    const frozen = run.resolvedIntegrationVersions?.[integrationId];
-    if (!frozen) {
-      logger.warn("integration bundle request rejected — run froze no version for it", {
-        runId,
-        integrationId,
-      });
-      throw notFound(`Run has no resolved version for '${integrationId}'`);
-    }
-    await assertAgentDeclaresLocalIntegration(integrationId, run, runId, frozen);
+    const frozen = await assertRunLocalIntegration(integrationId, run, runId);
     assertBundleVersionPermitted(
       integrationId,
       frozen.source === "version" ? frozen.version : null,
@@ -663,7 +524,7 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
 
   /**
    * Deliver an integration's archive. The "who may read what" decision has ALREADY happened
-   * (`assertAgentDeclaresLocalIntegration` for a run token, the grant check for a connect token,
+   * (`assertRunLocalIntegration` for a run token, the grant check for a connect token,
    * and `assertBundleVersionPermitted` for both), so the two callers cannot drift on version
    * pinning. `orgId` is the tenant scope: the version lookup binds it, and the draft's storage
    * key carries it.
@@ -766,107 +627,48 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
   }
 
   /**
-   * {@link assertRunDeclaresIntegration}, plus: the integration, read at the version the run
-   * froze, must be a LOCAL one with a server to run. Any other source has no archive to serve.
+   * The version `run` froze of `integrationId`, a local integration with a server that its agent
+   * declares; a 404 otherwise. Every launch path freezes each declared integration
+   * (`freezeRunSpawnDependencies`), so a missing entry is a run that never resolved it.
    */
-  async function assertAgentDeclaresLocalIntegration(
+  async function assertRunLocalIntegration(
     integrationId: string,
-    run: { packageId: string; orgId: string; spaceId: string; versionRef: string | null },
+    run: {
+      packageId: string;
+      orgId: string;
+      spaceId: string;
+      versionRef: string | null;
+      resolvedIntegrationVersions: ResolvedIntegrationVersionMap | null;
+    },
     runId: string,
-    frozen: ResolvedIntegrationVersionMap[string],
-  ): Promise<void> {
+  ): Promise<ResolvedIntegrationVersionMap[string]> {
+    const frozen = run.resolvedIntegrationVersions?.[integrationId];
+    if (!frozen) {
+      logger.warn("integration request rejected — run froze no version for it", {
+        runId,
+        integrationId,
+      });
+      throw notFound(`Run has no resolved version for '${integrationId}'`);
+    }
     await assertRunDeclaresIntegration(integrationId, run, runId);
-    const res = await readIntegrationManifestForRun(integrationId, frozen);
-    if (!res.ok || !getLocalServer(res.manifest)) {
-      logger.warn("integration bundle request rejected — not a local integration", {
+    if (!(await isFrozenLocal(integrationId, frozen))) {
+      logger.warn("integration request rejected — not a local integration", {
         runId,
         integrationId,
       });
       throw notFound(`Integration '${integrationId}' is not a local integration with a server`);
     }
+    return frozen;
   }
 
   return router;
 }
 
-/**
- * Reject `/internal/oauth-token` traffic from remote-origin runs. They
- * execute on the customer's host with their own model provider and never
- * legitimately need a platform-stored OAuth token. The per-run pin
- * (`runs.model_credential_id`) is intentionally NULL for that origin —
- * `assertOAuthModelCredential` fails closed on a NULL pin, so this guard
- * is defense in depth that also produces a clearer, origin-specific error.
- */
-function assertPlatformOriginOAuthAccess(runOrigin: "platform" | "remote"): void {
-  if (runOrigin !== "platform") {
-    throw forbidden("OAuth model provider tokens are not available for remote runs");
-  }
-}
-
-/**
- * Verify a `model_provider_credentials` row exists and is reachable by
- * this run. Three layers of checks:
- *
- *   1. Per-run pinning (fail-closed): the requested credentialId MUST equal
- *      the run's launch credential (`runs.model_credential_id`). A run with
- *      a NULL pin (a built-in model or an alias) has NO legitimate reason to
- *      read ANY credential, so it is rejected outright — a leaked run token
- *      from such a run must not be able to enumerate the org's credentials.
- *   2. Org-membership: the credential row exists and `orgId === run.orgId`.
- *   3. Owner: a personal credential (`owner_user_id` set) serves only the run
- *      whose recorded payer (`runs.payer_user_id`) is its owner. An organization
- *      credential serves every run of the organization.
- *   4. UUID well-formedness: malformed path params surface as 404 not 500.
- *
- * Remote-origin runs (where the pin is structurally absent) are already
- * rejected upstream by `assertPlatformOriginOAuthAccess`; the null-pin
- * rejection here makes the surface fail-closed even without that guard.
- */
-type VerifiedRun = Awaited<ReturnType<typeof verifyRunToken>>["run"];
-
-async function assertOAuthModelCredential(credentialId: string, run: VerifiedRun): Promise<void> {
-  // Fail closed: no pin ⇒ no OAuth credential access, ever. Narrowing the
-  // pin to a non-null string HERE (instead of an `!== null &&` short-circuit
-  // that silently skips the equality gate) means the lookup below can only
-  // ever be keyed by the run's own pinned credential.
-  if (run.modelCredentialId === null) {
-    throw forbidden("Run has no OAuth model provider credential pinned");
-  }
-  const pinned: string = run.modelCredentialId;
-  if (pinned !== credentialId) {
-    throw forbidden(`Credential ${credentialId} not pinned to this run`);
-  }
-  let row: { orgId: string; ownerUserId: string | null } | undefined;
-  try {
-    [row] = await db
-      .select({
-        orgId: modelProviderCredentials.orgId,
-        ownerUserId: modelProviderCredentials.ownerUserId,
-      })
-      .from(modelProviderCredentials)
-      // Keyed by the (non-null) pin — equal to the requested credentialId by
-      // the gate above, so the run can only ever read its own credential.
-      .where(eq(modelProviderCredentials.id, pinned))
-      .limit(1);
-  } catch (err) {
-    // PG `invalid_text_representation` (22P02) when the path param is not
-    // a valid UUID — treat as not-found rather than leaking a 500. Drizzle
-    // wraps the underlying postgres.js error via `new Error(…, { cause })`,
-    // so walk the cause chain via the shared detector.
-    if (isInvalidTextRepresentation(err)) {
-      throw notFound(`OAuth model provider credential ${credentialId} not found`);
-    }
-    throw err;
-  }
-  if (!row) {
-    throw notFound(`OAuth model provider credential ${credentialId} not found`);
-  }
-  if (row.orgId !== run.orgId) {
-    throw forbidden(`Credential ${credentialId} not in run org`);
-  }
-  // One rule for the door: the run's recorded payer is the only member a personal
-  // credential may serve. An API-key run records no payer, so it never matches.
-  if (row.ownerUserId !== null && row.ownerUserId !== run.payerUserId) {
-    throw forbidden(`Credential ${credentialId} is another member's`);
-  }
+/** Whether `integrationId`, read at the version a run froze, is a local integration with a server. */
+async function isFrozenLocal(
+  integrationId: string,
+  frozen: ResolvedIntegrationVersionMap[string],
+): Promise<boolean> {
+  const res = await readIntegrationManifestForRun(integrationId, frozen);
+  return res.ok && getLocalServer(res.manifest) !== null;
 }

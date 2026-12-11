@@ -161,7 +161,7 @@ Each run creates an isolated, ephemeral environment with two containers and a de
     ╚═════════════════════════════════════════════╝
 ```
 
-**What the agent can reach:** The sidecar container. The sidecar URL is handed to `runtime-pi/entrypoint.ts` at boot to (a) build the typed Pi tools (`{ns}__api_call` and every `{ns}__{tool}` of the run's integrations — see [How the agent makes authenticated API calls](#how-the-agent-makes-authenticated-api-calls) for the naming), and (b) configure the Pi SDK's chat-completion endpoint (`MODEL_BASE_URL=${SIDECAR_URL}/llm`). `SIDECAR_URL` **and** `SIDECAR_AUTH_TOKEN` (like the run's sink credentials) are never in the environment of the process running the agent: the container's first process, `runtime-pi/launcher.ts`, starts the entrypoint without them and hands them over on its stdin, and both processes are non-dumpable, so no process of the agent uid can read them from its environment or through `/proc/<pid>/{environ,mem,fd}`. Withholding the URL removes only the convenience (`NO_PROXY` still names the sidecar host); withholding the per-run bearer is what removes the capability. Full design: `docs/architecture/SIDECAR.md`. Authenticated provider traffic flows exclusively through the typed MCP tools; the SDK's own completion traffic flows through the sidecar's `/llm/*` proxy, which forwards an API-key model's calls to the platform LLM proxy with the run token (the key never leaves the API process) and swaps an OAuth subscription's placeholder bearer for the real token. The agent never holds a real LLM or provider key.
+**What the agent can reach:** The sidecar container. The sidecar URL is handed to `sandbox/entrypoint.ts` at boot to (a) build the typed Pi tools (`{ns}__api_call` and every `{ns}__{tool}` of the run's integrations — see [How the agent makes authenticated API calls](#how-the-agent-makes-authenticated-api-calls) for the naming), and (b) configure the Pi SDK's chat-completion endpoint (`MODEL_BASE_URL=${SIDECAR_URL}/llm`). `SIDECAR_URL` **and** `SIDECAR_AUTH_TOKEN` (like the run's sink credentials) are never in the environment of the process running the agent: the container's first process, `sandbox/launcher.ts`, starts the entrypoint without them and hands them over on its stdin, and both processes are non-dumpable, so no process of the agent uid can read them from its environment or through `/proc/<pid>/{environ,mem,fd}`. Withholding the URL removes only the convenience (`NO_PROXY` still names the sidecar host); withholding the per-run bearer is what removes the capability. Full design: `docs/architecture/SIDECAR.md`. Authenticated provider traffic flows exclusively through the typed MCP tools; the SDK's own completion traffic flows through the sidecar's `/llm/*` proxy, which forwards an API-key model's calls to the platform LLM proxy with the run token (the key never leaves the API process) and swaps an OAuth subscription's placeholder bearer for the real token. The agent never holds a real LLM or provider key.
 
 **What the agent cannot reach:** The platform API, the host machine, other run networks, the internet (except through the sidecar proxy), environment variables containing tokens, **or the sidecar URL itself** (never in the agent's environment).
 
@@ -194,13 +194,13 @@ const containerId = await createContainer(runId, containerEnv, {
 
 ## Layer 2 — Credential Brokering via Sidecar MCP Server
 
-**Files:** `runtime-pi/sidecar/mcp.ts`, `runtime-pi/sidecar/credential-proxy.ts`, `apps/api/src/routes/internal.ts`
+**Files:** `sandbox/sidecar/mcp.ts`, `sandbox/sidecar/credential-proxy.ts`, `apps/api/src/routes/internal.ts`
 
 Credentials are **never** passed to the agent container — not as environment variables, not as files, not as API responses. The agent invokes a typed MCP tool, and the sidecar injects credentials transparently before forwarding to the upstream API.
 
 ### How the agent makes authenticated API calls
 
-The agent talks to the sidecar exclusively over the **Model Context Protocol** (Streamable HTTP, stateless JSON-RPC) at `POST /mcp`. The tool surface is registered as Pi tools at container boot (`runtime-pi/mcp/direct.ts`). The agent has no bash-level visibility into the sidecar URL — `SIDECAR_URL` is never in the environment of the process that runs the agent (the launcher hands it and the other run-scoped secrets to the entrypoint over stdin; see the isolation section above).
+The agent talks to the sidecar exclusively over the **Model Context Protocol** (Streamable HTTP, stateless JSON-RPC) at `POST /mcp`. The tool surface is registered as Pi tools at container boot (`sandbox/mcp/direct.ts`). The agent has no bash-level visibility into the sidecar URL — `SIDECAR_URL` is never in the environment of the process that runs the agent (the launcher hands it and the other run-scoped secrets to the entrypoint over stdin; see the isolation section above).
 
 The outbound-call tool is **namespaced per integration**: an integration with namespace `gmail` exposes `gmail__api_call` (and `gmail__api_upload` when its auth declares `upload_protocols`). There is no global call tool — the namespace is what binds a call to one integration's credentials and one authorization allowlist. (The pre-AFPS `provider_call` tool was removed; two prompt tests assert the name never reappears in an agent prompt.) Alongside them the sidecar exposes the tools the agent selects from its integrations as `{ns}__{tool}`; those of `@appstrate/platform` (`appstrate_platform__run_history`, …), when the agent declares it, are forwarded to the platform's run MCP server.
 
@@ -214,7 +214,7 @@ gmail__api_call({
 appstrate_platform__run_history({ limit: 5, fields: ["state"] });
 ```
 
-Inside the sidecar, the MCP `tools/call` handler delegates to the pure `executeApiCall` helper in `runtime-pi/sidecar/credential-proxy.ts`, which:
+Inside the sidecar, the MCP `tools/call` handler delegates to the pure `executeApiCall` helper in `sandbox/sidecar/credential-proxy.ts`, which:
 
 1. **Fetches credentials** from the platform API (`GET /internal/integration-credentials/:scope/:name`) using its `RUN_TOKEN`
 2. **Substitutes** `{{token}}` placeholders with the real OAuth access token in headers and URL
@@ -294,7 +294,7 @@ The sidecar pattern ensures credentials exist only in the sidecar's memory, for 
 
 ## Layer 3 — URL Authorization
 
-**Files:** `runtime-pi/sidecar/api-call-credentials.ts`, `runtime-pi/sidecar/mcp.ts`, `apps/api/src/services/integration-credentials-resolver.ts`
+**Files:** `sandbox/sidecar/api-call-credentials.ts`, `sandbox/sidecar/mcp.ts`, `apps/api/src/services/integration-credentials-resolver.ts`
 
 Every outbound request through the sidecar is validated against an allowlist of authorized URL patterns. This prevents an agent from using valid credentials to call unintended endpoints.
 
@@ -334,24 +334,24 @@ Without URL authorization, an agent with Gmail OAuth credentials could call any 
 
 ## Layer 4 — Container Hardening
 
-**Files:** `runtime-pi/Dockerfile`, `runtime-pi/sidecar/Dockerfile`, `apps/api/src/services/docker.ts`
+**Files:** `sandbox/Dockerfile`, `sandbox/sidecar/Dockerfile`, `apps/api/src/services/docker.ts`
 
 ### Non-root execution
 
 Both containers run as non-root users:
 
 ```dockerfile
-# Agent container (runtime-pi/Dockerfile)
+# Agent container (sandbox/Dockerfile)
 RUN useradd -m -s /bin/bash pi
 USER pi
 
-# Sidecar container (runtime-pi/sidecar/Dockerfile)
+# Sidecar container (sandbox/sidecar/Dockerfile)
 USER bun
 ```
 
 ### Image contents — bundle only, no raw source tree
 
-The agent image ships a single pre-bundled `/runtime/dist/entrypoint.js`. The TypeScript sources it was built from (`runtime-pi/*.ts`, `runtime-pi/mcp/`, and the `@appstrate/*` workspace packages) exist only in the build stage and are not copied into the runtime stage, so the raw source tree — the build inputs — is absent from the sandbox.
+The agent image ships a single pre-bundled `/runtime/dist/entrypoint.js`. The TypeScript sources it was built from (`sandbox/*.ts`, `sandbox/mcp/`, and the `@appstrate/*` workspace packages) exist only in the build stage and are not copied into the runtime stage, so the raw source tree — the build inputs — is absent from the sandbox.
 
 **Readable platform code is still present, and this is not a confidentiality boundary.** The bundle is not minified: it keeps identifiers, string literals (`/integrations/boot-report`, `/mcp`, `SIDECAR_URL`), and a `// packages/core/src/…` banner above each inlined module, so it names the source tree it came from. Anything described as "removed" here means the raw `.ts` files and the comments in them, never the logic. This document is public and describes the sidecar design in more detail than those comments ever did — anyone auditing Appstrate can read all of it.
 

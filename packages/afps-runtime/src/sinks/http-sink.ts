@@ -253,7 +253,7 @@ export function appendUrlPath(base: string, segment: string): string {
 /** Older platforms send only the events URL; their images and independent CLI derive the service links. */
 export function runServiceUrl(
   sink: string,
-  endpoint: "mcp" | "heartbeat" | "workspace" | "files",
+  endpoint: "mcp" | "heartbeat",
   explicit?: string,
 ): string {
   const link =

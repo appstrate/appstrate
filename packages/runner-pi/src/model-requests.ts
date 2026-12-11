@@ -1,22 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * How the model requests of a loop that runs in a host process leave it. A container loop's go
- * through the sidecar's `/llm/*`, which holds the subscription credential and bounds the stream;
- * a loop with no sidecar gets the same here, on its own `ModelRuntime`:
+ * How the model requests of a loop that runs in a host process leave it, on its own
+ * `ModelRuntime`:
  *
  * - a transport (`fetch`): the platform app re-entered in process for the llm-proxy, so the
  *   request never opens a socket an HTTP proxy of the environment could see;
  * - the subscription credential of the moment on every request; on an HTTP 401 one renewal and
  *   one replay; a credential that cannot be had now answered as a retryable failure, a dead one
  *   as a final one;
- * - the sidecar's two stream bounds: time to the provider's response, and silence between two
- *   chunks of its body once it streams.
+ * - two stream bounds: time to the provider's response, and silence between two chunks of its
+ *   body once it streams.
  *
- * Failures are worded as the sidecar answers them: Pi's retry policy reads only the text.
+ * Failures are worded as HTTP answers (`502 …`, `504 …`): Pi's retry policy reads only the text.
  */
 
-import { OAUTH_TOKEN_REREAD_MS } from "@appstrate/core/sidecar-types";
 import { ZERO_MODEL_COST } from "./model-compat.ts";
 import {
   createAssistantMessageEventStream,
@@ -29,8 +27,8 @@ import {
 } from "./pi-sdk.ts";
 
 /**
- * The transport of a platform run's model requests: HTTP, which the sidecar's `/llm/*` and the
- * injected transport and bounds of {@link routeModelRequests} both see. Pi's `"auto"` would open a
+ * The transport of a platform run's model requests: HTTP, which the injected transport and bounds
+ * of {@link routeModelRequests} see. Pi's `"auto"` would open a
  * WebSocket first for some providers (`openai-codex-responses`), past both.
  */
 export const PLATFORM_MODEL_TRANSPORT: Transport = "sse";
@@ -52,11 +50,17 @@ export interface ModelToken {
 }
 
 /**
- * The credential of a subscription's model requests, kept as the sidecar's `OAuthTokenCache`
- * keeps it. A token read is reused for {@link OAUTH_TOKEN_REREAD_MS} while it has a known,
- * unexpired expiry, then read again: the read refreshes a token near its expiry, and picks up one
- * another holder rotated. After a 401 the token is refreshed outright, with no comparison against
- * the stored one first, as the sidecar's `invalidate` + `forceRefresh` do.
+ * How long a subscription token read from the platform is reused before it is read again. A token
+ * another run or the chat rotated reaches every holder within this interval, so none of them
+ * answers the provider's 401 for it with a refresh that spends the rotated refresh token.
+ */
+export const OAUTH_TOKEN_REREAD_MS = 30_000;
+
+/**
+ * The credential of a subscription's model requests. A token read is reused for
+ * {@link OAUTH_TOKEN_REREAD_MS} while it has a known, unexpired expiry, then read again: the read
+ * refreshes a token near its expiry, and picks up one another holder rotated. After a 401 the
+ * token is refreshed outright, with no comparison against the stored one first.
  *
  * Concurrent reads share one read, and a read joins a refresh under way, whose token is newer. A
  * refresh never joins a read: that read may answer the very token the provider just refused.
@@ -142,8 +146,7 @@ export interface ModelRequestRoute {
   bounds?: ModelStreamBounds;
 }
 
-// The sidecar's answers to the same failures (`handleOauthLlmRequest`, `llmUpstreamAbort`, the
-// pi-messages idle bound): a 502 and a 504 are retried, a 401 is not.
+// The answers to these failures: a 502 and a 504 are retried, a 401 is not.
 const UNAVAILABLE = "502 OAuth token resolution failed";
 const DEAD = "401 OAuth connection needs reconnection";
 const ABORTED = "Request was aborted";
@@ -231,7 +234,7 @@ export function routeModelRequests(runtime: ModelRuntime, route: ModelRequestRou
         }, ms);
       };
       if (bounds) arm(bounds.firstResponseMs, noResponse(bounds.firstResponseMs));
-      // The sidecar's idle bound counts the provider's bytes, not what Pi makes of them: a
+      // The idle bound counts the provider's bytes, not what Pi makes of them: a
       // keep-alive or an event Pi does not surface keeps a long reasoning alive.
       const responded = () => {
         if (bounds) arm(bounds.idleMs, silent(bounds.idleMs));

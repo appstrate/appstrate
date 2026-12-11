@@ -289,7 +289,7 @@ When adding a JSONB column, decide up front which of the three it is. If a route
 
 **Files**: `packages/afps-runtime/src/runner/event-builders.ts`, `packages/afps-runtime/src/types/run-result.ts`
 
-**Rule**: event envelopes and payloads are camelCase — the `RunEvent` envelope (`@afps-spec/types`, re-exported by `packages/afps-runtime/src/types/index.ts`): `runId`, `toolCallId`, `timestamp`; payloads: `durationMs`, … The `file.published` event (emitted by `runtime-pi/publish.ts`, consumed by `apps/api/src/services/run-launcher/appstrate-event-sink.ts`) carries `fileId`; the `file` run-log row the platform writes from it is `{file_id, uri, name, mime, size, sha256}` (4g).
+**Rule**: event envelopes and payloads are camelCase — the `RunEvent` envelope (`@afps-spec/types`, re-exported by `packages/afps-runtime/src/types/index.ts`): `runId`, `toolCallId`, `timestamp`; payloads: `durationMs`, … The `file.published` event (emitted by `sandbox/publish.ts`, consumed by `apps/api/src/services/run-launcher/appstrate-event-sink.ts`) carries `fileId`; the `file` run-log row the platform writes from it is `{file_id, uri, name, mime, size, sha256}` (4g).
 
 The runner→platform ingestion routes (`/api/runs/{id}/events*`) carry this vocabulary, which is why the finalize body (`POST /api/runs/{id}/events/finalize`, `TerminalRunResult`) declares `durationMs` in the OpenAPI spec.
 
@@ -371,7 +371,7 @@ Reason: SIEM queries (Datadog, Splunk) need stable field names.
 
 #### Carve-out 4p — Agent tool arguments (`api_call` / `api_upload`)
 
-**Files**: `runtime-pi/sidecar/mcp.ts` (the `{ns}__api_call` / `{ns}__api_upload` input schemas), `packages/afps-runtime/src/resolvers/{integration-api-call,http-call-core}.ts` (agent-side resolution).
+**Files**: `sandbox/sidecar/mcp.ts` (the `{ns}__api_call` / `{ns}__api_upload` input schemas), `packages/afps-runtime/src/resolvers/{integration-api-call,http-call-core}.ts` (agent-side resolution).
 
 **Rule**: the argument vocabulary of these two tools is camelCase: `fromFile`, `fromBytes`, `contentType` (multipart parts), `substituteBody`, `responseMode.{toFile, maxInlineBytes}`, `uploadProtocol`, `sourceMimeType`, `partSizeBytes`.
 

@@ -47,6 +47,7 @@ import {
   displayAccountId,
   resolveEffectiveToolSelection,
   expandScopesGranted,
+  getIntegrationSourceKind,
   missingScopesForConnection,
   partitionScopesByAuthCatalog,
   scopesNotCovered,
@@ -92,6 +93,7 @@ import {
   type OrgDefaultPick,
 } from "./integration-org-defaults-service.ts";
 import { listActiveIntegrationIds, listReachableConnections } from "./integration-connections.ts";
+import { getSandboxBackend } from "./orchestrator/sandbox-backends.ts";
 
 // ─────────────────────────────────── Types ────────────────────────────────────
 
@@ -175,6 +177,21 @@ function isInert(req: IntegrationRequirement): boolean {
   return (
     !req.required && !req.hasSelectedTools && req.agentScopes.length === 0 && !req.hasMandatoryAuth
   );
+}
+
+/**
+ * What a run does with an integration on the cascade's verdict `bound` (its entry of the
+ * resolution, `undefined` when the cascade gave it none) and whether its effective selection
+ * exposes a tool: `carried` when a set binds it, or when it needs no verdict and has a tool to start
+ * (an unauthenticated integration, AFPS §7.2); `unbound` on an empty set (nothing to bind, or
+ * switched off in the space); `inert` with no verdict and no tool.
+ */
+export function cascadeVerdict(
+  bound: readonly ResolvedConnection[] | undefined,
+  exposesTools: boolean,
+): "carried" | "unbound" | "inert" {
+  if (bound === undefined) return exposesTools ? "carried" : "inert";
+  return bound.length === 0 ? "unbound" : "carried";
 }
 
 /** Applies the rule (file header) per integration. */
@@ -1049,6 +1066,33 @@ export async function integrationsResolvedForRun(
 ): Promise<string[]> {
   const requirements = await requirementsOf(agentManifest, manifestCache);
   return requirements.filter((req) => !isInert(req)).map((req) => req.integrationId);
+}
+
+/**
+ * Whether a run of `agentManifest` needs a sandbox this instance does not have: it has no sandbox
+ * backend, and the run carries an integration with a local source on the run cascade's
+ * `resolution` ({@link cascadeVerdict}: bound, or needing no connection, and active in the
+ * space). One the cascade refuses carries nothing (its refusal is the launch's answer). Read off
+ * the manifests `manifestCache` holds (the run's frozen ones); no connection is read, no
+ * credential decrypted.
+ */
+export async function sandboxMissingFor(
+  agentManifest: Record<string, unknown>,
+  resolution: {
+    resolved: ResolvedConnectionMap | null;
+    errors?: readonly Pick<ConnectionResolutionError, "integrationId">[];
+  },
+  manifestCache?: IntegrationManifestCache,
+): Promise<boolean> {
+  if (getSandboxBackend() !== null) return false;
+  const refused = new Set(resolution.errors?.map((e) => e.integrationId));
+  const requirements = await requirementsOf(agentManifest, manifestCache);
+  return requirements.some(
+    (req) =>
+      !refused.has(req.integrationId) &&
+      getIntegrationSourceKind(req.manifest) === "local" &&
+      cascadeVerdict(resolution.resolved?.[req.integrationId], req.hasSelectedTools) === "carried",
+  );
 }
 
 export async function resolveConnectionsForRun(

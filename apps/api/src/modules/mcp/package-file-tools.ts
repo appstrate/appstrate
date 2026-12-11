@@ -299,14 +299,8 @@ function runtimeManifestTemplate(runtime: (typeof MCP_SERVER_RUNTIMES)[number]) 
         mcp_config: { command, args },
       },
     },
-    ...(runtime === "bun"
-      ? {
-          _meta: {
-            "dev.appstrate/mcp-server": {
-              runtime: MCP_SERVER_RUNTIME_CAPABILITIES.bun.runtimeOverride,
-            },
-          },
-        }
+    ...("runtimeOverride" in capability && capability.runtimeOverride
+      ? { _meta: { "dev.appstrate/mcp-server": { runtime: capability.runtimeOverride } } }
       : {}),
   };
 }

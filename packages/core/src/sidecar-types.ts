@@ -3,10 +3,10 @@
 /**
  * Shared sidecar configuration types.
  *
- * Defined in @appstrate/core so that both the backend orchestrator
- * (apps/api) and the sidecar runtime (runtime-pi/sidecar) reference
- * a single source of truth for the wire-level shape they exchange
- * via environment variables at container start.
+ * Defined in @appstrate/core so that both the platform (apps/api) and
+ * the sidecar (sandbox/sidecar) reference a single source of truth
+ * for the wire-level shape they exchange: the environment variables a
+ * sandbox backend starts the sidecar with, and its control port.
  */
 
 import { deliverySchema } from "@afps-spec/schema";
@@ -25,24 +25,15 @@ export type ManifestDeliveryHttp = NonNullable<
 >;
 
 /**
- * Header the AGENT container stamps on every request to its sidecar's control
- * surface (`/llm/*`, `/mcp`, `/integrations/boot-report`),
- * carrying {@link SidecarConfig.sidecarAuthToken}.
- *
- * A dedicated header rather than `Authorization`: on `/llm/*` that slot already
- * carries the placeholder credential the sidecar replaces with its own upstream
- * auth, so reusing it would collide with the one thing that surface exists to do.
- *
- * Container → sidecar only: the `/llm/*` passthrough strips it (and the
- * `x-appstrate-pi-sdk` sibling) from the forwarded header set, so the sidecar's
- * own credential never travels next to it.
+ * Header the platform stamps on every request to a sidecar's control port
+ * (every route but `/health`), carrying {@link SidecarConfig.sidecarAuthToken}.
  */
 export const SIDECAR_AUTH_HEADER = "x-appstrate-sidecar-auth";
 
 /**
  * The call-journal shutdown budget, one margin at each step so every wait outlasts the one inside
- * it: the sidecar's drain gives up first, the agent's `POST /calls/flush` wait ends after it, and
- * the orchestrators' SIGTERM grace ends after both.
+ * it: the sidecar's drain gives up first, a `POST /calls/flush` wait ends after it, and the
+ * sandbox backends' SIGTERM grace ends after both.
  */
 export const CALL_JOURNAL_DRAIN_DEADLINE_MS = 4_000;
 export const CALL_JOURNAL_FLUSH_TIMEOUT_MS = CALL_JOURNAL_DRAIN_DEADLINE_MS + 500;
@@ -53,37 +44,33 @@ export const SIDECAR_SIGTERM_GRACE_SECONDS = Math.ceil(
 /**
  * Sidecar runtime configuration. The sidecar process reads this from its
  * own environment at boot and uses it for the lifetime of the run. The
- * platform sends every field as an env var when spawning the container.
+ * platform sends every field as an env var when starting the sidecar.
  */
 export interface SidecarConfig {
   runToken: string;
   /**
-   * Per-run secret the AGENT container must present on
-   * {@link SIDECAR_AUTH_HEADER} to reach the sidecar's control surface.
+   * Per-sandbox secret the platform presents on {@link SIDECAR_AUTH_HEADER} to
+   * reach the sidecar's control port.
    *
    * NOT {@link runToken} and carries none of its authority: it authenticates
-   * "I am the agent container talking to my own sidecar" and nothing else. The
-   * zero-knowledge boundary is unchanged — the agent still holds no token that
-   * can call the platform back, and this one cannot be used to derive one.
+   * "I am the platform talking to this sandbox" and nothing else.
    *
    * It exists because the per-run Docker network is NOT a boundary between the
-   * agent and its siblings: `integration-runtime-adapter-docker.ts` attaches
+   * platform and the runners: `integration-runtime-adapter-docker.ts` attaches
    * every third-party integration runner to the same bridge and hands it
    * `http://sidecar:<port>`. Without this token a `source.kind: "local"`
-   * integration reaches the LLM proxy with one `curl` and spends the org's
-   * provider credential unattributed.
+   * integration could call every other integration's tools, or read the
+   * workspace, with one `curl`.
    *
    * Absent ⇒ the sidecar cannot authenticate anyone and answers 401 on the
-   * whole control surface (`/health` excepted). There is no unauthenticated
+   * whole control port (`/health` excepted). There is no unauthenticated
    * fallback.
    */
   sidecarAuthToken?: string;
   platformApiUrl: string;
-  proxyUrl?: string;
-  llm?: LlmProxyConfig;
   /**
    * Upstream model's total context window (tokens). When set, the sidecar's
-   * {@link TokenBudget} adds a pre-flight guard: an `api_call` whose
+   * {@link TokenBudget} adds a pre-flight guard: a runner result whose
    * inline emission would push cumulative tool-output tokens past
    * `modelContextWindow - modelMaxTokens` (reserve for the response) spills
    * to the blob store instead — preventing a parallel batch of large
@@ -101,27 +88,22 @@ export interface SidecarConfig {
 }
 
 /**
- * Platform → orchestrator spawn-boundary spec. Strict subset of
- * {@link SidecarConfig}: `platformApiUrl` is intentionally absent because
- * each orchestrator resolves it from its own context (Docker network
- * detection for the docker adapter, loopback for the process adapter)
- * right before spawning the container — see
- * `RunOrchestrator.resolvePlatformApiUrl`. Letting callers supply
- * a URL here would duplicate that resolution and let the two answers
- * drift apart.
+ * Platform → sandbox backend spawn-boundary spec. Unlike
+ * {@link SidecarConfig}, it carries no `platformApiUrl`: intentionally, because
+ * each sandbox backend resolves it from its own context (Docker network
+ * detection for the docker backend, the host's address for a VM) right
+ * before starting the sidecar. Letting callers supply a URL here would
+ * duplicate that resolution and let the two answers drift apart.
  */
 export interface SidecarLaunchSpec {
   runToken: string;
   /**
-   * See {@link SidecarConfig.sidecarAuthToken}. Minted per run by the launcher
-   * and handed to BOTH sides of the pair: here (→ the sidecar's
-   * `SIDECAR_AUTH_TOKEN` env var) and to `buildRuntimePiEnv` (→ the agent
-   * container's `SIDECAR_AUTH_TOKEN`). Omitted only for a connect-run, whose
-   * sidecar exits before it ever serves the agent surface.
+   * See {@link SidecarConfig.sidecarAuthToken}. Minted per sandbox by the
+   * platform, which keeps it to call the sidecar, and handed to the sidecar
+   * here (→ its `SIDECAR_AUTH_TOKEN` env var).
    */
   sidecarAuthToken?: string;
   proxyUrl?: string;
-  llm?: LlmProxyConfig;
   /** See {@link SidecarConfig.modelContextWindow}. */
   modelContextWindow?: number;
   /** See {@link SidecarConfig.modelMaxTokens}. */
@@ -130,43 +112,264 @@ export interface SidecarLaunchSpec {
    * Integrations to bootstrap inside the sidecar. Each entry
    * declares an `type: integration` AFPS package the agent depends on —
    * the sidecar extracts the bundle, spawns the integration's MCP
-   * server, and multiplexes its tools onto the agent-facing `/mcp`
-   * surface. Empty / omitted = no integrations.
+   * server, and multiplexes its tools onto its `/mcp` surface.
+   * Empty / omitted = no integrations.
    *
-   * Serialised by the orchestrator as the
+   * Serialised by the sandbox backend as the
    * `INTEGRATIONS_TO_SPAWN_JSON` env var read by
-   * `runtime-pi/sidecar/server.ts`.
+   * `sandbox/sidecar/server.ts`.
    */
   integrations?: ReadonlyArray<IntegrationSpawnSpec>;
   /**
-   * P4 — connect-run mode (`runAt: "link"`). When set, the sidecar runs in
+   * Connect-run mode (`runAt: "link"`). When set, the sidecar runs in
    * "connect mode": it boots the SINGLE integration carried in `integrations`,
-   * runs its `login` MCP tool exactly once (`runConnectOnce`), emits the
-   * captured credential bundle on a sentinel stdout line, and exits — the
-   * agent-facing `/mcp` server is never started.
+   * runs its `login` MCP tool exactly once (`runConnectOnce`), and serves the
+   * sealed result on `GET /connect/result` — its `/mcp` surface is never
+   * started.
    *
-   * Serialised by the orchestrator as the `CONNECT_LOGIN_JSON` env var read by
-   * `runtime-pi/sidecar/server.ts`. The value is the same single
+   * Serialised by the sandbox backend as the `CONNECT_LOGIN_JSON` env var read by
+   * `sandbox/sidecar/server.ts`. The value is the same single
    * {@link IntegrationSpawnSpec} (with its `connectLogin` block) that
    * `integrations` carries; it is sensitive (the `connectLogin.inputs` plane
    * is the decrypted login secret) and never logged.
    */
   connectLoginSpec?: IntegrationSpawnSpec;
   /**
-   * P4 — connect-run result-channel key. Set only alongside
+   * Connect-run result-channel key. Set only alongside
    * {@link connectLoginSpec}. A base64-encoded 32-byte AES-256 key the
    * launcher generates per connect-run and hands the sidecar (as the
-   * `CONNECT_RESULT_KEY` env var) so the sidecar can encrypt the captured
-   * credential bundle before writing it to its `APPSTRATE_CONNECT_RESULT:`
-   * sentinel line. The sidecar's stdout is captured by the orchestrator (Docker
-   * logging driver → log collection in prod); encrypting the bundle keeps the
-   * plaintext credential off that surface. The launcher retains the key
-   * in-memory and decrypts the sentinel — the key itself is never serialized to
-   * the bundle, logged, or persisted. Same trust channel as `connectLoginSpec`
-   * (both ride sidecar-spawn env). Omitted for non-connect runs.
+   * `CONNECT_RESULT_KEY` env var) so the sidecar seals the captured
+   * credential bundle it serves on `GET /connect/result`. The launcher
+   * retains the key in-memory and opens the result — the key itself is never
+   * serialized to the bundle, logged, or persisted. Same trust channel as
+   * `connectLoginSpec` (both ride sidecar-spawn env). Omitted for non-connect
+   * runs.
    */
   connectResultKey?: string;
+  /**
+   * The run's workspace as the sidecar's gateway (`/workspace/*`) reaches it. Absent = the run has
+   * no workspace and every gateway route answers `409 no_workspace`. Serialised as
+   * {@link SIDECAR_WORKSPACE_ENV}.
+   */
+  workspace?: SidecarWorkspace;
+  /**
+   * The run size, applied to the runner of the one spec carrying `sized: true` and to no other.
+   * Absent = that runner keeps the default runner limits. Serialised as
+   * {@link SIDECAR_RUNNER_RESOURCES_ENV}.
+   */
+  runnerResources?: SidecarRunnerResources;
+  /**
+   * `"given"`: every spec's `namespace` is the slot the platform allocated, and the sidecar refuses
+   * a spec whose namespace `mcpNamespaceSlot` would change instead of re-slotting it. Absent: the
+   * sidecar allocates the slots itself. Serialised as {@link SIDECAR_NAMESPACES_ENV}.
+   */
+  namespaces?: "given";
+  /**
+   * The lifetime the platform gives this sidecar, in seconds from its boot. At that deadline the
+   * sidecar tears down what it started and exits, whether or not its platform is still alive.
+   * Absent = no deadline. Serialised as {@link SIDECAR_MAX_LIFETIME_ENV}.
+   */
+  maxLifetimeSeconds?: number;
 }
+
+/**
+ * Where the gateway reaches the run's workspace.
+ *
+ * - `docker-archive`: reads and writes through the engine's archive API
+ *   (`GET`/`PUT /containers/{id}/archive`) on `container`, a holder container that mounts only
+ *   `volume` at `root`; listings through the sidecar's read-only mount of the same volume
+ *   ({@link SIDECAR_WORKSPACE_PIN_PATH}). The holder is expected never to start, to mount nothing
+ *   but the volume, and to run with a read-only root filesystem. The engine resolves a symlink the
+ *   runner planted in the volume inside the volume: a read or a write through one never lands
+ *   outside the volume, possibly at another path of it, which the runner could have written anyway.
+ * - `local`: a directory of the sidecar's own filesystem (the process adapter and tests).
+ */
+export type SidecarWorkspace =
+  | { kind: "docker-archive"; container: string; volume: string; root: string }
+  | { kind: "local"; root: string };
+
+export const sidecarWorkspaceSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("docker-archive"),
+    container: z.string().min(1),
+    volume: z.string().min(1),
+    root: z.string().regex(/^\/[^\0]*$/),
+  }),
+  z.object({ kind: z.literal("local"), root: z.string().regex(/^\/[^\0]*$/) }),
+]) satisfies z.ZodType<SidecarWorkspace>;
+
+/** The run size the sized runner gets: memory in bytes, CPU in billionths of a CPU. */
+export interface SidecarRunnerResources {
+  memoryBytes: number;
+  nanoCpus: number;
+}
+
+export const sidecarRunnerResourcesSchema = z.object({
+  memoryBytes: z.number().int().positive(),
+  nanoCpus: z.number().int().positive(),
+}) satisfies z.ZodType<SidecarRunnerResources>;
+
+/** Env var carrying {@link SidecarLaunchSpec.workspace} as JSON. */
+export const SIDECAR_WORKSPACE_ENV = "SIDECAR_WORKSPACE_JSON";
+/** Env var carrying {@link SidecarLaunchSpec.runnerResources} as JSON. */
+export const SIDECAR_RUNNER_RESOURCES_ENV = "SIDECAR_RUNNER_RESOURCES_JSON";
+/** Env var carrying {@link SidecarLaunchSpec.namespaces}. */
+export const SIDECAR_NAMESPACES_ENV = "SIDECAR_NAMESPACES";
+/** Env var carrying {@link SidecarLaunchSpec.maxLifetimeSeconds}, a positive whole number. */
+export const SIDECAR_MAX_LIFETIME_ENV = "SIDECAR_MAX_LIFETIME_SECONDS";
+
+/** Bounds of the workspace gateway, the same on every backend. */
+export const WORKSPACE_GATEWAY_LIMITS = {
+  /** Largest file `GET`/`PUT /workspace/file` moves, in bytes (`413` past it). */
+  fileMaxBytes: 64 * 1024 * 1024,
+  /** Longest path the gateway accepts, in UTF-8 bytes. */
+  pathMaxBytes: 1024,
+  /** Longest single path segment, in UTF-8 bytes (`NAME_MAX`). */
+  segmentMaxBytes: 255,
+  /** Deepest path the gateway accepts, and the deepest a recursive listing descends. */
+  maxDepth: 32,
+  /** Most entries one listing returns; past it the listing stops and says it was truncated. */
+  listMaxEntries: 10_000,
+  /**
+   * Most bytes one listing's entries serialise to; past it the listing stops and says it was
+   * truncated. 10 000 entries of the longest path fit in it, unless their names are made of
+   * characters JSON escapes.
+   */
+  listMaxBytes: 12 * 1024 * 1024,
+  /**
+   * Longest one listing runs, in milliseconds; past it the listing stops and says it was
+   * truncated. A listing reads names and sizes only (10 000 entries take tens of milliseconds), so
+   * the bound is reached only on a slow disk or a directory tree built to be slow to walk.
+   */
+  listMaxMillis: 5_000,
+  /**
+   * Most listings in flight at once; past it `503 workspace_busy` with `Retry-After`. Their own
+   * gate, apart from the transfers': a listing holds no file bytes, and a client listing while two
+   * files move is not kept waiting on them.
+   */
+  listsMax: 2,
+  /**
+   * Most file reads and writes in flight at once; past it `503 workspace_busy` with `Retry-After`.
+   * Each holds a few chunks of the file in the sidecar, and the sidecar runs in 256 MiB.
+   */
+  transfersMax: 2,
+} as const;
+
+/**
+ * The container name of run `runId`'s sidecar, which is also how a platform running in a container
+ * reaches its control port on their shared network (`http://<name>:8080`).
+ */
+export function sidecarContainerName(runId: string): string {
+  return `appstrate-sidecar-${runId}`;
+}
+
+/**
+ * The user every runner image runs as (`USER runner:runner`). What the sidecar hands a runner, and
+ * what the workspace gateway creates, is owned by it, so the model's tools can change and delete it.
+ */
+export const RUNNER_USER = { uid: 1001, gid: 1001 } as const;
+
+/**
+ * Where a sandbox's sidecar container has its workspace volume mounted read-only: it keeps a
+ * memory-backed volume mounted for the sandbox's life, and the workspace gateway lists through it
+ * (`docker-archive`): names, types and sizes, read one directory at a time without following a
+ * symlink and without opening anything but a directory. Reads and writes go through the engine's
+ * archive API on the holder, never through it.
+ */
+export const SIDECAR_WORKSPACE_PIN_PATH = "/.appstrate-workspace-pin";
+
+/** A byte count on the wire: a whole number JSON carries exactly. */
+const byteCountSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+
+/**
+ * One entry of `GET /workspace/list`: `path` relative to the workspace root, `/`-separated;
+ * `size` in bytes for a file, 0 for a directory.
+ */
+export const workspaceListEntrySchema = z.strictObject({
+  path: z.string().min(1).max(WORKSPACE_GATEWAY_LIMITS.pathMaxBytes),
+  type: z.enum(["file", "dir"]),
+  size: byteCountSchema,
+});
+export type WorkspaceListEntry = z.infer<typeof workspaceListEntrySchema>;
+
+/**
+ * Body of `GET /workspace/list`, bounded as the gateway bounds it. `truncated` is set when a bound
+ * stopped the listing.
+ */
+export const workspaceListResponseSchema = z.strictObject({
+  entries: z.array(workspaceListEntrySchema).max(WORKSPACE_GATEWAY_LIMITS.listMaxEntries),
+  truncated: z.literal(true).optional(),
+});
+export type WorkspaceListResponse = z.infer<typeof workspaceListResponseSchema>;
+
+/** Body of `PUT /workspace/file`: the bytes stored. */
+export const workspaceWriteResponseSchema = z.strictObject({ size: byteCountSchema });
+export type WorkspaceWriteResponse = z.infer<typeof workspaceWriteResponseSchema>;
+
+/** The `error` codes of the workspace gateway's failure answers. */
+export const WORKSPACE_GATEWAY_ERROR_CODES = [
+  "no_workspace",
+  "invalid_path",
+  "invalid_query",
+  "length_required",
+  "workspace_busy",
+  "not_found",
+  "not_a_file",
+  "not_a_directory",
+  "refused",
+  "conflict",
+  "too_large",
+  "workspace_full",
+  "incomplete_body",
+  "backend_error",
+] as const;
+export type WorkspaceGatewayErrorCode = (typeof WORKSPACE_GATEWAY_ERROR_CODES)[number];
+
+/**
+ * Body of a workspace gateway failure (any status but `416`, which carries no body): its code,
+ * and for some a message of the gateway's own words.
+ */
+export const workspaceGatewayFailureSchema = z.strictObject({
+  error: z.enum(WORKSPACE_GATEWAY_ERROR_CODES),
+  message: z.string().max(4096).optional(),
+});
+export type WorkspaceGatewayFailure = z.infer<typeof workspaceGatewayFailureSchema>;
+
+/** States an integration goes through on `GET /integrations`. */
+export const SIDECAR_INTEGRATION_STATES = ["starting", "ready", "failed"] as const;
+export type SidecarIntegrationState = (typeof SIDECAR_INTEGRATION_STATES)[number];
+
+/**
+ * One spec of `GET /integrations`. `tools` (ready only) are the descriptors the sidecar exposes
+ * under its namespace, each with the fingerprint of the RAW definition its server listed
+ * (`toolDefinitionFingerprint`, `@appstrate/mcp-transport`), the one the platform's tool catalog
+ * approves.
+ */
+export interface SidecarIntegrationReport {
+  integration_id: string;
+  namespace: string;
+  connection_label?: string;
+  state: SidecarIntegrationState;
+  error?: string;
+  tools?: Array<{ descriptor: Record<string, unknown> & { name: string }; fingerprint: string }>;
+  unavailable_tools?: UnavailableTool[];
+}
+
+/** Body of `GET /integrations?wait_ms=`. */
+export interface SidecarIntegrationsReport {
+  integrations: SidecarIntegrationReport[];
+}
+
+/** Longest `wait_ms` the sidecar's long-poll routes honour. */
+export const SIDECAR_LONG_POLL_MAX_MS = 30_000;
+
+/** Body of `GET /connect/result?wait_ms=`: the sealed bundle, or the scrubbed failure. */
+export type SidecarConnectResult = { sealed: string } | { error: string };
+
+export const sidecarConnectResultSchema = z.union([
+  z.object({ sealed: z.string().min(1) }).strict(),
+  z.object({ error: z.string() }).strict(),
+]) satisfies z.ZodType<SidecarConnectResult>;
 
 /**
  * Per-connection spec consumed by the sidecar. The platform launcher
@@ -322,7 +525,7 @@ export interface IntegrationSpawnSpec {
       /**
        * Remote MCP endpoint URL. Required when
        * {@link IntegrationSpawnSpec.sourceKind} is `"remote"`, unless the
-       * integration is bound to the runtime ({@link platformEndpoint}). The sidecar
+       * integration is bound to the runtime ({@link platformEndpoint}). The run
        * opens a Streamable HTTP MCP client against this URL instead of
        * spawning a runner. Mutually exclusive with `entry_point` (enforced
        * by `integrationManifestSchema`).
@@ -331,8 +534,7 @@ export interface IntegrationSpawnSpec {
       /**
        * Set for an integration bound to the runtime that executes the run
        * (`isRuntimeBoundIntegration`, `@appstrate/core/integration`), in place
-       * of {@link url}: the sidecar opens the platform's run MCP server
-       * (`{platformApiUrl}/internal/mcp`) and authenticates with the run token.
+       * of {@link url}: the platform serves its tools to the run in-process.
        */
       platformEndpoint?: true;
       /**
@@ -528,20 +730,33 @@ export interface IntegrationSpawnSpec {
     /** `"rw"` allows writes; `"ro"` is the least-privilege default. */
     readonly access: "ro" | "rw";
   };
+  /**
+   * `"proxy"`: the runner's outbound traffic goes through a forward proxy of its own on the
+   * sidecar (private ranges, link-local and metadata addresses refused, the platform API not
+   * exempt), chained to `SidecarLaunchSpec.proxyUrl` when set. From the manifest's
+   * `_meta["dev.appstrate/runner"].network` (`requestsProxyNetwork`), which only a system package
+   * may carry. Absent: the runner's egress is whatever `egress` / `httpDeliveryAuths` give it.
+   */
+  network?: "proxy";
+  /**
+   * The runner is the run's machine (`declaresSizedRunner`): it gets
+   * `SidecarLaunchSpec.runnerResources`, and when it also mounts the workspace, the workspace is
+   * its working directory.
+   */
+  sized?: true;
 }
 
-/** Bounds of the tools-observed report body: the sidecar caps to them, the platform refuses past them. */
+/**
+ * Bounds of one integration's tools in the sidecar's readiness report (`GET /integrations`): at
+ * most this many, their descriptors and fingerprints serialised within this many bytes. The
+ * sidecar reports a tool past them as unavailable (`listing_too_large`); the platform refuses an
+ * answer larger than they allow.
+ */
 export const OBSERVED_TOOLS_MAX_COUNT = 500;
 export const OBSERVED_TOOLS_MAX_BYTES = 1024 * 1024;
 
 /** The name of an observed tool: bounded (MCP's own 128-character limit), non-empty. */
 export const observedToolNameSchema = z.string().min(1).max(128);
-
-/** One raw MCP descriptor as the platform can fingerprint it. */
-export const observedToolSchema = z.looseObject({
-  name: observedToolNameSchema,
-  inputSchema: z.looseObject({ type: z.literal("object") }),
-});
 
 const strings = z.record(z.string(), z.string());
 const uris = z.array(z.string());
@@ -631,39 +846,22 @@ export const integrationSpawnSpecSchema = z.object({
     })
     .optional(),
   workspaceMount: z.object({ mount: z.string(), access: z.enum(["ro", "rw"]) }).optional(),
+  network: z.literal("proxy").optional(),
+  sized: z.literal(true).optional(),
 }) satisfies z.ZodType<IntegrationSpawnSpec>;
 
 export const integrationSpawnSpecsSchema = z.array(integrationSpawnSpecSchema);
 
 /**
- * Discriminated union covering the two LLM auth modes the sidecar can serve:
- *
- *   - `oauth`: the no-forging OAuth path for subscription runs. The in-container
- *     Pi engine (`pi-ai`) emits the provider's own subscription request shape
- *     from its OAuth-shaped placeholder token; the sidecar fetches a fresh
- *     access token from the platform (`GET /internal/oauth-token/:credentialId`)
- *     and swaps the request bearer for it verbatim — no identity headers, no
- *     body transforms. There is deliberately no fingerprint-forging mode: the
- *     platform itself never synthesises a provider fingerprint.
- *   - `platform`: the upstream is the platform's metered LLM proxy, which holds
- *     the credential; the sidecar's run token authorises the run's inference.
- *
- * The model-alias swap ({@link ModelSwap}) exists on the `platform` mode only.
- * Aliases are rejected for oauth-subscription providers (at alias creation and
- * again at run launch) so the oauth path stays a pure bearer-swap.
- */
-export type LlmProxyConfig = LlmProxyOauthConfig | LlmProxyPlatformConfig;
-
-/**
  * Canonical wire-format identifier for every LLM model provider Appstrate
- * proxies to. Lives here (in core) so that the sidecar runtime, the
- * platform's model-provider registry, and the OAuth token cache all reference
- * a single source of truth — drift between the three makes 401s
- * surface as "unknown apiShape" rather than a real auth failure.
+ * proxies to. Lives here (in core) so that the platform's LLM proxy, its
+ * model-provider registry, and the run loop all reference a single source of
+ * truth — drift between them makes 401s surface as "unknown apiShape" rather
+ * than a real auth failure.
  *
  * `pi-messages` is pi-ai's own vendor-neutral protocol rather than a vendor's:
- * an aliased run's container speaks it, so no vendor-shaped request or response
- * crosses into the container. See `docs/architecture/MODEL_ALIASES.md`.
+ * an aliased run's loop speaks it, so no vendor-shaped request or response
+ * reaches it. See `docs/architecture/MODEL_ALIASES.md`.
  */
 export const MODEL_API_SHAPES = [
   "pi-messages",
@@ -675,15 +873,8 @@ export const MODEL_API_SHAPES = [
 ] as const;
 
 /**
- * The runtime array above is the single source; the type is derived from it.
- *
- * This used to be a bare type union, which left consumers needing a runtime
- * list to hand-mirror it. `runtime-pi/env.ts` did, guarded by
- * `satisfies readonly ModelApiShape[]` — but `satisfies` only proves each
- * listed member is valid, never that the list is COMPLETE. Adding a shape here
- * and wiring the platform to emit it therefore typechecked green everywhere
- * and then failed every run at container boot with `MODEL_API: unknown api`.
- * Deriving the type from the array removes the mirror instead of policing it.
+ * The runtime array above is the single source; the type is derived from it,
+ * so a consumer needing the list reads the array rather than mirroring the type.
  */
 export type ModelApiShape = (typeof MODEL_API_SHAPES)[number];
 
@@ -715,50 +906,49 @@ export function isPiModelDialect(value: unknown): value is PiModelDialect {
 
 /**
  * Model-alias swap (LLM-gateway alias pattern). Present only for model aliases.
- * The agent container is handed the public `alias` as its `MODEL_ID`, so every
- * inference request arrives with `model: <alias>`. The sidecar rewrites it to
- * `<real>` before forwarding upstream, and rewrites the upstream's echoed
- * `model: <real>` back to `<alias>` on the way out — including each streaming
- * chunk. The agent therefore only ever sees the alias; the real backing id
- * stays inside the sidecar (and the platform's private usage ledger).
+ * The run's loop is handed the public `alias` as its model id, so every
+ * inference request arrives at the platform's LLM proxy with `model: <alias>`.
+ * The proxy rewrites it to `<real>` before forwarding upstream, and rewrites
+ * the upstream's echoed `model: <real>` back to `<alias>` on the way out —
+ * including each streaming chunk. The model therefore only ever sees the
+ * alias; the real backing id stays in the proxy (and the platform's private
+ * usage ledger).
  *
  * Matching is by exact value at the known JSON locations (top-level `model`,
  * and `message.model` for Anthropic `message_start`), never a blind string
  * replace — so a model id mentioned inside generated content is never clobbered.
  */
 export interface ModelSwap {
-  /** Public alias id the agent sends (its `MODEL_ID`). */
+  /** Public alias id the run's loop sends. */
   alias: string;
   /** Real upstream model id forwarded to the provider. */
   real: string;
   /**
    * Protocol the CLIENT of this boundary speaks (`pi-messages` for an aliased
-   * run's container). Never inferred from {@link backingApiShape}.
+   * run's loop). Never inferred from {@link backingApiShape}.
    */
   clientApiShape: ModelApiShape;
-  /* The sidecar's inbound allowlist keys on THIS field; keying it on
-     `backingApiShape` would refuse every aliased call. */
   /**
    * Protocol this boundary speaks UPSTREAM; differs from {@link clientApiShape}
-   * when it terminates and re-originates. Never reaches the agent container.
+   * when it terminates and re-originates. Never reaches the run's loop.
    */
   backingApiShape: ModelApiShape;
   /**
-   * Catalog the sidecar rebuilds the real pi-ai `Model` record from. Required
-   * exactly when `clientApiShape !== backingApiShape`; enforced at sidecar boot.
+   * Catalog the real pi-ai `Model` record is rebuilt from. Required exactly
+   * when `clientApiShape !== backingApiShape`.
    */
   backing?: ModelSwapBacking;
 }
 
 /**
- * Backing model catalog, private to the platform↔sidecar channel and never
- * emitted into the agent container — only what a pi-ai `Model` record needs.
+ * Backing model catalog, private to the platform and never handed to the
+ * run's loop — only what a pi-ai `Model` record needs.
  */
 export interface ModelSwapBacking {
   /**
    * Pi provider key of the real vendor, or `null` for a gateway Pi keeps no
-   * record of. Names the provider the sidecar re-originates through; the
-   * container never sees it.
+   * record of. Names the provider the request is re-originated through; the
+   * run's loop never sees it.
    */
   providerId: string | null;
   /** The backing's Pi dialect; `null` when Pi keeps no record of it. */
@@ -769,87 +959,26 @@ export interface ModelSwapBacking {
   input: ReadonlyArray<string>;
 }
 
-/** Platform mode — see {@link LlmProxyConfig}. No provider credential. */
-export interface LlmProxyPlatformConfig {
-  authMode: "platform";
-  /** Protocol of the run's model — selects the proxy route. */
-  apiShape: ModelApiShape;
-  /** The model's own endpoint, never dialed: pi-ai derives vendor dialect from it. */
-  baseUrl: string;
-  /** Set for model aliases — rewrite `model` alias↔real in req/resp. See {@link ModelSwap}. */
-  modelSwap?: ModelSwap;
-}
-
-/**
- * OAuth mode — the no-forging path for oauth-subscription runs. The in-container
- * Pi engine (`pi-ai`) emits the provider's own subscription request shape from
- * the OAuth-shaped placeholder token it was given (headers, beta flags,
- * user-agent — request-shape fidelity is delegated to Pi).
- *
- * The sidecar forges nothing. It only resolves a fresh access token from the
- * platform and swaps the request bearer for it verbatim (`applyOauthBearerSwap`)
- * — every other header and the body pass through untouched. There is no forging
- * fallback: the platform itself never synthesises a provider fingerprint. There
- * is also no `modelSwap`: model aliases are rejected for oauth-subscription
- * providers, so this mode never rewrites the body.
- */
-export interface LlmProxyOauthConfig {
-  authMode: "oauth";
-  /** Fallback base URL — the sidecar prefers `baseUrl` returned by the platform's token endpoint. */
-  baseUrl: string;
-  /** ID of the `model_provider_credentials` row backing this OAuth connection. */
-  credentialId: string;
-}
-
-/**
- * Wire-format response from the platform's `GET /internal/oauth-token/:credentialId`
- * (and `POST .../refresh`) endpoint. Carries only the fields that change per
- * refresh — provider invariants (baseUrl, providerId) live in
- * {@link LlmProxyOauthConfig}, which the sidecar already received at boot.
- * Snake_case at the JSON boundary (RFC 6749 `access_token`); `expiresAt` is a
- * universal-carve-out name. Both sides map it to their own camelCase TS type.
- */
-export interface OAuthTokenResponse {
-  access_token: string;
-  /** Epoch milliseconds. `null` when expiry is unknown — sidecar treats this as "always refresh". */
-  expiresAt: number | null;
-  /**
-   * Abstract account/tenant identifier surfaced by the integration's
-   * `extractTokenIdentity` hook (used at connect time for required-claim
-   * validation). Omitted — never `null` — when the provider surfaced none.
-   * Not forwarded as an upstream header by the platform.
-   */
-  account_id?: string;
-}
-
 /**
  * Refresh lead time (epoch-ms): proactively refresh an OAuth access token when
- * its remaining lifetime drops below this threshold. Both the platform's
- * `resolveOAuthTokenForSidecar` and the sidecar's `OAuthTokenCache` honor this
- * value — keeping them in sync is critical: if the sidecar caches a token as
- * "fresh" while the platform considers it stale, the agent path 401s exactly
- * when the token expires.
+ * its remaining lifetime drops below this threshold. Every reader of a stored
+ * OAuth token honours this one value (model-provider and integration token
+ * resolvers, the refresh sweep), so none of them hands out a token another
+ * considers stale.
  */
 export const OAUTH_REFRESH_LEAD_MS = 5 * 60_000;
 
 /**
- * How long a subscription token read from the platform is reused before it is read again, by the
- * sidecar's `OAuthTokenCache` and the platform's own run loop alike. A token another run or the
- * chat rotated reaches every holder within this interval, so none of them answers the provider's
- * 401 for it with a refresh that spends the rotated refresh token.
- */
-export const OAUTH_TOKEN_REREAD_MS = 30_000;
-
-/**
- * How long a run's remote integration may take to connect and list its tools, whichever process
- * hosts the run's loop: the sidecar beside a container, or the platform itself.
+ * How long a run's remote integration may take to connect and list its tools. The platform's run
+ * loop connects it; a sidecar serves local integrations only.
  */
 export const REMOTE_INTEGRATION_CONNECT_DEADLINE_MS = 30_000;
 
 /**
- * Whether a failure of the platform's OAuth token endpoint (`/internal/oauth-token/…`) is final:
- * the credential is dead and needs reconnecting (410). Any other failure only means no token
- * could be had now; the credential stays usable and the model call may be retried.
+ * Whether a failure to resolve a run's OAuth model token (`resolveRunOAuthToken`, the platform's
+ * `services/model-providers/token-resolver.ts`) is final: the credential is dead and needs
+ * reconnecting (410). Any other failure only means no token could be had now; the credential
+ * stays usable and the model call may be retried.
  */
 export function isDeadOAuthCredentialStatus(status: number): boolean {
   return status === 410;
@@ -888,22 +1017,20 @@ export type CredentialDeathCause = (typeof CREDENTIAL_DEATH_CAUSES)[number];
  * the person logging in: an `isError: true` CallToolResult from the
  * integration's own login tool ("wrong password", "MFA required", "captcha").
  *
- * Shared for the same reason as `OAUTH_REFRESH_LEAD_MS` above — the producer
- * (`runtime-pi/sidecar/connect-login.ts`) and the consumer
- * (`apps/api/src/services/connect/connect-run-launcher.ts`) sit on opposite
- * sides of the container boundary and must agree exactly. Unlike the
- * `APPSTRATE_CONNECT_RESULT:` / `APPSTRATE_CONNECT_ERROR:` sentinels, a
- * mismatch here fails SILENTLY: the launcher stops recognising the marker, and
+ * Shared because the producer (`sandbox/sidecar/connect-login.ts`) and the
+ * consumer (`apps/api/src/services/connect/connect-run-launcher.ts`) sit on
+ * opposite sides of the sandbox boundary and must agree exactly. A mismatch
+ * here fails SILENTLY: the launcher stops recognising the marker, and
  * every login rejection degrades back to the opaque `500` it exists to replace,
  * with nothing in the logs saying a string drifted.
  */
 export const CONNECT_LOGIN_TOOL_ERROR_PREFIX = "connect-login: login tool reported an error";
 
 /**
- * One ordered, human-readable line in the integration boot trail. The sidecar
- * (which owns the per-phase timings) formats the message; the agent relays it
- * verbatim into the run-event pipeline as an `appstrate.progress` breadcrumb so
- * it lands in `run_logs` for dashboard observability. `data` carries the same
+ * One ordered, human-readable line in the integration boot trail. Whoever boots
+ * the integrations (and so owns the per-phase timings) formats the message,
+ * meant for the run-event pipeline as an `appstrate.progress` breadcrumb so it
+ * lands in `run_logs` for dashboard observability. `data` carries the same
  * facts in structured form for machine consumers.
  */
 export interface IntegrationBootBreadcrumb {
@@ -915,13 +1042,18 @@ export interface IntegrationBootBreadcrumb {
   data?: Record<string, unknown>;
 }
 
-/** Why a tool the agent selected is not callable in this run. */
+/**
+ * Why a tool the agent selected is not callable in this run. `listing_too_large`: its server
+ * listed more tools, or larger descriptors, than one integration's readiness report carries
+ * ({@link OBSERVED_TOOLS_MAX_COUNT}, {@link OBSERVED_TOOLS_MAX_BYTES}).
+ */
 export const UNAVAILABLE_TOOL_REASONS = [
   "not_listed",
   "hidden_tools",
   "blocked_in_space",
   "definition_not_approved",
   "name_collision",
+  "listing_too_large",
 ] as const;
 export type UnavailableToolReason = (typeof UNAVAILABLE_TOOL_REASONS)[number];
 /** A selected tool this run cannot call, with the reason. */
@@ -930,15 +1062,36 @@ export interface UnavailableTool {
   reason: UnavailableToolReason;
 }
 
+/** Decoder of `GET /integrations` for the platform side. */
+export const sidecarIntegrationsReportSchema = z.object({
+  integrations: z.array(
+    z.object({
+      integration_id: z.string(),
+      namespace: z.string(),
+      connection_label: z.string().optional(),
+      state: z.enum(SIDECAR_INTEGRATION_STATES),
+      error: z.string().optional(),
+      tools: z
+        .array(
+          z.object({
+            descriptor: z.looseObject({ name: z.string() }),
+            fingerprint: toolFingerprintSchema,
+          }),
+        )
+        .optional(),
+      unavailable_tools: z
+        .array(z.object({ name: z.string(), reason: z.enum(UNAVAILABLE_TOOL_REASONS) }))
+        .optional(),
+    }),
+  ),
+}) satisfies z.ZodType<SidecarIntegrationsReport>;
+
 /**
- * Result of the sidecar's integration boot pass, fetched by the agent from
- * `GET /integrations/boot-report` after the MCP handshake. The agent emits the
- * {@link IntegrationBootBreadcrumb}s for observability and, when `ok` is false,
- * fails the run — the platform principle "an integration that didn't launch as
- * declared aborts the run, every tier".
+ * Result of an integration boot pass: what spawned, what failed, and the
+ * {@link IntegrationBootBreadcrumb}s of its phases.
  */
 export interface IntegrationBootReport {
-  /** False when any declared integration failed to boot — the agent aborts the run. */
+  /** False when any declared integration failed to boot. */
   ok: boolean;
   /** Count of spawn specs in `INTEGRATIONS_TO_SPAWN_JSON` — one per bound connection. */
   declaredConnections: number;
@@ -1053,27 +1206,3 @@ export type IntegrationCallRecord = z.infer<typeof integrationCallRecordSchema>;
 export const integrationCallsBodySchema = z.strictObject({
   calls: z.array(integrationCallRecordSchema).min(1).max(INTEGRATION_CALLS_MAX_PER_BATCH),
 });
-
-/** Body of `POST /internal/integration-credentials/:scope/:name/tools-observed`. */
-export const toolsObservedSchema = z
-  .strictObject({
-    /**
-     * The descriptors as the server returned them, each judged on its own: a malformed one is
-     * dropped (the listing counts as truncated) and never refuses the report, which also carries the
-     * run's unavailable tools. The platform fingerprints the rest itself. Absent for a local
-     * integration, whose server's catalog is no listing of a remote one: only `unavailable` counts.
-     */
-    tools: z.array(z.unknown()).max(OBSERVED_TOOLS_MAX_COUNT).optional(),
-    /** Whether the listing was cut short; meaningful only with `tools`. */
-    truncated: z.boolean().optional(),
-    unavailable: z
-      .array(
-        z.strictObject({ name: observedToolNameSchema, reason: z.enum(UNAVAILABLE_TOOL_REASONS) }),
-      )
-      .max(OBSERVED_TOOLS_MAX_COUNT),
-  })
-  .refine((body) => (body.tools === undefined) === (body.truncated === undefined), {
-    message: "`truncated` qualifies `tools`: send both or neither",
-    path: ["truncated"],
-  });
-export type ToolsObservedBody = z.infer<typeof toolsObservedSchema>;

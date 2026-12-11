@@ -35,7 +35,7 @@ describe("listLlmUsage — private ledger never leaks the alias backing", () => 
     });
 
     // A proxy row carrying the public alias in `model` and the hidden backing
-    // in `real_model` — exactly the shape the sidecar/proxy writes for an alias.
+    // in `real_model` — exactly the shape the proxy writes for an alias.
     await db.insert(llmUsage).values({
       source: "proxy",
       orgId: ctx.orgId,

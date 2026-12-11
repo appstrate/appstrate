@@ -62,6 +62,7 @@ import { sharedInSpace, usableInSpace, type ConnectionCaller } from "./connectio
 import {
   additionsOpen,
   resolveConnectionsForRun,
+  sandboxMissingFor,
   translateResolutionError,
   requirementOf,
   rankByLeastPrivilege,
@@ -78,6 +79,7 @@ import type {
 } from "@appstrate/core/integration";
 import type { IntegrationManifestCache } from "./integration-service.ts";
 import { userConnectionsBlockedBy } from "./package-settings.ts";
+import { SANDBOX_BACKEND_MISSING_DETAIL } from "./orchestrator/sandbox-backends.ts";
 import { pinLayer, removeNamingLayer, withinFloor } from "./schedules-named-by-layer.ts";
 
 // Canonical wire shapes live in @appstrate/shared-types so the frontend
@@ -1109,6 +1111,16 @@ export async function resolveAgentConnectionReadiness(args: {
       message: `Agent '${agent.id}' is not active in this space.`,
     };
     errors.unshift(notActive);
+  }
+  // The launch's sandbox verdict, on the set the run cascade carries (`run-pipeline.ts`).
+  if (await sandboxMissingFor(agentManifest, runResolution, manifestCache)) {
+    const missing: ValidationFieldError & { code: ReadinessErrorCode } = {
+      field: "sandbox",
+      code: "sandbox_backend_missing",
+      title: "Sandbox Backend Missing",
+      message: SANDBOX_BACKEND_MISSING_DETAIL,
+    };
+    errors.push(missing);
   }
 
   return {

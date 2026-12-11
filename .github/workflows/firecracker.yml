@@ -1,16 +1,19 @@
 name: Firecracker smoke
 
-# End-to-end smoke of the Firecracker orchestrator (RUN_ADAPTER=firecracker):
-# builds the guest kernel/rootfs artifacts, runs the focused unit tests, then
-# boots a REAL microVM through the orchestrator (apps/api/src/modules/firecracker/scripts/dev/).
-# GitHub's Linux runners expose KVM, so this runs on ubuntu-latest.
+# End-to-end smoke of the `firecracker` sandbox backend
+# (SANDBOX_ADAPTER=firecracker): builds the guest kernel/rootfs artifacts,
+# runs the focused unit tests, then starts a REAL sandbox microVM through the
+# engine and calls one integration tool through the daemon's control relay
+# (apps/api/src/modules/firecracker/scripts/dev/). GitHub's Linux runners
+# expose KVM, so this runs on ubuntu-latest.
 #
 # This list tracks the runtime-relevant source and manifest inputs consumed by
-# runtime-pi/Dockerfile, runtime-pi/sidecar/Dockerfile, and Dockerfile.rootfs,
-# plus the two shared orchestrator helpers imported by the Firecracker engine.
-# The runtime Dockerfiles copy every workspace manifest so Bun can walk the
-# lockfile, but their filtered build graphs depend on the manifests listed
-# below; dependency-resolution changes are covered by bun.lock. Unrelated
+# sandbox/runners/pi/Dockerfile (the image the rootfs is built on),
+# sandbox/sidecar/Dockerfile and Dockerfile.rootfs, plus the shared
+# orchestrator helpers imported by the Firecracker engine. The sidecar
+# Dockerfile copies every workspace manifest so Bun can walk the lockfile, but
+# its filtered build graph depends on the manifests listed below;
+# dependency-resolution changes are covered by bun.lock. Unrelated
 # platform/test changes belong to the generic check/test workflows and must not
 # pay for a microVM boot.
 
@@ -21,6 +24,7 @@ on:
       - "apps/api/src/modules/firecracker/**"
       - "apps/api/src/services/orchestrator/sidecar-env.ts"
       - "apps/api/src/services/orchestrator/subprocess-util.ts"
+      - "apps/api/src/services/orchestrator/constants.ts"
       - "apps/api/package.json"
       - "packages/afps-runtime/src/**"
       - "packages/afps-runtime/package.json"
@@ -34,13 +38,10 @@ on:
       - "packages/mcp-transport/package.json"
       - "packages/runner-pi/src/**"
       - "packages/runner-pi/package.json"
-      - "runtime-pi/*.ts"
-      - "runtime-pi/mcp/**"
-      - "runtime-pi/package.json"
-      - "runtime-pi/Dockerfile"
-      - "runtime-pi/sidecar/*.ts"
-      - "runtime-pi/sidecar/package.json"
-      - "runtime-pi/sidecar/Dockerfile"
+      - "sandbox/runners/pi/Dockerfile"
+      - "sandbox/sidecar/*.ts"
+      - "sandbox/sidecar/package.json"
+      - "sandbox/sidecar/Dockerfile"
       - ".dockerignore"
       - "bun.lock"
       - "bunfig.toml"
@@ -53,6 +54,7 @@ on:
       - "apps/api/src/modules/firecracker/**"
       - "apps/api/src/services/orchestrator/sidecar-env.ts"
       - "apps/api/src/services/orchestrator/subprocess-util.ts"
+      - "apps/api/src/services/orchestrator/constants.ts"
       - "apps/api/package.json"
       - "packages/afps-runtime/src/**"
       - "packages/afps-runtime/package.json"
@@ -66,13 +68,10 @@ on:
       - "packages/mcp-transport/package.json"
       - "packages/runner-pi/src/**"
       - "packages/runner-pi/package.json"
-      - "runtime-pi/*.ts"
-      - "runtime-pi/mcp/**"
-      - "runtime-pi/package.json"
-      - "runtime-pi/Dockerfile"
-      - "runtime-pi/sidecar/*.ts"
-      - "runtime-pi/sidecar/package.json"
-      - "runtime-pi/sidecar/Dockerfile"
+      - "sandbox/runners/pi/Dockerfile"
+      - "sandbox/sidecar/*.ts"
+      - "sandbox/sidecar/package.json"
+      - "sandbox/sidecar/Dockerfile"
       - ".dockerignore"
       - "bun.lock"
       - "bunfig.toml"
@@ -142,7 +141,7 @@ jobs:
           tar -xzf /tmp/firecracker.tgz -C /tmp
           sudo install -m 0755 "/tmp/release-${FC_VERSION}-${ARCH}/firecracker-${FC_VERSION}-${ARCH}" /usr/local/bin/firecracker
           # The jailer ships in the SAME verified tarball — the smoke boots
-          # jailed VMMs (FIRECRACKER_JAILER=on is the orchestrator default).
+          # jailed VMMs (FIRECRACKER_JAILER=on is the engine default).
           sudo install -m 0755 "/tmp/release-${FC_VERSION}-${ARCH}/jailer-${FC_VERSION}-${ARCH}" /usr/local/bin/jailer
           # The jailer input trust-chain check (initializeJailer →
           # assertTrustedPathChain) walks EVERY parent of the binary up to `/`
@@ -173,7 +172,7 @@ jobs:
             done
           done
           # Assert the invariant HERE. The guard runs ~90s into the smoke,
-          # inside the orchestrator, so an unmet precondition surfaced there
+          # inside the engine, so an unmet precondition surfaced there
           # reads as a product failure; surfaced here it reads as what it is.
           # `/` is asserted but never chown'd — if the root inode itself is
           # wrong, failing loudly is the only correct move.
@@ -220,14 +219,14 @@ jobs:
           key: fc-kernel-${{ runner.arch }}-${{ hashFiles('apps/api/src/modules/firecracker/scripts/build-kernel.sh') }}
 
       - name: Run smoke suite
-        # No platform secrets: the FirecrackerOrchestrator is decoupled from
+        # No platform secrets: the Firecracker engine is decoupled from
         # @appstrate/env — the smoke harness drives it with FIRECRACKER_*
         # alone (same posture as the appstrate-runner daemon).
         env:
           # The GH workspace path is too deep for the jailed VMM's AF_UNIX
           # API socket (<data>/../jail/<vmm>/<jailId>/root/run/… blows the
-          # ~108-byte sun_path cap — computeJailPaths refuses at boundary
-          # creation), and /tmp is out too (world-writable 1777 — the jailer
+          # ~108-byte sun_path cap — computeJailPaths refuses at sandbox
+          # start), and /tmp is out too (world-writable 1777 — the jailer
           # input trust-chain check refuses sticky dirs by design). Use
           # /var/lib/fc: short, a root-owned 0755 chain (created below, the
           # same posture as the production /var/lib/appstrate-runner), and on

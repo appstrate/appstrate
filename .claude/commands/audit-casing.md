@@ -134,7 +134,7 @@ The sub-agents are **read-only**. They never modify files. After consolidation, 
 
 ### Exhaustivity guarantees
 
-- **Every** TS/TSX file under `apps/`, `packages/`, `runtime-pi/`, `e2e/` is in scope
+- **Every** TS/TSX file under `apps/`, `packages/`, `sandbox/`, `e2e/` is in scope
 - **Every** JSON file matching `manifest.json` is verified
 - **Every** Drizzle pgTable in `packages/db/src/schema/` and `packages/module-billing/drizzle/schema.ts` is read
 - **Every** OpenAPI component and path in `apps/api/src/openapi/`, `apps/api/src/modules/*/openapi*` and `packages/module-*/src/openapi.ts` is verified
@@ -315,7 +315,7 @@ For each carve-out:
 4m. Audit log: every `before`/`after` typed `AuditPayload`; no cast hiding a snake_case key
 4n. Headless-platform fields: the listed names only; every list goes through `listResponse`
 4o. Chat metadata camelCase: `appstrate.turn` and tool-part `providerMetadata.appstrate` (`lookup`, `spaceId`, `durationMs`, `actedSpaceIds`); nested `presentation` stays snake_case (MCP wire object)
-4p. Agent tool arguments (runtime-pi/sidecar/mcp.ts, packages/afps-runtime/src/resolvers/): the listed names; the platform MCP server's tool args (apps/api/src/modules/mcp/tools.ts) snake_case
+4p. Agent tool arguments (sandbox/sidecar/mcp.ts, packages/afps-runtime/src/resolvers/): the listed names; the platform MCP server's tool args (apps/api/src/modules/mcp/tools.ts) snake_case
 4q. AFPS bundle container (packages/afps-runtime/src/bundle/)
 4r. ExecutionContext (packages/afps-runtime/src/types/execution-context.ts)
 4s. Firecracker runner protocol (apps/api/src/modules/firecracker/runner/protocol.ts)

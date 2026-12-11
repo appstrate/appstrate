@@ -3,28 +3,28 @@
 /**
  * Appstrate Firecracker guest supervisor.
  *
- * Runs as root (inherits PID 1's privileges) inside the per-run microVM.
+ * Runs as root (inherits PID 1's privileges) inside the sandbox's microVM.
  * Responsibilities, in order:
  *
  *   1. Read the launch spec from the read-only config drive (/config).
- *   2. Apply the in-guest firewall that confines the agent's and the
- *      integration runners' egress to the sidecar — the microVM-internal
- *      counterpart of the Docker credential-isolation boundary.
- *   3. Launch the sidecar (uid 1000) and the agent (uid 1001) as separate
- *      unprivileged users, so the agent cannot read the sidecar's
- *      environment (credentials) via /proc.
- *   4. Wait for the AGENT to exit — it is the run's primary workload. The
- *      sidecar is torn down alongside it.
- *   5. Print `APPSTRATE_EXIT:<code>` on the serial console (the host reads
- *      it back through `waitForExit`) and power the VM off.
+ *   2. Apply the in-guest firewall that confines the integration runners'
+ *      egress to the sidecar and admits only the daemon's relay on the
+ *      control port — the microVM-internal counterpart of the Docker
+ *      sandbox network.
+ *   3. Launch the sidecar as its own unprivileged user (uid 1000); the
+ *      sidecar starts each runner under its own pool uid, so no runner can
+ *      read the sidecar's environment (credentials), memory or files.
+ *   4. Wait for the sidecar to exit (its own lifetime deadline, a crash) or
+ *      for a stop (the host's Ctrl-Alt-Del, which this process receives as
+ *      SIGINT): a stop is forwarded to the sidecar as SIGTERM, with a grace.
+ *   5. Power the VM off — the VMM exits and the host reclaims the sandbox.
  *
- * This mirrors, inside one VM, what the platform's Docker orchestrator
- * does with two containers on a bridge network — but the isolation
- * boundary the HOST cares about is the hardware VM around the whole run.
+ * The isolation boundary the HOST cares about is the hardware VM around the
+ * whole sandbox.
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, chownSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { constants as osConstants } from "node:os";
 // Wire contract shared with the host-side producer (vm-config.ts's
 // buildGuestConfig). Type-only: erased by `bun build`.
@@ -33,51 +33,65 @@ import {
   buildGuestFirewallScript,
   GUEST_RUNNER_UIDS,
   GUEST_SIDECAR_UID,
+  GUEST_WORKSPACE_GID,
   MMDS_IPV4_ADDRESS,
 } from "./firewall.ts";
 
-const GUEST_AGENT_USER = "pi"; // uid 1001, baked into the rootfs
 const SIDECAR_BIN = "/usr/local/bin/sidecar";
 /** Setuid wrapper the sidecar uses to spawn each integration runner under its own pool uid. */
 const RUNNER_EXEC_WRAPPER = "/usr/local/bin/appstrate-runner-exec";
-/** The image's ENTRYPOINT: the launcher hands the secrets to the entrypoint over stdin. */
-const AGENT_ARGV = [
-  "/usr/local/bin/bun",
-  "run",
-  "/runtime/dist/launcher.js",
-  "/runtime/dist/entrypoint.js",
-];
 const CONFIG_PATH = "/config/config.json";
+
 /**
- * Pre-warmed Bun transpiler cache baked into the rootfs at image build (see
- * runtime-pi/Dockerfile). The guest page cache is empty on every boot
- * (VM-per-run), so skipping the re-parse of the bundled entrypoint + Pi SDK
- * is a direct cold-start win. Docker containers inherit this from the image
- * ENV; here the agent env comes from the config drive, so the supervisor
- * injects it. New entries written at runtime land in the tmpfs overlay.
+ * The sidecar's own directories, never the shared /tmp (where every runner
+ * uid can create names):
+ *
+ *   - HOME, 0700: its working directory, nothing a runner reads.
+ *   - TMPDIR, 0711: everything the sidecar creates through `tmpdir()`. A
+ *     runner may traverse it but neither list nor create in it; what it
+ *     reads there it reads in place by a path it was handed — its bundle,
+ *     the run CA (roots the process adapter widens to 0755 on purpose) and,
+ *     when a manifest path cannot be written, its `delivery.files`
+ *     credential file, which the runner-exec wrapper gives to that runner's
+ *     uid alone (0400). Every directory under it is the sidecar's, so no
+ *     runner can swap a path between the write and that hand-over.
  */
-const TRANSPILER_CACHE_PATH = "/runtime/.transpiler-cache";
+export const SIDECAR_DIRS = [
+  { path: "/run/appstrate-sidecar/home", mode: 0o700 },
+  { path: "/run/appstrate-sidecar/tmp", mode: 0o711 },
+] as const;
+const [SIDECAR_HOME, SIDECAR_TMPDIR] = SIDECAR_DIRS.map((dir) => dir.path);
+
+/** Create the sidecar's directories, owned by its uid; the parent stays root's. */
+function prepareSidecarDirs(): void {
+  for (const { path, mode } of SIDECAR_DIRS) {
+    mkdirSync(path, { recursive: true, mode });
+    chownSync(path, Number(GUEST_SIDECAR_UID), Number(GUEST_SIDECAR_UID));
+    chmodSync(path, mode);
+  }
+  chmodSync("/run/appstrate-sidecar", 0o711);
+}
 
 /**
  * Must exceed `SIDECAR_SIGTERM_GRACE_SECONDS` of `@appstrate/core/sidecar-types` (5 s; the sidecar's
- * 4 s journal drain deadline plus margins), so a drain that is landing is not cut short. Kept as a
- * literal: the guest bundle is built standalone and does not pull in core; a unit test pins the
- * relation.
+ * 4 s journal drain deadline plus margins), so a drain that is landing is not cut short, and stay
+ * below the host's stop grace (`STOP_GRACE_SECONDS`, orchestrator.ts), so the guest powers off before
+ * the host kills the VMM. Kept as a literal: the guest bundle is built standalone and does not pull
+ * in core; a unit test pins both relations.
  */
-const SIDECAR_STOP_GRACE_MS = 6_000;
+export const SIDECAR_STOP_GRACE_MS = 6_000;
 
 function log(msg: string): void {
   process.stdout.write(`[supervisor] ${msg}\n`);
 }
 
 /**
- * Fail-closed pre-launch abort: 126 is the supervisor's "refused to run
- * the workloads" code (vs 125 for a supervisor crash). Typed `never` so
- * callers get compile-time proof that control does not continue.
+ * Fail-closed pre-launch abort: the sandbox powers off without ever
+ * starting the sidecar. Typed `never` so callers get compile-time proof
+ * that control does not continue.
  */
 function fatal(msg: string): never {
   log(`FATAL: ${msg}`);
-  printExitMarker(126);
   powerOff();
 }
 
@@ -123,42 +137,86 @@ interface Child {
 }
 
 /**
- * Launch a workload as an unprivileged user via `setpriv`, inheriting the
- * given env. `setpriv --reuid --regid --clear-groups` drops privileges
+ * The `setpriv` argv that drops root to `uid` with exactly `groups` as
+ * supplementary groups. `setpriv --reuid --regid --groups` drops privileges
  * without a login shell (no PAM, no env scrubbing), so the caller's env
- * reaches the workload verbatim.
- *
- * `harden` additionally sets no_new_privs and empties the capability
- * bounding set — the agent must never regain privileges through a setuid
- * exec. The sidecar is NOT hardened: it legitimately execs the setuid
- * runner wrapper to drop each integration runner to its own pool uid.
+ * reaches the process verbatim. The sidecar is not hardened with
+ * no_new_privs: it legitimately execs the setuid runner wrapper to drop
+ * each integration runner to its own pool uid.
  *
  * `ambientCaps` keeps capabilities across the uid change: setpriv sets
  * PR_SET_KEEPCAPS itself, raises them in the inheritable then the ambient
  * set, and the kernel carries ambient caps over the (non-setuid) exec.
  */
-function spawnAs(
-  uidOrUser: string,
-  argv: string[],
-  env: Record<string, string>,
-  cwd: string,
-  opts: { harden: boolean; ambientCaps?: string[] } = { harden: true },
-): Child {
-  const isNumeric = /^\d+$/.test(uidOrUser);
-  const privArgs = isNumeric
-    ? ["--reuid", uidOrUser, "--regid", uidOrUser, "--clear-groups"]
-    : ["--reuid", uidOrUser, "--regid", uidOrUser, "--init-groups"];
-  if (opts.harden) privArgs.push("--no-new-privs", "--bounding-set", "-all");
-  if (opts.ambientCaps?.length) {
+export function setprivArgs(
+  uid: string,
+  groups: readonly string[],
+  ambientCaps: readonly string[],
+): string[] {
+  const privArgs = ["--reuid", uid, "--regid", uid];
+  privArgs.push(...(groups.length ? ["--groups", groups.join(",")] : ["--clear-groups"]));
+  if (ambientCaps.length) {
     // setpriv takes a comma list with a sign on each entry: +a,+b.
-    const caps = opts.ambientCaps.map((cap) => `+${cap}`).join(",");
+    const caps = ambientCaps.map((cap) => `+${cap}`).join(",");
     privArgs.push("--inh-caps", caps, "--ambient-caps", caps);
   }
-  const proc: ChildProcess = spawn("setpriv", [...privArgs, "--", ...argv], {
+  return privArgs;
+}
+
+/**
+ * The sidecar's process: its uid, its groups, its capabilities and its env.
+ * Pure, so the guest's one role is pinned by a unit test.
+ *
+ *   - uid 1000, its own private group, plus `workspace` (1003): its
+ *     workspace gateway serves /workspace.
+ *   - net_bind_service: the runners' transparent plane (DNS responder on
+ *     127.0.0.1:53, SNI/Host splicers on :443/:80) sits on low ports only
+ *     the sidecar may hold, so no runner can squat them.
+ *   - kill: lets the sidecar SIGTERM/SIGKILL a runner process on its pool
+ *     uid at teardown, which uid 1000 could not otherwise signal. It does
+ *     not reach descendants the runner forked; their uid stays attributed
+ *     to the same integration until the sandbox ends, so they gain nothing.
+ *     The runners never hold either capability, in any set: the kernel
+ *     clears the ambient set on the exec of the setuid wrapper, its setuid
+ *     to the pool uid clears permitted and effective, and the wrapper
+ *     clears the inheritable set before its exec.
+ *   - env: the launch env, plus the wrapper path and the runner uid pool
+ *     (they ride the env, not the adapter's own config: the process
+ *     adapter is shared with host process-mode, where runners stay plain
+ *     children of the sidecar), and its private HOME and TMPDIR
+ *     ({@link SIDECAR_DIRS}).
+ */
+export function sidecarLaunch(cfg: GuestConfig): {
+  argv: string[];
+  env: Record<string, string>;
+  cwd: string;
+} {
+  return {
+    argv: [
+      "setpriv",
+      ...setprivArgs(GUEST_SIDECAR_UID, [GUEST_WORKSPACE_GID], ["net_bind_service", "kill"]),
+      "--",
+      SIDECAR_BIN,
+    ],
+    env: {
+      ...cfg.sidecar.env,
+      APPSTRATE_RUNNER_EXEC: RUNNER_EXEC_WRAPPER,
+      APPSTRATE_RUNNER_UIDS: GUEST_RUNNER_UIDS,
+      HOME: SIDECAR_HOME as string,
+      TMPDIR: SIDECAR_TMPDIR as string,
+    },
+    cwd: SIDECAR_HOME as string,
+  };
+}
+
+/** Start `argv` (already a `setpriv …` drop) with `env`. */
+function spawnChild(argv: string[], env: Record<string, string>, cwd: string): Child {
+  const [bin, ...args] = argv;
+  const proc: ChildProcess = spawn(bin as string, args, {
     cwd,
-    // The platform-built env maps don't carry PATH; inherit the guest's
-    // (set by init) so workload children can resolve bun/python/etc.
-    env: { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", ...env, HOME: cwd },
+    // The platform-built env map doesn't carry PATH; inherit the guest's
+    // (set by init) so the sidecar's children can resolve bun/python/etc.
+    env: { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", ...env },
     stdio: ["ignore", "inherit", "inherit"],
   });
   const exited = new Promise<number>((resolve) => {
@@ -173,8 +231,6 @@ function spawnAs(
     );
     proc.on("error", (err: Error) => {
       log(`spawn error for ${argv[0]}: ${err.message}`);
-      // 126 (the supervisor's fail-to-launch code), not 1 — a spawn
-      // failure must not be confusable with the workload's own exit 1.
       resolve(126);
     });
   });
@@ -184,17 +240,16 @@ function spawnAs(
 /** MMDS V2 store shape — the broker payload the daemon PUT (snake_case wire). */
 interface MmdsStore {
   sidecar_env?: Record<string, string>;
-  agent_env?: Record<string, string>;
 }
 
 /**
- * Credential broker (GuestConfig.credentials.source === "mmds"): the run's
- * secret keys are NOT on the config drive — fetch them from the Firecracker
- * MMDS store and merge them over the drive-provided env maps (MMDS wins on
- * key collision). The daemon PUTs the store just after boot, so a bounded
- * retry (~20s) absorbs the race where the guest wins it. On final failure
- * this FAIL-CLOSES the run — a sidecar without its credentials would
- * silently misbehave.
+ * Credential broker (GuestConfig.credentials.source === "mmds"): the
+ * sandbox's secret keys are NOT on the config drive — fetch them from the
+ * Firecracker MMDS store and merge them over the drive-provided env map
+ * (MMDS wins on key collision). The daemon PUTs the store just after boot,
+ * so a bounded retry (~20s) absorbs the race where the guest wins it. On
+ * final failure this FAIL-CLOSES the sandbox — a sidecar without its
+ * credentials would silently misbehave.
  */
 async function fetchAndMergeMmdsCredentials(cfg: GuestConfig): Promise<void> {
   // Explicit link-local /32 route out eth0 — robust against ARP/gateway
@@ -211,7 +266,6 @@ async function fetchAndMergeMmdsCredentials(cfg: GuestConfig): Promise<void> {
     try {
       const store = await fetchMmdsStore();
       if (store.sidecar_env) Object.assign(cfg.sidecar.env, store.sidecar_env);
-      if (store.agent_env) Object.assign(cfg.agent.env, store.agent_env);
       log(`fetched credentials from MMDS (attempt ${attempt})`);
       return;
     } catch (err) {
@@ -241,38 +295,52 @@ async function fetchMmdsStore(): Promise<MmdsStore> {
   return raw as MmdsStore;
 }
 
+/**
+ * Route the host's stop to this process: Ctrl-Alt-Del (Firecracker's
+ * `SendCtrlAltDel`, the engine's graceful stop on x86) becomes a SIGINT to
+ * `cad_pid` instead of an immediate reboot, so the sidecar gets its SIGTERM
+ * grace. Best effort: without it a stop still ends the VM (immediate
+ * reboot, or the host's SIGKILL after its grace).
+ */
+function routeStopToSupervisor(): void {
+  try {
+    writeFileSync("/proc/sys/kernel/cad_pid", String(process.pid));
+    writeFileSync("/proc/sys/kernel/ctrl-alt-del", "0");
+  } catch (err) {
+    log(`stop routing unavailable: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 async function main(): Promise<void> {
   const cfg = readConfig();
-  exitNonce = cfg.exit_marker_nonce;
-  log(`run ${cfg.run_id} starting`);
+  log(`sandbox ${cfg.sandbox_id} starting`);
 
-  // Credential broker: fetch the run's secrets from MMDS BEFORE the firewall
-  // goes up (applyFirewall then drops MMDS for every uid). Only the root
-  // supervisor runs at this point — no workload exists yet, so the
+  // Credential broker: fetch the sandbox's secrets from MMDS BEFORE the
+  // firewall goes up (applyFirewall then drops MMDS for every uid). Only the
+  // root supervisor runs at this point — no other process exists yet, so the
   // pre-firewall window is never exposed to untrusted code.
   if (cfg.credentials.source === "mmds") {
     await fetchAndMergeMmdsCredentials(cfg);
   }
 
   await applyFirewall(runHostCmd, cfg).catch((err: Error) => {
-    // Fail closed: without the firewall the agent could bypass the sidecar
-    // proxy. Refuse to launch rather than run unisolated.
+    // Fail closed: without the firewall a runner could bypass the sidecar's
+    // egress listeners. Refuse to launch rather than run unisolated.
     fatal(`firewall setup failed: ${err.message}`);
   });
 
   // The config drive carries the whole launch spec — sidecar credentials
   // included. Nothing rereads it after this point: unmount BEFORE any
-  // workload exists so no in-guest uid can ever read it back.
+  // other process exists so no in-guest uid can ever read it back.
   await runHostCmd(["umount", "/config"]).catch((err: Error) => {
     fatal(`could not unmount config drive: ${err.message}`);
   });
 
   // The umount removes the filesystem view, but the raw /dev/vdb block node
-  // survives in devtmpfs — the launch spec (credentials + exit nonce) would
-  // be recoverable via `dd if=/dev/vdb` if the node perms allowed it. Do not
-  // rely on devtmpfs defaults (root:disk): ENFORCE root:root 0000 so no
-  // workload uid can ever open the device. Same fail-closed contract as the
-  // umount above — refuse to spawn anything if the lockdown fails.
+  // survives in devtmpfs — the launch spec would be recoverable via
+  // `dd if=/dev/vdb` if the node perms allowed it. Do not rely on devtmpfs
+  // defaults (root:disk): ENFORCE root:root 0000 so no other uid can ever
+  // open the device. Same fail-closed contract as the umount above.
   try {
     chownSync("/dev/vdb", 0, 0);
     chmodSync("/dev/vdb", 0o000);
@@ -280,62 +348,45 @@ async function main(): Promise<void> {
     fatal(`could not lock down /dev/vdb: ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  const sidecar = spawnAs(
-    GUEST_SIDECAR_UID,
-    [SIDECAR_BIN],
-    // The wrapper path and the runner uid pool ride the env (not the
-    // adapter's own config): the process adapter is shared with host
-    // process-mode, where runners stay plain children of the sidecar.
-    {
-      ...cfg.sidecar.env,
-      APPSTRATE_RUNNER_EXEC: RUNNER_EXEC_WRAPPER,
-      APPSTRATE_RUNNER_UIDS: GUEST_RUNNER_UIDS,
-    },
-    "/tmp",
-    // net_bind_service: the runners' transparent plane (DNS responder on
-    // 127.0.0.1:53, SNI/Host splicers on :443/:80) sits on low ports only the
-    // sidecar may hold, so neither the agent nor a runner can squat them.
-    // kill: lets the sidecar SIGTERM/SIGKILL a runner process on its pool uid
-    // at teardown, which uid 1000 could not otherwise signal. It does not reach
-    // descendants the runner forked; their uid stays attributed to the same
-    // integration until the run ends, so they gain nothing. Both only widen
-    // the guest's most trusted workload (it holds every credential). The
-    // runners never hold either: the kernel clears the ambient set on the exec
-    // of the setuid wrapper, whose setuid to the pool uid clears permitted and
-    // effective (inheritable may keep the bits — inert under no_new_privs, no
-    // file caps).
-    { harden: false, ambientCaps: ["net_bind_service", "kill"] },
-  );
+  let stopRequested = false;
+  routeStopToSupervisor();
+  try {
+    prepareSidecarDirs();
+  } catch (err) {
+    fatal(
+      `could not prepare the sidecar's directories: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  const launch = sidecarLaunch(cfg);
+  const sidecar = spawnChild(launch.argv, launch.env, launch.cwd);
   log(`sidecar pid ${sidecar.pid}`);
 
-  // The agent is the primary workload; its exit is the run's outcome. The
-  // sidecar's HTTP listener may not be up yet — the agent's MCP handshake
-  // retries with backoff (same parallel-boot contract as docker/process).
-  const agent = spawnAs(
-    GUEST_AGENT_USER,
-    cfg.agent.argv ?? AGENT_ARGV,
-    { BUN_RUNTIME_TRANSPILER_CACHE_PATH: TRANSPILER_CACHE_PATH, ...cfg.agent.env },
-    "/workspace",
-  );
-  log(`agent pid ${agent.pid}`);
+  const stopSignal = new Promise<void>((resolve) => {
+    for (const signal of ["SIGINT", "SIGTERM"] as const) {
+      process.on(signal, () => {
+        stopRequested = true;
+        resolve();
+      });
+    }
+  });
+  await Promise.race([sidecar.exited, stopSignal]);
 
-  const code = await agent.exited;
-  log(`agent exited ${code}`);
-
-  // SIGTERM first: within the grace the sidecar sends the call journal it still
-  // holds (the platform takes it while the run is `running`, i.e. when the
-  // agent died without finalizing), then exits on its own.
-  sidecar.signal("SIGTERM");
-  const stopped = await Promise.race([
-    sidecar.exited.then(() => true),
-    delay(SIDECAR_STOP_GRACE_MS).then(() => false),
-  ]);
-  if (!stopped) {
-    sidecar.signal("SIGKILL");
-    await Promise.race([sidecar.exited, delay(2000)]);
+  if (stopRequested) {
+    log("stop requested");
+    // SIGTERM first: within the grace the sidecar sends the call journal it
+    // still holds, then exits on its own.
+    sidecar.signal("SIGTERM");
+    const stopped = await Promise.race([
+      sidecar.exited.then(() => true),
+      delay(SIDECAR_STOP_GRACE_MS).then(() => false),
+    ]);
+    if (!stopped) {
+      sidecar.signal("SIGKILL");
+      await Promise.race([sidecar.exited, delay(2000)]);
+    }
+  } else {
+    log(`sidecar exited ${await sidecar.exited}`);
   }
-
-  printExitMarker(code);
   powerOff();
 }
 
@@ -343,37 +394,19 @@ function delay(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-/**
- * Host-side nonce proving the marker came from THIS supervisor, not from a
- * workload pre-printing `APPSTRATE_EXIT:0` on the shared serial console to
- * forge a success after being killed. Set from the config drive; a marker
- * without the nonce is ignored by the host's parseExitMarker.
- */
-let exitNonce = "";
-
-function printExitMarker(code: number): void {
-  // Blocking write(2) straight to fd 1 — process.stdout.write() queues in
-  // the runtime and the bytes can still be in flight when powerOff() fires
-  // the SysRq. Observed live: marker truncated mid-nonce, interleaved with
-  // the kernel's "sysrq: Resetting" printk, so the host read no valid
-  // marker and reported a clean agent exit as a crash.
-  writeFileSync(1, `APPSTRATE_EXIT:${exitNonce}:${code}\n`);
-}
-
 function powerOff(): never {
   // Terminate the VMM via the magic SysRq. Arch-specific on purpose:
   //   - aarch64: SysRq "o" (power off) → PSCI SYSTEM_OFF → the VMM exits.
   //   - x86_64: Firecracker emulates no ACPI S5 poweroff, so "o" HALTS
-  //     the vCPU without ending the VMM (the host's waitForExit would
-  //     hang forever). A guest reboot ("b"), which Firecracker
+  //     the vCPU without ending the VMM (the host would never see the
+  //     sandbox end). A guest reboot ("b"), which Firecracker
   //     deliberately does not implement, terminates the VMM instead —
   //     the canonical x86 Firecracker exit path (with `reboot=k` on the
   //     kernel cmdline).
   const sysrq = process.arch === "x64" ? "b" : "o";
-  // Let the serial line discipline drain the exit marker to the UART —
+  // Let the serial line discipline drain the last log lines to the UART —
   // even a blocking write(2) returns once the bytes sit in the tty output
-  // buffer, not when the VMM has consumed them. 200ms is orders of
-  // magnitude above one line's drain time and invisible next to boot cost.
+  // buffer, not when the VMM has consumed them.
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
   try {
     writeFileSync("/proc/sysrq-trigger", sysrq);
@@ -391,11 +424,11 @@ function powerOff(): never {
   }
 }
 
-main().catch((err) => {
-  log(`FATAL: ${err instanceof Error ? err.stack : String(err)}`);
-  // Before the config is read the nonce is empty — the host then ignores
-  // the marker and reports a non-clean exit, which is the right outcome
-  // for a supervisor crash anyway.
-  printExitMarker(125);
-  powerOff();
-});
+// Run only as the guest's entrypoint (`bun run supervisor.js`), never when
+// a unit test imports the pure builders above.
+if (import.meta.main) {
+  main().catch((err) => {
+    log(`FATAL: ${err instanceof Error ? err.stack : String(err)}`);
+    powerOff();
+  });
+}

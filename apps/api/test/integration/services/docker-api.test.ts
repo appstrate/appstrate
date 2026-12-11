@@ -1015,7 +1015,7 @@ describeRequiresDocker("ensureImagePin", () => {
       await pullImage(OTHER_IMAGE);
       await ensureImagePin(IMAGE, SLOT);
 
-      // What a release bump looks like: PI_IMAGE now points elsewhere and the
+      // What a release bump looks like: SIDECAR_IMAGE now points elsewhere and the
       // old pin protects an image nothing launches any more.
       expect(await ensureImagePin(OTHER_IMAGE, SLOT)).toBe("replaced");
       const pin = await inspectPin();

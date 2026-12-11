@@ -85,8 +85,6 @@ import { resolveAndCheckHost, type HostResolver } from "./ssrf-dns.ts";
  *     - `apps/api/src/services/integration-connections.ts` — OAuth
  *       protected-resource metadata discovery.
  *     - `apps/api/src/services/org-models.ts` — model-catalog probes.
- *     - `runtime-pi/sidecar/integrations-boot.ts` — remote MCP transport
- *       egress.
  */
 export const DEFAULT_MAX_REDIRECTS = 10;
 

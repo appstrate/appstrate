@@ -165,12 +165,9 @@
     // in (JSON under `resolveJsonModule`, fixtures); they are no longer what
     // makes the TS itself visible.
     //
-    // Not every workspace is served from here: `runtime-pi` and
-    // `runtime-pi/sidecar` keep their own `turbo.json` overriding this task,
-    // because runtime-pi's tsconfig EXCLUDES the nested sidecar workspace and
-    // that negation (`!sidecar/**`) cannot be expressed in a shared list.
-    // Reach for a package-level override only when you need that kind of
-    // subtraction — otherwise widen this list.
+    // Every workspace is served from here. Reach for a package-level override
+    // only when a workspace needs a subtraction a shared list cannot express —
+    // otherwise widen this list.
     //
     // Probe when changing it: `turbo run typecheck --dry=json`, EDIT
     // apps/api/test/unit/rate-limit.test.ts (append a line — turbo hashes

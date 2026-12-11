@@ -45,22 +45,8 @@ import type {
   ModelProviderHooks,
 } from "@appstrate/core/module";
 import { validateOfflineExpiry } from "@appstrate/core/module";
-import { ANTHROPIC_OAUTH_PLACEHOLDER_API_KEY } from "@appstrate/core/oauth-bearer-swap";
 
 const claudeCodeHooks: ModelProviderHooks = {
-  /**
-   * Build the `MODEL_API_KEY` placeholder the agent container sees on the RUN
-   * path. pi-ai's `anthropic-messages` provider selects the OAuth request shape
-   * IFF the key string contains `sk-ant-oat`, so the placeholder must contain it
-   * deterministically — regardless of the real subscription token's prefix — or
-   * the run's OAuth-shape detection becomes token-dependent. The real token is
-   * swapped in by the sidecar gateway server-side; this placeholder never leaves
-   * the platform as a spendable credential. Returns a fixed string (the access
-   * token is intentionally ignored — the shape must not depend on it).
-   */
-  buildApiKeyPlaceholder(): string {
-    return ANTHROPIC_OAUTH_PLACEHOLDER_API_KEY;
-  },
   /**
    * Validate a Claude subscription credential OFFLINE — NO request to
    * api.anthropic.com. Anthropic OAuth tokens are NOT JWTs (no decodable

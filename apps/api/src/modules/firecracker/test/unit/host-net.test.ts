@@ -5,26 +5,59 @@ import {
   buildNftScript,
   createTap,
   deleteTap,
+  hostHasIpv6Stack,
   listTapDevices,
   setupHostNetwork,
   teardownHostNetwork,
+  type GuestPlatformEndpoint,
 } from "../../host-net.ts";
 import { subnetForIndex } from "../../subnet.ts";
 import { fakeHostExec as fakeExec } from "../helpers/fake-host-exec.ts";
 
 const PARAMS = {
   subnetCidr: "10.231.0.0/16",
-  aliasIp: "10.231.255.1",
-  platformPort: 3000,
+  platform: { kind: "lo_alias", ip: "10.231.255.1", port: 3000 } as GuestPlatformEndpoint,
   egressDenyCidrs: ["169.254.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"],
+  daemonUid: 0,
+  ipv6: true,
 };
+
+/** The IPv6 table every script carries: nothing crosses a TAP, either way. */
+const IP6_TABLE = [
+  "table ip6 appstrate_fc {",
+  "  chain input {",
+  "    type filter hook input priority filter; policy accept;",
+  '    iifname "afc*" drop',
+  "  }",
+  "  chain forward {",
+  "    type filter hook forward priority filter; policy accept;",
+  '    iifname "afc*" drop',
+  '    oifname "afc*" drop',
+  "  }",
+  "  chain output {",
+  "    type filter hook output priority filter; policy accept;",
+  '    oifname "afc*" drop',
+  "  }",
+  "}",
+];
 
 describe("buildNftScript", () => {
   const script = buildNftScript(PARAMS);
 
   it("is idempotent (add+delete pair — portable, unlike `destroy` which needs nft >= 1.0.8)", () => {
-    expect(script.startsWith("add table ip appstrate_fc\ndelete table ip appstrate_fc")).toBe(true);
+    expect(
+      script.startsWith(
+        "add table ip appstrate_fc\ndelete table ip appstrate_fc\n" +
+          "add table ip6 appstrate_fc\ndelete table ip6 appstrate_fc\n",
+      ),
+    ).toBe(true);
     expect(script).not.toContain("destroy table");
+  });
+
+  it("drops every IPv6 packet on a TAP, in input, forward and output", () => {
+    expect(script.slice(script.indexOf("table ip6 appstrate_fc {"))).toBe(
+      [...IP6_TABLE, ""].join("\n"),
+    );
   });
 
   it("allows guests to reach ONLY the platform endpoint on the host", () => {
@@ -34,6 +67,21 @@ describe("buildNftScript", () => {
     expect(accept).toBeGreaterThan(inputIdx);
     // The accept must precede the catch-all drop.
     expect(drop).toBeGreaterThan(accept);
+  });
+
+  it("lets in only the replies of the daemon's own control-port connections, before the drop", () => {
+    const input = script.slice(script.indexOf("chain input"), script.indexOf("chain forward"));
+    const reply = input.indexOf(`iifname "afc*" tcp sport 8080 ct state established accept`);
+    expect(reply).toBeGreaterThan(-1);
+    expect(reply).toBeLessThan(input.indexOf(`iifname "afc*" drop`));
+    // Established only: never `new`, never `related`.
+    expect(input).not.toContain("ct state new");
+    expect(input).not.toContain("established,related");
+  });
+
+  it("lets only the daemon's uid open a connection to a guest's control port", () => {
+    const output = buildNftScript({ ...PARAMS, daemonUid: 990 }).split("chain output")[1] ?? "";
+    expect(output).toContain(`oifname "afc*" tcp dport 8080 meta skuid != 990 drop`);
   });
 
   it("blocks guest↔guest traffic before allowing egress forwarding", () => {
@@ -65,35 +113,28 @@ describe("buildNftScript", () => {
 describe("buildNftScript with a jailed-VMM uid range (escaped-VMM output guard)", () => {
   const RANGE = { base: 200_000, hi: 200_016 };
   const script = buildNftScript({ ...PARAMS, vmmUidRange: RANGE });
-  const guardRule =
-    `meta skuid 200000-200016 ip daddr ` +
-    `{ 169.254.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8 } drop`;
+  const guardRule = `    meta skuid 200000-200016 drop`;
 
-  it("emits an output-hook chain dropping VMM-uid traffic to the deny CIDRs plus loopback", () => {
-    const chainIdx = script.indexOf("chain output");
-    const ruleIdx = script.indexOf(guardRule);
-    expect(chainIdx).toBeGreaterThan(-1);
-    expect(script).toContain("type filter hook output priority filter; policy accept;");
-    expect(ruleIdx).toBeGreaterThan(chainIdx);
+  it("drops ALL IPv4 and IPv6 traffic a VMM uid originates, whatever its destination", () => {
+    const ip4Output = script.slice(
+      script.indexOf("chain output"),
+      script.indexOf("chain postrouting"),
+    );
+    const ip6Output = script.slice(script.indexOf("table ip6 appstrate_fc {"));
+    expect(ip4Output.split("\n")).toContain(guardRule);
+    expect(ip6Output.split("\n")).toContain(guardRule);
+    // No destination qualifier: an escaped VMM reaches nothing, the
+    // internet included.
+    expect(script).not.toContain("meta skuid 200000-200016 ip daddr");
   });
 
-  it("always includes loopback exactly once, even when the deny list already carries it", () => {
-    const withLo = buildNftScript({
-      ...PARAMS,
-      egressDenyCidrs: [...PARAMS.egressDenyCidrs, "127.0.0.0/8"],
-      vmmUidRange: RANGE,
-    });
-    const outputChain = withLo.slice(withLo.indexOf("chain output"));
-    expect(outputChain.split("127.0.0.0/8").length - 1).toBe(1);
-  });
-
-  it("still guards loopback when the operator empties the deny list", () => {
+  it("guards the same whatever the operator's deny list", () => {
     const open = buildNftScript({ ...PARAMS, egressDenyCidrs: [], vmmUidRange: RANGE });
-    expect(open).toContain("meta skuid 200000-200016 ip daddr { 127.0.0.0/8 } drop");
+    expect(open.split(guardRule).length - 1).toBe(2);
   });
 
-  it("omits the chain entirely without a uid range (jailer off — VMM runs as the daemon uid)", () => {
-    expect(buildNftScript(PARAMS)).not.toContain("chain output");
+  it("omits the VMM guard without a uid range (jailer off — VMM runs as the daemon uid)", () => {
+    expect(buildNftScript(PARAMS)).not.toContain("meta skuid 200000");
   });
 
   it("dies with the table (no separate teardown needed): the chain lives inside appstrate_fc", () => {
@@ -107,9 +148,9 @@ describe("buildNftScript with a jailed-VMM uid range (escaped-VMM output guard)"
   });
 });
 
-describe("buildNftScript with a remote platform (platformForward)", () => {
-  const FORWARD = { ip: "172.17.0.1", port: 3000 };
-  const script = buildNftScript({ ...PARAMS, platformForward: FORWARD });
+describe("buildNftScript with a remote platform (forward endpoint)", () => {
+  const FORWARD: GuestPlatformEndpoint = { kind: "forward", ip: "172.17.0.1", port: 3000 };
+  const script = buildNftScript({ ...PARAMS, platform: FORWARD });
   const inputRule = `iifname "afc*" ip daddr 172.17.0.1 tcp dport 3000 accept`;
   // The forward copy matches the conntrack ORIGINAL tuple: when the platform
   // endpoint is a docker-published port on this host, docker's DNAT rewrites
@@ -138,15 +179,63 @@ describe("buildNftScript with a remote platform (platformForward)", () => {
     expect(forwardCopy).toBeLessThan(script.indexOf("ip daddr {"));
   });
 
-  it("stays byte-identical to the lo-alias-only script when platformForward is absent (dev smoke-harness topology)", () => {
+  it("opens neither the loopback alias nor anything else on the host but the remote endpoint", () => {
+    expect(script).not.toContain("10.231.255.1");
+    const input = script.slice(script.indexOf("chain input"), script.indexOf("chain forward"));
+    expect(input.match(/ accept$/gm)?.length).toBe(2);
+    expect(input).toContain(inputRule);
+  });
+
+  it("pins the whole remote-platform script", () => {
+    expect(script).toBe(
+      [
+        "add table ip appstrate_fc",
+        "delete table ip appstrate_fc",
+        "add table ip6 appstrate_fc",
+        "delete table ip6 appstrate_fc",
+        "table ip appstrate_fc {",
+        "  chain input {",
+        "    type filter hook input priority filter; policy accept;",
+        '    iifname "afc*" ip daddr 172.17.0.1 tcp dport 3000 accept',
+        '    iifname "afc*" tcp sport 8080 ct state established accept',
+        '    iifname "afc*" drop',
+        "  }",
+        "  chain forward {",
+        "    type filter hook forward priority filter; policy accept;",
+        '    iifname "afc*" oifname "afc*" drop',
+        '    iifname "afc*" ct original ip daddr 172.17.0.1 ct original proto-dst 3000 accept',
+        '    iifname "afc*" ip daddr { 169.254.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } drop',
+        '    iifname "afc*" accept',
+        '    oifname "afc*" ct state established,related accept',
+        '    oifname "afc*" drop',
+        "  }",
+        "  chain output {",
+        "    type filter hook output priority filter; policy accept;",
+        '    oifname "afc*" tcp dport 8080 meta skuid != 0 drop',
+        "  }",
+        "  chain postrouting {",
+        "    type nat hook postrouting priority srcnat; policy accept;",
+        '    ip saddr 10.231.0.0/16 oifname != "afc*" masquerade',
+        "  }",
+        "}",
+        ...IP6_TABLE,
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("pins the whole loopback-alias script (dev smoke-harness topology): the alias, input only", () => {
     expect(buildNftScript(PARAMS)).toBe(
       [
         "add table ip appstrate_fc",
         "delete table ip appstrate_fc",
+        "add table ip6 appstrate_fc",
+        "delete table ip6 appstrate_fc",
         "table ip appstrate_fc {",
         "  chain input {",
         "    type filter hook input priority filter; policy accept;",
         '    iifname "afc*" ip daddr 10.231.255.1 tcp dport 3000 accept',
+        '    iifname "afc*" tcp sport 8080 ct state established accept',
         '    iifname "afc*" drop',
         "  }",
         "  chain forward {",
@@ -157,20 +246,85 @@ describe("buildNftScript with a remote platform (platformForward)", () => {
         '    oifname "afc*" ct state established,related accept',
         '    oifname "afc*" drop',
         "  }",
+        "  chain output {",
+        "    type filter hook output priority filter; policy accept;",
+        '    oifname "afc*" tcp dport 8080 meta skuid != 0 drop',
+        "  }",
         "  chain postrouting {",
         "    type nat hook postrouting priority srcnat; policy accept;",
         '    ip saddr 10.231.0.0/16 oifname != "afc*" masquerade',
         "  }",
         "}",
+        ...IP6_TABLE,
         "",
       ].join("\n"),
     );
   });
 
-  it("is applied by setupHostNetwork (pass-through to the atomic nft -f)", async () => {
+  it("without an IPv6 stack: the same IPv4 table, and no ip6 table nor its add/delete pair", () => {
+    const withStack = buildNftScript(PARAMS);
+    const without = buildNftScript({ ...PARAMS, ipv6: false });
+    expect(without).not.toContain("ip6");
+    expect(without).toBe(
+      withStack
+        .replace("add table ip6 appstrate_fc\ndelete table ip6 appstrate_fc\n", "")
+        .replace(IP6_TABLE.join("\n") + "\n", ""),
+    );
+    // The jailed-VMM guard stays in the IPv4 output chain.
+    expect(
+      buildNftScript({ ...PARAMS, ipv6: false, vmmUidRange: { base: 200000, hi: 200064 } }),
+    ).toContain("    meta skuid 200000-200064 drop");
+  });
+
+  it("is applied by setupHostNetwork without binding the loopback alias", async () => {
     const { exec, calls } = fakeExec();
-    await setupHostNetwork(exec, { ...PARAMS, platformForward: FORWARD });
-    expect(calls[2]?.stdin).toBe(script);
+    await setupHostNetwork(exec, { ...PARAMS, platform: FORWARD });
+    expect(calls.slice(0, 2).map((c) => c.cmd.join(" "))).toEqual([
+      "sysctl -qw net.ipv4.ip_forward=1",
+      "nft -f -",
+    ]);
+    expect(calls[1]?.stdin).toBe(script);
+    expect(calls.some((c) => c.cmd.includes("lo"))).toBe(false);
+  });
+
+  it("fails the setup when the kernel refuses the rules (fail closed)", async () => {
+    const { exec } = fakeExec((cmd) =>
+      cmd[0] === "nft" ? new Error("Error: Could not process rule") : "",
+    );
+    await expect(setupHostNetwork(exec, { ...PARAMS, platform: FORWARD })).rejects.toThrow(
+      /Could not process rule/,
+    );
+  });
+});
+
+describe("hostHasIpv6Stack", () => {
+  const probe = (tree: boolean, socket: boolean) => {
+    const asked: string[] = [];
+    return {
+      asked,
+      probe: {
+        sysctlTreePresent: async () => (asked.push("tree"), tree),
+        bindsIpv6Socket: async () => (asked.push("socket"), socket),
+      },
+    };
+  };
+
+  it("a present sysctl tree is a stack, whatever a socket would say (net.ipv6.conf.*.disable_ipv6=1 included)", async () => {
+    const { asked, probe: p } = probe(true, false);
+    expect(await hostHasIpv6Stack(p)).toBe(true);
+    expect(asked).toEqual(["tree"]);
+  });
+
+  it("no tree but a bindable AF_INET6 socket (a module the attempt just loaded) is a stack", async () => {
+    expect(await hostHasIpv6Stack(probe(false, true).probe)).toBe(true);
+  });
+
+  it("no stack only when both fail (ipv6.disable=1, module refused or not built)", async () => {
+    expect(await hostHasIpv6Stack(probe(false, false).probe)).toBe(false);
+  });
+
+  it("the kernel probe reads this host, which has an IPv6 stack, as having one", async () => {
+    expect(await hostHasIpv6Stack()).toBe(true);
   });
 });
 
@@ -181,6 +335,7 @@ describe("teardownHostNetwork", () => {
     await teardownHostNetwork(exec);
     expect(calls.map((c) => c.cmd.join(" "))).toEqual([
       "nft delete table ip appstrate_fc",
+      "nft delete table ip6 appstrate_fc",
       "iptables -C FORWARD -i afc+ -j ACCEPT",
       "iptables -D FORWARD -i afc+ -j ACCEPT",
       "iptables -C FORWARD -o afc+ -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT",
@@ -202,6 +357,18 @@ describe("teardownHostNetwork", () => {
       cmd[0] === "iptables" ? new Error("iptables: command not found") : "",
     );
     await expect(teardownHostNetwork(exec)).resolves.toBeUndefined();
+  });
+
+  it("completes when the ip6 table was never created (a host without IPv6)", async () => {
+    const { exec, calls } = fakeExec((cmd) =>
+      cmd.join(" ") === "nft delete table ip6 appstrate_fc"
+        ? new Error("Error: Could not process rule: No such file or directory")
+        : "",
+    );
+    await expect(teardownHostNetwork(exec)).resolves.toBeUndefined();
+    expect(calls.at(-1)?.cmd.join(" ")).toBe(
+      "iptables -D FORWARD -o afc+ -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT",
+    );
   });
 });
 
@@ -256,11 +423,13 @@ describe("setupHostNetwork", () => {
 describe("createTap / deleteTap", () => {
   const subnet = subnetForIndex("10.231.0.0/16", 3);
 
-  it("creates, addresses and brings up the device in ONE batched ip run, then pins strict rp_filter", async () => {
+  it("creates and addresses the device, disables IPv6 and pins strict rp_filter, and only then brings it up", async () => {
     const { exec, calls } = fakeExec();
-    await createTap(exec, subnet);
+    await createTap(exec, subnet, { ipv6: true });
     expect(calls.map((c) => c.cmd.join(" "))).toEqual([
       "ip -batch -",
+      // Before the device is up: it never gets an IPv6 link-local address.
+      "sysctl -qw net.ipv6.conf.afc3.disable_ipv6=1",
       // Effective rp_filter is max(conf.all, conf.<iface>) — a loose host
       // default (all=2) would override the per-interface strict value, so
       // conf.all is pinned strict (1) alongside the TAP.
@@ -269,9 +438,10 @@ describe("createTap / deleteTap", () => {
       // doesn't route back through this TAP (another guest's IP, any
       // foreign IP).
       "sysctl -qw net.ipv4.conf.afc3.rp_filter=1",
+      "ip link set dev afc3 up",
     ]);
     expect(calls[0]?.stdin).toBe(
-      "tuntap add dev afc3 mode tap\naddr add 10.231.0.13/30 dev afc3\nlink set dev afc3 up\n",
+      "tuntap add dev afc3 mode tap\naddr add 10.231.0.13/30 dev afc3\n",
     );
   });
 
@@ -280,21 +450,41 @@ describe("createTap / deleteTap", () => {
     // caller matches the device owner — the jailed VMM (unprivileged
     // per-VM uid) can only attach to a TAP born as its own.
     const { exec, calls } = fakeExec();
-    await createTap(exec, subnet, { ownerUid: 64_003 });
+    await createTap(exec, subnet, { ownerUid: 64_003, ipv6: true });
     expect(calls[0]?.stdin).toBe(
-      "tuntap add dev afc3 mode tap user 64003\naddr add 10.231.0.13/30 dev afc3\nlink set dev afc3 up\n",
+      "tuntap add dev afc3 mode tap user 64003\naddr add 10.231.0.13/30 dev afc3\n",
     );
   });
 
   it("reclaims a half-created TAP when the batch fails", async () => {
     const { exec, calls } = fakeExec((cmd) => (cmd[1] === "-batch" ? new Error("boom") : ""));
-    await expect(createTap(exec, subnet)).rejects.toThrow("boom");
+    await expect(createTap(exec, subnet, { ipv6: true })).rejects.toThrow("boom");
     expect(calls.at(-1)?.cmd.join(" ")).toBe("ip link del afc3");
+  });
+
+  it("never brings up a TAP whose IPv6 the kernel refused to disable, and reclaims it", async () => {
+    const { exec, calls } = fakeExec((cmd) =>
+      cmd.join(" ").includes("disable_ipv6") ? new Error("no such key") : "",
+    );
+    await expect(createTap(exec, subnet, { ipv6: true })).rejects.toThrow("no such key");
+    expect(calls.some((c) => c.cmd.join(" ") === "ip link set dev afc3 up")).toBe(false);
+    expect(calls.at(-1)?.cmd.join(" ")).toBe("ip link del afc3");
+  });
+
+  it("on a host without an IPv6 stack, sets no IPv6 key and keeps every IPv4 step", async () => {
+    const { exec, calls } = fakeExec();
+    await createTap(exec, subnet, { ipv6: false });
+    expect(calls.map((c) => c.cmd.join(" "))).toEqual([
+      "ip -batch -",
+      "sysctl -qw net.ipv4.conf.all.rp_filter=1",
+      "sysctl -qw net.ipv4.conf.afc3.rp_filter=1",
+      "ip link set dev afc3 up",
+    ]);
   });
 
   it("reclaims the TAP when the rp_filter sysctl fails (anti-spoofing is mandatory)", async () => {
     const { exec, calls } = fakeExec((cmd) => (cmd[0] === "sysctl" ? new Error("denied") : ""));
-    await expect(createTap(exec, subnet)).rejects.toThrow("denied");
+    await expect(createTap(exec, subnet, { ipv6: true })).rejects.toThrow("denied");
     expect(calls.at(-1)?.cmd.join(" ")).toBe("ip link del afc3");
   });
 

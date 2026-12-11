@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The ONE request-header policy of both LLM proxies — the run sidecar's
- * `/llm/*` and the platform's `/api/llm-proxy/*`. Everything the caller's SDK
+ * The request-header policy of the platform's LLM proxy (`/api/llm-proxy/*`,
+ * and a run's `/internal/llm-proxy/*`). Everything the caller's SDK
  * (Pi) sent is forwarded, so a provider-specific header (`x-opencode-session`,
  * OpenRouter's `http-referer`, the next provider's) is never silently lost;
  * only what must not cross the proxy is dropped:
@@ -14,7 +14,7 @@
  *     platform's markers, the network path to the platform and the identity
  *     an auth proxy in front of it asserts;
  *   - vendor credential slots (`x-api-key`, `x-goog-api-key`, `api-key`, a
- *     Cloudflare Access service-token pair): each proxy sets its own upstream
+ *     Cloudflare Access service-token pair): the proxy sets its own upstream
  *     auth;
  *   - vendor account scoping: `openai-organization`, `openai-project` (a
  *     stored credential decides whose account is billed, never the caller);

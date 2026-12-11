@@ -241,8 +241,8 @@ program
     "Bypass the 'another Compose project is already running under this name' preflight. Only use if you have already backed up the other install's data.",
   )
   .option(
-    "--run-adapter <docker|firecracker>",
-    "Agent execution backend (default: docker). `firecracker` runs agents in microVMs on a KVM host running the appstrate-runner daemon. Docker tiers only. Also honored via APPSTRATE_RUN_ADAPTER.",
+    "--sandbox-adapter <docker|firecracker>",
+    "Sandbox backend, written to .env as SANDBOX_ADAPTER (default: docker). `firecracker` starts each run's sandbox in a microVM on a KVM host running the appstrate-runner daemon. On tier 0 only an explicit docker is written (firecracker is refused there); with no flag tier 0 has no backend and runs only agents with no local source. Also honored via APPSTRATE_SANDBOX_ADAPTER.",
   )
   .option(
     "--runner-url <url>",
@@ -284,7 +284,7 @@ program
       appUrl: typeof opts.appUrl === "string" ? opts.appUrl : undefined,
       force: opts.force === true,
       autoConfirm,
-      runAdapter: typeof opts.runAdapter === "string" ? opts.runAdapter : undefined,
+      sandboxAdapter: typeof opts.sandboxAdapter === "string" ? opts.sandboxAdapter : undefined,
       runnerUrl: typeof opts.runnerUrl === "string" ? opts.runnerUrl : undefined,
       runnerToken: typeof opts.runnerToken === "string" ? opts.runnerToken : undefined,
       hostIp: typeof opts.hostIp === "string" ? opts.hostIp : undefined,

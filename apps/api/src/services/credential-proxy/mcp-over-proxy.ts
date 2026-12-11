@@ -80,8 +80,8 @@ type ProxiedMcpOperationInput = McpOperationInput & {
  */
 const MAX_EXCHANGE_BYTES = 2 * 1024 * 1024;
 
-/** The bound an MCP answer is read under, on either path. */
-function exchangeBound(): number {
+/** The bound an MCP answer is read under, on every path: a remote server's, a sandbox's. */
+export function exchangeBound(): number {
   return Math.min(MAX_EXCHANGE_BYTES, getCredentialProxyLimits().max_response_bytes);
 }
 
@@ -457,7 +457,7 @@ function answersRequest(data: string, id: string | number): boolean {
  * SDK swallows an event stream's error and would wait for its timeout. Once answered, or for a
  * notification, a broken stream only errors itself: what it answered stands.
  */
-function relayAnswer(
+export function relayAnswer(
   body: ReadableStream<Uint8Array> | null,
   opts: {
     request: RequestInit["body"];

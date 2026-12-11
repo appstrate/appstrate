@@ -2,7 +2,7 @@
 // Copyright 2026 Appstrate
 
 /**
- * The one `api_call` sequence of every path (platform proxy, sidecar, local CLI): prepare the call
+ * The one `api_call` sequence of every path (platform proxy, local CLI): prepare the call
  * from its templates, refuse what the URL policy refuses, send it through {@link fetchApiCall},
  * and replay once, with a refreshed set, a 401 its injected credential got. Each path injects its
  * credential source, how an attempt is written, its cookie store and network trust, and words the

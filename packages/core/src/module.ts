@@ -27,7 +27,7 @@ import type {
   ResolvedChatAttachment,
   ChatModelResolution,
 } from "./chat-contract.ts";
-import type { OrchestratorRegistration } from "./platform-types.ts";
+import type { SandboxBackendRegistration } from "./platform-types.ts";
 import type { RunIntegrationUnbound } from "./integration.ts";
 import type { TerminalRunStatus } from "./run-status.ts";
 
@@ -340,32 +340,26 @@ export interface AppstrateModule {
   modelProviders?(): readonly ModelProviderDefinition[];
 
   /**
-   * Execution backends (run orchestrators) contributed by this module,
-   * keyed by `RUN_ADAPTER` value.
+   * Sandbox backends contributed by this module, keyed by backend id: each
+   * starts and stops the sandbox of a run that executes something locally
+   * (its sidecar, runners and workspace).
    *
-   * Collected once at load time, before any orchestrator is instantiated.
-   * Two modules (or a module and core) declaring the same id is a fatal
-   * boot error — the second registration would silently shadow the first
-   * at `RUN_ADAPTER` resolution time.
-   *
-   * Security note: the registration's `isolatesWorkloads` capability is
-   * trusted as declared. A module listed in `MODULES` is operator-installed
-   * code running in the API process — the declaration carries the same
-   * trust as the platform's own backends. Unknown/unregistered ids always
-   * degrade to "no capability" (fail-closed).
+   * Collected once at load time, before any backend is instantiated. Two
+   * modules (or a module and core) declaring the same id is a fatal boot
+   * error. The registration's capabilities carry the trust of operator-installed
+   * code; an unknown id resolves to no backend (fail-closed).
    *
    * @example
    * ```ts
-   * orchestrators: () => ({
+   * sandboxBackends: () => ({
    *   firecracker: {
-   *     isolatesWorkloads: true,
-   *     supportsSidecarOnly: false,
-   *     create: () => new FirecrackerOrchestrator(),
+   *     resources: { semantics: "sizing" },
+   *     create: () => new FirecrackerSandboxBackend(),
    *   },
    * })
    * ```
    */
-  orchestrators?(): Record<string, OrchestratorRegistration>;
+  sandboxBackends?(): Record<string, SandboxBackendRegistration>;
 
   /** Called during graceful shutdown (reverse init order). */
   shutdown?(): Promise<void>;
@@ -755,20 +749,6 @@ export interface ModelProviderHooks {
   extractTokenIdentity?: (accessToken: string) => ModelProviderIdentity | null;
 
   /**
-   * Build the `apiKey` placeholder that lands in the agent container's
-   * `MODEL_API_KEY` env var, when the in-container LLM client expects a
-   * structurally meaningful value (e.g. a JWT it will decode to read a
-   * routing claim). Returns `null` to fall back to the platform's generic
-   * placeholder.
-   *
-   * The real upstream credential never leaves the platform/sidecar
-   * boundary — the placeholder is what the agent container sees. Modules
-   * whose in-container shape only needs an opaque token should not
-   * implement this hook.
-   */
-  buildApiKeyPlaceholder?: (accessToken: string) => string | null;
-
-  /**
    * Validate a credential OFFLINE — with NO network call. Subscription
    * providers (`claude-code`, `codex`) implement this so the platform can
    * confirm a token is structurally valid and unexpired by decoding it
@@ -1145,7 +1125,8 @@ export type BeforeUsageParams =
        * Whose compute runs the work.
        *
        * - `"platform"` — the run executes on infrastructure the platform
-       *   operates and is responsible for (a sandboxed container or microVM).
+       *   operates and is responsible for (its own process, and the run's
+       *   sandbox when it has one).
        * - `"remote"` — the caller supplies the host. The platform orchestrates
        *   and records the run but contributes no compute of its own.
        *
@@ -1368,7 +1349,7 @@ export interface ModuleInitContext {
 // as dead surface, exactly like an `AppstrateModule` member would. Each member's
 // own JSDoc states why the consumer cannot obtain the capability any other way.
 // A member exists here only when a consumer needs it: no speculative API
-// (orchestrator, pubsub, realtime, packages, models, spaces, run CRUD).
+// (sandbox backend, pubsub, realtime, packages, models, spaces, run CRUD).
 // ---------------------------------------------------------------------------
 
 /**

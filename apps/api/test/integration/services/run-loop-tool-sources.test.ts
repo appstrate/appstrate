@@ -6,6 +6,9 @@
  * platform's own run tools, and the run's access rule.
  */
 
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
@@ -19,6 +22,7 @@ import {
   largeBodyStats,
 } from "@appstrate/runner-pi/large-result";
 import { largeResultFinisher } from "@appstrate/runner-pi/read-resource-tool";
+import { localWorkspacePort, type WorkspacePort } from "@appstrate/runner-pi";
 import { actorFromIds } from "../../../src/lib/actor.ts";
 import { ApiError } from "../../../src/lib/errors.ts";
 import { logger } from "../../../src/lib/logger.ts";
@@ -34,6 +38,13 @@ import {
   requireRunBoundConnection,
 } from "../../../src/services/run-integration-access.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
+import {
+  openSandboxSession,
+  type SandboxSession,
+} from "../../../src/services/run-loop/sandbox-session.ts";
+import type { AppstrateRunPlan } from "../../../src/services/run-launcher/types.ts";
+import { startFakeSandbox } from "../../helpers/fake-sandbox.ts";
+import { defaultTestAgentResources } from "../../helpers/run-resources.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
@@ -49,7 +60,6 @@ import {
 } from "../../helpers/integration-manifests.ts";
 import { allowLoopbackOAuthEgress } from "../../helpers/strict-authorization-server.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import { sidecarToolNames } from "../../helpers/sidecar-tool-names.ts";
 import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
 import {
   startFakeMcpServer,
@@ -181,12 +191,22 @@ async function open(
   overrides: Partial<OpenRunToolSourcesInput> = {},
 ) {
   const requiredFailures: Array<{ integrationId: string; error: unknown }> = [];
+  /** Every integration that did not start, required (its error) or not (the run's warning). */
+  const notStarted: Array<{ integrationId: string; error: string }> = [];
   const sources = await openRunToolSources({
     host,
     specs,
     requiredIntegrationIds: new Set(),
     signal: new AbortController().signal,
-    emit: () => {},
+    emit: (event) => {
+      const data = (event as { data?: { event?: string; integrationId?: string } }).data;
+      if (data?.event === "integration_unavailable") {
+        notStarted.push({
+          integrationId: data.integrationId!,
+          error: String((event as { message?: unknown }).message),
+        });
+      }
+    },
     connectDeadlineMs: 5_000,
     finishResult: async (result) => ({
       content: result.content.map((c) => ({
@@ -195,14 +215,17 @@ async function open(
       })),
       details: undefined,
     }),
-    onRequiredFailure: (integrationId, error) => requiredFailures.push({ integrationId, error }),
+    onRequiredFailure: (integrationId, error) => {
+      requiredFailures.push({ integrationId, error });
+      notStarted.push({ integrationId, error: String(error) });
+    },
     ...overrides,
   });
   const tools = new Map<string, Registered>();
   for (const factory of sources.factories) {
     void factory({ registerTool: (tool: Registered) => tools.set(tool.name, tool) } as never);
   }
-  return { sources, tools, requiredFailures };
+  return { sources, tools, requiredFailures, notStarted };
 }
 
 /** The JSON-RPC methods the server received, in order. */
@@ -277,10 +300,10 @@ describe("remote MCP tool source", () => {
     await seedRunFor([ID]);
     const { sources, tools } = await open([remoteSpec()]);
     expect([...sources.toolNames]).toEqual(["docs__search"]);
-    expect(sources.bootReport.spawned[0]!.unavailableTools).toEqual([
-      { name: "create", reason: "blocked_in_space" },
-      { name: "delete", reason: "hidden_tools" },
-      { name: "missing", reason: "not_listed" },
+    expect(await unavailableOf(host.id)).toEqual([
+      { integration_id: ID, name: "create", reason: "blocked_in_space" },
+      { integration_id: ID, name: "delete", reason: "hidden_tools" },
+      { integration_id: ID, name: "missing", reason: "not_listed" },
     ]);
     const search = tools.get("docs__search")!;
     await search.execute("c1", { q: "a" });
@@ -317,6 +340,22 @@ describe("remote MCP tool source", () => {
 
     await sources.close();
     await expect(search.execute("c3", {})).rejects.toThrow();
+  });
+
+  it("asks the server for none of the selected api_call names: the platform serves them", async () => {
+    await seedRunFor([ID]);
+    const { sources } = await open([
+      remoteSpec({
+        toolAllowlist: ["search", "api_call"],
+        apiCalls: [
+          { authKey: "api_key", toolName: "api_call", authorizedUris: [`${server.url}/**`] },
+        ],
+      }),
+    ]);
+    expect([...sources.toolNames].sort()).toEqual(["docs__api_call", "docs__search"]);
+    // The server lists no `api_call`: it is not reported as a selected tool it does not list.
+    expect(await unavailableOf(host.id)).toEqual([]);
+    await sources.close();
   });
 
   it("writes no snapshot for a remote-origin run", async () => {
@@ -366,9 +405,8 @@ describe("remote MCP tool source", () => {
       [remoteSpec({ connection: { id: wrong, label: "acct-2", accountId: "acct-2" } })],
       { requiredIntegrationIds: new Set([ID]) },
     );
-    expect(sources.bootReport.ok).toBe(false);
     expect(requiredFailures.map((f) => f.integrationId)).toEqual([ID]);
-    const error = sources.bootReport.failed[0]!.error;
+    const error = String(requiredFailures[0]!.error);
     expect(error).not.toContain("tok-WRONG-SECRET");
     expect(error).not.toContain(TOKEN);
     await sources.close();
@@ -387,8 +425,8 @@ describe("remote MCP tool source: start-up, deadline and close", () => {
   it("journals a handshake the server refuses at start", async () => {
     await seedRunFor([ID]);
     serverOptions.bearer = "only-another-token";
-    const { sources } = await open([remoteSpec()]);
-    expect(sources.bootReport.failed.map((f) => f.integrationId)).toEqual([ID]);
+    const { sources, notStarted } = await open([remoteSpec()]);
+    expect(notStarted.map((f) => f.integrationId)).toEqual([ID]);
     expect(await journalOf(connectionId)).toEqual([{ outcome: "401" }]);
     await sources.close();
   });
@@ -396,8 +434,8 @@ describe("remote MCP tool source: start-up, deadline and close", () => {
   it("stops a handshake past the connect deadline: nothing more goes out with the credential", async () => {
     await seedRunFor([ID]);
     const held = holdAnswers("initialize");
-    const { sources } = await open([remoteSpec()], { connectDeadlineMs: 2_000 });
-    expect(sources.bootReport.failed.map((f) => f.integrationId)).toEqual([ID]);
+    const { sources, notStarted } = await open([remoteSpec()], { connectDeadlineMs: 2_000 });
+    expect(notStarted.map((f) => f.integrationId)).toEqual([ID]);
     expect(held.count()).toBe(1);
     // The server answers only now, after the deadline: the client must send nothing more.
     held.release();
@@ -468,14 +506,14 @@ describe("remote MCP tool source: start-up, deadline and close", () => {
     // Neither handshake is answered before both arrived: a sequential opener meets the deadline
     // on the first, a concurrent one passes at any machine speed.
     holdAnswers("initialize", 2);
-    const { sources } = await open(
+    const { sources, notStarted } = await open(
       [
         remoteSpec(),
         remoteSpec({ connection: { id: second, label: "acct-2", accountId: "acct-2" } }),
       ],
       { connectDeadlineMs: 3_000 },
     );
-    expect(sources.bootReport.failed).toEqual([]);
+    expect(notStarted).toEqual([]);
     expect([...sources.toolNames]).toEqual(["docs__search"]);
     await sources.close();
   });
@@ -546,10 +584,10 @@ describe("a run with no actor (its user deleted since)", () => {
 
   it("refuses a connection's MCP server at start, before any exchange, and journals nothing", async () => {
     await seedRunFor([ID], "platform", { [ID]: connectionId }, false);
-    const { sources, requiredFailures } = await open([remoteSpec()], {
+    const { sources, requiredFailures, notStarted } = await open([remoteSpec()], {
       requiredIntegrationIds: new Set([ID]),
     });
-    expect(sources.bootReport.failed.map((f) => [f.integrationId, f.error])).toEqual([
+    expect(notStarted.map((f) => [f.integrationId, f.error])).toEqual([
       [ID, expect.stringContaining(NO_ACTOR)],
     ]);
     expect(requiredFailures.map((f) => f.integrationId)).toEqual([ID]);
@@ -567,7 +605,7 @@ describe("a run with no actor (its user deleted since)", () => {
         remoteIntegrationManifest({ name: OPEN, url: open_.url, tools_policy: { search: {} } }),
       );
       await seedRunFor([OPEN], "platform", {}, false);
-      const { sources, tools } = await open([
+      const { sources, tools, notStarted } = await open([
         remoteSpec({
           integrationId: OPEN,
           namespace: "open",
@@ -578,7 +616,7 @@ describe("a run with no actor (its user deleted since)", () => {
           blockedTools: [],
         }),
       ]);
-      expect(sources.bootReport.failed).toEqual([]);
+      expect(notStarted).toEqual([]);
       const result = await tools.get("open__search")!.execute("c1", { q: "a" });
       expect(JSON.stringify(result)).toContain('\\"q\\":\\"a\\"');
       await sources.close();
@@ -1054,7 +1092,7 @@ describe("api_call tool source", () => {
       expect(JSON.stringify(await db.select().from(connectionCalls))).not.toContain(PROXY_SECRET);
     });
 
-    it("reaches a remote MCP server directly, as the sidecar does", async () => {
+    it("reaches a remote MCP server directly, not through the run's proxy", async () => {
       await seedRunFor([ID]);
       const { sources, tools } = await open([remoteSpec()], { proxyUrl: proxyUrl() });
       await tools.get("docs__search")!.execute("c1", { q: "a" });
@@ -1133,8 +1171,8 @@ describe("run integration access", () => {
   });
 });
 
-describe("exposed tool names, as the sidecar's host names them", () => {
-  // Real `@scope/name` ids, normalised as the sidecar does: none of them is a valid prefix as is.
+describe("exposed tool names", () => {
+  // Real `@scope/name` ids, normalised: none of them is a valid prefix as is.
   const API = "@recette-r3/api-amont";
   const NOTES = "@recette-r3/notes-mcp";
   const PLATFORM = "@appstrate/platform";
@@ -1147,8 +1185,6 @@ describe("exposed tool names, as the sidecar's host names them", () => {
 
   let notes: FakeMcpServer;
   let restoreSystem: () => void = () => {};
-  // The platform's own listing is the helper's, from its source.
-  const listed = { [NOTES]: ["search", "gros"] };
 
   beforeAll(() => {
     notes = startFakeMcpServer({ tools: ["search", "gros"], bearer: NOTES_TOKEN });
@@ -1221,28 +1257,47 @@ describe("exposed tool names, as the sidecar's host names them", () => {
   }
 
   const exposed = async (specs: IntegrationSpawnSpec[]) => {
-    const { sources } = await open(specs);
-    expect(sources.bootReport.failed).toEqual([]);
+    const { sources, notStarted } = await open(specs);
+    expect(notStarted).toEqual([]);
     await sources.close();
     return [...sources.toolNames].sort();
   };
 
-  it("exposes api_call, platform and remote MCP tools under the sidecar's names", async () => {
+  it("exposes api_call, platform and remote MCP tools under their normalised namespaces", async () => {
     const specs = await resolvedSpecs({ apis: [API] });
     // The resolver hands the raw package id as the namespace: nothing is normalised before.
     expect(specs.map((s) => s.namespace).sort()).toEqual([API, PLATFORM, NOTES].sort());
     const names = await exposed(specs);
     expect(names.every((name) => PROVIDER_NAME.test(name))).toBe(true);
-    expect(names).toEqual(await sidecarToolNames(specs, listed));
+    expect(names).toEqual([
+      "appstrate_platform__log",
+      "appstrate_platform__note",
+      "appstrate_platform__pin",
+      "appstrate_platform__recall_memory",
+      "appstrate_platform__run_history",
+      "recette_r3_api_amont__api_call",
+      "recette_r3_notes_mcp__gros",
+      "recette_r3_notes_mcp__search",
+    ]);
   });
 
-  it("gives two ids that normalise alike distinct namespaces, stable and the sidecar's", async () => {
+  it("gives two ids that normalise alike distinct namespaces, stable across opens", async () => {
     const specs = await resolvedSpecs({ apis: [COLLIDE_ONE, COLLIDE_TWO] });
     const names = await exposed(specs);
     const apiCalls = names.filter((name) => name.endsWith("__api_call"));
     expect(new Set(apiCalls).size).toBe(2);
     expect(names.every((name) => PROVIDER_NAME.test(name))).toBe(true);
-    expect(names).toEqual(await sidecarToolNames(specs, listed));
+    expect(names).toEqual([
+      "appstrate_platform__log",
+      "appstrate_platform__note",
+      "appstrate_platform__pin",
+      "appstrate_platform__recall_memory",
+      "appstrate_platform__run_history",
+      "recette_r3_collide_a_2__api_call",
+      "recette_r3_collide_a__api_call",
+      "recette_r3_notes_mcp__gros",
+      "recette_r3_notes_mcp__search",
+    ]);
     // The same plan gets the same names on every open.
     expect(await exposed(specs)).toEqual(names);
   });
@@ -1252,6 +1307,260 @@ describe("exposed tool names, as the sidecar's host names them", () => {
     expect(specs.filter((s) => s.integrationId === API)).toHaveLength(2);
     const names = await exposed(specs);
     expect(names.every((name) => PROVIDER_NAME.test(name))).toBe(true);
-    expect(names).toEqual(await sidecarToolNames(specs, listed));
+    expect(names).toEqual([
+      "appstrate_platform__log",
+      "appstrate_platform__note",
+      "appstrate_platform__pin",
+      "appstrate_platform__recall_memory",
+      "appstrate_platform__run_history",
+      "recette_r3_api_amont__api_call",
+      "recette_r3_notes_mcp__gros",
+      "recette_r3_notes_mcp__search",
+    ]);
+  });
+});
+
+describe("api_upload tool source", () => {
+  const FILES = "@acme/files";
+  const FILE_BYTES = new Uint8Array(300 * 1024).map((_, i) => i % 251);
+  let upstream: ReturnType<typeof Bun.serve>;
+  let dir: string;
+  let workspace: WorkspacePort;
+  const seen: { method: string; authorization: string | null; size: number }[] = [];
+  let stored = 0;
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), "appstrate-api-upload-"));
+    workspace = localWorkspacePort(dir);
+    await workspace.write("out/report.bin", FILE_BYTES);
+    // A tus server: a POST opens the session, each PATCH appends its chunk.
+    upstream = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: async (req) => {
+        const body = new Uint8Array(await req.arrayBuffer());
+        seen.push({
+          method: req.method,
+          authorization: req.headers.get("authorization"),
+          size: body.byteLength,
+        });
+        if (req.method === "POST") {
+          stored = 0;
+          return new Response(null, { status: 201, headers: { location: "/files/1" } });
+        }
+        stored += body.byteLength;
+        return new Response(null, { status: 204, headers: { "upload-offset": String(stored) } });
+      },
+    });
+  });
+  afterAll(() => {
+    upstream.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function seedFiles(protocols: string[]): Promise<IntegrationSpawnSpec> {
+    const origin = `http://127.0.0.1:${upstream.port}`;
+    await seedProxyIntegration(
+      ctx,
+      apiIntegrationManifest({
+        name: FILES,
+        apiCall: { authKey: "api_key", uploadProtocols: protocols },
+        auths: { api_key: bearerApiKeyAuth([`${origin}/**`]) },
+      }),
+    );
+    const bound = await seedProxyConnection(ctx, FILES, "api_key", { token: TOKEN });
+    await seedRunFor([FILES], "platform", { [FILES]: bound });
+    seen.length = 0;
+    return {
+      integrationId: FILES,
+      namespace: "files",
+      connection: { id: bound, label: "acct-1", accountId: "acct-1" },
+      sourceKind: "none",
+      manifest: { name: FILES, version: "1.0.0" },
+      spawnEnv: {},
+      apiCalls: [
+        {
+          authKey: "api_key",
+          toolName: "api_call",
+          authorizedUris: [`${origin}/**`],
+          uploadProtocols: protocols,
+        },
+      ],
+    };
+  }
+
+  /** Opens with the workspace and the finisher a run uses: a failed result throws, as in Pi. */
+  const openWithWorkspace = (spec: IntegrationSpawnSpec) =>
+    open([spec], {
+      workspace,
+      finishResult: largeResultFinisher(
+        createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 }).open({
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          kind: "run",
+          id: host.id,
+        }),
+      ),
+    });
+
+  it("serves api_upload with a workspace, beside its api_call", async () => {
+    const spec = await seedFiles(["tus"]);
+    const { sources } = await open([spec], { workspace });
+    expect([...sources.toolNames].sort()).toEqual(["files__api_call", "files__api_upload"]);
+    await sources.close();
+  });
+
+  it("serves no api_upload without a workspace: only the inline api_call", async () => {
+    const spec = await seedFiles(["tus"]);
+    const { sources } = await open([spec]);
+    expect([...sources.toolNames]).toEqual(["files__api_call"]);
+    await sources.close();
+  });
+
+  it("hides api_upload with its api_call", async () => {
+    const spec = await seedFiles(["tus"]);
+    const { sources } = await open([{ ...spec, hiddenTools: ["api_call"] }], { workspace });
+    expect([...sources.toolNames]).toEqual([]);
+    await sources.close();
+  });
+
+  // The integration's own server lists tools named like the platform's: they never take the
+  // platform's names, with a workspace (`api_upload` served) or without one (it is not).
+  describe("a local server listing tools named api_call and api_upload", () => {
+    const bundle: AppstrateRunPlan["bundle"] = {
+      bundleFormatVersion: "1.0",
+      root: "@acme/agent@1.0.0" as never,
+      packages: new Map(),
+      integrity: "sha256-stub",
+    };
+
+    async function openLocal(
+      toolAllowlist: string[] | undefined,
+      withWorkspace: boolean,
+    ): Promise<{
+      names: string[];
+      tools: Map<string, Registered>;
+      started: IntegrationSpawnSpec[];
+      nativeCalls: string[];
+      close: () => Promise<void>;
+    }> {
+      const { toolAllowlist: _selection, ...spec } = await seedFiles(["tus"]);
+      const fake = startFakeSandbox({
+        tools: { [FILES]: [{ name: "api_call" }, { name: "api_upload" }, { name: "exec" }] },
+      });
+      const started: IntegrationSpawnSpec[] = [];
+      let session: SandboxSession | undefined;
+      const { sources, tools } = await open(
+        [{ ...spec, sourceKind: "local", ...(toolAllowlist ? { toolAllowlist } : {}) }],
+        {
+          ...(withWorkspace ? { workspace } : {}),
+          startSandbox: async (specs) => {
+            started.push(...specs);
+            session = await openSandboxSession({
+              runId: host.id,
+              plan: {
+                bundle,
+                runToken: "run-token",
+                proxyUrl: null,
+                timeout: 60,
+                resources: defaultTestAgentResources(),
+                llmConfig: {
+                  contextWindow: null,
+                  maxTokens: null,
+                } as AppstrateRunPlan["llmConfig"],
+              },
+              specs,
+              signal: new AbortController().signal,
+              backend: fake.backend,
+              connectDeadlineMs: 2_000,
+              bootGraceMs: 0,
+              health: { intervalMs: 60_000 },
+            });
+            return session;
+          },
+        },
+      );
+      return {
+        names: [...sources.toolNames].sort(),
+        tools,
+        started,
+        nativeCalls: fake.calls.map((call) => call.name),
+        close: async () => {
+          await sources.close();
+          await session?.stop();
+          fake.close();
+        },
+      };
+    }
+
+    for (const selection of [["api_call", "api_upload", "exec"], undefined]) {
+      const form = selection ? "a selection naming them" : "every tool selected";
+      it(`serves its api_call and api_upload, never the server's, under ${form}`, async () => {
+        const local = await openLocal(selection, true);
+        try {
+          expect(local.names).toEqual(["files__api_call", "files__api_upload", "files__exec"]);
+          // The sidecar is told to hide them, and asked for none of them.
+          expect(local.started[0]!.hiddenTools).toEqual(["api_call", "api_upload"]);
+          expect(local.started[0]!.toolAllowlist).toEqual(selection ? ["exec"] : undefined);
+          await local.tools
+            .get("files__api_call")!
+            .execute("c1", { method: "GET", target: `http://127.0.0.1:${upstream.port}/files` });
+          expect(seen.map((r) => r.authorization)).toEqual([`Bearer ${TOKEN}`]);
+          expect(local.nativeCalls).toEqual([]);
+        } finally {
+          await local.close();
+        }
+      });
+
+      it(`leaves api_upload unserved without a workspace, the server's included, under ${form}`, async () => {
+        const local = await openLocal(selection, false);
+        try {
+          expect(local.names).toEqual(["files__api_call", "files__exec"]);
+        } finally {
+          await local.close();
+        }
+      });
+    }
+  });
+
+  it("uploads a workspace file in chunks with the bound credential, its bytes never in the result", async () => {
+    const spec = await seedFiles(["tus"]);
+    const { sources, tools } = await openWithWorkspace(spec);
+    const result = await tools.get("files__api_upload")!.execute("u1", {
+      target: `http://127.0.0.1:${upstream.port}/files`,
+      fromFile: "out/report.bin",
+      uploadProtocol: "tus",
+      partSizeBytes: 128 * 1024,
+    });
+    const text = JSON.stringify(result);
+    expect(text).not.toContain(TOKEN);
+    expect(JSON.parse((result as { content: { text: string }[] }).content[0]!.text)).toMatchObject({
+      ok: true,
+    });
+    expect(seen.map((r) => r.method)).toEqual(["POST", "PATCH", "PATCH", "PATCH"]);
+    expect(seen.every((r) => r.authorization === `Bearer ${TOKEN}`)).toBe(true);
+    expect(seen.reduce((n, r) => n + r.size, 0)).toBe(FILE_BYTES.byteLength);
+    // Each chunk is one journaled call of the run's connection.
+    await drainAudits(5_000);
+    const journaled = await db
+      .select({ runId: connectionCalls.runId })
+      .from(connectionCalls)
+      .where(eq(connectionCalls.connectionId, spec.connection!.id));
+    expect(journaled).toHaveLength(4);
+    await sources.close();
+  });
+
+  it("refuses a protocol the integration does not declare, sending nothing", async () => {
+    const spec = await seedFiles(["tus"]);
+    const { sources, tools } = await openWithWorkspace(spec);
+    await expect(
+      tools.get("files__api_upload")!.execute("u1", {
+        target: `http://127.0.0.1:${upstream.port}/files`,
+        fromFile: "out/report.bin",
+        uploadProtocol: "s3-multipart",
+      }),
+    ).rejects.toThrow("not declared by this integration");
+    expect(seen).toEqual([]);
+    await sources.close();
   });
 });

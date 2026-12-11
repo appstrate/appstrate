@@ -11,44 +11,43 @@
  *   1. mints a connect-run id + run-token,
  *   2. builds a single {@link IntegrationSpawnSpec} carrying a `connectLogin`
  *      block derived from the execution's manifest auth,
- *   3. launches a STRIPPED sidecar (isolation boundary + sidecar, NO agent
- *      container) in connect mode via {@link RunOrchestrator.createSidecar}
- *      with `connectLoginSpec` set,
- *   4. captures the sidecar's stdout, decrypts the `APPSTRATE_CONNECT_RESULT:`
- *      sentinel (or reads the plaintext `APPSTRATE_CONNECT_ERROR:` sentinel)
- *      into a {@link CredentialBundle} (or a thrown error),
- *   5. tears down (sidecar + boundary) in a `finally`, exactly like
- *      `runPlatformContainer`'s cleanup order — even on error / timeout.
+ *   3. starts a sandbox through the instance's sandbox backend, its sidecar in
+ *      connect mode (`connectLoginSpec` set) under a sidecar token minted for
+ *      this login,
+ *   4. reads the result ONCE from the sidecar's `GET /connect/result` and
+ *      decrypts it into a {@link CredentialBundle} (or a thrown error),
+ *   5. stops the sandbox by id in a `finally` — even on error / timeout.
  *
- * It reuses the existing run-launch machinery (orchestrator + sidecar) — it
- * does NOT reimplement spawning. The captured bundle is returned to the
- * OrchestratedStrategy, which persists it (incl. the login secret when
- * `persistLoginSecret`).
+ * The captured bundle is returned to the OrchestratedStrategy, which persists
+ * it (incl. the login secret when `persistLoginSecret`).
  *
  * Security: the login secret travels in `connectLogin.inputs` inside
  * `CONNECT_LOGIN_JSON` (same trust level as `spawnEnv`) and is substituted
  * proxy-side by the sidecar's MITM — never handed to tool code, never logged.
- * The captured bundle returns on the sidecar's sentinel stdout line, which the
- * orchestrator captures (Docker logging driver → log collection in prod). To
- * keep the plaintext credential off that surface, the sidecar encrypts the
- * bundle with a per-connect-run ephemeral AES-256-GCM key this launcher
- * generates and hands it via `CONNECT_RESULT_KEY` (same env trust channel as
- * `CONNECT_LOGIN_JSON`). The launcher retains the key in-memory and decrypts
- * the sentinel below — plaintext bundle bytes never touch stdout/stderr/logs.
+ * The sidecar seals the captured bundle with a per-connect-run ephemeral
+ * AES-256-GCM key this launcher generates and hands it via `CONNECT_RESULT_KEY`
+ * (same env trust channel as `CONNECT_LOGIN_JSON`), and serves it only behind
+ * the sidecar token. The launcher retains key and token in memory and decrypts
+ * the result below.
  */
 
 import { getAppstrateConnectMeta } from "@appstrate/core/integration";
 import { createDecipheriv, randomBytes } from "node:crypto";
 
 import { toCredentialStringMap } from "@appstrate/connect/integration-credentials";
-import { ApiError } from "../../lib/errors.ts";
 import { logger } from "../../lib/logger.ts";
+import { bounded } from "../../lib/bounded.ts";
 import { signRunToken } from "../../lib/run-token.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 import {
   CONNECT_LOGIN_TOOL_ERROR_PREFIX,
+  SIDECAR_AUTH_HEADER,
+  SIDECAR_LONG_POLL_MAX_MS,
+  sidecarConnectResultSchema,
   type IntegrationSpawnSpec,
+  type SidecarConnectResult,
 } from "@appstrate/core/sidecar-types";
+import type { SandboxBackend } from "@appstrate/core/platform-types";
 import {
   getIntegrationSourceKind,
   getLocalServer,
@@ -56,15 +55,18 @@ import {
 } from "@appstrate/core/integration";
 import { effectiveMcpServerType } from "@appstrate/core/mcp-server";
 import { runnerEgressFor, type AfpsManifestAuth } from "../integration-manifest-helpers.ts";
-import {
-  getOrchestrator,
-  orchestratorSupportsSidecarOnly,
-  type RunOrchestrator,
-  type IsolationBoundary,
-  type WorkloadHandle,
-} from "../orchestrator/index.ts";
+import { assertSandboxBackend, getSandboxBackend } from "../orchestrator/sandbox-backends.ts";
 import { assertRunCapacityReady } from "../orchestrator/agent-runtime-readiness.ts";
-import { getExecutionMode } from "../../infra/mode.ts";
+import {
+  fetchSidecar,
+  mintSidecarAuthToken,
+  readSidecarAnswer,
+  SIDECAR_CONNECT_RESULT_MAX_BYTES,
+  SandboxRedirectError,
+  SandboxStoppedError,
+  SidecarTokenRejectedError,
+  stopSandboxBounded,
+} from "../run-loop/sandbox-session.ts";
 import {
   CONNECT_ID_PREFIX,
   connectRunGrantTtlSeconds,
@@ -74,19 +76,13 @@ import {
 import type { ConnectToolExecution, ConnectToolExecutor } from "./orchestrated-strategy.ts";
 import { loginRejected, loginTimedOut, type CredentialBundle } from "./strategy.ts";
 
-const RESULT_SENTINEL = "APPSTRATE_CONNECT_RESULT:";
-const ERROR_SENTINEL = "APPSTRATE_CONNECT_ERROR:";
-
-/** Log lines kept for the operator when the sidecar dies without a sentinel. */
-const CRASH_TAIL_LINES = 30;
-
 /** Cap on the integration-authored diagnostic we echo back to the caller. */
 const MAX_DIAGNOSTIC_CHARS = 300;
 
 /**
- * Extract the caller-safe login diagnostic from a raw `APPSTRATE_CONNECT_ERROR:`
- * message, or `null` when the message is a sidecar-internal fault (which the
- * caller must never see). Returns the tool's own text as a sentence, or `""`
+ * Extract the caller-safe login diagnostic from the `error` of a connect result,
+ * or `null` when the message is a sidecar-internal fault (which the caller must
+ * never see). Returns the tool's own text as a sentence, or `""`
  * when it carried none.
  *
  * The discriminator is `CONNECT_LOGIN_TOOL_ERROR_PREFIX`, which the sidecar's
@@ -94,8 +90,8 @@ const MAX_DIAGNOSTIC_CHARS = 300;
  * ONE error class on this channel written for the person logging in ("wrong
  * password", "MFA required", "captcha").
  *
- * `APPSTRATE_CONNECT_ERROR:` itself is a catch-all — `runtime-pi/sidecar/server.ts`
- * puts `err.message` of ANY throw in connect mode on it, including runner-spawn
+ * The `error` is a catch-all — `sandbox/sidecar/server.ts` puts the scrubbed
+ * `err.message` of ANY throw in connect mode on it, including runner-spawn
  * failures, CA/MITM faults and bundle-framing errors whose text can carry host
  * paths, namespaces and env-var names. Those must NOT reach the caller of the
  * hosted end-user form, so only the marked subset is surfaced here; everything
@@ -112,12 +108,18 @@ function loginToolDiagnostic(msg: string): string | null {
   return /[.!?…]$/.test(clipped) ? clipped : `${clipped}.`;
 }
 
-/** How long to wait for the connect-run sidecar to mint the session before killing it. */
+/** How long to wait for the connect-run sidecar to mint the session before stopping it. */
 const DEFAULT_CONNECT_TIMEOUT_MS = 60_000;
 
+/** Margin past the login's own timeout after which the backend kills a sandbox the platform lost. */
+const CONNECT_LIFETIME_MARGIN_SECONDS = 60;
+
+/** Pause before asking again a sidecar that does not answer yet (still starting). */
+const CONNECT_RESULT_RETRY_MS = 250;
+
 interface ConnectRunExecutorOptions {
-  /** Injectable orchestrator — production defaults to the global singleton. */
-  orchestrator?: RunOrchestrator;
+  /** Injectable sandbox backend — production reads the instance's ({@link getSandboxBackend}). */
+  backend?: SandboxBackend;
   /** Override the connect-run timeout (ms). Defaults to 60s. */
   timeoutMs?: number;
 }
@@ -232,7 +234,7 @@ export async function buildConnectLoginSpec(
 
 /**
  * Decrypt a connect-run result payload. The wire format written by the sidecar
- * (`runtime-pi/sidecar/server.ts`) is base64(iv‖authTag‖ciphertext) under
+ * (`sandbox/sidecar/server.ts`) is base64(iv‖authTag‖ciphertext) under
  * AES-256-GCM keyed by the per-connect-run ephemeral `resultKey`. Any failure
  * (malformed base64, truncated payload, auth-tag mismatch, wrong key) throws —
  * the caller maps it onto a structured "could not decrypt" strategy error.
@@ -252,11 +254,8 @@ function decryptConnectResult(payloadB64: string, resultKey: Buffer): string {
 }
 
 /**
- * Parse the connect-run sidecar's stdout for the result sentinel. Returns the
- * {@link CredentialBundle} on `APPSTRATE_CONNECT_RESULT:` (decrypting its
- * ciphertext payload with `resultKey`), throws on `APPSTRATE_CONNECT_ERROR:`,
- * and returns `null` when neither sentinel was emitted (sidecar died before
- * producing a result) — the caller owns that diagnosis.
+ * Read a connect run's result: the {@link CredentialBundle} of `{ sealed }`
+ * (decrypted with `resultKey`), or the throw of `{ error }`.
  *
  * The throw is typed by audience, not by convenience:
  *   - a login-tool rejection (see {@link loginToolDiagnostic}) throws an
@@ -268,127 +267,149 @@ function decryptConnectResult(payloadB64: string, resultKey: Buffer): string {
  *     log and collapse into the generic 500 — sidecar internals must never
  *     reach an end user on the hosted connect form.
  */
-export function parseConnectResult(
-  lines: readonly string[],
+export function readConnectResult(
+  result: SidecarConnectResult,
   resultKey: Buffer,
-): CredentialBundle | null {
-  // Scan from the end — the sentinel is the last meaningful line the sidecar
-  // writes before exiting.
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i]!;
-    const resultIdx = line.indexOf(RESULT_SENTINEL);
-    if (resultIdx !== -1) {
-      const payload = line.slice(resultIdx + RESULT_SENTINEL.length).trim();
-      let json: string;
-      try {
-        json = decryptConnectResult(payload, resultKey);
-      } catch {
-        // Never surface the raw payload / crypto detail — a decrypt failure is
-        // opaque by design (wrong key, tampered log line, truncated capture).
-        throw new Error("connect-run: result sentinel could not be decrypted");
-      }
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(json);
-      } catch {
-        throw new Error("connect-run: result sentinel carried invalid JSON");
-      }
-      if (typeof parsed !== "object" || parsed === null) {
-        throw new Error("connect-run: result sentinel is not a JSON object");
-      }
-      const bundle = parsed as CredentialBundle;
-      if (typeof bundle.outputs !== "object" || bundle.outputs === null) {
-        throw new Error("connect-run: result bundle missing `outputs`");
-      }
-      return bundle;
+): CredentialBundle {
+  if ("error" in result) {
+    const msg = result.error.trim();
+    const diagnostic = loginToolDiagnostic(msg);
+    if (diagnostic !== null) {
+      // The login tool rejected the caller's OWN credentials — a 4xx about
+      // their input, not a server fault. Surface the tool's diagnostic so the
+      // connect form can say "wrong password" / "MFA required" instead of
+      // "An internal error occurred", and name the remedy.
+      // The tool's own text, if any, rides `integration_diagnostic` for a client to show as is.
+      throw diagnostic
+        ? loginRejected(diagnostic, { kind: "integration", diagnostic })
+        : loginRejected("The integration rejected the submitted credentials.");
     }
-    const errIdx = line.indexOf(ERROR_SENTINEL);
-    if (errIdx !== -1) {
-      const msg = line.slice(errIdx + ERROR_SENTINEL.length).trim();
-      const diagnostic = loginToolDiagnostic(msg);
-      if (diagnostic !== null) {
-        // The login tool rejected the caller's OWN credentials — a 4xx about
-        // their input, not a server fault. Surface the tool's diagnostic so the
-        // connect form can say "wrong password" / "MFA required" instead of
-        // "An internal error occurred", and name the remedy.
-        // The tool's own text, if any, rides `integration_diagnostic` for a client to show as is.
-        throw diagnostic
-          ? loginRejected(diagnostic, { kind: "integration", diagnostic })
-          : loginRejected("The integration rejected the submitted credentials.");
-      }
-      // Anything else on this channel is a sidecar-internal fault: stay a plain
-      // Error so the routes map it to a generic 500 (the raw text is logged
-      // there) rather than exposing sidecar internals to a hosted-form caller.
-      throw new Error(`connect-run failed: ${msg || "unknown error"}`);
-    }
+    // Anything else is a sidecar-internal fault: stay a plain Error so the
+    // routes map it to a generic 500 (the raw text is logged there) rather than
+    // exposing sidecar internals to a hosted-form caller.
+    throw new Error(`connect-run failed: ${msg || "unknown error"}`);
   }
-  return null;
+  let json: string;
+  try {
+    json = decryptConnectResult(result.sealed, resultKey);
+  } catch {
+    // Never surface the raw payload / crypto detail — a decrypt failure is
+    // opaque by design (wrong key, tampered or truncated payload).
+    throw new Error("connect-run: result could not be decrypted");
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    throw new Error("connect-run: result carried invalid JSON");
+  }
+  if (typeof parsed !== "object" || parsed === null) {
+    throw new Error("connect-run: result is not a JSON object");
+  }
+  const bundle = parsed as CredentialBundle;
+  if (typeof bundle.outputs !== "object" || bundle.outputs === null) {
+    throw new Error("connect-run: result bundle missing `outputs`");
+  }
+  return bundle;
+}
+
+/**
+ * Wait for the connect sidecar's result at `controlUrl`, until `deadline` (the login's
+ * `timeoutMs` from its start): long-polls `GET /connect/result`, retrying while the sidecar does
+ * not answer yet. Once it has answered, a sidecar that stops answering ends the login at once
+ * ({@link SandboxStoppedError}): nothing restarts it; a redirect ends it too
+ * ({@link SandboxRedirectError}), never followed. The result is read once and kept: the
+ * sidecar exits shortly after the first read.
+ */
+async function awaitConnectResult(
+  controlUrl: string,
+  sidecarAuthToken: string,
+  connectId: string,
+  deadline: number,
+  timeoutMs: number,
+): Promise<SidecarConnectResult> {
+  let last: unknown;
+  let answered = false;
+  for (;;) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      logger.warn("connect-run timed out", {
+        connectId,
+        timeoutMs,
+        ...(last === undefined ? {} : { lastError: getErrorMessage(last) }),
+      });
+      // Not a server bug: the login dance did not finish inside the budget
+      // (slow provider, an interactive step the tool cannot complete). A
+      // gateway-timeout tells the caller retrying is the right move.
+      throw loginTimedOut(timeoutMs);
+    }
+    const waitMs = Math.min(remaining, SIDECAR_LONG_POLL_MAX_MS);
+    let res: Response;
+    try {
+      res = await fetchSidecar(connectId, `${controlUrl}/connect/result?wait_ms=${waitMs}`, {
+        headers: { [SIDECAR_AUTH_HEADER]: sidecarAuthToken },
+        signal: AbortSignal.timeout(remaining + 5_000),
+      });
+    } catch (err) {
+      if (err instanceof SandboxRedirectError) throw err;
+      if (answered) throw new SandboxStoppedError(connectId, err);
+      // The sidecar is still starting (connection refused): ask again.
+      last = err;
+      await Bun.sleep(Math.min(CONNECT_RESULT_RETRY_MS, Math.max(0, deadline - Date.now())));
+      continue;
+    }
+    answered = true;
+    if (res.status === 401) {
+      await res.body?.cancel();
+      throw new SidecarTokenRejectedError(connectId);
+    }
+    if (res.status === 204) {
+      await res.body?.cancel();
+      continue;
+    }
+    if (res.ok) {
+      // Read within its bound and checked; a refused answer is operator-facing, as below.
+      return readSidecarAnswer(
+        connectId,
+        res,
+        sidecarConnectResultSchema,
+        "its connect result",
+        SIDECAR_CONNECT_RESULT_MAX_BYTES,
+      );
+    }
+    await res.body?.cancel();
+    // Operator-facing only: the routes log it and answer a generic 500.
+    throw new Error(`connect-run: the sidecar answered its result with status ${res.status}`);
+  }
 }
 
 class ConnectRunExecutor implements ConnectToolExecutor {
-  private readonly orchestrator: RunOrchestrator | undefined;
+  private readonly backend: SandboxBackend | undefined;
   private readonly timeoutMs: number;
 
   constructor(opts: ConnectRunExecutorOptions = {}) {
-    this.orchestrator = opts.orchestrator;
+    this.backend = opts.backend;
     this.timeoutMs = opts.timeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
   }
 
   async run(execution: ConnectToolExecution): Promise<CredentialBundle> {
-    // Capability gate on the GLOBAL backend only — an injected orchestrator
-    // (tests) is the caller's contract to honour.
-    if (!this.orchestrator && !orchestratorSupportsSidecarOnly(getExecutionMode())) {
-      const mode = getExecutionMode();
-      // The caller (possibly an end user on the hosted form) gets the generic
-      // 503 detail; the operator-facing remedy lands here, in the logs.
-      logger.error("connect-run unsupported by the configured execution backend", {
-        mode,
-        remedy: `RUN_ADAPTER="${mode}" cannot run a sidecar-only workload — use RUN_ADAPTER=docker (or process) for connect flows.`,
-      });
-      // The configured execution backend cannot host a connect-run (sidecar-only
-      // workload). Thrown BEFORE any boundary is created so the caller gets a
-      // clear diagnosis instead of a sidecar that silently never reports.
-      //
-      // It IS an `ApiError` so it rides the connect routes' existing
-      // `if (err instanceof ApiError) throw err` passthrough and reaches the
-      // caller as a 503 — "unavailable, don't retry with other credentials" —
-      // instead of collapsing into the opaque `internal_error` 500 every other
-      // connect-run failure produced.
-      //
-      // The public `detail` is deliberately generic.
-      // `POST /api/integrations/connect/submit` is the HOSTED end-user form,
-      // reachable by someone who is not a member of the organization, and the
-      // actual remedy here (`RUN_ADAPTER=docker`) is operator-facing deployment
-      // configuration: naming it to that audience leaks deployment shape and
-      // gives them nothing they can act on. The remedy is logged just above,
-      // where the operator reads it.
-      throw new ApiError({
-        status: 503,
-        code: "connect_unavailable",
-        title: "Service Unavailable",
-        detail:
-          "This connection method is unavailable on this deployment. Contact your administrator.",
-      });
-    }
-    // A connect login spawns a sidecar container: refused until the boot's
-    // run-capacity phase is done (see `assertRunCapacityReady`).
+    // A connect login starts a sandbox: refused until the boot's run-capacity
+    // phase is done (see `assertRunCapacityReady`), and on an instance with no
+    // sandbox backend. An injected backend (tests) is the caller's contract.
     assertRunCapacityReady();
-    const orch = this.orchestrator ?? getOrchestrator();
+    if (!this.backend) assertSandboxBackend();
+    const backend = this.backend ?? getSandboxBackend()!;
     // Prefix comes from the grant module so the mint site and the
     // `/internal/*` discriminator can never drift apart.
     const connectId = `${CONNECT_ID_PREFIX}${randomBytes(12).toString("hex")}`;
     const runToken = signRunToken(connectId);
-    // Per-connect-run ephemeral key for the result channel. The sidecar
-    // encrypts the captured credential bundle with it (AES-256-GCM) before
-    // writing the APPSTRATE_CONNECT_RESULT sentinel, so the plaintext credential
-    // never lands on the orchestrator-captured stdout stream. Held only in this
-    // stack frame; never logged, serialized, or persisted.
+    // Per-connect-run ephemeral key the sidecar seals the captured bundle with
+    // (AES-256-GCM), and the token its result route answers behind. Held only
+    // in this stack frame; never logged, serialized, or persisted.
     const resultKey = randomBytes(32);
+    const sidecarAuthToken = mintSidecarAuthToken();
 
     const spec = await buildConnectLoginSpec(execution);
-
-    let boundary: IsolationBoundary | undefined;
-    let sidecar: WorkloadHandle | undefined;
 
     try {
       // The connect run's ENTIRE authorization on `/internal/*`. There is no
@@ -409,20 +430,44 @@ class ConnectRunExecutor implements ConnectToolExecutor {
         connectRunGrantTtlSeconds(this.timeoutMs),
       );
 
-      boundary = await orch.createIsolationBoundary(connectId);
-      sidecar = await orch.createSidecar(connectId, boundary, {
-        runToken,
-        // The sidecar still needs INTEGRATIONS_TO_SPAWN handling off — connect
-        // mode short-circuits before the agent boot. We carry the spec via
-        // `connectLoginSpec` (→ CONNECT_LOGIN_JSON); `integrations` is set too
-        // so `createSidecar` grants the Docker socket the runner spawn needs.
-        integrations: [spec],
-        connectLoginSpec: spec,
-        // → CONNECT_RESULT_KEY: the sidecar encrypts its result sentinel with this.
-        connectResultKey: resultKey.toString("base64"),
+      const deadline = Date.now() + this.timeoutMs;
+      const starting = backend.startSandbox({
+        id: connectId,
+        sidecar: {
+          runToken,
+          sidecarAuthToken,
+          integrations: [spec],
+          connectLoginSpec: spec,
+          // → CONNECT_RESULT_KEY: the sidecar seals its result with this.
+          connectResultKey: resultKey.toString("base64"),
+        },
+        workspace: false,
+        resources: null,
+        maxLifetimeSeconds: Math.ceil(this.timeoutMs / 1000) + CONNECT_LIFETIME_MARGIN_SECONDS,
       });
-
-      const bundle = await this.captureBundle(orch, sidecar, resultKey, connectId);
+      // The start counts against the login's own deadline. Past it the login fails with its
+      // ordinary timeout, and a start that settles later is stopped once it has.
+      const started = await bounded(starting, this.timeoutMs);
+      if (started === "timeout") {
+        void starting.then(
+          () => stopSandboxBounded(backend, connectId),
+          () => {},
+        );
+        logger.warn("connect-run timed out while its sandbox started", {
+          connectId,
+          timeoutMs: this.timeoutMs,
+        });
+        throw loginTimedOut(this.timeoutMs);
+      }
+      const { controlUrl } = started;
+      const result = await awaitConnectResult(
+        controlUrl.replace(/\/+$/, ""),
+        sidecarAuthToken,
+        connectId,
+        deadline,
+        this.timeoutMs,
+      );
+      const bundle = readConnectResult(result, resultKey);
       logger.info("connect-run completed", {
         connectId,
         integrationId: execution.integrationId,
@@ -440,93 +485,8 @@ class ConnectRunExecutor implements ConnectToolExecutor {
           error: getErrorMessage(err),
         });
       });
-      // Cleanup order mirrors runPlatformContainer: sidecar → boundary.
-      if (sidecar) {
-        await orch.removeWorkload(sidecar).catch((err) => {
-          logger.error("connect-run: failed to remove sidecar", {
-            connectId,
-            error: getErrorMessage(err),
-          });
-        });
-      }
-      if (boundary) {
-        await orch.removeIsolationBoundary(boundary).catch((err) => {
-          logger.error("connect-run: failed to remove isolation boundary", {
-            connectId,
-            error: getErrorMessage(err),
-          });
-        });
-      }
-    }
-  }
-
-  /**
-   * Start the connect-run sidecar, stream its stdout into a ring buffer, race
-   * `waitForExit` against the timeout. On timeout the sidecar is stopped and a
-   * throw surfaces. On exit, the sentinel is parsed from the captured lines.
-   */
-  private async captureBundle(
-    orch: RunOrchestrator,
-    sidecar: WorkloadHandle,
-    resultKey: Buffer,
-    connectId: string,
-  ): Promise<CredentialBundle> {
-    await orch.startWorkload(sidecar);
-
-    const lines: string[] = [];
-    const MAX_LINES = 500;
-    const logAbort = new AbortController();
-    const logStream = (async () => {
-      try {
-        for await (const line of orch.streamLogs(sidecar, logAbort.signal)) {
-          lines.push(line);
-          if (lines.length > MAX_LINES) lines.shift();
-        }
-      } catch {
-        // best-effort — the sentinel may still have landed before the abort.
-      }
-    })();
-
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      orch.stopWorkload(sidecar).catch(() => {});
-    }, this.timeoutMs);
-
-    try {
-      const exitCode = await orch.waitForExit(sidecar);
-      // Drain remaining buffered log lines before parsing.
-      logAbort.abort();
-      await logStream;
-
-      if (timedOut) {
-        // Not a server bug: the login dance did not finish inside the budget
-        // (slow provider, an interactive step the tool cannot complete). A
-        // gateway-timeout tells the caller retrying is the right move, where the
-        // generic 500 told them nothing.
-        logger.warn("connect-run timed out", { timeoutMs: this.timeoutMs });
-        throw loginTimedOut(this.timeoutMs);
-      }
-      // Parse regardless of exit code: on a non-zero exit the sidecar emits
-      // the ERROR sentinel before exiting 1, which carries the real cause.
-      const bundle = parseConnectResult(lines, resultKey);
-      // null = no sentinel: the sidecar died before reporting (OOM, boot
-      // failure). Only then is the tail logged — no line carries ciphertext.
-      if (bundle === null) {
-        logger.error("connect-run: sidecar exited without emitting a result", {
-          connectId,
-          exitCode,
-          tail: lines.slice(-CRASH_TAIL_LINES).join("\n"),
-        });
-        // Operator-facing only: the routes log it and answer a generic 500.
-        throw new Error(
-          `connect-run: sidecar exited with code ${exitCode} without emitting a result`,
-        );
-      }
-      return bundle;
-    } finally {
-      clearTimeout(timer);
-      logAbort.abort();
+      // Idempotent: also stops what a start that failed half-way left.
+      await stopSandboxBounded(backend, connectId);
     }
   }
 }

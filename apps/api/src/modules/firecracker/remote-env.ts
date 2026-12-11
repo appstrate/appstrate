@@ -4,13 +4,13 @@
  * Environment for the `firecracker` backend — the platform-side HTTP
  * client of the `appstrate-runner` daemon.
  *
- * Parsed LAZILY, on the first `RemoteFirecrackerOrchestrator.initialize()`
+ * Parsed LAZILY, on the first `RemoteFirecrackerSandboxBackend.initialize()`
  * — NEVER at module import or module `init()`. Loading the firecracker
  * module (adding it to `MODULES`) registers this backend unconditionally,
  * but a deployment that loads the module without selecting it as its
- * `RUN_ADAPTER` must not be forced to set `FIRECRACKER_RUNNER_*`. Only
- * selecting `RUN_ADAPTER=firecracker` (which instantiates and initializes
- * the orchestrator) makes these variables required.
+ * `SANDBOX_ADAPTER` must not be forced to set `FIRECRACKER_RUNNER_*`. Only
+ * selecting `SANDBOX_ADAPTER=firecracker` (which instantiates and
+ * initializes the backend) makes these variables required.
  */
 
 import { z } from "zod";
@@ -97,8 +97,8 @@ const remoteEnvSchema = z.object({
   // trivially guessable token is refused outright.
   FIRECRACKER_RUNNER_TOKEN: z.string().min(16),
   // Transport-security gate (SEC-2): the wire carries the bearer token
-  // plus per-run credentials (RUN_TOKEN, APPSTRATE_SINK_SECRET,
-  // CONNECT_LOGIN_JSON), so plaintext http:// to a NON-loopback daemon is
+  // plus per-run credentials (the sidecar launch spec: run token, sidecar
+  // token, integration credentials, connect logins), so plaintext http:// to a NON-loopback daemon is
   // an on-path capture + replay exposure. SECURE BY DEFAULT: a non-loopback
   // http:// runner URL is REFUSED on the first read. The only escape is an explicit
   // `=0`/`false` — set it for a trusted private link (VPN, WireGuard, same
@@ -147,7 +147,7 @@ export function assertRunnerTransportSecurity(
   const message =
     `FIRECRACKER_RUNNER_URL is plaintext http:// to a non-loopback host (${parsed.hostname}) — ` +
     `the platform↔daemon wire carries the bearer token AND per-run credentials ` +
-    `(model API keys, sink secrets, connect logins). Anyone on the network path can ` +
+    `(model credentials, integration credentials, connect logins). Anyone on the network path can ` +
     `capture and replay them. Put TLS in front of the daemon (reverse proxy) and use ` +
     `https://, or keep platform and daemon on the same host / a trusted private link.`;
   if (tlsRequired) {
@@ -167,7 +167,7 @@ let cached: RemoteRunnerEnv | undefined;
 
 /**
  * Parse (once) and return the remote-runner environment. Throws a Zod
- * error on missing/invalid values — callers (the orchestrator's
+ * error on missing/invalid values — callers (the backend's
  * `initialize()`) wrap it with an actionable message. The transport
  * policy runs on the SAME first read (a plaintext split-host link either
  * warns loudly or refuses, before any credential crosses the wire).
@@ -179,7 +179,7 @@ export function getRemoteEnv(): RemoteRunnerEnv {
       parsed.FIRECRACKER_RUNNER_URL,
       parsed.FIRECRACKER_RUNNER_TLS_REQUIRED,
     );
-    // Derive the transport once — the orchestrator branches on it per
+    // Derive the transport once — the backend branches on it per
     // call, so re-parsing the URL on every request would be pure waste.
     cached = { ...parsed, transport: parseRunnerTransport(parsed.FIRECRACKER_RUNNER_URL) };
   }

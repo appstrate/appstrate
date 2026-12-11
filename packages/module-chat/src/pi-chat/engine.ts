@@ -15,8 +15,7 @@
  *
  * The chat runs server-side, so a real OAuth token is registered
  * directly in an in-memory {@link ModelRuntime} (never persisted, never handed to
- * the client) — no sidecar/gateway bearer-swap is needed (that only exists for
- * containerised RUNS, where the token must stay out of the agent container).
+ * the client), as a run's loop holds its own.
  *
  * The Pi session's event stream is mapped onto the AI-SDK UI-message-stream
  * ({@link PiChatUiStreamMapper}), the exact protocol the chat client already

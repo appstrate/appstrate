@@ -2,7 +2,7 @@
 // Copyright 2026 Appstrate
 
 /**
- * The outbound half of every `api_call` path (platform proxy, sidecar, CLI):
+ * The outbound half of every `api_call` path (platform proxy, CLI):
  * allowlist + SSRF gate on every hop with the connection pinned, credentials
  * kept only across allowlisted origins, per-hop cookie capture, one deadline.
  * The sequence around it, 401 replay included, is `runApiCall` (`./api-call-sequence.ts`).
@@ -93,7 +93,7 @@ export class ApiCallRefusedError extends Error {
   }
 }
 
-/** Why an `api_call` exchange failed, on every path (platform proxy, sidecar, CLI). */
+/** Why an `api_call` exchange failed, on every path (platform proxy, CLI). */
 export interface ApiCallFailureClass {
   code: (typeof ENGINE_FAILURE_CODE)[keyof typeof ENGINE_FAILURE_CODE];
   /** A redirect hop was refused, not the initial target. */

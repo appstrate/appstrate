@@ -65,7 +65,7 @@ See the [Progressive Infrastructure](./README.md#progressive-infrastructure) sec
 
 The `.env.example` ships with dev-ready defaults — no manual secret generation needed. For production, regenerate all secrets (see comments in `.env`).
 
-**If you modify `runtime-pi/` or `runtime-pi/sidecar/`**, rebuild the runtime images:
+**If you modify `sandbox/` or `sandbox/sidecar/`**, rebuild the runtime images:
 
 ```sh
 bun run build-runtime    # rebuilds BOTH appstrate-pi and appstrate-sidecar

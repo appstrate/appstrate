@@ -18,7 +18,7 @@ packages/emails/ @appstrate/maintainers
 packages/shared-types/ @appstrate/maintainers
 
 # Runtime (Docker containers)
-runtime-pi/ @appstrate/maintainers
+sandbox/ @appstrate/maintainers
 
 # Infrastructure
 Dockerfile @appstrate/maintainers

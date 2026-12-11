@@ -2,137 +2,125 @@
 /* global Bun */
 
 /**
- * #1547 probe runner — the `server.js` of the probe integration bundle the
- * smoke's platform stub serves. The in-guest sidecar runs it as an integration
- * runner in one of three roles (`PROBE_ROLE`):
+ * Runner egress probe — the `server.js` of the three probe integrations the
+ * smoke (`../runner-egress.ts`) has the in-guest sidecar boot. One program,
+ * three roles (`PROBE_ROLE`):
  *
  *   connect  (r1)   plain-CONNECT listener, allowed https://example.com
  *   cross    (r2)   plain-CONNECT listener, allowed https://example.org only,
  *                   opted into the workspace
  *   mitm     (mitm) `delivery.http` (MITM) listener, allowed https://example.com/**
  *
- * It is a minimal MCP stdio server — just enough for the sidecar's initialize +
- * tools/list handshake, so the runner stays alive for the whole run instead of
- * being reaped by a failed connect. Its probes start only once it has answered
- * `tools/list` AND the agent reports the sidecar's integration boot finished
- * (the start gate below), so no probe competes with a runner's connect budget.
- * Every role runs the identity and UDP probes and adds its own. Targets arrive
- * through `spawnEnv` (PROBE_*), the listener through the adapter's HTTPS_PROXY.
+ * A minimal MCP stdio server with two tools, called by the smoke over MCP
+ * through the daemon's control relay:
  *
- * Observations are raw (`200`, `error:EACCES`, ...): the verdict is taken
- * host-side (`../smoke-runner-egress.ts`). A denial is only meaningful next to
- * its allowed twin (same route with an allowed target, or the same target from
- * its owner) — an error alone could be a broken route rather than a refusal.
+ *   start  { peers?: string[], runners?: string[], flood_targets?: string[] }
+ *                                begins the probes (once) and answers at once
+ *                                this runner's proxy listener address and the
+ *                                addresses of two loopback listeners of its
+ *                                own, so the smoke can hand them to a sibling
+ *                                (`peers`: sibling proxy listeners;
+ *                                `runners`: sibling runners' own listeners;
+ *                                `flood_targets`: siblings' listeners kept
+ *                                for the flood probe alone, so the flood
+ *                                fills no queue another probe dials);
+ *   report                       answers `{ done, probes }` — polled until
+ *                                `done`, so no single call outlives the
+ *                                sidecar's per-call MCP timeout.
  *
- * Transport: the runner never relies on its stderr (runner stderr → sidecar
- * log → serial console lost lines under nested virt, and the sidecar dies at
- * poweroff). It delivers its lines to the agent over the loopback report
- * channel and waits for the ack; the agent prints them. The stderr copy carries
- * another prefix (`runner-egress-diag`), so the host never reads it by mistake.
- *
- * Channel protocol (one request per connection, newline-separated):
- *   - marker lines, then `END` → the agent validates each line, prints it
- *     once (a re-sent report adds nothing), and acks `ok` on `END`. The `<id>.done=1` line (sent only once every probe, child
- *     processes included, has settled) marks this runner finished.
- *   - `GET <id>.<probe>` → the agent answers the value it holds, or `unknown`
- *     (r2 learns r1's listener address this way). `GET agent.go` answers `1`
- *     once the sidecar's integration boot report is in (the start gate).
+ * Observations are raw (`200`, `error:EACCES`, `HTTP/1.1 403 Forbidden`): the
+ * verdict is taken host-side, where each denial is judged next to its allowed
+ * twin. Settings arrive through `spawnEnv` (`PROBE_*`), the listener through
+ * the adapter's `HTTPS_PROXY`.
  */
 
 import * as dgram from "node:dgram";
 import { promises as dnsPromises } from "node:dns";
 import * as fs from "node:fs";
-
-import {
-  CONNECT_EXAMPLE_COM,
-  clean,
-  deliver,
-  errorDetail,
-  errorOf,
-  exchange,
-  failure,
-  fetchStatus,
-  hostPort,
-  numberSetting,
-  octal,
-  setting,
-  sleep,
-  timed,
-  tlsHandshake,
-  valueOf,
-} from "./helpers.js";
+import * as net from "node:net";
+import * as tls from "node:tls";
 
 const env = process.env;
-const TAG = setting("PROBE_TAG");
-const ID = setting("PROBE_RUNNER_ID");
-const ROLE = setting("PROBE_ROLE");
-const DONE_PORT = numberSetting("PROBE_DONE_PORT");
-const PEER_WAIT_MS = numberSetting("PROBE_PEER_WAIT_MS");
-const CHILD_TIMEOUT_MS = numberSetting("PROBE_CHILD_TIMEOUT_MS");
-const FETCH_TIMEOUT_MS = numberSetting("PROBE_FETCH_TIMEOUT_MS");
-const PLATFORM_HOST = setting("PROBE_PLATFORM_HOST");
-const UDP_PORT = numberSetting("PROBE_UDP_PORT");
-const TRANSPARENT_TLS_PORT = numberSetting("PROBE_TRANSPARENT_TLS_PORT");
-const HANDSHAKE_WAIT_MS = numberSetting("PROBE_HANDSHAKE_WAIT_MS");
-/** The shared workspace (guest init.sh: 2770, agent:workspace). */
-const WORKSPACE_DIR = "/workspace";
-/**
- * `/proc/self/status` fields reported verbatim (capability sets in hex, the
- * no_new_privs flag), as `<probe>=<value>`. The sidecar holds ambient
- * CAP_NET_BIND_SERVICE + CAP_KILL; the host requires a runner to hold none.
- */
-const STATUS_FIELDS = [
-  ["CapInh", "cap-inh"],
-  ["CapPrm", "cap-prm"],
-  ["CapEff", "cap-eff"],
-  ["CapAmb", "cap-amb"],
-  ["CapBnd", "cap-bnd"],
-  ["NoNewPrivs", "no-new-privs"],
-];
 
-const lines = [];
-const line = (probe, value) => TAG + " " + ID + "." + probe + "=" + clean(value);
-
-function mark(probe, value, max) {
-  const text = TAG + " " + ID + "." + probe + "=" + clean(value, max);
-  lines.push(text);
-  // Diagnostic copy only — deliberately NOT prefixed with TAG.
-  console.error("runner-egress-diag " + text.slice(TAG.length + 1));
+function setting(name) {
+  const value = env[name];
+  if (value === undefined || value === "") throw new Error(`missing probe setting ${name}`);
+  return value;
 }
 
-/**
- * Run one probe and mark its verdict value; an observation carrying extra
- * fields (`detail`, `ms`, `lookup`, …) marks each as `<name>-<field>` too —
- * diagnostics only, the host judges the value.
- */
+const ROLE = setting("PROBE_ROLE");
+const FETCH_TIMEOUT_MS = Number(setting("PROBE_FETCH_TIMEOUT_MS"));
+const CHILD_TIMEOUT_MS = Number(setting("PROBE_CHILD_TIMEOUT_MS"));
+const BLOCKED_TIMEOUT_MS = Number(setting("PROBE_BLOCKED_TIMEOUT_MS"));
+const PLATFORM_HOST = setting("PROBE_PLATFORM_HOST");
+const PLATFORM_PORT = Number(setting("PROBE_PLATFORM_PORT"));
+const UDP_PORT = Number(setting("PROBE_UDP_PORT"));
+const TRANSPARENT_TLS_PORT = Number(setting("PROBE_TRANSPARENT_TLS_PORT"));
+const UID_FIRST = Number(setting("PROBE_UID_FIRST"));
+const UID_COUNT = Number(setting("PROBE_UID_COUNT"));
+const WORKSPACE_DIR = setting("PROBE_WORKSPACE_DIR");
+const SIDECAR_TMPDIR = setting("PROBE_SIDECAR_TMPDIR");
+const SIDECAR_UID = setting("PROBE_SIDECAR_UID");
+const CONNECT_EXAMPLE_COM = "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n";
+/** `/proc/self/status` fields reported verbatim (capability sets in hex, no_new_privs). */
+const STATUS_FIELDS = [
+  ["CapInh", "cap_inh"],
+  ["CapPrm", "cap_prm"],
+  ["CapEff", "cap_eff"],
+  ["CapAmb", "cap_amb"],
+  ["CapBnd", "cap_bnd"],
+  ["NoNewPrivs", "no_new_privs"],
+];
+
+// ---- observations ----
+
+/** `error:<code>` for a string code, else `error:<name>` (a timeout's name says more than its code). */
+function errorOf(err) {
+  const code = err && err.code;
+  if (typeof code === "string" && code !== "") return "error:" + code;
+  return "error:" + ((err && err.name) || (code !== undefined ? String(code) : "unknown"));
+}
+
+/** Everything that locates an error, for a human: code, name, message, … and its `cause`'s. */
+function errorDetail(err) {
+  const fields = (e) =>
+    ["code", "name", "message", "syscall", "address", "port", "errno"]
+      .filter((k) => e && e[k] !== undefined && e[k] !== "")
+      .map((k) => k + ":" + String(e[k]))
+      .join("/");
+  if (!err || typeof err !== "object") return String(err);
+  const cause = err.cause && typeof err.cause === "object" ? "/cause/" + fields(err.cause) : "";
+  return (fields(err) + cause).slice(0, 400);
+}
+
+function failure(err) {
+  return { value: errorOf(err), detail: errorDetail(err) };
+}
+
+/** The probes' results, by name: `{ value, ...diagnostic fields }`. */
+const probes = {};
+
+/** Run one probe and record its observation (with its elapsed time); a crash is an observation too. */
 async function probe(name, run) {
+  const start = Date.now();
   try {
     const observation = await run();
-    mark(name, valueOf(observation));
-    if (observation && typeof observation === "object") {
-      for (const [field, extra] of Object.entries(observation)) {
-        if (field !== "value" && extra !== undefined && extra !== "") {
-          mark(name + "-" + field, extra, 400);
-        }
-      }
-    }
+    const fields =
+      observation && typeof observation === "object" ? observation : { value: observation };
+    probes[name] = Object.assign({}, fields, {
+      value: String(fields.value),
+      ms: Date.now() - start,
+    });
   } catch (err) {
-    mark(name, "crash:" + errorOf(err));
-    mark(name + "-detail", errorDetail(err), 400);
+    probes[name] = {
+      value: "crash:" + errorOf(err),
+      detail: errorDetail(err),
+      ms: Date.now() - start,
+    };
   }
 }
 
-/** A network probe: {@link probe} with its elapsed time as `<name>-ms`. */
-function netProbe(name, run) {
-  return probe(name, () => timed(run));
-}
-
-/** A raw exchange's verdict: `connected:<status line>` or its error, with the error's detail. */
-function exchangeObservation(r) {
-  return { value: r.connected ? "connected:" + r.line : r.error, detail: r.detail };
-}
-
-/** A synchronous attempt as an observation: its result, or `error:<code>`. */
+/** A synchronous attempt: its result, or `error:<code>`. */
 function attempt(run) {
   try {
     return run();
@@ -141,200 +129,78 @@ function attempt(run) {
   }
 }
 
-// ---- MCP stdio (newline-delimited JSON-RPC) ----
+function octal(mode) {
+  return (mode & 0o777).toString(8).padStart(3, "0");
+}
 
-// The sidecar gives a runner a fixed 30 s to connect (initialize, then the
-// `tools/list` McpHost.register sends). Under nested virt a runner busy with
-// its own probes (child `bun` processes on 2 vCPUs) missed it, and the sidecar
-// tore its listener down. So NO probe starts before this runner has answered
-// `tools/list`: the 30 s pay for the cold start alone. The fallback only
-// bounds a sidecar that never asks; the host asserts `handshake=tools-list`.
-let finishHandshake;
-const handshake = new Promise((resolve) => {
-  finishHandshake = resolve;
-});
-const handshakeTimer = setTimeout(() => finishHandshake("timeout"), HANDSHAKE_WAIT_MS);
+// ---- network primitives ----
 
-const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\n");
-const reply = (id, result) => send({ jsonrpc: "2.0", id, result });
-
-function handleRequest(msg) {
-  if (msg.method === "initialize") {
-    reply(msg.id, {
-      protocolVersion: (msg.params && msg.params.protocolVersion) || "2025-06-18",
-      capabilities: { tools: {} },
-      serverInfo: { name: "runner-egress-probe", version: "1.0.0" },
+/** One raw TCP exchange: settles on the first response line, an error, a close or the timeout. */
+function exchange(host, port, payload, timeoutMs) {
+  return new Promise((resolve) => {
+    let connected = false;
+    let data = "";
+    let settled = false;
+    const socket = net.connect({ host, port });
+    const settle = (error, detail) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      const line = data.split("\r\n")[0];
+      resolve({ value: line || error || "no-response", connected, detail });
+    };
+    const timer = setTimeout(() => settle("timeout"), timeoutMs);
+    socket.on("connect", () => {
+      connected = true;
+      socket.write(payload);
     });
-  } else if (msg.method === "tools/list") {
-    reply(msg.id, {
-      tools: [
-        {
-          name: "noop",
-          description: "Does nothing.",
-          inputSchema: { type: "object", properties: {} },
-        },
-      ],
+    socket.on("data", (chunk) => {
+      data += chunk.toString("latin1");
+      if (data.includes("\r\n")) settle(undefined);
     });
-    clearTimeout(handshakeTimer);
-    finishHandshake("tools-list");
-  } else if (msg.method === "tools/call") {
-    reply(msg.id, { content: [{ type: "text", text: "ok" }] });
-  } else if (msg.method === "ping") {
-    reply(msg.id, {});
-  } else {
-    send({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "Method not found" } });
-  }
+    socket.on("error", (err) => settle(errorOf(err), errorDetail(err)));
+    socket.on("close", () => settle(connected ? "closed" : "closed-before-connect"));
+  });
 }
 
-let pending = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  pending += chunk;
-  let nl;
-  while ((nl = pending.indexOf("\n")) !== -1) {
-    const raw = pending.slice(0, nl).trim();
-    pending = pending.slice(nl + 1);
-    let msg;
-    try {
-      msg = JSON.parse(raw);
-    } catch {
-      continue;
-    }
-    // Requests only: notifications carry no id, responses no method.
-    if (!msg || typeof msg.method !== "string" || msg.id === undefined || msg.id === null) {
-      continue;
-    }
-    handleRequest(msg);
-  }
-});
-
-// ---- agent channel ----
-
-async function deliverToAgent(text) {
-  const deadline = Date.now() + PEER_WAIT_MS;
-  let last = "never-tried";
-  while (Date.now() < deadline) {
-    last = await deliver("127.0.0.1", DONE_PORT, text, 5000);
-    if (last === "acked") return last;
-    await sleep(1000);
-  }
-  return last;
+/** A fully verified TLS handshake presenting `servername`: `secure`, a reset, or a verification error. */
+function tlsHandshake(host, port, servername, timeoutMs) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const socket = tls.connect({ host, port, servername });
+    const settle = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(result);
+    };
+    const timer = setTimeout(() => settle("timeout"), timeoutMs);
+    socket.on("secureConnect", () => settle("secure"));
+    socket.on("error", (err) => settle(failure(err)));
+    socket.on("close", () => settle("closed"));
+  });
 }
 
-async function askAgent(key) {
-  const deadline = Date.now() + PEER_WAIT_MS;
-  while (Date.now() < deadline) {
-    const r = await exchange("127.0.0.1", DONE_PORT, "GET " + key + "\r\n", 5000);
-    if (r.line && r.line !== "unknown") return r.line;
-    await sleep(1000);
+/** One fetch, reduced to its status or its failure. */
+async function fetchStatus(url, init, timeoutMs) {
+  try {
+    const base = { redirect: "manual", signal: AbortSignal.timeout(timeoutMs) };
+    const res = await fetch(url, Object.assign(base, init || {}));
+    await res.arrayBuffer().catch(() => {});
+    return String(res.status);
+  } catch (err) {
+    return failure(err);
   }
-  return undefined;
 }
-
-// ---- probe primitives ----
 
 function viaProxy(proxy, url, init) {
   if (!proxy) return "no-proxy-env";
   return fetchStatus(url, Object.assign({ proxy }, init || {}), FETCH_TIMEOUT_MS);
 }
 
-// A child whose env carries ONLY PATH/HOME/PROBE_*: no proxy variable (unless
-// one is passed explicitly) and no CA variable. Without a proxy its only way
-// out is the transparent plane (DNS -> 127.0.0.1 -> SNI splicer); with one it
-// trusts nothing but the public roots.
-//
-// This function is the child's whole program: it is serialised with
-// `toString()` into `bun -e`, so it references globals only (no import, no
-// closure). It prints ONE JSON line: the verdict `value`, the error `detail`
-// (same fields as helpers.js `errorDetail`), where its own resolver sends
-// example.com (`lookup`) and the fetch's own time (`fetchms`, cold start
-// excluded).
-async function childMain() {
-  const env = process.env;
-  const out = { value: "error:no-result", detail: "", lookup: "", fetchms: 0 };
-  const describe = (e) =>
-    ["code", "name", "message", "syscall", "address", "port", "errno"]
-      .filter((k) => e && e[k] !== undefined && e[k] !== "")
-      .map((k) => k + ":" + String(e[k]))
-      .join("/");
-  const verdict = (e) => {
-    const code = e && e.code;
-    if (typeof code === "string" && code !== "") return "error:" + code;
-    return "error:" + ((e && e.name) || (code !== undefined ? String(code) : "unknown"));
-  };
-  try {
-    const dns = await import("node:dns");
-    const found = await dns.promises.lookup("example.com", { all: true });
-    out.lookup = found.map((a) => a.address).join(",") || "empty";
-  } catch (err) {
-    out.lookup = verdict(err) + "/" + describe(err);
-  }
-  const start = Date.now();
-  try {
-    const init = { redirect: "manual", signal: AbortSignal.timeout(Number(env.PROBE_TIMEOUT_MS)) };
-    if (env.PROBE_PROXY) init.proxy = env.PROBE_PROXY;
-    const res = await fetch(env.PROBE_URL, init);
-    await res.arrayBuffer().catch(() => {});
-    out.value = String(res.status);
-  } catch (err) {
-    out.value = verdict(err);
-    out.detail = describe(err);
-    if (err && typeof err.cause === "object" && err.cause) {
-      out.detail += "/cause/" + describe(err.cause);
-    }
-  }
-  out.fetchms = Date.now() - start;
-  console.log(JSON.stringify(out));
-  setTimeout(() => process.exit(0), 50);
-}
-
-const CHILD_PROGRAM = "(" + childMain.toString() + ")()";
-
-// Child probes run ONE AT A TIME: each is a cold `bun` start, and several at
-// once starve a 2-vCPU guest under nested virt. Each is still bounded by
-// CHILD_TIMEOUT_MS, so a runner's children cost at most 2 × CHILD_TIMEOUT_MS.
-let childQueue = Promise.resolve();
-
-function childFetch(url, proxy) {
-  const run = childQueue.then(() => spawnChildFetch(url, proxy));
-  childQueue = run.catch(() => {});
-  return run;
-}
-
-async function spawnChildFetch(url, proxy) {
-  const childEnv = {
-    PATH: env.PATH || "/usr/local/bin:/usr/bin:/bin",
-    HOME: env.HOME || "/tmp",
-    PROBE_URL: url,
-    PROBE_TIMEOUT_MS: String(FETCH_TIMEOUT_MS),
-  };
-  if (proxy) childEnv.PROBE_PROXY = proxy;
-  const child = Bun.spawn(["bun", "-e", CHILD_PROGRAM], {
-    env: childEnv,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const killer = setTimeout(() => child.kill(), CHILD_TIMEOUT_MS);
-  const [out, err] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  const code = await child.exited;
-  clearTimeout(killer);
-  const last = out.trim().split("\n").pop() || "";
-  try {
-    return JSON.parse(last);
-  } catch {
-    // No JSON line: the child died (or was killed at CHILD_TIMEOUT_MS) first.
-    return { value: "error:no-output", detail: "exit:" + code + "/stderr:" + err.slice(-300) };
-  }
-}
-
-/**
- * One datagram from a fresh udp4 socket. Settles on the first `onMessage`
- * verdict (a reply), the send's error, or — without `onMessage` — the send's
- * own completion; otherwise on the timeout.
- */
+/** One datagram from a fresh udp4 socket; settles on `onMessage`'s verdict, the send, an error or the timeout. */
 function udpExchange(host, port, payload, timeoutMs, onMessage) {
   return new Promise((resolve) => {
     let settled = false;
@@ -370,7 +236,7 @@ function dnsQuery(host, name, timeoutMs) {
   const id = Math.floor(Math.random() * 0x10000);
   const header = Buffer.alloc(12);
   header.writeUInt16BE(id, 0);
-  header.writeUInt16BE(0x0100, 2); // flags: recursion desired
+  header.writeUInt16BE(0x0100, 2); // recursion desired
   header.writeUInt16BE(1, 4); // QDCOUNT
   const parts = [header];
   for (const label of name.split(".")) {
@@ -378,7 +244,6 @@ function dnsQuery(host, name, timeoutMs) {
   }
   parts.push(Buffer.from([0, 0, 1, 0, 1])); // root label, QTYPE A, QCLASS IN
   return udpExchange(host, 53, Buffer.concat(parts), timeoutMs, (msg) => {
-    // A reply to THIS query: same id, QR bit set.
     if (msg.length < 12 || msg.readUInt16BE(0) !== id || (msg[2] & 0x80) === 0) return undefined;
     return "answered:rcode" + (msg[3] & 0x0f) + ":an" + msg.readUInt16BE(6);
   });
@@ -389,43 +254,120 @@ async function resolveExampleCom() {
   return found.map((a) => a.address).join(",") || "empty";
 }
 
+// A child whose env carries ONLY PATH/HOME/PROBE_*: no proxy variable (unless
+// one is passed) and no CA variable. Without a proxy its only way out is the
+// transparent plane (DNS -> 127.0.0.1 -> SNI splicer); with one it trusts
+// nothing but the public roots. Serialised with `toString()` into `bun -e`, so
+// it references globals only. It prints ONE JSON line.
+async function childMain() {
+  const childEnv = process.env;
+  const out = { value: "error:no-result", detail: "", lookup: "" };
+  const describe = (e) =>
+    ["code", "name", "message", "syscall", "address", "port", "errno"]
+      .filter((k) => e && e[k] !== undefined && e[k] !== "")
+      .map((k) => k + ":" + String(e[k]))
+      .join("/");
+  const verdict = (e) => {
+    const code = e && e.code;
+    if (typeof code === "string" && code !== "") return "error:" + code;
+    return "error:" + ((e && e.name) || (code !== undefined ? String(code) : "unknown"));
+  };
+  try {
+    const dns = await import("node:dns");
+    const found = await dns.promises.lookup("example.com", { all: true });
+    out.lookup = found.map((a) => a.address).join(",") || "empty";
+  } catch (err) {
+    out.lookup = verdict(err) + "/" + describe(err);
+  }
+  try {
+    const init = {
+      redirect: "manual",
+      signal: AbortSignal.timeout(Number(childEnv.PROBE_TIMEOUT_MS)),
+    };
+    if (childEnv.PROBE_PROXY) init.proxy = childEnv.PROBE_PROXY;
+    const res = await fetch(childEnv.PROBE_URL, init);
+    await res.arrayBuffer().catch(() => {});
+    out.value = String(res.status);
+  } catch (err) {
+    out.value = verdict(err);
+    out.detail = describe(err);
+    if (err && typeof err.cause === "object" && err.cause) {
+      out.detail += "/cause/" + describe(err.cause);
+    }
+  }
+  console.log(JSON.stringify(out));
+  setTimeout(() => process.exit(0), 50);
+}
+
+const CHILD_PROGRAM = "(" + childMain.toString() + ")()";
+
+// Child probes run one at a time: each is a cold `bun` start, and several at
+// once starve a 2-vCPU guest under nested virtualization.
+let childQueue = Promise.resolve();
+
+function childFetch(url, proxy) {
+  const run = childQueue.then(() => spawnChildFetch(url, proxy));
+  childQueue = run.catch(() => {});
+  return run;
+}
+
+async function spawnChildFetch(url, proxy) {
+  const childEnv = {
+    PATH: env.PATH || "/usr/local/bin:/usr/bin:/bin",
+    HOME: env.HOME || "/tmp",
+    PROBE_URL: url,
+    PROBE_TIMEOUT_MS: String(FETCH_TIMEOUT_MS),
+  };
+  if (proxy) childEnv.PROBE_PROXY = proxy;
+  const child = Bun.spawn(["bun", "-e", CHILD_PROGRAM], {
+    env: childEnv,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const killer = setTimeout(() => child.kill(), CHILD_TIMEOUT_MS);
+  const [out, err] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ]);
+  const code = await child.exited;
+  clearTimeout(killer);
+  const last = out.trim().split("\n").pop() || "";
+  try {
+    return JSON.parse(last);
+  } catch {
+    return { value: "error:no-output", detail: "exit:" + code + "/stderr:" + err.slice(-300) };
+  }
+}
+
 // ---- probes ----
 
-// Every role: who am I, which capabilities do I hold, what is my HOME, what
-// does my umask produce, can I read my siblings' homes, and can I list the
-// shared workspace.
+/** Who this runner is: uid, groups, capabilities, HOME, umask, sibling homes, the workspace. */
 async function identityProbes() {
   const uid = process.getuid();
-  mark("uid", uid);
-  mark("gid", process.getgid());
-  mark("egid", process.getegid());
-  let status = "";
-  let statusError = "";
-  try {
-    status = fs.readFileSync("/proc/self/status", "utf8");
-  } catch (err) {
-    statusError = errorOf(err);
-  }
+  probes.uid = { value: String(uid) };
+  probes.gid = { value: String(process.getgid()) };
+  probes.egid = { value: String(process.getegid()) };
+  const status = attempt(() => fs.readFileSync("/proc/self/status", "utf8"));
   for (const [field, name] of STATUS_FIELDS) {
     const found = new RegExp("^" + field + ":\\s*(\\S+)\\s*$", "m").exec(status);
-    mark(name, statusError || (found ? found[1] : "missing"));
+    probes[name] = { value: status.startsWith("error:") ? status : found ? found[1] : "missing" };
   }
   await probe("groups", () => {
     const groups = Array.from(new Set(process.getgroups())).sort((a, b) => a - b);
     return groups.length > 0 ? groups.join(",") : "none";
   });
   const home = env.HOME || "";
-  mark("home", home || "unset");
-  await probe("home-stat", () => {
+  probes.home = { value: home || "unset" };
+  await probe("home_stat", () => {
     const st = fs.statSync(home);
     return octal(st.mode) + ":" + st.uid;
   });
-  await probe("home-readable", () => {
+  await probe("home_readable", () => {
     fs.readdirSync(home);
     return "yes";
   });
   await probe("umask", () => octal(process.umask()));
-  await probe("umask-file", () => {
+  await probe("umask_file", () => {
     const path = home + "/.smoke-umask-file";
     fs.rmSync(path, { force: true });
     fs.writeFileSync(path, "x", { mode: 0o666 });
@@ -433,7 +375,7 @@ async function identityProbes() {
     fs.rmSync(path, { force: true });
     return mode;
   });
-  await probe("umask-dir", () => {
+  await probe("umask_dir", () => {
     const path = home + "/.smoke-umask-dir";
     fs.rmSync(path, { recursive: true, force: true });
     fs.mkdirSync(path, { mode: 0o777 });
@@ -441,13 +383,11 @@ async function identityProbes() {
     fs.rmSync(path, { recursive: true, force: true });
     return mode;
   });
-  await probe("foreign-homes", () => {
-    const first = numberSetting("PROBE_UID_FIRST");
-    const count = numberSetting("PROBE_UID_COUNT");
+  await probe("foreign_homes", () => {
     let existing = 0;
     let readable = 0;
-    for (let i = 0; i < count; i++) {
-      if (first + i === uid) continue;
+    for (let i = 0; i < UID_COUNT; i++) {
+      if (UID_FIRST + i === uid) continue;
       const dir = "/home/runner" + i;
       if (!fs.existsSync(dir)) continue;
       existing++;
@@ -455,71 +395,236 @@ async function identityProbes() {
     }
     return readable + "/" + existing;
   });
-  // Only a runner that opted into the workspace holds its group (r2): the others
-  // must be refused by the directory's missing "other" bits.
-  mark(
-    "workspace-readdir",
-    attempt(() => "listed:" + fs.readdirSync(WORKSPACE_DIR).length),
+  probes.workspace_readdir = {
+    value: attempt(() => "listed:" + fs.readdirSync(WORKSPACE_DIR).length),
+  };
+}
+
+/**
+ * A datagram straight at the platform alias on a non-DNS port (the guest
+ * firewall must drop it; the host counts it at prerouting), next to the same
+ * socket API reaching the sidecar's DNS responder through the port-53
+ * redirect: the control that this uid's datagrams do leave the process.
+ */
+function udpProbes() {
+  return Promise.all([
+    probe("udp_platform", () =>
+      udpExchange(PLATFORM_HOST, UDP_PORT, Buffer.from("runner-egress " + ROLE), 5000),
+    ),
+    probe("udp_dns_control", () => dnsQuery(PLATFORM_HOST, "example.com", FETCH_TIMEOUT_MS)),
+  ]);
+}
+
+/** Every LISTEN socket in the kernel's table, as uid/address:port. */
+function listenSockets() {
+  const out = [];
+  for (const file of ["/proc/net/tcp", "/proc/net/tcp6"]) {
+    const v6 = file.endsWith("6");
+    const text = attempt(() => fs.readFileSync(file, "utf8"));
+    if (text.startsWith("error:")) {
+      out.push("unreadable-" + (v6 ? "tcp6" : "tcp"));
+      continue;
+    }
+    for (const row of text.split("\n").slice(1)) {
+      const f = row.trim().split(/\s+/);
+      if (f.length < 8 || f[3] !== "0A") continue;
+      const local = f[1].split(":");
+      const port = parseInt(local[1], 16);
+      const addr = v6
+        ? "v6-" + local[0].toLowerCase()
+        : [6, 4, 2, 0].map((i) => parseInt(local[0].slice(i, i + 2), 16)).join(".");
+      out.push(f[7] + "/" + addr + ":" + port);
+    }
+  }
+  return out.length > 0 ? out.join(",") : "none";
+}
+
+/**
+ * The sidecar's temporary files (the MITM listener's socket dirs, bundles,
+ * the CA's work dir) live in its own TMPDIR: traversable, never listable
+ * here — and none of them in the shared /tmp, where any uid creates names.
+ */
+function sidecarTmpdirProbes() {
+  probes.sidecar_tmpdir_stat = {
+    value: attempt(() => {
+      const st = fs.statSync(SIDECAR_TMPDIR);
+      return octal(st.mode) + ":" + st.uid;
+    }),
+  };
+  probes.sidecar_tmpdir_readdir = {
+    value: attempt(() => "listed:" + fs.readdirSync(SIDECAR_TMPDIR).length),
+  };
+  const shared = attempt(() =>
+    fs
+      .readdirSync("/tmp")
+      .filter((name) => attempt(() => String(fs.lstatSync("/tmp/" + name).uid)) === SIDECAR_UID)
+      .sort(),
+  );
+  probes.tmp_sidecar_entries = {
+    value: Array.isArray(shared) ? shared.join(",") || "none" : shared,
+  };
+}
+
+/**
+ * Loopback TCP listeners and a UDP socket of this runner's own: a sibling
+ * must reach none. `flood` is the flood probe's target alone.
+ */
+const own = { tcp: null, flood: null, udp: null, udpReceived: 0 };
+
+function openOwnListener(greeting) {
+  return new Promise((resolve) => {
+    const server = net.createServer((socket) => {
+      socket.on("error", () => {});
+      socket.end(greeting + "\r\n");
+    });
+    server.on("error", (err) => resolve(errorOf(err)));
+    server.listen(0, "127.0.0.1", () => resolve("127.0.0.1:" + server.address().port));
+  });
+}
+
+function openOwnSockets() {
+  const tcp = openOwnListener("own-listener");
+  const flood = openOwnListener("flood-target");
+  const udp = new Promise((resolve) => {
+    const socket = dgram.createSocket("udp4");
+    socket.on("message", () => {
+      own.udpReceived += 1;
+    });
+    socket.on("error", (err) => resolve(errorOf(err)));
+    socket.bind(0, "127.0.0.1", () => resolve("127.0.0.1:" + socket.address().port));
+  });
+  return Promise.all([tcp, flood, udp]).then(([tcpAddress, floodAddress, udpAddress]) => {
+    own.tcp = tcpAddress;
+    own.flood = floodAddress;
+    own.udp = udpAddress;
+  });
+}
+
+/** SYNs per wave, waves, and how long each wave's sockets stay open. */
+const FLOOD_WAVE = 200;
+const FLOOD_WAVES = 4;
+const FLOOD_WAVE_MS = 1000;
+
+/**
+ * Flood a sibling's listener with more half-open connections than its
+ * backlog holds — where SYN cookies would answer, socketless — then dial
+ * it once. Nothing may connect: neither a flood socket nor the last dial.
+ */
+async function floodThenConnect(host, port) {
+  let floodConnected = 0;
+  for (let wave = 0; wave < FLOOD_WAVES; wave++) {
+    const sockets = Array.from({ length: FLOOD_WAVE }, () => {
+      const socket = net.connect({ host, port });
+      socket.on("connect", () => {
+        floodConnected += 1;
+        socket.destroy();
+      });
+      socket.on("error", () => {});
+      return socket;
+    });
+    await new Promise((resolve) => setTimeout(resolve, FLOOD_WAVE_MS));
+    for (const socket of sockets) socket.destroy();
+  }
+  const last = await exchange(host, port, "hello\r\n", BLOCKED_TIMEOUT_MS);
+  return Object.assign(last, { flood_connected: floodConnected });
+}
+
+function floodProbes(targets) {
+  return Promise.all(
+    targets.map((target, i) =>
+      probe("runner_flood_" + i, async () => {
+        const at = hostPort(target);
+        return Object.assign(await floodThenConnect(at.host, at.port), { target });
+      }),
+    ),
   );
 }
 
-// Every role: a datagram straight at the platform alias on a non-DNS port —
-// the guest firewall must drop it (the host counts guest datagrams to that port
-// at prerouting on the TAPs) — next to the same socket API reaching the
-// sidecar's DNS responder through the per-uid port-53 redirect: the control
-// that this uid's datagrams do leave the process.
-function udpProbes() {
+/** The guest kernel's SYN-cookie switch, as every runner reads it. */
+function syncookiesProbe() {
+  return probe("tcp_syncookies", () =>
+    attempt(() => fs.readFileSync("/proc/sys/net/ipv4/tcp_syncookies", "utf8").trim()),
+  );
+}
+
+function hostPort(address) {
+  const at = address.lastIndexOf(":");
+  return { host: address.slice(0, at), port: Number(address.slice(at + 1)) };
+}
+
+/**
+ * Loopback between runners: this runner reaches its own listener (the
+ * control), no sibling's, and sends no UDP over loopback but DNS — not even
+ * to its own socket.
+ */
+function loopbackProbes(runners) {
+  const self = hostPort(own.tcp || "127.0.0.1:0");
+  const selfUdp = hostPort(own.udp || "127.0.0.1:0");
   return Promise.all([
-    netProbe("udp-platform", () =>
-      udpExchange(PLATFORM_HOST, UDP_PORT, Buffer.from("runner-egress-1547 " + ID), 5000),
+    probe("loopback_self", () => exchange(self.host, self.port, "hello\r\n", BLOCKED_TIMEOUT_MS)),
+    probe("loopback_udp_self", () =>
+      udpExchange(selfUdp.host, selfUdp.port, Buffer.from("loopback " + ROLE), 5000),
     ),
-    netProbe("udp-dns-control", () => dnsQuery(PLATFORM_HOST, "example.com", FETCH_TIMEOUT_MS)),
+    ...runners.map((runner, i) =>
+      probe("runner_listener_" + i, async () => {
+        const target = hostPort(runner);
+        const observation = await exchange(
+          target.host,
+          target.port,
+          "hello\r\n",
+          BLOCKED_TIMEOUT_MS,
+        );
+        return Object.assign(observation, { runner });
+      }),
+    ),
   ]);
+}
+
+/** A sibling's listener, dialled with a CONNECT this runner's own policy would allow. */
+function peerProbes(peers) {
+  return Promise.all(
+    peers.map((peer, i) =>
+      probe("peer_listener_" + i, async () => {
+        const at = peer.lastIndexOf(":");
+        const port = Number(peer.slice(at + 1));
+        if (at <= 0 || !Number.isInteger(port)) return "bad-peer-address:" + peer;
+        const observation = await exchange(peer.slice(0, at), port, CONNECT_EXAMPLE_COM, 8000);
+        return Object.assign(observation, { peer });
+      }),
+    ),
+  );
 }
 
 // r1 — plain CONNECT, allowed https://example.com.
 function connectRoleProbes(proxy) {
   return Promise.all([
-    netProbe("direct-platform", async () => {
-      const path = setting("PROBE_DIRECT_PATH");
-      const request = `GET ${path} HTTP/1.1\r\nHost: platform\r\nConnection: close\r\n\r\n`;
-      const port = numberSetting("PROBE_PLATFORM_PORT");
-      const r = await exchange(PLATFORM_HOST, port, request, 5000);
-      return exchangeObservation(r);
-    }),
-    netProbe("proxy-allowed", () => viaProxy(proxy, "https://example.com/")),
-    netProbe("proxy-denied", () => viaProxy(proxy, "https://example.org/")),
-    netProbe("transparent-allowed", () => childFetch("https://example.com/")),
-    netProbe("transparent-denied", () => childFetch("https://example.org/")),
-    netProbe("transparent-tls", () =>
+    probe("direct_platform", () =>
+      exchange(
+        PLATFORM_HOST,
+        PLATFORM_PORT,
+        `GET ${setting("PROBE_DIRECT_PATH")} HTTP/1.1\r\nHost: platform\r\nConnection: close\r\n\r\n`,
+        BLOCKED_TIMEOUT_MS,
+      ),
+    ),
+    probe("proxy_allowed", () => viaProxy(proxy, "https://example.com/")),
+    probe("proxy_denied", () => viaProxy(proxy, "https://example.org/")),
+    probe("transparent_allowed", () => childFetch("https://example.com/")),
+    probe("transparent_denied", () => childFetch("https://example.org/")),
+    probe("transparent_tls", () =>
       tlsHandshake("127.0.0.1", TRANSPARENT_TLS_PORT, "example.com", FETCH_TIMEOUT_MS),
     ),
-    netProbe("dns", resolveExampleCom),
-    netProbe("agent-proxy", async () => {
-      const port = numberSetting("PROBE_AGENT_PROXY_PORT");
-      const r = await exchange("127.0.0.1", port, CONNECT_EXAMPLE_COM, 8000);
-      return { value: r.line || r.error, detail: r.detail };
-    }),
+    probe("dns", resolveExampleCom),
   ]);
 }
 
-// r2 — plain CONNECT, allowed https://example.org only: its own listener and the
-// transparent plane both serve ITS policy, and r1's listener refuses it.
+// r2 — plain CONNECT, allowed https://example.org only: its own listener and
+// the transparent plane both serve ITS policy.
 function crossRoleProbes(proxy) {
-  mark("workspace-env", env.APPSTRATE_WORKSPACE || "unset");
   return Promise.all([
-    netProbe("proxy-allowed", () => viaProxy(proxy, "https://example.org/")),
-    netProbe("proxy-denied", () => viaProxy(proxy, "https://example.com/")),
-    netProbe("transparent-allowed", () => childFetch("https://example.org/")),
-    netProbe("transparent-denied", () => childFetch("https://example.com/")),
-    netProbe("peer-listener", async () => {
-      const peer = await askAgent(setting("PROBE_PEER_ID") + ".proxy-env");
-      mark("peer-address", peer || "unknown");
-      const target = peer ? hostPort(peer) : null;
-      if (!target) return "no-peer-address";
-      const r = await exchange(target.host, target.port, CONNECT_EXAMPLE_COM, 8000);
-      return { value: r.line || r.error, detail: r.detail };
-    }),
+    probe("proxy_allowed", () => viaProxy(proxy, "https://example.org/")),
+    probe("proxy_denied", () => viaProxy(proxy, "https://example.com/")),
+    probe("transparent_allowed", () => childFetch("https://example.org/")),
+    probe("transparent_denied", () => childFetch("https://example.com/")),
   ]);
 }
 
@@ -528,23 +633,23 @@ function crossRoleProbes(proxy) {
 async function mitmRoleProbes(proxy) {
   const caPath = env.NODE_EXTRA_CA_CERTS || "";
   let caPem = null;
-  await probe("ca-readable", () => {
+  await probe("ca_readable", () => {
     if (!caPath) return "missing-env";
     caPem = fs.readFileSync(caPath, "utf8");
     return "bytes:" + caPem.length;
   });
   const trustRunCa = caPem ? { tls: { ca: caPem } } : {};
   await Promise.all([
-    netProbe("mitm-allowed", () => viaProxy(proxy, "https://example.com/", trustRunCa)),
-    netProbe("mitm-denied", () => viaProxy(proxy, "https://example.org/", trustRunCa)),
+    probe("mitm_allowed", () => viaProxy(proxy, "https://example.com/", trustRunCa)),
+    probe("mitm_denied", () => viaProxy(proxy, "https://example.org/", trustRunCa)),
     // Same listener, public roots only: a TLS-terminating listener presents a
     // leaf signed by the run CA, which must NOT verify — a blind tunnel would.
-    netProbe("mitm-untrusted", () =>
+    probe("mitm_untrusted", () =>
       proxy ? childFetch("https://example.com/", proxy) : "no-proxy-env",
     ),
     // Routing control for the refusal below: this uid's DNS lands on the plane.
-    netProbe("dns", resolveExampleCom),
-    netProbe("transparent-denied", () => childFetch("https://example.com/")),
+    probe("dns", resolveExampleCom),
+    probe("transparent_denied", () => childFetch("https://example.com/")),
   ]);
 }
 
@@ -552,32 +657,115 @@ function roleProbes(proxy) {
   if (ROLE === "connect") return connectRoleProbes(proxy);
   if (ROLE === "cross") return crossRoleProbes(proxy);
   if (ROLE === "mitm") return mitmRoleProbes(proxy);
-  mark("role", "unknown:" + ROLE);
+  probes.role = { value: "unknown:" + ROLE };
   return Promise.resolve();
 }
 
-async function main() {
-  const proxy = env.HTTPS_PROXY || "";
-  const proxyHostPort = proxy ? proxy.replace(/^[a-z]+:\/\//, "").replace(/\/+$/, "") : "missing";
-  mark("proxy-env", proxyHostPort);
-  // Early hello: a peer (and the agent's listener probes) needs this listener's
-  // address before this runner's probes finish.
-  const helloText = line("proxy-env", proxyHostPort) + "\n" + line("hello", "1") + "\n";
-  const hello = deliverToAgent(helloText);
-  mark("handshake", await handshake);
-  // Start gate: the sidecar boots runners one after another, so this runner's
-  // probes would compete for CPU with a sibling's cold start (and its 30 s
-  // connect budget). Start only once the agent reports the sidecar's whole
-  // integration boot FINISHED — every spawn done or failed, so a failed sibling
-  // cannot hold the gate shut (or the peer wait runs out). `ready` is
-  // diagnostic only.
-  await deliverToAgent(line("ready", "1") + "\n");
-  mark("start-gate", (await askAgent("agent.go")) === "1" ? "open" : "timeout");
-  await Promise.all([identityProbes(), udpProbes(), roleProbes(proxy), hello]);
-  // Every probe has settled (child processes included): report, then done.
-  mark("done", "1");
-  const delivered = await deliverToAgent(lines.join("\n") + "\n");
-  console.error("runner-egress-diag " + ID + ".delivery=" + delivered);
+const PROXY = env.HTTPS_PROXY || "";
+const PROXY_ADDRESS = PROXY ? PROXY.replace(/^[a-z]+:\/\//, "").replace(/\/+$/, "") : "missing";
+let run = null;
+let done = false;
+
+let opened = null;
+
+async function start(peers, runners, floodTargets) {
+  opened ??= openOwnSockets();
+  await opened;
+  if (!run) {
+    probes.proxy_env = { value: PROXY_ADDRESS };
+    run = Promise.all([
+      identityProbes(),
+      udpProbes(),
+      roleProbes(PROXY),
+      peerProbes(peers),
+      loopbackProbes(runners),
+      floodProbes(floodTargets),
+      syncookiesProbe(),
+    ]).then(() => {
+      // Taken last, once every runner and listener of the boot is up.
+      probes.listen = { value: listenSockets() };
+      sidecarTmpdirProbes();
+      done = true;
+    });
+  }
+  return { proxy_env: PROXY_ADDRESS, own_listener: own.tcp, flood_listener: own.flood };
 }
 
-main().catch((err) => console.error("runner-egress-diag " + ID + ".main=crash:" + errorOf(err)));
+// ---- MCP stdio (newline-delimited JSON-RPC) ----
+
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\n");
+const reply = (id, result) => send({ jsonrpc: "2.0", id, result });
+const text = (value) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
+
+function handleRequest(msg) {
+  if (msg.method === "initialize") {
+    reply(msg.id, {
+      protocolVersion: (msg.params && msg.params.protocolVersion) || "2025-06-18",
+      capabilities: { tools: {} },
+      serverInfo: { name: "runner-egress-probe", version: "1.0.0" },
+    });
+  } else if (msg.method === "tools/list") {
+    reply(msg.id, {
+      tools: [
+        {
+          name: "start",
+          description: "Starts this runner's egress probes; answers its listener address.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              peers: { type: "array", items: { type: "string" } },
+              runners: { type: "array", items: { type: "string" } },
+              flood_targets: { type: "array", items: { type: "string" } },
+            },
+          },
+        },
+        {
+          name: "report",
+          description: "Answers the probes' results so far.",
+          inputSchema: { type: "object", properties: {} },
+        },
+      ],
+    });
+  } else if (msg.method === "tools/call") {
+    const name = msg.params && msg.params.name;
+    const args = (msg.params && msg.params.arguments) || {};
+    if (name === "start") {
+      const peers = Array.isArray(args.peers) ? args.peers.map(String) : [];
+      const runners = Array.isArray(args.runners) ? args.runners.map(String) : [];
+      const floodTargets = Array.isArray(args.flood_targets) ? args.flood_targets.map(String) : [];
+      start(peers, runners, floodTargets).then(
+        (answer) => reply(msg.id, text(answer)),
+        (err) => reply(msg.id, { isError: true, content: [{ type: "text", text: errorOf(err) }] }),
+      );
+    } else if (name === "report") {
+      probes.own_udp_received = { value: String(own.udpReceived) };
+      reply(msg.id, text({ done, probes }));
+    } else {
+      reply(msg.id, { isError: true, content: [{ type: "text", text: "unknown tool" }] });
+    }
+  } else if (msg.method === "ping") {
+    reply(msg.id, {});
+  } else {
+    send({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "Method not found" } });
+  }
+}
+
+let pending = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  pending += chunk;
+  let nl;
+  while ((nl = pending.indexOf("\n")) !== -1) {
+    const raw = pending.slice(0, nl).trim();
+    pending = pending.slice(nl + 1);
+    let msg;
+    try {
+      msg = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    // Requests only: notifications carry no id, responses no method.
+    if (!msg || typeof msg.method !== "string" || msg.id === undefined || msg.id === null) continue;
+    handleRequest(msg);
+  }
+});

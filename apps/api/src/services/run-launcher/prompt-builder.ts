@@ -8,14 +8,6 @@
  *
  *   - `platformName`: `"Appstrate"`
  *   - `uploads`: DB-stored files with platform-sanitised paths
- *   - `workspaceTmpfsSizeMb`: the operator's workspace cap, when the
- *     backend actually mounts one (see `promptWorkspaceTmpfsSizeMb`)
- *   - `workspaceTmpfsSizePercent`: a backend-declared writable-root cap
- *   - `runsInAgentImage`: whether the backend runs the agent in the runtime
- *     image, whose baked tools the prompt then names
- *   - `agentResources`: the effective allocation and semantics already
- *     resolved onto the run plan
- *
  *   - `availableIntegrationIds`: the integrations actually spawned for this
  *     run, which narrow the root manifest's declared integrations
  *
@@ -23,6 +15,9 @@
  * path used by the `appstrate run` CLI. Outbound API access is surfaced
  * via integration MCP tools (`{ns}__api_call`); the prompt only lists
  * each integration and where its INTEGRATION.md sits in the workspace.
+ *
+ * A run whose sandbox gives it a workspace is also told the facts of that sandbox's machine, each
+ * from its source ({@link sandboxMachine}); a run without one is told none.
  *
  * Run history and archive memories are NOT rendered in the prompt: an agent
  * that declares `@appstrate/platform` reads them through its `run_history`
@@ -37,59 +32,42 @@ import {
   UNAVAILABLE_INTEGRATION_REASONS,
   type PromptViewUpload,
 } from "@appstrate/afps-runtime/bundle";
+import { providesWorkspace } from "@appstrate/core/integration";
 import { getEnv } from "@appstrate/env";
-import { getExecutionMode, type ExecutionMode } from "../../infra/mode.ts";
+import { inputFilePath } from "@appstrate/runner-pi";
 import type { DroppedIntegration } from "../integration-spawn-resolver.ts";
 import {
-  orchestratorAppliesWorkspaceTmpfsCap,
-  orchestratorRunsInAgentImage,
-} from "../orchestrator/index.ts";
+  sandboxBackendAppliesWorkspaceTmpfsCap,
+  sandboxBackendResources,
+} from "../orchestrator/sandbox-backends.ts";
+import { bundleManifestOf, sandboxResources } from "../run-loop/sandbox-session.ts";
 
-/**
- * Workspace tmpfs cap (MB) to state in the prompt, or 0 to stay silent.
- *
- * `WORKSPACE_TMPFS_SIZE_MB` only configures a real mount on a backend that
- * declares `appliesWorkspaceTmpfsCap`. The process backend gives the run a
- * plain directory under `os.tmpdir()` without applying the setting, and a
- * module-contributed backend's workspace is opaque to core. The question is
- * asked of the orchestrator REGISTRY rather than by naming a backend id: the
- * registry is what a module-contributed backend can answer, and the microVM
- * equivalent of the same fact (`writableRootTmpfsPercent`, used 40 lines
- * below) already comes from there. Fail-closed — an undeclared backend stays
- * silent, because stating a cap the backend does not apply is misinformation.
- */
-function promptWorkspaceTmpfsSizeMb(executionMode: ExecutionMode): number {
-  return orchestratorAppliesWorkspaceTmpfsCap(executionMode) ? getEnv().WORKSPACE_TMPFS_SIZE_MB : 0;
-}
-
-/** A run without a sandbox: documents are read by URI with `readTool`, files listed by URI. */
+/** A run whose documents are read by URI with `readTool`, its files listed by URI. */
 interface NoSandboxPrompt {
   readTool: string;
   uploads: PromptViewUpload[];
 }
 
+/** A run whose skills, docs and files sit in its sandbox's workspace, read with this tool. */
+interface SandboxPrompt {
+  sandboxReadTool: string;
+}
+
 export function buildPlatformSystemPrompt(
   context: ExecutionContext,
   plan: AppstrateRunPlan,
-  noSandbox?: NoSandboxPrompt,
+  reading: NoSandboxPrompt | SandboxPrompt,
 ): string {
-  const executionMode = getExecutionMode();
-  // `./files/` — the ONE directory `runtime-pi/provision.ts` streams the run's
-  // input files into. This announcement and that layout must stay
-  // spelled the same: a divergence is a prompt-level miss, not an error — the
-  // bytes are provisioned either way, the agent is simply pointed at a
-  // directory that is not there and nothing reports a fault. It is kept true by
-  // the env schema, which fails boot unless `PI_IMAGE` carries the platform's
-  // own version, so the image reading this prompt lays files out as the
-  // platform writing it does.
+  const noSandbox = "readTool" in reading ? reading : null;
+  // Where `placeRunFiles` (`@appstrate/runner-pi`) writes each input file in the workspace.
   const uploads = noSandbox
     ? noSandbox.uploads
-    : plan.files?.map((f) => ({
-        name: f.name,
-        path: `./files/${f.workspaceName}`,
-        size: f.size,
-        ...(f.type ? { type: f.type } : {}),
-      }));
+    : plan.files?.flatMap((f) => {
+        const path = inputFilePath(f.workspaceName);
+        return path
+          ? [{ name: f.name, path: `./${path}`, size: f.size, ...(f.type ? { type: f.type } : {}) }]
+          : [];
+      });
 
   // Only the integrations spawned for this run: a declared one that is
   // inactive or unbound is not spawned, and a dropped one is listed under
@@ -101,19 +79,6 @@ export function buildPlatformSystemPrompt(
   const inputs = buildPlatformPromptInputs(plan.bundle, context, {
     platformName: "Appstrate",
     timeoutSeconds: plan.timeout,
-    // The runtime knows the workspace is capped; without this the agent
-    // does not, and a dependency install dies with ENOSPC mid-run.
-    workspaceTmpfsSizeMb: promptWorkspaceTmpfsSizeMb(executionMode),
-    workspaceTmpfsSizePercent: plan.resources.writableRootTmpfsPercent,
-    runsInAgentImage: orchestratorRunsInAgentImage(executionMode),
-    ...(plan.resources.semantics
-      ? {
-          agentResources: {
-            ...plan.resources.effective,
-            semantics: plan.resources.semantics,
-          },
-        }
-      : {}),
     // Deliverables convention: files the agent writes under
     // `./outputs/` are swept and published as durable run files at
     // finalize. Rendered as a platform-managed section BEFORE the raw prompt
@@ -121,7 +86,9 @@ export function buildPlatformSystemPrompt(
     deliverables: true,
     ...(uploads && uploads.length > 0 ? { uploads } : {}),
     availableIntegrationIds: spawnedIds,
-    ...(noSandbox ? { noSandboxReadTool: noSandbox.readTool } : {}),
+    ...(noSandbox
+      ? { noSandboxReadTool: noSandbox.readTool }
+      : { sandboxReadTool: (reading as SandboxPrompt).sandboxReadTool, ...sandboxMachine(plan) }),
     ...(unavailableIntegrations.length > 0 ? { unavailableIntegrations } : {}),
   });
 
@@ -135,6 +102,38 @@ export function buildPlatformSystemPrompt(
   // signature and avoids a stale/partial in-prompt list that would
   // contradict the live tool set.
   return renderPlatformPrompt(inputs);
+}
+
+/**
+ * What the prompt states of the machine of a run's sandbox, which gives the run its workspace:
+ *
+ *   - the tools baked in the `pi` runtime image, when the workspace's runner runs in it;
+ *   - the workspace's disk cap: `WORKSPACE_TMPFS_SIZE_MB` when the backend applies it, or the
+ *     share of guest RAM its writable root takes when the backend sizes it by percent;
+ *   - the compute allocation the sandbox is started with (`sandboxResources`) and how the backend
+ *     applies it, when the run is sized; nothing otherwise.
+ *
+ * A backend that declares none of it states none of it: a fact it does not apply is not told.
+ */
+function sandboxMachine(plan: AppstrateRunPlan) {
+  const locals = (plan.integrations ?? []).filter((spec) => spec.sourceKind === "local");
+  const runner = locals.find((spec) =>
+    providesWorkspace(bundleManifestOf(plan.bundle, spec.integrationId)),
+  );
+  const capabilities = sandboxBackendResources();
+  const sized = sandboxResources(plan, locals) !== null;
+  return {
+    runsInAgentImage: runner?.manifest.server?.type === "pi",
+    workspaceTmpfsSizeMb: sandboxBackendAppliesWorkspaceTmpfsCap()
+      ? getEnv().WORKSPACE_TMPFS_SIZE_MB
+      : 0,
+    ...(capabilities?.writableRootTmpfsPercent !== undefined
+      ? { workspaceTmpfsSizePercent: capabilities.writableRootTmpfsPercent }
+      : {}),
+    ...(sized && capabilities
+      ? { agentResources: { ...plan.resources.effective, semantics: capabilities.semantics } }
+      : {}),
+  };
 }
 
 /** One entry per integration id, its causes joined (a set drops one entry per connection). */

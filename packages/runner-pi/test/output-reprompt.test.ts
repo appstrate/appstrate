@@ -428,3 +428,35 @@ describe("PiRunner.run — missing-output re-prompt end to end", () => {
     expect(sink.finalized?.status).toBe("success");
   });
 });
+
+describe("maybeRepromptForOutput — a workspace reached through a port", () => {
+  async function reprompt(readTool: string | null, toolRegistry: string[]) {
+    const sink = createInternalCapture();
+    const session = createFakeSession({ toolRegistry });
+    const bridge = installSessionBridge(session, sink, RUN_ID, { outputRequired: true });
+    endTurn(session, { role: "assistant", stopReason: "stop", content: [] });
+    await maybeRepromptForOutput({
+      session,
+      bridge,
+      outputRequired: true,
+      sink,
+      runId: RUN_ID,
+      readTool,
+    });
+    return session;
+  }
+
+  it("grants and names the sandbox's read tool instead of Pi's `read`", async () => {
+    const session = await reprompt("sandbox__read", ["output", "sandbox__read", "sandbox__exec"]);
+    expect(session.activeTools).toEqual(["output", "sandbox__read"]);
+    expect(session.prompts[0]).toContain("`sandbox__read`");
+    expect(session.prompts[0]).not.toContain("`read`");
+  });
+
+  it("grants `output` alone, and offers no read, when the agent has no read tool", async () => {
+    const session = await reprompt(null, ["output", "sandbox__exec"]);
+    expect(session.activeTools).toEqual(["output"]);
+    expect(session.prompts[0]).not.toContain("re-open files");
+    expect(session.prompts[0]).toContain("Do not call any other tool");
+  });
+});

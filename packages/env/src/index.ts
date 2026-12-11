@@ -78,31 +78,30 @@ const urlHost = (v: string): string | null => {
 //
 // The message has to answer three questions the operator cannot answer from a
 // failed run: what each of the three currently claims, which one stands apart,
-// and what to set. The last one is not "pin both images to the same tag" any
-// more — it is "pin both images to the PLATFORM's version", and the shipped
-// compose files already do exactly that from one `APPSTRATE_VERSION`.
+// and what to set: both images pinned to the PLATFORM's version, which the
+// shipped compose files already derive from one `APPSTRATE_VERSION`.
 const describeRuntimeImageMismatch = (m: RuntimeImageTagMismatch): string => {
   const observed = [
     ...(m.platformVersion ? [`platform build ${m.platformVersion}`] : []),
-    `PI_IMAGE tag ${m.piTag}`,
     `SIDECAR_IMAGE tag ${m.sidecarTag}`,
+    `RUNNER_IMAGE_PI tag ${m.runnerTag}`,
   ].join(", ");
 
   const outOfStep =
     m.oddOneOut === "platform"
-      ? "the platform — PI_IMAGE and SIDECAR_IMAGE agree with each other but not with the build they are launched by, so BOTH images have to move"
-      : m.oddOneOut === "pi"
-        ? "PI_IMAGE"
-        : m.oddOneOut === "sidecar"
-          ? "SIDECAR_IMAGE"
+      ? "the platform — SIDECAR_IMAGE and RUNNER_IMAGE_PI agree with each other but not with the build they are launched by, so BOTH images have to move"
+      : m.oddOneOut === "sidecar"
+        ? "SIDECAR_IMAGE"
+        : m.oddOneOut === "runner"
+          ? "RUNNER_IMAGE_PI"
           : m.platformVersion
             ? "all three — no two of them agree"
-            : "PI_IMAGE and SIDECAR_IMAGE, which disagree with each other";
+            : "SIDECAR_IMAGE and RUNNER_IMAGE_PI, which disagree with each other";
 
   return (
-    "The platform, PI_IMAGE and SIDECAR_IMAGE must all carry the same version — the agent runtime and the sidecar speak a wire protocol to each other, and both speak a container boundary to the platform, and all of it changes in the same commit. A trio that disagrees boots fine and then fails runs with an opaque upstream error naming none of the three (#1195 for the pair, #1177 for the platform boundary). " +
+    "The platform, SIDECAR_IMAGE and RUNNER_IMAGE_PI must all carry the same version — the platform drives the sidecar's control port, the sidecar starts the pi runner and speaks MCP to it, and the sandbox server the runner executes ships with the platform and imports the SDK the runner image carries; all of it changes in the same commit. A trio that disagrees boots fine and then fails runs with an error naming none of the three. " +
     `Observed: ${observed}. Out of step: ${outOfStep}. ` +
-    "Pin both image refs to the platform's own version — the shipped docker-compose derives the platform image and both runtime images from a single ${APPSTRATE_VERSION}, which is the layout to copy — or rebuild both locally with `bun run docker:build:runtime` and run the platform from source. " +
+    "Pin both image refs to the platform's own version — the shipped docker-compose derives the platform image and both runtime images from a single ${APPSTRATE_VERSION}, which is the layout to copy — or rebuild both locally (`bun run docker:build:runtime`) and run the platform from source. " +
     "Exempt, deliberately: a digest-pinned ref (either half — a digest identifies an image by content, there is no version to compare), and any value that is not a release version — a platform with no release identity (a source run, an image built without APP_VERSION), or images pinned to one of the alias tag families the release publishes alongside the version (`latest`, `1.0`, `sha-<sha>`). In those the platform drops out of the comparison and the two images are still checked against each other."
   );
 };
@@ -412,8 +411,8 @@ export const envSchema = z
     //             hostname, split DNS, access proxy) or refuse.
     INTEGRATION_OAUTH_CIMD: z.enum(["on", "off"]).default("on"),
 
-    // Modules (comma-separated specifiers). LLM calls go through the run's
-    // sidecar `/llm` proxy — retry is handled by the Pi SDK natively
+    // Modules (comma-separated specifiers). A run's LLM calls are made by Pi
+    // in the platform process — retry is handled by the Pi SDK natively
     // (Retry-After honoring + jitter). The default set is the
     // built-in OSS modules ONLY. The two reference OAuth-subscription modules
     // — `@appstrate/module-codex` (ChatGPT/Codex) and
@@ -532,26 +531,33 @@ export const envSchema = z
       .transform((v) => (v === "" ? undefined : v)),
     LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
 
-    // Run — execution backend id resolved against the orchestrator registry
-    // at boot. Core provides "docker" (isolated containers) and "process"
-    // (default, Bun subprocesses, no isolation); modules can contribute more
-    // (e.g. the built-in `firecracker` module — one microVM per run, see
-    // docs/architecture/FIRECRACKER.md). Kept as an open string: the value
-    // is validated after modules load, where an unknown id is a fatal boot
-    // error listing the registered backends.
-    RUN_ADAPTER: z.string().default("process"),
+    // Sandbox backend: the id of the registered backend that starts a run's
+    // sandbox (its sidecar, runners and workspace). Core registers "docker";
+    // a module can register more (the built-in `firecracker` module, see
+    // docs/architecture/FIRECRACKER.md). Absent or empty: the instance has no
+    // sandbox backend, runs agents that need none, and refuses the others with
+    // `sandbox_backend_missing` (an empty value is unset, like every key
+    // here). No default. Kept as an open string: the value is checked once
+    // modules have loaded, where an id that names no registered backend is a
+    // fatal boot error listing the registered ids.
+    SANDBOX_ADAPTER: z.string().optional(),
 
-    // Docker images (override for GHCR / custom registries)
-    PI_IMAGE: z.string().default("appstrate-pi:latest"),
+    // Runtime images (override for GHCR / custom registries). The sidecar,
+    // the gateway of every sandbox, and the runner image of the `pi` runtime
+    // (the sandbox's terminal and file tools), which the sidecar starts. The
+    // platform pre-pulls both and keeps them warm on the Docker host. They are
+    // a version contract with the platform: see the rule at the end of the
+    // schema.
     SIDECAR_IMAGE: z.string().default("appstrate-sidecar:latest"),
+    RUNNER_IMAGE_PI: z.string().default("appstrate-mcp-runner-pi:latest"),
 
-    // Agent-container Pi loops (unset byte limit = the runner's 2048 default).
+    // The run loops this process hosts (unset byte limit = the runner's 2048 default).
     MODEL_RETRY_ENABLED: boolEnv("true"),
     MODEL_COMPACTION_ENABLED: boolEnv("true"),
     TOOL_RESULT_BYTE_LIMIT: z.coerce.number().int().positive().optional(),
 
-    // Runtime-image warm-keeping sweep (Docker orchestrator only). Every
-    // tick: re-pull PI_IMAGE/SIDECAR_IMAGE if they went missing, and
+    // Runtime-image warm-keeping sweep (Docker sandbox backend only). Every
+    // tick: re-pull SIDECAR_IMAGE/RUNNER_IMAGE_PI if they went missing, and
     // reconcile one holder ("pin") container per image so a host-level
     // `docker image prune -a` cannot delete them between runs.
     //
@@ -975,63 +981,54 @@ export const envSchema = z
       "MIGRATIONS_ON_BOOT=verify requires DATABASE_URL: an embedded PGlite database opens in one process, so nothing else can have migrated it. Use MIGRATIONS_ON_BOOT=apply (the default) without DATABASE_URL.",
     path: ["MIGRATIONS_ON_BOOT"],
   })
-  // The platform, `PI_IMAGE` and `SIDECAR_IMAGE` are a version contract, not
-  // three independent knobs: the agent runtime and the sidecar speak a wire
-  // protocol to each other, and both speak a container boundary to the
-  // platform, and all of it changes in the same commit. A trio that disagrees
-  // boots fine and then fails runs with an opaque upstream error naming none of
-  // the three. Detectable
-  // here, before anything starts. The rule itself, both carve-outs and the
-  // worked examples live with the comparison in `@appstrate/core/image-ref`.
+  // The platform, `SIDECAR_IMAGE` and `RUNNER_IMAGE_PI` are a version
+  // contract, not three independent knobs: the platform drives the sidecar's
+  // control port, the sidecar starts the pi runner and speaks MCP to it, and
+  // the sandbox server the runner executes ships with the platform and imports
+  // the SDK the runner image carries. A trio that disagrees boots fine and then
+  // fails runs with an error naming none of the three. Detectable here, before
+  // anything starts. The rule itself, both carve-outs and the worked examples
+  // live with the comparison in `@appstrate/core/image-ref`.
   //
   // The platform's own version is `APP_VERSION` — already declared above,
   // already baked into the image by the Dockerfile (`ARG` → `ENV`, fed by the
-  // release workflow's `github.ref_name`), already surfaced on /health. No new
-  // variable, and no file read at boot: the root `package.json` carries no
-  // version field at all, and the release tag is the identity the image tags
-  // are cut from anyway. The platform only joins the comparison when all three
-  // values are release versions — `APP_VERSION` is a git ref name, so it can
-  // equal an image tag only in the one family the two namespaces share. Any
-  // other build stamp (`dev`, the Dockerfile ARG default and the source-run
-  // fallback; `health-container-e2e`, what the health e2e job builds with) or
-  // any alias tag family the release also publishes (`latest`, `1.0`,
-  // `sha-<sha>`) takes it out, which is what keeps dev boxes, preview
-  // deployments, that CI job and `:latest` consumers booting.
+  // release workflow's `github.ref_name`), already surfaced on /health. The
+  // platform only joins the comparison when all three values are release
+  // versions — `APP_VERSION` is a git ref name, so it can equal an image tag
+  // only in the one family the two namespaces share. Any other build stamp
+  // (`dev`, the Dockerfile ARG default and the source-run fallback;
+  // `health-container-e2e`, what the health e2e job builds with) or any alias
+  // tag family the release also publishes (`latest`, `1.0`, `sha-<sha>`) takes
+  // it out, which is what keeps dev boxes, preview deployments, that CI job and
+  // `:latest` consumers booting.
   //
-  // Deliberately NOT conditioned on `RUN_ADAPTER`. The rule is a property of
-  // the values, and every backend that consumes them wants it: the docker
-  // orchestrator reads both at run time, and the firecracker rootfs build
+  // Deliberately NOT conditioned on `SANDBOX_ADAPTER`. The rule is a property
+  // of the values, and every backend that consumes them wants it: the Docker
+  // backend starts both images, and the firecracker rootfs build
   // (`modules/firecracker/scripts/build-rootfs.sh`) reads both from this same
-  // environment to bake a guest image — a mismatched pair there produces the
-  // identical failure. Backends that ignore the vars (process) inherit the
-  // matching defaults, so the rule is a no-op for them rather than a hazard,
-  // and branching on a backend id would put a closed list of backends back in
-  // the codebase that the orchestrator registry exists to keep open.
+  // environment to bake a guest image. An instance with no backend inherits the
+  // matching defaults, so the rule is a no-op for it rather than a hazard, and
+  // branching on a backend id would put a closed list of backends back in the
+  // codebase that the backend registry exists to keep open.
   //
   // `superRefine`, not `refine`, because the message has to name which of the
-  // three is out of step and what each one currently claims — a fixed string
-  // cannot, and "one of your three images is wrong" is the opaque error this
-  // check exists to replace.
+  // three is out of step and what each one currently claims.
   .superRefine((env, ctx) => {
     const mismatch = findRuntimeImageTagMismatch({
       platformVersion: env.APP_VERSION,
-      piImage: env.PI_IMAGE,
       sidecarImage: env.SIDECAR_IMAGE,
+      runnerImage: env.RUNNER_IMAGE_PI,
     });
     if (!mismatch) return;
     ctx.addIssue({
       code: "custom",
       message: describeRuntimeImageMismatch(mismatch),
-      // Anchor on a ref the operator can actually change. `oddOneOut` has
-      // THREE values, not two: when it is "platform" the two images agree with
-      // each other and disagree with the build launching them, so both have to
-      // move and neither is "the outlier". The previous two-way ternary sent
-      // that case to SIDECAR_IMAGE — naming the one variable the message says
-      // is not individually at fault. `APP_VERSION` is not the answer either:
-      // it is baked into the image by the Dockerfile, so an operator cannot
-      // set it. PI_IMAGE is where they start; `describeRuntimeImageMismatch`
-      // carries "BOTH images have to move".
-      path: [mismatch.oddOneOut === "sidecar" ? "SIDECAR_IMAGE" : "PI_IMAGE"],
+      // Anchor on a ref the operator can change. When the platform is the odd
+      // one out both images have to move and neither is the outlier;
+      // `APP_VERSION` is baked into the image, so an operator cannot set it.
+      // SIDECAR_IMAGE is where they start, and the message says "BOTH images
+      // have to move".
+      path: [mismatch.oddOneOut === "runner" ? "RUNNER_IMAGE_PI" : "SIDECAR_IMAGE"],
     });
   })
   // The untrusted-preview origin must actually BE a different origin. See the

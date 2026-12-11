@@ -472,21 +472,19 @@ describe("HttpSink.abort", () => {
 
 describe("sinkSiblingUrl", () => {
   it("swaps the /events suffix for the endpoint", () => {
-    expect(sinkSiblingUrl("https://x.test/api/runs/run_1/events", "files")).toBe(
-      "https://x.test/api/runs/run_1/files",
+    expect(sinkSiblingUrl("https://x.test/api/runs/run_1/events", "mcp")).toBe(
+      "https://x.test/api/runs/run_1/mcp",
     );
   });
 
   it("throws on a URL that is not the events endpoint", () => {
-    expect(() => sinkSiblingUrl("https://x.test/api/runs/run_1/events/", "files")).toThrow(
-      "/events",
-    );
+    expect(() => sinkSiblingUrl("https://x.test/api/runs/run_1/events/", "mcp")).toThrow("/events");
   });
 });
 
 it("uses explicit links on a rewritten gateway and derives links for earlier platforms", () => {
   const endpoint = "https://gateway.test/rewrite/events-stream";
-  for (const name of ["mcp", "workspace", "files", "heartbeat"] as const) {
+  for (const name of ["mcp", "heartbeat"] as const) {
     const link = `https://gateway.test/other/${name}?run=123`;
     expect(runServiceUrl(endpoint, name, link)).toBe(link);
     expect(() => runServiceUrl(endpoint, name, "https://another.test/secret")).toThrow();

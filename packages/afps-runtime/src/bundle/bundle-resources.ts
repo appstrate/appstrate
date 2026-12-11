@@ -34,7 +34,7 @@ export interface BundleSkill {
   /** The `name` of its `SKILL.md` frontmatter, else its package id. */
   name: string;
   description: string;
-  /** URI of its `SKILL.md`. */
+  /** Where its `SKILL.md` is read: its URI, or its path in the workspace. */
   location: string;
 }
 
@@ -69,8 +69,15 @@ function skillMembers(bundle: Bundle): Array<{ packageId: string; pkg: BundlePac
   return out;
 }
 
-/** Every skill member that ships a `SKILL.md`, in bundle order. */
-export function skillsFromBundle(bundle: Bundle): BundleSkill[] {
+/**
+ * Every skill member that ships a `SKILL.md`, in bundle order, located by
+ * `locate` (by default its URI; a run whose workspace holds the skills
+ * locates them by their path there).
+ */
+export function skillsFromBundle(
+  bundle: Bundle,
+  locate: (packageId: string, file: string) => string = bundleSkillFileUri,
+): BundleSkill[] {
   return skillMembers(bundle).flatMap(({ packageId, pkg }) => {
     const bytes = pkg.files.get(SKILL_DOC);
     if (!bytes) return [];
@@ -79,7 +86,7 @@ export function skillsFromBundle(bundle: Bundle): BundleSkill[] {
       {
         name: frontmatter.name || packageId,
         description: frontmatter.description,
-        location: bundleSkillFileUri(packageId, SKILL_DOC),
+        location: locate(packageId, SKILL_DOC),
       },
     ];
   });

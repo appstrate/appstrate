@@ -392,30 +392,16 @@ jobs:
 
   runtime-e2e:
     name: Runtime container e2e
-    # The only pre-merge job that runs the REAL runtime images, and it gates four
-    # regressions that live exclusively there:
-    #
-    #   1. The runtime-pi file-provisioning spin only reproduces in the BUNDLED
-    #      image (#882), so `provision-container.e2e.test.ts` needs a real
-    #      `appstrate-pi` built — which the fast `unit` job does not do (it would
-    #      blow the 5-min budget), so that test SKIPS there.
-    #   2. One inference turn driven through the built pi + sidecar PAIR against
-    #      a stub upstream (`inference-container.e2e.test.ts`), asserting the
-    #      Codex request shape and the zstd body's byte integrity (#1197). That
-    #      is the #1195 class: a MISMATCHED IMAGE PAIR, where each half is
-    #      correct on its own and only their combination fails — invisible to
-    #      every in-process test, because those wire the two halves together
-    #      from one source tree, the configuration that never breaks.
-    #   3. Run-scoped secrets out of reach of the agent uid
-    #      (`runtime-secrets-container.e2e.test.ts`): the launcher/entrypoint
-    #      split and `/proc` access of the built image, invisible in-process.
-    #   4. A `binary` integration's 0644 native entry must run in the real
-    #      runner image (`binary-runner-container.e2e.test.ts`, #2383).
-    #
-    # Hence all images are built here, from the same checkout: a pair is only
-    # comparable when both halves come from the code under test. Same
-    # label-OR-main policy as the other heavy jobs (opt-in pre-merge via the
-    # `e2e` label, always post-merge on main).
+    # The only pre-merge job that runs the REAL sandbox images — the sidecar
+    # and the MCP runners it spawns — built from this checkout. Their
+    # regressions live only in the built images, invisible to every in-process
+    # test, which wires the halves together from one source tree: a `binary`
+    # integration's 0644 native entry must run in the real runner image
+    # (`binary-runner-container.e2e.test.ts`, #2383), and the `pi` runner must
+    # serve `@appstrate/sandbox` behind the sidecar. Every
+    # `sandbox/sidecar/test/*.e2e.test.ts` suite runs. Same label-OR-main
+    # policy as the other heavy jobs (opt-in pre-merge via the `e2e` label,
+    # always post-merge on main).
     if: contains(github.event.pull_request.labels.*.name, 'e2e') || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -439,20 +425,18 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      # Build the agent runtime image the e2e launches, on the runner's native
-      # platform — the test gates on the image matching the engine's platform
-      # (#882). Tag `appstrate-pi:latest` — the test's default `PI_IMAGE`.
-      - name: Build appstrate-pi image
-        run: docker build -t appstrate-pi:latest -f runtime-pi/Dockerfile .
-
-      # The pair's other half. Same tag family, and `appstrate-sidecar:latest` is
-      # the inference e2e's default `SIDECAR_IMAGE`; without it that suite gates
-      # nothing, it skips.
+      # Built on the runner's native platform, under the `:latest` tags the
+      # suites default to (`SIDECAR_IMAGE`, `RUNNER_IMAGE_*`).
       - name: Build appstrate-sidecar image
-        run: docker build -t appstrate-sidecar:latest -f runtime-pi/sidecar/Dockerfile .
+        run: docker build -t appstrate-sidecar:latest -f sandbox/sidecar/Dockerfile .
+
+      # The `pi` runner takes the Pi SDK at the root pin, hence the repo-root
+      # context.
+      - name: Build appstrate-mcp-runner-pi image
+        run: docker build -t appstrate-mcp-runner-pi:latest -f sandbox/runners/pi/Dockerfile .
 
       - name: Build appstrate-mcp-runner-binary image
-        run: docker build -t appstrate-mcp-runner-binary:latest -f runtime-pi/runners/binary/Dockerfile runtime-pi/runners/binary
+        run: docker build -t appstrate-mcp-runner-binary:latest -f sandbox/runners/binary/Dockerfile sandbox/runners/binary
 
       # The root bunfig preload boots the test docker-compose stack
       # unconditionally; start it so the preload is satisfied (the e2e itself
@@ -461,7 +445,9 @@ jobs:
         run: docker compose -f test/setup/docker-compose.test.yml up -d --wait
 
       - name: Run runtime container e2e suites
-        run: bun test --timeout=15000 runtime-pi/test/provision-container.e2e.test.ts runtime-pi/test/inference-container.e2e.test.ts runtime-pi/test/runtime-secrets-container.e2e.test.ts runtime-pi/test/binary-runner-container.e2e.test.ts
+        # The glob expands to `./`-prefixed paths: bun reads each as a file,
+        # never as a name filter.
+        run: bun test --timeout=15000 ./sandbox/sidecar/test/*.e2e.test.ts
 
   # Decides whether a PR touches what the Playwright suite exercises. `E2E tests`
   # is a required check, and a job skipped by its own `if:` satisfies it, so the
@@ -584,11 +570,10 @@ jobs:
           # oidc is kept in lockstep with .env.example / packages/env defaults so
           # the suite stays representative of a default self-host install.
           MODULES: oidc,webhooks,mcp,core-providers,@appstrate/module-chat,@appstrate/module-codex,@appstrate/module-claude-code
-          # Default system model so run-acceptance passes in specs that POST
-          # /agents/:id/run (e.g. upload-flow). The run pipeline only needs a
-          # resolvable model at acceptance time — the dummy apiKey is never
-          # called because RUN_ADAPTER=process doesn't actually hit the LLM.
-          SYSTEM_PROVIDER_KEYS: '[{"id":"e2e","label":"E2E","providerId":"anthropic","apiKey":"e2e-dummy","models":[{"modelId":"claude-opus-4-5","label":"E2E Default","isDefault":true}]}]'
+          # No SANDBOX_ADAPTER: the suite's instance has no sandbox backend, so
+          # an agent with no local source runs in the API process and calls a
+          # real model — the scripted OpenAI-compatible endpoint that
+          # e2e/playwright.config.ts starts and names in SYSTEM_PROVIDER_KEYS.
 
       # `cancelled()` too: a hang that never aborts ends at `timeout-minutes`.
       - name: Upload test report

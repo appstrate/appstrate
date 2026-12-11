@@ -177,8 +177,7 @@ describe("OAuth flow — extractTokenIdentity + requiredIdentityClaims contract"
     // so downstream consumers (sidecar routing headers, …) see them.
     expect(creds!.accountId).toBe("acc-load-123");
     // providerId is what the platform looks up in the registry to find
-    // the module's hooks (`validateCredential`, `buildApiKeyPlaceholder`,
-    // `extractTokenIdentity`).
+    // the module's hooks (`validateCredential`, `extractTokenIdentity`).
     expect(creds!.providerId).toBe(TEST_OAUTH_HOOKS_PROVIDER_ID);
     // apiShape + baseUrl are sidecar resolution inputs — they must
     // propagate through `loadInferenceCredentials` so the proxy doesn't

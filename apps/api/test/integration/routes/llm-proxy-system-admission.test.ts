@@ -251,7 +251,7 @@ describe("POST /api/llm-proxy — system admission and streaming usage", () => {
     //
     // The run LAUNCH the preflight gate admitted and a raw proxy call are two
     // different billable units (the launch's inference goes through the
-    // sidecar and never reaches this route), so the call gets gated here. The
+    // run's own mount and never reaches this route), so the call gets gated here. The
     // preflight quote is also issued exactly once while the number of proxy
     // calls attachable to that run id is unbounded, and the org's balance moves
     // during the run — a launch-time verdict would be stale by now.

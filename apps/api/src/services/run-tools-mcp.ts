@@ -4,14 +4,11 @@
  * The run MCP server — the tools of the `@appstrate/platform` system
  * integration, served over stateless Streamable HTTP for ONE running run.
  *
- * One server, two mounts, one auth each (the routes own the auth, this module
- * owns nothing but the run it is handed):
- *
- *   - `POST /internal/mcp` — the sidecar of a platform run, authenticated by
- *     the run token;
- *   - `POST /api/runs/{id}/mcp` — the host executing a remote run,
- *     authenticated by the run's sink signature, like the run's other
- *     callback routes.
+ * Mounted at `POST /api/runs/{id}/mcp` for the host executing a remote run,
+ * authenticated by the run's sink signature like the run's other callback
+ * routes (the route owns the auth, this module nothing but the run it is
+ * handed). A loop the platform hosts calls the same tools in process
+ * (`services/run-loop/tool-sources/platform-source.ts`, over {@link buildRunTools}).
  *
  * Every tool writes through the state services directly, at call time: a
  * `note`, `pin` or `notify` is durable the moment the call returns, whether or

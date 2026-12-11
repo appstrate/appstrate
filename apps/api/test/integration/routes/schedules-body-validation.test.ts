@@ -29,7 +29,7 @@
  * never that the request failed for an unrelated reason.
  */
 
-import { describe, it, expect, beforeEach } from "bun:test";
+import { describe, it, expect, beforeEach, beforeAll, afterAll } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { schedules } from "@appstrate/db/schema";
@@ -49,6 +49,7 @@ const DECLARED_SKILL = "@schedbodyorg/dep-skill";
 /** A second declared skill, for the value cases that need a non-`draft` spec. */
 const DECLARED_OTHER = "@schedbodyorg/dep-other";
 import { expectRejectedField } from "../../helpers/body-validation.ts";
+import { useFakeSandboxBackend, type FakeSandbox } from "../../helpers/fake-sandbox.ts";
 import { MAX_CONNECTIONS_PER_INTEGRATION } from "@appstrate/core/integration";
 import { seedDivergedAgent, seedSchedulableAgent } from "../../helpers/schedule-fixtures.ts";
 import {
@@ -60,6 +61,18 @@ import {
 const INTEGRATION = "@schedbodyorg/gmail";
 
 const app = getTestApp();
+
+/**
+ * The instance's sandbox backend: these agents declare a local integration, so a write arming a
+ * schedule that would carry it is refused on an instance with none (`sandbox_backend_missing`).
+ */
+let fakeSandbox: FakeSandbox | undefined;
+beforeAll(() => {
+  fakeSandbox = useFakeSandboxBackend();
+});
+afterAll(() => {
+  fakeSandbox?.close();
+});
 
 describe("POST /api/agents/:scope/:name/schedules — body validation", () => {
   let ctx: TestContext;

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Credential-exfiltration guard of `proxyCall()` — parity with the sidecar's
- * `executeApiCall` and the local resolver. A call that templates a decrypted
+ * Credential-exfiltration guard of `proxyCall()` — parity with the local resolver. A call that templates a decrypted
  * credential field (`{{field}}`) into the target, a header or a substituted
  * body does not get `allow_all_uris`: the target and every redirect hop must
  * match `authorized_uris`, and the call is refused when that list is empty.

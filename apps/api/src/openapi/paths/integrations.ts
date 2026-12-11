@@ -164,8 +164,8 @@ const packageIdParam = {
 } as const;
 
 /** A tool name as the code bounds it (`observedToolNameSchema`). */
-export const TOOL_NAME_MAX_LENGTH = observedToolNameSchema.maxLength as number;
-export const toolNameJsonSchema = {
+const TOOL_NAME_MAX_LENGTH = observedToolNameSchema.maxLength as number;
+const toolNameJsonSchema = {
   type: "string",
   minLength: 1,
   maxLength: TOOL_NAME_MAX_LENGTH,
@@ -1169,17 +1169,17 @@ const connectKickoffRelayProperties = {
 const connectRunResponses = {
   "503": {
     description:
-      "`run_capacity_starting` — the platform is still starting its run capacity (orphan cleanup, runtime initialisation); retry after the `Retry-After` delay. Otherwise (`connect_unavailable`) the configured execution backend cannot run a connect-run (sidecar-only workload). Operator configuration; the remedy is logged server-side and deliberately kept out of this response, which an end user can reach.",
+      "`run_capacity_starting` — the platform is still starting its run capacity (orphan cleanup, runtime initialisation); retry after the `Retry-After` delay.",
     content: {
       "application/problem+json": {
         schema: { $ref: "#/components/schemas/ProblemDetail" },
         example: {
-          type: "https://docs.appstrate.dev/errors/connect-unavailable",
+          type: "https://docs.appstrate.dev/errors/run-capacity-starting",
           title: "Service Unavailable",
           status: 503,
           detail:
-            "This connection method is unavailable on this deployment. Contact your administrator.",
-          code: "connect_unavailable",
+            "Run execution is still starting up (orphan cleanup and runtime initialisation); retry in a few seconds.",
+          code: "run_capacity_starting",
           request_id: "req_abc123",
         },
       },
@@ -1222,7 +1222,8 @@ const CONNECT_LOGIN_403 = `oauth2 declaring \`connect.login\`: ${UNUSABLE_OAUTH_
 const CONNECT_LOGIN_409 = {
   description:
     "`identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). No usable OAuth client at connect time: " +
-    NO_USABLE_OAUTH_CLIENT_409,
+    NO_USABLE_OAUTH_CLIENT_409 +
+    " `sandbox_backend_missing`: the auth's login tool runs in a sandbox (a connect-run) and this instance has no sandbox backend; nothing is started.",
   content: {
     "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
   },

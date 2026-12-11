@@ -91,6 +91,31 @@ function releasedOnAbort(response: Response, signal: AbortSignal): Response {
   });
 }
 
+/**
+ * The mark this process's dispatch puts on a request: drawn at random per process and never sent
+ * over a socket, so a request that carries it was made here. The run llm-proxy serves only such
+ * requests ({@link isInProcessDispatch}): its one caller is this process's loop, and a run token
+ * held elsewhere (by a run's sandbox) must not buy inference on the organization's key.
+ */
+const IN_PROCESS_MARK_HEADER = "x-appstrate-in-process";
+const IN_PROCESS_MARK = crypto.randomUUID();
+
+/** `request`, carrying this process's dispatch mark. */
+function markedInProcess(request: Request): Request {
+  const headers = new Headers(request.headers);
+  headers.set(IN_PROCESS_MARK_HEADER, IN_PROCESS_MARK);
+  return new Request(request, { headers });
+}
+
+/** Whether `request` was dispatched by this process (compared in constant time). */
+export function isInProcessDispatch(request: Request): boolean {
+  const mark = request.headers.get(IN_PROCESS_MARK_HEADER);
+  if (mark === null || mark.length !== IN_PROCESS_MARK.length) return false;
+  let diff = 0;
+  for (let i = 0; i < mark.length; i++) diff |= mark.charCodeAt(i) ^ IN_PROCESS_MARK.charCodeAt(i);
+  return diff === 0;
+}
+
 const uncomposed: InProcessRunTransport = {
   platform: asFetch(() =>
     Promise.reject(new Error("In-process runs were handed no platform app at composition")),
@@ -106,7 +131,10 @@ export function setInProcessRunTransport(
 ): InProcessRunTransport {
   const previous = current;
   current = next
-    ? { platform: asFetch(abortable(next.platform)), provider: asFetch(next.provider) }
+    ? {
+        platform: asFetch(abortable((request) => next.platform(markedInProcess(request)))),
+        provider: asFetch(next.provider),
+      }
     : uncomposed;
   return previous;
 }

@@ -85,8 +85,6 @@ export interface AppstrateRunPlan {
    * upload-consume — the plan carries only metadata, never the content.
    */
   files?: FileReference[];
-  /** Packaged bundle ZIP — injected as `/workspace/agent-package.afps`. */
-  agentPackage?: Buffer | null;
 
   // --- Integrations ---
   /**

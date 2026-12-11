@@ -182,8 +182,8 @@ function throwOnAliasViolation(violation: AliasInvariantViolation | null): void 
       "label",
     );
   }
-  // 2. The oauth-subscription run path is a pure sidecar bearer-swap —
-  //    it never rewrites the body, so an alias there could not be
+  // 2. The oauth-subscription run path sends the subscription token with
+  //    Pi's own request — it never rewrites the body, so an alias there could not be
   //    swapped (nor masked). Reject up front.
   if (violation === "oauth_provider") {
     throw invalidRequest(

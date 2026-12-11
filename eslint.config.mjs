@@ -59,7 +59,7 @@ const BETTER_AUTH_CORE_BAN = {
 // (`**/dist`, `**/node_modules`, `.claude/`, the generated OpenAPI types).
 //
 // This is deliberately a SUPERSET, not a roster. The roster it replaces —
-// `**/src/**`, `**/test/**`, `**/scripts/**`, `e2e/**`, `runtime-pi/**`, `*.ts`
+// `**/src/**`, `**/test/**`, `**/scripts/**`, `e2e/**`, `sandbox/**`, `*.ts`
 // — read as exhaustive and was not: five tracked `.ts` files matched none of
 // its six globs, so `eslint .` reported nothing about them and only naming one
 // explicitly revealed `File ignored because no matching configuration was
@@ -490,15 +490,15 @@ export default tseslint.config(
     //     (`apps/api/src/modules/*/test/**`), and they are tests like any
     //     other.
     //
-    // `runtime-pi/**` (the agent image entrypoint + sidecar) has no `src/`
+    // `sandbox/**` (the sidecar) has no `src/`
     // segment, so it used to match none of the general blocks and was linted
     // for the Pi-SDK import guard and nothing else — over the credential-proxy
     // and MITM surface. It is in scope now: the general block above lists it
     // explicitly, which also gives it the TypeScript parser espree lacks, and
     // this block covers it for `no-console`. The migration cost was 10
     // findings, all style, none a defect.
-    files: ["apps/*/src/**/*.{ts,tsx}", "packages/*/src/**/*.{ts,tsx}", "runtime-pi/**/*.ts"],
-    ignores: ["**/src/**/scripts/**", "**/src/**/test/**", "runtime-pi/**/test/**"],
+    files: ["apps/*/src/**/*.{ts,tsx}", "packages/*/src/**/*.{ts,tsx}", "sandbox/**/*.ts"],
+    ignores: ["**/src/**/scripts/**", "**/src/**/test/**", "sandbox/**/test/**"],
     rules: {
       "no-console": "error",
     },
@@ -664,7 +664,7 @@ export default tseslint.config(
       "packages/afps-runtime/src/**/*.ts",
       "apps/cli/src/**/*.ts",
       "apps/api/src/**/*.ts",
-      "runtime-pi/**/*.ts",
+      "sandbox/**/*.ts",
     ],
     ignores: [
       "packages/runner-pi/src/pi-sdk.ts",
@@ -675,16 +675,10 @@ export default tseslint.config(
       // model-catalog build and the tests; nothing on the run path imports it.
       "packages/runner-pi/src/pi-payload.ts",
       "apps/cli/src/lib/pi-sdk.ts",
-      "runtime-pi/pi-sdk.ts",
       // Tests may reach the vendor directly: the guard protects the PRODUCTION
       // import graph. `packages/*/test/**` was never in `files`; only
-      // runtime-pi's own tests needed exempting.
-      "runtime-pi/**/test/**/*.ts",
-      // The sidecar image is built from `runtime-pi/sidecar/*.ts` alone, so it
-      // cannot reach the agent's barrel one directory up — it needs its own.
-      // It carries pi-ai to RE-ORIGINATE an aliased run's inference call
-      // against the real backing (`pi-messages-backend.ts`).
-      "runtime-pi/sidecar/pi-sdk.ts",
+      // the sandbox tree's own tests needed exempting.
+      "sandbox/**/test/**/*.ts",
     ],
     languageOptions: {
       parser: tseslint.parser,
@@ -892,7 +886,7 @@ export default tseslint.config(
     // dropped rejection there ships to every consumer. `packages/*/src` is a
     // discovered superset (a new package is covered the day it lands), not a
     // roster of the packages that happened to look async today. `apps/cli/src`,
-    // `runtime-pi` and `scripts/**` are backend by the same criteria —
+    // `sandbox` and `scripts/**` are backend by the same criteria —
     // `scripts/migration/**` mutates production data. `apps/web/src` has its own
     // type-aware block (a much noisier JSX population); test trees are excluded
     // below. The type programs for these trees are what exhausts node's default
@@ -924,7 +918,7 @@ export default tseslint.config(
       "apps/api/src/**/*.ts",
       "apps/cli/src/**/*.ts",
       "packages/*/src/**/*.ts",
-      "runtime-pi/**/*.ts",
+      "sandbox/**/*.ts",
       "scripts/**/*.ts",
     ],
     ignores: ["**/test/**", "**/*.test.ts"],

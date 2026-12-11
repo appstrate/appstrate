@@ -1,28 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Firecracker orchestrator — one microVM per run.
+ * Firecracker sandbox engine — one microVM per sandbox. It runs inside the
+ * `appstrate-runner` daemon (runner/daemon.ts), which exposes it to the
+ * platform over runner/server.ts.
  *
- * Topology (option "VM-per-run"): the isolation boundary IS the microVM.
- * The sidecar, the agent, and any per-integration MCP runners all execute
- * inside the same guest, separated by uid + in-guest nftables rules:
+ * The microVM IS the sandbox: the sidecar and the integration runners it
+ * starts execute inside one guest, separated by uid + in-guest nftables
+ * rules. There is no agent process: the agent loop runs in the platform and
+ * reaches the sidecar's control port through the daemon's relay.
  *
  *   host                             guest (one Firecracker microVM)
  *   ────────────────────────────     ─────────────────────────────────
- *   platform API (:PORT)             /sbin/appstrate-init → supervisor
+ *   daemon relay ──────────────────▶ eth0 :8080 sidecar control port
  *   ├─ TAP afc<n> 10.x.y.1/30  ←──── eth0 10.x.y.2/30
- *   ├─ lo alias 10.x.255.1     ←──── sink POSTs (uid-scoped allow)
- *   └─ nft table appstrate_fc        ├─ sidecar  (uid 1000, full egress)
- *      (guest↔host policy)           │   └─ integration runners (children)
- *                                    └─ agent    (uid 1001, lo + sink only)
+ *   └─ nft table appstrate_fc        /sbin/appstrate-init → supervisor
+ *      (guest↔host policy)           └─ sidecar  (uid 1000, full egress)
+ *                                        └─ runners (pool uids, loopback only)
  *
- * The agent reaches the sidecar over the guest loopback
- * (`http://127.0.0.1:8080`), so the sidecar's LLM proxy, forward proxy
- * and MCP surface work unchanged. The sidecar
- * spawns integrations with `INTEGRATION_RUNTIME_ADAPTER=process` — from
- * its in-guest perspective the world looks exactly like process mode,
- * while the HOST keeps a hardware virtualization boundary around the
- * whole run.
+ * The sidecar spawns integrations with `INTEGRATION_RUNTIME_ADAPTER=process`
+ * — each runner a guest subprocess under its own pool uid — while the HOST
+ * keeps a hardware virtualization boundary around the whole sandbox.
  *
  * Requirements (checked at initialize): Linux, /dev/kvm, the firecracker
  * binary, the kernel/rootfs artifacts produced by
@@ -33,11 +31,11 @@
  * bounds (see jail.ts); FIRECRACKER_JAILER=off is the unprivileged dev
  * escape hatch (direct spawn, loudly warned).
  *
- * Config delivery: the per-run launch spec (sidecar env + agent env,
- * including credentials) travels on a read-only ext4 "config drive"
- * attached as the VM's second block device — never on the kernel
- * command line, never through MMDS (size limits). The drive file lives
- * under FIRECRACKER_DATA_DIR (mode 0600) for the lifetime of the run;
+ * Config delivery: the sidecar env travels on a read-only ext4 "config
+ * drive" attached as the VM's second block device — never on the kernel
+ * command line — and with the MMDS broker (default) its secret keys are
+ * served in-memory instead (credential-split.ts). The drive file lives
+ * under FIRECRACKER_DATA_DIR (mode 0600) for the lifetime of the sandbox;
  * point that directory at a tmpfs to keep secrets off persistent disk.
  */
 
@@ -61,40 +59,26 @@ import { getFirecrackerEnv, jailUidRange } from "./runner/host-env.ts";
 import { parsePlatformApiUrl } from "./runner/platform-url.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { pickOperatorSidecarEnv } from "@appstrate/runner-pi";
-import type {
-  RunOrchestrator,
-  WorkloadHandle,
-  WorkloadSpec,
-  IsolationBoundary,
-  SidecarLaunchSpec,
-  CleanupReport,
-  StopResult,
-} from "@appstrate/core/platform-types";
+import type { SandboxStartSpec } from "@appstrate/core/platform-types";
+import type { SidecarLaunchSpec } from "@appstrate/core/sidecar-types";
 import { logger } from "./runner/logger.ts";
 import { buildBaseSidecarEnv } from "../../services/orchestrator/sidecar-env.ts";
 import { SIGTERM_GRACE_SECONDS } from "../../services/orchestrator/constants.ts";
-import {
-  drainStream,
-  spawnCollect,
-  tailFileLines,
-} from "../../services/orchestrator/subprocess-util.ts";
+import { drainStream, spawnCollect } from "../../services/orchestrator/subprocess-util.ts";
 import { SubnetAllocator, platformAliasIp, type RunSubnet } from "./subnet.ts";
 import {
   createHostExec,
   createTap,
   deleteTap,
   listTapDevices,
+  hostHasIpv6Stack,
   setupHostNetwork,
   teardownHostNetwork,
+  type GuestPlatformEndpoint,
   type HostExec,
 } from "./host-net.ts";
-import {
-  buildGuestConfig,
-  buildKernelBootArgs,
-  buildVmConfig,
-  parseExitMarker,
-  vmSizing,
-} from "./vm-config.ts";
+import { buildGuestConfig, buildKernelBootArgs, buildVmConfig, vmSizing } from "./vm-config.ts";
+import { GUEST_CONTROL_PORT, GUEST_WORKSPACE_PATH } from "./guest/firewall.ts";
 import {
   mmdsPayloadBytes,
   splitCredentials,
@@ -102,7 +86,7 @@ import {
   MMDS_STORE_LIMIT_BYTES,
   type MmdsPayload,
 } from "./credential-split.ts";
-import { BoundaryExistsError, RUN_ID_RE } from "./runner/protocol.ts";
+import { SandboxExistsError, SANDBOX_ID_RE } from "./runner/protocol.ts";
 import {
   assertJailerVersionParity,
   buildJailerArgv,
@@ -125,23 +109,23 @@ import {
 } from "./jail.ts";
 import type { FirecrackerEnv } from "./runner/host-env.ts";
 
-/** How much console tail to scan for the exit marker (bytes). */
-const EXIT_MARKER_SCAN_BYTES = 64 * 1024;
-/** How often the per-VM watchdog stats the console log (ms). */
-const CONSOLE_WATCH_INTERVAL_MS = 10_000;
 /**
  * Console tail retained at teardown (phase 4). The run workspace — and
  * with it `console.log` — is deleted when the VM is torn down; the last
  * slice is copied to the archive first so a failed run stays debuggable.
  */
 const CONSOLE_ARCHIVE_BYTES = 256 * 1024;
-/** Console upper bound the {@link readConsole} endpoint will ever serve. */
-const CONSOLE_MAX_TAIL_BYTES = 256 * 1024;
 /** Most recent archived consoles kept — older ones are pruned at teardown. */
 const CONSOLE_ARCHIVE_MAX_FILES = 100;
 
 /** How often the exit reaper sweeps {@link FirecrackerOrchestrator.vms} (ms). */
 const EXIT_REAPER_INTERVAL_MS = 60_000;
+/**
+ * How long a shutdown waits for the starts in flight to settle before
+ * tearing their records down anyway. A start in flight aborts at its next
+ * check once marked; only a host command that hangs holds it longer.
+ */
+const SHUTDOWN_START_WAIT_MS = 30_000;
 
 /**
  * Attempts for transiently-failing teardown host ops (TAP delete, cgroup
@@ -161,40 +145,37 @@ function isMissingFsEntry(err: unknown): boolean {
   );
 }
 /**
- * How long an exited VMM's record may linger before the reaper reclaims
- * it. Generous on purpose: a healthy platform claims the exit within
- * seconds (waitForExit long-poll), so anything past this is a platform
- * that died mid-run — never a live waiter. The same bound covers a
- * boundary that never got a VMM at all (age from record creation): a
- * healthy platform calls startWorkload within seconds of the create, so
- * anything past this is a platform that died between the two — or a
- * captured-bearer replay minting boundaries it will never boot.
+ * How long a stop waits for the guest to power off before killing the VMM.
+ * The guest supervisor gives the sidecar its SIGTERM grace
+ * (`SIDECAR_STOP_GRACE_MS`, guest/supervisor.ts — above the platform's
+ * {@link SIGTERM_GRACE_SECONDS}) and then powers off; this outlasts both.
+ */
+export const STOP_GRACE_SECONDS = SIGTERM_GRACE_SECONDS + 3;
+
+/**
+ * How long an exited VMM's record may linger before the periodic reaper
+ * reclaims it. A live platform stops its sandboxes by id (and its orphan
+ * pass reaps exited ones at once, `POST /v1/sandboxes/reap`), so a record
+ * past this bound belongs to a platform that died mid-run.
  */
 const EXIT_REAP_AFTER_MS = 5 * 60_000;
 
 /**
- * Why a workload's microVM + workspace were destroyed, logged on every
- * teardown so there is never a silent path from "booted" to "gone".
- * Derived from the actual call paths:
- *   - `finalize`      — the run ended and pi.ts removed the boundary
- *   - `watchdog-kill` — the platform asked the daemon to stop the run by
- *                       id (stall watchdog / user cancel share this path)
+ * Why a sandbox's microVM was destroyed, logged on every teardown so there
+ * is never a silent path from "booted" to "gone":
+ *   - `stopped`       — the platform stopped the sandbox by id
+ *   - `start-failed`  — the start failed half-way; what it built is removed
  *   - `orphan-sweep`  — boot-time reclamation of a crashed predecessor
  *   - `shutdown`      — the daemon itself is stopping
  *   - `crash`         — the VMM exited abnormally without an intentional stop
- *   - `reaper`        — the VMM exited (or the boundary never got a VMM
- *                       at all) but the run was never finalized by any
- *                       platform (the platform died mid-run); the
- *                       periodic exit reaper reclaims the record and its
- *                       FIRECRACKER_MAX_CONCURRENT_VMS slot
- *   - `max-lifetime`  — the guest outlived the spec's hard host-side
- *                       lifetime ceiling (WorkloadSpec.maxLifetimeSeconds)
- *                       — the last-resort kill for a platform↔daemon
- *                       partition where the platform's own timeout can no
- *                       longer reach the workload
+ *   - `reaper`        — the VMM exited (the guest powered off once its
+ *                       sidecar ended) and nobody stopped the sandbox yet
+ *   - `max-lifetime`  — the guest outlived the start spec's host-side
+ *                       lifetime ceiling — the last-resort kill for a
+ *                       platform↔daemon partition
  */
 type TeardownReason =
-  "finalize" | "watchdog-kill" | "orphan-sweep" | "shutdown" | "crash" | "reaper" | "max-lifetime";
+  "stopped" | "start-failed" | "orphan-sweep" | "shutdown" | "crash" | "reaper" | "max-lifetime";
 /**
  * Minimum firecracker binary version. 1.16 is what the docs require, and
  * anything below 1.15.1 is exposed to CVE-2026-5747 (virtio-pci OOB
@@ -222,12 +203,28 @@ type BunProcess = ReturnType<typeof Bun.spawn>;
 
 /**
  * Overwrite the MMDS payload's secret values in place after a successful
- * PUT — the store now lives in the VMM, so the API process should not keep
- * a copy on its heap any longer than necessary.
+ * PUT — the store now lives in the VMM, so the daemon should not keep a
+ * copy on its heap any longer than necessary.
  */
 function scrubMmdsPayload(payload: MmdsPayload): void {
   for (const key of Object.keys(payload.sidecar_env)) payload.sidecar_env[key] = "";
-  for (const key of Object.keys(payload.agent_env)) payload.agent_env[key] = "";
+}
+
+/** A run size as the VM is sized from it: positive safe integers, or nothing. */
+function checkedResources(
+  resources: SandboxStartSpec["resources"],
+): { memoryBytes: number; nanoCpus: number } | null {
+  if (resources === null) return null;
+  const { memoryBytes, nanoCpus } = resources;
+  for (const [name, value] of [
+    ["memoryBytes", memoryBytes],
+    ["nanoCpus", nanoCpus],
+  ] as const) {
+    if (!Number.isSafeInteger(value) || value <= 0) {
+      throw new Error(`Invalid sandbox resources: ${name} must be a positive safe integer.`);
+    }
+  }
+  return { memoryBytes, nanoCpus };
 }
 
 interface VmRecord {
@@ -237,57 +234,38 @@ interface VmRecord {
   consolePath: string;
   apiSocketPath: string;
   proc: BunProcess | null;
-  /** Set once stopWorkload initiated a teardown — suppresses crash logs. */
+  /** Set once a stop initiated a teardown — suppresses crash logs, cancels a boot in flight. */
   stopping: boolean;
   /**
-   * `Date.now()` at boundary creation. Reaper anchor for a record whose
-   * VMM never spawned (`proc: null` — platform crash between create and
-   * startWorkload, or a replayed create that nobody boots): with no
-   * process there is never an `exitedAt`, so age from creation is the
-   * only signal that the boundary is abandoned.
+   * Aborted when the sandbox stops, at teardown or at the lifetime kill:
+   * cuts every control stream the relay holds open to it (a killed guest
+   * sends no FIN).
    */
-  createdAt: number;
+  streams: AbortController;
   /** Console-size watchdog (FIRECRACKER_MAX_CONSOLE_BYTES enforcement). */
   consoleWatch?: ReturnType<typeof setInterval>;
-  /**
-   * Per-run exit-marker nonce (set by startWorkload). Only console markers
-   * carrying it are trusted by waitForExit — see GuestConfig.exit_marker_nonce.
-   */
-  exitNonce?: string;
-  /** `Date.now()` at VMM spawn — teardown uptime + liveness uptime. */
+  /** `Date.now()` at VMM spawn — teardown uptime. */
   bootedAt?: number;
   /**
-   * `Date.now()` at VMM exit (stamped by startWorkload's exit handler).
-   * The exit reaper destroys records that carry this past
-   * {@link EXIT_REAP_AFTER_MS} — a live platform claims the exit within
-   * seconds (waitForExit), so a lingering stamp means the platform died
-   * mid-run and nobody will ever call removeIsolationBoundary.
+   * `Date.now()` at VMM exit (stamped by the exit observer). The reaper
+   * destroys records that carry this — at once on `reapExited()`, past
+   * {@link EXIT_REAP_AFTER_MS} on its periodic pass.
    */
   exitedAt?: number;
   /**
-   * Hard host-side lifetime ceiling (WorkloadSpec.maxLifetimeSeconds) —
+   * Hard host-side lifetime ceiling (SandboxStartSpec.maxLifetimeSeconds) —
    * armed at spawn, cleared by destroyVm. Fires only when the platform's
-   * own timeout could not reach the workload (platform death/partition).
+   * own timeout could not reach the sandbox (platform death/partition).
    */
   lifetimeTimer?: ReturnType<typeof setTimeout>;
   /**
    * Overrides the teardown reason a caller passes to destroyVm — stamped
-   * by kill paths that know WHY the VM is going away (watchdog stop,
-   * console-cap kill) before the generic cleanup runs.
+   * by kill paths that know WHY the VM is going away (lifetime, console
+   * cap) before the generic cleanup runs.
    */
   teardownReason?: TeardownReason;
   /** Jailer confinement layout — set when FIRECRACKER_JAILER=on. */
   jail?: JailPaths;
-  /**
-   * Settles when {@link FirecrackerOrchestrator.killVm} abandons a
-   * D-state VMM after the bounded post-SIGKILL reap. `proc.exited` never
-   * resolves for such a process, so every waiter (waitForExit — the
-   * promise pi.ts blocks a whole run on) must race against this signal
-   * instead of hanging behind one wedged kernel ioctl.
-   */
-  reapAbandoned: Promise<void>;
-  /** Resolver for {@link reapAbandoned}. */
-  abandonReap: () => void;
   /**
    * The single in-flight teardown for this record (see
    * {@link FirecrackerOrchestrator.destroyVm}) — set on the first destroy
@@ -321,23 +299,18 @@ export interface FirecrackerOrchestratorDeps {
   /** Privileged host-command executor (ip/nft/sysctl). Injectable for tests. */
   hostExec?: HostExec;
   /**
-   * Agent command override forwarded into the guest config — used ONLY by
-   * the dev smoke harness (apps/api/src/modules/firecracker/scripts/dev/smoke.ts) to validate
-   * the boot machinery without a live platform. Never set in production.
-   */
-  agentArgvOverride?: string[];
-  /**
    * Remote platform API URL: the orchestrator runs inside
    * the appstrate-runner daemon on a KVM host while the platform API
    * lives elsewhere (e.g. a Docker container on the same machine). Must
    * be `http(s)://<IPv4>[:port]` — guests have no DNS resolver, so a
    * hostname would never resolve in-guest (validated fail-fast in the
-   * constructor). When set: resolvePlatformApiUrl advertises it verbatim
-   * (no lo-alias/PORT computation), the guest config targets its ip:port,
-   * and the host firewall unconditionally accepts guest→ip:port (see
-   * host-net.ts `platformForward`). The daemon always sets it; absent =
-   * dev smoke-harness topology (scripts/dev/smoke.ts serves a platform
-   * stub on the host lo alias), lo-alias delivery unchanged.
+   * constructor). When set: the sidecar is given it verbatim as its
+   * platform URL (no lo-alias/PORT computation), the guest config targets its ip:port,
+   * the host firewall unconditionally accepts guest→ip:port, and the lo
+   * alias is neither bound nor accepted (see host-net.ts
+   * `GuestPlatformEndpoint`). The daemon always sets it; absent = dev
+   * smoke-harness topology (scripts/dev/smoke.ts serves a platform stub on
+   * the host lo alias).
    */
   platformApiUrl?: string;
   /**
@@ -348,31 +321,34 @@ export interface FirecrackerOrchestratorDeps {
    */
   mmdsPut?: (apiSocketPath: string, payload: MmdsPayload) => Promise<void>;
   /**
-   * SIGTERM→SIGKILL grace on stop, in seconds. Injectable for unit tests
-   * ONLY — the D-state guard tests must drive it to 0 so they assert the
+   * Ctrl-Alt-Del→SIGKILL grace on stop, in seconds. Injectable for unit
+   * tests ONLY — the D-state guard tests drive it to 0 so they assert the
    * bounded-reap path in milliseconds instead of waiting out the real grace.
-   * Production always takes {@link SIGTERM_GRACE_SECONDS}.
-   *
-   * This replaces a `timeoutSeconds` parameter that used to sit on the public
-   * `stopWorkload`/`stopByRunId` signatures. No production caller ever passed
-   * it — only these tests did — so it was a test seam wearing the costume of
-   * an orchestrator-contract option. It now looks like what it is.
+   * Production always takes {@link STOP_GRACE_SECONDS}.
    */
   sigtermGraceSeconds?: number;
+  /**
+   * Whether the host kernel has an IPv6 stack, asked once by initialize().
+   * Injectable so unit tests drive both answers; production is
+   * {@link hostHasIpv6Stack}.
+   */
+  hostHasIpv6?: () => Promise<boolean>;
 }
 
-export class FirecrackerOrchestrator implements RunOrchestrator {
+/** What the boot-time sweep of a crashed predecessor reclaimed. */
+export interface HostSweepReport {
+  /** Leftover VMM processes killed. */
+  vmms: number;
+  /** Leftover sandbox directories (TAP, jail, run dir) reclaimed. */
+  sandboxes: number;
+}
+
+export class FirecrackerOrchestrator {
   private readonly hostExec: HostExec;
   private readonly allocator: SubnetAllocator;
   private readonly vms = new Map<string, VmRecord>();
-  /** Sidecar env captured by createSidecar, consumed by startWorkload(agent). */
-  private readonly pendingSidecarEnv = new Map<string, Record<string, string>>();
-  /** Agent spec captured by createWorkload, consumed by startWorkload(agent). */
-  private readonly pendingAgentSpecs = new Map<string, WorkloadSpec>();
 
-  private readonly agentArgvOverride: string[] | undefined;
-
-  /** Verbatim deps.platformApiUrl — advertised to the sidecar as-is. */
+  /** Verbatim deps.platformApiUrl — given to the sidecar as-is. */
   private readonly platformApiUrlOverride: string | undefined;
   /** Parsed override — the ip:port guests must always be allowed to reach. */
   private readonly platformForward: { ip: string; port: number } | undefined;
@@ -385,17 +361,27 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
   private socketDirPromise: Promise<string> | null = null;
 
   /**
-   * runIds whose boundary allocation is currently in flight (added
-   * synchronously before the first await of createIsolationBoundary,
-   * removed in its finally). Together with {@link vms} this is the
-   * one-boundary-per-runId guard: a duplicate/replayed create — including
-   * one racing the original — is rejected atomically instead of
-   * allocating a second TAP + subnet index for the same run. Its size is
-   * also the in-flight-creation count {@link activeSlots} adds to
-   * `vms.size` so the concurrency cap is race-free across the awaits
-   * between the admission gate and `vms.set`.
+   * Sandbox ids whose allocation is currently in flight (added
+   * synchronously before the first await of startSandbox, removed once the
+   * record is in {@link vms} or rolled back). Together with {@link vms}
+   * this is the one-sandbox-per-id guard: a duplicate/replayed start —
+   * including one racing the original — is rejected atomically instead of
+   * allocating a second TAP + subnet index for the same id. Its size is
+   * also the in-flight count {@link activeSlots} adds to `vms.size` so the
+   * concurrency cap is race-free across the awaits between the admission
+   * gate and `vms.set`.
    */
-  private readonly creatingBoundaries = new Set<string>();
+  private readonly creatingSandboxes = new Set<string>();
+
+  /**
+   * Starts in flight, by id, from the call until it settled either way.
+   * A stop of such an id marks it and waits for `settled` before tearing
+   * down, so the teardown never runs beside the start's own steps.
+   */
+  private readonly startsInFlight = new Map<
+    string,
+    { settled: Promise<void>; stopRequested: boolean }
+  >();
 
   /**
    * Base backoff between teardown-cleanup retries, doubling per attempt
@@ -428,16 +414,34 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
   private vmmReapTimeoutMs = 10_000;
 
   /**
-   * Fail-closed gate: boot's parallel init swallows initialize() errors so
-   * one broken backend can't block the API, but a run must NEVER start
-   * without the host firewall — createIsolationBoundary refuses instead.
+   * How often the per-VM watchdog stats the console log (ms). Instance
+   * field so tests can shrink it — same precedent.
+   */
+  private consoleWatchIntervalMs = 10_000;
+
+  /**
+   * Fail-closed gate: a sandbox must NEVER start without the host
+   * firewall — startSandbox refuses until initialize() succeeded.
    */
   private initialized = false;
 
+  /** Set by shutdown(): no start begins once the engine is going away. */
+  private shuttingDown = false;
+
+  /** See {@link FirecrackerOrchestratorDeps.hostHasIpv6}. */
+  private readonly probeHostIpv6: () => Promise<boolean>;
+
+  /**
+   * The host kernel has an IPv6 stack, so every TAP disables IPv6 and the
+   * ip6 table filters (both fail closed). Set by initialize(); until then
+   * nothing starts.
+   */
+  private hostIpv6 = true;
+
   /**
    * Periodic exit reaper (started by initialize(), cleared by shutdown()):
-   * sweeps {@link vms} for records whose VMM exited but were never
-   * finalized by any platform — see {@link reapExitedVms}.
+   * sweeps {@link vms} for records whose VMM exited long ago and that no
+   * platform stopped — see {@link reapExitedVms}.
    */
   private exitReaper?: ReturnType<typeof setInterval>;
 
@@ -447,12 +451,12 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
   constructor(deps: FirecrackerOrchestratorDeps = {}) {
     this.hostExec = deps.hostExec ?? createHostExec();
     this.mmdsPut = deps.mmdsPut ?? this.defaultMmdsPut.bind(this);
-    this.agentArgvOverride = deps.agentArgvOverride;
     this.platformApiUrlOverride = deps.platformApiUrl;
     const parsedForward =
       deps.platformApiUrl === undefined ? undefined : parsePlatformApiUrl(deps.platformApiUrl);
     this.platformForward = parsedForward && { ip: parsedForward.ip, port: parsedForward.port };
-    this.sigtermGraceSeconds = deps.sigtermGraceSeconds ?? SIGTERM_GRACE_SECONDS;
+    this.sigtermGraceSeconds = deps.sigtermGraceSeconds ?? STOP_GRACE_SECONDS;
+    this.probeHostIpv6 = deps.hostHasIpv6 ?? hostHasIpv6Stack;
     this.allocator = new SubnetAllocator(getFirecrackerEnv().FIRECRACKER_SUBNET_CIDR);
   }
 
@@ -464,7 +468,7 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
     const fcEnv = getFirecrackerEnv();
     if (process.platform !== "linux") {
       throw new Error(
-        "RUN_ADAPTER=firecracker requires a Linux host with KVM. " +
+        "The Firecracker sandbox backend requires a Linux host with KVM. " +
           "On macOS, develop inside the Lima VM (bun run test:firecracker / apps/api/src/modules/firecracker/scripts/dev/).",
       );
     }
@@ -519,33 +523,52 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
     }
 
     await this.acquireHostLock(resolve(fcEnv.FIRECRACKER_DATA_DIR));
-    await setupHostNetwork(this.hostExec, {
-      subnetCidr: fcEnv.FIRECRACKER_SUBNET_CIDR,
-      aliasIp: platformAliasIp(fcEnv.FIRECRACKER_SUBNET_CIDR),
-      platformPort: loAliasPlatformPort(),
-      egressDenyCidrs: fcEnv.FIRECRACKER_EGRESS_DENY_CIDRS.split(",").filter(Boolean),
-      // Remote-platform mode: guests must reach the override's ip:port
-      // unconditionally (it typically sits inside the deny CIDRs above).
-      ...(this.platformForward ? { platformForward: this.platformForward } : {}),
-      // Escaped-VMM output guard (jailer mode): drop host-output traffic
-      // originated by any jailed VMM uid toward IMDS/RFC1918/loopback —
-      // the TAP-scoped rules above never see it (see host-net.ts).
-      ...(fcEnv.FIRECRACKER_JAILER === "on" ? { vmmUidRange: jailUidRange(fcEnv) } : {}),
-    });
+    await this.setupHostFirewall(fcEnv);
     this.initialized = true;
-    // Exit reaper (ROB-1, layer 2): when the platform dies mid-run, nobody
-    // calls waitForExit/removeIsolationBoundary — an exited VMM's record
-    // (and its FIRECRACKER_MAX_CONCURRENT_VMS slot) would leak until the
-    // next daemon restart. Deliberately no unref (consoleWatch's interval
-    // keeps the same convention).
+    // Exit reaper: when the platform dies mid-run nobody stops its
+    // sandboxes — an exited VMM's record (and its
+    // FIRECRACKER_MAX_CONCURRENT_VMS slot) would leak until the next daemon
+    // restart. Deliberately no unref (consoleWatch's interval keeps the same
+    // convention).
     this.exitReaper = setInterval(() => {
-      void this.reapExitedVms().catch(() => {});
+      void this.reapExitedVms(Date.now(), EXIT_REAP_AFTER_MS).catch(() => {});
     }, EXIT_REAPER_INTERVAL_MS);
-    logger.info("Firecracker orchestrator initialized", {
+    logger.info("Firecracker sandbox engine initialized", {
       version,
       kernel: fcEnv.FIRECRACKER_KERNEL_PATH,
       rootfs: fcEnv.FIRECRACKER_ROOTFS_PATH,
       subnetCidr: fcEnv.FIRECRACKER_SUBNET_CIDR,
+    });
+  }
+
+  /**
+   * The host firewall, once per boot: asks whether the kernel has an IPv6
+   * stack (kept for every TAP created afterwards), then applies the policy
+   * tables. Any refusal fails initialize().
+   */
+  private async setupHostFirewall(fcEnv: FirecrackerEnv): Promise<void> {
+    this.hostIpv6 = await this.probeHostIpv6();
+    if (!this.hostIpv6) {
+      logger.info(
+        "Host kernel has no IPv6 stack (ipv6.disable=1 or no ipv6 module): no IPv6 exists to " +
+          "filter, so TAPs skip the IPv6 setting and the ip6 firewall table is not installed; " +
+          "every IPv4 rule applies",
+      );
+    }
+    await setupHostNetwork(this.hostExec, {
+      subnetCidr: fcEnv.FIRECRACKER_SUBNET_CIDR,
+      // The one host endpoint guests reach: the remote platform's ip:port
+      // (it typically sits inside the deny CIDRs below), else the lo alias.
+      platform: this.guestPlatform(),
+      egressDenyCidrs: fcEnv.FIRECRACKER_EGRESS_DENY_CIDRS.split(",").filter(Boolean),
+      // Escaped-VMM output guard (jailer mode): drop host-output traffic
+      // originated by any jailed VMM uid toward IMDS/RFC1918/loopback —
+      // the TAP-scoped rules above never see it (see host-net.ts).
+      ...(fcEnv.FIRECRACKER_JAILER === "on" ? { vmmUidRange: jailUidRange(fcEnv) } : {}),
+      // The uid this process runs as: the relay's connections to a guest's
+      // control port are this process's own.
+      daemonUid: process.getuid?.() ?? 0,
+      ipv6: this.hostIpv6,
     });
   }
 
@@ -729,18 +752,42 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
     }
   }
 
+  /**
+   * Kill every sandbox this engine runs, whichever platform started it, then
+   * remove the host firewall. A daemon that stops can relay to none of them.
+   */
   async shutdown(): Promise<void> {
     if (this.exitReaper) {
       clearInterval(this.exitReaper);
       this.exitReaper = undefined;
     }
+    // No start begins from here, and every start in flight is stopped as
+    // stopSandbox stops one: marked, then awaited, so the start's own
+    // teardown removes what it built. The wait is bounded; past it the
+    // records are torn down below and the boot's post-spawn check kills a
+    // VMM spawned later (what that start writes after is swept by the next
+    // daemon boot, which kills every sandbox left on the host).
+    this.shuttingDown = true;
+    const starts = [...this.startsInFlight.entries()];
+    for (const [id, start] of starts) {
+      start.stopRequested = true;
+      const booting = this.vms.get(id);
+      if (booting) booting.stopping = true;
+    }
+    let waitTimer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.all(starts.map(([, start]) => start.settled)),
+      new Promise<void>((resolveWait) => {
+        waitTimer = setTimeout(resolveWait, SHUTDOWN_START_WAIT_MS);
+      }),
+    ]);
+    clearTimeout(waitTimer);
     // Full per-run teardown (VM, TAP, sockets, run dirs) BEFORE removing
     // the host firewall — a VM must never outlive the policy table.
     const records = [...this.vms.values()];
+    for (const vm of records) vm.stopping = true;
     await Promise.all(records.map((vm) => this.destroyVm(vm, 5, "shutdown")));
     this.vms.clear();
-    this.pendingSidecarEnv.clear();
-    this.pendingAgentSpecs.clear();
     await teardownHostNetwork(this.hostExec);
     if (this.socketDirPromise) {
       const socketDir = await this.socketDirPromise.catch(() => null);
@@ -753,16 +800,20 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
     }
   }
 
-  async ensureImages(_images: string[]): Promise<void> {
-    // No container images — the kernel/rootfs artifacts are validated once
-    // at initialize().
-  }
-
-  async cleanupOrphans(): Promise<CleanupReport> {
+  /**
+   * Boot-time sweep of what a crashed predecessor daemon left on this host
+   * (VMMs, TAPs, jails, cgroups, run dirs). Runs once, before the daemon
+   * accepts work. It kills every sandbox it finds, whichever platform
+   * instance started it, running or not: a restarted daemon has no record
+   * of them, so it cannot relay to any of them — none can do work for its
+   * platform again, which sees its run fail and stops it by id (a no-op
+   * by then). This daemon is the host's only owner (host lock).
+   */
+  async cleanupOrphans(): Promise<HostSweepReport> {
     const fcEnv = getFirecrackerEnv();
     const dataDir = resolve(fcEnv.FIRECRACKER_DATA_DIR);
-    let workloads = 0;
-    let isolationBoundaries = 0;
+    let vmms = 0;
+    let sandboxes = 0;
 
     let entries: string[];
     try {
@@ -782,13 +833,13 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
         // jail itself instead (chroot root / reserved uid) — see
         // sweepJailedVmm. Recorded pid deliberately ignored: the jail
         // identity scan is strictly stronger than a pid-reuse guess.
-        workloads += await this.sweepJailedVmm(state);
+        vmms += await this.sweepJailedVmm(state);
       } else if (state?.pid && state.pid > 0) {
         // A recorded pid may have been recycled by an unrelated process
         // since the crash — only kill it if /proc still shows a
         // firecracker VMM bound to THIS run's API socket.
         if (await this.pidIsOurVmm(state.pid, state.apiSocketPath)) {
-          if (this.killPid(state.pid)) workloads++;
+          if (this.killPid(state.pid)) vmms++;
         } else {
           logger.warn("Orphan sweep: pid is not this run's firecracker VMM — skipping kill", {
             runId: state.runId,
@@ -796,14 +847,14 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
           });
         }
       } else if (state?.apiSocketPath) {
-        // Pre-spawn crash window: createIsolationBoundary persists the api
-        // socket path BEFORE startWorkload records the pid. A daemon crash
+        // Pre-spawn crash window: startSandbox persists the api socket path
+        // BEFORE it records the pid. A daemon crash
         // in between leaves a running VMM with no pid on disk — find it by
         // the exact `--api-sock` it was launched with. Conservative: only
         // a /proc entry that IS a firecracker VMM referencing this socket
         // is a positive match; anything else is left untouched.
         const pid = await this.findVmmByApiSocket(state.apiSocketPath);
-        if (pid !== null && this.killPid(pid)) workloads++;
+        if (pid !== null && this.killPid(pid)) vmms++;
       }
       if (state?.tapDevice) {
         await deleteTap(this.hostExec, state.tapDevice).catch(() => {});
@@ -827,10 +878,9 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
         }
         if (state.jailId) await this.removeJailCgroup(state.jailId);
       }
-      // Preserve the crashed run's console before its workspace is reclaimed
-      // — a crash-swept run is exactly the kind that needs post-mortem
-      // forensics. The exit-marker nonce died with the previous daemon, so
-      // it can't be authenticated here (reported false, not scanned).
+      // Preserve the crashed sandbox's console before its dir is reclaimed —
+      // a crash-swept sandbox is exactly the kind that needs post-mortem
+      // forensics.
       const orphanRunId = state?.runId ?? name;
       const orphanTail = await this.readConsoleTail(
         join(dir, "console.log"),
@@ -842,20 +892,19 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
           error: getErrorMessage(err),
         });
       });
-      logger.info("Firecracker workload destroyed", {
+      logger.info("Firecracker sandbox destroyed", {
         runId: orphanRunId,
         reason: "orphan-sweep" satisfies TeardownReason,
-        exitMarkerFound: false,
         uptimeMs: 0,
       });
       await rm(dir, { recursive: true, force: true }).catch(() => {});
-      isolationBoundaries++;
+      sandboxes++;
     }
 
     // Jail residue with NO state file at all (crash between chroot prep
     // and the pre-spawn state write, or a wiped data dir): a firecracker
     // whose /proc root points under OUR chroot base is positively ours.
-    workloads += await this.sweepJailBase();
+    vmms += await this.sweepJailBase();
 
     // Empty per-VM cgroup dirs orphaned by a reap-timeout teardown: when a
     // D-state VMM outlives its runDir/state.json, nothing above reaches its
@@ -881,75 +930,167 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
     // this daemon's own socket (it is lazy, first-run only).
     await rm(this.socketRoot(), { recursive: true, force: true }).catch(() => {});
 
-    return { workloads, isolationBoundaries, workspaces: 0 };
+    return { vmms, sandboxes };
   }
 
   // -------------------------------------------------------------------------
-  // Boundary
+  // Sandboxes
   // -------------------------------------------------------------------------
 
-  /** Booted microVMs plus in-flight creations holding a reserved slot. */
+  /** Booted microVMs plus in-flight starts holding a reserved slot. */
   private activeSlots(): number {
-    return this.vms.size + this.creatingBoundaries.size;
+    return this.vms.size + this.creatingSandboxes.size;
   }
 
-  async createIsolationBoundary(runId: string): Promise<IsolationBoundary> {
+  /**
+   * Start a sandbox: allocate its host resources (TAP, /30, jail), build
+   * the sidecar's launch, boot the microVM. Resolves once the VMM runs —
+   * the sidecar's control port answers a few seconds later. A start that
+   * fails half-way leaves nothing behind: whatever it built is torn down
+   * before the error propagates.
+   */
+  async startSandbox(spec: SandboxStartSpec): Promise<void> {
+    const resources = checkedResources(spec.resources);
+    if (!Number.isSafeInteger(spec.maxLifetimeSeconds) || spec.maxLifetimeSeconds <= 0) {
+      throw new Error("Invalid sandbox lifetime: maxLifetimeSeconds must be a positive integer.");
+    }
+    // Registered before the first await, so a stop arriving at any point
+    // of the start finds it. A second start of the id is a duplicate.
+    if (this.startsInFlight.has(spec.id)) throw new SandboxExistsError(spec.id);
+    let settle!: () => void;
+    const start = {
+      settled: new Promise<void>((resolveSettled) => {
+        settle = resolveSettled;
+      }),
+      stopRequested: false,
+    };
+    this.startsInFlight.set(spec.id, start);
+    try {
+      const vm = await this.allocate(spec.id);
+      try {
+        if (start.stopRequested) {
+          throw new Error(
+            `Firecracker sandbox engine: sandbox ${spec.id} was stopped while starting`,
+          );
+        }
+        await this.boot(vm, spec, resources);
+      } catch (err) {
+        vm.stopping = true;
+        await this.destroyVm(vm, 0, "start-failed");
+        throw err;
+      }
+    } finally {
+      this.startsInFlight.delete(spec.id);
+      settle();
+    }
+  }
+
+  /**
+   * Stop a sandbox and remove everything its start created. Idempotent: an
+   * id with no sandbox (never started, already stopped) is a no-op. A stop
+   * of an id whose start is in flight marks it stopped — the start then
+   * aborts at its next check, the boot's latch right after the VMM spawns
+   * included — and waits for that start to settle before tearing down:
+   * once this resolves, nothing of `id` runs or remains on disk.
+   */
+  async stopSandbox(id: string): Promise<void> {
+    const start = this.startsInFlight.get(id);
+    if (start) {
+      start.stopRequested = true;
+      const booting = this.vms.get(id);
+      if (booting) booting.stopping = true;
+      await start.settled;
+    }
+    const vm = this.vms.get(id);
+    if (!vm) return;
+    vm.stopping = true;
+    await this.destroyVm(vm, this.sigtermGraceSeconds, "stopped");
+  }
+
+  /**
+   * The relay's upstream for a sandbox whose VMM runs, `null` for any other
+   * id: `http://<guest ip>:<control port>` — the fixed control port, the
+   * address this engine allocated to that id — and the sandbox's signal,
+   * aborted when it stops.
+   */
+  controlUpstream(id: string): { origin: string; signal: AbortSignal } | null {
+    const vm = this.vms.get(id);
+    if (!vm || vm.stopping || vm.proc === null || vm.exitedAt !== undefined) return null;
+    return {
+      origin: `http://${vm.subnet.guestIp}:${GUEST_CONTROL_PORT}`,
+      signal: vm.streams.signal,
+    };
+  }
+
+  /**
+   * The ids of the sandboxes this engine holds: every start in flight (a
+   * stop of one waits for the start, see {@link stopSandbox}) and every
+   * recorded sandbox not yet torn down. One id per sandbox.
+   */
+  async listSandboxes(): Promise<readonly string[]> {
+    return [...new Set([...this.startsInFlight.keys(), ...this.vms.keys()])];
+  }
+
+  /** Tear down every sandbox whose VMM already exited; returns how many. */
+  reapExited(): Promise<number> {
+    return this.reapExitedVms(Date.now(), 0);
+  }
+
+  /**
+   * Reserve the id, admit it under FIRECRACKER_MAX_CONCURRENT_VMS, and
+   * allocate its run dir, subnet, TAP and (jailer mode) jail layout. On any
+   * failure everything allocated so far is released.
+   */
+  private async allocate(id: string): Promise<VmRecord> {
+    if (this.shuttingDown) {
+      throw new Error("Firecracker sandbox engine is shutting down — refusing to start a sandbox.");
+    }
     if (!this.initialized) {
       throw new Error(
-        "Firecracker orchestrator is not initialized (host firewall setup failed or " +
-          "never ran) — refusing to start a run without host↔guest isolation. " +
+        "Firecracker sandbox engine is not initialized (host firewall setup failed or " +
+          "never ran) — refusing to start a sandbox without host↔guest isolation. " +
           "Check the boot logs for the initialize() failure.",
       );
     }
-    // Defense in depth: the daemon route already rejects an unsafe runId
-    // (protocol.ts createBoundaryBodySchema), but the smoke harness drives
-    // this engine directly and `runId` reaches the filesystem verbatim
-    // (join(dataDir, runId) below, <archive>/<runId>.log at teardown).
-    if (!RUN_ID_RE.test(runId)) {
+    // Defense in depth: the daemon route already rejects an unsafe id
+    // (protocol.ts), but the smoke harness drives this engine directly and
+    // the id reaches the filesystem verbatim (join(dataDir, id) below,
+    // <archive>/<id>.log at teardown).
+    if (!SANDBOX_ID_RE.test(id)) {
       throw new Error(
-        `Firecracker orchestrator: runId "${runId}" is outside the safe ` +
-          `run-identifier charset — refusing (it reaches the filesystem verbatim)`,
+        `Firecracker sandbox engine: id "${id}" is outside the safe identifier ` +
+          `charset — refusing (it reaches the filesystem verbatim)`,
       );
     }
-    // One boundary per runId, ever-live. Checked here and reserved below in
-    // the SAME synchronous stretch (no await between check and add) so two
-    // concurrent creates for the same runId cannot both pass — the loser
-    // throws and allocates nothing. A record still in `vms` (including one
-    // whose teardown is in flight) also counts: a replayed POST — the
-    // captured-bearer attack this guards against — must never draw a second
-    // TAP + subnet index that removeIsolationBoundary would then leak.
-    if (this.vms.has(runId) || this.creatingBoundaries.has(runId)) {
-      throw new BoundaryExistsError(runId);
+    // One sandbox per id, ever-live. Checked here and reserved below in the
+    // SAME synchronous stretch (no await between check and add) so two
+    // concurrent starts for one id cannot both pass. A record still in `vms`
+    // (including one whose teardown is in flight) also counts.
+    if (this.vms.has(id) || this.creatingSandboxes.has(id)) {
+      throw new SandboxExistsError(id);
     }
     const fcEnv = getFirecrackerEnv();
     // Admission control BEFORE any allocation: overcommitting host RAM
-    // with unbounded concurrent VMs is worse than failing the run fast.
-    // The gate counts booted VMs PLUS in-flight creations: `this.vms.set`
-    // only lands after several awaits, so a plain `this.vms.size` check
-    // would be TOCTOU — two concurrent creations would each see room and
-    // both proceed past the cap. The runId is added to the in-flight set
-    // synchronously here (before the first await) and removed in the
-    // finally once the run is either in `vms` or rolled back — the set
-    // doubles as the reserved-slot count (see activeSlots).
+    // with unbounded concurrent VMs is worse than failing the start fast.
+    // The gate counts booted VMs PLUS in-flight starts (see activeSlots).
     const maxVms = fcEnv.FIRECRACKER_MAX_CONCURRENT_VMS;
     if (maxVms > 0 && this.activeSlots() >= maxVms) {
       throw new Error(
-        `Firecracker orchestrator at capacity: ${this.activeSlots()}/${maxVms} concurrent ` +
-          `microVMs (FIRECRACKER_MAX_CONCURRENT_VMS) — refusing to start run ${runId}`,
+        `Firecracker sandbox engine at capacity: ${this.activeSlots()}/${maxVms} concurrent ` +
+          `microVMs (FIRECRACKER_MAX_CONCURRENT_VMS) — refusing to start sandbox ${id}`,
       );
     }
-    this.creatingBoundaries.add(runId);
+    this.creatingSandboxes.add(id);
     try {
       const jailerOn = fcEnv.FIRECRACKER_JAILER === "on";
       // Jailer mode needs no tmpdir socket root — the API socket lives
       // inside the chroot (see below).
       const socketDir = jailerOn ? null : await this.ensureSocketDir();
-      const runDir = join(resolve(fcEnv.FIRECRACKER_DATA_DIR), runId);
+      const runDir = join(resolve(fcEnv.FIRECRACKER_DATA_DIR), id);
       await mkdir(runDir, { recursive: true, mode: 0o700 });
 
       // allocate() can throw (subnet pool exhausted) AFTER the mkdir above —
-      // reclaim the just-created runDir so a failed admission leaves nothing
-      // on disk (the inner try below only covers post-allocate failures).
+      // reclaim the just-created runDir so a failed admission leaves nothing.
       let subnet: RunSubnet;
       try {
         subnet = this.allocator.allocate();
@@ -966,14 +1107,17 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
           jail = computeJailPaths({
             dataDir: fcEnv.FIRECRACKER_DATA_DIR,
             fcExecName: fcExecName(fcEnv.FIRECRACKER_BIN),
-            runId,
+            runId: id,
             subnetIndex: subnet.index,
             uidBase: fcEnv.FIRECRACKER_JAIL_UID_BASE,
           });
         }
         // Jailed VMMs run as an unprivileged per-VM uid — the TAP must be
         // born owned by that uid or TUNSETIFF fails (see createTap).
-        await createTap(this.hostExec, subnet, jail ? { ownerUid: jail.uid } : {});
+        await createTap(this.hostExec, subnet, {
+          ...(jail ? { ownerUid: jail.uid } : {}),
+          ipv6: this.hostIpv6,
+        });
       } catch (err) {
         this.allocator.release(subnet.index);
         await rm(runDir, { recursive: true, force: true }).catch(() => {});
@@ -983,118 +1127,51 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
       // /run/firecracker.socket INSIDE the chroot; host-side we reach it
       // at <root>/run/firecracker.socket (length-guarded above).
       // Direct mode: NOT under runDir — AF_UNIX paths are capped at ~108
-      // bytes (SUN_LEN) and FIRECRACKER_DATA_DIR/<runId>/ routinely
-      // exceeds it (Firecracker then dies at startup with
-      // FailedToBindAndRunHttpServer). The socket dir is a short,
-      // deterministic per-data-dir 0700 directory under tmpdir (see
-      // ensureSocketDir): under the cap, out of the world-writable flat
-      // /tmp, AND recoverable by a successor daemon. The subnet index is
-      // unique among this orchestrator's live runs.
+      // bytes (SUN_LEN) and FIRECRACKER_DATA_DIR/<id>/ routinely exceeds
+      // it. The socket dir is a short, deterministic per-data-dir 0700
+      // directory under tmpdir (see ensureSocketDir). The subnet index is
+      // unique among this engine's live sandboxes.
       const apiSocketPath = jail
         ? jail.apiSocketHostPath
         : join(socketDir as string, `afc-${subnet.index}.sock`);
       // Persist the socket path (+ jail identity) BEFORE the VMM spawns
-      // (the pid is added by writeStateFileStrict in startWorkload). A
-      // daemon crash in the window between spawn and the pid write would
-      // otherwise leave a VMM the pid-based orphan sweep cannot see —
-      // the boot sweep falls back to matching this socket path (direct)
-      // or the chroot/uid (jailed) against /proc (see cleanupOrphans).
+      // (the pid is added once it exists). A daemon crash in between would
+      // otherwise leave a VMM the pid-based orphan sweep cannot see — the
+      // boot sweep falls back to matching this socket path (direct) or the
+      // chroot/uid (jailed) against /proc (see cleanupOrphans).
       await this.writeStateFile(runDir, {
-        runId,
+        runId: id,
         tapDevice: subnet.tapDevice,
         apiSocketPath,
         ...(jail ? { jailId: jail.jailId, jailUid: jail.uid, chrootPath: jail.rootDir } : {}),
       });
 
-      // Remote-platform mode: the guest talks to the override ip, not the
-      // host lo alias — the noProxy exemption must track whichever one the
-      // sink POSTs actually target.
-      const platformIp = this.platformForward?.ip ?? platformAliasIp(fcEnv.FIRECRACKER_SUBNET_CIDR);
-      let abandonReap!: () => void;
-      const reapAbandoned = new Promise<void>((resolveAbandon) => {
-        abandonReap = resolveAbandon;
-      });
-      this.vms.set(runId, {
-        runId,
+      const vm: VmRecord = {
+        runId: id,
         subnet,
         runDir,
         consolePath: join(runDir, "console.log"),
         apiSocketPath,
         proc: null,
         stopping: false,
-        createdAt: Date.now(),
-        reapAbandoned,
-        abandonReap,
+        streams: new AbortController(),
         ...(jail ? { jail } : {}),
-      });
-
-      return {
-        id: runDir,
-        name: `firecracker-${runId}`,
-        // In-guest path: the sidecar and integration runners live in the
-        // same VM as the agent, so from every consumer's perspective the
-        // workspace is a plain directory.
-        workspace: { kind: "directory", path: "/workspace" },
-        sidecarEndpoints: {
-          sidecarUrl: "http://127.0.0.1:8080",
-          llmProxyUrl: "http://127.0.0.1:8080/llm",
-          forwardProxyUrl: "http://127.0.0.1:8081",
-          // The platform endpoint must bypass the forward proxy — sink POSTs
-          // go straight out eth0 (uid-scoped allow in the guest firewall).
-          noProxy: `localhost,127.0.0.1,${platformIp}`,
-        },
       };
+      this.vms.set(id, vm);
+      return vm;
     } finally {
-      // A run that reached `vms.set` is now counted by `this.vms.size`; one
-      // that threw released its subnet/dir above. Either way the reservation
-      // is done — drop it so activeSlots never double-counts. The same
-      // delete releases the per-runId guard: a successful create is now
-      // covered by the `vms.has` check, a failed one may legitimately be
-      // retried.
-      this.creatingBoundaries.delete(runId);
+      // A sandbox that reached `vms.set` is now counted by `this.vms.size`;
+      // one that threw released its subnet/dir above. Either way the
+      // reservation is done.
+      this.creatingSandboxes.delete(id);
     }
-  }
-
-  async removeIsolationBoundary(boundary: IsolationBoundary): Promise<void> {
-    // `boundary.id` crosses the daemon wire as an opaque z.string().min(1)
-    // (protocol.ts isolationBoundarySchema) yet reaches a recursive rm here
-    // — a crafted id like "/" or "../.." would delete host state outside
-    // the run tree. Contain it before any destructive fs op.
-    const target = this.assertUnderDataDir(boundary.id, "boundary id");
-    const runId = boundary.name.replace(/^firecracker-/, "");
-    const vm = this.vms.get(runId);
-    if (vm) {
-      await this.destroyVm(vm, 0, "finalize");
-    }
-    this.pendingSidecarEnv.delete(runId);
-    this.pendingAgentSpecs.delete(runId);
-    await rm(target, { recursive: true, force: true }).catch(() => {});
   }
 
   /**
-   * Resolve a wire-supplied path and require it to live strictly under
-   * FIRECRACKER_DATA_DIR. Guards the destructive fs ops whose target
-   * arrives from the daemon wire (see removeIsolationBoundary). Throws a
-   * clear error — never silently no-ops — so a crafted path is a loud
-   * rejection, not a silent skip.
-   */
-  private assertUnderDataDir(candidate: string, what: string): string {
-    const dataDir = resolve(getFirecrackerEnv().FIRECRACKER_DATA_DIR);
-    const resolved = resolve(candidate);
-    if (!resolved.startsWith(dataDir + sep)) {
-      throw new Error(
-        `Firecracker orchestrator: ${what} "${candidate}" resolves outside ` +
-          `FIRECRACKER_DATA_DIR (${dataDir}) — refusing filesystem operation`,
-      );
-    }
-    return resolved;
-  }
-
-  /**
-   * Tear down one run's VM + network + on-disk state. Idempotent AND
-   * single-flight: concurrent teardowns for the same run (a double remove
-   * from the wire, the exit reaper racing a finalize, shutdown racing a
-   * cancel) all await ONE underlying teardown — the subnet index, the TAP
+   * Tear down one sandbox's VM + network + on-disk state. Idempotent AND
+   * single-flight: concurrent teardowns for the same sandbox (a double stop
+   * from the wire, the exit reaper racing a stop, shutdown racing a stop)
+   * all await ONE underlying teardown — the subnet index, the TAP
    * device and the `vms` record are released exactly once, so a second
    * teardown can never delete a TAP name a new run has already re-drawn
    * from the allocator.
@@ -1116,6 +1193,7 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
   ): Promise<void> {
     if (vm.consoleWatch) clearInterval(vm.consoleWatch);
     if (vm.lifetimeTimer) clearTimeout(vm.lifetimeTimer);
+    vm.streams.abort();
     // Kill AND confirm the reap BEFORE touching the VMM's resources: a
     // not-yet-reaped process still holds the TAP fd and populates its
     // cgroup, so deleting them first would only manufacture EBUSY.
@@ -1126,22 +1204,19 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
       });
       return false;
     });
-    // Teardown observability (phase 4): read the console tail ONCE, derive
-    // the exit-marker signal, archive it, and emit a structured line — all
-    // BEFORE the workspace (with console.log) is deleted below. No silent
-    // path from boot to gone.
+    // Teardown observability: read the console tail ONCE, archive it, and
+    // emit a structured line — all BEFORE the run dir (with console.log) is
+    // deleted below. No silent path from boot to gone.
     const tail = await this.readConsoleTail(vm.consolePath, CONSOLE_ARCHIVE_BYTES);
-    const exitMarkerFound = vm.exitNonce ? parseExitMarker(tail, vm.exitNonce) !== null : false;
     await this.archiveConsole(vm.runId, tail).catch((err) => {
       logger.warn("Firecracker console archive failed — continuing teardown", {
         runId: vm.runId,
         error: getErrorMessage(err),
       });
     });
-    logger.info("Firecracker workload destroyed", {
+    logger.info("Firecracker sandbox destroyed", {
       runId: vm.runId,
       reason: this.effectiveTeardownReason(vm, reason),
-      exitMarkerFound,
       vmmReaped,
       uptimeMs: vm.bootedAt !== undefined ? Date.now() - vm.bootedAt : 0,
     });
@@ -1178,47 +1253,25 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
     }
     await rm(vm.apiSocketPath, { force: true }).catch(() => {});
     await rm(vm.runDir, { recursive: true, force: true }).catch(() => {});
-    // Wipe the run's credential-bearing pending maps HERE — the single
-    // teardown funnel — so the never-booted-then-reaped path (platform died
-    // between createWorkload and startWorkload) can't leave the run token,
-    // model keys, or integration tokens in daemon heap until restart. The
-    // happy path already cleared them at startWorkload; this covers the
-    // reaper/finalize/exit paths that never call removeIsolationBoundary.
-    this.pendingSidecarEnv.delete(vm.runId);
-    this.pendingAgentSpecs.delete(vm.runId);
     this.vms.delete(vm.runId);
   }
 
   /**
-   * Exit-reaper sweep (ROB-1, layer 2): destroy every record whose VMM
-   * exited more than {@link EXIT_REAP_AFTER_MS} ago — AND every boundary
-   * that never got a VMM (`proc: null`) and is older than the same bound.
-   * A healthy platform claims an exit within seconds (waitForExit
-   * long-poll) and boots a created boundary within seconds (startWorkload)
-   * — a record past either threshold means the platform died mid-run (or
-   * a captured bearer replayed creates it never intends to boot) and
-   * nobody will ever finalize this run; without the sweep, the VmRecord,
-   * its TAP + subnet index and its FIRECRACKER_MAX_CONCURRENT_VMS slot
-   * leak until daemon restart. Returns the number of records reaped
-   * (internal seam for unit tests).
+   * Exit-reaper sweep: destroy every record whose VMM exited at least
+   * `graceMs` ago. An exited VMM is provably finished — the guest powers
+   * off only once its sidecar ended — so reaping it never touches a live
+   * sandbox. Without the sweep a platform that died mid-run would leak the
+   * VmRecord, its TAP + subnet index and its FIRECRACKER_MAX_CONCURRENT_VMS
+   * slot until daemon restart. Returns the number of records reaped.
    */
-  private async reapExitedVms(now = Date.now()): Promise<number> {
+  private async reapExitedVms(now: number, graceMs: number): Promise<number> {
     let reaped = 0;
     for (const vm of [...this.vms.values()]) {
-      const exitStale = vm.exitedAt !== undefined && now - vm.exitedAt > EXIT_REAP_AFTER_MS;
-      // Never-booted boundary: no process means no exit event can ever
-      // stamp `exitedAt` — age from record creation is the only signal.
-      const neverBootedStale = vm.proc === null && now - vm.createdAt > EXIT_REAP_AFTER_MS;
-      if (!exitStale && !neverBootedStale) continue;
-      logger.info(
-        exitStale
-          ? "VMM exited but no platform claimed the run — reaping"
-          : "Boundary created but no VMM was ever started — reaping",
-        {
-          runId: vm.runId,
-          idleMs: now - (vm.exitedAt ?? vm.createdAt),
-        },
-      );
+      if (vm.exitedAt === undefined || now - vm.exitedAt < graceMs) continue;
+      logger.info("VMM exited and no platform stopped the sandbox — reaping", {
+        runId: vm.runId,
+        idleMs: now - vm.exitedAt,
+      });
       // destroyVmOnce never throws — no retry branch needed here.
       await this.destroyVm(vm, 0, "reaper");
       reaped++;
@@ -1323,130 +1376,103 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
   }
 
   // -------------------------------------------------------------------------
-  // Workloads
+  // Boot
   // -------------------------------------------------------------------------
 
-  async createSidecar(
-    runId: string,
-    boundary: IsolationBoundary,
-    spec: SidecarLaunchSpec,
-  ): Promise<WorkloadHandle> {
-    // Admission: a sidecar spec carries the run token + credential bundle env.
-    // Refuse to stash it unless the run owns a live boundary — otherwise a
-    // stray (or replayed-on-a-captured-bearer) call would leave secrets in a
-    // pending map with no VmRecord for the reaper to ever sweep.
-    this.assertBoundaryExists(runId, "createSidecar");
-    const sidecarEnv = buildBaseSidecarEnv({
-      spec,
-      baseEnv: pickOperatorSidecarEnv(),
-      port: "8080",
-      forwardProxyPort: "8081",
-      runId,
-      platformApiUrl: await this.resolvePlatformApiUrl(),
-      workspace: boundary.workspace,
-    });
-    // The sidecar runs INSIDE the guest — its integration runners are
-    // guest subprocesses, exactly the process-adapter contract.
-    sidecarEnv.INTEGRATION_RUNTIME_ADAPTER = "process";
-    this.pendingSidecarEnv.set(runId, sidecarEnv);
-    // The sidecar process starts with the VM (startWorkload on the agent
-    // boots the guest; the supervisor launches sidecar then agent). The
-    // parallel-boot contract holds: the agent's MCP handshake retries
-    // until the in-guest sidecar listener is up.
-    return { id: `fc-${runId}-sidecar`, runId, role: "sidecar" };
+  /** The platform URL the sidecar reaches from the guest. */
+  /** The one host endpoint guests reach — see {@link GuestPlatformEndpoint}. */
+  private guestPlatform(): GuestPlatformEndpoint {
+    if (this.platformForward) return { kind: "forward", ...this.platformForward };
+    return {
+      kind: "lo_alias",
+      ip: platformAliasIp(getFirecrackerEnv().FIRECRACKER_SUBNET_CIDR),
+      port: loAliasPlatformPort(),
+    };
   }
 
-  async createWorkload(spec: WorkloadSpec, _boundary: IsolationBoundary): Promise<WorkloadHandle> {
-    // Same admission gate as createSidecar: the agent spec's env carries
-    // credentials — never stash it for a run with no live boundary.
-    this.assertBoundaryExists(spec.runId, "createWorkload");
-    this.pendingAgentSpecs.set(spec.runId, spec);
-    return { id: `fc-${spec.runId}-${spec.role}`, runId: spec.runId, role: spec.role };
+  private platformApiUrl(): string {
+    // Remote-platform mode (appstrate-runner): the platform is NOT this
+    // process — the operator-provided URL verbatim.
+    if (this.platformApiUrlOverride !== undefined) return this.platformApiUrlOverride;
+    const fcEnv = getFirecrackerEnv();
+    return `http://${platformAliasIp(fcEnv.FIRECRACKER_SUBNET_CIDR)}:${loAliasPlatformPort()}`;
   }
 
   /**
-   * Guard the credential-stashing create* calls: the run must already own a
-   * boundary VmRecord (createIsolationBoundary ran). Without it a pending
-   * env/spec entry would have no VmRecord, so neither the exit reaper nor a
-   * finalize teardown would ever wipe the secrets it holds.
+   * The sidecar's env. The workspace, the run size and the lifetime the
+   * sidecar gets are the ones decided here, never a value the caller put in
+   * the launch spec: the workspace is the guest's own directory, the run
+   * size is the microVM's (vmSizing) and no runner inside it is capped
+   * further, the lifetime is the start spec's.
    */
-  private assertBoundaryExists(runId: string, verb: string): void {
-    if (!this.vms.has(runId)) {
-      throw new Error(
-        `Firecracker orchestrator: ${verb} for run ${runId} has no isolation boundary — ` +
-          `createIsolationBoundary must run first`,
-      );
-    }
+  private buildSidecarEnv(spec: SandboxStartSpec): Record<string, string> {
+    const launch: SidecarLaunchSpec = { ...spec.sidecar };
+    delete launch.workspace;
+    delete launch.runnerResources;
+    if (spec.workspace) launch.workspace = { kind: "local", root: GUEST_WORKSPACE_PATH };
+    launch.maxLifetimeSeconds = spec.maxLifetimeSeconds;
+    const env = buildBaseSidecarEnv({
+      spec: launch,
+      baseEnv: pickOperatorSidecarEnv(),
+      port: String(GUEST_CONTROL_PORT),
+      runId: spec.id,
+      platformApiUrl: this.platformApiUrl(),
+      // The runners that opt into the workspace get the same directory.
+      ...(spec.workspace
+        ? { workspace: { kind: "directory" as const, path: GUEST_WORKSPACE_PATH } }
+        : {}),
+    });
+    // The sidecar runs INSIDE the guest — its integration runners are
+    // guest subprocesses, exactly the process-adapter contract.
+    env.INTEGRATION_RUNTIME_ADAPTER = "process";
+    return env;
   }
 
-  async startWorkload(handle: WorkloadHandle): Promise<void> {
-    // The VM hosts every role; it boots exactly once, when the agent —
-    // the workload pi.ts drives the lifecycle through — is started.
-    if (handle.role !== "agent") return;
-
+  /** Build the config drive, spawn the VMM, broker the credentials, arm the watchdogs. */
+  private async boot(
+    vm: VmRecord,
+    spec: SandboxStartSpec,
+    resources: { memoryBytes: number; nanoCpus: number } | null,
+  ): Promise<void> {
     const fcEnv = getFirecrackerEnv();
-    const vm = this.vms.get(handle.runId);
-    const agentSpec = this.pendingAgentSpecs.get(handle.runId);
-    const sidecarEnv = this.pendingSidecarEnv.get(handle.runId);
-    if (!vm || !agentSpec || !sidecarEnv) {
-      throw new Error(
-        `Firecracker orchestrator: no boundary/sidecar/agent spec for run ${handle.runId} — ` +
-          `createIsolationBoundary + createSidecar + createWorkload must run before startWorkload`,
-      );
-    }
-
-    vm.exitNonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
-      b.toString(16).padStart(2, "0"),
-    ).join("");
-    // Remote-platform mode: the guest firewall's sink-POST allow and the
-    // supervisor's platform endpoint must target the override, not the
-    // host lo alias (which nothing listens on in that topology).
-    const aliasIp = platformAliasIp(fcEnv.FIRECRACKER_SUBNET_CIDR);
+    const sidecarEnv = this.buildSidecarEnv(spec);
     // Credential broker: with FIRECRACKER_CREDENTIAL_BROKER=mmds (default)
     // the secret keys are stripped off the config drive and served in-memory
-    // via MMDS after boot; config-drive mode keeps today's inline delivery.
+    // via MMDS after boot; config-drive mode keeps inline delivery.
     const mmdsMode = fcEnv.FIRECRACKER_CREDENTIAL_BROKER === "mmds";
     const split = mmdsMode
-      ? splitCredentials(sidecarEnv, agentSpec.env)
+      ? splitCredentials(sidecarEnv)
       : {
           driveSidecarEnv: sidecarEnv,
-          driveAgentEnv: agentSpec.env,
-          mmdsPayload: { sidecar_env: {}, agent_env: {} } satisfies MmdsPayload,
+          mmdsPayload: { sidecar_env: {} } satisfies MmdsPayload,
         };
     // Capacity, fail-closed: a known secret NEVER falls back onto the
     // config drive. Payloads above Firecracker's 50 KiB store default get
     // the VMM's limits raised at spawn (see mmdsSpawnArgs); beyond the
-    // operator ceiling the run fails loudly instead of silently degrading
-    // the at-rest guarantee.
+    // operator ceiling the start fails loudly instead.
     const mmdsBytes = mmdsMode ? mmdsPayloadBytes(split.mmdsPayload) : 0;
     if (mmdsMode && mmdsBytes > fcEnv.FIRECRACKER_MMDS_MAX_BYTES) {
       throw new Error(
-        `Firecracker orchestrator: the run's brokered credential payload is ${mmdsBytes} bytes, ` +
-          `above FIRECRACKER_MMDS_MAX_BYTES (${fcEnv.FIRECRACKER_MMDS_MAX_BYTES}) — refusing to ` +
-          `start run ${handle.runId} rather than write known secrets to the config drive. ` +
+        `Firecracker sandbox engine: the sandbox's brokered credential payload is ${mmdsBytes} ` +
+          `bytes, above FIRECRACKER_MMDS_MAX_BYTES (${fcEnv.FIRECRACKER_MMDS_MAX_BYTES}) — refusing ` +
+          `to start sandbox ${spec.id} rather than write known secrets to the config drive. ` +
           `Raise the ceiling, or shrink the run's integration payload.`,
       );
     }
 
     const guestConfig = buildGuestConfig({
-      runId: handle.runId,
-      exitMarkerNonce: vm.exitNonce,
-      platformIp: this.platformForward?.ip ?? aliasIp,
-      platformPort: this.platformForward?.port ?? loAliasPlatformPort(),
+      sandboxId: spec.id,
+      platformIp: this.guestPlatform().ip,
+      platformPort: this.guestPlatform().port,
+      hostIp: vm.subnet.hostIp,
       sidecarEnv: split.driveSidecarEnv,
-      agentEnv: split.driveAgentEnv,
       credentialSource: mmdsMode ? "mmds" : "inline",
-      ...(this.agentArgvOverride ? { agentArgv: this.agentArgvOverride } : {}),
     });
-    // The guest config + MMDS payload now own the credentials — drop them
-    // from the pending maps immediately instead of letting them linger.
-    this.pendingSidecarEnv.delete(handle.runId);
-    this.pendingAgentSpecs.delete(handle.runId);
 
     const configDrivePath = join(vm.runDir, "config.img");
     await this.buildConfigDrive(vm.runDir, configDrivePath, guestConfig);
 
-    const sizing = vmSizing(agentSpec.resources);
+    const sizing = vmSizing(resources);
     const proc = await this.spawnVmm(
       vm,
       configDrivePath,
@@ -1455,27 +1481,22 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
     );
     vm.proc = proc;
     vm.bootedAt = Date.now();
-    drainStream(proc, `fc:${handle.runId}`);
-    // Boot-window cancel latch (B4): stopWorkload/stopByRunId latch
-    // `vm.stopping` even when no VMM has spawned yet — recheck it here so
-    // a cancel that landed while spawnVmm was in flight kills the fresh
-    // VMM instead of letting the run boot anyway. Kept BEFORE
-    // writeStateFileStrict: a cancelled run must not persist a pid as if
-    // it were live.
-    if (vm.stopping) {
-      await this.killVm(vm, 0).catch(() => {});
-      vm.proc = null;
-      throw new Error(
-        `Firecracker orchestrator: run ${handle.runId} was cancelled during boot — ` +
-          `killed the just-spawned VMM`,
-      );
+    drainStream(proc, `fc:${spec.id}`);
+    // Boot-window stop latch: a stop that landed during the boot marked the
+    // record `stopping` and waits for this start to settle, so the fresh
+    // VMM is killed here and the start's own teardown removes the rest.
+    // Kept BEFORE the pid write: a stopped sandbox must not persist a pid
+    // as if it were live.
+    if (vm.stopping || vm.teardown !== undefined) {
+      await this.killVm(vm, 0);
+      throw new Error(`Firecracker sandbox engine: sandbox ${spec.id} was stopped during boot`);
     }
     // Mandatory (unlike the pre-spawn pid-less write): without the pid on
-    // disk, a platform crash leaves a VMM the boot sweep cannot kill. A
-    // VMM we cannot account for must not run — kill it and fail the run.
+    // disk, a daemon crash leaves a VMM the boot sweep cannot kill. A VMM
+    // we cannot account for must not run — the caller's teardown kills it.
     try {
       await this.writeStateFileStrict(vm.runDir, {
-        runId: handle.runId,
+        runId: spec.id,
         tapDevice: vm.subnet.tapDevice,
         pid: proc.pid,
         apiSocketPath: vm.apiSocketPath,
@@ -1484,184 +1505,77 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
           : {}),
       });
     } catch (err) {
-      vm.stopping = true;
-      // Bounded kill+reap (killVm), NOT a raw `await proc.exited`: a VMM
-      // wedged in D-state never settles `exited` even after SIGKILL, and
-      // an unbounded await here would hang the run's start path forever.
-      await this.killVm(vm, 0).catch(() => {});
-      vm.proc = null;
       throw new Error(
-        `Firecracker orchestrator: failed to persist the VMM pid for run ${handle.runId} — ` +
-          `killed the VMM rather than leave it unsweepable: ${getErrorMessage(err)}`,
+        `Firecracker sandbox engine: failed to persist the VMM pid for sandbox ${spec.id} — ` +
+          `refusing to leave it unsweepable: ${getErrorMessage(err)}`,
         { cause: err },
       );
     }
 
-    // Credential broker: push the run's secrets into the booted VMM's
+    // Credential broker: push the sandbox's secrets into the booted VMM's
     // in-memory MMDS store. The guest supervisor fetches them at boot;
-    // until they land, a run would silently come up without
-    // credentials — so this is FAIL-CLOSED. A short retry absorbs the
-    // window where the just-spawned VMM has not yet bound its API socket;
-    // on final failure the VM is destroyed and the run fails.
+    // until they land the sidecar would come up without credentials — so
+    // this is FAIL-CLOSED: on failure the caller destroys the VM.
     if (mmdsMode) {
       try {
         await this.injectMmds(vm, split.mmdsPayload);
       } catch (err) {
-        vm.stopping = true;
-        await this.destroyVm(vm, 0, "crash").catch(() => {});
         throw new Error(
-          `Firecracker orchestrator: MMDS credential injection failed for run ${handle.runId} — ` +
-            `destroyed the VM rather than boot it without credentials: ${getErrorMessage(err)}`,
+          `Firecracker sandbox engine: MMDS credential injection failed for sandbox ${spec.id} — ` +
+            `refusing to boot it without credentials: ${getErrorMessage(err)}`,
           { cause: err },
         );
       } finally {
-        // Scrub the payload from the API heap regardless of outcome.
+        // Scrub the payload from the daemon heap regardless of outcome.
         scrubMmdsPayload(split.mmdsPayload);
       }
     }
 
-    this.startConsoleWatch(vm, fcEnv.FIRECRACKER_MAX_CONSOLE_BYTES);
-    // Hard lifetime ceiling (B2): a host-side, last-resort bound on the
-    // guest's wall-clock life. The platform's own safety-net timeout
-    // always fires first when the platform is alive — this timer only
-    // matters under platform death/partition, where a looping guest would
-    // otherwise run forever. Cleared by destroyVm.
-    if (agentSpec.maxLifetimeSeconds !== undefined) {
-      const maxLifetimeSeconds = agentSpec.maxLifetimeSeconds;
-      vm.lifetimeTimer = setTimeout(() => {
-        logger.error("microVM exceeded its hard lifetime ceiling — killing", {
-          runId: handle.runId,
-          maxLifetimeSeconds,
-        });
-        vm.stopping = true;
-        vm.teardownReason = "max-lifetime";
-        void this.killVm(vm, 0).catch(() => {});
-      }, maxLifetimeSeconds * 1000);
+    // A stop or shutdown that landed while the guest booted (the MMDS
+    // injection) fails the start here, before any watcher is armed: the
+    // start's own teardown kills the VMM and removes the rest.
+    if (vm.stopping || vm.teardown !== undefined) {
+      throw new Error(`Firecracker sandbox engine: sandbox ${spec.id} was stopped during boot`);
     }
-    // Fire-and-forget: `Bun.Subprocess.exited` never rejects and the observer
-    // only stamps the record and logs, so there is nothing to await here —
-    // `waitForExit` is the path that actually consumes the exit code.
+    this.startConsoleWatch(vm, fcEnv.FIRECRACKER_MAX_CONSOLE_BYTES);
+    // Hard lifetime ceiling: a host-side, last-resort bound on the guest's
+    // wall-clock life. The sidecar stops itself at the same bound and the
+    // platform's own timeout fires first when the platform is alive — this
+    // timer only matters when neither can (a wedged guest, a partition).
+    // Cleared by destroyVm.
+    const maxLifetimeSeconds = spec.maxLifetimeSeconds;
+    vm.lifetimeTimer = setTimeout(() => {
+      logger.error("microVM exceeded its hard lifetime ceiling — killing", {
+        runId: spec.id,
+        maxLifetimeSeconds,
+      });
+      void this.killAbnormally(vm, "max-lifetime");
+    }, maxLifetimeSeconds * 1000);
+    // Fire-and-forget: `Bun.Subprocess.exited` never rejects and the
+    // observer only stamps the record and logs.
     void proc.exited.then((code) => {
       if (vm.consoleWatch) clearInterval(vm.consoleWatch);
-      // Reaper anchor (ROB-1): the exit reaper destroys records whose
-      // stamp lingers past EXIT_REAP_AFTER_MS — i.e. exits no platform
-      // ever claimed because it died mid-run.
+      // A guest that is gone answers no stream: end the ones the relay holds.
+      vm.streams.abort();
+      // Reaper anchor: the guest powered off (its sidecar ended) or the VMM
+      // died — either way the sandbox is finished and may be reaped.
       vm.exitedAt = Date.now();
       if (code !== 0 && !vm.stopping) {
         logger.error("Firecracker VMM exited non-zero", {
-          runId: handle.runId,
+          runId: spec.id,
           exitCode: code,
         });
       }
     });
 
     logger.info("Firecracker microVM booted", {
-      runId: handle.runId,
+      runId: spec.id,
       pid: proc.pid,
       tap: vm.subnet.tapDevice,
       guestIp: vm.subnet.guestIp,
       vcpus: sizing.vcpuCount,
       memMib: sizing.memSizeMib,
     });
-  }
-
-  async stopWorkload(handle: WorkloadHandle): Promise<void> {
-    const vm = this.vms.get(handle.runId);
-    if (!vm) return;
-    // Latch BEFORE the proc check (B4): a cancel landing in the boot
-    // window (record exists, VMM not spawned yet) must not be a silent
-    // no-op — startWorkload rechecks this latch right after spawn and
-    // kills the just-spawned VMM.
-    vm.stopping = true;
-    if (!vm.proc) return;
-    await this.killVm(vm, this.sigtermGraceSeconds);
-  }
-
-  async removeWorkload(handle: WorkloadHandle): Promise<void> {
-    // Both roles share the VM. The first remove kills it; the boundary
-    // teardown reclaims TAP/dir. Pending specs are dropped per-role so a
-    // re-created workload can't accidentally reuse stale env.
-    const vm = this.vms.get(handle.runId);
-    if (vm) {
-      // Latch whenever the record exists (B4) — see stopWorkload.
-      vm.stopping = true;
-      if (vm.proc) await this.killVm(vm, 0).catch(() => {});
-    }
-    if (handle.role === "sidecar") this.pendingSidecarEnv.delete(handle.runId);
-    else this.pendingAgentSpecs.delete(handle.runId);
-  }
-
-  async waitForExit(handle: WorkloadHandle): Promise<number> {
-    const vm = this.vms.get(handle.runId);
-    if (!vm?.proc) return 1;
-    // Race the exit against the D-state abandon signal: after a timeout or
-    // cancel, killVm SIGKILLs and reaps with a bound — but a VMM wedged in
-    // an uninterruptible KVM/block ioctl never settles `exited`, and this
-    // is the promise pi.ts blocks the whole run on. When killVm gives up,
-    // resolve with the killed/crashed semantics instead of hanging.
-    const outcome = await Promise.race([
-      vm.proc.exited.then(
-        () => "exited" as const,
-        () => "exited" as const,
-      ),
-      vm.reapAbandoned.then(() => "abandoned" as const),
-    ]);
-    if (outcome === "abandoned") {
-      // The leaked VMM cannot have printed an exit marker (the guest is
-      // wedged with it) — killed vs crashed is decided by intent.
-      return vm.stopping ? 137 : 1;
-    }
-    // The VMM exiting 0 only means the guest powered off — the workload
-    // outcome is the supervisor's nonce-authenticated exit marker on the
-    // serial console (the console is shared with workload stdout, so an
-    // un-nonced marker is ignored as a potential forgery).
-    const tail = await this.readConsoleTail(vm.consolePath);
-    const marker = vm.exitNonce ? parseExitMarker(tail, vm.exitNonce) : null;
-    if (marker === null) {
-      // Killed (stop/cancel) or crashed before the supervisor could
-      // report — non-zero so pi.ts treats it as a non-clean exit unless
-      // its own timeout/cancel flags already explain it.
-      return vm.stopping ? 137 : 1;
-    }
-    return marker;
-  }
-
-  async *streamLogs(handle: WorkloadHandle, signal?: AbortSignal): AsyncGenerator<string> {
-    const vm = this.vms.get(handle.runId);
-    if (!vm) return;
-
-    let exited = vm.proc === null;
-    // Fire-and-forget flag flip read by the tail loop below; `exited` never
-    // rejects and the handler cannot throw.
-    void vm.proc?.exited.then(() => {
-      exited = true;
-    });
-    yield* tailFileLines(vm.consolePath, () => exited, signal);
-  }
-
-  async stopByRunId(runId: string): Promise<StopResult> {
-    const vm = this.vms.get(runId);
-    if (!vm) return "not_found";
-    // Latch BEFORE the proc check (B4): a cancel in the boot window must
-    // stick — startWorkload rechecks the latch right after spawn and
-    // kills the just-spawned VMM instead of letting the run boot anyway.
-    vm.stopping = true;
-    // The platform stops a run by id from its stall watchdog (and shares
-    // this route with user cancel) — record it so the eventual teardown
-    // log attributes the kill instead of mislabelling it a clean finalize.
-    vm.teardownReason = "watchdog-kill";
-    if (!vm.proc) return "already_stopped";
-    await this.killVm(vm, this.sigtermGraceSeconds);
-    return "stopped";
-  }
-
-  async resolvePlatformApiUrl(): Promise<string> {
-    // Remote-platform mode (appstrate-runner): the platform is NOT this
-    // process — advertise the operator-provided URL verbatim, no
-    // lo-alias/PORT computation.
-    if (this.platformApiUrlOverride !== undefined) return this.platformApiUrlOverride;
-    const fcEnv = getFirecrackerEnv();
-    return `http://${platformAliasIp(fcEnv.FIRECRACKER_SUBNET_CIDR)}:${loAliasPlatformPort()}`;
   }
 
   // -------------------------------------------------------------------------
@@ -1692,7 +1606,7 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
     return Bun.spawn(argv, {
       cwd: vm.runDir,
       // Serial console (guest kernel + supervisor + workload stdout)
-      // lands in one append-only file; streamLogs tails it.
+      // lands in one append-only file, archived at teardown.
       stdout: Bun.file(vm.consolePath),
       stderr: "pipe",
     });
@@ -1704,7 +1618,7 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
    * payload cap) and the PUT body itself (`--http-api-max-payload-size`,
    * default 51200) — a brokered payload above the default needs BOTH
    * raised or the credential PUT 400s and the run fail-closes for the
-   * wrong reason. The startWorkload ceiling has already bounded
+   * wrong reason. The sandbox start has already bounded
    * `payloadBytes` by FIRECRACKER_MMDS_MAX_BYTES.
    */
   private mmdsSpawnArgs(mmds: { payloadBytes: number } | null): string[] {
@@ -1939,9 +1853,6 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
           "its resources will be swept at next boot",
         { runId: vm.runId, pid: proc.pid },
       );
-      // Unblock every waiter racing on this signal (waitForExit): the
-      // leaked process's `exited` promise may never settle.
-      vm.abandonReap();
     }
     return reaped;
   }
@@ -1954,10 +1865,11 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
    * In-image ownership is forced to root:root with owner-only modes via
    * `debugfs` (unprivileged — it edits the image file, not a mount).
    * `mkfs -d` would otherwise preserve the staging files' owner = this
-   * API process's uid, and if that uid collides with an in-guest workload
-   * uid (1000, 1001, the 1100-1163 runner pool) the workload could read
-   * the whole launch spec.
-   * Belt-and-suspenders with the supervisor's unmount-before-workloads.
+   * engine process's uid, and if that uid collides with an in-guest uid
+   * (the sidecar's 1000, the 1100-1163 runner pool) that process could
+   * read the whole launch spec.
+   * Belt-and-suspenders with the supervisor's unmount before the sidecar
+   * starts.
    */
   private async buildConfigDrive(
     runDir: string,
@@ -1974,7 +1886,7 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
       // Payload + ext4 metadata headroom, floored at 1 MiB (mkfs minimum).
       // Byte length, not .length: the payload is written as UTF-8 and
       // JSON.stringify leaves non-ASCII unescaped — a mostly-multibyte
-      // agent prompt would overflow a code-unit-sized image and fail mkfs.
+      // launch spec would overflow a code-unit-sized image and fail mkfs.
       const sizeBytes = Math.max(1024 * 1024, Buffer.byteLength(payload) * 2 + 512 * 1024);
       await rm(imagePath, { force: true });
       // Sparse pre-allocation in-process — no `truncate` child spawn.
@@ -2194,10 +2106,7 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
     return killed;
   }
 
-  private async readConsoleTail(
-    consolePath: string,
-    bytes: number = EXIT_MARKER_SCAN_BYTES,
-  ): Promise<string> {
+  private async readConsoleTail(consolePath: string, bytes: number): Promise<string> {
     // Same byte-tail read as readFileTail, but collapses both the absent
     // (null) and unreadable (throw) cases to "" — callers here never need
     // to distinguish a missing console from an empty one.
@@ -2253,57 +2162,13 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
     }
   }
 
-  /**
-   * Tail of a file, or `null` when it does not exist (distinct from an
-   * existing-but-empty console, which returns `""`). Used by
-   * {@link readConsole} to distinguish "no console anywhere" (404) from a
-   * freshly booted VM whose console is still empty.
-   */
+  /** Tail of a file, or `null` when it does not exist (an existing empty file is `""`). */
   private async readFileTail(path: string, bytes: number): Promise<string | null> {
     const file = Bun.file(path);
     if (!(await file.exists())) return null;
     const size = file.size;
     const from = Math.max(0, size - bytes);
     return await file.slice(from, size).text();
-  }
-
-  /**
-   * Boot-phase liveness probe (phase 4). `running` is true only while the
-   * daemon still holds a VMM process that has not exited — the platform's
-   * heartbeat pump reads this so it never masks a dead VM.
-   */
-  workloadStatus(handle: WorkloadHandle): { running: boolean } {
-    const vm = this.vms.get(handle.runId);
-    // `exitCode === null` while the process is alive; a number once reaped.
-    const running = vm?.proc != null && vm.proc.exitCode === null;
-    return { running };
-  }
-
-  /**
-   * Console tail for a run (phase 4). Served from the live workspace while
-   * the VM runs, else from the post-teardown archive. `null` when neither
-   * exists (→ 404). `id` is the runId; it has already been validated
-   * against a run-identifier charset by the route.
-   */
-  async readConsole(id: string, tailBytes: number): Promise<string | null> {
-    // Defense in depth: the daemon route guards `:id` with CONSOLE_ID_RE, but
-    // the smoke harness drives this engine directly and `id` reaches the
-    // filesystem verbatim (join(archiveDir, `${id}.log`) below). Re-validate
-    // against the same run-identifier charset — mirror createIsolationBoundary.
-    if (!RUN_ID_RE.test(id)) {
-      throw new Error(
-        `Firecracker orchestrator: console runId "${id}" is outside the safe ` +
-          `run-identifier charset — refusing (it reaches the filesystem verbatim)`,
-      );
-    }
-    const bytes = Math.min(Math.max(tailBytes, 1), CONSOLE_MAX_TAIL_BYTES);
-    const vm = this.vms.get(id);
-    if (vm) {
-      const live = await this.readFileTail(vm.consolePath, bytes).catch(() => null);
-      if (live !== null) return live;
-    }
-    const archivePath = join(this.consoleArchiveDir(), `${id}.log`);
-    return this.readFileTail(archivePath, bytes).catch(() => null);
   }
 
   /**
@@ -2434,14 +2299,25 @@ export class FirecrackerOrchestrator implements RunOrchestrator {
             maxBytes,
           },
         );
-        vm.stopping = true;
         // A runaway console is an abnormal, self-inflicted end — attribute
         // the eventual teardown as a crash, not a clean finalize.
-        vm.teardownReason = "crash";
-        await this.killVm(vm, 0).catch(() => {});
+        await this.killAbnormally(vm, "crash");
       })();
-    }, CONSOLE_WATCH_INTERVAL_MS);
+    }, this.consoleWatchIntervalMs);
     vm.consoleWatch = timer;
+  }
+
+  /**
+   * Kill a VM nobody stopped (lifetime ceiling, runaway console): the
+   * record is marked stopping with the reason its teardown reports, its
+   * relay streams are cut, and the VMM is killed. The record stays until
+   * the reaper or a stop tears it down.
+   */
+  private async killAbnormally(vm: VmRecord, reason: TeardownReason): Promise<void> {
+    vm.stopping = true;
+    vm.teardownReason = reason;
+    vm.streams.abort();
+    await this.killVm(vm, 0).catch(() => {});
   }
 
   private async readStateFile(runDir: string): Promise<RunStateFile | null> {

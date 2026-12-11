@@ -4,10 +4,10 @@
 [Pi Coding Agent SDK](https://github.com/badlogic/pi-mono). It executes an AFPS
 agent bundle against an LLM and streams the resulting events to a sink.
 
-This is the runner [Appstrate](https://github.com/appstrate/appstrate) itself
-uses inside its sandboxes, extracted so the same execution semantics are
-available in any Bun environment with an LLM API key — no platform, no database,
-no containers required.
+This is the runner [Appstrate](https://github.com/appstrate/appstrate)'s run
+loop drives, extracted so the same execution semantics are available in any Bun
+environment with an LLM API key — no platform, no database, no containers
+required.
 
 > **Status: not published.** A private workspace package (`"private": true`);
 > consume it from the monorepo (`workspace:*`).
@@ -54,10 +54,9 @@ From `.`:
   consumers never import the vendor package directly. See `src/pi-sdk.ts`.
 - **Bundles and extensions** — `prepareBundleForPi`,
   `buildApiCallExtensionFactory`.
-- **Container plumbing** (what Appstrate's own sandbox uses) —
-  `buildRuntimePiEnv`, `pickOperatorSidecarEnv`, `emitRuntimeReady`,
-  `emitBootProgress`, `startSinkHeartbeat`.
-- **MCP forwarding** — `callToolResultToPi`, `spillResourcesToWorkspace`.
+- **Run plumbing** (what Appstrate's run loop uses) — `pickOperatorSidecarEnv`,
+  `emitRuntimeReady`, `startSinkHeartbeat`.
+- **MCP forwarding** — `mcpContentToPi`, `mcpToolForwardFactory`.
 
 ## What it handles
 

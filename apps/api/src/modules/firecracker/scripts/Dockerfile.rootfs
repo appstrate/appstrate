@@ -1,26 +1,29 @@
 # syntax=docker/dockerfile:1.20
 # SPDX-License-Identifier: Apache-2.0
 #
-# Appstrate Firecracker guest rootfs — the merged filesystem a per-run
-# microVM boots (RUN_ADAPTER=firecracker, one VM per run).
+# Appstrate Firecracker guest rootfs — the merged filesystem a sandbox's
+# microVM boots (SANDBOX_ADAPTER=firecracker, one VM per sandbox).
 #
 # Composition:
-#   appstrate-pi (base)   agent runtime — bun, /runtime entrypoint, pi user
-#   appstrate-sidecar     the compiled sidecar binary (single file)
-#   guest bits            /sbin/appstrate-init (PID 1) + the bun supervisor
-#   nftables + setpriv    in-guest uid firewall + privilege dropping
+#   appstrate-mcp-runner-pi (base)  what the `pi` runner image carries — bun,
+#                                   the Pi SDK at the root pin in /node_modules,
+#                                   ripgrep, fd, git, openssh-client
+#   appstrate-sidecar               the compiled sidecar binary (single file)
+#   guest bits                      /sbin/appstrate-init (PID 1) + the bun supervisor
+#   nftables + setpriv              in-guest uid firewall + privilege dropping
 #
 # Build via `bun run firecracker:build` (apps/api/src/modules/firecracker/scripts/build-rootfs.sh),
-# which docker-builds this image, exports its filesystem, and converts it to
-# the ext4 file the orchestrator attaches read-only to every run.
+# which docker-builds this image from the same Dockerfiles as the Docker
+# backend's images, exports its filesystem, and converts it to the ext4 file
+# the engine attaches read-only to every sandbox.
 
-ARG PI_IMAGE=appstrate-pi:latest
+ARG RUNNER_IMAGE_PI=appstrate-mcp-runner-pi:latest
 ARG SIDECAR_IMAGE=appstrate-sidecar:latest
 
 FROM ${SIDECAR_IMAGE} AS sidecar
 
 # Astral's official uv build — same source as the docker uv runner image
-# (runtime-pi/runners/uv/Dockerfile), so `server.type: "uv"` behaves the
+# (sandbox/runners/uv/Dockerfile), so `server.type: "uv"` behaves the
 # same in both isolation modes.
 FROM ghcr.io/astral-sh/uv:0.7 AS uv
 
@@ -30,24 +33,29 @@ FROM ghcr.io/astral-sh/uv:0.7 AS uv
 # the build on any mismatch (the throwaway pool users it creates never reach
 # the rootfs).
 FROM alpine:3.21 AS wrapper
-# linux-headers: `openat2` and `RESOLVE_NO_SYMLINKS`, which musl does not declare.
-RUN apk add --no-cache gcc musl-dev linux-headers
+# linux-headers: `openat2`, `RESOLVE_NO_SYMLINKS` and the capability ABI,
+# which musl does not declare. setpriv: the self-test starts a drop with
+# inheritable and ambient capabilities raised, as the sidecar does.
+RUN apk add --no-cache gcc musl-dev linux-headers setpriv
 COPY apps/api/src/modules/firecracker/guest/runner-exec.c apps/api/src/modules/firecracker/guest/runner-exec-selftest.sh /tmp/
 RUN gcc -static -O2 -Wall -Wextra -Werror -o /tmp/appstrate-runner-exec /tmp/runner-exec.c
 RUN sh /tmp/runner-exec-selftest.sh /tmp/appstrate-runner-exec
 
-FROM ${PI_IMAGE}
+FROM ${RUNNER_IMAGE_PI}
 USER root
+WORKDIR /
 
 # Guest-side tooling:
-#   nftables  the supervisor's uid-scoped egress firewall
-#   setpriv   drop root → sidecar (1000) / pi (1001) without a login shell
-#   nodejs    `server.type: "node"` integration runners (parity with the
-#             docker node runner image — bun is NOT a drop-in for them)
-#   openssl   the sidecar mints the per-run MITM CA + leaf certs with it
-#             (credential-injected `delivery.http` integrations)
+#   nftables   the supervisor's uid-scoped firewall
+#   setpriv    drop root → sidecar (1000) without a login shell
+#   nodejs     `server.type: "node"` integration runners (parity with the
+#              docker node runner image — bun is NOT a drop-in for them)
+#   python3    `server.type: "python"` runners (parity with the docker python runner image)
+#   libstdc++, libgcc  `server.type: "binary"` runners (parity with the docker binary runner image)
+#   openssl    the sidecar mints the per-run MITM CA + leaf certs with it
+#              (credential-injected `delivery.http` integrations)
 # busybox (base) already provides ip / mount / pivot_root / poweroff.
-RUN apk add --no-cache nftables setpriv nodejs openssl \
+RUN apk add --no-cache nftables setpriv nodejs python3 libstdc++ libgcc openssl \
  # Mount points the init script depends on (the rootfs is read-only at
  # boot, so they must pre-exist): /overlay (tmpfs upper), /rom (old root
  # after pivot), /config (config drive).
@@ -57,10 +65,10 @@ RUN apk add --no-cache nftables setpriv nodejs openssl \
  # dedicated user otherwise. setpriv addresses it numerically either way.
  && (getent group 1000 > /dev/null || addgroup -g 1000 sidecar) \
  && (getent passwd 1000 > /dev/null || adduser -D -u 1000 -G "$(getent group 1000 | cut -d: -f1)" -s /sbin/nologin sidecar) \
- # `workspace` group (1003): the agent's, and a runner's only when the
- # runner-exec wrapper grants it (the integration opted into /workspace).
+ # `workspace` group (1003): the sidecar's (its workspace gateway), and a
+ # runner's only when the runner-exec wrapper grants it (the integration
+ # opted into /workspace).
  && addgroup -g 1003 workspace \
- && addgroup pi workspace \
  # Integration MCP runners: one uid per runner from the pool 1100-1163
  # (runner0..runner63), each with a private primary group (gid == uid, the
  # wrapper refuses anything else) and a 0700 home — the kernel attributes
@@ -91,18 +99,50 @@ RUN bun build /tmp/guest/supervisor.ts --target=bun --outfile=/runtime/guest/sup
 # PID 1.
 COPY --chmod=0755 apps/api/src/modules/firecracker/guest/init.sh /sbin/appstrate-init
 
-# Strip every setuid/setgid bit inherited from the merged base images —
-# a setuid binary is a uid-firewall bypass (the in-guest isolation is
-# uid-based). MUST run before the wrapper install below, which is the
-# single intentional setuid in the guest.
-RUN find / -xdev -perm /6000 -type f -exec chmod a-s {} + 2>/dev/null || true
+# Strip every setuid/setgid bit and every file capability inherited from the
+# merged base images — either is a uid-firewall bypass (the in-guest
+# isolation is uid-based). MUST run before the wrapper install below, which
+# is the single intentional setuid in the guest. A failure fails the build.
+COPY <<'PY' /tmp/file-caps.py
+# Walks the root filesystem (no other mount) for files carrying the
+# `security.capability` xattr. `strip` removes it, `check` fails on any.
+import errno, os, sys
+
+mode = sys.argv[1]
+found = []
+for root, dirs, files in os.walk("/"):
+    dirs[:] = [d for d in dirs if not os.path.ismount(os.path.join(root, d))]
+    for name in files:
+        path = os.path.join(root, name)
+        if os.path.islink(path):
+            continue
+        try:
+            os.getxattr(path, "security.capability", follow_symlinks=False)
+        except OSError as err:
+            if err.errno in (errno.ENODATA, errno.ENOTSUP):
+                continue
+            raise
+        if mode == "strip":
+            os.removexattr(path, "security.capability", follow_symlinks=False)
+        found.append(path)
+if mode == "check" and found:
+    sys.exit("file capabilities left in the guest rootfs: " + ", ".join(found))
+PY
+RUN find / -xdev -perm /6000 -type f -exec chmod a-s {} + \
+ && python3 /tmp/file-caps.py strip
 
 # The runner-exec privilege-drop wrapper: setuid root, exec restricted to
-# the sidecar's group (1000) — the agent (uid 1001, other groups) cannot
+# the sidecar's group (1000) — a runner (its pool uid, other groups) cannot
 # even exec it. See apps/api/src/modules/firecracker/guest/runner-exec.c.
 COPY --from=wrapper /tmp/appstrate-runner-exec /usr/local/bin/appstrate-runner-exec
 RUN chown root:1000 /usr/local/bin/appstrate-runner-exec \
  && chmod 4750 /usr/local/bin/appstrate-runner-exec
+
+# Self-test of the finished filesystem: the wrapper is the one setuid or
+# setgid file, and no file carries a capability.
+RUN test "$(find / -xdev -perm /6000 -type f)" = /usr/local/bin/appstrate-runner-exec \
+ && python3 /tmp/file-caps.py check \
+ && rm /tmp/file-caps.py
 
 # The microVM ignores ENTRYPOINT/CMD (the kernel boots init directly);
 # keep root as the image user so the exported filesystem preserves

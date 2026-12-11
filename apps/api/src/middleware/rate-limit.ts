@@ -237,7 +237,7 @@ export const rateLimitByRunId = createRateLimitMiddleware({
  * `middleware/verify-run-signature.ts` before it trusts anything.
  *
  * The run-HMAC routes take their identity from the `:id` path param, so the
- * fine-grained `rateLimitByRunId` / `rateLimitRunFiles` / `rateLimitRunMcp` limiters can only
+ * fine-grained `rateLimitByRunId` / `rateLimitRunMcp` limiters can only
  * be applied AFTER the signature proves the caller is that run — applying them
  * first lets anyone who knows a runId burn a legitimate run's ingestion budget
  * with unsigned garbage. But with nothing in front, every attempt (including a
@@ -311,19 +311,6 @@ export async function recordRunSinkAuthFailure(c: Context<AppEnv>): Promise<void
     // authentication rejection into a 500.
   }
 }
-
-/**
- * Per-run rate limiter for file uploads (`POST /api/runs/:id/files`),
- * kept SEPARATE from `rateLimitByRunId` (event ingestion): the end-of-run
- * `outputs/` sweep can burst many small file uploads at once and must neither
- * consume the run's event-stream budget nor be throttled by it (a shared
- * limiter would let a sweep 429 itself). Same runId-keyed anti-evasion property.
- */
-export const rateLimitRunFiles = createRateLimitMiddleware({
-  category: "run-file",
-  extractKey: (c) => `run-file:${c.req.param("id") ?? "unknown"}`,
-  emitHeaders: false,
-});
 
 /**
  * Per-run rate limiter for the run MCP server of a remote run

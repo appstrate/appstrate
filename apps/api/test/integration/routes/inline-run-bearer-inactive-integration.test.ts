@@ -21,19 +21,21 @@ import { truncateAll } from "../../helpers/db.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
 import {
-  createFakeOrchestrator,
   seedDefaultOrgModel,
   waitForRunPipelineSettled,
   inlineAgentManifest,
   seedConnectionTestIntegration,
 } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
+import { useFakeSandboxBackend, type FakeSandbox } from "../../helpers/fake-sandbox.ts";
 import { orgPermissions, presetPermissions } from "../../../src/lib/permissions.ts";
 import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
 import { activatePackage, deactivatePackage } from "../../../src/services/space-packages.ts";
 
 const app = getTestApp();
+
+/** The instance's sandbox backend for these launches: their agents declare a local integration. */
+let fakeSandbox: FakeSandbox | undefined;
 const INTEGRATION = "@alpha/integ-cle";
 
 let ctx: TestContext;
@@ -112,7 +114,7 @@ describe("POST /api/runs/inline — a required integration inactive in the enter
   it("runs in the personal space with the same named connection once a team the owner runs agents in has the integration active", async () => {
     const headers = chatBearer([personalId, ctx.defaultSpaceId]);
     const restore = await installRuntimeBoundSystemPackages();
-    _setOrchestratorForTesting(createFakeOrchestrator());
+    fakeSandbox = useFakeSandboxBackend();
     try {
       await seedDefaultOrgModel(ctx);
       await expectInactive(await launch(headers));
@@ -129,7 +131,7 @@ describe("POST /api/runs/inline — a required integration inactive in the enter
     } finally {
       await waitForRunPipelineSettled();
       restore();
-      _setOrchestratorForTesting(null);
+      fakeSandbox?.close();
     }
   });
 

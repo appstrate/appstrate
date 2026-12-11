@@ -2,26 +2,32 @@
 // Copyright 2026 Appstrate
 
 /**
- * A run whose agent declares no local-source integration executes its loop in this process
- * (`run-launcher/in-process.ts`). These tests drive `executeAgentInBackground` end to end — a
- * real Pi session, real ingestion, real finalize — against a scripted OpenAI-compatible
- * endpoint served on loopback: no real model is called.
+ * Every run executes its loop in this process (`run-launcher/in-process.ts`). These tests drive
+ * `executeAgentInBackground` end to end — a real Pi session, real ingestion, real finalize —
+ * against a scripted OpenAI-compatible endpoint served on loopback: no real model is called.
+ * A run whose plan holds a local source starts its sandbox through a fake backend
+ * (`helpers/fake-sandbox.ts`); under `TEST_DOCKER=1` one runs in a real sandbox
+ * (`DockerSandboxBackend`, images from `SIDECAR_IMAGE`, `RUNNER_IMAGE_PI`, `WORKSPACE_INIT_IMAGE`).
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { llmUsage, packages, runLogs, runs } from "@appstrate/db/schema";
+import {
+  files,
+  llmUsage,
+  packages,
+  runLogs,
+  runs,
+  type RunArtifactsSummary,
+} from "@appstrate/db/schema";
 import { encrypt } from "@appstrate/connect";
-import { OAUTH_REFRESH_LEAD_MS, type IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
+import { OAUTH_REFRESH_LEAD_MS } from "@appstrate/core/sidecar-types";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
 import { PLATFORM_MODEL_TRANSPORT, PiRunner, type PiRunnerOptions } from "@appstrate/runner-pi";
 import { createLargeResultStore } from "@appstrate/runner-pi/large-result";
 import { forgetProtocolEras } from "@appstrate/mcp-transport/testing";
-import {
-  executeAgentInBackground,
-  runsInProcess,
-} from "../../../src/services/run-launcher/execute-background.ts";
+import { executeAgentInBackground } from "../../../src/services/run-launcher/execute-background.ts";
 import type { AppstrateRunPlan } from "../../../src/services/run-launcher/types.ts";
 import {
   runAgentInProcess,
@@ -35,16 +41,33 @@ import {
 import { signRunToken } from "../../../src/lib/run-token.ts";
 import { badGateway, gone } from "../../../src/lib/errors.ts";
 import { streamRunFile } from "../../../src/services/run-workspace-storage.ts";
+import { readStoredFileBytes } from "../../../src/services/files.ts";
+import {
+  runNetworkName,
+  runVolumeName,
+} from "../../../src/services/orchestrator/docker-run-resources.ts";
 import type { LoadedPackage } from "../../../src/types/index.ts";
-import { mintSinkCredentials } from "../../../src/lib/mint-sink-credentials.ts";
+import { workspacePublisher } from "../../../src/services/run-loop/workspace-publish.ts";
+import type { WorkspacePort } from "@appstrate/runner-pi";
 import { abortRun, isHostedRun } from "../../../src/services/run-tracker.ts";
 import { acquireRunSlot, runGateStats } from "../../../src/services/run-loop/run-gate.ts";
 import { createRunResourceResolver } from "../../../src/services/run-loop/bundle-resources.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
-import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
+import {
+  authHeaders,
+  createTestContext,
+  memberContext,
+  type TestContext,
+} from "../../helpers/auth.ts";
 import { logger } from "../../../src/lib/logger.ts";
-import { seedAgent, seedOrgModel, seedOrgModelProviderKey, seedRun } from "../../helpers/seed.ts";
+import {
+  seedAgent,
+  seedOrgModel,
+  seedOrgModelProviderKey,
+  seedOrgModelProviderOAuth,
+  seedRun,
+} from "../../helpers/seed.ts";
 import { defaultTestAgentResources } from "../../helpers/run-resources.ts";
 import {
   registerTestOAuthProvider,
@@ -61,9 +84,12 @@ import {
   remoteIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import { sidecarToolNames } from "../../helpers/sidecar-tool-names.ts";
 import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
 import { startFakeMcpServer, type FakeMcpServer } from "../../helpers/fake-mcp-server.ts";
+import { useFakeSandboxBackend, type FakeSandbox } from "../../helpers/fake-sandbox.ts";
+import { _resetCacheForTesting as _resetEnvCacheForTesting, getEnv } from "@appstrate/env";
+import { DockerSandboxBackend } from "../../../src/services/orchestrator/docker-sandbox-backend.ts";
+import { _setSandboxBackendForTesting } from "../../../src/services/orchestrator/sandbox-backends.ts";
 
 getTestApp();
 
@@ -213,7 +239,10 @@ function startModelServer(): ModelServer {
 
 const encode = (value: string) => new TextEncoder().encode(value);
 
-function buildBundle(rootManifest: Record<string, unknown>): AppstrateRunPlan["bundle"] {
+function buildBundle(
+  rootManifest: Record<string, unknown>,
+  extra: Array<Record<string, unknown> & { name: string }> = [],
+): AppstrateRunPlan["bundle"] {
   const packages: AppstrateRunPlan["bundle"]["packages"] = new Map();
   const add = (
     identity: string,
@@ -237,6 +266,7 @@ function buildBundle(rootManifest: Record<string, unknown>): AppstrateRunPlan["b
       "SKILL.md": `---\nname: house-style\ndescription: How to answer.\n---\n${SKILL_TEXT}`,
     },
   );
+  for (const manifest of extra) add(`${manifest.name}@1.0.0`, manifest, {});
   return {
     bundleFormatVersion: "1.0",
     root: `${AGENT}@1.0.0` as never,
@@ -312,7 +342,6 @@ function launch(
     agent: { id: AGENT, type: "agent", manifest: AGENT_MANIFEST } as unknown as LoadedPackage,
     context,
     plan,
-    sinkCredentials: mintSinkCredentials({ runId, appUrl: "http://platform:3000", ttlSeconds: 60 }),
     inProcess: { resolveOAuthToken: async () => LONG_LIVED(), ...deps },
     ...rest,
   });
@@ -403,26 +432,6 @@ beforeEach(async () => {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
-
-describe("routing rule", () => {
-  const spec = (sourceKind: IntegrationSpawnSpec["sourceKind"]): IntegrationSpawnSpec => ({
-    integrationId: `@acme/${sourceKind}`,
-    namespace: sourceKind,
-    sourceKind,
-    manifest: { name: `@acme/${sourceKind}`, version: "1.0.0" },
-    spawnEnv: {},
-    toolAllowlist: [],
-  });
-
-  it("keeps a plan starting a local-source integration on the container path", () => {
-    expect(runsInProcess({ integrations: [spec("remote"), spec("local")] })).toBe(false);
-  });
-
-  it("runs any other plan in process", () => {
-    expect(runsInProcess({})).toBe(true);
-    expect(runsInProcess({ integrations: [spec("remote"), spec("none")] })).toBe(true);
-  });
-});
 
 describe("in-process run", () => {
   it("reaches success through real ingestion, reading a skill of its frozen bundle", async () => {
@@ -821,6 +830,46 @@ describe("a subscription model", () => {
     expect(options?.transport).toBe(PLATFORM_MODEL_TRANSPORT);
   });
 
+  it("reads its token through the run's door: its payer's credential is served, another member's is refused", async () => {
+    const member = await memberContext(ctx, "member", "builder");
+    const own = await seedOrgModelProviderOAuth({ orgId: ctx.orgId, ownerUserId: ctx.user.id });
+    const theirs = await seedOrgModelProviderOAuth({
+      orgId: ctx.orgId,
+      ownerUserId: member.user.id,
+    });
+    // No resolver injected: the loop's own default, the run's door.
+    const door = { deps: { resolveOAuthToken: undefined } };
+    const onCredential = (credentialId: string) => {
+      const plan = subscriptionPlan();
+      plan.llmConfig = { ...plan.llmConfig, credentialId };
+      return plan;
+    };
+
+    const paid = await seedPendingRun({
+      inferenceRoute: "sidecar",
+      modelSource: "user",
+      payerUserId: ctx.user.id,
+      modelCredentialId: own.id,
+    });
+    model.turns.push({ text: "All done." });
+    await launch(paid, onCredential(own.id), door);
+    expect((await statusOf(paid))?.status).toBe("success");
+    expect(model.requests.map((r) => r.authorization)).toEqual(["Bearer test-access-token"]);
+
+    const refused = await seedPendingRun({
+      inferenceRoute: "sidecar",
+      modelSource: "user",
+      payerUserId: ctx.user.id,
+      modelCredentialId: theirs.id,
+    });
+    await launch(refused, onCredential(theirs.id), door);
+    const ended = await statusOf(refused);
+    expect(ended?.status).toBe("failed");
+    expect(JSON.stringify(ended?.error)).toContain("is another member's");
+    // No request carried the other member's token to the provider.
+    expect(model.requests).toHaveLength(1);
+  });
+
   it("carries the token of the moment on each model request", async () => {
     const runId = await seedPendingRun({ inferenceRoute: "sidecar" });
     let current = "tok-1";
@@ -1192,7 +1241,7 @@ describe("a required integration that fails to start", () => {
     expectReleased(runId);
   });
 
-  it("runs a run with no actor: its integration reads no credential, as on the container path", async () => {
+  it("runs a run with no actor: its integration reads no credential", async () => {
     forgetProtocolEras();
     await seedProxyIntegration(
       ctx,
@@ -1383,7 +1432,7 @@ describe("the tool names a run's model is given", () => {
   afterAll(() => notes.stop());
   afterEach(() => restoreSystem());
 
-  it("are the sidecar's names for the same plan, each one a provider accepts", async () => {
+  it("are the plan's namespaced names, each one a provider accepts", async () => {
     forgetProtocolEras();
     restoreSystem = await installRuntimeBoundSystemPackages();
     await seedProxyIntegration(
@@ -1444,11 +1493,822 @@ describe("the tool names a run's model is given", () => {
       model.requests[0]!.body as { tools?: Array<{ function: { name: string } }> }
     ).tools!.map((t) => t.function.name);
     expect(given.every((name) => /^[a-zA-Z0-9_-]{1,64}$/.test(name))).toBe(true);
-    const expected = await sidecarToolNames(specs, {
-      [NOTES]: ["search", "gros"],
-      [PLATFORM]: PLATFORM_TOOLS,
-    });
-    expect(given.filter((name) => name.includes("__")).sort()).toEqual(expected);
+    expect(given.filter((name) => name.includes("__")).sort()).toEqual([
+      "appstrate_platform__log",
+      "appstrate_platform__note",
+      "appstrate_platform__pin",
+      "appstrate_platform__recall_memory",
+      "appstrate_platform__run_history",
+      "recette_r3_api_amont__api_call",
+      "recette_r3_notes_mcp__gros",
+      "recette_r3_notes_mcp__search",
+    ]);
     expectReleased(runId);
   });
+});
+
+describe("a run whose plan holds a local source", () => {
+  const LOCAL = "@acme/shell";
+  let sandbox: FakeSandbox | undefined;
+
+  afterEach(() => sandbox?.close());
+
+  async function launchLocal(options: {
+    required: boolean;
+    tools?: Parameters<typeof useFakeSandboxBackend>[0];
+    timeout?: number;
+    timeoutBootGraceMs?: number;
+    /** The runner gives the run its workspace, holding these files when the sandbox starts. */
+    workspace?: Record<string, string>;
+    deps?: InProcessRunDeps;
+  }): Promise<{ runId: string; done: Promise<void> }> {
+    sandbox = useFakeSandboxBackend(options.tools);
+    for (const [path, text] of Object.entries(options.workspace ?? {})) {
+      sandbox.workspace.set(path, encode(text));
+    }
+    const integration = {
+      name: LOCAL,
+      version: "1.0.0",
+      type: "integration",
+      source: { kind: "local" },
+      ...(options.workspace
+        ? {
+            _meta: {
+              "dev.appstrate/runner": { sized: true },
+              "dev.appstrate/workspace": {},
+            },
+          }
+        : {}),
+    };
+    const manifest = {
+      ...AGENT_MANIFEST,
+      ...(options.timeout ? { timeout: options.timeout } : {}),
+      dependencies: { integrations: { [LOCAL]: "^1.0.0" } },
+      integrations_configuration: { [LOCAL]: { required: options.required } },
+    };
+    await db
+      .update(packages)
+      .set({ draftManifest: manifest })
+      .where(and(eq(packages.id, AGENT), eq(packages.orgId, ctx.orgId)));
+    const runId = await seedPendingRun();
+    const done = launch(
+      runId,
+      buildPlan({
+        bundle: buildBundle(manifest, [integration]),
+        ...(options.timeout ? { timeout: options.timeout } : {}),
+        integrations: [
+          {
+            integrationId: LOCAL,
+            namespace: "shell",
+            sourceKind: "local",
+            manifest: { name: LOCAL, version: "1.0.0" },
+            spawnEnv: {},
+            toolAllowlist: ["exec"],
+          },
+        ],
+      }),
+      {
+        ...(options.timeoutBootGraceMs !== undefined
+          ? { timeoutBootGraceMs: options.timeoutBootGraceMs }
+          : {}),
+        deps: { sandboxHealth: { intervalMs: 20 }, ...options.deps },
+      },
+    );
+    return { runId, done };
+  }
+
+  /** The tool results the model was sent with its `index`-th request. */
+  const toolMessage = (index: number) =>
+    JSON.stringify(
+      (model.requests[index]!.body as { messages: Array<{ role: string }> }).messages.filter(
+        (message) => message.role === "tool",
+      ),
+    );
+
+  it("starts one sandbox, calls its tool through the sidecar, and stops it before releasing", async () => {
+    model.turns.push({ toolCall: { name: "shell__exec", args: { cmd: "ls" } } }, { text: "done" });
+    const { runId, done } = await launchLocal({
+      required: true,
+      tools: { tools: { [LOCAL]: [{ name: "exec" }] } },
+    });
+    await done;
+
+    expect((await statusOf(runId))?.status).toBe("success");
+    expect(sandbox!.starts.map((start) => start.id)).toEqual([runId]);
+    expect(sandbox!.calls).toEqual([{ name: "shell__exec", args: { cmd: "ls" } }]);
+    expect(sandbox!.stops).toEqual([runId]);
+    expect(sandbox!.running()).toBe(false);
+    // Every request but the open health check carried the run's sidecar token.
+    expect(
+      sandbox!.requests.filter((r) => r.path !== "/health").every((r) => r.token === "valid"),
+    ).toBe(true);
+    // The token goes to the control URL only: never into the run's log nor its terminal.
+    const token = sandbox!.starts[0]!.sidecar.sidecarAuthToken!;
+    const logs = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
+    expect(JSON.stringify(logs)).not.toContain(token);
+    expect(JSON.stringify(await statusOf(runId))).not.toContain(token);
+    expectReleased(runId);
+  });
+
+  it("records the selected tools its sandbox could not expose, from the sidecar's report alone, even when no tool is called", async () => {
+    model.turns.push({ text: "done" });
+    const { runId, done } = await launchLocal({
+      required: true,
+      tools: {
+        tools: { [LOCAL]: [{ name: "exec" }] },
+        unavailable: {
+          [LOCAL]: [
+            { name: "grep", reason: "not_listed" },
+            { name: "glob", reason: "listing_too_large" },
+          ],
+        },
+      },
+    });
+    await done;
+
+    expect((await statusOf(runId))?.status).toBe("success");
+    expect(sandbox!.calls).toEqual([]);
+    const [row] = await db.select({ metadata: runs.metadata }).from(runs).where(eq(runs.id, runId));
+    expect((row!.metadata as { unavailable_tools?: unknown }).unavailable_tools).toEqual([
+      { integration_id: LOCAL, name: "grep", reason: "not_listed" },
+      { integration_id: LOCAL, name: "glob", reason: "listing_too_large" },
+    ]);
+  });
+
+  it("fails at once with the integration's own error when a required one does not start", async () => {
+    model.turns.push({ hang: true });
+    const { runId, done } = await launchLocal({
+      required: true,
+      tools: {
+        tools: { [LOCAL]: [{ name: "exec" }] },
+        state: () => ({ state: "failed", error: "exec: binary not found" }),
+      },
+    });
+    await done;
+
+    const row = await statusOf(runId);
+    expect(row?.status).toBe("failed");
+    expect(JSON.stringify(row?.error)).toContain(`Required integration '${LOCAL}' failed to start`);
+    expect(JSON.stringify(row?.error)).toContain("exec: binary not found");
+    expect(sandbox!.stops).toEqual([runId]);
+    expectReleased(runId);
+  });
+
+  it("answers a tool error and logs a warning when an optional one does not start", async () => {
+    model.turns.push({ toolCall: { name: "shell__exec", args: {} } }, { text: "done without it" });
+    const { runId, done } = await launchLocal({
+      required: false,
+      tools: {
+        tools: { [LOCAL]: [{ name: "exec" }] },
+        state: () => ({ state: "failed", error: "exec: binary not found" }),
+      },
+    });
+    await done;
+
+    expect((await statusOf(runId))?.status).toBe("success");
+    expect(sandbox!.calls).toEqual([]);
+    // Its tool is not served: the model's call of it is answered as a tool error.
+    expect(toolMessage(1)).toContain("Tool shell__exec not found");
+    const logs = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
+    expect(
+      logs.some(
+        (log) =>
+          log.level === "warn" &&
+          JSON.stringify(log.data).includes("integration_unavailable") &&
+          JSON.stringify(log.data).includes(LOCAL),
+      ),
+    ).toBe(true);
+    expect(sandbox!.stops).toEqual([runId]);
+  });
+
+  it("closes the call and stops the sandbox when the run is cancelled during a tool call", async () => {
+    let callSignal: AbortSignal | undefined;
+    model.turns.push({ toolCall: { name: "shell__exec", args: {} } });
+    const { runId, done } = await launchLocal({
+      required: true,
+      tools: {
+        tools: {
+          [LOCAL]: [
+            {
+              name: "exec",
+              call: (_args, signal) => {
+                callSignal = signal;
+                return new Promise(() => {});
+              },
+            },
+          ],
+        },
+      },
+    });
+    await seen(() => callSignal !== undefined, "the tool call");
+    abortRun(runId);
+    await done;
+
+    await seen(() => callSignal!.aborted, "the call's stream closing");
+    expect(sandbox!.stops).toEqual([runId]);
+    expect(sandbox!.running()).toBe(false);
+    expect(model.requests).toHaveLength(1);
+    expectReleased(runId);
+  });
+
+  it("fails a run whose required sandbox stops mid-run, restarting nothing", async () => {
+    model.turns.push({ toolCall: { name: "shell__exec", args: {} } }, { hang: true });
+    const { runId, done } = await launchLocal({
+      required: true,
+      tools: {
+        tools: {
+          [LOCAL]: [
+            {
+              name: "exec",
+              call: async () => {
+                sandbox!.kill();
+                return { content: [{ type: "text", text: "partial" }] };
+              },
+            },
+          ],
+        },
+      },
+    });
+    await done;
+
+    const row = await statusOf(runId);
+    expect(row?.status).toBe("failed");
+    expect(JSON.stringify(row?.error)).toContain(`The sandbox of run ${runId} stopped answering`);
+    expect(JSON.stringify(row?.error)).not.toContain("failed to start");
+    expect(sandbox!.starts).toHaveLength(1);
+    expectReleased(runId);
+  });
+
+  it("answers a tool error naming the sandbox once an optional one stopped, and the run goes on", async () => {
+    model.turns.push(
+      { toolCall: { name: "shell__exec", args: { n: 1 } } },
+      { toolCall: { name: "shell__exec", args: { n: 2 } } },
+      { text: "done without the shell" },
+    );
+    model.onRequest = (index) => {
+      // The sidecar dies between the two calls.
+      if (index === 1) sandbox!.kill();
+    };
+    const { runId, done } = await launchLocal({
+      required: false,
+      tools: { tools: { [LOCAL]: [{ name: "exec" }] } },
+    });
+    await done;
+
+    expect((await statusOf(runId))?.status).toBe("success");
+    expect(sandbox!.calls).toEqual([{ name: "shell__exec", args: { n: 1 } }]);
+    expect(toolMessage(2)).toContain(
+      `The sandbox of run ${runId} did not answer the call to 'shell__exec'`,
+    );
+    expect(sandbox!.starts).toHaveLength(1);
+    expectReleased(runId);
+  });
+
+  it("publishes a file the model names and the run's outputs from the sandbox's workspace", async () => {
+    model.turns.push(
+      { toolCall: { name: "publish_file", args: { path: "report.txt" } } },
+      { text: "done" },
+    );
+    const { runId, done } = await launchLocal({
+      required: true,
+      workspace: { "report.txt": "the report", "outputs/summary.md": "# Summary" },
+    });
+    await done;
+
+    expect((await statusOf(runId))?.status).toBe("success");
+    expect(sandbox!.starts[0]!.workspace).toBe(true);
+    expect(toolMessage(1)).toContain("Published report.txt");
+    const published = await db
+      .select({ name: files.name, size: files.size })
+      .from(files)
+      .where(eq(files.runId, runId))
+      .orderBy(asc(files.name));
+    expect(published).toEqual([
+      { name: "report.txt", size: "the report".length },
+      { name: "summary.md", size: "# Summary".length },
+    ]);
+    expect(sandbox!.stops).toEqual([runId]);
+  });
+
+  it("beats through the outputs sweep, and stops beating only once the sweep has ended", async () => {
+    model.turns.push({ text: "done" });
+    const order: string[] = [];
+    const { runId, done } = await launchLocal({
+      required: true,
+      workspace: { "outputs/a.md": "a", "outputs/b.md": "b" },
+      tools: {
+        transferDelayMs: 200,
+        intercept: (req, url) => {
+          if (req.method === "GET" && url.pathname === "/workspace/file") order.push("read");
+          return undefined;
+        },
+      },
+      deps: {
+        startHeartbeat: () => {
+          order.push("beat");
+          return { stop: () => void order.push("stop") };
+        },
+      },
+    });
+    await done;
+
+    expect((await statusOf(runId))?.status).toBe("success");
+    // Each file is read to be identified, then to be stored.
+    expect(order.filter((step) => step === "read")).toHaveLength(4);
+    expect(order.indexOf("stop")).toBeGreaterThan(order.lastIndexOf("read"));
+  });
+
+  it("marks the run's artifacts partial when the listing of outputs/ was cut, and walks a directory in it", async () => {
+    model.turns.push({ text: "done" });
+    const { runId, done } = await launchLocal({
+      required: true,
+      workspace: { "outputs/sub/deep.md": "deep", "outputs/top.md": "top" },
+      tools: { listMaxEntries: 2 },
+    });
+    await done;
+
+    const [row] = await db
+      .select({ status: runs.status, artifacts: runs.artifacts })
+      .from(runs)
+      .where(eq(runs.id, runId));
+    expect(row!.status).toBe("success");
+    // The cut listing names `outputs/sub` (a `dir`) and its file, never `top.md`.
+    expect(row!.artifacts).toEqual({
+      status: "partial",
+      published: 1,
+      failed: [{ name: "outputs/", code: "listing_truncated" }],
+    });
+    const published = await db
+      .select({ name: files.name })
+      .from(files)
+      .where(eq(files.runId, runId));
+    expect(published).toEqual([{ name: "deep.md" }]);
+  });
+
+  it("marks the run's artifacts partial when outputs/ holds a directory the sidecar may not read", async () => {
+    model.turns.push({ text: "done" });
+    const { runId, done } = await launchLocal({
+      required: true,
+      workspace: { "outputs/private/x.md": "x", "outputs/top.md": "top" },
+      tools: { unreadable: ["outputs/private"] },
+    });
+    await done;
+
+    const [row] = await db
+      .select({ status: runs.status, artifacts: runs.artifacts })
+      .from(runs)
+      .where(eq(runs.id, runId));
+    expect(row!.status).toBe("success");
+    expect(row!.artifacts).toEqual({
+      status: "partial",
+      published: 1,
+      failed: [{ name: "outputs/", code: "listing_truncated" }],
+    });
+    const published = await db
+      .select({ name: files.name })
+      .from(files)
+      .where(eq(files.runId, runId));
+    expect(published).toEqual([{ name: "top.md" }]);
+  });
+
+  const LISTING_FAILURES: Array<[string, Parameters<typeof launchLocal>[0]]> = [
+    [
+      "is a symlink",
+      {
+        required: true,
+        workspace: { "notes.md": "n" },
+        tools: { special: { outputs: "symlink" } },
+      },
+    ],
+    [
+      "is a directory the sidecar may not read",
+      { required: true, workspace: { "outputs/a.md": "a" }, tools: { unreadable: ["outputs"] } },
+    ],
+    [
+      "meets a gateway that cannot reach the workspace",
+      {
+        required: true,
+        workspace: { "outputs/a.md": "a" },
+        tools: {
+          intercept: (_req, url) =>
+            url.pathname === "/workspace/list"
+              ? Response.json({ error: "backend_error" }, { status: 502 })
+              : undefined,
+        },
+      },
+    ],
+    [
+      "meets a gateway busy past the retry bound",
+      {
+        required: true,
+        workspace: { "outputs/a.md": "a" },
+        tools: {
+          intercept: (_req, url) =>
+            url.pathname === "/workspace/list"
+              ? Response.json(
+                  { error: "workspace_busy" },
+                  { status: 503, headers: { "retry-after": "1" } },
+                )
+              : undefined,
+        },
+        deps: { workspaceBusyRetryMs: 200 },
+      },
+    ],
+  ];
+  for (const [what, launchOptions] of LISTING_FAILURES) {
+    it(`succeeds with partial artifacts, the listing failed, when outputs/ ${what}`, async () => {
+      model.turns.push({ text: "done" });
+      const { runId, done } = await launchLocal(launchOptions);
+      await done;
+
+      const [row] = await db
+        .select({ status: runs.status, artifacts: runs.artifacts })
+        .from(runs)
+        .where(eq(runs.id, runId));
+      expect(row!.status).toBe("success");
+      expect(row!.artifacts).toEqual({
+        status: "partial",
+        published: 0,
+        failed: [{ name: "outputs/", code: "listing_failed" }],
+      });
+      expect(await db.select().from(files).where(eq(files.runId, runId))).toEqual([]);
+    });
+  }
+
+  it("lets a silent tool call run past every client default, up to the run's own limit", async () => {
+    // The run's limit is the scaled-down bound here: a call silent for most of it still answers.
+    model.turns.push({ toolCall: { name: "shell__exec", args: {} } }, { text: "done" });
+    const { runId, done } = await launchLocal({
+      required: true,
+      timeout: 2,
+      timeoutBootGraceMs: 0,
+      tools: {
+        tools: {
+          [LOCAL]: [
+            {
+              name: "exec",
+              call: async () => {
+                await Bun.sleep(1_200);
+                return { content: [{ type: "text", text: "slow answer" }] };
+              },
+            },
+          ],
+        },
+      },
+    });
+    await done;
+
+    expect((await statusOf(runId))?.status).toBe("success");
+    expect(toolMessage(1)).toContain("slow answer");
+  });
+});
+
+describe("the outputs sweep's time bound", () => {
+  /** A port whose `outputs/` holds `a.md` and `slow.md`; reading `slow.md` waits for its signal. */
+  const port = (listing: "answers" | "hangs" | "fails"): WorkspacePort => {
+    const untilAborted = (signal?: AbortSignal) =>
+      new Promise<never>((_, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    return {
+      async list(_path, o) {
+        if (listing === "hangs") return untilAborted(o?.signal);
+        if (listing === "fails") throw new Error('workspace list of "outputs" failed: refused');
+        return {
+          entries: [
+            { path: "outputs/a.md", type: "file", size: 1 },
+            { path: "outputs/slow.md", type: "file", size: 1 },
+          ],
+          truncated: false,
+        };
+      },
+      async read(path, o) {
+        if (path === "outputs/slow.md") return untilAborted(o?.signal);
+        return new Response("a").body!;
+      },
+      async write() {
+        throw new Error("not written by a sweep");
+      },
+    };
+  };
+
+  it("keeps what it published and says partial when the bound cuts a read", async () => {
+    const run = await seedPendingRun({ status: "running" });
+    const publisher = workspacePublisher(
+      { id: run, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+      port("answers"),
+      new AbortController().signal,
+    );
+    const summary = await publisher.sweep(() => {}, 300);
+
+    expect(summary?.status).toBe("partial");
+    expect(summary?.published).toBe(1);
+    expect(summary?.failed.map((f) => f.name)).toEqual(["slow.md"]);
+    const published = await db.select({ name: files.name }).from(files).where(eq(files.runId, run));
+    expect(published).toEqual([{ name: "a.md" }]);
+  });
+
+  it("says partial, the listing failed, when outputs/ could not be listed, and nothing when the run's signal ends the sweep", async () => {
+    const run = await seedPendingRun({ status: "running" });
+    const publisherOf = (p: WorkspacePort, signal: AbortSignal) =>
+      workspacePublisher({ id: run, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, p, signal);
+
+    expect(await publisherOf(port("fails"), new AbortController().signal).sweep(() => {})).toEqual({
+      status: "partial",
+      published: 0,
+      failed: [{ name: "outputs/", code: "listing_failed" }],
+    });
+    const cancelled = new AbortController();
+    const sweeping = publisherOf(port("hangs"), cancelled.signal).sweep(() => {});
+    cancelled.abort(new Error("cancelled"));
+    expect(await sweeping).toBeNull();
+  });
+
+  it("says partial, the listing cut, when the bound passes before outputs/ is listed", async () => {
+    const run = await seedPendingRun({ status: "running" });
+    const publisher = workspacePublisher(
+      { id: run, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+      port("hangs"),
+      new AbortController().signal,
+    );
+
+    expect(await publisher.sweep(() => {}, 100)).toEqual({
+      status: "partial",
+      published: 0,
+      failed: [{ name: "outputs/", code: "listing_truncated" }],
+    });
+  });
+});
+
+describe.skipIf(process.env.TEST_DOCKER !== "1")("a run in a real sandbox (Docker)", () => {
+  const SANDBOX_ID = "@appstrate/sandbox";
+  let restoreSystem: () => void;
+  // The sidecar fetches its integration bundles from the platform: the test app, served on a
+  // port of its own that the sandbox reaches as the host (`PORT`, `resolveDockerPlatformApiUrl`).
+  let platform: ReturnType<typeof Bun.serve>;
+  const previousPort = process.env.PORT;
+
+  beforeAll(() => {
+    platform = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: getTestApp().fetch });
+    process.env.PORT = String(platform.port);
+    _resetEnvCacheForTesting();
+  });
+
+  afterAll(() => {
+    platform.stop(true);
+    if (previousPort === undefined) delete process.env.PORT;
+    else process.env.PORT = previousPort;
+    _resetEnvCacheForTesting();
+  });
+
+  beforeEach(async () => {
+    restoreSystem = await installRuntimeBoundSystemPackages();
+  });
+
+  // `initialize()` starts the backend's periodic expiry pass: no timer outlives a test.
+  let backend: DockerSandboxBackend | undefined;
+  afterEach(async () => {
+    _setSandboxBackendForTesting(undefined);
+    await backend?.shutdown();
+    backend = undefined;
+    restoreSystem();
+  });
+
+  /** The ids `docker <args>` prints, one per line (a read-only query of the engine). */
+  const dockerIds = async (...args: string[]) =>
+    (await Bun.$`docker ${args}`.quiet().text()).split("\n").filter(Boolean);
+
+  it("places its input file, runs the image's tools, publishes what the runner writes, and leaves nothing behind", async () => {
+    const real = new DockerSandboxBackend();
+    backend = real;
+    await real.initialize();
+    const started: Array<Parameters<typeof real.startSandbox>[0]> = [];
+    const stopped: string[] = [];
+    const start = real.startSandbox.bind(real);
+    const stop = real.stopSandbox.bind(real);
+    real.startSandbox = (spec) => {
+      started.push(spec);
+      return start(spec);
+    };
+    real.stopSandbox = (id) => {
+      stopped.push(id);
+      return stop(id);
+    };
+    _setSandboxBackendForTesting(real);
+
+    const manifest = {
+      ...AGENT_MANIFEST,
+      dependencies: { integrations: { [SANDBOX_ID]: "^1.0.0" } },
+      integrations_configuration: { [SANDBOX_ID]: { required: true, tools: ["bash"] } },
+    };
+    await db
+      .update(packages)
+      .set({ draftManifest: manifest })
+      .where(and(eq(packages.id, AGENT), eq(packages.orgId, ctx.orgId)));
+    const { specs, dropped } = await resolveIntegrationSpawns({
+      spaceId: ctx.defaultSpaceId,
+      actor: { type: "user", id: ctx.user.id },
+      agentManifest: manifest,
+      resolvedConnections: {},
+      integrationVersions: { [SANDBOX_ID]: { version: null, source: "system" } },
+    });
+    expect(dropped).toEqual([]);
+    expect(specs.map((spec) => spec.sized)).toEqual([true]);
+    const [sandboxRow] = await db
+      .select({ manifest: packages.draftManifest })
+      .from(packages)
+      .where(eq(packages.id, SANDBOX_ID));
+
+    const bash = (command: string) => ({
+      toolCall: {
+        name: (declared: string[]) => declared.find((n) => n.endsWith("__bash"))!,
+        args: { command },
+      },
+    });
+    // An input file of several chunks: the platform streams it into the workspace, unsized.
+    const input = new Uint8Array(300 * 1024).map((_, i) => (i * 7) % 256);
+    const inputSha = new Bun.CryptoHasher("sha256").update(input).digest("hex");
+    // What the runner writes: every byte value, a thousand times over.
+    const output = new Uint8Array(256 * 1000).map((_, i) => i % 256);
+    // Each marker is computed by the shell, so it never appears in the command the model sent.
+    model.turns.push(
+      bash("sha256sum files/dataset.bin"),
+      bash('python3 -c "import pandas" && echo pandas-$((40+2))'),
+      bash("curl -sS -o /dev/null -I -w 'curl-%{http_code}' https://example.com"),
+      bash(
+        "mkdir -p outputs && python3 -c 'import sys; sys.stdout.buffer.write(bytes(range(256)) * 1000)' > outputs/table.bin && echo wr$((1))tten",
+      ),
+      { text: "done" },
+    );
+    const integrationVersions = { [SANDBOX_ID]: { version: null, source: "system" as const } };
+    const runId = await seedPendingRun({ resolvedIntegrationVersions: integrationVersions });
+    await streamRunFile(runId, "dataset.bin", new Blob([input]).stream());
+    const plan = buildPlan({
+      runToken: signRunToken(runId),
+      bundle: buildBundle(manifest, [
+        sandboxRow!.manifest as Record<string, unknown> & { name: string },
+      ]),
+      integrations: specs,
+      files: [
+        {
+          fieldName: "dataset",
+          name: "dataset.bin",
+          workspaceName: "dataset.bin",
+          type: "application/octet-stream",
+          size: input.byteLength,
+        },
+      ],
+    });
+    await launch(runId, plan);
+
+    expect((await statusOf(runId))?.status).toBe("success");
+    const results = JSON.stringify(model.requests.at(-1)!.body);
+    // (a) The runner reads the input's exact bytes.
+    expect(results).toContain(`${inputSha}  files/dataset.bin`);
+    // (c) The tools the prompt declares are in the image, and the proxy reaches the web.
+    expect(results).toContain("pandas-42");
+    expect(results).toMatch(/curl-[23]\d\d/);
+    expect(results).toContain("wr1tten");
+    // The run's size reaches the sized runner.
+    expect(started.map((spec) => [spec.id, spec.workspace, spec.resources])).toEqual([
+      [runId, true, plan.resources.workload],
+    ]);
+    // (b) What the runner wrote is read back through the gateway and published, byte for byte.
+    const [file] = await db
+      .select({ name: files.name, size: files.size, storageKey: files.storageKey })
+      .from(files)
+      .where(eq(files.runId, runId));
+    expect({ name: file?.name, size: file?.size }).toEqual({
+      name: "table.bin",
+      size: output.byteLength,
+    });
+    expect(await readStoredFileBytes(file!)).toEqual(output);
+    expect(stopped).toEqual([runId]);
+    expectReleased(runId);
+    // (d) Nothing of the sandbox is left on the engine.
+    expect(await dockerIds("ps", "-aq", "--filter", `label=appstrate.run=${runId}`)).toEqual([]);
+    expect(
+      (await dockerIds("network", "ls", "--format", "{{.Name}}")).filter(
+        (name) => name === runNetworkName(runId),
+      ),
+    ).toEqual([]);
+    expect(
+      (await dockerIds("volume", "ls", "--format", "{{.Name}}")).filter(
+        (name) => name === runVolumeName(runId),
+      ),
+    ).toEqual([]);
+  }, 180_000);
+
+  /** Runs an agent whose one tool call is the sandbox's `bash` with `command`; its run id. */
+  async function runBash(command: string): Promise<string> {
+    const real = new DockerSandboxBackend();
+    backend = real;
+    await real.initialize();
+    _setSandboxBackendForTesting(real);
+    const manifest = {
+      ...AGENT_MANIFEST,
+      dependencies: { integrations: { [SANDBOX_ID]: "^1.0.0" } },
+      integrations_configuration: { [SANDBOX_ID]: { required: true, tools: ["bash"] } },
+    };
+    await db
+      .update(packages)
+      .set({ draftManifest: manifest })
+      .where(and(eq(packages.id, AGENT), eq(packages.orgId, ctx.orgId)));
+    const integrationVersions = { [SANDBOX_ID]: { version: null, source: "system" as const } };
+    const { specs } = await resolveIntegrationSpawns({
+      spaceId: ctx.defaultSpaceId,
+      actor: { type: "user", id: ctx.user.id },
+      agentManifest: manifest,
+      resolvedConnections: {},
+      integrationVersions,
+    });
+    const [sandboxRow] = await db
+      .select({ manifest: packages.draftManifest })
+      .from(packages)
+      .where(eq(packages.id, SANDBOX_ID));
+    model.turns.push(
+      {
+        toolCall: {
+          name: (declared: string[]) => declared.find((n) => n.endsWith("__bash"))!,
+          args: { command },
+        },
+      },
+      { text: "done" },
+    );
+    const runId = await seedPendingRun({ resolvedIntegrationVersions: integrationVersions });
+    await launch(
+      runId,
+      buildPlan({
+        runToken: signRunToken(runId),
+        bundle: buildBundle(manifest, [
+          sandboxRow!.manifest as Record<string, unknown> & { name: string },
+        ]),
+        integrations: specs,
+      }),
+    );
+    return runId;
+  }
+
+  it("reports what outputs/ held beyond its files: a directory, more files than the cap, a name with a backslash", async () => {
+    const cap = getEnv().RUN_MAX_FILES;
+    const runId = await runBash(
+      [
+        "mkdir -p outputs/nested/deeper",
+        "echo inner > outputs/nested/deeper/inner.txt",
+        "printf back > 'outputs/back\\slash.txt'",
+        `for i in $(seq 1 ${cap + 5}); do echo $i > outputs/n$i.txt; done`,
+        "echo w$((1))rote",
+      ].join(" && "),
+    );
+
+    expect(JSON.stringify(model.requests.at(-1)!.body)).toContain("w1rote");
+    const [row] = await db
+      .select({ status: runs.status, artifacts: runs.artifacts })
+      .from(runs)
+      .where(eq(runs.id, runId));
+    const published = await db
+      .select({ name: files.name })
+      .from(files)
+      .where(eq(files.runId, runId));
+    expect(row!.status).toBe("success");
+    const summary = row!.artifacts as RunArtifactsSummary;
+    expect(summary.status).toBe("partial");
+    expect(summary.published).toBe(cap);
+    expect(published.length).toBe(cap);
+    // No file is published under a name holding a backslash or a path separator.
+    expect(published.filter((f) => f.name.includes("\\"))).toEqual([]);
+    // The backslash name is refused as unsafe; the nested file and the numbered ones are the
+    // run's `cap + 6` files, the six past the cap each a `file_limit`.
+    expect(summary.failed.filter((f) => f.code === "unsafe_name")).toEqual([
+      { name: "outputs/", code: "unsafe_name" },
+    ]);
+    expect(summary.failed.filter((f) => f.code === "file_limit").length).toBe(6);
+    // The directories are walked, never taken for files: neither is published nor reported.
+    const named = [...published.map((f) => f.name), ...summary.failed.map((f) => f.name)];
+    expect(named.filter((name) => /(^|\/)(nested|deeper)$/.test(name))).toEqual([]);
+    expect(named.filter((name) => name.endsWith("inner.txt")).length).toBe(1);
+    expectReleased(runId);
+    expect(await dockerIds("ps", "-aq", "--filter", `label=appstrate.run=${runId}`)).toEqual([]);
+  }, 240_000);
+
+  it("succeeds with partial artifacts, the listing failed, when outputs/ is a symlink", async () => {
+    const runId = await runBash(
+      "mkdir -p elsewhere && echo x > elsewhere/a.txt && ln -s elsewhere outputs && echo l$((1))nked",
+    );
+
+    expect(JSON.stringify(model.requests.at(-1)!.body)).toContain("l1nked");
+    const [row] = await db
+      .select({ status: runs.status, artifacts: runs.artifacts })
+      .from(runs)
+      .where(eq(runs.id, runId));
+    expect(row!.status).toBe("success");
+    expect(row!.artifacts).toEqual({
+      status: "partial",
+      published: 0,
+      failed: [{ name: "outputs/", code: "listing_failed" }],
+    });
+    expect(await db.select().from(files).where(eq(files.runId, runId))).toEqual([]);
+    expectReleased(runId);
+    expect(await dockerIds("ps", "-aq", "--filter", `label=appstrate.run=${runId}`)).toEqual([]);
+  }, 240_000);
 });

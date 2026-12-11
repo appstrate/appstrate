@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The environment form of the Pi loop knobs, shared by the container entrypoint
- * and the CLI's local run so both refuse the same malformed values.
+ * The environment form of the Pi loop knobs, read by the CLI's local run so it
+ * refuses malformed values the same way wherever they are parsed.
  */
 
 import type { PiRunnerOptions } from "./pi-runner.ts";

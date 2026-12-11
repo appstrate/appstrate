@@ -31,9 +31,13 @@ const packageDir = (await readdir(SOURCES))
 if (!packageDir) throw new Error("no integration-sandbox-* source directory found");
 
 const SERVER = join(SOURCES, packageDir, "server/index.ts");
-const { createLineSplitter, createSandbox, createServer, SANDBOX_TOOL_NAMES } = await import(
-  SERVER
-);
+const {
+  createLineSplitter,
+  createSandbox,
+  createServer,
+  MODERN_PROTOCOL_VERSION,
+  SANDBOX_TOOL_NAMES,
+} = await import(SERVER);
 const manifest = JSON.parse(await readFile(join(SOURCES, packageDir, "manifest.json"), "utf8"));
 
 type Result = { isError?: boolean; content: { type: string; text?: string }[] };
@@ -151,6 +155,29 @@ describe("the tools on the workspace", () => {
     expect(Date.now() - started).toBeLessThan(5_000);
   });
 
+  it("kills the cancelled command's process, not only its answer", async () => {
+    // A duration no other process on the machine runs, so `pgrep` sees this command alone.
+    const marker = `sleep ${40_000 + Math.floor(Math.random() * 9_999)}`;
+    const running = () =>
+      Bun.spawnSync(["pgrep", "-f", marker]).stdout.toString().trim().split("\n").filter(Boolean);
+    const pending = server.handle({
+      jsonrpc: "2.0",
+      id: "kill",
+      method: "tools/call",
+      params: { name: "bash", arguments: { command: marker } },
+    });
+    for (let i = 0; i < 50 && running().length === 0; i++) await Bun.sleep(50);
+    expect(running().length).toBeGreaterThan(0);
+    await server.handle({
+      jsonrpc: "2.0",
+      method: "notifications/cancelled",
+      params: { requestId: "kill" },
+    });
+    expect(await pending).toBeNull();
+    for (let i = 0; i < 50 && running().length > 0; i++) await Bun.sleep(50);
+    expect(running()).toEqual([]);
+  });
+
   it("runs no tools/call without an id: nothing could answer or cancel it", async () => {
     const response = await server.handle({
       jsonrpc: "2.0",
@@ -195,6 +222,116 @@ describe("the tools on the workspace", () => {
       params: { name: "rm", arguments: {} },
     });
     expect((response as { error: { code: number } }).error.code).toBe(-32602);
+  });
+});
+
+describe("protocol eras", () => {
+  const modern = { "io.modelcontextprotocol/protocolVersion": MODERN_PROTOCOL_VERSION };
+
+  it("answers server/discover with 2026-07-28 and the tools capability", async () => {
+    const response = await server.handle({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "server/discover",
+      params: { _meta: modern },
+    });
+    expect(response.result).toMatchObject({
+      resultType: "complete",
+      supportedVersions: [MODERN_PROTOCOL_VERSION],
+      capabilities: { tools: {} },
+      _meta: { "io.modelcontextprotocol/serverInfo": { name: "appstrate-sandbox" } },
+    });
+  });
+
+  it("answers a 2026-07-28 request as complete, with its server named and tools/list cache fields", async () => {
+    const list = await server.handle({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/list",
+      params: { _meta: modern },
+    });
+    expect(list.result).toMatchObject({ resultType: "complete", ttlMs: 0, cacheScope: "private" });
+    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual([...SANDBOX_TOOL_NAMES]);
+    const called = await server.handle({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { _meta: modern, name: "bash", arguments: { command: "echo modern" } },
+    });
+    expect(called.result.resultType).toBe("complete");
+    expect(called.result.content[0].text).toBe("modern\n");
+  });
+
+  it("answers a 2025 request as before: no 2026 fields", async () => {
+    const list = await server.handle({ jsonrpc: "2.0", id: 4, method: "tools/list" });
+    expect(Object.keys(list.result)).toEqual(["tools"]);
+    const init = await server.handle({
+      jsonrpc: "2.0",
+      id: 5,
+      method: "initialize",
+      params: { protocolVersion: "2025-11-25" },
+    });
+    // An unknown 2025 revision gets the newest one this server knows, never 2026-07-28.
+    expect(init.result.protocolVersion).toBe("2025-06-18");
+  });
+
+  it("refuses a request claiming a revision it does not speak", async () => {
+    const response = await server.handle({
+      jsonrpc: "2.0",
+      id: 6,
+      method: "tools/list",
+      params: { _meta: { "io.modelcontextprotocol/protocolVersion": "2099-01-01" } },
+    });
+    expect(response.error.code).toBe(-32602);
+  });
+
+  it("serves the v2 SDK client over stdio in both negotiation modes, and a cancel kills the command", async () => {
+    const from = join(import.meta.dir, "..", "..", "packages", "mcp-transport");
+    const { Client } = await import(Bun.resolveSync("@modelcontextprotocol/client", from));
+    const { StdioClientTransport } = await import(
+      Bun.resolveSync("@modelcontextprotocol/client/stdio", from)
+    );
+    for (const mode of [{ pin: MODERN_PROTOCOL_VERSION }, "auto"] as const) {
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [SERVER],
+        env: { PATH: process.env.PATH ?? "", APPSTRATE_WORKSPACE: workspace },
+      });
+      const client = new Client(
+        { name: "sandbox-test", version: "1" },
+        {
+          versionNegotiation: { mode },
+        },
+      );
+      await client.connect(transport);
+      try {
+        expect(client.getProtocolEra()).toBe("modern");
+        const { tools } = await client.listTools();
+        expect(tools.map((t: { name: string }) => t.name)).toEqual([...SANDBOX_TOOL_NAMES]);
+        const marker = `sleep ${50_000 + Math.floor(Math.random() * 9_999)}`;
+        const running = () =>
+          Bun.spawnSync(["pgrep", "-f", marker])
+            .stdout.toString()
+            .trim()
+            .split("\n")
+            .filter(Boolean);
+        const controller = new AbortController();
+        const call = client
+          .callTool({ name: "bash", arguments: { command: marker } }, { signal: controller.signal })
+          .then(
+            () => "answered",
+            () => "rejected",
+          );
+        for (let i = 0; i < 60 && running().length === 0; i++) await Bun.sleep(50);
+        expect(running().length).toBeGreaterThan(0);
+        controller.abort();
+        expect(await call).toBe("rejected");
+        for (let i = 0; i < 60 && running().length > 0; i++) await Bun.sleep(50);
+        expect(running()).toEqual([]);
+      } finally {
+        await client.close();
+      }
+    }
   });
 });
 

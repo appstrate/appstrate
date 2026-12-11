@@ -12,7 +12,7 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as os from "node:os";
-import { bundleMemberDir, prepareBundleForPi } from "../src/bundle-extensions.ts";
+import { prepareBundleForPi } from "../src/bundle-extensions.ts";
 import { makeBundlePackage, makeTestBundle } from "./helpers.ts";
 
 let workspace: string;
@@ -95,16 +95,14 @@ describe("prepareBundleForPi — integrations/ install", () => {
   });
 
   it("creates the member directory of an integration whose only file is its manifest", async () => {
-    // The entrypoint's post-check reports a member whose `bundleMemberDir` is
-    // absent as not materialised; a manifest-only member still gets its dir.
+    // A manifest-only member still gets its dir.
     const root = makeBundlePackage("@acme/agent", "1.0.0", "agent");
     const integration = makeIntegration("@acme/bare", {});
     await prepareBundleForPi(makeTestBundle(root, [integration]), { workspaceDir: workspace });
 
-    const dir = bundleMemberDir(workspace, integration.identity, integration);
-    expect(dir).toBe(path.join(workspace, ".pi", "integrations", "@acme", "bare"));
-    expect(await exists(dir!)).toBe(true);
-    expect(await fs.readdir(dir!)).toEqual([]);
+    const dir = path.join(workspace, ".pi", "integrations", "@acme", "bare");
+    expect(await exists(dir)).toBe(true);
+    expect(await fs.readdir(dir)).toEqual([]);
   });
 
   it("writes the integration docs but none of the connection data its manifest carries", async () => {
@@ -201,24 +199,6 @@ describe("prepareBundleForPi — integrations/ install", () => {
     expect(await exists(path.join(workspace, ".pi", "integrations", "@acme", "writing"))).toBe(
       false,
     );
-  });
-});
-
-describe("bundleMemberDir", () => {
-  it("maps skill and integration members, and nothing else", () => {
-    const skill = makeBundlePackage("@acme/s", "1.0.0", "skill");
-    const integration = makeIntegration("@acme/i", {});
-    const agent = makeBundlePackage("@acme/a", "1.0.0", "agent");
-    const inherited = makeBundlePackage("@acme/c", "1.0.0", "skill", {}, { type: "constructor" });
-
-    expect(bundleMemberDir("/ws", skill.identity, skill)).toBe(
-      path.join("/ws", ".pi", "skills", "@acme", "s"),
-    );
-    expect(bundleMemberDir("/ws", integration.identity, integration)).toBe(
-      path.join("/ws", ".pi", "integrations", "@acme", "i"),
-    );
-    expect(bundleMemberDir("/ws", agent.identity, agent)).toBeNull();
-    expect(bundleMemberDir("/ws", inherited.identity, inherited)).toBeNull();
   });
 });
 

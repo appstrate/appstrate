@@ -14,7 +14,11 @@ import type { RunModelFallback } from "../../lib/run-model-fallback";
 import { packageDetailPath } from "../../lib/package-paths";
 import { agentSettingsHref, integrationSettingsHref } from "../../lib/settings-section-href";
 import { HealthAction, HealthCard, HealthCardItem } from "../health-card";
-import { artifactFailureCodeKey, partialArtifactFailures } from "../run-artifacts";
+import {
+  artifactFailureCodeKey,
+  isWholeOutputsFailure,
+  partialArtifactFailures,
+} from "../run-artifacts";
 import { MetaBadge } from "../status-badge";
 import {
   isRunDegraded,
@@ -244,7 +248,13 @@ export function RunWarnings({
           {lost.map((file) => (
             <HealthCardItem
               key={file.name}
-              title={<span className="font-mono text-xs break-all">{file.name}</span>}
+              title={
+                isWholeOutputsFailure(file.name) ? (
+                  t("run.artifacts.outputsFolder")
+                ) : (
+                  <span className="font-mono text-xs break-all">{file.name}</span>
+                )
+              }
               description={t(artifactFailureCodeKey(file.code))}
               actions={null}
             />

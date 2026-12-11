@@ -17,10 +17,8 @@ import { createTestContext } from "../../helpers/auth.ts";
 import { db } from "@appstrate/db/client";
 import { uploads } from "@appstrate/db/schema";
 import { parseRequestInput } from "../../../src/services/input-parser.ts";
-import {
-  downloadRunFileStream,
-  downloadRunFilesManifest,
-} from "../../../src/services/run-workspace-storage.ts";
+import { downloadRunFileStream } from "../../../src/services/run-workspace-storage.ts";
+import { readRunFilesManifest } from "../../helpers/files.ts";
 import { uploadFile as storagePut } from "@appstrate/db/storage";
 import { ApiError } from "../../../src/lib/errors.ts";
 import type { JSONSchemaObject } from "@appstrate/core/form";
@@ -115,7 +113,7 @@ describe("parseRequestInput — inline data: URIs", () => {
 
     // Bytes landed in the run workspace + manifest enumerates the file.
     expect(await readDoc(runId, "doc.txt")).toEqual(new Uint8Array(TEXT_BYTES));
-    const manifest = await downloadRunFilesManifest(runId);
+    const manifest = await readRunFilesManifest(runId);
     expect(manifest?.files).toEqual([
       { name: "doc.txt", workspace_name: "doc.txt", size: TEXT_BYTES.length },
     ]);
@@ -169,7 +167,7 @@ describe("parseRequestInput — inline data: URIs", () => {
     expect((thrown as ApiError).message).toContain("doc");
 
     // Nothing materialized.
-    expect(await downloadRunFilesManifest(runId)).toBeNull();
+    expect(await readRunFilesManifest(runId)).toBeNull();
   });
 
   it("mixes staged uploads and inline files in one array field", async () => {
@@ -222,7 +220,7 @@ describe("parseRequestInput — inline data: URIs", () => {
     // Both files in the workspace + manifest.
     expect(await readDoc(runId, "file.pdf")).toEqual(new Uint8Array(PDF_BYTES));
     expect(await readDoc(runId, "docs-1.pdf")).toEqual(new Uint8Array(PDF_BYTES));
-    const manifest = await downloadRunFilesManifest(runId);
+    const manifest = await readRunFilesManifest(runId);
     expect(manifest?.files).toEqual([
       { name: "file.pdf", workspace_name: "file.pdf", size: PDF_BYTES.length },
       { name: "docs-1.pdf", workspace_name: "docs-1.pdf", size: PDF_BYTES.length },

@@ -112,10 +112,12 @@ export interface PlatformPromptOptions {
    */
   workspaceTmpfsSizePercent?: number;
   /**
-   * The run executes inside the agent runtime image. Surfaces the tools the
-   * image bakes (the `- **Python**` and `- **PDF tools**` bullets). Omit
-   * where the agent runs on a host (a process backend, `appstrate run`): the
-   * bullets then render nothing rather than naming tools that may be absent.
+   * The run's tools execute in the `pi` runner image
+   * (`sandbox/runners/pi`, tools installed by its `agent-tools.sh`).
+   * Surfaces what that image bakes (the `- **Python**`, `- **PDF tools**`
+   * and `- **Shell tools**` bullets). Omit elsewhere (`appstrate run`, a
+   * runner in another image): the bullets then render nothing rather than
+   * naming tools that may be absent.
    */
   runsInAgentImage?: boolean;
   /**
@@ -174,6 +176,19 @@ export interface PlatformPromptOptions {
     readTool: string;
     skills: ReadonlyArray<BundleSkill>;
   };
+
+  /**
+   * The run's workspace is a sandbox the loop reaches through its tools, not the
+   * directory it runs in. The prompt then names no container of the loop's own,
+   * lists the skills itself (no runner announces them) at their path in the
+   * workspace, has every file (skill, integration doc, input file) read with
+   * `readTool`, and gives every path relative to the workspace root. Exclusive
+   * with {@link noSandbox}.
+   */
+  sandbox?: {
+    readTool: string;
+    skills: ReadonlyArray<BundleSkill>;
+  };
 }
 
 // The context-free-filename vocabulary lives in `@appstrate/core/naming`: three
@@ -207,8 +222,13 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
   // --- System identity & environment ---
   sections.push("## System\n");
   sections.push(`You are an AI agent running on the ${platformName} platform.`);
+  if (opts.noSandbox && opts.sandbox) {
+    throw new Error("renderPlatformPrompt: `noSandbox` and `sandbox` are exclusive");
+  }
   if (opts.noSandbox) {
     renderNoSandboxEnvironment(sections, opts);
+  } else if (opts.sandbox) {
+    renderRemoteSandboxEnvironment(sections, opts);
   } else {
     renderSandboxEnvironment(sections, opts);
   }
@@ -268,15 +288,19 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
   // `{ns}__*`, and `<location>` discloses the integration's
   // `INTEGRATION.md` for the agent to read on demand.
   // Without a sandbox no runner announces the skills, so the prompt does, in Pi's own shape.
-  if (opts.noSandbox && opts.noSandbox.skills.length > 0) {
+  // Nor does it when the workspace is a sandbox the loop reaches through its tools.
+  const listedSkills = opts.noSandbox ?? opts.sandbox;
+  if (listedSkills && listedSkills.skills.length > 0) {
     sections.push("### Skills");
     sections.push(
       "The following skills provide specialized instructions for specific tasks. When a task matches a skill's description, " +
-        `read its \`<location>\` with the ${inlineCode(opts.noSandbox.readTool)} tool before acting. ` +
-        "The skill's other files are read the same way: replace `SKILL.md` in that URI with the file's path relative to the skill.\n",
+        `read its \`<location>\` with the ${inlineCode(listedSkills.readTool)} tool before acting. ` +
+        (opts.noSandbox
+          ? "The skill's other files are read the same way: replace `SKILL.md` in that URI with the file's path relative to the skill.\n"
+          : "The skill's other files sit beside it, in the same directory of your workspace (paths are relative to the workspace root).\n"),
     );
     sections.push("<available_skills>");
-    for (const skill of opts.noSandbox.skills) {
+    for (const skill of listedSkills.skills) {
       sections.push("  <skill>");
       sections.push(`    <name>${escapeXml(skill.name)}</name>`);
       if (skill.description) {
@@ -296,7 +320,9 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
     sections.push(
       opts.noSandbox
         ? `When an integration lists a \`<location>\`, read it with the ${inlineCode(opts.noSandbox.readTool)} tool before your first call to that integration's tools.\n`
-        : "When an integration lists a `<location>`, read that file with your file-read tool before your first call to that integration's tools. The path is relative to your working directory.\n",
+        : opts.sandbox
+          ? `When an integration lists a \`<location>\`, read that file with the ${inlineCode(opts.sandbox.readTool)} tool before your first call to that integration's tools. The path is relative to the workspace root.\n`
+          : "When an integration lists a `<location>`, read that file with your file-read tool before your first call to that integration's tools. The path is relative to your working directory.\n",
     );
     sections.push("<available_integrations>");
     for (const integ of opts.integrations) {
@@ -367,7 +393,9 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
     sections.push(
       opts.noSandbox
         ? `The following files came with the run; read one with the ${inlineCode(opts.noSandbox.readTool)} tool, by its URI:\n`
-        : "The following files are available on the local filesystem:\n",
+        : opts.sandbox
+          ? "The following files are in your workspace:\n"
+          : "The following files are available on the local filesystem:\n",
     );
     for (const file of opts.uploads) {
       const where = file.unreadable ? "not readable without a sandbox" : `→ \`${file.path}\``;
@@ -378,7 +406,9 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
     sections.push(
       opts.noSandbox
         ? ""
-        : "\nRead the files directly from the filesystem (paths are relative to cwd).\n",
+        : opts.sandbox
+          ? `\nRead them with the ${inlineCode(opts.sandbox.readTool)} tool (paths are relative to the workspace root).\n`
+          : "\nRead the files directly from the filesystem (paths are relative to cwd).\n",
     );
   }
 
@@ -522,6 +552,69 @@ function renderSandboxEnvironment(sections: string[], opts: PlatformPromptOption
       "Any files you create, modifications you make, or data you store on the filesystem will be permanently lost. " +
       "Do NOT rely on the filesystem for persistence.",
   );
+  // Workspace bullet — only mention `./files/` when uploads are actually
+  // wired. Surfacing it unconditionally caused agents with no file fields to
+  // burn tokens listing an empty directory and hypothesising about missing
+  // attachments. The matching `## Files` section below is also gated on
+  // `opts.uploads`, so the two stay consistent.
+  const hasUploads = (opts.uploads?.length ?? 0) > 0;
+  renderMachineBullets(
+    sections,
+    opts,
+    CONTAINER_MACHINE,
+    "- **Workspace**: Your current working directory is the agent workspace. " +
+      (hasUploads
+        ? "Input files are available under `./files/` (relative to cwd) and listed in the `## Files` section below. "
+        : "") +
+      "You may use the filesystem for temporary processing during this run only.",
+  );
+  sections.push("");
+}
+
+/** How the machine bullets name the machine the run's tools act on. */
+interface MachineWording {
+  /** Owner of a hard RAM/CPU limit: `container`, `sandbox`. */
+  limitsOf: string;
+  /** The allocation a sizing budget is for: `agent`, `sandbox`. */
+  sizingOf: string;
+  /** What shares guest RAM with the writable root, after "shared with". */
+  guestRamSharedWith: string;
+  /** What the microVM adds or shares capacity for, beside the run's own work. */
+  microVmAlsoRuns: string;
+  /** The work the sizing budget bounds. */
+  sizedWork: string;
+}
+
+/** A loop running beside its workspace: the loop and its tools share one machine. */
+const CONTAINER_MACHINE: MachineWording = {
+  limitsOf: "container",
+  sizingOf: "agent",
+  guestRamSharedWith: "the agent, system, and sidecar",
+  microVmAlsoRuns: "the system and sidecar",
+  sizedWork: "agent work",
+};
+
+/** A sandbox the loop reaches through its tools: only the tools' work runs in it. */
+const SANDBOX_MACHINE: MachineWording = {
+  limitsOf: "sandbox",
+  sizingOf: "sandbox",
+  guestRamSharedWith: "everything running in the sandbox",
+  microVmAlsoRuns: "the system",
+  sizedWork: "your work",
+};
+
+/**
+ * The facts of the machine the run's tools act on, shared by the container
+ * and the sandbox forms: network, the tools the runtime image bakes, the
+ * timeout, the workspace (`workspaceBullet`), its disk cap and the compute
+ * allocation. Each line renders only from the option that states it.
+ */
+function renderMachineBullets(
+  sections: string[],
+  opts: PlatformPromptOptions,
+  machine: MachineWording,
+  workspaceBullet: string,
+): void {
   sections.push(
     "- **Network access**: Outbound HTTP/HTTPS is available. " +
       "Use `curl`, `fetch`, or any HTTP client to call public APIs and websites directly.",
@@ -551,19 +644,7 @@ function renderSandboxEnvironment(sections: string[], opts: PlatformPromptOption
         "Work efficiently and output your result promptly.",
     );
   }
-  // Workspace bullet — only mention `./files/` when uploads are actually
-  // wired. Surfacing it unconditionally caused agents with no file fields to
-  // burn tokens listing an empty directory and hypothesising about missing
-  // attachments. The matching `## Files` section below is also gated on
-  // `opts.uploads`, so the two stay consistent.
-  const hasUploads = (opts.uploads?.length ?? 0) > 0;
-  sections.push(
-    "- **Workspace**: Your current working directory is the agent workspace. " +
-      (hasUploads
-        ? "Input files are available under `./files/` (relative to cwd) and listed in the `## Files` section below. "
-        : "") +
-      "You may use the filesystem for temporary processing during this run only.",
-  );
+  sections.push(workspaceBullet);
   // Disk bullet. The workspace bullet above invites filesystem
   // use; without the cap next to it, a dependency install can die with ENOSPC
   // mid-run. MB takes precedence if a caller accidentally supplies both
@@ -577,28 +658,51 @@ function renderSandboxEnvironment(sections: string[], opts: PlatformPromptOption
   } else if (opts.workspaceTmpfsSizePercent) {
     sections.push(
       `- **Disk**: the writable root, including the workspace, is a RAM-backed tmpfs capped at ${opts.workspaceTmpfsSizePercent}% of guest RAM. ` +
-        "All writes consume guest RAM shared with the agent, system, and sidecar. " +
+        `All writes consume guest RAM shared with ${machine.guestRamSharedWith}. ` +
         "Keep installations, clones, and verification artifacts lean; " +
         "write user deliverables under `./outputs/`.",
     );
   }
   if (opts.agentResources?.semantics === "limits") {
     sections.push(
-      `- **Compute**: hard container limits: ${opts.agentResources.memoryMb} MiB RAM and ` +
+      `- **Compute**: hard ${machine.limitsOf} limits: ${opts.agentResources.memoryMb} MiB RAM and ` +
         `${opts.agentResources.cpu} vCPU quota. ` +
         (opts.workspaceTmpfsSizeMb
-          ? "The RAM-backed workspace counts toward this container RAM limit. "
+          ? `The RAM-backed workspace counts toward this ${machine.limitsOf} RAM limit. `
           : "") +
         "Exceeding the memory limit can kill a process " +
         "(often exit 137); fit installations and verification work within this budget.",
     );
   } else if (opts.agentResources?.semantics === "sizing") {
     sections.push(
-      `- **Compute**: agent sizing budget: ${opts.agentResources.memoryMb} MiB RAM and ` +
-        `${opts.agentResources.cpu} vCPU. The microVM adds or shares capacity for the system ` +
-        "and sidecar, so the total visible capacity may be higher; keep agent work within this budget.",
+      `- **Compute**: ${machine.sizingOf} sizing budget: ${opts.agentResources.memoryMb} MiB RAM and ` +
+        `${opts.agentResources.cpu} vCPU. The microVM adds or shares capacity for ${machine.microVmAlsoRuns}, ` +
+        `so the total visible capacity may be higher; keep ${machine.sizedWork} within this budget.`,
     );
   }
+}
+
+/**
+ * The `## System` lines after the identity, for a run whose workspace is a
+ * sandbox reached through its tools: what the workspace is and how paths name
+ * it, then the facts of the sandbox's machine ({@link renderMachineBullets}).
+ */
+function renderRemoteSandboxEnvironment(sections: string[], opts: PlatformPromptOptions): void {
+  sections.push(
+    "You execute a specific task in an isolated, ephemeral workspace that you reach through your tools.\n",
+  );
+  sections.push("### Environment");
+  const hasUploads = (opts.uploads?.length ?? 0) > 0;
+  renderMachineBullets(
+    sections,
+    opts,
+    SANDBOX_MACHINE,
+    "- **Workspace**: your file and terminal tools act on the run's workspace; every path is relative to its root. " +
+      (hasUploads
+        ? "Input files are available under `files/` and listed in the `## Files` section below. "
+        : "") +
+      "The workspace is destroyed when your run ends: do NOT rely on it for persistence.",
+  );
   sections.push("");
 }
 

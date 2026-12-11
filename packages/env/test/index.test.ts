@@ -17,8 +17,8 @@ const TRACKED = [
   "AUTH_DISABLE_ORG_CREATION",
   "TRUST_PROXY",
   "USERCONTENT_URL",
-  "PI_IMAGE",
   "SIDECAR_IMAGE",
+  "RUNNER_IMAGE_PI",
   "APP_VERSION",
   "FILE_MAX_BYTES",
   "FILE_RETENTION_DAYS",
@@ -26,7 +26,7 @@ const TRACKED = [
   "WORKSPACE_MAX_FILES_BYTES",
   "EGRESS_ALLOW_INTERNAL_HOSTS",
   "MODULES",
-  "RUN_ADAPTER",
+  "SANDBOX_ADAPTER",
   "MODEL_RETRY_ENABLED",
   "MODEL_COMPACTION_ENABLED",
   "TOOL_RESULT_BYTE_LIMIT",
@@ -61,9 +61,21 @@ function setBaseEnv(): void {
   delete process.env.APP_URL;
   delete process.env.BETTER_AUTH_SECRETS;
   delete process.env.USERCONTENT_URL;
-  delete process.env.PI_IMAGE;
   delete process.env.SIDECAR_IMAGE;
+  delete process.env.RUNNER_IMAGE_PI;
   delete process.env.APP_VERSION;
+}
+
+/** The variable names `getEnv()` reports issues on, in order; `[]` when it does not throw. */
+function issuePaths(): string[] {
+  try {
+    getEnv();
+  } catch (err) {
+    return [...String((err as Error).message).matchAll(/^\s*- ([A-Z_]+):/gm)].map(
+      (m) => m[1] as string,
+    );
+  }
+  return [];
 }
 
 describe("BETTER_AUTH_SECRETS keyring (Better Auth's `<version>:<secret>` CSV)", () => {
@@ -588,7 +600,7 @@ describe("USERCONTENT_URL must be a genuinely separate preview origin", () => {
 // question about `getEnv()`, and the two configurations below — the
 // health-container e2e job and the alias tag families `release.yml` publishes —
 // were both aborting boot while every case on the pure function passed.
-describe("APP_VERSION / PI_IMAGE / SIDECAR_IMAGE are a version contract", () => {
+describe("APP_VERSION / SIDECAR_IMAGE / RUNNER_IMAGE_PI are a version contract", () => {
   let s: Snap;
 
   beforeEach(() => {
@@ -603,40 +615,32 @@ describe("APP_VERSION / PI_IMAGE / SIDECAR_IMAGE are a version contract", () => 
   });
 
   it("all three unset is valid — the defaults are the matching dev triple", () => {
-    expect(getEnv().PI_IMAGE).toBe("appstrate-pi:latest");
     expect(getEnv().SIDECAR_IMAGE).toBe("appstrate-sidecar:latest");
+    expect(getEnv().RUNNER_IMAGE_PI).toBe("appstrate-mcp-runner-pi:latest");
   });
 
   it("aborts boot when the runtime pair is one release behind the platform", () => {
     process.env.APP_VERSION = "v1.0.0-beta.52";
-    process.env.PI_IMAGE = "ghcr.io/appstrate/appstrate-pi:1.0.0-beta.51";
     process.env.SIDECAR_IMAGE = "ghcr.io/appstrate/appstrate-sidecar:1.0.0-beta.51";
+    process.env.RUNNER_IMAGE_PI = "ghcr.io/appstrate/appstrate-mcp-runner-pi:1.0.0-beta.51";
     expect(() => getEnv()).toThrow(/platform build 1\.0\.0-beta\.52.*Out of step: the platform/s);
   });
 
-  it("anchors the platform-outlier issue on a variable the operator can set", () => {
-    // `oddOneOut` has three values. In this trio the two images agree with each
-    // other and disagree with the platform, so `oddOneOut === "platform"` and
-    // BOTH images have to move. The path used to be a two-way ternary that sent
-    // this case to SIDECAR_IMAGE — the one variable the message says is not
-    // individually at fault — and nothing asserted the path, so it went unseen.
+  it("aborts boot when the runner alone is behind, and anchors the issue on it", () => {
     process.env.APP_VERSION = "v1.0.0-beta.52";
-    process.env.PI_IMAGE = "ghcr.io/appstrate/appstrate-pi:1.0.0-beta.51";
-    process.env.SIDECAR_IMAGE = "ghcr.io/appstrate/appstrate-sidecar:1.0.0-beta.51";
+    process.env.SIDECAR_IMAGE = "ghcr.io/appstrate/appstrate-sidecar:1.0.0-beta.52";
+    process.env.RUNNER_IMAGE_PI = "ghcr.io/appstrate/appstrate-mcp-runner-pi:1.0.0-beta.40";
+    expect(issuePaths()).toEqual(["RUNNER_IMAGE_PI"]);
+  });
 
-    // Match the PATH prefix only. The message body legitimately names all three
-    // variables, so asserting over the whole line proves nothing.
-    let paths: string[] = [];
-    try {
-      getEnv();
-    } catch (err) {
-      paths = [...String((err as Error).message).matchAll(/^\s*- ([A-Z_]+):/gm)].map(
-        (m) => m[1] as string,
-      );
-    }
-    expect(paths, "no issue path parsed — the error format changed").not.toEqual([]);
-    expect(paths).toContain("PI_IMAGE");
-    expect(paths).not.toContain("SIDECAR_IMAGE");
+  it("anchors the platform-outlier issue on a variable the operator can set", () => {
+    // In this trio the two images agree with each other and disagree with the
+    // platform, so BOTH images have to move; `APP_VERSION` is baked into the
+    // image and cannot be set, so the issue names SIDECAR_IMAGE.
+    process.env.APP_VERSION = "v1.0.0-beta.52";
+    process.env.SIDECAR_IMAGE = "ghcr.io/appstrate/appstrate-sidecar:1.0.0-beta.51";
+    process.env.RUNNER_IMAGE_PI = "ghcr.io/appstrate/appstrate-mcp-runner-pi:1.0.0-beta.51";
+    expect(issuePaths()).toEqual(["SIDECAR_IMAGE"]);
   });
 
   it("boots the health-container e2e trio (APP_VERSION=health-container-e2e, images :local)", () => {
@@ -644,9 +648,9 @@ describe("APP_VERSION / PI_IMAGE / SIDECAR_IMAGE are a version contract", () => 
     // verbatim. This is a CI job: if it cannot get past getEnv(), the container
     // never reaches its own healthcheck.
     process.env.APP_VERSION = "health-container-e2e";
-    process.env.PI_IMAGE = "appstrate-health-e2e:local";
     process.env.SIDECAR_IMAGE = "appstrate-health-e2e:local";
-    expect(getEnv().PI_IMAGE).toBe("appstrate-health-e2e:local");
+    process.env.RUNNER_IMAGE_PI = "appstrate-health-e2e:local";
+    expect(getEnv().RUNNER_IMAGE_PI).toBe("appstrate-health-e2e:local");
   });
 
   for (const tag of ["latest", "1.0", "sha-abc1234"]) {
@@ -657,23 +661,58 @@ describe("APP_VERSION / PI_IMAGE / SIDECAR_IMAGE are a version contract", () => 
       // platform's APP_VERSION is a git ref name and can only ever equal a
       // `{{version}}` tag, so these trios are coherent.
       process.env.APP_VERSION = "v1.0.0-beta.51";
-      process.env.PI_IMAGE = `ghcr.io/appstrate/appstrate-pi:${tag}`;
       process.env.SIDECAR_IMAGE = `ghcr.io/appstrate/appstrate-sidecar:${tag}`;
+      process.env.RUNNER_IMAGE_PI = `ghcr.io/appstrate/appstrate-mcp-runner-pi:${tag}`;
       expect(getEnv().SIDECAR_IMAGE).toBe(`ghcr.io/appstrate/appstrate-sidecar:${tag}`);
     });
   }
 
   it("still aborts boot when the two runtime refs sit in different tag families", () => {
     process.env.APP_VERSION = "v1.0.0-beta.51";
-    process.env.PI_IMAGE = "ghcr.io/appstrate/appstrate-pi:latest";
     process.env.SIDECAR_IMAGE = "ghcr.io/appstrate/appstrate-sidecar:1.0.0-beta.51";
+    process.env.RUNNER_IMAGE_PI = "ghcr.io/appstrate/appstrate-mcp-runner-pi:latest";
     expect(() => getEnv()).toThrow(
-      /PI_IMAGE tag latest.*Out of step: PI_IMAGE and SIDECAR_IMAGE, which disagree with each other/s,
+      /RUNNER_IMAGE_PI tag latest.*Out of step: SIDECAR_IMAGE and RUNNER_IMAGE_PI, which disagree with each other/s,
     );
+  });
+
+  it("treats an empty runner value (a bare key in compose) as unset", () => {
+    process.env.RUNNER_IMAGE_PI = "";
+    expect(getEnv().RUNNER_IMAGE_PI).toBe("appstrate-mcp-runner-pi:latest");
   });
 });
 
-describe("agent-container knobs and signature policy defaults", () => {
+describe("SANDBOX_ADAPTER", () => {
+  let s: Snap;
+
+  beforeEach(() => {
+    s = snap();
+    setBaseEnv();
+    delete process.env.SANDBOX_ADAPTER;
+    _resetCacheForTesting();
+  });
+
+  afterEach(() => {
+    restore(s);
+    _resetCacheForTesting();
+  });
+
+  it("has no default: absent means no sandbox backend", () => {
+    expect(getEnv().SANDBOX_ADAPTER).toBeUndefined();
+  });
+
+  it("reads an empty value (a bare key in compose) as absent", () => {
+    process.env.SANDBOX_ADAPTER = "";
+    expect(getEnv().SANDBOX_ADAPTER).toBeUndefined();
+  });
+
+  it("keeps any id verbatim: the registry, not the schema, knows the ids", () => {
+    process.env.SANDBOX_ADAPTER = "firecracker";
+    expect(getEnv().SANDBOX_ADAPTER).toBe("firecracker");
+  });
+});
+
+describe("run-loop knobs and signature policy defaults", () => {
   let s: Snap;
 
   beforeEach(() => {

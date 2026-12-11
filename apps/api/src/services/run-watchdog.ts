@@ -24,10 +24,16 @@
  *      because provisioning (image pull, boundary create, container boot)
  *      legitimately takes tens of seconds and no runner exists yet to beat.
  *
- * During phase 1 the platform attests liveness on the runner's behalf
- * (`services/run-boot-heartbeat.ts`), so predicate (1) alone would never
- * fire while provisioning is genuinely in progress — and predicate (2) is
- * what stops that attestation from becoming unfalsifiable. Same split as
+ * A loop this platform hosts is beaten for by the platform in two stretches.
+ * While it waits in the run gate's queue, the gate beats for it and holds its
+ * boot deadline past the gate's own bound (`services/run-loop/run-gate.ts`);
+ * at the grant the gate re-bases its heartbeat and its boot deadline. From
+ * the moment its run flips to `running` and its event sink opens, the loop's
+ * own pump beats (`startRunHeartbeat`, `services/run-heartbeat.ts`) through its
+ * sandbox start, its turns and its `outputs/` sweep, and stops just before its
+ * terminal is written. So predicate (1) does not fire while it waits, starts
+ * or publishes — and predicate (2) is what stops that attestation from
+ * becoming unfalsifiable when no event ever comes. Same split as
  * Kubernetes `startupProbe` (generous, gates the rest) vs `livenessProbe`
  * (aggressive, owns steady state). Each predicate finalises with its own
  * error message, so the run detail says what actually happened instead of
@@ -200,10 +206,8 @@ async function collectCandidates(config: RunWatchdogConfig): Promise<WatchdogCan
   const now = new Date();
   const cutoff = new Date(now.getTime() - config.stallThresholdSeconds * 1000);
 
-  // Both predicates in ONE scan: a run can only ever match one of them in
-  // practice (the boot pump keeps `last_heartbeat_at` fresh exactly while
-  // `last_event_sequence = 0`), but `stall` wins the classification if both
-  // somehow hold — a row that has been silent past the stall threshold AND
+  // Both predicates in ONE scan. `stall` wins the classification when both
+  // hold — a row that has been silent past the stall threshold AND
   // blew its deadline is, from the operator's point of view, a run whose
   // runner went quiet. Each predicate is served by its own partial index.
   const where = and(
@@ -262,6 +266,25 @@ async function collectCandidates(config: RunWatchdogConfig): Promise<WatchdogCan
   });
 }
 
+/**
+ * What stalled, in the run's error: a platform run's loop runs in a platform process (its
+ * sandbox, if any, beside it), a remote run's runner on the caller's machine.
+ */
+function stalledRunMessage(
+  candidate: Pick<WatchdogCandidate, "reason" | "bootBudgetSeconds">,
+  stallThresholdSeconds: number,
+  runOrigin: string,
+): string {
+  if (runOrigin === "platform") {
+    return candidate.reason === "boot-deadline"
+      ? `Run never started executing — the run's loop posted no event within its ${candidate.bootBudgetSeconds}s provisioning budget. The platform did not get a run slot or the run's sandbox did not start in time.`
+      : `The run's loop stopped reporting — no heartbeat for ${stallThresholdSeconds}s. The platform process running it may have stopped or hung; its sandbox, if it had one, was stopped.`;
+  }
+  return candidate.reason === "boot-deadline"
+    ? `Run never started executing — the runner posted no event within its ${candidate.bootBudgetSeconds}s provisioning budget.`
+    : `Runner stopped reporting — no heartbeat for ${stallThresholdSeconds}s. The runner process may have crashed or lost network connectivity.`;
+}
+
 async function finalizeStalledRun(
   candidate: WatchdogCandidate,
   stallThresholdSeconds: number,
@@ -277,12 +300,7 @@ async function finalizeStalledRun(
   const result: TerminalRunResult = {
     ...emptyRunResult(),
     status: "failed",
-    error: {
-      message:
-        candidate.reason === "boot-deadline"
-          ? `Run never started executing — the runner posted no event within its ${candidate.bootBudgetSeconds}s provisioning budget. The runtime image pull, container boot, or sandbox provisioning did not finish in time.`
-          : `Runner stopped reporting — no heartbeat for ${stallThresholdSeconds}s. The runner process may have crashed or lost network connectivity.`,
-    },
+    error: { message: stalledRunMessage(candidate, stallThresholdSeconds, run.runOrigin) },
   };
 
   // Abort first, as the cancel route does: the launcher's signal is how it

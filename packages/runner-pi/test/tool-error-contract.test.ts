@@ -3,9 +3,6 @@
 /**
  * `piToolResultOrThrow`, the adapter half of the tool-error contract: Pi
  * ignores an `isError` returned from `execute`, so a failed result is thrown.
- * The contract against the real Pi loop, through the production forwarder of
- * the sidecar's tools, lives beside that forwarder
- * (`runtime-pi/test/mcp-tool-error-contract.test.ts`).
  */
 
 import { describe, it, expect } from "bun:test";

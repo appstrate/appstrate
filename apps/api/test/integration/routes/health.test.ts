@@ -16,7 +16,7 @@ describe("GET /health", () => {
     const res = await app.request("/health");
     expect(res.status).toBe(200);
     const body = (await res.json()) as any;
-    // getTestApp() deliberately skips boot, so the agents orchestrator was
+    // getTestApp() deliberately skips boot, so the agent runtime was
     // never initialized and the real handler must report that degradation.
     expect(body.status).toBe("degraded");
     expect(body.checks.agents.status).toBe("degraded");

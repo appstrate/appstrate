@@ -1,48 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * P4 — connect-run launcher (the production ConnectToolExecutor) unit tests.
- *
- * Drives `createConnectRunExecutor` against a MOCK RunOrchestrator (no
- * Docker, no real sidecar). Asserts:
- *   - the spec it hands `createSidecar` carries CONNECT_LOGIN_JSON-worthy data
- *     (connectLoginSpec + integrations) with the right connectLogin block;
- *   - it parses the `APPSTRATE_CONNECT_RESULT:` sentinel into a CredentialBundle;
- *   - it throws on the `APPSTRATE_CONNECT_ERROR:` sentinel and on timeout, and
- *     that each failure is typed by AUDIENCE: a login-tool rejection becomes a
- *     caller-visible `ApiError` (400) carrying the tool's diagnostic, a timeout a
- *     504, an unsupported backend a generic 503 — while every sidecar-internal
- *     fault stays a plain Error the routes collapse into an opaque 500;
- *   - it tears down (removeWorkload + removeIsolationBoundary) in `finally`,
- *     even on error.
+ * The connect-run launcher (the production ConnectToolExecutor), driven against a fake sandbox
+ * backend whose sidecar answers `GET /connect/result` (no Docker). Asserts:
+ *   - the sandbox it starts carries the connect-mode spec (connectLoginSpec + integrations), a
+ *     32-byte result key, the sidecar token, no workspace and a bounded lifetime;
+ *   - it reads the sealed result once into a CredentialBundle, behind the sidecar token;
+ *   - each failure is typed by AUDIENCE: a login-tool rejection becomes a caller-visible
+ *     `ApiError` (400) carrying the tool's diagnostic, a timeout a 504, an instance with no
+ *     sandbox backend `409 sandbox_backend_missing` — while every sidecar-internal fault stays a
+ *     plain Error the routes collapse into an opaque 500;
+ *   - it stops the sandbox by id in `finally`, even on error.
  */
 
-import { describe, it, expect, beforeAll, afterEach, spyOn } from "bun:test";
+import { describe, it, expect, beforeAll, afterEach } from "bun:test";
 import { createCipheriv, randomBytes } from "node:crypto";
 import { ApiError } from "../../../src/lib/errors.ts";
-import { logger } from "../../../src/lib/logger.ts";
-import { _resetCacheForTesting } from "@appstrate/env";
-import {
-  registerOrchestrator,
-  _resetOrchestratorRegistryForTesting,
-} from "../../../src/services/orchestrator/registry.ts";
-import type {
-  RunOrchestrator,
-  IsolationBoundary,
-  WorkloadHandle,
-  SidecarLaunchSpec,
-} from "@appstrate/core/platform-types";
+import type { SidecarConnectResult } from "@appstrate/core/sidecar-types";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import { toCredentialStringMap } from "@appstrate/connect/integration-credentials";
 import {
   _resetRunCapacityReadyForTesting,
   markRunCapacityReady,
 } from "../../../src/services/orchestrator/agent-runtime-readiness.ts";
+import { _setSandboxBackendForTesting } from "../../../src/services/orchestrator/sandbox-backends.ts";
 import {
   createConnectRunExecutor,
   buildConnectLoginSpec,
-  parseConnectResult,
+  readConnectResult,
 } from "../../../src/services/connect/connect-run-launcher.ts";
+import {
+  SandboxAnswerError,
+  SandboxRedirectError,
+  SIDECAR_CONNECT_RESULT_MAX_BYTES,
+  SidecarTokenRejectedError,
+} from "../../../src/services/run-loop/sandbox-session.ts";
 import type { ConnectToolExecution } from "../../../src/services/connect/orchestrated-strategy.ts";
 import {
   readConnectRunGrant,
@@ -53,6 +45,7 @@ import {
   httpHeaderDelivery,
   connectToolBlock,
 } from "../../helpers/integration-manifests.ts";
+import { startFakeSandbox, type FakeSandboxOptions } from "../../helpers/fake-sandbox.ts";
 
 beforeAll(() => {
   process.env.RUN_TOKEN_SECRET = process.env.RUN_TOKEN_SECRET ?? "connect-run-test-secret";
@@ -84,12 +77,10 @@ const MANIFEST: IntegrationManifest = localIntegrationManifest({
 const BUNDLE_VERSION = "1.4.2";
 
 /**
- * Mirror of the sidecar's result-channel encryption
- * (`runtime-pi/sidecar/server.ts`): AES-256-GCM, wire =
- * base64(iv‖authTag‖ciphertext). Lets the tests build the ciphertext the
- * launcher's `parseConnectResult` decrypts.
+ * The sidecar's result-channel sealing: AES-256-GCM, wire = base64(iv‖authTag‖ciphertext). Lets
+ * the tests build the payload the launcher's `readConnectResult` opens.
  */
-function encryptConnectResult(bundle: unknown, key: Buffer): string {
+function sealConnectResult(bundle: unknown, key: Buffer): string {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
   const ciphertext = Buffer.concat([cipher.update(JSON.stringify(bundle), "utf8"), cipher.final()]);
@@ -109,116 +100,6 @@ function execution(): ConnectToolExecution {
     inputs: { email: "a@b.c", password: "pw" },
     inputFields: ["email", "password"],
   };
-}
-
-interface MockCalls {
-  createdBoundaries: string[];
-  sidecarSpecs: SidecarLaunchSpec[];
-  started: number;
-  removedWorkloads: number;
-  removedBoundaries: number;
-  /**
-   * The authorization grant as READ FROM THE REAL STORE at the moment
-   * `createSidecar` was called — i.e. the earliest point the sidecar could
-   * make its first `/internal/*` call. A `null` here means the connect run
-   * would boot unauthorised.
-   */
-  grantAtSidecar: (ConnectRunGrant | null)[];
-}
-
-/**
- * Build a mock orchestrator that yields `stdoutLines` and exits with
- * `exitCode`. When `resultBundle` is set, the mock captures the
- * `connectResultKey` the launcher passes to `createSidecar` and emits a REAL
- * encrypted `APPSTRATE_CONNECT_RESULT:` sentinel for it (exercising the
- * encrypt→decrypt round-trip). When `hang` is true, `waitForExit` never
- * resolves (drives the timeout path) until `stopWorkload` is called.
- */
-function mockOrchestrator(opts: {
-  stdoutLines?: string[];
-  resultBundle?: unknown;
-  exitCode?: number;
-  hang?: boolean;
-}): {
-  orch: RunOrchestrator;
-  calls: MockCalls;
-} {
-  const calls: MockCalls = {
-    createdBoundaries: [],
-    sidecarSpecs: [],
-    started: 0,
-    removedWorkloads: 0,
-    removedBoundaries: 0,
-    grantAtSidecar: [],
-  };
-  let stopped = false;
-  let capturedResultKey: Buffer | undefined;
-
-  const orch: Partial<RunOrchestrator> = {
-    async createIsolationBoundary(runId: string): Promise<IsolationBoundary> {
-      calls.createdBoundaries.push(runId);
-      return {
-        id: `net-${runId}`,
-        name: `net-${runId}`,
-        workspace: { kind: "directory", path: `/tmp/test-ws-${runId}` },
-        sidecarEndpoints: {
-          sidecarUrl: "http://sidecar:8080",
-          llmProxyUrl: "http://sidecar:8080/llm",
-          forwardProxyUrl: "http://sidecar:8081",
-          noProxy: "sidecar,localhost,127.0.0.1",
-        },
-      };
-    },
-    async createSidecar(
-      runId: string,
-      _boundary: IsolationBoundary,
-      spec: SidecarLaunchSpec,
-    ): Promise<WorkloadHandle> {
-      calls.sidecarSpecs.push(spec);
-      calls.grantAtSidecar.push(await readConnectRunGrant(runId));
-      if (spec.connectResultKey) {
-        capturedResultKey = Buffer.from(spec.connectResultKey, "base64");
-      }
-      return { id: `sc-${runId}`, runId, role: "sidecar" };
-    },
-    async startWorkload(): Promise<void> {
-      calls.started += 1;
-    },
-    async stopWorkload(): Promise<void> {
-      stopped = true;
-    },
-    async removeWorkload(): Promise<void> {
-      calls.removedWorkloads += 1;
-    },
-    async removeIsolationBoundary(): Promise<void> {
-      calls.removedBoundaries += 1;
-    },
-    async waitForExit(): Promise<number> {
-      if (opts.hang) {
-        // Resolve only once stopWorkload (timeout) fired.
-        await new Promise<void>((resolve) => {
-          const tick = setInterval(() => {
-            if (stopped) {
-              clearInterval(tick);
-              resolve();
-            }
-          }, 5);
-        });
-        return 137;
-      }
-      return opts.exitCode ?? 0;
-    },
-    async *streamLogs(): AsyncGenerator<string> {
-      // Emit the encrypted result sentinel keyed by the launcher-supplied
-      // connectResultKey (captured in createSidecar) so the round-trip is real.
-      if (opts.resultBundle !== undefined && capturedResultKey) {
-        yield `APPSTRATE_CONNECT_RESULT:${encryptConnectResult(opts.resultBundle, capturedResultKey)}`;
-      }
-      for (const line of opts.stdoutLines ?? []) yield line;
-    },
-  };
-
-  return { orch: orch as RunOrchestrator, calls };
 }
 
 describe("buildConnectLoginSpec", () => {
@@ -339,36 +220,39 @@ function catchErr(fn: () => unknown): unknown {
   throw new Error("expected the call to throw");
 }
 
-describe("parseConnectResult", () => {
-  const KEY = randomBytes(32);
+const rejectedWith = (promise: Promise<unknown>) =>
+  promise.then(
+    () => {
+      throw new Error("expected a rejection");
+    },
+    (err: unknown) => err,
+  );
 
-  it("decrypts the result sentinel into a CredentialBundle", () => {
+describe("readConnectResult", () => {
+  const KEY = randomBytes(32);
+  const failed = (error: string): SidecarConnectResult => ({ error });
+
+  it("opens the sealed result into a CredentialBundle", () => {
     const bundle = { outputs: { session_token: "sess-1" }, expiresAt: null };
-    const out = parseConnectResult(
-      ["boot log", `APPSTRATE_CONNECT_RESULT:${encryptConnectResult(bundle, KEY)}`],
-      KEY,
-    );
-    expect(out!.outputs.session_token).toBe("sess-1");
+    const out = readConnectResult({ sealed: sealConnectResult(bundle, KEY) }, KEY);
+    expect(out.outputs.session_token).toBe("sess-1");
   });
 
-  it("throws on the error sentinel", () => {
-    expect(() => parseConnectResult(["APPSTRATE_CONNECT_ERROR:login tool 500"], KEY)).toThrow(
+  it("throws on an error result", () => {
+    expect(() => readConnectResult(failed("login tool 500"), KEY)).toThrow(
       /connect-run failed: login tool 500/,
     );
   });
 
   // ─── failure legibility ───
-  // The sentinel is a catch-all: `runtime-pi/sidecar/server.ts` writes the
-  // message of ANY throw in connect mode onto it. Only the subset the LOGIN TOOL
-  // itself authored is caller-safe, so only that subset becomes a 4xx the routes
-  // pass through; everything else stays a plain Error → generic 500.
+  // The error is a catch-all: the sidecar puts the message of ANY throw in connect mode on it.
+  // Only the subset the LOGIN TOOL itself authored is caller-safe, so only that subset becomes a
+  // 4xx the routes pass through; everything else stays a plain Error → generic 500.
 
   it("surfaces a login-tool rejection as a 400 ApiError carrying the tool's diagnostic", () => {
     const err = catchErr(() =>
-      parseConnectResult(
-        [
-          "APPSTRATE_CONNECT_ERROR:connect-login: login tool reported an error: Invalid password for user a@b.c",
-        ],
+      readConnectResult(
+        failed("connect-login: login tool reported an error: Invalid password for user a@b.c"),
         KEY,
       ),
     );
@@ -390,10 +274,7 @@ describe("parseConnectResult", () => {
 
   it("falls back to a neutral diagnostic when the login tool reported no text", () => {
     const err = catchErr(() =>
-      parseConnectResult(
-        ["APPSTRATE_CONNECT_ERROR:connect-login: login tool reported an error"],
-        KEY,
-      ),
+      readConnectResult(failed("connect-login: login tool reported an error"), KEY),
     );
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).status).toBe(400);
@@ -403,10 +284,8 @@ describe("parseConnectResult", () => {
 
   it("clips a runaway integration-authored diagnostic", () => {
     const err = catchErr(() =>
-      parseConnectResult(
-        [
-          `APPSTRATE_CONNECT_ERROR:connect-login: login tool reported an error: ${"x".repeat(5000)}`,
-        ],
+      readConnectResult(
+        failed(`connect-login: login tool reported an error: ${"x".repeat(5000)}`),
         KEY,
       ),
     );
@@ -415,303 +294,280 @@ describe("parseConnectResult", () => {
     expect((err as ApiError).message).toContain("…");
   });
 
-  it("keeps a sidecar-internal sentinel a plain Error (generic 500, nothing leaked)", () => {
-    // Spawn / MITM / CA faults land on the SAME sentinel and their text can
-    // carry host paths and namespaces — they must not become a caller-visible
-    // 4xx. Plain Error → the routes' `internalError()`.
+  it("keeps a sidecar-internal error a plain Error (generic 500, nothing leaked)", () => {
+    // Spawn / MITM / CA faults land on the SAME channel and their text can carry host paths and
+    // namespaces — they must not become a caller-visible 4xx.
     for (const internal of [
       "runConnectOnce: spec has no manifest.server to spawn",
       "connect-login: no upstream client registered for namespace 'connect-it'",
       "connect-run: CONNECT_RESULT_KEY missing — refusing to emit bundle",
     ]) {
-      const err = catchErr(() => parseConnectResult([`APPSTRATE_CONNECT_ERROR:${internal}`], KEY));
+      const err = catchErr(() => readConnectResult(failed(internal), KEY));
       expect(err).toBeInstanceOf(Error);
       expect(err).not.toBeInstanceOf(ApiError);
     }
   });
 
-  it("keeps bundle-framing corruption a plain Error (generic 500)", () => {
-    const err = catchErr(() => parseConnectResult(["APPSTRATE_CONNECT_RESULT:garbage"], KEY));
+  it("throws when the sealed result cannot be opened (wrong key)", () => {
+    const sealed = sealConnectResult({ outputs: { session_token: "sess-1" } }, KEY);
+    expect(() => readConnectResult({ sealed }, randomBytes(32))).toThrow(/could not be decrypted/);
+  });
+
+  it("throws on invalid sealing framing, as a plain Error", () => {
+    const err = catchErr(() => readConnectResult({ sealed: "not-base64-payload" }, KEY));
     expect(err).not.toBeInstanceOf(ApiError);
+    expect((err as Error).message).toMatch(/could not be decrypted/);
   });
 
-  it("returns null when no sentinel was emitted", () => {
-    expect(parseConnectResult(["just boot logs", "more logs"], KEY)).toBeNull();
-  });
-
-  it("throws when the result sentinel cannot be decrypted (wrong key)", () => {
-    const bundle = { outputs: { session_token: "sess-1" }, expiresAt: null };
-    const line = `APPSTRATE_CONNECT_RESULT:${encryptConnectResult(bundle, KEY)}`;
-    expect(() => parseConnectResult([line], randomBytes(32))).toThrow(/could not be decrypted/);
-  });
-
-  it("throws on invalid ciphertext framing", () => {
-    expect(() => parseConnectResult(["APPSTRATE_CONNECT_RESULT:not-base64-payload"], KEY)).toThrow(
-      /could not be decrypted/,
-    );
-  });
-
-  it("throws on valid ciphertext wrapping invalid JSON", () => {
-    // Encrypt a non-JSON plaintext under the right key: decrypt succeeds, JSON.parse fails.
+  it("throws on a sealed payload wrapping invalid JSON", () => {
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", KEY, iv);
     const ct = Buffer.concat([cipher.update("{not json}", "utf8"), cipher.final()]);
-    const payload = Buffer.concat([iv, cipher.getAuthTag(), ct]).toString("base64");
-    expect(() => parseConnectResult([`APPSTRATE_CONNECT_RESULT:${payload}`], KEY)).toThrow(
-      /invalid JSON/,
-    );
+    const sealed = Buffer.concat([iv, cipher.getAuthTag(), ct]).toString("base64");
+    expect(() => readConnectResult({ sealed }, KEY)).toThrow(/invalid JSON/);
   });
 });
 
 describe("createConnectRunExecutor.run", () => {
-  it("builds the spec, launches a connect-mode sidecar, and returns the bundle", async () => {
-    const bundle = { outputs: { session_token: "sess-1" }, expiresAt: null };
-    const { orch, calls } = mockOrchestrator({
-      resultBundle: bundle,
-      exitCode: 0,
-    });
-    const executor = createConnectRunExecutor({
-      orchestrator: orch,
-    });
+  const BUNDLE = { outputs: { session_token: "sess-1" }, expiresAt: null };
+  const sealed = (key: Buffer): SidecarConnectResult => ({
+    sealed: sealConnectResult(BUNDLE, key),
+  });
 
-    const result = await executor.run(execution());
+  let fake: ReturnType<typeof startFakeSandbox> | undefined;
+  /** A fake backend; the grant as the store holds it when the sandbox starts. */
+  function sandbox(opts: FakeSandboxOptions = {}) {
+    const grants: Array<Promise<ConnectRunGrant | null>> = [];
+    fake = startFakeSandbox({
+      onStart: (spec) => grants.push(readConnectRunGrant(spec.id)),
+      ...opts,
+    });
+    return { fake, grants };
+  }
+  afterEach(() => {
+    fake?.close();
+    fake = undefined;
+    _setSandboxBackendForTesting(undefined);
+  });
+
+  it("starts a connect-mode sandbox, reads its result once and stops it", async () => {
+    const { fake } = sandbox({ connectResult: sealed });
+    const result = await createConnectRunExecutor({ backend: fake.backend }).run(execution());
 
     expect(result.outputs.session_token).toBe("sess-1");
-    // The launch spec carries a 32-byte (base64) result-channel key.
-    expect(Buffer.from(calls.sidecarSpecs[0]!.connectResultKey!, "base64").length).toBe(32);
-    // One boundary + one sidecar, started once.
-    expect(calls.createdBoundaries.length).toBe(1);
-    expect(calls.sidecarSpecs.length).toBe(1);
-    expect(calls.started).toBe(1);
-    // The launch spec carries the connect-mode spec on both fields.
-    const spec = calls.sidecarSpecs[0]!;
-    expect(spec.connectLoginSpec).toBeDefined();
-    expect(spec.connectLoginSpec!.connectLogin!.toolName).toBe("login");
-    expect(spec.integrations?.length).toBe(1);
-    expect(spec.runToken).toContain(".");
-    // Teardown ran.
-    expect(calls.removedWorkloads).toBe(1);
-    expect(calls.removedBoundaries).toBe(1);
+    expect(fake.starts).toHaveLength(1);
+    const start = fake.starts[0]!;
+    expect(start.id.startsWith("connect_")).toBe(true);
+    expect(start.workspace).toBe(false);
+    expect(start.resources).toBeNull();
+    // The login's own bound (60 s by default) and a margin, never the backend's default.
+    expect(start.maxLifetimeSeconds).toBe(120);
+    // The connect-mode spec on both fields, a 32-byte result key, a token of its own.
+    expect(Buffer.from(start.sidecar.connectResultKey!, "base64").length).toBe(32);
+    expect(start.sidecar.connectLoginSpec!.connectLogin!.toolName).toBe("login");
+    expect(start.sidecar.integrations).toHaveLength(1);
+    expect(start.sidecar.runToken).toContain(".");
+    expect(start.sidecar.sidecarAuthToken!.length).toBeGreaterThanOrEqual(43);
+    // The result was asked for once, behind the token; the sandbox was stopped by its id.
+    const reads = fake.requests.filter((r) => r.path === "/connect/result");
+    expect(reads).toEqual([{ method: "GET", path: "/connect/result", token: "valid" }]);
+    expect(fake.stops).toEqual([start.id]);
+  });
+
+  it("keeps polling while the result is pending", async () => {
+    let asked = 0;
+    const { fake } = sandbox({ connectResult: (key) => (++asked < 3 ? null : sealed(key)) });
+    const result = await createConnectRunExecutor({ backend: fake.backend }).run(execution());
+    expect(result.outputs.session_token).toBe("sess-1");
+    expect(asked).toBe(3);
   });
 
   // ─── authorization grant lifecycle ───
-  // A connect run has no `runs` row and no agent, so nothing the run-token
-  // pipeline reads can authorise its sidecar. The grant IS its authorization
-  // (see `services/connect/connect-run-grant.ts`); these tests pin that it
-  // exists before the sidecar can call, names only what the spec resolved, and
-  // is gone the moment the run ends — on every exit path.
+  // A connect run has no `runs` row and no agent, so nothing the run-token pipeline reads can
+  // authorise its sidecar. The grant IS its authorization: it exists before the sandbox starts,
+  // names only what the spec resolved, and is gone the moment the run ends — on every exit path.
 
-  it("publishes the grant BEFORE createSidecar, naming exactly the resolved integration + version", async () => {
-    // Catches: never writing the grant (the connect run then 404s on its first
-    // `/internal/*` call — the pre-existing gap), writing it AFTER
-    // `createSidecar` (a race the sidecar loses on a fast boot), and widening
-    // it beyond the single package/version the spec resolved.
-    const { orch, calls } = mockOrchestrator({
-      resultBundle: { outputs: { session_token: "sess-1" }, expiresAt: null },
-    });
-    const executor = createConnectRunExecutor({
-      orchestrator: orch,
-    });
+  it("publishes the grant BEFORE the sandbox starts, naming exactly the resolved integration + version", async () => {
+    const { fake, grants } = sandbox({ connectResult: sealed });
+    await createConnectRunExecutor({ backend: fake.backend }).run(execution());
 
-    await executor.run(execution());
-
-    expect(calls.grantAtSidecar).toHaveLength(1);
-    expect(calls.grantAtSidecar[0]).toEqual({
+    expect(grants).toHaveLength(1);
+    expect(await grants[0]).toEqual({
       orgId: "o",
       integrationId: "@scope/connect-it",
       version: BUNDLE_VERSION,
     });
-    // …and it is keyed by the id the run token is signed over, not by anything
-    // else the sidecar could not present.
-    const connectId = calls.createdBoundaries[0]!;
-    expect(connectId.startsWith("connect_")).toBe(true);
     // Revoked on the success path.
-    expect(await readConnectRunGrant(connectId)).toBeNull();
+    expect(await readConnectRunGrant(fake.starts[0]!.id)).toBeNull();
   });
 
-  it("revokes the grant when the connect run FAILS", async () => {
-    // Catches: revoking only on the happy path, which would leave a failed
-    // run's token authorised until its TTL expired.
-    const { orch, calls } = mockOrchestrator({
-      stdoutLines: ["APPSTRATE_CONNECT_ERROR:upstream rejected the secret"],
-      exitCode: 1,
+  it("revokes the grant and stops the sandbox when the connect run FAILS", async () => {
+    const { fake, grants } = sandbox({
+      connectResult: () => ({ error: "upstream rejected the secret" }),
     });
-    const executor = createConnectRunExecutor({
-      orchestrator: orch,
-    });
-
-    await expect(executor.run(execution())).rejects.toThrow(/upstream rejected the secret/);
-    // Positive control: the grant WAS live while the sidecar ran, so the null
-    // below is a revocation and not a grant that was never written.
-    expect(calls.grantAtSidecar[0]).not.toBeNull();
-    expect(await readConnectRunGrant(calls.createdBoundaries[0]!)).toBeNull();
+    await expect(
+      createConnectRunExecutor({ backend: fake.backend }).run(execution()),
+    ).rejects.toThrow(/upstream rejected the secret/);
+    // Positive control: the grant WAS live while the sandbox ran.
+    expect(await grants[0]).not.toBeNull();
+    expect(await readConnectRunGrant(fake.starts[0]!.id)).toBeNull();
+    expect(fake.stops).toEqual([fake.starts[0]!.id]);
   });
 
-  it("revokes the grant when the connect run TIMES OUT", async () => {
-    // The path most likely to leak: the sidecar is killed from outside, so
-    // nothing in the normal return sequence runs. Only the `finally` does.
-    const { orch, calls } = mockOrchestrator({ stdoutLines: [], hang: true });
-    const executor = createConnectRunExecutor({
-      orchestrator: orch,
-      timeoutMs: 30,
-    });
-
-    await expect(executor.run(execution())).rejects.toThrow();
-    expect(calls.grantAtSidecar[0]).not.toBeNull();
-    expect(await readConnectRunGrant(calls.createdBoundaries[0]!)).toBeNull();
-  });
-
-  it("throws on the error sentinel and still tears down", async () => {
-    const { orch, calls } = mockOrchestrator({
-      stdoutLines: ["APPSTRATE_CONNECT_ERROR:upstream rejected the secret"],
-      exitCode: 1,
-    });
-    const executor = createConnectRunExecutor({
-      orchestrator: orch,
-    });
-
-    await expect(executor.run(execution())).rejects.toThrow(/upstream rejected the secret/);
-    expect(calls.removedWorkloads).toBe(1);
-    expect(calls.removedBoundaries).toBe(1);
-  });
-
-  // ─── sidecar crash with no sentinel ───
-  // The operator's only trace of an OOM / boot failure: exit code + log tail.
-  // Logged ONLY when no sentinel line exists, so the result ciphertext never
-  // reaches the logs.
-
-  const CRASH_LOG = "connect-run: sidecar exited without emitting a result";
-
-  it("logs the exit code and log tail when the sidecar dies without a sentinel", async () => {
-    const logs = Array.from({ length: 40 }, (_, i) => `boot line ${i}`);
-    const { orch, calls } = mockOrchestrator({ stdoutLines: logs, exitCode: 137 });
-    const executor = createConnectRunExecutor({
-      orchestrator: orch,
-    });
-    const errorSpy = spyOn(logger, "error").mockImplementation(() => {});
-    try {
-      const err = (await executor.run(execution()).then(
-        () => null,
-        (e: unknown) => e,
-      )) as Error | null;
-      // Plain Error: the routes log it and answer a generic 500.
-      expect(err).not.toBeInstanceOf(ApiError);
-      expect(err!.message).toBe(
-        "connect-run: sidecar exited with code 137 without emitting a result",
-      );
-      const call = errorSpy.mock.calls.find(([msg]) => msg === CRASH_LOG);
-      expect(call?.[1]).toEqual({
-        connectId: calls.createdBoundaries[0]!,
-        exitCode: 137,
-        tail: logs.slice(-30).join("\n"),
-      });
-      expect(calls.removedWorkloads).toBe(1);
-    } finally {
-      errorSpy.mockRestore();
-    }
-  });
-
-  it("never logs the tail when a result sentinel was emitted, even an undecryptable one", async () => {
-    // A result line that fails to parse still carries ciphertext: the crash
-    // log (which dumps the tail) must not fire.
-    const { orch } = mockOrchestrator({
-      stdoutLines: ["boot", "APPSTRATE_CONNECT_RESULT:garbage"],
-      exitCode: 1,
-    });
-    const executor = createConnectRunExecutor({
-      orchestrator: orch,
-    });
-    const errorSpy = spyOn(logger, "error").mockImplementation(() => {});
-    try {
-      await expect(executor.run(execution())).rejects.toThrow(/could not be decrypted/);
-      expect(errorSpy.mock.calls.find(([msg]) => msg === CRASH_LOG)).toBeUndefined();
-      expect(JSON.stringify(errorSpy.mock.calls)).not.toContain("APPSTRATE_CONNECT_RESULT");
-    } finally {
-      errorSpy.mockRestore();
-    }
-  });
-
-  it("does not log a crash on the success path", async () => {
-    const { orch } = mockOrchestrator({
-      stdoutLines: ["boot"],
-      resultBundle: { outputs: { session_token: "sess-1" }, expiresAt: null },
-      exitCode: 0,
-    });
-    const executor = createConnectRunExecutor({
-      orchestrator: orch,
-    });
-    const errorSpy = spyOn(logger, "error").mockImplementation(() => {});
-    try {
-      await executor.run(execution());
-      expect(errorSpy.mock.calls.find(([msg]) => msg === CRASH_LOG)).toBeUndefined();
-    } finally {
-      errorSpy.mockRestore();
-    }
-  });
-
-  it("throws on timeout and tears down", async () => {
-    const { orch, calls } = mockOrchestrator({ stdoutLines: [], hang: true });
-    const executor = createConnectRunExecutor({
-      orchestrator: orch,
-      timeoutMs: 30,
-    });
-
-    // A timeout is an upstream failure, not a server bug — 504 with the budget
-    // named, so the caller knows retrying is the right move (was a flat 500).
-    const err = (await executor.run(execution()).then(
-      () => null,
-      (e: unknown) => e,
-    )) as ApiError | null;
+  it("answers a 504 on timeout, revoking the grant and stopping the sandbox", async () => {
+    const { fake, grants } = sandbox({ connectResult: () => null });
+    const err = (await rejectedWith(
+      createConnectRunExecutor({ backend: fake.backend, timeoutMs: 150 }).run(execution()),
+    )) as ApiError;
+    // Not a server bug: retrying is the right move.
     expect(err).toBeInstanceOf(ApiError);
-    expect(err!.status).toBe(504);
-    expect(err!.code).toBe("timeout");
-    expect(err!.message).toMatch(/timed out after 30ms/);
-    expect(err!.message).toContain("Please try again");
-    expect(calls.removedWorkloads).toBe(1);
-    expect(calls.removedBoundaries).toBe(1);
+    expect(err.status).toBe(504);
+    expect(err.code).toBe("timeout");
+    expect(err.message).toMatch(/timed out after 150ms/);
+    expect(await grants[0]).not.toBeNull();
+    expect(await readConnectRunGrant(fake.starts[0]!.id)).toBeNull();
+    expect(fake.stops).toEqual([fake.starts[0]!.id]);
   });
 
-  it("fails fast when the global backend cannot run sidecar-only workloads", async () => {
-    // No injected orchestrator → the executor gates on the GLOBAL backend
-    // capability. A backend that boots its workload through the agent
-    // (e.g. a one-shot microVM) cannot run a connect-run (sidecar-only) —
-    // it would silently never start, so the executor must refuse up front
-    // instead of a sidecar that silently never reports.
-    const prevAdapter = process.env.RUN_ADAPTER;
-    process.env.RUN_ADAPTER = "fake-vm";
-    registerOrchestrator(
-      "fake-vm",
-      {
-        isolatesWorkloads: true,
-        supportsSidecarOnly: false,
-        create: () => ({}) as never,
+  // A control URL lives only as long as the sandbox and the process that started it: a sidecar
+  // that answered once and then stops answering (its sandbox died, its forwarder went with a
+  // restarting platform) ends the login at once, rather than being polled until the timeout.
+  it("ends the login at once when its sidecar stops answering, stopping the sandbox", async () => {
+    const { fake, grants } = sandbox({
+      connectResult: () => {
+        setTimeout(() => fake!.close(), 20);
+        return null;
       },
-      "test",
-    );
-    _resetCacheForTesting();
+    });
+    const started = Date.now();
+    await expect(
+      createConnectRunExecutor({ backend: fake.backend, timeoutMs: 10_000 }).run(execution()),
+    ).rejects.toThrow(/stopped answering/);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(await grants[0]).not.toBeNull();
+    expect(await readConnectRunGrant(fake.starts[0]!.id)).toBeNull();
+    expect(fake.stops).toEqual([fake.starts[0]!.id]);
+  });
+
+  it("ends the login on a redirected result read, without following it", async () => {
+    const hits: string[] = [];
+    const target = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        hits.push(new URL(req.url).pathname);
+        return Response.json({ sealed: "from-the-target" });
+      },
+    });
     try {
-      const executor = createConnectRunExecutor();
-      // INVERTED (failure-legibility): the throw used to carry the operator
-      // remedy `RUN_ADAPTER="fake-vm" … use RUN_ADAPTER=docker` in its message,
-      // which the routes turned into a flat 500 for everyone — including an end
-      // user on the hosted connect form, who must never be shown deployment
-      // configuration. It is now an ApiError 503 with a generic detail; the
-      // remedy is logged operator-side instead.
-      const err = (await executor.run(execution()).then(
-        () => null,
-        (e: unknown) => e,
-      )) as ApiError | null;
-      expect(err).toBeInstanceOf(ApiError);
-      expect(err!.status).toBe(503);
-      expect(err!.code).toBe("connect_unavailable");
-      expect(err!.message).not.toContain("RUN_ADAPTER");
-      expect(err!.message).not.toContain("fake-vm");
+      const { fake } = sandbox({
+        connectResult: sealed,
+        intercept: (_req, url) =>
+          url.pathname === "/connect/result"
+            ? new Response(null, {
+                status: 307,
+                headers: { location: `http://127.0.0.1:${target.port}/latest/meta-data` },
+              })
+            : undefined,
+      });
+      const err = await rejectedWith(
+        createConnectRunExecutor({ backend: fake.backend, timeoutMs: 10_000 }).run(execution()),
+      );
+      expect(err).toBeInstanceOf(SandboxRedirectError);
+      expect(String(err)).toContain("answered a redirect (307)");
+      expect(hits).toEqual([]);
+      expect(fake.stops).toEqual([fake.starts[0]!.id]);
     } finally {
-      if (prevAdapter === undefined) delete process.env.RUN_ADAPTER;
-      else process.env.RUN_ADAPTER = prevAdapter;
-      _resetOrchestratorRegistryForTesting();
-      _resetCacheForTesting();
+      target.stop(true);
     }
+  });
+
+  it("answers a 504 when its sandbox does not start within the login's deadline, and stops it once started", async () => {
+    const { promise: release, resolve } = Promise.withResolvers<void>();
+    const { fake } = sandbox({ connectResult: sealed, holdStart: release });
+    const err = (await rejectedWith(
+      createConnectRunExecutor({ backend: fake.backend, timeoutMs: 150 }).run(execution()),
+    )) as ApiError;
+    expect(err.status).toBe(504);
+    expect(err.message).toMatch(/timed out after 150ms/);
+    expect(await readConnectRunGrant(fake.starts[0]!.id)).toBeNull();
+
+    // The finally's stop found nothing yet; a second one follows once the start settles.
+    expect(fake.stops).toEqual([fake.starts[0]!.id]);
+    resolve();
+    for (let i = 0; i < 50 && fake.stops.length < 2; i++) await Bun.sleep(10);
+    expect(fake.stops).toEqual([fake.starts[0]!.id, fake.starts[0]!.id]);
+    expect(fake.running()).toBe(false);
+  });
+
+  for (const [what, answer, why] of [
+    [
+      "over its bound",
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull: (c) => c.enqueue(new Uint8Array(1 << 16).fill(0x20)),
+          }),
+        ),
+      `over ${SIDECAR_CONNECT_RESULT_MAX_BYTES} bytes`,
+    ],
+    ["outside the contract", () => Response.json({ sealed: 7 }), "outside the sidecar's contract"],
+  ] as const) {
+    it(`fails the login on a result ${what}, stopping the sandbox`, async () => {
+      const { fake } = sandbox({
+        intercept: (_req, url) => (url.pathname === "/connect/result" ? answer() : undefined),
+      });
+      const err = await rejectedWith(
+        createConnectRunExecutor({ backend: fake.backend, timeoutMs: 10_000 }).run(execution()),
+      );
+      expect(err).toBeInstanceOf(SandboxAnswerError);
+      expect(String(err)).toContain(why);
+      expect(fake.stops).toEqual([fake.starts[0]!.id]);
+    });
+  }
+
+  it("stops the sandbox a start that failed half-way left", async () => {
+    const { fake } = sandbox({ holdStart: Promise.reject(new Error("network create failed")) });
+    await expect(
+      createConnectRunExecutor({ backend: fake.backend }).run(execution()),
+    ).rejects.toThrow(/network create failed/);
+    expect(fake.stops).toEqual([fake.starts[0]!.id]);
+    expect(await readConnectRunGrant(fake.starts[0]!.id)).toBeNull();
+  });
+
+  it("names a refused sidecar token without echoing it", async () => {
+    const { fake } = sandbox({ connectResult: sealed });
+    // The sidecar holds another token than the one the launcher minted.
+    const backend = {
+      ...fake.backend,
+      startSandbox: (spec: Parameters<typeof fake.backend.startSandbox>[0]) =>
+        fake.backend.startSandbox({
+          ...spec,
+          sidecar: { ...spec.sidecar, sidecarAuthToken: "another-token" },
+        }),
+    };
+    const err = (await rejectedWith(
+      createConnectRunExecutor({ backend }).run(execution()),
+    )) as Error;
+    expect(err).toBeInstanceOf(SidecarTokenRejectedError);
+    expect(err.message).not.toContain("another-token");
+    expect(fake.stops).toHaveLength(1);
+  });
+
+  it("refuses with 409 sandbox_backend_missing on an instance with no sandbox backend", async () => {
+    _setSandboxBackendForTesting(null);
+    const err = (await rejectedWith(createConnectRunExecutor().run(execution()))) as ApiError;
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.status).toBe(409);
+    expect(err.code).toBe("sandbox_backend_missing");
+  });
+
+  it("starts the instance's sandbox backend when none is injected", async () => {
+    const { fake } = sandbox({ connectResult: sealed });
+    _setSandboxBackendForTesting(fake.backend);
+    await createConnectRunExecutor().run(execution());
+    expect(fake.starts).toHaveLength(1);
+    expect(fake.stops).toHaveLength(1);
   });
 });
 
@@ -719,23 +575,16 @@ describe("createConnectRunExecutor.run — run capacity", () => {
   // The preload marks the flag ready for the whole process: restore it.
   afterEach(() => markRunCapacityReady());
 
-  it("refuses with 503 run_capacity_starting before creating any boundary or sidecar", async () => {
-    const { orch, calls } = mockOrchestrator({});
-    const executor = createConnectRunExecutor({ orchestrator: orch });
+  it("refuses with 503 run_capacity_starting before starting any sandbox", async () => {
+    const fake = startFakeSandbox({});
+    const executor = createConnectRunExecutor({ backend: fake.backend });
     _resetRunCapacityReadyForTesting();
 
-    let err: ApiError | undefined;
-    try {
-      await executor.run(execution());
-    } catch (e) {
-      err = e as ApiError;
-    }
+    const err = (await rejectedWith(executor.run(execution()))) as ApiError;
 
     expect(err).toBeInstanceOf(ApiError);
-    expect(err!.status).toBe(503);
-    expect(err!.code).toBe("run_capacity_starting");
-    expect(calls.createdBoundaries).toEqual([]);
-    expect(calls.sidecarSpecs).toEqual([]);
-    expect(calls.started).toBe(0);
+    expect(err.status).toBe(503);
+    expect(err.code).toBe("run_capacity_starting");
+    expect(fake.starts).toEqual([]);
   });
 });

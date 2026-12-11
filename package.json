@@ -91,11 +91,11 @@
     "bench:chat": "bun scripts/bench/chat/run.ts",
     "bench:chat:compare": "bun scripts/bench/chat/compare.ts",
     "docker:build:runtime": "bun scripts/docker-build-runtime.ts",
-    "docker:build:runner:node": "docker build -t appstrate-mcp-runner-node:latest -f ./runtime-pi/runners/node/Dockerfile ./runtime-pi/runners/node/",
-    "docker:build:runner:python": "docker build -t appstrate-mcp-runner-python:latest -f ./runtime-pi/runners/python/Dockerfile ./runtime-pi/runners/python/",
-    "docker:build:runner:binary": "docker build -t appstrate-mcp-runner-binary:latest -f ./runtime-pi/runners/binary/Dockerfile ./runtime-pi/runners/binary/",
-    "docker:build:runner:bun": "docker build -t appstrate-mcp-runner-bun:latest -f ./runtime-pi/runners/bun/Dockerfile ./runtime-pi/runners/bun/",
-    "docker:build:runner:uv": "docker build -t appstrate-mcp-runner-uv:latest -f ./runtime-pi/runners/uv/Dockerfile ./runtime-pi/runners/uv/",
+    "docker:build:runner:node": "docker build -t appstrate-mcp-runner-node:latest -f ./sandbox/runners/node/Dockerfile ./sandbox/runners/node/",
+    "docker:build:runner:python": "docker build -t appstrate-mcp-runner-python:latest -f ./sandbox/runners/python/Dockerfile ./sandbox/runners/python/",
+    "docker:build:runner:binary": "docker build -t appstrate-mcp-runner-binary:latest -f ./sandbox/runners/binary/Dockerfile ./sandbox/runners/binary/",
+    "docker:build:runner:bun": "docker build -t appstrate-mcp-runner-bun:latest -f ./sandbox/runners/bun/Dockerfile ./sandbox/runners/bun/",
+    "docker:build:runner:uv": "docker build -t appstrate-mcp-runner-uv:latest -f ./sandbox/runners/uv/Dockerfile ./sandbox/runners/uv/",
     "docker:build:runners": "bun run docker:build:runner:node && bun run docker:build:runner:python && bun run docker:build:runner:binary && bun run docker:build:runner:bun && bun run docker:build:runner:uv",
     "docker:build:all": "bun run docker:build:runtime && bun run docker:build:runners",
     "firecracker:build": "bash apps/api/src/modules/firecracker/scripts/build-rootfs.sh && bash apps/api/src/modules/firecracker/scripts/build-kernel.sh",
@@ -133,8 +133,7 @@
   "workspaces": [
     "apps/*",
     "packages/*",
-    "runtime-pi",
-    "runtime-pi/sidecar",
+    "sandbox/sidecar",
     "e2e"
   ],
   "lint-staged": {

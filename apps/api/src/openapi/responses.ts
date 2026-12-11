@@ -352,7 +352,12 @@ export const responses = {
       "(`field: integrations.<id>`), and a `must_choose_connection` item lists " +
       "`candidate_connections` to pick from via `connection_overrides`. What does not block is " +
       "a `warnings[]` item of the success response (see LaunchWarnings). Or `model_credential_required` — " +
-      "no connection of the model's configuration serves it for the caller (the organization has none that serves it, and the caller has no usable personal one).",
+      "no connection of the model's configuration serves it for the caller (the organization has none that serves it, and the caller has no usable personal one). " +
+      "Or `sandbox_backend_missing` — the run would carry an integration that runs locally " +
+      "(`@appstrate/sandbox` among them: bound to a connection, or needing none, and active in the " +
+      "space) and this instance has no sandbox backend; judged once its connections resolve, before " +
+      "any credential is decrypted, no run is created. A non-required one the run starts without " +
+      "needs no sandbox.",
     headers: REQUEST_ID_ONLY_HEADERS,
     content: {
       "application/problem+json": {

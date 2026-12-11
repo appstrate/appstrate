@@ -79,7 +79,7 @@ export abstract class AfpsRuntimeError extends Error implements AfpsError {
   }
 }
 
-/** An integration `api_call` refused or failed, under the code the platform and sidecar carry. */
+/** An integration `api_call` refused or failed, under the code the platform carries. */
 export class ApiCallFailureError extends AfpsRuntimeError {
   override readonly name = "ApiCallFailureError";
   readonly code: ApiCallFailureCode;

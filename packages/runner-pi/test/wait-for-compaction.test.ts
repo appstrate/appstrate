@@ -3,12 +3,12 @@
 /**
  * Unit tests for {@link waitForCompactionToSettle} — the bounded poll
  * that lets Pi SDK's fire-and-forget `_runAutoCompaction` finish before
- * the runtime entrypoint exits the container. See issue #464.
+ * `run()` returns.
  *
  * The function exists because:
  *   - Pi SDK enqueues compaction onto an internal promise queue from
  *     `_handleAgentEvent` and `session.prompt()` does NOT await it.
- *   - The entrypoint calls `process.exit(0)` immediately after
+ *   - A host may call `process.exit(0)` immediately after
  *     `runner.run()` returns — so without this wait, a compaction LLM
  *     call started milliseconds before the resolve is killed mid-flight.
  */

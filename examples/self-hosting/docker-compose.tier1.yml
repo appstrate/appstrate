@@ -77,11 +77,6 @@ services:
         condition: service_healthy
 
   # ── Pre-pull runtime images ─────────────────────────────────
-  pi-pull:
-    image: ghcr.io/appstrate/appstrate-pi:${APPSTRATE_VERSION:-1.0.0-beta.75}
-    entrypoint: ["true"]
-    restart: "no"
-
   sidecar-pull:
     image: ghcr.io/appstrate/appstrate-sidecar:${APPSTRATE_VERSION:-1.0.0-beta.75}
     entrypoint: ["true"]
@@ -90,6 +85,12 @@ services:
   # Per-integration MCP runner images. Pre-pulled because the SIDECAR (not the
   # platform) `docker create`s these, and it never issues an image pull — an
   # absent image is a hard failure at integration boot, not a slow first run.
+  # `pi` serves `@appstrate/sandbox`, the terminal and file tools of a run.
+  mcp-runner-pi-pull:
+    image: ghcr.io/appstrate/appstrate-mcp-runner-pi:${APPSTRATE_VERSION:-1.0.0-beta.75}
+    entrypoint: ["true"]
+    restart: "no"
+
   mcp-runner-node-pull:
     image: ghcr.io/appstrate/appstrate-mcp-runner-node:${APPSTRATE_VERSION:-1.0.0-beta.75}
     entrypoint: ["true"]
@@ -155,12 +156,11 @@ services:
       - FS_STORAGE_PATH=/data/storage
       # ── Coupled to YAML semantics ────────────────────────────────
       # PORT mirrors the `ports:` mapping above; DOCKER_SOCKET mirrors
-      # the `volumes:` mount; PI_IMAGE/SIDECAR_IMAGE couple to
-      # APPSTRATE_VERSION and the GHCR registry (overrides the code
-      # default which points at Docker Hub).
+      # the `volumes:` mount; SIDECAR_IMAGE couples to APPSTRATE_VERSION
+      # and the GHCR registry (overrides the code default which points at
+      # Docker Hub).
       - PORT=3000
       - DOCKER_SOCKET=/var/run/docker.sock
-      - PI_IMAGE=ghcr.io/appstrate/appstrate-pi:${APPSTRATE_VERSION:-1.0.0-beta.75}
       - SIDECAR_IMAGE=ghcr.io/appstrate/appstrate-sidecar:${APPSTRATE_VERSION:-1.0.0-beta.75}
       # Per-integration MCP runner images. The sidecar `docker create`s one of
       # these per LOCAL AFPS integration; the refs are forwarded into the
@@ -168,29 +168,32 @@ services:
       # back to bare `appstrate-mcp-runner-*:latest` tags, which the daemon
       # tries — and fails — to pull from Docker Hub, so every local
       # integration dies at boot. Same APPSTRATE_VERSION coupling as above.
+      - RUNNER_IMAGE_PI=ghcr.io/appstrate/appstrate-mcp-runner-pi:${APPSTRATE_VERSION:-1.0.0-beta.75}
       - RUNNER_IMAGE_NODE=ghcr.io/appstrate/appstrate-mcp-runner-node:${APPSTRATE_VERSION:-1.0.0-beta.75}
       - RUNNER_IMAGE_PYTHON=ghcr.io/appstrate/appstrate-mcp-runner-python:${APPSTRATE_VERSION:-1.0.0-beta.75}
       - RUNNER_IMAGE_BUN=ghcr.io/appstrate/appstrate-mcp-runner-bun:${APPSTRATE_VERSION:-1.0.0-beta.75}
       - RUNNER_IMAGE_UV=ghcr.io/appstrate/appstrate-mcp-runner-uv:${APPSTRATE_VERSION:-1.0.0-beta.75}
       - RUNNER_IMAGE_BINARY=ghcr.io/appstrate/appstrate-mcp-runner-binary:${APPSTRATE_VERSION:-1.0.0-beta.75}
-      # ── Intentional overrides (YAML default ≠ code default) ──────
-      # RUN_ADAPTER: code default is `process` for OSS dev — a
-      # containerized self-host must run agents in Docker.
-      - RUN_ADAPTER=${RUN_ADAPTER:-docker}
-      # ── Sidecar capacity caps (operator-tunable passthrough) ─────
-      # `pickOperatorSidecarEnv` (packages/runner-pi) forwards these
-      # from the platform's `process.env` into spawned sidecar and
-      # agent containers. Without these lines the operator cannot
-      # override the sidecar-side defaults via .env.
+      # ── Sandbox backend (no fallback) ────────────────────────────
+      # SANDBOX_ADAPTER names the backend that starts a run's sandbox
+      # (`appstrate install` writes `docker`, or `firecracker`). Passed
+      # through with NO fallback: unset or empty means no sandbox, and a
+      # run that needs one is refused at launch naming this variable.
+      - SANDBOX_ADAPTER=${SANDBOX_ADAPTER}
+      # ── Capacity caps (operator-tunable passthrough) ─────────────
+      # The platform reads the `api_call` request-body cap itself;
+      # `pickOperatorSidecarEnv` (packages/runner-pi) forwards the MCP
+      # envelope cap from the platform's `process.env` into spawned
+      # sidecars. Without these lines the operator cannot override the
+      # defaults via .env.
       - SIDECAR_MAX_REQUEST_BODY_BYTES
       - SIDECAR_MAX_MCP_ENVELOPE_BYTES
-      # Sidecar token/concurrency knobs. Bare passthrough, no default: the
+      # Sidecar token knobs. Bare passthrough, no default: the
       # sidecar owns the compiled defaults and re-stating them here is the
       # drift class `verify:compose-defaults` exists to catch. Forwarded only
       # when the operator actually sets them.
       - SIDECAR_INLINE_TOOL_OUTPUT_TOKENS
       - SIDECAR_RUN_TOOL_OUTPUT_BUDGET_TOKENS
-      - SIDECAR_API_CALL_CONCURRENCY
       # ── Passthroughs ─────────────────────────────────────────────
       # Defaults live in `packages/env/src/index.ts`. Unset host env
       # falls back to the Zod schema's single source of truth.
@@ -202,9 +205,9 @@ services:
       - LOG_LEVEL
       - MODULES
       # Firecracker execution backend (set by `appstrate install
-      # --run-adapter firecracker`). Empty/unset when running the default
+      # --sandbox-adapter firecracker`). Empty/unset when running the
       # Docker backend — the firecracker module only reads them when
-      # RUN_ADAPTER=firecracker selects the runner orchestrator.
+      # SANDBOX_ADAPTER=firecracker selects it.
       - FIRECRACKER_RUNNER_URL
       - FIRECRACKER_RUNNER_TOKEN
       # `0` only when `appstrate install` accepted a plaintext http:// runner URL.
@@ -318,7 +321,7 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-      pi-pull:
+      mcp-runner-pi-pull:
         condition: service_completed_successfully
       sidecar-pull:
         condition: service_completed_successfully

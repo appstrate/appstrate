@@ -38,8 +38,7 @@ import type {
 } from "./integration-service.ts";
 import type { ResolvedConnectionMap, RunIntegrationUnbound } from "@appstrate/core/integration";
 import type { ModelCost } from "@appstrate/core/module";
-import { getExecutionMode } from "../infra/mode.ts";
-import { orchestratorAgentResources } from "./orchestrator/registry.ts";
+import { sandboxBackendResources } from "./orchestrator/sandbox-backends.ts";
 import {
   reconcileModelGenerationSettings,
   resolveModelGenerationSettings,
@@ -142,7 +141,6 @@ export async function buildRunContext(params: {
 }): Promise<{
   context: ExecutionContext;
   plan: AppstrateRunPlan;
-  agentPackage: Buffer | null;
   versionLabel: string | null;
   versionRef: string;
   proxyLabel: string | null;
@@ -230,7 +228,6 @@ export async function buildRunContext(params: {
       listPinnedSlots(agent.id, spaceId, persistenceScope),
     ]);
 
-  const agentPackage = agentPackageResult.zip;
   const { bundle } = agentPackageResult;
 
   // Step 2: resolve the proxy with cascade (the model was resolved by the caller)
@@ -264,9 +261,9 @@ export async function buildRunContext(params: {
   const proxyLabel = proxyResult?.label ?? null;
   const modelLabel = modelResult.label;
   const modelSource = modelResult.credentialSource;
-  // The rates the run LAUNCHES with — the same object `buildRuntimePiEnv`
-  // serialises into `MODEL_COST`. Persisted on `runs.model_cost` so the runner's
-  // ledger row can be classified server-side: the container reports the cost, so
+  // The rates the run LAUNCHES with — the object the hosted loop's model binding
+  // prices its calls with (`llmConfig.cost`). Persisted on `runs.model_cost` so the
+  // runner's ledger row can be classified server-side: the runner reports the cost, so
   // only a platform-side snapshot can say whether that number was backed by real
   // rates. `null` when the model resolved to none (catalog miss + no
   // `org_models.cost` override) — which is exactly the run whose `$0.00` would
@@ -344,7 +341,7 @@ export async function buildRunContext(params: {
   } = await integrationSpawnsPromise;
 
   const configuredRunSize = params.runSize !== undefined ? params.runSize : spaceSettings?.runSize;
-  const backendResources = orchestratorAgentResources(getExecutionMode());
+  const backendResources = sandboxBackendResources();
   const platformRunLimits = getPlatformRunLimits();
   const resources = resolveAgentResources(configuredRunSize, platformRunLimits, backendResources);
   const runSize = effectiveRunSize(configuredRunSize, platformRunLimits);
@@ -368,7 +365,6 @@ export async function buildRunContext(params: {
   return {
     context,
     plan,
-    agentPackage,
     versionLabel,
     versionRef,
     proxyLabel,

@@ -275,7 +275,7 @@ describe("resolveIntegrationToolCatalog", () => {
   });
 
   // Regression — issue #881. `@appstrate/google-drive` declares
-  // `upload_protocols`, so the sidecar advertises `{ns}__api_upload` at runtime,
+  // `upload_protocols`, so a run advertises `{ns}__api_upload` at runtime,
   // but the catalog only listed `api_call`. The picker couldn't show the tool
   // and `validateAgentIntegrationScopes` rejected it as `unknown_tool`.
   it("none source with upload_protocols: appends the api_upload companion after api_call", () => {
@@ -456,11 +456,9 @@ describe("api_call / api_upload tool-name helpers", () => {
     expect(apiUploadToolNameFor("api_call__primary")).toBe("api_upload__primary");
   });
 
-  // Lockstep guard: `runtime-pi/sidecar/mcp.ts` derives the advertised upload
-  // tool name with this exact substitution. If the two drift, the catalog and
-  // runtime advertise different names even though dispatch pairing itself is
-  // marker-driven and namespace-scoped.
-  it("matches the sidecar's own derivation", () => {
+  // The derivation the catalog and a run's `apiUploadToolDescriptor` share:
+  // the `api_call` prefix replaced by `api_upload`, the suffix kept.
+  it("replaces the api_call prefix and keeps the suffix", () => {
     for (const name of [API_CALL_TOOL_NAME, "api_call__primary", "api_call__backup"]) {
       expect(apiUploadToolNameFor(name)).toBe(name.replace(/^api_call/, "api_upload"));
     }

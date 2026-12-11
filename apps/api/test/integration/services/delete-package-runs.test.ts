@@ -18,8 +18,8 @@
  *     `pg_advisory_xact_lock(orgRunConcurrencyLockKey(orgId))` + an
  *     in-transaction re-count; this path now does the same.
  *  2. **The storage outbox.** `deleteSpace` enqueues
- *     `runWorkspaceDeletionJobs` per run. This path never did, so the bundle
- *     and the input-file objects of every deleted run were left referenced by
+ *     `runWorkspaceDeletionJobs` per run. This path never did, so the
+ *     input-file objects of every deleted run were left referenced by
  *     no surviving row — invisible to every sweep, forever.
  *
  * The 409 is asserted here rather than only through the route, because the
@@ -35,7 +35,6 @@ import { runs, storageDeletionJobs } from "@appstrate/db/schema";
 import { deletePackageRuns } from "../../../src/services/state/runs.ts";
 import {
   RUN_WORKSPACE_BUCKET,
-  runWorkspaceBundleKey,
   runWorkspaceManifestKey,
 } from "../../../src/services/run-workspace-manifest.ts";
 
@@ -69,12 +68,7 @@ describe("deletePackageRuns", () => {
     return db
       .select({ storageKey: storageDeletionJobs.storageKey, reason: storageDeletionJobs.reason })
       .from(storageDeletionJobs)
-      .where(
-        inArray(storageDeletionJobs.storageKey, [
-          runWorkspaceBundleKey(runId),
-          runWorkspaceManifestKey(runId),
-        ]),
-      );
+      .where(inArray(storageDeletionJobs.storageKey, [runWorkspaceManifestKey(runId)]));
   }
 
   it("enqueues each deleted run's workspace objects into the deletion outbox", async () => {
@@ -85,11 +79,9 @@ describe("deletePackageRuns", () => {
 
     for (const runId of [runA, runB]) {
       const jobs = await deletionJobsFor(runId);
-      // Two bounded rows per run: the bundle, and the manifest the worker
-      // expands into the run's input-file objects.
-      expect(jobs.map((j) => j.storageKey).sort()).toEqual(
-        [runWorkspaceBundleKey(runId), runWorkspaceManifestKey(runId)].sort(),
-      );
+      // One bounded row per run: the manifest the worker expands into the
+      // run's input-file objects.
+      expect(jobs.map((j) => j.storageKey)).toEqual([runWorkspaceManifestKey(runId)]);
       expect(new Set(jobs.map((j) => j.reason))).toEqual(new Set(["package_runs_deleted"]));
     }
     // Same bucket the sibling cascades enqueue against — a job in the wrong
@@ -148,6 +140,6 @@ describe("deletePackageRuns", () => {
 
     const surviving = await db.select({ id: runs.id }).from(runs).where(eq(runs.orgId, ctx.orgId));
     expect(surviving.map((r) => r.id)).toEqual([other.id]);
-    expect(await deletionJobsFor(mine)).toHaveLength(2);
+    expect(await deletionJobsFor(mine)).toHaveLength(1);
   });
 });

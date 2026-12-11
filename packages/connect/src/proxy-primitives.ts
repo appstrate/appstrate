@@ -1,21 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Shared primitives used by the credential-proxy server route
- * (`apps/api/src/routes/credential-proxy.ts`) and the in-container
- * sidecar (`runtime-pi/sidecar/app.ts`). The route speaks the
- * X-Integration-Id/X-Target HTTP protocol, the sidecar the MCP `api_call`
- * tool (it strips those headers); neither relays upstream `Set-Cookie` to the
- * caller, and both match the AFPS URL allowlist with
- * `@appstrate/afps-shared/authorized-uris`.
+ * Primitives of the platform's credential proxy (`apps/api/src/services/credential-proxy/core.ts`,
+ * behind the `/api/credential-proxy/proxy` route and a run's `api_call`): the injected
+ * credential header, and the upstream response headers never relayed to the caller
+ * (`Set-Cookie` among them).
  *
- * The same argument brings the LLM-stream idle bound here
- * ({@link withIdleBound}, {@link STREAM_IDLE},
- * {@link DEFAULT_LLM_STREAM_IDLE_TIMEOUT_MS}): the platform LLM gateway
- * (`apps/api/src/services/llm-proxy/metering.ts`) and the sidecar's `/llm/*`
- * forward are the same instrument applied twice, and a private workspace
- * package both already import is the cheapest place to keep them one
- * implementation.
+ * The LLM-stream bounds live here too ({@link withIdleBound}, {@link STREAM_IDLE},
+ * {@link DEFAULT_LLM_STREAM_IDLE_TIMEOUT_MS}, {@link DEFAULT_LLM_FIRST_RESPONSE_TIMEOUT_MS}),
+ * read by the platform LLM gateway (`apps/api/src/services/llm-proxy/`).
  */
 
 import {
@@ -27,14 +20,12 @@ import { assertHttpFieldValue } from "@appstrate/afps-shared/delivery-http";
 
 /**
  * Payload produced by the platform's DB-backed integration credential
- * resolver (`apps/api/src/services/integration-credentials-resolver.ts`) and
- * by the sidecar's `/internal/integration-credentials` HTTP fetch (container,
- * HTTP-backed). Single type definition — both entrypoints import it from here,
- * so the wire format cannot drift between platform and sidecar.
+ * resolver (`apps/api/src/services/integration-credentials-resolver.ts`), and
+ * the shape of `/internal/integration-credentials` the sidecar fetches
+ * (`./integration-credentials.ts` parses that wire form).
  *
  * Lives in `proxy-primitives.ts` (not a `@appstrate/db`-importing module) so
- * the sidecar can consume it via the `@appstrate/connect/proxy-primitives`
- * subpath without pulling in the DB layer.
+ * it is read without pulling in the DB layer.
  */
 export interface ProxyCredentialsPayload {
   /** Credential fields keyed by name (e.g. `access_token`, `api_key`, `subdomain`, ...). */
@@ -147,8 +138,7 @@ export function applyInjectedCredentialHeader(
 
 /**
  * Same as {@link applyInjectedCredentialHeader} but for a `Headers`
- * instance. Platform path uses `Headers` (streaming-friendly), sidecar
- * uses a plain record — both converge on the same injection semantics.
+ * instance (streaming-friendly), with the same injection semantics.
  */
 export function applyInjectedCredentialHeaderToHeaders(
   headers: Headers,
@@ -199,19 +189,18 @@ export function stripUpstreamResponseHeaders(src: Headers, extraSkip?: Set<strin
 /**
  * Default bound on INTER-CHUNK silence once an LLM stream is flowing: how long
  * the upstream may say nothing between two body chunks before a proxy declares
- * the stream dead. Both LLM proxies start from this value and each exposes its
- * own operator override on top (`SIDECAR_LLM_STREAM_IDLE_TIMEOUT_MS` in the
- * sidecar, `LLM_PROXY_STREAM_IDLE_TIMEOUT_MS` on the platform).
+ * the stream dead. The platform LLM gateway starts from this value, under the
+ * operator override `LLM_PROXY_STREAM_IDLE_TIMEOUT_MS`.
  *
  * This is the bound that fixes the reported bug. Pi's SDK passes a `timeoutMs`
  * down to its provider adapters, but not every adapter honours it (`pi-messages`
  * does not — grep `timeoutMs` in `@earendil-works/pi-ai/dist/api/*.js`; it
  * honours only `options.signal`). A stalled stream on such a shape is bounded by
- * nothing tighter than each proxy's absolute cap, and the run dies on its
+ * nothing tighter than the proxy's absolute cap, and the run dies on its
  * wall-clock watchdog with no error to show the user. An Appstrate-owned proxy
  * is the only provider-agnostic place that covers every shape.
  *
- * 120 s, i.e. deliberately looser than either proxy's first-response (TTFB)
+ * 120 s, i.e. deliberately looser than the first-response (TTFB)
  * bound: once a provider has started streaming, a long pause is a real (if
  * rare) event — extended-thinking blocks and large parallel tool-call payloads
  * routinely buy 15-45 s of silence, and a provider-side retry can stretch that.
@@ -222,8 +211,8 @@ export const DEFAULT_LLM_STREAM_IDLE_TIMEOUT_MS = 120_000;
 
 /**
  * Default bound on how long an LLM upstream may take to return its response HEADERS on a
- * streaming call, for every hop that bounds one: the sidecar's `/llm/*`, the platform LLM
- * gateway, and a loop the platform hosts in process. A provider asked for `stream: true` emits
+ * streaming call, for every hop that bounds one: the platform LLM gateway, and a loop the
+ * platform hosts in process. A provider asked for `stream: true` emits
  * its first frame within seconds; 60 s is about 10x the worst honest TTFB observed, still far
  * under the shortest run budget. Each hop reads its own operator override.
  */
@@ -252,10 +241,8 @@ export const STREAM_IDLE = Symbol("llm-stream-idle");
  * Returns {@link STREAM_IDLE} on expiry (never rejects for it); a genuine read
  * rejection still propagates untouched.
  *
- * What each caller does ON expiry deliberately differs — the sidecar errors its
- * client stream, the platform gateway must close cleanly to keep its
- * never-throw invariant — so that decision stays at the call sites and this
- * helper only reports the fact.
+ * What each caller does ON expiry deliberately differs, so that decision stays
+ * at the call sites and this helper only reports the fact.
  */
 export async function withIdleBound<T>(
   read: Promise<T>,

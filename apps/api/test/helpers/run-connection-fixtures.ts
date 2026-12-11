@@ -7,9 +7,8 @@
  * Reproducing that gate takes a specific, non-obvious arrangement: an
  * integration package WITH a published version (the dependency freeze resolves
  * the agent's semver pin against it), two connections on the same auth for the
- * SAME actor (two candidates is what makes the resolver ambiguous), a default
- * org model (without one the launch dies before run creation), and an
- * orchestrator that does not need Docker.
+ * SAME actor (two candidates is what makes the resolver ambiguous), and a
+ * default org model (without one the launch dies before run creation).
  *
  * The same arrangement is needed on both sides of the seam the remedy travels:
  * the REST route (`POST /api/runs/inline`) and the MCP `run_and_wait` tool that
@@ -28,72 +27,6 @@ import { activatePackage } from "../../src/services/space-packages.ts";
 import { createApiKeyCredential } from "../../src/services/model-providers/credentials.ts";
 import { createOrgModel, setDefaultModel } from "../../src/services/org-models.ts";
 import { waitForInFlight } from "../../src/services/run-tracker.ts";
-import {
-  type RunOrchestrator,
-  type WorkloadHandle,
-  type WorkloadSpec,
-  type IsolationBoundary,
-  type CleanupReport,
-  type StopResult,
-} from "../../src/services/orchestrator/index.ts";
-
-/**
- * Minimal no-op orchestrator: workloads "run" instantly and exit 0.
- *
- * Not connection-specific — it is here because this is the only shared home the
- * three suites that need an inert orchestrator have (`runs.test.ts`, the inline
- * 409 suite, the MCP `run_and_wait` suite). Every other fake in the tree records
- * or configures something and is genuinely its own; this one was a verbatim
- * duplicate, which is exactly what silently drifts.
- */
-export function createFakeOrchestrator(): RunOrchestrator {
-  const handle = (runId: string, role: string): WorkloadHandle => ({
-    id: `${role}_${runId}`,
-    runId,
-    role,
-  });
-  return {
-    async initialize() {},
-    async shutdown() {},
-    async cleanupOrphans(): Promise<CleanupReport> {
-      return { workloads: 0, isolationBoundaries: 0, workspaces: 0 };
-    },
-    async ensureImages() {},
-    async createIsolationBoundary(runId: string): Promise<IsolationBoundary> {
-      return {
-        id: `net_${runId}`,
-        name: `appstrate-exec-${runId}`,
-        workspace: { kind: "directory", path: `/tmp/test-ws-${runId}` },
-        sidecarEndpoints: {
-          sidecarUrl: "http://sidecar:8080",
-          llmProxyUrl: "http://sidecar:8080/llm",
-          forwardProxyUrl: "http://sidecar:8081",
-          noProxy: "sidecar,localhost,127.0.0.1",
-        },
-      };
-    },
-    async removeIsolationBoundary() {},
-    async createSidecar(runId: string): Promise<WorkloadHandle> {
-      return handle(runId, "sidecar");
-    },
-    async createWorkload(spec: WorkloadSpec): Promise<WorkloadHandle> {
-      return handle(spec.runId, spec.role);
-    },
-    async startWorkload() {},
-    async stopWorkload() {},
-    async removeWorkload() {},
-    async waitForExit(): Promise<number> {
-      return 0;
-    },
-    async *streamLogs(): AsyncGenerator<string> {},
-    async stopByRunId(): Promise<StopResult> {
-      return "stopped";
-    },
-    async resolvePlatformApiUrl(): Promise<string> {
-      return "http://platform:3000";
-    },
-  };
-}
 
 /**
  * Inline agent manifest declaring one integration dependency per id. An id in

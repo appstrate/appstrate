@@ -4,6 +4,7 @@ import { envSocialProviders, getEnv } from "@appstrate/env";
 import { applyModuleFeatures } from "./modules/module-loader.ts";
 import { isBootstrapTokenPending } from "./bootstrap-token.ts";
 import { getVersionInfo } from "./version.ts";
+import { getSandboxBackend } from "../services/orchestrator/sandbox-backends.ts";
 import type { AppConfig } from "@appstrate/shared-types";
 
 /**
@@ -48,9 +49,9 @@ export function buildAppConfig(): AppConfig {
       // Surface ONLY the boolean — the token value stays server-side,
       // gated by timing-safe compare in /api/auth/bootstrap/redeem.
       bootstrapTokenPending: isBootstrapTokenPending(),
-      // A local MCP server needs an isolated runner: `RUN_ADAPTER=process` refuses every local
-      // spawn (see `requireRunnerIsolation`), docker and firecracker run them.
-      localIntegrations: env.RUN_ADAPTER !== "process",
+      // A local-source integration runs in the run's sandbox: only an instance with a
+      // sandbox backend (`SANDBOX_ADAPTER`) can serve one.
+      localIntegrations: getSandboxBackend() !== null,
     },
     ...(legalTerms && legalPrivacy
       ? {

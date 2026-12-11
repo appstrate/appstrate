@@ -149,8 +149,9 @@ export interface AppstrateMcpClient {
   getInstructions(): string | undefined;
   getProtocol(): McpProtocol | undefined;
   /**
-   * Every `tools/list` page; throws, with no partial list, on a server repeating its cursor or
-   * still paginating past {@link MAX_TOOL_PAGES}.
+   * Every `tools/list` page; throws, with no partial list, on a server repeating its cursor,
+   * still paginating past {@link MAX_TOOL_PAGES}, or listing past {@link MAX_LISTED_TOOLS} tools or
+   * {@link MAX_LISTED_TOOLS_BYTES} bytes.
    */
   listTools(options?: { signal?: AbortSignal }): Promise<{ tools: Tool[] }>;
   /**
@@ -649,18 +650,42 @@ interface SdkSession {
 const MAX_TOOL_PAGES = 64;
 
 /**
+ * Tools one listing may hold. The platform keeps at most 500 per integration in its reports
+ * (`OBSERVED_TOOLS_MAX_COUNT`); the largest public MCP servers list a few hundred. A server past
+ * this is refused rather than held in memory and sanitised tool by tool.
+ */
+const MAX_LISTED_TOOLS = 1_000;
+
+/**
+ * UTF-8 bytes of the descriptors one listing may hold, as JSON. A descriptor kept is at most a
+ * 2 KiB description and 8 KiB of schemas (`sanitize.ts`): 1 000 of them average under 8 KiB in
+ * practice, and without this bound 64 pages of 1 MiB (a stdio line's cap) would be 64 MiB.
+ */
+const MAX_LISTED_TOOLS_BYTES = 8 * 1024 * 1024;
+
+/**
  * Every `tools/list` page, then the complete listing replaces the session's definitions: a walk
- * that fails leaves them as they were, and a call made mid-walk sees the previous set.
+ * that fails leaves them as they were, and a call made mid-walk sees the previous set. Refused,
+ * with no partial list, past {@link MAX_TOOL_PAGES} pages, {@link MAX_LISTED_TOOLS} tools or
+ * {@link MAX_LISTED_TOOLS_BYTES} bytes.
  */
 async function walkTools(
   session: SdkSession,
   options: SessionRequestOptions,
 ): Promise<{ tools: Tool[] }> {
   const tools: Tool[] = [];
+  let bytes = 0;
   let cursor: string | undefined;
   for (let n = 0; n < MAX_TOOL_PAGES; n++) {
     const page = await session.listToolsPage(cursor, options);
     tools.push(...page.tools);
+    if (tools.length > MAX_LISTED_TOOLS) {
+      throw new Error(`tools/list holds more than ${MAX_LISTED_TOOLS} tools`);
+    }
+    bytes += new TextEncoder().encode(JSON.stringify(page.tools)).length;
+    if (bytes > MAX_LISTED_TOOLS_BYTES) {
+      throw new Error(`tools/list holds more than ${MAX_LISTED_TOOLS_BYTES} bytes of descriptors`);
+    }
     if (page.nextCursor === undefined) {
       session.replaceTools(tools);
       return { tools };

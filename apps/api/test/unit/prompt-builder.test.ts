@@ -11,6 +11,10 @@ import type { ExecutionContext } from "@appstrate/afps-runtime/types";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import type { Bundle, BundlePackage, PackageIdentity } from "@appstrate/afps-runtime/bundle";
 import { _resetCacheForTesting } from "@appstrate/env";
+import {
+  _resetSandboxBackendRegistryForTesting,
+  registerSandboxBackend,
+} from "../../src/services/orchestrator/sandbox-backends.ts";
 import { defaultTestAgentResources } from "../helpers/run-resources.ts";
 
 interface TestSchemas {
@@ -34,6 +38,8 @@ function makeTestBundle(opts: {
    * produces in production.
    */
   packageDocs?: Array<{ id: string; content: string }>;
+  /** Members added as given, by their manifest's `name`. */
+  members?: Array<Record<string, unknown> & { name: string }>;
 }): Bundle {
   const rootManifest: Record<string, unknown> = {
     name: "@test/agent",
@@ -86,6 +92,11 @@ function makeTestBundle(opts: {
   };
   for (const i of opts.integrations ?? []) addPackage(i, "integration", "INTEGRATION.md");
   for (const s of opts.skills ?? []) addPackage(s, "skill", "SKILL.md");
+  for (const manifest of opts.members ?? []) {
+    const identity = `${manifest.name}@1.0.0` as PackageIdentity;
+    const files = new Map([["manifest.json", new TextEncoder().encode(JSON.stringify(manifest))]]);
+    packages.set(identity, { identity, manifest, files, integrity: "sha256-stub" });
+  }
 
   return {
     bundleFormatVersion: "1.0",
@@ -129,7 +140,11 @@ interface PromptContext {
   droppedIntegrations?: AppstrateRunPlan["droppedIntegrations"];
   /** Integration ids spawned for the run, one entry per connection. */
   spawnedIntegrations?: string[];
+  /** The local integration giving the run its workspace, and how its runner runs. */
+  sandbox?: { serverType: string; sized: boolean };
 }
+
+const SANDBOX = "@appstrate/sandbox";
 
 function splitLegacy(ctx: PromptContext): {
   context: ExecutionContext;
@@ -153,7 +168,29 @@ function splitLegacy(ctx: PromptContext): {
     ...(ctx.availableIntegrations ? { integrations: ctx.availableIntegrations } : {}),
     ...(ctx.memberlessIntegrations ? { memberlessIntegrations: ctx.memberlessIntegrations } : {}),
     ...(ctx.packageDocs ? { packageDocs: ctx.packageDocs } : {}),
+    ...(ctx.sandbox
+      ? {
+          members: [
+            {
+              name: SANDBOX,
+              version: "1.0.0",
+              type: "integration",
+              source: { kind: "local" },
+              _meta: { "dev.appstrate/runner": { sized: true }, "dev.appstrate/workspace": {} },
+            },
+          ],
+        }
+      : {}),
   });
+  const sandboxSpec = ctx.sandbox
+    ? ({
+        integrationId: SANDBOX,
+        namespace: "sandbox",
+        sourceKind: "local",
+        manifest: { name: SANDBOX, version: "1.0.0", server: { type: ctx.sandbox.serverType } },
+        ...(ctx.sandbox.sized ? { sized: true } : {}),
+      } as unknown as IntegrationSpawnSpec)
+    : null;
   const plan: AppstrateRunPlan = {
     bundle,
     rawPrompt: ctx.rawPrompt,
@@ -165,12 +202,15 @@ function splitLegacy(ctx: PromptContext): {
     resources: ctx.resources ?? defaultTestAgentResources(),
     files: ctx.files,
     ...(ctx.droppedIntegrations ? { droppedIntegrations: ctx.droppedIntegrations } : {}),
-    ...(ctx.spawnedIntegrations
+    ...(ctx.spawnedIntegrations || sandboxSpec
       ? {
-          integrations: ctx.spawnedIntegrations.map(
-            (integrationId) =>
-              ({ integrationId, namespace: integrationId }) as unknown as IntegrationSpawnSpec,
-          ),
+          integrations: [
+            ...(ctx.spawnedIntegrations ?? []).map(
+              (integrationId) =>
+                ({ integrationId, namespace: integrationId }) as unknown as IntegrationSpawnSpec,
+            ),
+            ...(sandboxSpec ? [sandboxSpec] : []),
+          ],
         }
       : {}),
   };
@@ -179,7 +219,7 @@ function splitLegacy(ctx: PromptContext): {
 
 function buildEnrichedPrompt(ctx: PromptContext): string {
   const { context, plan } = splitLegacy(ctx);
-  return buildPlatformSystemPrompt(context, plan);
+  return buildPlatformSystemPrompt(context, plan, { sandboxReadTool: "sandbox__read" });
 }
 
 function baseContext(overrides?: Partial<PromptContext>): PromptContext {
@@ -206,23 +246,34 @@ function baseContext(overrides?: Partial<PromptContext>): PromptContext {
   };
 }
 
-/** Render a prompt under a given backend + tmpfs cap, then restore the env. */
+/**
+ * Render a prompt on an instance whose sandbox backend is `adapter` (none when `undefined`) and
+ * whose workspace cap is `tmpfsMb`, then restore the env. `noSandbox` renders the form of a run
+ * with no workspace.
+ */
 function promptWithEnv(
-  adapter: string,
+  adapter: string | undefined,
   tmpfsMb?: string,
   overrides?: Partial<PromptContext>,
+  noSandbox = false,
 ): string {
-  const prevAdapter = process.env.RUN_ADAPTER;
+  const prevAdapter = process.env.SANDBOX_ADAPTER;
   const prevTmpfs = process.env.WORKSPACE_TMPFS_SIZE_MB;
-  process.env.RUN_ADAPTER = adapter;
+  if (adapter === undefined) delete process.env.SANDBOX_ADAPTER;
+  else process.env.SANDBOX_ADAPTER = adapter;
   if (tmpfsMb === undefined) delete process.env.WORKSPACE_TMPFS_SIZE_MB;
   else process.env.WORKSPACE_TMPFS_SIZE_MB = tmpfsMb;
   _resetCacheForTesting();
   try {
-    return buildEnrichedPrompt(baseContext(overrides));
+    const { context, plan } = splitLegacy(baseContext(overrides));
+    return buildPlatformSystemPrompt(
+      context,
+      plan,
+      noSandbox ? { readTool: "read_resource", uploads: [] } : { sandboxReadTool: "sandbox__read" },
+    );
   } finally {
-    if (prevAdapter === undefined) delete process.env.RUN_ADAPTER;
-    else process.env.RUN_ADAPTER = prevAdapter;
+    if (prevAdapter === undefined) delete process.env.SANDBOX_ADAPTER;
+    else process.env.SANDBOX_ADAPTER = prevAdapter;
     if (prevTmpfs === undefined) delete process.env.WORKSPACE_TMPFS_SIZE_MB;
     else process.env.WORKSPACE_TMPFS_SIZE_MB = prevTmpfs;
     _resetCacheForTesting();
@@ -253,7 +304,7 @@ describe("buildEnrichedPrompt — core structure", () => {
     const prompt = buildEnrichedPrompt(baseContext());
     expect(prompt).toContain("## System");
     expect(prompt).toContain("Appstrate platform");
-    expect(prompt).toContain("ephemeral container");
+    expect(prompt).toContain("ephemeral workspace that you reach through your tools");
   });
 
   it("appends raw prompt at the end after separator", () => {
@@ -277,63 +328,72 @@ describe("buildEnrichedPrompt — core structure", () => {
   });
 });
 
-// ─── Tools baked into the agent image ──────────────────────
+// ─── The sandbox's machine ─────────────────────────────────
 
-describe("buildEnrichedPrompt — agent image tools", () => {
-  it("names the image's Python libraries and PDF tools on the docker backend", () => {
-    const prompt = promptWithEnv("docker");
+/** A sandbox backend registered for one test, with the capabilities it declares. */
+function withBackend<T>(
+  registration: Omit<Parameters<typeof registerSandboxBackend>[1], "create">,
+  render: (adapter: string) => T,
+): T {
+  registerSandboxBackend("test-backend", { ...registration, create: () => null as never }, "test");
+  try {
+    return render("test-backend");
+  } finally {
+    _resetSandboxBackendRegistryForTesting();
+  }
+}
+
+const PI_SANDBOX = { serverType: "pi", sized: true };
+
+describe("buildEnrichedPrompt — the sandbox's agent image tools", () => {
+  it("names the image's Python libraries, PDF and shell tools when the workspace's runner runs in it", () => {
+    const prompt = promptWithEnv("docker", undefined, { sandbox: PI_SANDBOX });
     expect(prompt).toContain("**Python**");
     expect(prompt).toContain("**PDF tools**");
+    expect(prompt).toContain("**Shell tools**");
   });
 
-  it("names neither where the agent runs on the host or the backend declares nothing", () => {
-    for (const adapter of ["process", "module-backend"]) {
-      const prompt = promptWithEnv(adapter);
-      expect(prompt).not.toContain("**Python**");
-      expect(prompt).not.toContain("**PDF tools**");
-    }
+  it("names none for a workspace runner in another image", () => {
+    const prompt = promptWithEnv("docker", undefined, {
+      sandbox: { serverType: "node", sized: true },
+    });
+    expect(prompt).not.toContain("**Python**");
+    expect(prompt).not.toContain("**PDF tools**");
+    expect(prompt).not.toContain("**Shell tools**");
   });
 });
 
-// ─── Workspace disk cap (issue #1019) ──────────────────────
-
-describe("buildEnrichedPrompt — workspace disk cap", () => {
-  it("states the cap and points bulky work at /tmp on the docker backend", () => {
-    // The docker backend mounts the workspace as tmpfs, so an agent that
-    // installs dependencies into it dies with ENOSPC unless the prompt says so.
-    const prompt = promptWithEnv("docker");
+describe("buildEnrichedPrompt — the sandbox's workspace disk cap", () => {
+  it("states the cap and points bulky work at /tmp on a backend that applies it", () => {
+    const prompt = promptWithEnv("docker", undefined, { sandbox: PI_SANDBOX });
     expect(prompt).toContain("**Disk**: the workspace is a RAM-backed tmpfs capped at 512 MB");
     expect(prompt).toContain("`/tmp`");
   });
 
   it("interpolates the operator's WORKSPACE_TMPFS_SIZE_MB, not a hardcoded default", () => {
-    const prompt = promptWithEnv("docker", "2048");
+    const prompt = promptWithEnv("docker", "2048", { sandbox: PI_SANDBOX });
     expect(prompt).toContain("capped at 2048 MB");
     expect(prompt).not.toContain("512 MB");
   });
 
-  it("stays silent when the docker workspace cap does not apply", () => {
-    // WORKSPACE_TMPFS_SIZE_MB=0 disables the tmpfs even under docker, while
-    // process and undeclared backends have no core-owned tmpfs contract. A
-    // module id alone is never enough: the plan must carry the capability.
-    expect(promptWithEnv("docker", "0")).not.toContain("**Disk**");
-    expect(promptWithEnv("process")).not.toContain("**Disk**");
-    expect(promptWithEnv("module-backend")).not.toContain("**Disk**");
-    expect(promptWithEnv("firecracker")).not.toContain("**Disk**");
+  it("stays silent when no cap applies", () => {
+    // 0 disables the tmpfs; a backend that does not declare it applies none.
+    expect(promptWithEnv("docker", "0", { sandbox: PI_SANDBOX })).not.toContain("**Disk**");
+    const undeclared = withBackend({}, (adapter) =>
+      promptWithEnv(adapter, "2048", { sandbox: PI_SANDBOX }),
+    );
+    expect(undeclared).not.toContain("**Disk**");
   });
 
   it("states a backend-declared writable-root budget without suggesting /tmp as an escape", () => {
-    const prompt = promptWithEnv("module-backend", undefined, {
-      resources: {
-        ...defaultTestAgentResources(),
-        semantics: "sizing",
-        writableRootTmpfsPercent: 50,
-      },
-    });
+    const prompt = withBackend(
+      { resources: { semantics: "sizing", writableRootTmpfsPercent: 50 } },
+      (adapter) => promptWithEnv(adapter, undefined, { sandbox: PI_SANDBOX }),
+    );
     const diskLine = prompt.split("\n").find((line) => line.startsWith("- **Disk**"));
     expect(diskLine).toBe(
       "- **Disk**: the writable root, including the workspace, is a RAM-backed tmpfs capped at 50% of guest RAM. " +
-        "All writes consume guest RAM shared with the agent, system, and sidecar. " +
+        "All writes consume guest RAM shared with everything running in the sandbox. " +
         "Keep installations, clones, and verification artifacts lean; " +
         "write user deliverables under `./outputs/`.",
     );
@@ -341,52 +401,60 @@ describe("buildEnrichedPrompt — workspace disk cap", () => {
   });
 });
 
-// ─── Effective agent resources ─────────────────────────────
-
-describe("buildEnrichedPrompt — effective agent resources", () => {
-  it("interpolates the effective hard limits", () => {
-    const prompt = buildEnrichedPrompt(
-      baseContext({
-        resources: {
-          effective: { memoryMb: 2048, cpu: 3 },
-          semantics: "limits",
-          workload: { memoryBytes: 2_147_483_648, nanoCpus: 3_000_000_000 },
-        },
-      }),
-    );
-
-    expect(prompt).toContain("hard container limits: 2048 MiB RAM and 3 vCPU quota");
+describe("buildEnrichedPrompt — the sandbox's compute allocation", () => {
+  const resources = (memoryMb: number, cpu: number): AppstrateRunPlan["resources"] => ({
+    effective: { memoryMb, cpu },
+    workload: { memoryBytes: memoryMb * 1024 * 1024, nanoCpus: cpu * 1_000_000_000 },
   });
 
-  it("interpolates the effective microVM sizing budget", () => {
-    const prompt = promptWithEnv("module-backend", undefined, {
-      resources: {
-        effective: { memoryMb: 4096, cpu: 7 },
-        semantics: "sizing",
-        writableRootTmpfsPercent: 50,
-        workload: { memoryBytes: 4_294_967_296, nanoCpus: 7_000_000_000 },
-      },
+  it("interpolates the hard limits the sandbox is started with", () => {
+    const prompt = promptWithEnv("docker", undefined, {
+      sandbox: PI_SANDBOX,
+      resources: resources(2048, 3),
     });
-
-    expect(prompt).toContain("agent sizing budget: 4096 MiB RAM and 7 vCPU");
-    expect(prompt).toContain("capped at 50% of guest RAM");
-    expect(prompt).not.toContain("hard container limits");
-    expect(prompt).not.toContain("workspace counts toward this container RAM limit");
+    expect(prompt).toContain("hard sandbox limits: 2048 MiB RAM and 3 vCPU quota");
+    expect(prompt).toContain("The RAM-backed workspace counts toward this sandbox RAM limit");
   });
 
-  it("stays silent when the resolved plan has no resource semantics", () => {
-    const prompt = buildEnrichedPrompt(
-      baseContext({
-        resources: {
-          effective: { memoryMb: 3072, cpu: 5 },
-          workload: { memoryBytes: 3_221_225_472, nanoCpus: 5_000_000_000 },
-        },
-      }),
+  it("interpolates a microVM sizing budget", () => {
+    const prompt = withBackend(
+      { resources: { semantics: "sizing", writableRootTmpfsPercent: 50 } },
+      (adapter) =>
+        promptWithEnv(adapter, undefined, { sandbox: PI_SANDBOX, resources: resources(4096, 7) }),
     );
+    expect(prompt).toContain("sandbox sizing budget: 4096 MiB RAM and 7 vCPU");
+    expect(prompt).toContain("capped at 50% of guest RAM");
+    expect(prompt).not.toContain("hard sandbox limits");
+  });
 
+  it("states none for a run whose sandbox is not sized", () => {
+    const prompt = promptWithEnv("docker", undefined, {
+      sandbox: { serverType: "pi", sized: false },
+      resources: resources(3072, 5),
+    });
     expect(prompt).not.toContain("**Compute**");
     expect(prompt).not.toContain("3072 MiB");
-    expect(prompt).not.toContain("5 vCPU");
+  });
+
+  it("states none on a backend that declares no resource semantics", () => {
+    const prompt = withBackend({}, (adapter) =>
+      promptWithEnv(adapter, undefined, { sandbox: PI_SANDBOX, resources: resources(3072, 5) }),
+    );
+    expect(prompt).not.toContain("**Compute**");
+  });
+});
+
+describe("buildEnrichedPrompt — a run without a sandbox", () => {
+  it("states nothing of a machine: no disk, compute nor baked tools", () => {
+    const prompt = promptWithEnv(
+      "docker",
+      "2048",
+      { sandbox: PI_SANDBOX, resources: defaultTestAgentResources() },
+      true,
+    );
+    for (const bullet of ["**Disk**", "**Compute**", "**Python**", "**PDF tools**"]) {
+      expect(prompt).not.toContain(bullet);
+    }
   });
 });
 
@@ -642,8 +710,8 @@ describe("buildEnrichedPrompt — memories", () => {
 describe("buildEnrichedPrompt — run history is tool-wired, never in the prompt", () => {
   // Historical runs used to be documented in a `## Run History` section
   // whose curl snippet exposed `$SIDECAR_URL`. That surface was migrated
-  // to a typed `run_history` tool wired by the runtime (runtime-pi
-  // Phase D); the prompt MUST NEVER mention the sidecar, regardless of
+  // to a typed `run_history` tool (the `@appstrate/platform` integration);
+  // the prompt MUST NEVER mention the sidecar, regardless of
   // whether a signed `runToken` is present.
 
   it("does not render a Run History section when runToken is present", () => {
@@ -704,7 +772,7 @@ describe("buildEnrichedPrompt — files", () => {
     expect(prompt).toContain("## Files");
     // Neutral wording: an input file can be a sibling run's deliverable
     // mounted by reference, not only a human upload.
-    expect(prompt).toContain("The following files are available on the local filesystem:");
+    expect(prompt).toContain("The following files are in your workspace:");
     expect(prompt).not.toContain("have been uploaded");
     expect(prompt).toContain("report.pdf");
     // The colliding display names resolve to distinct on-disk paths.

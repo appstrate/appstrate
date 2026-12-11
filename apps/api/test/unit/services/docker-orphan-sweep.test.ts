@@ -198,6 +198,36 @@ describe("cleanupOrphanedContainers", () => {
     expect(removedIds()).toEqual(["just-outside"]);
   });
 
+  it("spares a live sandbox's workspace holder, and reclaims one whose sandbox is gone", async () => {
+    // A holder stays `created` for its whole sandbox, so its age says nothing:
+    // a running container of its run (the sidecar) is what keeps it.
+    const holder = { "appstrate.adapter": "workspace-holder" };
+    stubEngine([
+      ofRun("run_live", { Id: "live-sidecar", State: "running" }),
+      ofRun("run_live", {
+        Id: "live-holder",
+        State: "created",
+        ageSeconds: 86_400,
+        Labels: holder,
+      }),
+      ofRun("run_gone", { Id: "gone-sidecar", State: "exited" }),
+      ofRun("run_gone", {
+        Id: "gone-holder",
+        State: "created",
+        ageSeconds: 86_400,
+        Labels: holder,
+      }),
+      // A fresh holder whose sidecar is still being created: the age rule spares it.
+      ofRun("run_new", { Id: "new-holder", State: "created", ageSeconds: 2, Labels: holder }),
+      // A running container of a run does not shelter that run's other `created` containers.
+      ofRun("run_live", { Id: "live-abandoned-agent", State: "created", ageSeconds: 86_400 }),
+    ]);
+
+    await cleanupOrphanedContainers();
+
+    expect(removedIds().sort()).toEqual(["gone-holder", "gone-sidecar", "live-abandoned-agent"]);
+  });
+
   it("lists with all=true — the default listing hides every non-running row", async () => {
     stubEngine([managed({ Id: "exited-1", State: "exited" })]);
 

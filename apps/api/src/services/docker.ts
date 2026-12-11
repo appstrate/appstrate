@@ -8,6 +8,7 @@ import {
   createContainerWithImagePull,
   DockerContainerDisappearedError,
 } from "./docker-errors.ts";
+import { sidecarContainerName } from "@appstrate/core/sidecar-types";
 import { SIGTERM_GRACE_SECONDS } from "./orchestrator/constants.ts";
 
 const DOCKER_SOCKET = getEnv().DOCKER_SOCKET;
@@ -26,7 +27,7 @@ const DOCKER_API_TIMEOUT_MS = 30_000;
 const AGENT_CONTAINER_PIDS_LIMIT = 256;
 
 /**
- * Naming prefix for per-run isolation networks. The orchestrator creates
+ * Naming prefix for per-run isolation networks. The docker sandbox backend creates
  * `${EXEC_NETWORK_PREFIX}${runId}` for every run, and the cleanup helpers
  * match on this prefix to reclaim orphans from crashed runs. Kept in one
  * place so creator and cleaner can never drift apart — a mismatch would
@@ -35,9 +36,9 @@ const AGENT_CONTAINER_PIDS_LIMIT = 256;
 export const EXEC_NETWORK_PREFIX = "appstrate-exec-";
 
 /**
- * Naming prefix for per-run shared workspace volumes. The orchestrator
+ * Naming prefix for per-run shared workspace volumes. The docker sandbox backend
  * creates `${WORKSPACE_VOLUME_PREFIX}${runId}` alongside the per-run
- * isolation network so the agent container and any opt-in local-server
+ * isolation network so the sandbox's sidecar and any opt-in local-server
  * runner containers can share a filesystem under `/workspace`. Same
  * shape as `EXEC_NETWORK_PREFIX` so the orphan reaper logic stays
  * symmetric across the two resource types.
@@ -71,7 +72,7 @@ async function assertDockerOk(
   if (res.ok || allowedStatuses.includes(res.status)) return;
   const body = await res.text();
   // Promote known pool-exhaustion failures on network creation to a typed
-  // error so the orchestrator can trigger opportunistic cleanup + retry
+  // error so the sandbox backend can trigger opportunistic cleanup + retry
   // before surfacing the raw Docker body to the user.
   if (operation.startsWith("create network")) {
     const typed = classifyDockerNetworkError(res.status, body);
@@ -117,8 +118,45 @@ export async function readImageLabels(image: string): Promise<Record<string, str
   return body.Config?.Labels ?? {};
 }
 
-/** Pulls currently in flight, keyed by image reference. See {@link pullImage}. */
-const inFlightPulls = new Map<string, Promise<void>>();
+/** Image fetches (pulls, imports) in flight, keyed by image reference. See {@link pullImage}. */
+const inFlightImageFetches = new Map<string, Promise<void>>();
+
+/** Join the fetch of `image` in flight, or start it with `fetchImage`. */
+function coalesceImageFetch(image: string, fetchImage: () => Promise<void>): Promise<void> {
+  const joined = inFlightImageFetches.get(image);
+  if (joined) return joined;
+  // Registered before the first await point so a synchronous burst of
+  // callers all join this flight instead of starting their own.
+  const flight = fetchImage().finally(() => inFlightImageFetches.delete(image));
+  inFlightImageFetches.set(image, flight);
+  return flight;
+}
+
+/**
+ * Consume an image-creation response fully: the engine streams JSON progress
+ * lines, always under a 200, and reports a failure as `{"error":"..."}` in the
+ * stream. Throws with the last error, prefixed by `failure`.
+ */
+async function consumeImageProgress(res: Response, failure: string): Promise<void> {
+  if (!res.body) return;
+  const decoder = new TextDecoder();
+  let lastError: string | undefined;
+  for await (const chunk of res.body) {
+    const text = decoder.decode(chunk, { stream: true });
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const msg = JSON.parse(line);
+        if (msg.error) lastError = msg.error;
+      } catch {
+        // not JSON, ignore
+      }
+    }
+  }
+  if (lastError) {
+    throw new Error(`${failure}: ${lastError}`);
+  }
+}
 
 /**
  * Pull an image from registry. Waits for the pull to complete.
@@ -130,13 +168,7 @@ const inFlightPulls = new Map<string, Promise<void>>();
  * layer downloads, but not the streams or the waits).
  */
 export function pullImage(image: string): Promise<void> {
-  const joined = inFlightPulls.get(image);
-  if (joined) return joined;
-  // Registered before the first await point so a synchronous burst of
-  // callers all join this flight instead of starting their own.
-  const flight = pullImageUncoalesced(image).finally(() => inFlightPulls.delete(image));
-  inFlightPulls.set(image, flight);
-  return flight;
+  return coalesceImageFetch(image, () => pullImageUncoalesced(image));
 }
 
 async function pullImageUncoalesced(image: string): Promise<void> {
@@ -149,28 +181,8 @@ async function pullImageUncoalesced(image: string): Promise<void> {
   );
 
   await assertDockerOk(res, `pull image ${image}`);
-
-  // Consume the stream fully — Docker streams JSON progress lines.
-  // The API always returns 200; errors (e.g. "manifest unknown") arrive as {"error":"..."} in the stream.
-  if (res.body) {
-    const decoder = new TextDecoder();
-    let lastError: string | undefined;
-    for await (const chunk of res.body) {
-      const text = decoder.decode(chunk, { stream: true });
-      for (const line of text.split("\n")) {
-        if (!line.trim()) continue;
-        try {
-          const msg = JSON.parse(line);
-          if (msg.error) lastError = msg.error;
-        } catch {
-          // not JSON, ignore
-        }
-      }
-    }
-    if (lastError) {
-      throw new Error(`Failed to pull image ${image}: ${lastError}`);
-    }
-  }
+  // Errors (e.g. "manifest unknown") arrive in the stream.
+  await consumeImageProgress(res, `Failed to pull image ${image}`);
 
   logger.info("Docker image pulled", { image });
 }
@@ -182,6 +194,46 @@ async function pullImageUncoalesced(image: string): Promise<void> {
 export async function ensureImage(image: string): Promise<void> {
   if (await imageExists(image)) return;
   await pullImage(image);
+}
+
+const EMPTY_ROOTFS_REPOSITORY = "appstrate-empty-rootfs";
+const EMPTY_ROOTFS_TAG = "local";
+
+/**
+ * The image every workspace holder is created from: an empty root file system
+ * the engine imports from an empty tar, never pulled from a registry. A path
+ * the engine resolves in a holder (a symlink planted in the workspace) then
+ * finds nothing but the workspace volume and the engine's own empty
+ * placeholders (`/etc/hostname`, `/dev`, …).
+ */
+export const EMPTY_ROOTFS_IMAGE = `${EMPTY_ROOTFS_REPOSITORY}:${EMPTY_ROOTFS_TAG}`;
+
+/** An empty tar archive: two 512-byte zero blocks. */
+const EMPTY_TAR = new Uint8Array(1024);
+
+async function importEmptyRootfsImageUncoalesced(): Promise<void> {
+  const res = await dockerFetch(
+    `/images/create?fromSrc=-&repo=${EMPTY_ROOTFS_REPOSITORY}&tag=${EMPTY_ROOTFS_TAG}`,
+    { method: "POST", headers: { "Content-Type": "application/x-tar" }, body: EMPTY_TAR },
+  );
+  await assertDockerOk(res, `import image ${EMPTY_ROOTFS_IMAGE}`);
+  await consumeImageProgress(res, `Failed to import image ${EMPTY_ROOTFS_IMAGE}`);
+  logger.info("Docker image imported", { image: EMPTY_ROOTFS_IMAGE });
+}
+
+/**
+ * (Re)import {@link EMPTY_ROOTFS_IMAGE}. Concurrent callers join one import;
+ * importing again under the same name only moves the tag, so a second import
+ * (another process, or after the first settled) is harmless.
+ */
+function importEmptyRootfsImage(): Promise<void> {
+  return coalesceImageFetch(EMPTY_ROOTFS_IMAGE, importEmptyRootfsImageUncoalesced);
+}
+
+/** Import {@link EMPTY_ROOTFS_IMAGE} unless the engine already has it. */
+export async function ensureEmptyRootfsImage(): Promise<void> {
+  if (await imageExists(EMPTY_ROOTFS_IMAGE)) return;
+  await importEmptyRootfsImage();
 }
 
 /**
@@ -335,7 +387,7 @@ interface CreateContainerOptions {
    * Docker `HostConfig.Binds` entries (`/host/path:/container/path[:ro]`).
    * Used by the sidecar to receive the host's Docker socket so it can
    * `docker run` per-integration runner containers. Empty by
-   * default for every other workload — agent containers never get this.
+   * default for every other workload.
    */
   binds?: string[];
   /**
@@ -352,6 +404,21 @@ interface CreateContainerOptions {
    * capability. Empty by default for every other workload.
    */
   sysctls?: Record<string, string>;
+  /**
+   * Container TCP ports published on the host's loopback interface only
+   * (`127.0.0.1`), each on a port the engine chooses. Read the chosen port back
+   * with {@link readPublishedPortBindings}. Nothing is published by default.
+   */
+  loopbackPublishedPorts?: readonly number[];
+}
+
+/**
+ * Name of the `adapterName` container of run `runId` — the one {@link createContainer} gives it.
+ * The sidecar's is {@link sidecarContainerName}, which the sidecar derives itself to check `Host`.
+ */
+function runContainerName(adapterName: string, runId: string): string {
+  if (adapterName === "sidecar") return sidecarContainerName(runId);
+  return `appstrate-${adapterName}-${runId}`;
 }
 
 export async function createContainer(
@@ -359,9 +426,10 @@ export async function createContainer(
   envVars: Record<string, string>,
   options: CreateContainerOptions,
 ): Promise<string> {
-  const containerName = `appstrate-${options.adapterName}-${runId}`;
+  const containerName = runContainerName(options.adapterName, runId);
 
   const env = Object.entries(envVars).map(([k, v]) => `${k}=${v}`);
+  const published = options.loopbackPublishedPorts ?? [];
 
   const networkingConfig: Record<string, unknown> = {};
   if (options.networkId && options.networkAlias) {
@@ -376,7 +444,17 @@ export async function createContainer(
     Image: options.image,
     Env: env,
     Tty: false,
+    ...(published.length > 0
+      ? { ExposedPorts: Object.fromEntries(published.map((port) => [`${port}/tcp`, {}])) }
+      : {}),
     HostConfig: {
+      ...(published.length > 0
+        ? {
+            PortBindings: Object.fromEntries(
+              published.map((port) => [`${port}/tcp`, [{ HostIp: "127.0.0.1", HostPort: "" }]]),
+            ),
+          }
+        : {}),
       Memory: options.memory ?? 1024 * 1024 * 1024,
       NanoCpus: options.nanoCpus ?? 2_000_000_000,
       SecurityOpt: ["no-new-privileges"],
@@ -432,6 +510,91 @@ export async function startContainer(containerId: string): Promise<void> {
 
   // 304 = already started
   await assertDockerOk(res, "start container", [304]);
+}
+
+/** One host binding of a published container port, as the engine reports it. */
+export interface PublishedPortBinding {
+  hostIp: string;
+  hostPort: string;
+}
+
+/**
+ * The host bindings the engine reports for `containerPort/tcp` of a started
+ * container (`NetworkSettings.Ports`). Empty when the port is not published.
+ */
+export async function readPublishedPortBindings(
+  containerId: string,
+  containerPort: number,
+): Promise<PublishedPortBinding[]> {
+  const res = await dockerFetch(`/containers/${encodeURIComponent(containerId)}/json`);
+  await assertDockerOk(res, "inspect published ports");
+  const data = (await res.json()) as {
+    NetworkSettings?: {
+      Ports?: Record<string, Array<{ HostIp?: string; HostPort?: string }> | null> | null;
+    };
+  };
+  const bindings = data.NetworkSettings?.Ports?.[`${containerPort}/tcp`] ?? [];
+  return bindings.map((b) => ({ hostIp: b.HostIp ?? "", hostPort: b.HostPort ?? "" }));
+}
+
+/**
+ * `appstrate.adapter` value of a workspace holder: a container created (never
+ * started) that mounts one workspace volume and nothing else, so the engine's
+ * archive API can read and write the workspace in that container's scope.
+ */
+const WORKSPACE_HOLDER_ADAPTER = "workspace-holder";
+
+/**
+ * Create the workspace holder of run `runId` from {@link EMPTY_ROOTFS_IMAGE}:
+ * `volumeName` mounted at `mountPath`, no environment, no network, no
+ * capability, a read-only root, and never started. An image the engine no
+ * longer has (pruned) is imported again. Returns its id.
+ */
+export async function createWorkspaceHolder(
+  runId: string,
+  volumeName: string,
+  mountPath: string,
+): Promise<string> {
+  const body = {
+    Image: EMPTY_ROOTFS_IMAGE,
+    // The engine refuses to create a container with no command ("no command
+    // specified"); the holder is never started, so it names a path that does
+    // not exist in the empty image.
+    Entrypoint: ["/appstrate-holder-never-started"],
+    Cmd: [],
+    Env: [],
+    Tty: false,
+    NetworkDisabled: true,
+    HostConfig: {
+      NetworkMode: "none",
+      Binds: [`${volumeName}:${mountPath}`],
+      ReadonlyRootfs: true,
+      Memory: 16 * 1024 * 1024,
+      PidsLimit: 1,
+      SecurityOpt: ["no-new-privileges"],
+      CapDrop: ["ALL"],
+      AutoRemove: false,
+    },
+    Labels: {
+      "appstrate.run": runId,
+      "appstrate.adapter": WORKSPACE_HOLDER_ADAPTER,
+      "appstrate.managed": "true",
+    },
+  };
+  const name = runContainerName(WORKSPACE_HOLDER_ADAPTER, runId);
+  const res = await createContainerWithImagePull(
+    () =>
+      dockerFetch(`/containers/create?name=${encodeURIComponent(name)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    importEmptyRootfsImage,
+    { warn: (msg, data) => logger.warn(msg, { ...data, image: EMPTY_ROOTFS_IMAGE, runId }) },
+  );
+  await assertDockerOk(res, "create workspace holder container");
+  const data = (await res.json()) as { Id: string };
+  return data.Id;
 }
 
 export async function* streamLogs(
@@ -545,7 +708,7 @@ export async function waitForExit(containerId: string): Promise<number> {
   // Adaptive backoff: start at 50ms and double up to a 2s cap. Short-lived
   // containers (e.g. the workspace-chown init container on every run start)
   // resolve in one or two cheap inspects instead of eating a fixed 2s sleep,
-  // while long-lived agent containers converge to the previous 2s cadence.
+  // while long-lived containers converge to the previous 2s cadence.
   let delayMs = 50;
   const maxDelayMs = 2000;
   while (true) {
@@ -651,7 +814,7 @@ export async function stopContainersByRun(runId: string): Promise<"stopped" | "n
 /**
  * Force-remove every container labelled with `appstrate.run=<runId>`
  * (including stopped/dead rows kept by `AutoRemove: false`). Used by
- * the orchestrator's pre-reap to evict zombies still holding a
+ * the sandbox backend's pre-reap to evict zombies still holding a
  * workspace volume open before `removeVolume` is attempted on a
  * quick-restart loop — Docker 409s on attached volumes, so the volume
  * pre-reap is a no-op until the zombie is gone.
@@ -665,11 +828,26 @@ export async function removeContainersByRun(runId: string): Promise<number> {
   return removeContainers(containers.map((c) => c.Id));
 }
 
+/**
+ * The distinct `appstrate.run` ids of the running managed containers, whoever
+ * created them (another instance sharing this engine included). Throws on a
+ * Docker-side failure.
+ */
+export async function listRunningRunIds(): Promise<string[]> {
+  const running = await listContainers(["appstrate.managed=true"]);
+  const runIds = new Set<string>();
+  for (const container of running) {
+    const runId = container.Labels?.["appstrate.run"];
+    if (runId !== undefined) runIds.add(runId);
+  }
+  return [...runIds];
+}
+
 // --- Docker Network operations ---
 
 export async function createNetwork(
   name: string,
-  options?: { internal?: boolean },
+  options?: { internal?: boolean; labels?: Record<string, string> },
 ): Promise<string> {
   const res = await dockerFetch("/networks/create", {
     method: "POST",
@@ -678,6 +856,7 @@ export async function createNetwork(
       Name: name,
       CheckDuplicate: true,
       Internal: options?.internal ?? false,
+      ...(options?.labels ? { Labels: options.labels } : {}),
     }),
   });
 
@@ -685,6 +864,24 @@ export async function createNetwork(
 
   const data = (await res.json()) as { Id: string };
   return data.Id;
+}
+
+/**
+ * The networks carrying every one of `labels` (`key` or `key=value`), with
+ * their labels. Throws on a Docker-side failure.
+ */
+export async function listNetworks(
+  labels: string[],
+): Promise<Array<{ Id: string; Name: string; Labels: Record<string, string> }>> {
+  const filters = encodeURIComponent(JSON.stringify({ label: labels }));
+  const res = await dockerFetch(`/networks?filters=${filters}`);
+  await assertDockerOk(res, "list networks");
+  const networks = (await res.json()) as Array<{
+    Id: string;
+    Name: string;
+    Labels: Record<string, string> | null;
+  }>;
+  return networks.map((n) => ({ Id: n.Id, Name: n.Name, Labels: n.Labels ?? {} }));
 }
 
 /**
@@ -764,13 +961,13 @@ export async function removeNetwork(networkId: string): Promise<void> {
 
 /**
  * Create a Docker named volume scoped to a single run. The volume backs
- * `/workspace` on the agent container and (when opt-in via the integration's
+ * a sandbox's workspace and (when opt-in via the integration's
  * `_meta["dev.appstrate/workspace"]`) on per-integration runner
  * containers. Always carries `appstrate.run=<runId>` +
  * `appstrate.managed=true` labels so the orphan reaper can reclaim
  * volumes leaked by crashed runs.
  *
- * `driverOpts` lets the orchestrator request a tmpfs-backed volume
+ * `driverOpts` lets the sandbox backend request a tmpfs-backed volume
  * (`{ type: "tmpfs", device: "tmpfs", o: "size=512m" }`) in production
  * where workspace contents are ephemeral and RAM-backed cleanup is
  * desirable. Plain local-driver volumes are the default.
@@ -830,8 +1027,8 @@ export async function cleanupOrphanedVolumes(): Promise<number> {
 
 /**
  * Run a short-lived container synchronously and clean it up. Used by
- * the orchestrator for init steps that don't fit the long-lived
- * agent/sidecar lifecycle: setting volume ownership, pre-warming a
+ * the sandbox backend for init steps that don't fit the long-lived
+ * sidecar lifecycle: setting volume ownership, pre-warming a
  * mount, etc. Auto-removes on exit; surfaces a non-zero exit code as
  * a typed error so callers can fail the run rather than silently
  * proceeding with a half-initialised volume.
@@ -848,7 +1045,7 @@ export async function runEphemeralCommand(options: {
   /**
    * Ceiling on the post-pull lifecycle (create + start + wait).
    * Defaults to 60s — short enough to fail a stuck init before it
-   * blocks the orchestrator. The preceding `ensureImage` pull is NOT
+   * blocks the sandbox start. The preceding `ensureImage` pull is NOT
    * bounded by this (Docker's pull has no abort handle here); a cold
    * pull eats into the budget so `wait` may get 0ms and time out
    * immediately, but the pull itself runs to completion or its own
@@ -981,31 +1178,53 @@ async function removeVolumesMatching(predicate: (name: string) => boolean): Prom
  * Runs this instance DOES own are not this pass's job: the boot sequence
  * stops them by id first (`listOrphanRunIds` → `stopByRunId`), which turns
  * them into `exited` rows that the next branch here reclaims.
+ *
+ * A workspace holder ({@link WORKSPACE_HOLDER_ADAPTER}) is `created` for the
+ * whole life of its sandbox, so age alone says nothing about it: it is spared
+ * while a container of its run is `running` (its sidecar, on whichever
+ * instance hosts the run), and reclaimed by the `created` rule once none is.
  */
 function isReclaimableContainer(
-  container: Pick<ListedContainer, "State" | "Created">,
+  container: Pick<ListedContainer, "State" | "Created" | "Labels">,
   now: number,
+  runningRuns: ReadonlySet<string>,
 ): boolean {
   if (container.State === "exited" || container.State === "dead") return true;
   if (container.State !== "created") return false;
+  const runId = container.Labels?.["appstrate.run"];
+  if (
+    container.Labels?.["appstrate.adapter"] === WORKSPACE_HOLDER_ADAPTER &&
+    runId !== undefined &&
+    runningRuns.has(runId)
+  ) {
+    return false;
+  }
   const ageMs = now - container.Created * 1000;
   return ageMs > getEnv().RUN_BOOT_DEADLINE_SECONDS * 1000;
 }
 
-export async function cleanupOrphanedContainers(): Promise<{
-  containers: number;
-  networks: number;
-  volumes: number;
-}> {
-  const managed = await listContainers(["appstrate.managed=true"], { all: true });
+/**
+ * Reclaim the containers carrying every one of `labels` that
+ * {@link isReclaimableContainer} judges finished, as seen at `now`. Returns how
+ * many went away.
+ */
+export async function reclaimFinishedContainers(
+  labels: string[],
+  now: number = Date.now(),
+): Promise<number> {
+  const managed = await listContainers(labels, { all: true });
+  const runningRuns = new Set<string>();
+  for (const container of managed) {
+    const runId = container.Labels?.["appstrate.run"];
+    if (container.State === "running" && runId !== undefined) runningRuns.add(runId);
+  }
   // Partitioned in ONE pass against ONE clock reading: evaluating the
   // predicate twice would let a `created` container that crosses the boot
   // deadline between the two reads fall out of both halves.
-  const now = Date.now();
   const reclaimable: ListedContainer[] = [];
   const preserved: ListedContainer[] = [];
   for (const container of managed) {
-    (isReclaimableContainer(container, now) ? reclaimable : preserved).push(container);
+    (isReclaimableContainer(container, now, runningRuns) ? reclaimable : preserved).push(container);
   }
 
   const containerCount = await removeContainers(reclaimable.map((c) => c.Id));
@@ -1024,13 +1243,23 @@ export async function cleanupOrphanedContainers(): Promise<{
     });
   }
 
+  return containerCount;
+}
+
+export async function cleanupOrphanedContainers(): Promise<{
+  containers: number;
+  networks: number;
+  volumes: number;
+}> {
+  const containerCount = await reclaimFinishedContainers(["appstrate.managed=true"]);
+
   // Clean up orphaned networks by listing Docker networks directly.
   // This catches networks that leaked when containers were already removed
   // (crash, kill -9, Docker auto-cleanup) but their network persisted.
   const networkCount = await cleanupOrphanedNetworks();
 
   // Workspace volumes leak in the same way networks do — a run that
-  // exits hard before its orchestrator can call removeIsolationBoundary
+  // exits hard before its sandbox is stopped
   // leaves the named volume behind. Reap after the container sweep so
   // Docker's "volume in use" check (409) doesn't refuse the delete.
   const volumeCount = await cleanupOrphanedVolumes();
